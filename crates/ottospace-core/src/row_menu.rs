@@ -964,7 +964,7 @@ impl Model {
             MenuOf::ReviewBase(At::Pane(id)) | MenuOf::ReviewStack(At::Pane(id), ..) => {
                 self.shown_panes().contains(id) && self.review(*id).is_some()
             }
-            MenuOf::ReviewBase(At::Tab(_)) | MenuOf::ReviewStack(At::Tab(_), ..) => false,
+            MenuOf::ReviewBase(At::Tab(_) | At::Curtain) | MenuOf::ReviewStack(At::Tab(_) | At::Curtain, ..) => false,
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show; a file pane's title on show.

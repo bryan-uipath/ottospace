@@ -2,7 +2,7 @@
 //! or proposal. A float panel over any app, on the display with the pointer: it never takes the
 //! brings ottospace forward. Its Esc and ↵ are the window's; from another app it takes the
 //! keyboard while it listens (`AskKeys::hold`), as Spotlight's, and gives it back after; a
-//! proposal sends on ⌘↵ (`Model::ask_keys`); ⌘⌘ listens anew in its place. In a test run the window draws
+//! proposal sends on ⌘↵ (`Model::ask_keys`); ⌘⌘ listens for more of it. In a test run the window draws
 //! it: no panel opens on the user's screen. The words are drawn, never in the state.
 
 use std::rc::Rc;
@@ -31,7 +31,7 @@ const DOWN: f64 = 0.2;
 pub(crate) struct Keys {
     /// `here` (the card), `app` (the one in front), `pane` (a terminal of ours).
     at: &'static str,
-    /// Asks, or carries out what it holds: `↵`, `⌘↵`, `⌘⌘`.
+    /// Asks, or carries out what it holds: `↵`, `⌘↵`.
     go: Option<&'static str>,
     /// Cancels, drops or closes: `esc`, `⌥esc`.
     close: Option<&'static str>,
@@ -54,7 +54,7 @@ pub(crate) struct AskPanel {
     /// ⌘↵ held as a hot key; ⌥Esc too.
     send: bool,
     close: bool,
-    /// Another app in front: the card says ⌘↵ and ⌘⌘, not ↵ and Esc.
+    /// Another app in front: the card says ⌘↵ and ⌥Esc, not ↵ and Esc.
     away: bool,
     /// The panel holds the keyboard, taken from this app (its pid; none: ottospace's).
     held: Option<Option<i32>>,
@@ -128,8 +128,16 @@ impl Workspace {
             Step::Proposal { words, decision } => {
                 let shown = self.model.remote_say_shown(decision, USER);
                 let (what, action) = self.model.ask_proposal_what(decision);
-                let what = if matches!(action, "message" | "new_task" | "snooze") { format!("{what}?") } else { what };
+                let what = if matches!(action, "message" | "new_task" | "snooze" | "here") {
+                    format!("{what}?")
+                } else {
+                    what
+                };
                 let keys = self.ask_hint().unwrap_or_default();
+                let why = match self.model.ask_after_brief() {
+                    true => "a brief was read, so it asks first",
+                    false => "the dispatcher's words",
+                };
                 // A long one scrolls: the card stays on the display.
                 let quoted = div()
                     .id("ask-quoted")
@@ -149,7 +157,7 @@ impl Workspace {
                     .children(you_said(words))
                     .child(text(what))
                     .child(quoted)
-                    .child(muted(format!("{keys} · the dispatcher's words")))
+                    .child(muted(format!("{keys} · {why}")))
                     .children(self.ask_life_line().map(muted))
             }
             Step::Outcome { words, said, here } => {
@@ -177,7 +185,7 @@ impl Workspace {
         let go = match step {
             Step::Listening => {
                 let closing = self.model.dictation.as_ref().is_some_and(|on| on.press == Press::Closing);
-                (!closing).then_some(if away { "⌘⌘" } else { "↵" })
+                if away { self.ask.send.then_some("⌘↵") } else { (!closing).then_some("↵") }
             }
             Step::Proposal { .. } if self.ask.away => self.ask.send.then_some("⌘↵"),
             Step::Proposal { .. } => Some("↵"),
@@ -363,7 +371,8 @@ impl Workspace {
         {
             self.keys_back(view, pid);
         }
-        let want = self.model.ask_keys().send && self.ask.away;
+        let keys = self.model.ask_keys();
+        let want = (keys.send || keys.hold) && self.ask.away;
         // Not held (another app's): tried again next tick.
         if want != self.ask.send && hotkey::ask_send(want) {
             self.ask.send = want;
@@ -458,6 +467,8 @@ impl Workspace {
         let Some(enter) = self.ask_taken(key) else { return false };
         // The first wins: an Esc then a ↵ before the next tick still cancels.
         self.ask.pressed.get_or_insert(enter);
+        // Held on as the keyboard goes back to ottospace's window: it reaches nothing there.
+        self.dictate_card_spent = true;
         ottospace_mac::wake::post();
         true
     }

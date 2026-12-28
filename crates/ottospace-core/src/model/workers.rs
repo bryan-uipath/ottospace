@@ -1464,7 +1464,7 @@ pub(super) mod tests {
         let went = |m: &Model, words: &str| {
             let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
             let ask = Context { machines: true, ..Context::default() };
-            match m.ask_decide(&answer, words, &ask) {
+            match m.ask_decide(&answer, words, &ask, false) {
                 (Decision::NewTask { machine, .. }, at_once, offered)
                     if at_once == machine.is_none() && offered == machine.is_some() =>
                 {
@@ -1499,7 +1499,7 @@ pub(super) mod tests {
         // A proposal for another reason says the machine too, before the yes.
         m.saved_agents = vec![crate::agents::Saved::new("Bob".into(), None, None, "be brief")];
         let picked = r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app","agent":"Bob"}"#;
-        let (held, at_once, _) = m.ask_decide(picked, "fix the build", &ask);
+        let (held, at_once, _) = m.ask_decide(picked, "fix the build", &ask, false);
         assert!(!at_once && matches!(held, Decision::NewTask { machine: Some(_), .. }), "{held:?}");
         let input = m.remote_say_input("x", &ask, super::super::ask_bar::USER, &|s: &str| s.to_string());
         assert!(input.contains("this Mac: cpu 95%, memory 50%, 0 agents running\n"), "{input}");
@@ -1507,7 +1507,7 @@ pub(super) mod tests {
         // In no repository: never by itself on a worker of full access.
         m.workers[0].full = true;
         let answer = r#"{"do":"new_task","title":"plan it","text":"plan it"}"#;
-        let (decision, ..) = m.ask_decide(answer, "plan it", &ask);
+        let (decision, ..) = m.ask_decide(answer, "plan it", &ask, false);
         assert!(matches!(decision, Decision::NewTask { machine: None, .. }), "{decision:?}");
         m.workers[0].full = false;
         says(&mut m, 80);

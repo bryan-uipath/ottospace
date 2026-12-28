@@ -1,0 +1,6 @@
+#!/bin/sh
+# The agents crate's stand-in, each task's with fixtures of its own (`fixtures/1`, `2`..), in the order they start.
+n=1
+until mkdir "$FAKE_DIR/task-$n" 2>/dev/null; do n=$((n + 1)); done
+export FAKE_FIXTURES="{ROOT}/fixtures/$n" FAKE_DIR="$FAKE_DIR/task-$n"
+exec "{REPO}/crates/ottospace-agents/tests/fakes/claude" "$@"

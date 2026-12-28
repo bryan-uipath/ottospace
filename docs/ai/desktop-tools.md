@@ -203,7 +203,7 @@ come first.
    through the tags reader (`Effect::AskFile`, the panel saying `Filing …`), the router's own words
    kept as a proposal for ↵ (`AskBarConfirm`), dropped by Esc or ×. Words spoken with ⌘⌘ are its
    next door in: `Action::SayToggle` opens Ask listening (dictation's `Target::Ask`, hands-free),
-   ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. ⌘⌘ no longer
+   ↵ or a pause stops, and the words heard go through `AskBarSubmit`'s path. ⌘⌘ no longer
    returns (F18 or a click does); it is heard in ottospace's window too (`right_option`'s local
    monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
    (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
@@ -215,9 +215,9 @@ come first.
    listening (asked, cancelled, failed, the Curtain drawn, other dictation taking the keys) the
    keyboard goes back to the app in front before ⌘⌘, if it still is (`give_keys`; under the
    Curtain none is brought forward). Through a wait or a proposal no plain key is taken (that app
-   may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then, and ⌘⌘
-   always listens at once, in place of what the card shows (a proposal kept in Needs you, a notice
-   saying so). A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
+   may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then (⌘↵ while it
+   listens too), and ⌘⌘ always listens at once: over an ask waiting or a proposal, for more of it, both
+   asked as one on ↵, Esc going back to it. A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
    one unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying so. Ask takes no key while other
    dictation or its command card has them. A receipt (sent, filed, snoozed) closes by
    itself in 4 s (`RECEIPT_MS`, timed by the first tick that sees it); an answer, a question or a
@@ -234,14 +234,15 @@ come first.
    busy, or failed but for time, it goes to a router started for it; a device's say waits for an
    ask's turn only until its own deadline. Its key is not a device's, so neither hears the other's
    context; a turn from the other side starts it again, and a device's ends with its listener. The
-   kept router and Ask's own one-shot read no settings files (`--setting-sources ""`: no tools, so no
-   rules; the user's hooks and plugins cost seconds a start); one that fails so but for time (a
+   kept router and Ask's own one-shot read no settings files (`--setting-sources ""`: no tool that
+   could need a rule; the user's hooks and plugins cost seconds a start); one that fails so but for time (a
    login or provider set in the user's settings) is asked again under them, and routers start so
    from then on (`BARE_FAILED`). Measured on the owner's Mac, haiku, a
    message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
-   Each ask's time and router go to the event log (`ask_routed`), and what each ⌘⌘ did (`say_pressed`), never its words.
+   Each ask's time, router and count of look-ups go to the event log (`ask_routed`), and what each ⌘⌘ did
+   (`say_pressed`), never its words.
 
    **ottospace itself** (`model/ask_here.rs`). The router is told the settings Ask may change, each with its
    value now, the commands it may run and the apps with a window; it answers `setting`, `command` or
@@ -254,9 +255,44 @@ come first.
    file is read back; one that closes acts only on the pane that had the focus as it was asked, and never
    ends an agent in a terminal.
 
+   **Its two look-ups.** Ask's kept router, and it alone (never a device's, nor a router started for one
+   ask), may look up `tasks` (every task, open first, the snoozed too) and `brief` (what one was asked, its last summary,
+   its handoff) when what it was given is not enough; its prompt says so (`lookups::TOLD`). They are a tool
+   server of the app's own (`ottospace-agents/src/lookups.rs`), not a filtered copy of an agent's: MCP over
+   the pipes the app already holds to the CLI (an `sdk` server in `--mcp-config`, `mcp_message` control
+   lines; checked with Claude Code 2.1.358), so no process, socket or file. What it reads may try to steer
+   it, so they are held to twice: the CLI starts with no built-in tool, no settings, no other server and
+   these two allowed (`--tools ""`, `--strict-mcp-config`, `--allowedTools`), and the server answers any
+   other tool, argument, method or server with a refusal. The answer is the core's (`Model::look_up`), which
+   changes nothing: quoted behind a made-up fence and labelled as data, passes and credentials hidden, 8,000
+   bytes of it at most, saying what it left out. Never given: a pane, a capture, a call's members, what a call's
+   agents came to while they work apart, or what a quick note's agent wrote (it may name a meeting). Eight
+   an ask at most, inside the ask's own 30 s. A router that failed after looking something up is
+   replaced by a one-shot that saw none of it: its block shows none.
+
+   A look-up counts as a say towards the router's end (its context grows with both).
+
+   **After a brief, it asks.** A brief is others' words (an agent's handoff, a pasted report). Once an ask read
+   one, whatever it answers waits for ↵ on the card (`ask_decide`), the user's own words too: `Split the pane
+   right?`, its line saying `Read the brief of Bump the auth crate · so it asks first`. So does what replies to such an answer
+   (`Context::read`): its words go with it. A yes given later is for the pane it was asked of. A reply or a question
+   does nothing, so it is just shown. Claude's router is not kept after one, nor after such a reply: a plain ask's
+   has never been told it.
+
+   Each is a line of the block, in its order, with its time, and opens to exactly what it was told: `Listed
+   the tasks`, `Read the brief of <title>`, or `Asked for something it was not given`. A tool the CLI itself
+   refuses (it has no Bash to call) never reaches the server and leaves no line.
+
+   Measured (Claude Code 2.1.358, a stand-in for the model's API, so the CLI's time alone; median, min to
+   max; 20 routers each way): an ask that looks nothing up, its router warmed 3 s before: 11 ms (10 to 19)
+   without the two, 11 ms (10 to 30) with; a later one 4 ms (3 to 14), then 5 ms (3 to 51); the first of a cold
+   router 72 ms (70 to 123), then 78 ms (73 to 96). The model is sent 938 bytes more (2,899 to 3,837).
+   With the real model (`claude-haiku-5-5`, 2026-12-27, made-up tasks) an ask that looked something up took
+   3.12 s (1.92 to 4.72, 6 asks), a plain one 1.18 s (0.90 to 1.27, 6). What the 938 bytes and `why` add is
+   too small to see in three runs each.
+
    **In the background, it goes on in a task.** Esc, ⌥Esc or × while it asks cancels it:
-   a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`), or ⌘⌘ to say something
-   else, never drops the ask: `Model::ask_bar_park` files a task of
+   a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`) never drops the ask: `Model::ask_bar_park` files a task of
    the dispatcher's (`dispatched`, Running) titled with the words, a notice saying so, and its
    answer lands there (`ask_bar::Dispatch`, kept while the app runs; never in the state). The
    task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`):
@@ -295,12 +331,26 @@ come first.
    task's own file, whose folder may be shared, has the facts alone (`Run::facts`): what was done, whose
    words, the times. The words are in a private file, `<home>/runs/<task>.json` (0600, whatever `tasks`
    says): what was heard, the reason, what was sent, and for the last 5 what the dispatcher was given
-   (24,000 bytes at most) and its exact answer (8,000), a line saying what was cut or is gone. They quote
+   (24,000 bytes at most), its exact answer (8,000) and what each look-up gave (9,000 each), a line saying what was cut or is gone. They quote
    other tasks' titles and the end of the conversation looked at: passes are hidden as they are sent
    (`pass::hide`), credential-shaped parts as they are written (`secrets`), and none is in the state,
    so no agent, device or client reads it there. The file goes when the task is dismissed, or 30 days
    after it was last written once its task's file is gone (at a start). Without it (gone, or another machine) the lines stay and say
    their text is not kept here. The dispatcher's standing instructions are not kept, and the line says so.
+
+   **On Codex.** A `dispatcher.md` with `runner: codex` answers Ask (`agents::asker`, `thread.rs`): one
+   `codex app-server` kept warm, a new ephemeral thread an ask, opened ahead, so no ask hears an earlier one.
+   Held three times: `isolatedDynamicTools` and no environment as the thread starts, refused unless its answer
+   says so; every request but the two look-ups refused here; an item of any other kind ends the ask, not tried again. Checked
+   2026-12-27 with codex-cli 0.179.0-alpha.3 against a stand-in API, in a home whose config was full access
+   with an `AGENTS.md`, a skill, hooks, an MCP server and a `notify` program: none was read or run, and 15
+   calls the stand-in made up (shell, patch, files, web, MCP, agents) were refused. The mode is experimental.
+   The config's model provider still counts: it is how the user signs in, and where the words go.
+   Real asks over made-up tasks, once each, median (range): `gpt-6-luna` at `low` 6 of 6 plain in 1.91 s
+   (1.22 to 2.16), 5 of 8 that need a look-up; `claude-haiku-5-5` 6 of 8. The misses looked nothing up.
+   Seven later asks a model, once each: `gpt-6.1-terra` and `gpt-6.2-sol` at `low` 5 right, Haiku 4, Luna 2.
+   So a file that names no `model:` runs Terra: as many right as Sol, a little faster. A small sample: it
+   does not tell those two apart. A file's own `model:` and `effort:` win.
 
    **What is shown is what is sent.** `remote_say_check` writes a message's text, and a new task's title and
    text, as they are drawn (`transcript::clean`: no escape or control character, hidden and reordering

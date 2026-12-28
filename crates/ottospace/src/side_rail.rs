@@ -5,6 +5,7 @@
 
 mod here;
 pub(crate) mod links;
+mod local;
 mod panel;
 mod places;
 mod review;
@@ -293,6 +294,7 @@ pub(crate) struct SideRail {
     diff: review::Diff,
     links: links::Asked,
     counts: places::Counts,
+    local: local::Reader,
     /// Some of them are still to be read.
     icons_due: bool,
     /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).
@@ -437,6 +439,7 @@ impl Workspace {
         self.rail_diff_tick(window, cx);
         self.rail_links_tick(window, cx);
         self.rail_places_tick(window, cx);
+        self.rail_local_tick(window, cx);
         if test_run() {
             return;
         }
@@ -959,8 +962,8 @@ impl Workspace {
             .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)));
         let Some((dir, files)): Option<(String, Rc<[File]>)> = self.city_for(At::Rail).map(|city| {
             // The change's own: its city may not light them (`city_layers`).
-            let files = self.model.city_change(At::Rail).map_or(&[][..], |change| change.files());
-            (city.dir.to_string(), Rc::from(files))
+            let files = self.model.rail_files().into_iter().cloned().collect();
+            (city.dir.to_string(), files)
         }) else {
             let list = self.rail_places_view(theme::BACKGROUND, cx).map(|list| {
                 let says = muted("This workspace has no checkout. Pick one to show here.".into());

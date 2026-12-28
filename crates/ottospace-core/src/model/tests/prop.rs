@@ -3575,7 +3575,30 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(28) {
+        Action::SideRail(match g.rng.below(29) {
+            28 => {
+                use crate::review::{File, Status};
+                let reading: Vec<String> = g.m.changes.keys().cloned().collect();
+                let root = g.one_of(&reading, |g| g.checkout());
+                let file = |path: &str, g: &mut Gen| File {
+                    path: path.into(),
+                    from: None,
+                    status: g.rng.pick(&[Status::Added, Status::Modified, Status::Removed]),
+                    added: 2,
+                    removed: 1,
+                    commits: 0,
+                    seen: g.rng.below(3).to_string(),
+                    binary: false,
+                };
+                let paths = ["src/a.rs", "src/main.rs", "new.md", "../x", ""];
+                let files = (0..g.rng.below(4)).map(|_| file(paths[g.rng.below(paths.len())], g)).collect();
+                Act::Local {
+                    root,
+                    head: g.rng.coin().then(|| "1".into()),
+                    files: (!g.rng.one_in(4)).then_some(files),
+                    cut: g.rng.coin(),
+                }
+            }
             27 => Act::MoveApp { app: g.rng.pick(&["Slack", "Notes", "Zoom"]).into(), to: g.rng.below(4) },
             26 => {
                 use crate::model::rail_uses::{End, Links, Of};
@@ -3623,8 +3646,9 @@ const MAKERS: &[Make] = &[
                     0 => Step::City { on: g.rng.coin() },
                     1 => Step::Tree { on: g.rng.coin() },
                     2 => Step::Expand,
-                    3 => Step::Folder { path },
-                    4 => Step::Done { path, folder: g.rng.coin() },
+                    3 if g.rng.coin() => Step::File { path, local: g.rng.coin() },
+                    3 => Step::Folder { path, local: g.rng.coin() },
+                    4 => Step::Done { path, folder: g.rng.coin(), local: g.rng.coin() },
                     7 => Step::DoneShown,
                     _ => Step::Keys { on: g.rng.coin() },
                 })
@@ -3756,7 +3780,7 @@ const MAKERS: &[Make] = &[
         };
         Action::AskBarRouted {
             id,
-            given: crate::dispatch::Given { text: g.text(), earlier: 0 },
+            given: crate::dispatch::Given { text: g.text(), ..Default::default() },
             answer: match g.rng.below(7) {
                 0 => Err("it took too long".into()),
                 1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
@@ -4206,7 +4230,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
     |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
-    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time(), unseen: g.rng.coin() },
+    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time() },
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
     |g| {
@@ -7510,6 +7534,9 @@ impl Run {
         // Words said into Ask are the user's own, kept at the mic's close (⌘⌘).
         let said_to_ask = matches!(action, Action::DictateClosed { .. })
             && m.dictation.as_ref().is_some_and(|on| on.target == crate::dictation::Target::Ask);
+        // Nothing said over an ask that waited: the same is asked again, never other words.
+        let waiting_ask =
+            m.ask_bar().filter(|_| origin != Origin::Socket).and_then(|bar| bar.back.as_ref()?.asked.clone());
         let setting_before = m.setting_asks.pending.clone();
         let agent_menu_before =
             m.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::Row(ListRow::Agent(_))));
@@ -8416,15 +8443,20 @@ impl Run {
         }
         // Only the user closes a workspace: no one else's step discards one, or takes one off the list,
         // but one it left with no task and no tab, which nothing could show again: one of no task, or
-        // one whose task the step took that had no tab before (seed 959).
+        // one whose task the step took that had no tab before (seed 959). A tick closes one with nothing in it
+        // (`spent_spaces`), its task, if it had one, done.
         if origin != Origin::User && !matches!(action, Action::RestoreLayout { .. } | Action::WorktreeAdded { .. }) {
             let now = listed(m);
+            let ticked = matches!(action, Action::Tick { .. });
             let stranded = |id: workbook::WorkbookId, task: Option<TaskId>, had_tabs: bool| {
                 task.is_none_or(|task| m.tasks.live(task).is_none() && !had_tabs)
                     && !m.tabs.iter().any(|t| t.space == Owner::Workbook { id })
             };
             let gone: Vec<&String> = (books_listed_before.iter())
                 .filter(|(uid, id, task, had_tabs)| !now.contains(uid) && !stranded(*id, *task, *had_tabs))
+                .filter(|(_, _, task, _)| {
+                    !(ticked && task.is_some_and(|id| m.tasks.get(id).is_none_or(|t| !t.undone())))
+                })
                 .map(|(uid, ..)| uid)
                 .collect();
             ensure!(gone.is_empty(), "{origin:?}'s {action:?} took workspaces {gone:?} off the list");
@@ -9731,14 +9763,15 @@ impl Run {
                     ensure!(!agents || (m.desktop().arrange && !front), "{origin:?}'s {action:?} moved {moves:?}");
                 }
                 // Only the user's own words from Ask go to the dispatcher.
-                Effect::AskDispatch { .. } => {
+                Effect::AskDispatch { words, .. } => {
+                    let again = waiting_ask.as_ref().is_some_and(|asked| asked.words == *words);
                     let ask = origin == Origin::User
                         && matches!(
                             action,
                             Action::AskBarSubmit { .. }
                                 | Action::AskBarOffer { offer: super::super::ask_bar::Offer::Pick(_), .. }
                         );
-                    ensure!(ask || said_to_ask, "{origin:?}'s {action:?} dispatched")
+                    ensure!(ask || said_to_ask || again, "{origin:?}'s {action:?} dispatched")
                 }
                 // The router warmed only as the user opens Ask or says anything.
                 Effect::AskWarm => {
@@ -11642,6 +11675,7 @@ fn code(sent: &Envelope) -> String {
         ("page", "crate::model::web::Page"),
         // An app's `applets::App`, a struct whose name a pane's kind also has.
         ("listed", "crate::applets"),
+        ("looks", "crate::dispatch"),
         ("app", "crate::applets"),
         ("about", "crate::applets"),
         ("start", "crate::applets::Start"),
@@ -11855,7 +11889,7 @@ fn code(sent: &Envelope) -> String {
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
         if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
-            || matches!(act, Act::Review(_) | Act::Read { .. } | Act::Linked { .. })
+            || matches!(act, Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Linked { .. })
         {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
@@ -12745,7 +12779,7 @@ fn an_asks_filed_task_leaves_the_users_box() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "x".into(), at: 0, unseen: false }.sent_by(Origin::User),
+        Action::SayToggle { id: "x".into(), at: 0 }.sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
         Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System),
     ])
@@ -17727,13 +17761,24 @@ fn a_users_pr_click_may_open_a_web_pane() {
     .unwrap();
 }
 
+/// Esc over more said to an ask that waits: that ask alone is asked again.
+#[test]
+fn seed_275_esc_over_an_ask_that_waits_asks_it_again() {
+    replay(&[
+        Action::AskBarSubmit { text: "zoom left".into() }.sent_by(Origin::User),
+        Action::SayToggle { id: "d2".into(), at: 1000001 }.sent_by(Origin::User),
+        Action::AskBarKey { enter: false, chord: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A dispatcher's answer from any origin but the socket's may tell its failure, as the model
 /// refuses only the socket's (`SHELLS_ALONE`) (seed 791).
 #[test]
 fn seed_791_a_routed_failure_is_told() {
     replay(&[
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "d".into(), at: 60000, unseen: false }.sent_by(Origin::User),
+        Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
         Action::AskBarRouted { id: 1, answer: Err("it took too long".into()), given: Default::default() }
             .sent_by(Origin::User),
     ])
