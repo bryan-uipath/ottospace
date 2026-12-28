@@ -237,8 +237,9 @@ impl Model {
     /// hover goes on to what it waits for, or goes with its place.
     pub(super) fn settle_language(&mut self, effects: &mut Vec<Effect>) {
         if !self.features.on(Feature::Language) {
-            let Language { places, servers, hover, .. } = &mut self.language;
-            (places.clear(), servers.clear(), *hover = None);
+            self.language.places.clear();
+            self.language.servers.clear();
+            self.language.hover = None;
             return;
         }
         let keyboard = self.keyboard_viewer();
