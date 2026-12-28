@@ -1678,6 +1678,16 @@ pub enum Action {
     CallHeard {
         in_call: bool,
     },
+    /// Whose agents' commands load the Mac, and whether it is busy, on each change (`full_speed`). The
+    /// shell's alone.
+    WorkHeard {
+        heavy: Vec<spaces::Owner>,
+        busy: bool,
+    },
+    /// The user's push of slowed work to full speed, or its end (`full_speed::Work::id`).
+    WorkPush {
+        work: u32,
+    },
     /// Draw the Curtain over ottospace: the user's palette command or menu item.
     CurtainDraw {
         now: u64,
@@ -4928,6 +4938,8 @@ impl Action {
             | Action::AwakeUnlocked { .. }
             | Action::CallMode { .. }
             | Action::CallHeard { .. }
+            | Action::WorkHeard { .. }
+            | Action::WorkPush { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
@@ -5338,6 +5350,8 @@ impl Action {
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CallMode { .. } | Action::CallHeard { .. } => None,
+            // The flag is the ranking's alone: a call's slowed work is listed and pushed without it.
+            Action::WorkHeard { .. } | Action::WorkPush { .. } => None,
             Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -8136,6 +8150,9 @@ pub struct Model {
     /// Whether agents' commands give way to a call (`call_mode`).
     #[serde(skip)]
     pub call_mode: crate::call_mode::CallMode,
+    /// The work that loads the Mac, and what the user pushed (`full_speed`).
+    #[serde(skip)]
+    pub full_speed: crate::full_speed::FullSpeed,
     /// What the code city shows (`city_layers`).
     #[serde(skip)]
     pub city_layers: crate::city_layers::Layers,
@@ -8632,6 +8649,7 @@ impl Default for Model {
             city_layers: Default::default(),
             awake: crate::awake::Awake::default(),
             call_mode: crate::call_mode::CallMode::default(),
+            full_speed: crate::full_speed::FullSpeed::default(),
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
@@ -9205,6 +9223,8 @@ impl Model {
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
             Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::CallHeard { .. } if origin != Origin::System => Some(crate::call_mode::CALL_SHELLS),
+            Action::WorkHeard { .. } if origin != Origin::System => Some(crate::full_speed::LOAD_SHELLS),
+            Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
             Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -9359,6 +9379,8 @@ impl Model {
             {
                 Some(crate::call_mode::USERS_ALONE)
             }
+            // A task's menu pushes its work, as `WorkPush`: the user's alone.
+            Action::RowMenuChoose { index } if self.menu_pushes(*index) => Some(crate::call_mode::USERS_ALONE),
             // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
                 Some(crate::city_layers::USERS_ALONE)
@@ -13701,6 +13723,11 @@ impl Model {
             Action::CallMode { mode } => self.set_call_mode(mode, effects),
             Action::CallHeard { in_call } if !self.by_user => self.call_mode.in_call = in_call,
             Action::CallHeard { .. } => {}
+            Action::WorkHeard { heavy, busy } if !self.by_user => {
+                self.work_heard(crate::full_speed::Heard { heavy, busy })
+            }
+            Action::WorkHeard { .. } => {}
+            Action::WorkPush { work } => self.push_work(work),
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             Action::CurtainPoint { now, dx, dy } => self.curtain_point(now, dx, dy),
@@ -17230,6 +17257,7 @@ impl Model {
             pr,
             glyph,
             worktree,
+            pace: self.task_pace(task.id).map(|(_, pace)| pace),
             pending,
             more,
             needs,
@@ -20051,6 +20079,8 @@ mod tests {
         Action::AwakeUnlocked { .. },
         Action::CallMode { .. },
         Action::CallHeard { .. },
+        Action::WorkHeard { .. },
+        Action::WorkPush { .. },
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
         Action::CurtainPoint { .. },
@@ -20865,6 +20895,8 @@ mod tests {
             Action::AwakeUnlocked { on: false },
             Action::CallMode { mode: crate::call_mode::Mode::On },
             Action::CallHeard { in_call: true },
+            Action::WorkHeard { heavy: Vec::new(), busy: true },
+            Action::WorkPush { work: 1 },
             Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
@@ -22297,6 +22329,8 @@ mod tests {
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
+                    Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -33869,6 +33903,8 @@ mod tests {
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
+                    Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {

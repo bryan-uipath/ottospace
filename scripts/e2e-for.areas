@@ -90,7 +90,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(sessions|strays|activity|cadence|station|snapshot|claude|codex|spent)(\.rs|/) session|dial|watched|stray|tool_rows|native_conversation|page_header
 /src/(.*/)?(tasks|new_task|pickers|progress|list|later|later_start|calls)(\.rs|/)                    tasks_|task_|new_task|boxs_pickers|a_done_row|inbox|later_asks|with_later
 /src/(.*/)?awake(\.rs|/)|^crates/ottospace-mac/src/power\.rs$                 keeps_the_mac_awake
-/src/(.*/)?call_mode(\.rs|/)                                                  call_mode
+/src/(.*/)?(call_mode|full_speed)(\.rs|/)                                     call_mode|full_speed
 /src/curtain(\.rs$|/)|^crates/ottospace-mac/src/auth\.rs$                               the_curtain
 /src/(.*/)?(finish|seal)(\.rs|/)                                             done|seal
 /src/model/needs\.rs                                                          cmd_j|a_session_send|a_proposed_setting

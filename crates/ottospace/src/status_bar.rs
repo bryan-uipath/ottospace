@@ -10,11 +10,14 @@ use gpui::{AnyView, Context, Div, FontWeight, Rems, Stateful, TextRun, Window, d
 use ottospace_core::activity::{Level, ago};
 use ottospace_core::awake::{Hold, Mode, Power};
 use ottospace_core::features::Feature;
+use ottospace_core::full_speed::{Heard, Pace, Watch};
 use ottospace_core::limits::{Bar, Shown};
 use ottospace_core::load::{Heat, cores_text, ram_text};
 use ottospace_core::model::Owner;
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::status_bar::{self, Agents, Fit, Heavy, Holder, LimitsForm, Meeting, Part, Place, Usage, Widths};
+use ottospace_core::status_bar::{
+    self, Agents, Fit, Heavy, Holder, LimitsForm, Meeting, Part, Place, Root, Usage, Widths,
+};
 use ottospace_core::tasks::Group;
 use ottospace_core::{Action, Kind, theme};
 
@@ -113,14 +116,16 @@ pub struct UsageReader {
     reads: Receiver<Sample>,
     /// The power source and the battery's charge, sent when either changed; none in a test run.
     pub(crate) power: Receiver<(Power, Option<u8>)>,
-    /// The processes to weigh, by the space they count toward: set from the main thread.
-    roots: std::sync::Arc<std::sync::Mutex<Vec<(Owner, i32)>>>,
+    /// The processes to weigh, and to slow: set from the main thread.
+    roots: std::sync::Arc<std::sync::Mutex<Vec<Root>>>,
     /// Whether the network is read (`network_usage`): set from the main thread.
     network: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Whether agents' commands give way to a call (`call_mode`): set from the main thread.
     slow: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Whether a call is on, sent on a change; none in a test run.
     pub(crate) call: Receiver<bool>,
+    /// Whose agents' commands load the Mac, sent on a change (`full_speed`).
+    pub(crate) work: Receiver<Heard>,
     /// How many processes are slowed.
     slowed: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     _alive: Sender<()>,
@@ -131,7 +136,7 @@ impl UsageReader {
         let (alive, stop) = std::sync::mpsc::channel::<()>();
         let (done, reads) = std::sync::mpsc::channel();
         let (powered, power) = std::sync::mpsc::channel();
-        let roots = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(Owner, i32)>::new()));
+        let roots = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Root>::new()));
         let weighing = roots.clone();
         let network = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let networked = network.clone();
@@ -140,6 +145,7 @@ impl UsageReader {
         let slowed = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counted = slowed.clone();
         let (heard, call) = std::sync::mpsc::channel();
+        let (weighed, work) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let mut last_power = None;
             let mut read_power = move || {
@@ -161,6 +167,7 @@ impl UsageReader {
             let cores = std::thread::available_parallelism().map_or(1, usize::from);
             let mut moved = ottospace_mac::network::Sampler::default();
             let mut sent = None;
+            let (mut watch, mut last_work) = (Watch::default(), Heard::default());
             let (mut last_call, mut giving) = (false, crate::call_mode::GivesWay::default());
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = stop.recv_timeout(USAGE_EVERY) {
                 if system {
@@ -173,13 +180,20 @@ impl UsageReader {
                 }
                 let mut usage = if system { sampler.sample() } else { Usage::default() };
                 let roots = weighing.lock().map(|roots| roots.clone()).unwrap_or_default();
-                let pids: Vec<i32> = roots.iter().map(|(_, pid)| *pid).collect();
+                let pids: Vec<(i32, bool)> = roots.iter().map(|root| (root.pid, root.slow)).collect();
                 let count = giving.sweep(&pids, slowing.load(std::sync::atomic::Ordering::Relaxed));
                 counted.store(count, std::sync::atomic::Ordering::Relaxed);
                 let now = ottospace_mac::process::ticks();
-                let (spaces, trees): (Vec<_>, Vec<_>) =
-                    roots.into_iter().map(|(space, pid)| (space, ottospace_mac::process::tree(pid))).unzip();
+                let trees: Vec<_> = roots.iter().map(|root| ottospace_mac::process::tree(root.pid)).collect();
                 let cpu = shares.since(now, cores, &trees);
+                let load = if system { usage.cpu } else { test_usage().cpu };
+                let work = watch.look(&crate::call_mode::loads(&roots, &trees, &cpu), load);
+                if last_work != work {
+                    last_work = work.clone();
+                    let _ = weighed.send(work);
+                    ottospace_mac::wake::nudge();
+                }
+                let spaces: Vec<Owner> = roots.into_iter().map(|root| root.space).collect();
                 // A test run reaches no network: its terminals' loopback counts, the Mac's rates do not.
                 let rates = if networked.load(std::sync::atomic::Ordering::Relaxed) {
                     moved.sample(!system)
@@ -222,7 +236,7 @@ impl UsageReader {
                 }
             }
         });
-        Self { reads, power, roots, network, slow, call, slowed, _alive: alive }
+        Self { reads, power, roots, network, slow, call, work, slowed, _alive: alive }
     }
 }
 
@@ -720,10 +734,15 @@ impl Workspace {
     /// when Off. A click opens its menu.
     fn call_segment(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let call = self.model.call_mode;
-        let color = if call.on() { theme::APP } else { theme::MUTED };
+        let slowed = self.model.paced().iter().filter(|(_, pace)| *pace == Pace::Slowed).count();
+        let color = if call.on() || slowed > 0 { theme::APP } else { theme::MUTED };
         let off = call.mode == ottospace_core::call_mode::Mode::Off;
         let path = if off { "icons/phone-off.svg" } else { "icons/phone.svg" };
-        let tip = if call.on() { "Call mode: agents' commands run slower" } else { "Call mode" };
+        let tip = match slowed {
+            _ if call.on() => "Call mode: agents' commands run slower".to_string(),
+            0 => "Call mode".into(),
+            n => format!("The Mac is busy: {n} slowed, the most urgent at full speed"),
+        };
         div()
             .id("status-call")
             .relative()
@@ -731,7 +750,7 @@ impl Workspace {
             .cursor_pointer()
             .child(svg().path(path).size(px(12.)).text_color(rgb(color)))
             .child(self.controls.mark("status:call"))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.into()))))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
             .on_click(cx.listener(|this, _, window, cx| this.click_status("call", window, cx)))
     }
 
@@ -871,6 +890,7 @@ impl Workspace {
                 "rect": self.controls.bounds("status:call").map(crate::rect),
                 "mode": self.model.call_mode.mode,
                 "on": self.model.call_mode.on(),
+                "paced": self.model.paced().into_iter().map(|(_, pace)| pace).collect::<Vec<_>>(),
                 "slowed": self.usage_reader.as_ref().map_or(0, |r| r.slowed.load(std::sync::atomic::Ordering::Relaxed)),
             }),
             "shrink": fit.steps(),
