@@ -720,6 +720,8 @@ impl Model {
                 view.file = Some(to.to_string());
                 view.caret = view.caret.as_ref().map(|c| c.within(&doc.buffer));
                 recounted(view, &doc.buffer);
+                // `text` may be shorter than what was on show: no further than its end.
+                view.top = view.top.min(view.most.unwrap_or(view.top));
             }
         }
         self.buffers.insert(to.to_string(), doc);
@@ -980,9 +982,12 @@ impl Model {
         let shown = selection.map(|sel| crate::caret::Caret::span(sel.start, sel.end, None));
         let [first, last] = shown.as_ref().unwrap_or(caret).lines(&doc.buffer);
         let picked = if (first..=last).contains(&line) { [first, last.min(view.rows() - 1)] } else { [line, line] };
-        view.select = Some(picked);
-        // Vim's Visual ends as a command takes its lines, the caret where it was.
-        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual()) {
+        // A diff's from its anchor to its caret, which stays there.
+        let up = view.diff && caret.head < caret.anchor;
+        view.select = Some(if up { [picked[1], picked[0]] } else { picked });
+        // Vim's Visual ends as a command takes its lines, the caret where it was; a diff's is the rows picked
+        // (`settle_diff_carets`), and ends as the comment is kept.
+        if let Some(vim) = view.vim.as_mut().filter(|vim| vim.mode.visual() && !view.diff) {
             vim.mode = crate::vim_edit::Mode::Normal;
             view.caret = Some(Caret::at(caret.head));
         }
@@ -1040,6 +1045,16 @@ mod tests {
 
     fn keys(m: &mut Model, keys: &[&str]) -> Vec<Effect> {
         keys.iter().flat_map(|key| m.update(Action::ViewerKey { key: key.to_string() })).collect()
+    }
+
+    #[test]
+    fn a_page_moved_with_a_shorter_text_scrolls_no_further_than_its_end() {
+        let long: String = (0..100).map(|n| format!("line {n}\n")).collect();
+        let (mut m, id) = opened(&long);
+        m.update(Action::ViewerScrolled { pane: id, top: 90, most: 90, page: 10 }.sent_by(Origin::System));
+        let file = m.viewers[&id].file.clone().unwrap();
+        m.page_moved(&file, "/p/README.md", "one\ntwo\n", None, &mut Vec::new());
+        assert_eq!((m.viewers[&id].top, m.viewers[&id].most), (0, Some(0)));
     }
 
     /// Undo takes back lines the view was scrolled to: the shell is told where the caret is, as its own

@@ -636,12 +636,14 @@
     slipCard.appendChild(head);
     if (s.steps.length) slipCard.appendChild(rounds(s.steps));
     if (s.replies) slipCard.appendChild(slipPart(el("div", "slip-note", s.replies), "replies"));
+    if (s.about) slipCard.appendChild(slipPart(el("div", "slip-note about", s.about), "about"));
     let heard = null;
     if (listening) {
-      heard = slipCard.appendChild(slipPart(el("div", "heard live", s.heard), "heard"));
+      heard = slipCard.appendChild(slipPart(el("div", "heard live slip-field", s.heard), "heard"));
       if (s.guess) heard.appendChild(el("i", null, (s.heard ? " " : "") + s.guess));
+      heard.appendChild(el("span", "caret"));
       if (!s.heard && !s.guess) heard.appendChild(el("i", null, "Say what you need: work to start, a message, an idea…"));
-    } else if (asking) slipCard.appendChild(el("div", "heard", "“" + s.heard + "”"));
+    } else if (asking && s.heard) slipCard.appendChild(el("div", "heard slip-field", s.heard));
     if (s.lines.length) slipCard.appendChild(lineList(s.lines, "ask:" + s.id, n => "ask-slip:line:" + n)).dataset.ask = s.id;
     // The foot, on every step: what can be done, each with its key, and how long it stays.
     const f = el("div", "slip-foot");
@@ -1253,6 +1255,15 @@
   function draft(f) {
     const t = f.draft;
     const box = ctl(el("span", "text" + (t.keys ? " keys" : "")), "talk:field");
+    // Words being dictated, at the caret as they will land: the draft has them once kept.
+    const said = t.said && (t.said.settled || t.said.guess) ? t.said : null;
+    const heard = before => {
+      const v = ctl(el("span", "heard", (/\S$/.test(before) ? " " : "") + said.settled), "talk:heard");
+      if (said.guess) v.appendChild(el("i", null, (said.settled ? " " : "") + said.guess));
+      box.appendChild(v);
+      box.appendChild(ctl(el("span", "caret"), "talk:caret"));
+    };
+    if (!t.text && said) { heard(""); return box; }
     if (!t.text) {
       box.classList.add("empty");
       box.appendChild(ctl(el("span", "caret"), "talk:caret"));
@@ -1269,7 +1280,8 @@
     const cuts = [...new Set([0, s0, s1, m0, m1, t.caret, t.text.length, ...tags.flatMap(g => [g[0], g[1]])].filter(c => c >= 0 && c <= t.text.length))].sort((a, b) => a - b);
     for (let i = 0; i < cuts.length; i++) {
       const at = cuts[i];
-      if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
+      if (said) { if (at === s1) heard(t.text.slice(0, s0)); }
+      else if (at === t.caret) box.appendChild(ctl(el("span", s0 === s1 ? "caret" : "caret hide"), "talk:caret"));
       if (i + 1 >= cuts.length) break;
       const part = t.text.slice(at, cuts[i + 1]);
       const tag = tagAt(at);

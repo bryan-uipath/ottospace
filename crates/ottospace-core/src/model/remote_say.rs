@@ -63,7 +63,7 @@ pub(crate) fn task_of(words: &str, context: &Context) -> Decision {
 }
 
 /// The router's one decision, as the device reads it back.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Decision {
     /// A new task, as the new-task box's ↵ files it.
@@ -94,6 +94,14 @@ pub enum Decision {
     /// Which task: a question and the open tasks it may mean. A pick says the words again, that
     /// task looked at.
     Ask { text: String, tasks: Vec<TaskId> },
+    /// A setting of ottospace's, `value` as JSON text. Ask's alone, as the next two.
+    Setting { key: String, value: String },
+    /// Windows on the desktop opened, placed or tiled.
+    #[serde(skip)]
+    Windows(super::ask_bar::Intent),
+    /// A command of ottospace's own (`ask_here::command`).
+    /// `at`: the pane that had the focus as it was asked; one that closes acts on no other.
+    Command { command: crate::commands::Command, at: Option<super::PaneId> },
     /// Nothing to do, or unsure: why.
     #[serde(rename = "none")]
     Nothing { why: String },
@@ -214,6 +222,28 @@ impl Decision {
                     None => malformed(),
                 }
             }
+            Some("setting") => match (text("key"), said.get("value")) {
+                (Some(key), Some(value)) if !value.is_null() => Decision::Setting { key, value: value.to_string() },
+                _ => malformed(),
+            },
+            Some("command") => match text("id").as_deref().map(super::ask_here::command) {
+                Some(Some(command)) => Decision::Command { command, at: None },
+                _ => nothing("no such command to run from here"),
+            },
+            Some("windows") => {
+                let apps = match said.get("apps") {
+                    None | Some(Value::Null) => Some(Vec::new()),
+                    Some(apps) => apps
+                        .as_array()
+                        .and_then(|apps| apps.iter().map(|app| Some(app.as_str()?.to_string())).collect()),
+                };
+                match (text("act"), apps, optional("side")) {
+                    (Some(act), Some(apps), Ok(side)) => {
+                        super::ask_here::windows(&act, apps, side.as_deref()).map_or_else(malformed, Decision::Windows)
+                    }
+                    _ => malformed(),
+                }
+            }
             Some("none") => Decision::Nothing {
                 why: crate::spoken::one_line(&text("why").unwrap_or_default()).chars().take(MAX_NOTE).collect(),
             },
@@ -225,6 +255,8 @@ impl Decision {
     pub fn allowed(&self, grants: Grants) -> bool {
         match self {
             Decision::NewTask { .. } | Decision::Idea { .. } | Decision::Todo { .. } => grants.start,
+            // Ask's alone: `remote_say_decide` refuses a device's.
+            Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } => grants.start,
             Decision::Message { .. } => grants.answer,
             // Its words come from what a reader reads.
             Decision::Reply { .. } => grants.read,
@@ -384,6 +416,8 @@ impl Model {
             input.push_str(&format!("this Mac: {}\n", self.here_said()));
             input.push_str(&format!("machines: {}\n", self.remote_say_machines().join("; ")));
             input.push_str(if self.projects.on { "ideas: yes\nto-dos: yes\n" } else { "ideas: no\nto-dos: no\n" });
+            input.push_str(&format!("windows of: {}\n", self.ask_windows_said()));
+            input.push_str(&self.ask_here_said());
         }
         input
     }
@@ -591,6 +625,9 @@ impl Model {
                 }
                 Decision::Reply { task: task.filter(|id| self.tasks.live(*id).is_some()), text }
             }
+            here @ (Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. }) => {
+                self.ask_here_check(here)
+            }
             nothing @ Decision::Nothing { .. } => nothing,
         }
     }
@@ -662,6 +699,19 @@ impl Model {
                 choices: vec![],
                 trust: Trust::of(decision),
             },
+            Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } => {
+                let (title, text) = self.ask_here_shown(decision);
+                Shown {
+                    action: "here",
+                    task: None,
+                    title: Some(title),
+                    text,
+                    route: None,
+                    body: None,
+                    choices: vec![],
+                    trust: Trust::of(decision),
+                }
+            }
             Decision::Nothing { why } => Shown {
                 action: "none",
                 task: None,
@@ -751,6 +801,13 @@ impl Model {
             Decision::Idea { .. } if !ask => nothing("ideas are kept from ottospace's own Ask"),
             Decision::Idea { .. } => Decision::Idea { text: whole.to_string() },
             Decision::Todo { .. } if !ask => nothing("to-dos are added from ottospace's own Ask"),
+            Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } if !ask => {
+                nothing("ottospace itself changes only from its own Ask")
+            }
+            Decision::Command { command, .. } => match self.ask_here_stands(command, words) {
+                Some(stands) => Decision::Reply { task: None, text: stands.into() },
+                None => Decision::Command { command, at: context.pane },
+            },
             decision => decision,
         };
         // A machine only where the router was told them: a device's task runs on this Mac.
@@ -818,6 +875,9 @@ impl Model {
             Decision::Idea { .. } => true,
             // As an idea, in the user's words cut short; others, or a no left out, wait for a yes.
             Decision::Todo { text } => !unsure && of_words(text, whole) && (says_no(text) || !says_no(whole)),
+            here @ (Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. }) => {
+                !refuses && Self::ask_here_applies(here, whole)
+            }
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
         // What they said goes as they said it, an emoji's joiners too: the check cleaned it for a
@@ -1031,7 +1091,7 @@ fn adds_tag(title: &str, words: &str) -> bool {
 }
 
 /// The words, lowercase, split at anything but letters, digits and `'`.
-fn lower_words(words: &str) -> Vec<String> {
+pub(super) fn lower_words(words: &str) -> Vec<String> {
     words
         .to_lowercase()
         .replace('’', "'")
@@ -1108,7 +1168,7 @@ fn same_words(a: &str, b: &str) -> bool {
 }
 
 /// Every word of `title` is one of `words`, case aside.
-fn of_words(title: &str, words: &str) -> bool {
+pub(super) fn of_words(title: &str, words: &str) -> bool {
     let bare = |text: &str| -> Vec<String> {
         text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(str::to_lowercase).collect()
     };
