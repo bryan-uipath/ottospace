@@ -4995,18 +4995,21 @@ esac
 fn ask_steps_through_the_kept_router_started_as_it_opens() {
     use std::os::unix::fs::PermissionsExt;
     let (root, _record, mut env) = native_setup("ask-warm", &[], &[]);
-    let (kept, starts) = (root.join("kept"), root.join("starts"));
+    // It answers the slow question once `hold` is gone: the page paints when it can.
+    let (kept, starts, hold) = (root.join("kept"), root.join("starts"), root.join("hold"));
+    std::fs::write(&hold, "").unwrap();
     let script = format!(
         r#"#!/bin/sh
 echo started >> '{}'
 n=0
 while IFS= read -r line; do
   n=$((n + 1))
-  case "$line" in *slow*) sleep 2 ;; esac
+  case "$line" in *slow*) while [ -e '{}' ]; do sleep 0.05; done ;; esac
   printf '{{"type":"result","is_error":false,"result":"{{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"Warm reply %s\\"}}"}}\n' "$n"
 done
 "#,
-        starts.display()
+        starts.display(),
+        hold.display()
     );
     std::fs::write(&kept, script).unwrap();
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -5026,21 +5029,21 @@ done
         json!({"escape": true, "enter": false, "send": false, "dismiss": true, "hold": false})
     );
     // The page's card: the native one, until it paints, has no room round it.
-    let slip_width = |s: &Value| s["ask_rects"]["slip"]["box"].as_array().and_then(|r| r.get(2)?.as_f64());
+    let slip_width = |s: &Value, step: &str| {
+        let slip = &s["ask_rects"]["slip"];
+        slip["box"][2].as_f64().filter(|_| slip["step"] == step)
+    };
     let asking = otto.wait_for("the page's card", |o| {
         let s = state(o);
-        let width = slip_width(&s).filter(|_| s["ask_rects"]["slip"]["step"] == "asking")?;
-        (s["ask_bar"]["step"]["secs"].as_u64() >= Some(1)).then_some(width)
+        slip_width(&s, "asking").filter(|_| s["ask_bar"]["step"]["secs"].as_u64() >= Some(1))
     });
+    std::fs::remove_file(&hold).unwrap();
     let answered = otto.wait_for("the reply", |o| {
         let ask = state(o)["ask_bar"].clone();
         (ask["said"] == "Warm reply 1").then_some(ask)
     });
     assert_eq!(answered["step"], json!({"name": "outcome", "here": false}), "{answered}");
-    let width = otto.wait_for("the outcome drawn", |o| {
-        let s = state(o);
-        slip_width(&s).filter(|_| s["ask_rects"]["slip"]["step"] == "answer")
-    });
+    let width = otto.wait_for("the outcome drawn", |o| slip_width(&state(o), "answer"));
     assert_eq!(width, asking, "one width at every step");
     // The next ask: the same process, its second turn; warmed once.
     otto.call(json!({"cmd": "ask_bar", "text": "a quick one"}));
@@ -5083,16 +5086,18 @@ fn an_ask_put_in_the_background_goes_on_in_a_task_of_its_own() {
     use std::os::unix::fs::PermissionsExt;
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
     let (root, _record, mut env) = native_setup("ask-moved", &fixtures, &[]);
-    let router = root.join("router");
+    // It answers once `hold` is gone: the page paints when it can.
+    let (router, hold) = (root.join("router"), root.join("hold"));
+    std::fs::write(&hold, "").unwrap();
     let script = r#"#!/bin/sh
 in=$(cat)
 case "$in" in
   *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login"}' ;;
-  *'<words>tell it to hurry</words>'*) sleep 2; t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
-  *) sleep 2; echo '{"do":"reply","task":null,"text":"Nothing waits on you."}' ;;
+  *'<words>tell it to hurry</words>'*) while [ -e 'HOLD' ]; do sleep 0.05; done; t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
+  *) while [ -e 'HOLD' ]; do sleep 0.05; done; echo '{"do":"reply","task":null,"text":"Nothing waits on you."}' ;;
 esac
 "#;
-    std::fs::write(&router, script).unwrap();
+    std::fs::write(&router, script.replace("HOLD", hold.to_str().unwrap())).unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
     let otto = launch_env("ask-moved", &env);
@@ -5126,6 +5131,7 @@ esac
     press(&otto, "later");
     let moved = otto.wait_for("the ask's task", |o| task(o, "what waits on me?"));
     assert_eq!((&moved["state"], &moved["dispatched"]), (&json!("running"), &json!(true)), "{moved}");
+    std::fs::remove_file(&hold).unwrap();
     otto.wait_for("the reply landed", |o| task(o, "what waits on me?").filter(|t| t["state"] == "done"));
     otto.wait_for("its toast", |o| {
         let cards = o.drawn()["toast"]["cards"].as_array().cloned().unwrap_or_default();
@@ -5135,8 +5141,10 @@ esac
     assert!(task(&otto, "never mind this").is_none() && task(&otto, "nor this").is_none());
 
     // The router's words: a proposal; the task needs you.
+    std::fs::write(&hold, "").unwrap();
     otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
     press(&otto, "later");
+    std::fs::remove_file(&hold).unwrap();
     let hurry =
         otto.wait_for("the proposal waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
     // Its row opens its preamble, with Send (⌘J goes there too: a core test). A client's click sends nothing.
@@ -5167,16 +5175,17 @@ fn a_dispatchers_block_is_above_the_message_it_sent() {
         [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted.")), ("turn3.jsonl", said("Rebased."))];
     let extra = [];
     let (root, _record, mut env) = native_setup("ask-block", &fixtures, &extra);
-    let router = root.join("router");
+    // It answers once `hold` is gone: the page paints when it can.
+    let (router, hold) = (root.join("router"), root.join("hold"));
     let script = r#"#!/bin/sh
 in=$(cat)
 t=$(printf '%s\n' "$in" | sed -n 's/^looking at: task \([0-9]*\).*/\1/p')
 case "$in" in
-  *'<words>hurry up</words>'*) sleep 2; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"hurry up\",\"why\":\"Secretwhy.\"}" ;;
-  *) sleep 2; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main.\"}" ;;
+  *'<words>hurry up</words>'*) while [ -e 'HOLD' ]; do sleep 0.05; done; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"hurry up\",\"why\":\"Secretwhy.\"}" ;;
+  *) while [ -e 'HOLD' ]; do sleep 0.05; done; echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Rebase onto main.\"}" ;;
 esac
 "#;
-    std::fs::write(&router, script).unwrap();
+    std::fs::write(&router, script.replace("HOLD", hold.to_str().unwrap())).unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -5189,6 +5198,7 @@ esac
     otto.wait_for("its turn drawn", |o| (page(o)["rows"]["says"] == 1 && page(o)["ready"] == true).then_some(()));
     // Asked with its conversation open, then put away: it goes on in a task of its own.
     let moved = |o: &Otto, words: &str| {
+        std::fs::write(&hold, "").unwrap();
         o.call(json!({"cmd": "ask_bar", "text": words}));
         // The card as the page draws it (`ask_slip`): Finish in background, the user's click alone.
         let later = o.wait_for("Finish in background", |o| {
@@ -5196,6 +5206,8 @@ esac
             (rects["slip"]["step"] == "asking").then(|| rect(&rects["slip"]["later"]))
         });
         o.user_click(at(later, 0.5, 0.5));
+        o.wait_for("the card gone", |o| o.call(json!({"cmd": "state"}))["ask_bar"].is_null().then_some(()));
+        std::fs::remove_file(&hold).unwrap();
     };
     moved(&otto, "hurry up");
     let blocks = |o: &Otto| page(o)["dispatched"].as_array().cloned().unwrap_or_default();
@@ -5268,10 +5280,11 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     let fixture = root.join("heard.jsonl");
     std::fs::write(&fixture, "{\"after_ms\":50,\"settled\":\"tell the rebase\",\"volatile\":\"to hurry\"}\n").unwrap();
     // The dispatcher's own words to task 1: held for Send.
-    let router = root.join("router");
+    let (router, hold) = (root.join("router"), root.join("hold"));
+    std::fs::write(&hold, "").unwrap();
     std::fs::write(
         &router,
-        "#!/bin/sh\ncat >/dev/null\nsleep 2\necho '{\"do\":\"message\",\"task\":1,\"text\":\"Rebase onto main.\"}'\n",
+        "#!/bin/sh\ncat >/dev/null\nwhile [ -e \"$(dirname \"$0\")/hold\" ]; do sleep 0.05; done\necho '{\"do\":\"message\",\"task\":1,\"text\":\"Rebase onto main.\"}'\n",
     )
     .unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -5304,6 +5317,7 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     let edge = |slip: &Value| (rect(&slip["box"])[1], rect(&slip["box"])[2]);
     let asking = at_step(&otto, "asking");
     assert_eq!(edge(&asking), edge(&listening), "{asking} {listening}");
+    std::fs::remove_file(&hold).unwrap();
     let held = at_step(&otto, "held");
     assert_eq!(edge(&held), edge(&listening), "{held} {listening}");
     // A message may be a new task instead: the card offers it.
