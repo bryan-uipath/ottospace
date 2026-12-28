@@ -29736,7 +29736,7 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
     assert_eq!(
         on["ask_bar"]["keys"],
-        json!({"escape": true, "enter": true, "send": false, "dismiss": false, "hold": true}),
+        json!({"escape": true, "enter": true, "send": false, "dismiss": true, "hold": true}),
         "{}",
         on["ask_bar"]
     );

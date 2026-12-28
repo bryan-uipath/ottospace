@@ -137,7 +137,9 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
     let whose = if ask.own { "your words, unchanged" } else { "you pressed Send" };
     match &ask.did {
         Did::Held { text, todo } => {
-            lines.push(its(text, LineLook::Why));
+            // The user's own words back: why it asks, not a line that calls them its own.
+            let theirs = text.trim() == ask.words.trim();
+            lines.push(if theirs { why() } else { its(text, LineLook::Why) });
             if card {
                 lines.push(Line { time: String::new(), ..line("editor", clean(todo), "once you press Send", 0) });
             }
@@ -373,7 +375,10 @@ impl Model {
             Did::Sent { .. } => ("has it", StepState::Done),
             _ => ("gets it", StepState::Todo),
         };
-        (steps(&ask.did, Step::new(format!("{to} {name}"), state)), lines(ask, to, None, Vec::new()))
+        let mut steps = steps(&ask.did, Step::new(format!("{to} {name}"), state));
+        // A snooze: no agent gets it.
+        steps.truncate(if to.is_empty() { 2 } else { steps.len() });
+        (steps, lines(ask, to, None, Vec::new()))
     }
 
     /// `run` kept with task `id`, its block open until the user leaves the conversation.
