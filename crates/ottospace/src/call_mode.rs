@@ -50,7 +50,7 @@ impl GivesWay {
             }
         } else {
             let slowed = under.into_iter().filter(|pid| process::in_background(*pid));
-            // Held until none is found: one may start while its parent is put back.
+            // Held until none is found: one may start, or exec, while it is put back.
             if slowed.filter(|pid| process::set_background(*pid, false)).count() == 0 {
                 self.held.clear();
             }
@@ -134,9 +134,12 @@ mod tests {
         let child = pid();
         assert!(process::in_background(child));
         assert_eq!(gives.sweep(&[root], true), 2, "both held, under no agent now");
-        gives.sweep(&[root], false);
+        // Again until none is found: one put back as it execs is in the background after.
+        assert!((0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            gives.sweep(&[root], false) == 0
+        }));
         assert!(!process::in_background(command) && !process::in_background(child));
-        assert_eq!(gives.sweep(&[root], false), 0);
         Command::new("/bin/kill").args([child.to_string(), command.to_string()]).status().unwrap();
         shell.wait().unwrap();
     }

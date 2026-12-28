@@ -15468,6 +15468,10 @@ fn the_cup_in_the_status_bar_picks_what_keeps_the_mac_awake() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn call_mode_slows_what_agents_run_and_puts_it_back() {
+    // An agent running this in a call: all of it is in the background already.
+    if ottospace_mac::process::in_background(std::process::id() as i32) {
+        return eprintln!("skipped: call mode slows this test run");
+    }
     let home = user_folder("call-mode", "").canonicalize().unwrap();
     // A stand-in agent, `claude` by its first argument, with a command of its own; beside it the user's.
     let agent = home.join("agent.sh");
