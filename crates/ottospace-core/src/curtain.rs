@@ -169,10 +169,10 @@ impl Model {
         if let Some(curtain) = self.curtain.as_mut().filter(|c| c.asking && c.since == since) {
             curtain.asking = false;
             if ok {
-                // Down at once; its wink and fade play over the workspace (`face::lift`).
-                self.curtain = None;
+                // Down at once; its wink, or its city, fades over the workspace (`face::lift`).
+                let city = self.curtain_dir().map(String::from);
+                effects.extend(self.curtain.take().map(|curtain| Effect::CurtainLift { curtain, city }));
                 self.curtain_city = None;
-                effects.push(Effect::CurtainLift { since });
             } else {
                 effects.push(Effect::CurtainFront);
             }
@@ -221,7 +221,7 @@ impl Model {
         let next = match on {
             Some(on) => {
                 let here = active.iter().any(|(at, _)| *at == on);
-                if !curtain.turn_over(now, here, active.len() > usize::from(here)) {
+                if !curtain.turn_over(now, here, active.len() > 1) {
                     return;
                 }
                 active.iter().find(|(at, _)| *at > on).or(active.first())
@@ -230,12 +230,8 @@ impl Model {
             None => active.iter().rev().max_by_key(|(_, (working, needs))| (*needs, *working)),
         };
         curtain.city = next.is_some();
-        curtain.turn = turn::Turn { since: now, ends: None };
+        curtain.turn = turn::Turn { since: now, ends: (active.len() > 1).then(|| now.saturating_add(turn::TURN_MS)) };
         self.curtain_city = next.map(|(at, _)| self.repos[*at].path.clone());
-        // Whether others wait for theirs.
-        if let Some(curtain) = self.curtain.as_mut().filter(|c| c.city) {
-            curtain.turn_over(now, true, active.len() > 1);
-        }
     }
 
     /// When whose city it shows is looked at again: each `PICK_MS`, and as its turn ends.

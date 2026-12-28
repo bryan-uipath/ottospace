@@ -3297,7 +3297,7 @@ impl Workspace {
                 Effect::KeepAwake { .. } => self.keep_awake(),
                 Effect::CurtainAsk { since } => self.curtain_ask(*since),
                 Effect::CurtainFront => self.curtain_front(window, cx),
-                Effect::CurtainLift { since } => self.curtain_lift(*since, cx),
+                Effect::CurtainLift { curtain, city } => self.curtain_lift(*curtain, city.clone(), cx),
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveDesktopGrant { app, level } => {

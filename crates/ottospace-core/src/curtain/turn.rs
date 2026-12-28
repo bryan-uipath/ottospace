@@ -3,11 +3,12 @@
 //! The decisions are here; the shell draws them.
 
 use super::{Curtain, face};
+use crate::seal::part;
 
-/// How long a city shows before the next one's turn.
-pub const TURN_MS: u64 = 18_000;
+/// How long a turn is, its leaving too.
+pub(crate) const TURN_MS: u64 = 18_000;
 /// It leaves over this long: its name taken back, then dark.
-pub const OUT_MS: u64 = 1_500;
+pub(crate) const OUT_MS: u64 = 1_500;
 const DARK_MS: f32 = 900.;
 /// The name's typing: from when, a letter each this long, and the longest it may take.
 const TYPE_AT: f32 = 500.;
@@ -39,7 +40,7 @@ impl Turn {
         self.ends.map(|ends| ends.saturating_sub(OUT_MS))
     }
 
-    pub fn leaving(&self, now: u64) -> bool {
+    fn leaving(&self, now: u64) -> bool {
         self.leaves().is_some_and(|at| now >= at)
     }
 
@@ -48,21 +49,20 @@ impl Turn {
         if still {
             return Look { dark: 0., typed: letters, counts: 1. };
         }
-        let part = |t: f32, from: f32, over: f32| ((t - from) / over).clamp(0., 1.);
-        let t = now.saturating_sub(self.since) as f32;
-        let typing = (letters as f32 * KEY_MS).clamp(1., TYPE_MS);
-        let mut look = Look {
-            dark: 1. - part(t, 0., DARK_MS),
-            typed: (part(t, TYPE_AT, typing) * letters as f32) as usize,
-            counts: part(t, TYPE_AT + typing, COUNTS_MS),
-        };
+        // It leaves only once it is all in (`PICK_MS` at the soonest).
         if let Some(at) = self.leaves().filter(|at| now >= *at) {
-            let (t, back) = ((now - at) as f32, OUT_MS as f32 - DARK_MS);
-            look.dark = look.dark.max(part(t, back, DARK_MS));
-            look.typed = look.typed.min(((1. - part(t, 0., back)) * letters as f32).ceil() as usize);
-            look.counts = look.counts.min(1. - part(t, 0., back));
+            let (t, out) = ((now - at) as f32, OUT_MS as f32);
+            let left = 1. - part(t, 0., out - DARK_MS);
+            let typed = (left * letters as f32).ceil() as usize;
+            return Look { dark: part(t, out - DARK_MS, out), typed, counts: left };
         }
-        look
+        let t = now.saturating_sub(self.since) as f32;
+        let typed_by = TYPE_AT + (letters as f32 * KEY_MS).clamp(1., TYPE_MS);
+        Look {
+            dark: 1. - part(t, 0., DARK_MS),
+            typed: (part(t, TYPE_AT, typed_by) * letters as f32) as usize,
+            counts: part(t, typed_by, typed_by + COUNTS_MS),
+        }
     }
 
     /// Its next frame: each `face::FRAME_MS` while it comes or goes, else when it starts to go.
@@ -83,8 +83,8 @@ impl Curtain {
         if !turn.leaving(now) {
             turn.ends = match (active, others) {
                 (true, false) => None,
-                (true, true) => Some(turn.since.saturating_add(TURN_MS).max(now) + OUT_MS),
-                (false, _) => Some(now + OUT_MS),
+                (true, true) => Some(turn.since.saturating_add(TURN_MS).max(now.saturating_add(OUT_MS))),
+                (false, _) => Some(now.saturating_add(OUT_MS)),
             };
         }
         false

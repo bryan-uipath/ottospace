@@ -11,7 +11,7 @@
 //! display and asks for a frame only when the core says (`face::wake`), on a timer, at most 30 a
 //! second (`counts.curtain_frames`). With an agent in a listed repository it shows that repository's
 //! code city instead (`Model::curtain_shown`), named, on the prompt's display. A lift's
-//! wink and fade play over the workspace, letting input through.
+//! wink, or its city, fades over the workspace, letting input through.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -75,8 +75,6 @@ pub struct Answers {
     take: Receiver<(u64, bool)>,
     /// Each shown repository's name, by its folder: empty until read.
     names: HashMap<String, String>,
-    /// The Curtain last up with a city, and that city's folder.
-    city: Option<(Curtain, String)>,
     /// Asks made (`counts.auth_asks`).
     pub asks: u64,
     /// Its windows over the displays, by place in `Model::curtain_covers`.
@@ -118,7 +116,6 @@ impl Default for Answers {
             send,
             take,
             names: HashMap::new(),
-            city: None,
             asks: 0,
             covers: Vec::new(),
             level: (rules::COVER_LEVEL, 0),
@@ -289,9 +286,6 @@ impl Workspace {
             self.curtain.shown = shown;
             cx.notify();
         }
-        if let Some(curtain) = self.model.curtain {
-            self.curtain.city = self.model.curtain_dir().map(|dir| (curtain, dir.to_string()));
-        }
         self.curtain_name(cx);
         let level = self.curtain_level();
         if std::env::var_os("OTTOSPACE_E2E").is_some() {
@@ -402,16 +396,17 @@ impl Workspace {
         base.into_any_element()
     }
 
-    /// `Effect::CurtainLift`: its wink and fade over the workspace, which already takes input.
+    /// `Effect::CurtainLift`: its wink, or its city, fades over the workspace, which already takes input.
     /// None under Reduce Motion: gone at once.
-    pub(crate) fn curtain_lift(&mut self, since: u64, cx: &mut Context<Self>) {
+    pub(crate) fn curtain_lift(&mut self, curtain: Curtain, city: Option<String>, cx: &mut Context<Self>) {
         if crate::dial::calm() {
             return;
         }
         let covers = std::mem::take(&mut self.curtain.wanted);
-        let drift = rules::drift(since, now_ms(), false);
+        let drift = rules::drift(curtain.since, now_ms(), false);
         let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift, city: false });
-        self.curtain.lifting = Some(Lifting { at: Instant::now(), shows, covers, city: self.curtain.city.take() });
+        self.curtain.lifting =
+            Some(Lifting { at: Instant::now(), shows, covers, city: city.map(|dir| (curtain, dir)) });
         // Clicks pass through its windows at once, not from their next paint.
         for handle in self.curtain.covers.iter().filter_map(float_panel::Panel::handle) {
             cx.defer(move |cx| drop(handle.update(cx, |_, window, _| cover_alpha(window, 1., true))));
@@ -446,7 +441,7 @@ impl Workspace {
         // the next. Set again at each call (the loop's, each 16 ms), it would never fire. A later
         // deadline (a look moved on) replaces an idle one: it would draw a frame for nothing.
         let keep = |t: u64, d: u64| t == d || (t <= d && t <= now + face::FRAME_MS);
-        if self.curtain.face_due.is_some_and(|t| due.is_some_and(|d| keep(t, d))) {
+        if self.curtain.face_due.is_some_and(|t| keep(t, due.unwrap_or(u64::MAX))) {
             return;
         }
         self.curtain.face_due = due;
@@ -581,9 +576,6 @@ impl Workspace {
 
     /// Whether cover `at` shows a city: the prompt's display's alone.
     pub(crate) fn cover_city(&self, at: usize) -> bool {
-        if let Some(lifting) = self.curtain.lifting.as_ref().filter(|_| self.model.curtain.is_none()) {
-            return lifting.city.is_some() && lifting.covers.get(at).is_some_and(|cover| cover.prompt);
-        }
         self.model.curtain_dir().is_some() && self.model.curtain_covers().get(at).is_some_and(|cover| cover.prompt)
     }
 
@@ -624,7 +616,9 @@ impl Workspace {
         use crate::look::rgb;
         let lifting = self.curtain_lifting_city().map(|(_, dir)| self.model.curtain_counted(dir));
         let Some(city) = self.model.curtain_shown().or(lifting) else { return base };
-        let (name, shows) = (self.curtain_repo(&city), self.curtain_shows(curtain));
+        // Lifted: as it last drew them.
+        let shows = self.lift_now().map_or_else(|| self.curtain_shows(curtain), |(_, _, shows)| shows);
+        let name = self.curtain_repo(&city);
         let prompt = face::prompt_alpha(curtain, now_ms(), crate::dial::calm());
         let turn = curtain.turn.look(now_ms(), name.chars().count(), crate::dial::calm());
         let (owner, repo) = name.split_at(name.rfind('/').map_or(0, |at| at + 1));

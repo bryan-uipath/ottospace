@@ -449,13 +449,16 @@ mod tests {
         m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
         let yes = m.update(Action::CurtainAnswer { since: 1_000, ok: true }.sent_by(Origin::System));
         assert_eq!(m.curtain, None, "input reaches the workspace at once");
-        assert!(yes.contains(&Effect::CurtainLift { since: 1_000 }), "{yes:?}");
+        assert!(
+            yes.iter().any(|e| matches!(e, Effect::CurtainLift { curtain, city: None } if curtain.since == 1_000)),
+            "{yes:?}"
+        );
         let no = {
             let (mut m, _) = drawn(7);
             m.update(Action::CurtainStir { now: 2_000 }.sent_by(Origin::User));
             m.update(Action::CurtainAnswer { since: 1_000, ok: false }.sent_by(Origin::System))
         };
-        assert!(!no.contains(&Effect::CurtainLift { since: 1_000 }), "a no lifts nothing");
+        assert!(!no.iter().any(|e| matches!(e, Effect::CurtainLift { .. })), "a no lifts nothing");
         let (veil0, wink) = lift(0, false).expect("plays");
         assert_eq!((veil0, wink.phase, wink.alpha), (1., Phase::Wink, 1.));
         let (_, shut) = lift(150, false).expect("plays");
@@ -521,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn over_a_city_it_never_shows_and_only_the_prompt_asks_for_frames() {
+    fn over_a_city_it_never_shows_nor_asks_for_frames() {
         // Its city long there.
         let c = Curtain { city: true, since: 100_000, peeks_from: 101_500, ..drawn(7).1 };
         let rest = c.since + FADE_IN_MS;

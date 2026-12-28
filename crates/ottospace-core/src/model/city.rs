@@ -833,7 +833,13 @@ impl Model {
             tasks.into_iter().map(|(_, agent)| agent).chain(sessions).chain(in_panes).collect();
         // On the Curtain, for anyone passing: those at work or waiting, never what they do or ask.
         if at == At::Curtain {
-            agents.retain(|agent| !agent.over);
+            // Nor one at its prompt in its pane, its last turn over.
+            let quiet = |at: &crate::sessions::InPane| at.needs(self.now, crate::sessions::QUIET_MS).is_some();
+            let idle = |who: Who| match who {
+                Who::Pane { pane, .. } => self.in_panes.iter().any(|at| at.pane == pane && quiet(at)),
+                _ => false,
+            };
+            agents.retain(|agent| !agent.over && !idle(agent.who));
             agents.iter_mut().for_each(|agent| (agent.line, agent.edited) = (None, None));
         }
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
@@ -2995,7 +3001,7 @@ src/main.rs:9:loop
         looks(&mut m, gone);
         assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
         // Then the first again, after a whole turn.
-        let ends = gone + crate::curtain::turn::TURN_MS + crate::curtain::turn::OUT_MS;
+        let ends = gone + crate::curtain::turn::TURN_MS;
         assert_eq!(m.curtain.unwrap().turn.ends, Some(ends));
         looks(&mut m, ends);
         assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
@@ -3012,12 +3018,44 @@ src/main.rs:9:loop
         m.at_work = left;
         looks(&mut m, 120_000);
         assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
+        // Drawn at the clock's end, two at work: no overflow.
+        let mut end = listed();
+        end.at_work = vec![session("s1", "/code/app"), session("s2", "/code/web")];
+        end.update(Action::CurtainDraw { now: u64::MAX, seed: 7 }.sent_by(Origin::User));
+        assert_eq!(end.curtain.unwrap().turn.ends, Some(u64::MAX));
         // Unlisted: none at once, its face back at the next look.
         m.update(Action::SetRepos { repos: vec![] });
         assert_eq!(shown(&m), None);
         assert!(m.due(130_000));
         looks(&mut m, 130_000);
         assert_eq!(m.curtain.map(|c| c.city), Some(false));
+    }
+
+    /// An agent CLI in a pane counts on the Curtain but for one at its prompt, its last turn long over.
+    #[test]
+    fn the_curtain_counts_no_agent_idle_at_its_prompt() {
+        let now = 100 * crate::sessions::QUIET_MS;
+        let counted = |ago: Option<u64>| {
+            let mut m = listed();
+            m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+            m.now = now;
+            let (pane, runner) = (1, "claude".to_string());
+            let agent = crate::sessions::PaneAgent { pane, runner: runner.clone(), cwd: "/code/app".into() };
+            m.pane_agents = vec![agent];
+            m.in_panes.extend(ago.map(|ago| crate::sessions::InPane {
+                pane,
+                runner,
+                id: "s".into(),
+                last_activity: Some(now - ago),
+                len: None,
+                waits_for: None,
+                cwd: None,
+                busy: false,
+            }));
+            m.curtain_counted("/code/app").working
+        };
+        assert_eq!((counted(None), counted(Some(0))), (1, 1), "its session not known, or at work");
+        assert_eq!(counted(Some(2 * crate::sessions::QUIET_MS)), 0);
     }
 
     /// The Curtain's city names nothing: no line of what an agent does or asks, no change, no pull request,

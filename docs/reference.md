@@ -2077,7 +2077,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   pointer brings it in calm, never the prompt, and it follows the pointer across every display (the
   eye on its side opens a little, the far one narrows; above lifts the lids, below lowers them),
   fading out 5 s after the pointer stops; with the prompt up, the squint follows it too. Touch ID's
-  yes lifts it at once: the eyes wink and it fades over a workspace already taking your keys and
+  yes lifts it at once: the eyes wink (a city stays as it was) and it fades over a workspace already taking your keys and
   clicks. Under Reduce Motion: at once, no peeks, the face still with the prompt; a pointer move shows it at
   once, its gaze jumping. Its words and
   face move a little each minute so nothing burns in (still under Reduce Motion). The first one ever says once that it is not a lock: Force Quit gets past it, ⌃⌘Q locks
