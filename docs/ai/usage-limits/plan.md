@@ -41,7 +41,7 @@ the last 15 seconds. How much is used is in the state in a test run only.
 
 ## Slices
 
-1. Built, behind `usage_limits`: Claude Code and Codex conversations drawn natively.
+1. Built: Claude Code and Codex conversations drawn natively.
 2. Built: remote workers, below.
 3. The account's name in the hover, where known; readings shared between tasks of one known account.
 4. Terminals: Codex's from its session file; Claude Code's has no source ottospace reads.
