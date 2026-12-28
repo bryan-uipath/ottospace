@@ -245,13 +245,19 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
     }
     let mut text = String::new();
     f.take(1_000_001).read_to_string(&mut text).ok()?;
+    // Another pull request picked: the file as its commit has it.
+    let picked = base.as_ref().and_then(|base| base.head.clone());
+    if let Some(base) = base.as_ref().filter(|_| picked.is_some()) {
+        text = crate::viewer::revision_text(top.to_str()?, base, rel)?;
+    }
     if text.len() > 1_000_000 || text.contains('\0') {
         return None;
     }
     let mut base = base;
     let mut commits = None;
     if let Some(base) = &mut base {
-        let head = head(&top, Instant::now() + TIMEOUT, &|| false).filter(|s| review::commit_id(s))?;
+        let head =
+            picked.or_else(|| head(&top, Instant::now() + TIMEOUT, &|| false)).filter(|s| review::commit_id(s))?;
         let name = review::moved_base(&base.base, &head);
         if !review::ref_name(&name) && base.base != review::LAST_COMMIT {
             return None;

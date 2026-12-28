@@ -785,13 +785,15 @@ impl Model {
     /// or of its pull request.
     fn same_change(&self, id: PaneId, c: &DiffComment) -> bool {
         let Some(view) = self.viewers.get(&id).filter(|view| view.diff && c.diff) else { return false };
+        // Another checkout's is not read from this one.
+        let root = view.base.as_ref().map(|base| base.root.trim_end_matches('/'));
+        if root.is_some() && root != c.root() {
+            return false;
+        }
         // With commits not pushed, the diff is no pull request's: by its base then.
         match c.spot.as_ref().filter(|_| c.for_pr()).zip(self.viewer_pr(id)) {
             Some((spot, of)) => super::pr_post::same_pr(&spot.of, &of),
-            None => {
-                let root = view.base.as_ref().map(|base| base.root.trim_end_matches('/'));
-                c.base == base(view) && (root.is_none() || root == c.root())
-            }
+            None => c.base == base(view),
         }
     }
 
@@ -1818,6 +1820,15 @@ mod tests {
         step(&mut m, "]");
         let base = |m: &Model| m.viewer(m.focused.unwrap()).unwrap().base.clone();
         assert_eq!((base(&m), m.focused == Some(pane)), (Some(staged), false));
+        // The same base of another checkout: its own diff beside, this one stays.
+        let (mut m, pane) = diff();
+        let of = |root: &str| Base { root: root.into(), base: "main".into(), from: None, head: None };
+        m.viewers.get_mut(&pane).unwrap().base = Some(of("/r"));
+        kept(&mut m, 1, "b.rs", true, [4, 4]);
+        m.diff_comments[0].path = "/w/b.rs".into();
+        m.diff_comments[0].compared = Some(of("/w"));
+        step(&mut m, "]");
+        assert_eq!((base(&m), m.file_path(pane).as_deref()), (Some(of("/w")), Some("/r/a.rs")));
         // Another's commit, kept with no more than its name: not opened.
         let (mut m, _) = diff();
         kept(&mut m, 1, "b.rs", true, [4, 4]);

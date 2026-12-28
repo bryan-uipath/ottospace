@@ -393,6 +393,24 @@ impl Workspace {
             ("changes", "pr") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesPr, true, window, cx);
             }
+            // A review list's stack: `stack:3:pr:2` (by place), `stack:3:base`.
+            ("stack", part) => {
+                let Some((id, part)) = part.split_once(':').and_then(|(id, part)| Some((id.parse().ok()?, part)))
+                else {
+                    return;
+                };
+                let Some(ottospace_core::Kind::Review { root }) = self.model.pane(id).map(|pane| pane.kind.clone())
+                else {
+                    return;
+                };
+                if part == "base" {
+                    let menu = ottospace_core::row_menu::MenuOf::ReviewBase(ottospace_core::model::city::At::Pane(id));
+                    return self.open_row_menu(menu, true, window, cx);
+                }
+                let at = part.strip_prefix("pr:").and_then(|at| at.parse::<usize>().ok());
+                let chip = at.and_then(|at| self.model.stack_strip(&root).into_iter().nth(at));
+                chip.and_then(|chip| chip.number).map(|number| Action::ChangesPr { root, number: Some(number) })
+            }
             ("bar", "pin") => Some(Action::SidebarPin),
             ("city", "read:tab") => return self.read_roof(crate::home::Floor::Main, window, cx),
             ("city", read) if read.starts_with("read:") => {

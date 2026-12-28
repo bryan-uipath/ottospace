@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::time::Duration;
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
+use ottospace_core::model::city::At;
 use ottospace_core::model::tour::Touring;
 use ottospace_core::review::{
     self, BRIEF_NAME, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change, ref_name,
@@ -70,7 +71,7 @@ pub struct Read {
 pub struct Reader {
     jobs: Sender<Job>,
     reads: Receiver<Read>,
-    /// The asks sent, by number (`Model::changes_asked`): a checkout may have two, the Changes section's own.
+    /// The asks sent, by number (`Model::changes_asked`).
     sent: std::collections::HashSet<u64>,
 }
 
@@ -409,7 +410,7 @@ impl Workspace {
         let selected = review.selected_at(&rows);
         let said = match &review.change.listing {
             Listing::Reading => Some("Reading the change…".to_string()),
-            Listing::Unread => Some("git could not read the change".into()),
+            Listing::Unread => Some(self.model.unread_why(root)),
             Listing::NoBase => {
                 Some("No base to compare with: no pull request base, origin/HEAD, main or master".into())
             }
@@ -551,6 +552,7 @@ impl Workspace {
             .flex_col()
             .bg(rgb(theme::BACKGROUND))
             .child(header)
+            .children(self.stack_strip(root, At::Pane(id), cx))
             .child(progress)
             .child(body)
             .into_any_element()
@@ -602,6 +604,10 @@ impl Workspace {
                 "rows": rows.iter().map(row).collect::<Vec<_>>(),
                 "selected": review.selected_at(&rows),
                 "done": done.len(),
+                "stack": match self.model.pane(id).map(|pane| &pane.kind) {
+                    Some(ottospace_core::Kind::Review { root }) => self.stack_json(root, At::Pane(id)),
+                    _ => serde_json::Value::Null,
+                },
                 "tour": (review.tour.touring() != Touring::None).then(|| serde_json::json!({
                     "asked": review.tour.asked, "stops": review.tour.stops.len(), "at": review.tour.at.map(|at| at + 1),
                 })),

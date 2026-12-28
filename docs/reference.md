@@ -1573,7 +1573,11 @@ says so.
   click goes to one. The bar over the list has a piece for each file (one bar for all where they have no room), wider the more it changes, filled as
   its changes are seen and full once ticked; a click opens it. Nothing waits for the marks. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
-  its paths). With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
+  its paths). A stacked pull request's list has its stack over it, `main › #683 › #684 › #685`, the one shown lit, and so
+  have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
+  `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that
+  one changes it too, else shows its first file not done. `vs #684 ▾` picks the base. A pick is the checkout's, in every view
+  of it, until another branch is checked out; it is not kept over a restart. With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
   as a page of its own, ticked as a file is (one edited since is no longer done). `gt` (or Tour in the header)
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
   line; none is there: the new-task box holds the ask, its task to join this workspace. It waits until you start it (`gt` again); `]t` and `[t`
@@ -2577,8 +2581,8 @@ branch's change from its base: **Pull request #n** onto the pull request's base,
 onto the default branch, from the merge base, with `+n −m`. Each group is a tree, as GitHub draws a
 pull request's files: folders open, folders first, then files, by name; a folder holding only one
 folder shares its line (`crates/app/src`). The heading's base is a button (`vs #684 ▾`, or `b` in list mode): its
-menu reads the group from another base, this section only (Review lists and the city keep the pull
-request's): this pull request alone (the default), with each parent in turn, the whole stack, the
+menu reads the change from another base, everywhere it shows (this section, Review lists, the city, the
+second display): this pull request alone (the default), with each parent in turn, the whole stack, the
 last commit (`HEAD~1`); with no pull request, the default branch or the last commit. A pick shows
 the button in the accent colour and lasts while its branch is checked out; a parent that merged
 takes its pick back to the default, said under the heading. The heading names the pull request
@@ -2587,7 +2591,7 @@ another's branch, or another on its: `#685 3/4`), from the open pull requests Re
 while Changes is open). Its ▾ menu lists the stack in order and the checkout's task's other pull
 requests (its brief names them, open in the same repository), each with its title, the one shown
 checked, a stack's not the task's faded: taking another reads its change instead, from its base to
-its head commit, without checking it out (only if this checkout has that commit: nothing is
+its head commit, without checking it out, in Review, the city and on the second display too (only if this checkout has that commit: nothing is
 fetched); its rows open their diffs to it. Each file's icon takes its change's colour (added green, modified blue, renamed violet, its hover
 naming the file it was renamed from (a long path cut to fit, whole folders from its middle), removed red, its name struck out; untracked its own). A click or ↵ opens its
 diff in the viewer beside: a staged file's from the last commit (`git diff --cached`), an unstaged
@@ -3082,6 +3086,7 @@ first brainstorm:
 - [code-city/wall-names.md](ai/code-city/wall-names.md): folders' names on their plinths and labels over deeper folders and files, drawn by the city's renderer. Built.
 - [code-city/kinds.md](ai/code-city/kinds.md): a building's roof cap by its file's kind. Built.
 - [file-viewer.md](ai/file-viewer.md): the read-only file viewer pane, and what comes after it (the markdown pass, the explorer, comments).
+- [review/stacks.md](ai/review/stacks.md): reviewing a stack of pull requests (design): one at a time or as one change, each comment to the pull request that last changed its line.
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.
 - [proof-shelf.md](ai/proof-shelf.md): a task's agent attaches proof as it works (before/after, the test verdict, a diagram, a snippet), and the task's brief shows the few pieces that matter. In: the API, the shelf's rules, the brief's shelf, the transcript's proof rows.
 - [bug-reporter.md](ai/bug-reporter.md): marking a bug in ottospace's own window and handing it to an agent.

@@ -557,6 +557,11 @@ impl Base {
     pub fn is_brief(&self) -> bool {
         self.base == BRIEF
     }
+
+    /// A checkout's change from a branch or the last commit: not a local file's, a brief, or a pinned pair of commits.
+    pub(crate) fn is_change(&self) -> bool {
+        self.base == LAST_COMMIT || (ref_name(&self.base) && !commit_id(&self.base))
+    }
 }
 
 /// A full commit id (`git rev-parse` of a pull request's head): what a change may end at besides `HEAD`.
@@ -623,6 +628,11 @@ impl Change {
             Listing::Read { files, .. } => files,
             _ => &[],
         }
+    }
+
+    /// What `file`'s diff is read from: this change's `base`, at the commit it ends at.
+    pub(crate) fn base_of(&self, root: &str, base: &str, file: &File) -> Base {
+        Base { root: root.into(), base: base.into(), from: file.from.clone(), head: self.head.clone() }
     }
 }
 
