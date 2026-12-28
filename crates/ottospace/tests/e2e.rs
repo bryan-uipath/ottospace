@@ -40432,6 +40432,116 @@ fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_w
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
+fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
+    use std::os::unix::fs::PermissionsExt;
+    // main › store (#1) › feature (#2, checked out): both change both.rs, and each adds a file of its own.
+    let root = support::temp(&format!("ottospace-e2e-review-stack-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let commit = |file: &str, line: &str| {
+        std::fs::write(app.join("both.rs"), format!("made-up\n{line}\n")).unwrap();
+        std::fs::write(app.join(file), "made-up\n").unwrap();
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        let out = Command::new("git").arg("-C").arg(&app).args(["rev-parse", "HEAD"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
+    commit("a.rs", "one");
+    git(&app, &["checkout", "-q", "-b", "store"]);
+    let under = commit("s1.rs", "two");
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    let over = commit("s2.rs", "three");
+    let pr = |n: u32, head: &str, base: &str, oid: &str| {
+        json!({"number": n, "title": format!("Secret title {n}"), "headRefName": head, "baseRefName": base,
+            "headRefOid": oid, "headRepository": {"name": "app"}, "headRepositoryOwner": {"login": "o"},
+            "isCrossRepository": false, "url": format!("https://github.com/o/app/pull/{n}")})
+    };
+    let answer = json!([pr(1, "store", "main", &under), pr(2, "feature", "store", &over)]);
+    std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
+    let gh = root.join("gh");
+    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    std::fs::write(&gh, script).unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let app = app.canonicalize().unwrap();
+    let app_s = app.to_str().unwrap();
+    let env = [
+        ("OTTOSPACE_REPOS", app_s),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("review-stack", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app_s}));
+    otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    // The review list: its files, and the place of the stack that shows (`parent`, `me`).
+    let list = |o: &Otto, files: [&str; 2], places: [&str; 3]| {
+        let s = o.drawn();
+        let review = s["reviews"].as_object()?.values().next()?.clone();
+        let paths: Vec<&str> = review["rows"].as_array()?.iter().filter_map(|row| row["path"].as_str()).collect();
+        let chips = review["stack"]["chips"].as_array()?.clone();
+        let at: Vec<&str> = chips.iter().filter_map(|chip| chip["place"].as_str()).collect();
+        (paths == files && at == places).then_some((s, chips))
+    };
+    let (_, chips) = otto.wait_for("the one checked out", |o| list(o, ["both.rs", "s2.rs"], ["root", "parent", "me"]));
+    assert!(chips[0]["row"].is_null() && chips[1]["row"].is_array(), "the root is no button: {chips:?}");
+    let diff = |o: &Otto, file: &str| {
+        let s = o.drawn();
+        let panes = s["state"]["panes"].as_array()?.clone();
+        let mut files = panes.iter().filter(|pane| pane["kind"]["type"] == "file");
+        let shown =
+            files.next().filter(|pane| pane["kind"]["path"].as_str().is_some_and(|path| path.ends_with(file)))?;
+        assert!(files.next().is_none(), "one viewer: {panes:?}");
+        let view = s["state"]["viewers"][shown["id"].to_string()].clone();
+        (view["read"]["status"] == "diff").then_some(view)
+    };
+    let click = |o: &Otto, file: &str| {
+        let s = o.drawn();
+        let review = s["reviews"].as_object().unwrap().iter().next().unwrap();
+        let row = review.1["rows"].as_array().unwrap().iter().position(|row| row["path"] == file).unwrap();
+        let id = format!("review-row:{}:{row}", review.0);
+        let [x, y, w, h] = o.wait_for(&id, |o| o.controls().into_iter().find(|(c, _)| *c == id)).1;
+        o.user_click([x + w / 2., y + h / 2.]);
+    };
+    click(&otto, "both.rs");
+    otto.wait_for("both.rs's diff", |o| diff(o, "/both.rs"));
+    // `[s`: the one under it, its file the same.
+    otto.user_key("[ s");
+    otto.wait_for("the one under it", |o| list(o, ["both.rs", "s1.rs"], ["root", "me", "child"]));
+    otto.wait_for("both.rs's diff there", |o| diff(o, "/both.rs"));
+    // Its own file is not the next one's: that one's first not done.
+    click(&otto, "s1.rs");
+    otto.wait_for("s1.rs's diff", |o| diff(o, "/s1.rs"));
+    let (_, chips) = otto.wait_for("its strip", |o| list(o, ["both.rs", "s1.rs"], ["root", "me", "child"]));
+    otto.user_click(at(rect(&chips[2]["row"]), 0.5, 0.5));
+    otto.wait_for("the one over it", |o| list(o, ["both.rs", "s2.rs"], ["root", "parent", "me"]));
+    let _ = otto.wait_for("its first file", |o| diff(o, "/both.rs"));
+    // On the second display too: a pick there is every view's.
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    press("side-rail:code");
+    press("side-rail:stack:pr:1");
+    let (state, _) = otto.wait_for("the list follows", |o| list(o, ["both.rs", "s1.rs"], ["root", "me", "child"]));
+    assert!(!state.to_string().contains("Secret"), "no title in the state");
+    // Its base: the last commit's, from the menu there.
+    press("side-rail:stack:base");
+    press("side-rail:stack:base:1");
+    otto.wait_for("the base picked", |o| (o.drawn()["rail_review"]["stack"]["base"]["picked"] == true).then_some(()));
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
 fn the_changes_section_switches_between_a_tasks_pull_requests() {
     use std::os::unix::fs::PermissionsExt;
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130005""#;

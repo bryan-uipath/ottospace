@@ -197,6 +197,7 @@ mod slot_panes;
 mod sneak;
 mod sneak_apps;
 mod speech_helper;
+mod stack_strip;
 mod stall;
 mod status_bar;
 mod strays;

@@ -1611,7 +1611,12 @@ impl Model {
         let change = self.changes.get(dir)?;
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };
         let file = files.iter().find(|f| f.path == id)?;
-        let base = crate::review::Base { root: dir.into(), base: base.clone(), from: file.from.clone(), head: None };
+        let base = crate::review::Base {
+            root: dir.into(),
+            base: base.clone(),
+            from: file.from.clone(),
+            head: change.head.clone(),
+        };
         Some((file.status, base))
     }
 

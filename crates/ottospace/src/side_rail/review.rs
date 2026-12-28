@@ -295,6 +295,7 @@ impl Workspace {
             })),
             "diff": view.map(|view| &view.read),
             "keys": self.model.rail_keys(),
+            "stack": self.model.empty_folder(At::Rail).map(|root| self.stack_json(root, At::Rail)),
             "drawn": self.side_rail.diff.rows.is_some(),
         }))
     }
@@ -405,6 +406,7 @@ impl Workspace {
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
         let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(&files));
+        let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
         let list = places.or(links).unwrap_or_else(|| self.rail_files(files.clone(), lines, cx));
         let list = div().flex_1().min_h_0().child(list);
         // The map's room stays open: a live layer shows through it.
@@ -412,6 +414,7 @@ impl Workspace {
         let below = below
             .children(self.rail_function_view(cx))
             .child(self.rail_head(dir, page, cx))
+            .children(strip)
             .children(counts)
             .child(list);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
@@ -467,10 +470,11 @@ impl Workspace {
 
     fn rail_counts(&self, files: &[File]) -> impl IntoElement + use<> {
         let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
+        let dir = self.model.empty_folder(At::Rail);
         let says = match self.model.city_change(At::Rail).map(|change| &change.listing) {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
             Some(Listing::NoBase) => "No base branch to compare with".into(),
-            Some(Listing::Unread) => "git could not read the change".into(),
+            Some(Listing::Unread) => dir.map_or(String::new(), |dir| self.model.unread_why(dir)),
             Some(Listing::Read { .. }) if files.is_empty() => "No changes from the base".into(),
             Some(Listing::Read { cut, .. }) => {
                 let (n, more) = (files.len(), if *cut { "+" } else { "" });

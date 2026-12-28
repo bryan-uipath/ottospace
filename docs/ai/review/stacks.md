@@ -3,7 +3,7 @@
 Bryan, 2026-12-27: "jump between PRs in a stack, and control which other PR or base we're comparing with"; "an option to
 combine the entire stack into one change"; a comment there goes to "the most recent PR in the stack that changed that line".
 
-Mockup: [stacks-mockup.html](stacks-mockup.html). Not built. Builds on [plan.md](plan.md), the Changes section's menus
+Mockup: [stacks-mockup.html](stacks-mockup.html). Step 1 is built. Builds on [plan.md](plan.md), the Changes section's menus
 (`changes::stack`, `changes::choices`) and `pr_post`.
 
 ## Decided (Bryan, 2026-12-27)
@@ -18,10 +18,11 @@ Mockup: [stacks-mockup.html](stacks-mockup.html). Not built. Builds on [plan.md]
 
 - **Strip**, over the files: `main › #683 › #684 › #685`, then **One PR | Whole stack**. The pull request shown is lit; in
   Whole stack all are.
-- **Jump:** a click on a chip, or `]s` / `[s` (proposed) up and down the stack.
+- **Jump:** a click on a chip, or `]s` / `[s` up and down the stack.
 - **Switch:** the toggle, or `ga` (all; proposed). Back from the whole stack returns to the pull request you came from.
 - **Your place is kept** on both: the same file, at the same line (carried through the layers below), else its nearest
-  change. A file the other view does not change: the first one not ticked.
+  change. A file the other view does not change: the first one not ticked. (Between two pull requests, as built: the line at
+  the top is found again by its text.)
 - **Base:** the `vs … ▾` menu as today, now on the second display and in Review.
 - **Whole stack** runs from the stack's root to its top, whichever pull request is checked out. Each change has its
   pull request's number in the gutter.
@@ -98,8 +99,8 @@ The diffs then read commit ids, not branch names, so what is on show does not mo
 
 ## Pull requests, each shippable
 
-1. **One pick, everywhere.** `changes::stack` walks all the way up (today: direct children only); the pick moves from
-   Changes to the checkout; the strip, `]s` `[s` and the base menu on the second display and in Review.
+1. **One pick, everywhere.** Built (`model/stack.rs`). `changes::stack` walks all the way up; the pick is the
+   checkout's; the strip, `]s` `[s` and the base menu on the second display and in Review.
 2. **Fetch stack.**
 3. **Whole stack, read only.** The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
    or a note.

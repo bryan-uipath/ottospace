@@ -2718,14 +2718,17 @@ pub enum Action {
     ChangesOpen {
         row: usize,
     },
-    /// The Changes section's branch group read from `base` (a ref of `Model::changes_choices`; none:
-    /// the default), as the user's pick in its base menu or a click on its stack strip.
+    /// The change of the checkout at `root` read from `base` (a ref of `Model::base_choices`; none:
+    /// the default), everywhere it shows, as the user's pick in its base menu.
     ChangesBase {
+        /// The checkout; none: the Changes section's.
+        root: Option<String>,
         base: Option<String>,
     },
-    /// The Changes section's branch group shows the task's pull request `number`
-    /// (`Model::changes_prs`; none: the checkout's own), as the user's click on its chip.
+    /// The change of the checkout at `root` is pull request `number`'s (`Model::stack_prs`; none: the
+    /// checkout's own), everywhere it shows, as the user's click on its chip.
     ChangesPr {
+        root: Option<String>,
         number: Option<u32>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
@@ -7141,6 +7144,7 @@ pub mod shelve;
 pub mod side_rail;
 mod space_history;
 pub mod spaces;
+pub mod stack;
 pub mod stacks;
 pub mod start_picks;
 mod tab_name;
@@ -7981,6 +7985,9 @@ pub struct Model {
     /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
     #[serde(skip)]
     pub changes_bar: crate::changes::Changes,
+    /// What the user picked to see of each checkout's change, by its path. Not in the state, as its paths.
+    #[serde(skip)]
+    pub(crate) picks: std::collections::BTreeMap<String, crate::changes::Pick>,
     /// The changed files the user ticked, in review lists and the Changes section.
     #[serde(skip)]
     pub done: std::collections::BTreeSet<crate::changes::Done>,
@@ -8445,6 +8452,7 @@ impl Default for Model {
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
+            picks: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
@@ -10108,7 +10116,7 @@ impl Model {
         self.settle_folds(&mut effects);
         self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
-        self.settle_reviews();
+        self.settle_reviews(&mut effects);
         // After the lists: one closed this step ended its tour.
         self.settle_city_stop(&mut effects);
         self.settle_briefs();
@@ -12770,8 +12778,16 @@ impl Model {
             Action::ReviewTour { pane } => self.review_tour(pane, effects),
             Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
-            Action::ChangesBase { base } => self.changes_base(base),
-            Action::ChangesPr { number } => self.changes_pick_pr(number),
+            Action::ChangesBase { root, base } => {
+                if let Some(root) = root.or_else(|| self.changes_root().map(String::from)) {
+                    self.pick_base(&root, base);
+                }
+            }
+            Action::ChangesPr { root, number } => {
+                if let Some(root) = root.or_else(|| self.changes_root().map(String::from)) {
+                    self.pick_pr(&root, number);
+                }
+            }
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -18520,11 +18536,13 @@ impl Model {
         self.tasks.all().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
-    /// Whether a review list on show is of a checkout of `repo`: it opens with its pull request's words.
+    /// Whether a review list on show, or the second display's files, is of a checkout of `repo`: it opens with
+    /// its pull request's words, and shows its stack.
     pub fn reviews_repo(&self, repo: &Repo) -> bool {
         let of = |root: &str| repo.checkouts().iter().any(|c| c.path == root);
         let mut shown = self.shown_panes().into_iter().filter_map(|id| self.pane(id));
-        shown.any(|pane| matches!(&pane.kind, Kind::Review { root } if of(root)))
+        let rail = self.rail_page().and_then(|_| self.empty_folder(city::At::Rail));
+        rail.is_some_and(of) || shown.any(|pane| matches!(&pane.kind, Kind::Review { root } if of(root)))
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
@@ -20378,8 +20396,8 @@ mod tests {
             Action::ReviewTour { pane: 1 },
             Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
-            Action::ChangesBase { base: None },
-            Action::ChangesPr { number: None },
+            Action::ChangesBase { root: None, base: None },
+            Action::ChangesPr { root: None, number: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
