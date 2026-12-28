@@ -690,13 +690,15 @@ impl crate::model::Model {
     /// The section's +, or New Project: the section shows, with a field for the name; or the shell makes
     /// an idea's page or asks for a folder.
     pub(crate) fn project_add(&mut self, add: Add, effects: &mut Vec<crate::Effect>) {
+        use crate::marks::MarkInput;
         if !self.projects.on {
             return;
         }
-        let area = match add {
-            Add::Project => false,
-            Add::Area => true,
-            Add::Todo => false,
+        let named = |area| MarkInput::Project { area, set: None, text: crate::edit::Field::new("", MAX_NAME) };
+        let input = match add {
+            Add::Project => named(false),
+            Add::Area => named(true),
+            Add::Todo => MarkInput::Todo { text: crate::edit::Field::new("", crate::todo::MAX_WORDS) },
             Add::Idea => return effects.push(crate::Effect::IdeaNew),
             Add::Folder => return effects.push(crate::Effect::PickNotesFolder),
         };
@@ -705,13 +707,7 @@ impl crate::model::Model {
             if self.sidebar() != Some(crate::Section::Projects) {
                 self.act(crate::Action::ToggleSection { section: crate::Section::Projects }, effects);
             }
-            let text = crate::edit::Field::new("", MAX_NAME);
-            self.mark_input = Some(match add {
-                Add::Todo => {
-                    crate::marks::MarkInput::Todo { text: crate::edit::Field::new("", crate::todo::MAX_WORDS) }
-                }
-                _ => crate::marks::MarkInput::Project { area, set: None, text },
-            });
+            self.mark_input = Some(input);
         }
     }
 
@@ -1004,10 +1000,12 @@ fn first_heading(text: &str) -> Option<String> {
 
 /// The lines past a front matter block and outside fenced code, each with its place in `text`.
 pub(crate) fn plain_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    let front = text.lines().count() - past_front(text).count();
+    // A `---` never closed is a rule.
+    let closed = text.lines().skip(1).any(|line| line.trim_end() == "---");
+    let front = if closed { text.lines().count() - past_front(text).count() } else { 0 };
     // The open fence's character and length: only a run as long of it closes it.
     let mut fence: Option<(char, usize)> = None;
-    (front..).zip(past_front(text)).filter(move |(_, line)| {
+    text.lines().enumerate().skip(front).filter(move |(_, line)| {
         let line = line.trim_start();
         let mark = line.chars().next().filter(|c| *c == '`' || *c == '~');
         let run = mark.map_or(0, |c| line.chars().take_while(|x| *x == c).count());

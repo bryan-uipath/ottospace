@@ -3374,7 +3374,7 @@ impl Workspace {
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
                 Effect::NoteSet { note, set } => self.note_set(note, set),
-                Effect::TodoWrite { note, change } => self.todo_write(note, change),
+                Effect::TodoWrite { note, change } => self.todo_write(note, change, window, cx),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),

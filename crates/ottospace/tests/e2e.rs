@@ -36857,7 +36857,10 @@ fn the_projects_section_lists_a_made_up_folder_by_title() {
     let shown = (&reply["projects_bar"], &reply["state"]["sidebar"]);
     assert_eq!(
         shown,
-        (&json!({"on": false, "folded": ["quiet", "resources"], "trouble": false, "rows": []}), &json!(null))
+        (
+            &json!({"on": false, "folded": ["quiet", "resources"], "trouble": false, "todo": 0, "rows": []}),
+            &json!(null)
+        )
     );
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
@@ -36907,7 +36910,7 @@ fn the_projects_section_with_nothing_in_it_makes_a_first_project() {
     };
     let menu = plus(&otto);
     let labels: Vec<&Value> = menu["items"].as_array().unwrap().iter().map(|item| &item["label"]).collect();
-    assert_eq!(labels, ["New project", "New area", "New idea", "Change notes folder…"]);
+    assert_eq!(labels, ["New project", "New area", "New idea", "New to-do", "Change notes folder…"]);
     otto.user_key("down enter");
     otto.user_key("C I enter");
     assert!(home.join("notes/areas/ci/README.md").is_file());
@@ -37054,10 +37057,19 @@ fn a_to_do_is_ticked_and_added_in_its_note() {
     // It stays, to untick.
     otto.user_click(at(otto.control("todo:2"), 0.5, 0.5));
     says("# Week\n## Sync\n- [ ] ship\n1. [ ] tell\n## Backlog\n- [ ] later\n");
-    // Typed one after another; Esc ends.
-    otto.user_click(at(otto.control("todo-new:0"), 0.5, 0.5));
+    // Typed one after another; one not written stays in the field for the next ↵; Esc ends.
+    let new = otto.control("todo-new:0");
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": new[0] + 4.0, "y": new[1] + 4.0, "as": "user"}));
+    otto.user_click(at(new, 0.5, 0.5));
     otto.user_key("m i l k enter");
-    otto.user_key("e g g s enter escape");
+    let mode = |mode: u32| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(note.parent().unwrap(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o555);
+    otto.user_key("e g g s enter");
+    mode(0o755);
+    otto.user_key("enter escape");
     says("# Week\n## Sync\n- [ ] ship\n1. [ ] tell\n## Backlog\n- [ ] later\n\n## To do\n\n- [ ] milk\n- [ ] eggs\n");
     otto.wait_for("both listed", |o| (o.drawn()["projects_bar"]["todo"] == 5).then_some(()));
     drop(otto);

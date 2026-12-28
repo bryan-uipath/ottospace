@@ -677,24 +677,19 @@ impl Workspace {
                     _ => None,
                 }
             }
-            // A file, folder or link under one, by its row in the list.
-            ("project-file" | "project-link", _) => {
+            // A file, folder or link under one, or a heading of the to-dos, by its row in the list.
+            ("project-file" | "project-link" | "todo-head", _) => {
                 let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
                 match row {
                     Some(ListRow::ProjectEntry(path)) => Some(Action::ProjectUnfold { path }),
                     Some(ListRow::ProjectFile(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
                     Some(ListRow::ProjectLink(path, at)) => Some(Action::ProjectLink { path, at, axis: Axis::Right }),
-                    _ => None,
-                }
-            }
-            // A to-do by its line, a heading of theirs by its row in the list.
-            ("todo", _) => name.parse().ok().map(|line| Action::TodoTick { line }),
-            ("todo-head", _) => {
-                match name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at)) {
                     Some(ListRow::TodoHead(head)) => Some(Action::TodoFold { head }),
                     _ => None,
                 }
             }
+            // A to-do by its line.
+            ("todo", _) => name.parse().ok().map(|line| Action::TodoTick { line }),
             // The to-do heading's words: its note, and a new item.
             ("todo-note", _) => {
                 let path = self.model.projects.todos.note.clone();

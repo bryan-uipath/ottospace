@@ -10470,6 +10470,8 @@ impl Model {
         // A clone selects its repository only while its dialog is open; a hidden one's new repository
         // may move the Project view's rows, so the selection follows its row.
         let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
+        // A to-do's row is its line, another's once lines moved: `todos_read` finds it again.
+        let own_move = own_move || matches!(action, Action::SetTodos { .. });
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -13356,11 +13358,7 @@ impl Model {
                 self.projects.set_files(resources, files);
                 self.list_back(selected);
             }
-            Action::SetTodos { note, listed } => {
-                let selected = self.list_row();
-                (self.projects.todos.note, self.projects.todos.listed) = (note, listed);
-                self.list_back(selected);
-            }
+            Action::SetTodos { note, listed } => self.todos_read(note, listed),
             Action::SetProjects { on, listed, areas, ideas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
                 let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();

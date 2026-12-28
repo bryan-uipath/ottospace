@@ -665,7 +665,7 @@ fn month_day(days: &[i64], y: i64, m: i64, d: i64) -> bool {
 }
 
 /// Monday is 0. 1970-01-01 was a Thursday.
-pub(crate) fn weekday(day: i64) -> i64 {
+fn weekday(day: i64) -> i64 {
     (day + 3).rem_euclid(7)
 }
 

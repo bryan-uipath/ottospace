@@ -2175,21 +2175,6 @@ file or folder in one. Archive moves it into your notes' `archives`, at the same
 (⌘↵), then moves it to the Trash. Neither moves one with unsaved text or a running task. Open tasks keep the
 project's name. In a git repository both are plain moves: ottospace commits nothing. Yours alone: a client does neither.
 
-#### To-dos
-
-The list is the checkboxes of one Markdown note, `todo.md` in your notes folder or the one `todo_note` names:
-`- [ ] call back`, `1. [ ] ship it`, not those in a code block. They show under the note's own headings (a click folds
-one; one named backlog, someday or done starts folded), at most 500. Other lines are not listed.
-
-A click (or ↵) on one ticks it: its `[ ]` becomes `[x]` in the note, nothing else changes. It stays, struck through, until
-the section closes, so another click unticks it. **New to-do** (the + on the heading's hover or the section's, ⌘P) opens a line: ↵ adds
-it under the note's `To do` heading, made at its end if there is none, and waits for the next; an empty ↵ or Esc ends. The file
-is made at the first one. The heading's other icon opens the note.
-
-`"todo_note": "weekly/{year}-w{week}.md"` is a new note each week (`{week}` is the ISO week, `{date}` the day,
-`2027-01-15`). Open items of the last one are not carried over. Not written while the note has unsaved text, or if the
-line changed meanwhile: it says so. Yours alone: a client neither ticks nor adds, and the words are never in the state.
-
 An idea's menu has **Promote to project…** first: its page becomes `projects/<its first line>/README.md` (`-2` if taken),
 the first line made a heading, and the new-task box opens with the project picked, to say how to start on it.
 Esc starts nothing: the project stays. An open page stays open and still saves itself. "Made a project" offers Undo for a
@@ -2209,6 +2194,22 @@ and writes nothing else there but what you type. It reads once at the start, the
 are skipped, at most 500 projects, 500 areas and 500 ideas, 200 entries a folder, and 256 KB of a note. The state's
 `projects_bar` gives each row's heading, kind and times, never a title or path; an opened note's viewer
 pane has its path, as any viewer's.
+
+#### To-dos
+
+The list is the checkboxes of one Markdown note, `todo.md` in your notes folder or the one `todo_note` names:
+`- [ ] call back`, `1. [ ] ship it`, not those in a code block. They show under the note's own headings (a click folds
+one; one named backlog, someday or done starts folded), at most 500 open. Other lines are not listed.
+
+A click (or ↵) on one ticks it: its `[ ]` becomes `[x]` in the note, nothing else changes. It stays, struck through, until
+the section closes, so another click unticks it. **New to-do** (the + on the heading's hover or the section's, ⌘P) opens a line: ↵ adds
+it under the note's `To do` heading, made at its end if there is none, and waits for the next; an empty ↵ or Esc ends. The file
+is made at the first one. The heading's other icon opens the note.
+
+`"todo_note": "weekly/{year}-w{week}.md"` is a new note each week (`{week}` is the ISO week, `{date}` the day,
+`2027-01-15`). Open items of the last one are not carried over. Not written while the note has unsaved text, or if the
+line changed meanwhile, or into a code block left open: it says so, and what you typed stays to try again. A note
+over 256 KB is not read. Yours alone: a client neither ticks nor adds, and the words are never in the state.
 
 ### Routines
 

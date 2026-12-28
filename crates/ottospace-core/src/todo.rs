@@ -1,18 +1,22 @@
 //! The to-do list of the Projects section (`docs/ai/projects.md`): the checkboxes of one Markdown note of the
 //! notes folder, `todo.md` or the one `todo_note` names. The note is the list: nothing else keeps it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ics::{civil, days_from_civil, weekday};
 use crate::projects::{heading, plain_lines};
 
 /// The note with no `todo_note` set.
 pub const DEFAULT: &str = "todo.md";
-/// The most items listed, and the longest one typed, in characters.
+/// The most open items listed, and the longest one typed, in characters.
 pub const MAX_TODOS: usize = 500;
 pub const MAX_WORDS: usize = 500;
 /// The item is not where the list read it.
 const MOVED: &str = "that to-do changed in the note: look again";
+/// An item added would not be one.
+const UNCLOSED: &str = "a code block in it is not closed: a to-do there is code";
+
+/// An item whatever its line: its heading, its words, and its place among those alike.
+pub type Name = (Option<String>, String, usize);
 
 /// A checkbox of the note, as last read.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,8 +33,8 @@ pub struct Todo {
 /// A change to the note, the rest of it as it was.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
-    /// The item `words`, read at `line`, is now `done` or not.
-    Tick { line: usize, words: String, done: bool },
+    /// The item `words`, read at `line`, is now `done` or not. `alike`: the lines of those words then, its own too.
+    Tick { line: usize, words: String, alike: Vec<usize>, done: bool },
     /// A new item under the to-do heading.
     Add { words: String },
 }
@@ -44,15 +48,15 @@ pub struct Todos {
     /// Headings the user folded or unfolded: a backlog starts folded, the others open.
     pub turned: BTreeSet<String>,
     /// The items ticked since the section opened: they stay, to untick.
-    pub ticked: BTreeSet<(Option<String>, String)>,
+    pub ticked: BTreeSet<Name>,
 }
 
 impl Todos {
     /// The items on show by heading, in the note's order; those under none first. Open ones, and those just ticked.
     pub fn groups(&self) -> Vec<(Option<&str>, Vec<&Todo>)> {
         let mut groups: Vec<(Option<&str>, Vec<&Todo>)> = Vec::new();
-        let shown = |todo: &&Todo| !todo.done || self.ticked.contains(&(todo.head.clone(), todo.words.clone()));
-        for todo in self.listed.iter().filter(shown) {
+        let shown = |(todo, name): &(&Todo, Name)| !todo.done || self.ticked.contains(name);
+        for (todo, _) in self.named().filter(shown) {
             let head = todo.head.as_deref();
             match groups.iter_mut().find(|(of, _)| *of == head) {
                 Some((_, todos)) => todos.push(todo),
@@ -61,6 +65,25 @@ impl Todos {
         }
         groups.sort_by_key(|(head, _)| head.is_some());
         groups
+    }
+
+    /// Each item and its name.
+    fn named(&self) -> impl Iterator<Item = (&Todo, Name)> {
+        let mut seen: BTreeMap<(Option<&str>, &str), usize> = BTreeMap::new();
+        self.listed.iter().map(move |todo| {
+            let nth = seen.entry((todo.head.as_deref(), &todo.words)).or_default();
+            *nth += 1;
+            (todo, (todo.head.clone(), todo.words.clone(), *nth))
+        })
+    }
+
+    pub(crate) fn name(&self, line: usize) -> Option<Name> {
+        self.named().find(|(todo, _)| todo.line == line).map(|(_, name)| name)
+    }
+
+    /// Where the item `name` is now.
+    pub(crate) fn line(&self, name: &Name) -> Option<usize> {
+        self.named().find(|(_, of)| of == name).map(|(todo, _)| todo.line)
     }
 
     pub fn is_folded(&self, head: &str) -> bool {
@@ -83,28 +106,24 @@ impl Todos {
 /// The note `pattern` names on `day` (days since 1970), from the notes folder: `weekly/{year}-w{week}.md` →
 /// `weekly/2026-w53.md`. A pattern with `{week}` has that ISO week's year. `Err`: what is wrong with it.
 pub fn note_on(pattern: &str, day: i64) -> Result<String, &'static str> {
-    let thursday = day - weekday(day) + 3;
-    let of_week = civil(thursday).0;
-    let week = (thursday - days_from_civil(of_week, 1, 1)) / 7 + 1;
-    let year = if pattern.contains("{week}") { of_week } else { civil(day).0 };
-    let note = pattern
-        .trim()
-        .replace("{year}", &format!("{year:04}"))
-        .replace("{week}", &format!("{week:02}"))
-        .replace("{date}", &crate::note_front::iso(day));
+    let week = crate::focus::iso_week(day);
+    let (of_week, week) = week.split_once("-W").unwrap_or_default();
+    let date = crate::note_front::iso(day);
+    let year = if pattern.contains("{week}") { of_week } else { &date[..4] };
+    let note = pattern.trim().replace("{year}", year).replace("{week}", week).replace("{date}", &date);
     if note.contains(['{', '}']) {
         return Err("todo_note: only {year}, {week} and {date} stand for something");
     }
     if note.split('/').any(|part| part.is_empty() || part.starts_with('.')) {
         return Err("todo_note is a path inside your notes folder");
     }
-    if crate::projects::md_stem(&note).is_none_or(|stem| stem.is_empty() || stem.ends_with('/')) {
+    if crate::projects::md_stem(&note).is_none() {
         return Err("todo_note is a Markdown file: its name ends in .md");
     }
     Ok(note)
 }
 
-/// The note's checkboxes, at most `MAX_TODOS`: `- [ ] words`, `* [x] words`, `1. [ ] words`, indented or not.
+/// The note's checkboxes, at most `MAX_TODOS` open: `- [ ] words`, `* [x] words`, `1. [ ] words`, indented or not.
 /// Not in front matter or a code block.
 pub fn read(text: &str) -> Vec<Todo> {
     let mut head = None;
@@ -115,7 +134,12 @@ pub fn read(text: &str) -> Vec<Todo> {
         let (_, done, words) = checkbox(words)?;
         Some(Todo { line, words, done, head: head.clone() })
     };
-    plain_lines(text).filter_map(item).take(MAX_TODOS).collect()
+    let mut open = 0;
+    let room = |todo: &Todo| {
+        open += usize::from(!todo.done);
+        todo.done || open <= MAX_TODOS
+    };
+    plain_lines(text).filter_map(item).filter(room).collect()
 }
 
 /// A heading that is the list's own: `To do`, `TODO`, `To-dos`.
@@ -148,23 +172,26 @@ impl Change {
     /// `text` with the change made. `Err`: why not.
     pub fn apply(&self, text: &str) -> Result<String, &'static str> {
         match self {
-            Change::Tick { line, words, done } => tick(text, *line, words, *done),
-            Change::Add { words } => Ok(add(text, words)),
+            Change::Tick { line, words, alike, done } => tick(text, *line, words, alike, *done),
+            Change::Add { words } => {
+                let added = add(text, words);
+                let all = |text: &str| plain_lines(text).filter(|(_, line)| checkbox(line).is_some()).count();
+                if all(&added) == all(text) { Err(UNCLOSED) } else { Ok(added) }
+            }
         }
     }
 }
 
-fn tick(text: &str, line: usize, words: &str, done: bool) -> Result<String, &'static str> {
-    let same = |(_, line): &(usize, &str)| checkbox(line).is_some_and(|(_, _, of)| of == words);
-    let (at, found) = match plain_lines(text).filter(same).find(|(at, _)| *at == line) {
-        Some(found) => found,
-        // Moved by lines put in over it: it is still the only one of those words.
-        None => {
-            let mut all = plain_lines(text).filter(same);
-            all.next().filter(|_| all.next().is_none()).ok_or(MOVED)?
-        }
+fn tick(text: &str, line: usize, words: &str, alike: &[usize], done: bool) -> Result<String, &'static str> {
+    let same = |(at, line)| checkbox(line).filter(|(_, _, of)| of == words).map(|(mark, was, _)| (at, mark, was));
+    let found: Vec<(usize, usize, bool)> = plain_lines(text).filter_map(same).collect();
+    let (at, mark, was) = match found[..] {
+        // Moved, but the only one of those words, then as now.
+        [one] if alike.len() == 1 => one,
+        // None of those alike moved.
+        _ if found.iter().map(|(at, ..)| at).eq(alike) => *found.iter().find(|(at, ..)| *at == line).ok_or(MOVED)?,
+        _ => return Err(MOVED),
     };
-    let (mark, was, _) = checkbox(found).ok_or(MOVED)?;
     let mut text = text.to_string();
     if was != done {
         let start: usize = text.split_inclusive('\n').take(at).map(str::len).sum();
@@ -175,7 +202,7 @@ fn tick(text: &str, line: usize, words: &str, done: bool) -> Result<String, &'st
 
 /// After the last line under the to-do heading; a note with none gets one at its end.
 fn add(text: &str, words: &str) -> String {
-    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let eol = if text.split_inclusive('\n').next().is_some_and(|line| line.ends_with("\r\n")) { "\r\n" } else { "\n" };
     let item = format!("- [ ] {}{eol}", words.split_whitespace().collect::<Vec<_>>().join(" "));
     if text.trim().is_empty() {
         return format!("# To do{eol}{eol}{item}");
@@ -228,16 +255,34 @@ impl crate::model::Model {
         rows
     }
 
+    /// A read of the note: list mode stays on its item, wherever that is now; one gone, on the list's heading.
+    pub(crate) fn todos_read(&mut self, note: Option<String>, listed: Vec<Todo>) {
+        use crate::list::ListRow;
+        let was = self.list_row();
+        let name = match &was {
+            Some(ListRow::Todo(line)) => self.projects.todos.name(*line),
+            _ => None,
+        };
+        let todos = &mut self.projects.todos;
+        (todos.note, todos.listed) = (note, listed);
+        let now = name.as_ref().and_then(|name| todos.line(name)).map(ListRow::Todo);
+        self.list_back(match was {
+            Some(ListRow::Todo(_)) => Some(ListRow::ProjectGroup(crate::projects::Group::Todo)),
+            was => was,
+        });
+        self.list_back(now);
+    }
+
     /// The box of the item at `line`: ticked in the note, or unticked.
     pub(crate) fn todo_tick(&mut self, line: usize, effects: &mut Vec<crate::Effect>) {
         let Some(note) = self.todo_note(effects) else { return };
         let todos = &mut self.projects.todos;
+        let Some(name) = todos.name(line) else { return };
+        let alike = todos.listed.iter().filter(|todo| todo.words == name.1).map(|todo| todo.line).collect();
         let Some(todo) = todos.listed.iter_mut().find(|todo| todo.line == line) else { return };
         todo.done = !todo.done;
-        if todo.done {
-            todos.ticked.insert((todo.head.clone(), todo.words.clone()));
-        }
-        let change = Change::Tick { line, words: todo.words.clone(), done: todo.done };
+        let change = Change::Tick { line, words: todo.words.clone(), alike, done: todo.done };
+        todos.ticked.insert(name);
         effects.push(crate::Effect::TodoWrite { note, change });
     }
 
@@ -277,7 +322,7 @@ mod tests {
                         ```\n- [ ] code\n```\n- [] no\n- [ ]\n## Backlog\n+ [ ] later\n# To do\n\n- [ ] call\n\n## Notes\nx\n";
 
     fn change(words: &str, line: usize, done: bool) -> Change {
-        Change::Tick { line, words: words.into(), done }
+        Change::Tick { line, words: words.into(), alike: vec![line], done }
     }
 
     #[test]
@@ -296,6 +341,9 @@ mod tests {
             ]
         );
         assert_eq!(read(&"- [ ] a\n".repeat(MAX_TODOS + 9)).len(), MAX_TODOS);
+        // Done ones take no room; a rule at the top is no front matter.
+        assert!(!read(&format!("{}- [ ] b", "- [x] a\n".repeat(MAX_TODOS + 9))).last().unwrap().done);
+        assert_eq!(read("---\n- [ ] a\n").len(), 1);
     }
 
     #[test]
@@ -309,8 +357,10 @@ mod tests {
         assert_eq!(change("two", 1, true).apply(&moved).unwrap(), moved.replace("[ ] two", "[x] two"));
         // Reworded, or one of two alike: never a guess.
         assert!(change("ship", 6, true).apply(NOTE).is_err());
-        assert!(change("a", 5, true).apply("- [ ] a\n- [ ] a\n").is_err());
-        assert_eq!(change("a", 1, true).apply("- [ ] a\n- [ ] a").unwrap(), "- [ ] a\n- [x] a");
+        let second = Change::Tick { line: 1, words: "a".into(), alike: vec![0, 1], done: true };
+        assert_eq!(second.apply("- [ ] a\n- [ ] a").unwrap(), "- [ ] a\n- [x] a");
+        assert!(second.apply("\n- [ ] a\n- [ ] a").is_err(), "the first is on its line now");
+        assert!(second.apply("- [ ] a").is_err() && change("a", 1, true).apply("- [ ] a\n- [ ] a").is_err());
     }
 
     #[test]
@@ -321,13 +371,15 @@ mod tests {
         assert_eq!(add("# Week\nwords"), "# Week\nwords\n\n## To do\n\n- [ ] new one\n");
         assert_eq!(add("# TODO\n# Next\n"), "# TODO\n\n- [ ] new one\n# Next\n");
         assert_eq!(add("# To-do\r\n\r\n- [ ] a"), "# To-do\r\n\r\n- [ ] a\r\n- [ ] new one\r\n");
+        // Not into a code block left open: it would be no item.
+        assert!(Change::Add { words: "a".into() }.apply("# To do\n```\ncode\n").is_err());
         assert_eq!(read(&add("# Week\n- [ ] a\n")).last().map(|t| t.head.clone()), Some(None));
     }
 
     #[test]
     fn a_dated_note_is_named_by_its_day() {
         let week = "weekly/{year}-w{week}.md";
-        let on = |pattern: &str, y, m, d| note_on(pattern, days_from_civil(y, m, d)).unwrap();
+        let on = |pattern: &str, y, m, d| note_on(pattern, crate::ics::days_from_civil(y, m, d)).unwrap();
         assert_eq!(on(week, 2026, 12, 27), "weekly/2026-w52.md");
         // The ISO week's year: 1 January 2027 is in 2026's last.
         assert_eq!(on(week, 2026, 12, 28), "weekly/2026-w53.md");
@@ -382,6 +434,24 @@ mod tests {
         assert_eq!(m.list_rows(), [group]);
         // The list is the user's.
         assert_eq!(m.update(Action::TodoTick { line: 8 }.sent_by(Origin::Socket)), []);
+    }
+
+    #[test]
+    fn a_read_keeps_the_selection_on_its_item_and_an_old_done_one_stays_away() {
+        let mut m = Model::default();
+        let set = |text: &str| {
+            Action::SetTodos { note: Some("/n/todo.md".into()), listed: read(text) }.sent_by(Origin::System)
+        };
+        m.update(Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None }.sent_by(Origin::System));
+        m.update(set("- [x] a\n- [ ] a\n- [ ] b\n"));
+        m.update(Action::ToggleSection { section: crate::Section::Projects });
+        m.update(Action::TodoTick { line: 1 });
+        assert_eq!(m.list_rows()[1..], [ListRow::Todo(1), ListRow::Todo(2)], "the one done before is not shown");
+        m.list = Some(2);
+        m.update(set("- [ ] new\n- [x] a\n- [x] a\n- [ ] b\n"));
+        assert_eq!(m.list_row(), Some(ListRow::Todo(3)));
+        m.update(set("- [ ] new\n- [ ] c\n- [ ] d\n- [ ] e\n"));
+        assert_eq!(m.list_row(), Some(ListRow::ProjectGroup(Group::Todo)), "gone: never another's row");
     }
 
     #[test]
