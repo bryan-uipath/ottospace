@@ -86,7 +86,9 @@ impl Model {
                 Listing::Read { files, base, cut }
             }
         };
-        std::sync::Arc::make_mut(change).listing = listing;
+        let change = std::sync::Arc::make_mut(change);
+        (change.listing, change.moved) = (listing, false);
+        change.relight();
         self.review_followed(&root, effects);
     }
 
@@ -460,6 +462,7 @@ impl Model {
                 change.listing = Listing::Reading;
             }
             (change.asked, change.pr, change.head, change.asking) = (asked, from_pr, head, self.change_asks);
+            change.relight();
         }
         let panes: Vec<(PaneId, String)> = (self.panes.iter())
             .filter_map(|pane| match &pane.kind {

@@ -25652,6 +25652,24 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
         s["rail_review"]["open"] == "src/a.rs" && s["rail_review"]["drawn"] == true && s["rail_review"]["keys"] == true
     });
     assert_eq!(otto.user_key("j")["state"]["panes"], panes, "no pane is taken");
+    // Not committed yet, each listed above it with its own diff: the file changed again, and a new one.
+    std::fs::write(app.join("src/a.rs"), "made-up change\n".repeat(40) + "one more\n").unwrap();
+    std::fs::write(app.join("src/new.rs"), "made-up\nnew\n").unwrap();
+    until("both uncommitted", &|s| s["rail_review"]["uncommitted"] == 2 && s["code_button"]["added"] == 83);
+    // Under the group's heading and its folder.
+    for (row, path, added) in [(3, "src/new.rs", 2), (2, "src/a.rs", 1)] {
+        press(&format!("side-rail:file-{row}"));
+        until(path, &|s| {
+            let review = &s["rail_review"];
+            review["open"] == path && review["open_uncommitted"] == true && review["diff"]["added"] == added
+        });
+    }
+    // Committed: the same file's diff, from the base.
+    commit("the rest");
+    until("nothing uncommitted", &|s| {
+        let review = &s["rail_review"];
+        review["uncommitted"] == 0 && review["open"] == "src/a.rs" && review["open_uncommitted"] == false
+    });
     // `]f`: the files after it, the list along; `[f` back.
     otto.user_key("] f ] f [ f");
     until("the next file's diff", &|s| s["rail_review"]["open"] == "src/f00.rs" && s["rail_review"]["drawn"] == true);
