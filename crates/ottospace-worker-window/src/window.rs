@@ -788,7 +788,7 @@ impl Render for Panel {
         if fresh || self.adding {
             return root.items_center().justify_center().child(self.render_address(fresh, cx));
         }
-        let mut root = root.child(div().text_xl().child("ottospace worker"));
+        let mut root = root.child(div().text_xl().child("Taloplex worker"));
         let state = self.state.clone();
         // The lock: app control paused; shell jobs go on.
         root = root.child(match &state {
@@ -922,7 +922,7 @@ pub(crate) fn main() {
         let bounds = Bounds::centered(None, size(px(720.), px(760.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("ottospace worker".into()), ..Default::default() }),
+            titlebar: Some(TitlebarOptions { title: Some("Taloplex worker".into()), ..Default::default() }),
             // Not taken from the user's window in front: they click it when they want it.
             focus: std::env::var_os("OTTOSPACE_WORKER_WINDOW_UNFOCUSED").is_none(),
             ..Default::default()

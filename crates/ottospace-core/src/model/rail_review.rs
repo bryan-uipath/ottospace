@@ -210,7 +210,7 @@ impl Model {
         let change = self.city_change(At::Rail).filter(|_| self.rail_commit().is_none())?;
         let file = change.local_files().iter().find(|file| file.path == path)?;
         let root = self.empty_folder(At::Rail)?.to_string();
-        Some(Base { root, base: UNCOMMITTED.into(), from: file.from.clone(), head: None })
+        Some(Base { root, base: UNCOMMITTED.into(), from: file.from.clone(), head: None, layers: Vec::new() })
     }
 
     /// The checkout whose uncommitted files the shell reads, again and again: the code view's while it is open,
@@ -958,7 +958,7 @@ mod tests {
         let dir = |m: &Model| m.city_at(At::Rail).map(|city| city.dir.to_string());
         assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), true));
         assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
-        assert!(m.city_at(At::Tab(crate::model::HOME_TAB)).is_none(), "ottospace's own window: none, as before");
+        assert!(m.city_at(At::Tab(crate::model::HOME_TAB)).is_none(), "Taloplex's own window: none, as before");
         m.update(Action::SelectTab { index: m.tabs.iter().position(|tab| tab.id == city).unwrap() });
         assert_eq!((dir(&m).as_deref(), m.rail_is_last()), (Some(APP), false));
         // A repository's routine: its own, whatever was last.
@@ -1118,7 +1118,7 @@ mod tests {
         assert_eq!(page(&m), (Some(Page::City), None));
         open(&mut m, "z.md");
         assert_eq!(page(&m), (Some(Page::Files { map: true }), Some("z.md")));
-        assert_eq!((m.panes.len(), m.focused), panes, "ottospace's window is as it was");
+        assert_eq!((m.panes.len(), m.focused), panes, "Taloplex's window is as it was");
         let of = m.rail_reads().unwrap();
         assert_eq!((of.path.as_str(), of.base.base.as_str(), of.seen.as_str()), ("/code/app/z.md", "main", "1"));
         // Its change moved: read again.
@@ -1757,6 +1757,7 @@ mod tests {
             head_ref_name: Some(head.into()),
             base_ref_name: Some(base.into()),
             head_ref_oid: oid(number),
+            url: Some(format!("https://github.com/o/app/pull/{number}")),
             head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
             head_repository: Some(crate::prs::Named { name: "app".into() }),
             ..Default::default()
@@ -1813,6 +1814,21 @@ mod tests {
         answer(&mut m, vec![file("z.md")]);
         assert_eq!(lines(&m), ["uncommitted 1 3", "0 a.rs", "committed 1 3", "0 z.md"]);
         assert_eq!((m.rail_is_local(), m.rail_reads().unwrap().base.base.as_str()), (true, UNCOMMITTED));
+        // The whole stack, and one commit picked, between two pull requests' own: that commit's alone. No numbers, and
+        // a comment there is offered to none of them.
+        m.update(Action::ChangesWhole { root: APP.into(), whole: true }.sent_by(Origin::User));
+        answer(&mut m, vec![file("z.md")]);
+        open(&mut m, "z.md");
+        let layers = |m: &Model| m.viewer(RAIL).unwrap().base.as_ref().unwrap().layers.len();
+        assert_eq!(layers(&m), 2);
+        commits(&mut m, vec![commit(2, &["z.md"]), commit(1, &["z.md"])]);
+        step(&mut m, Step::Commit { id: oid(2) });
+        let of = m.rail_reads().unwrap().base;
+        assert_eq!((Some(of.base), of.head, layers(&m)), (oid(1), oid(2), 0));
+        assert_eq!((m.viewer_prs(RAIL), m.comment_spots(RAIL, None)), (Vec::new(), Vec::new()));
+        // Back to one: its commits are others.
+        m.update(Action::ChangesWhole { root: APP.into(), whole: false }.sent_by(Origin::User));
+        assert!(m.rail_commit().is_none() && m.rail_commits().is_empty());
         // Pushed to: the commit picked stays while it is read again.
         m.update(Action::ChangesPr { root: APP.into(), number: Some(1) }.sent_by(Origin::User));
         answer(&mut m, vec![file("a.rs")]);

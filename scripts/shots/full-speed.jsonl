@@ -1,0 +1,31 @@
+# Full speed by priority: the Mac busy (made up), three agents' builds heavy (stand-ins that spin): the least
+# urgent slowed, its row and the phone's menu saying so; then pushed to full speed.
+{"env":{"OTTOSPACE_FEATURES":"full_speed","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":96,\"gpu\":8,\"memory\":61}"}}
+{"cmd":"task_add","title":"Fix the retry loop","priority":1,"state":"running"}
+{"cmd":"task_add","title":"Cache the search page","priority":2,"state":"running"}
+{"cmd":"task_add","title":"Tidy the changelog","priority":4,"state":"running"}
+{"cmd":"task_open","id":1}
+{"cmd":"split"}
+{"cmd":"wait","pane":1,"pattern":"\\$"}
+{"cmd":"type","pane":1,"text":"clear; (exec -a claude /bin/bash -c 'perl -e \"fork; alarm 120; 1 while 1\" & wait')\r"}
+{"cmd":"task_open","id":2}
+{"cmd":"split"}
+{"cmd":"wait","pane":2,"pattern":"\\$"}
+{"cmd":"type","pane":2,"text":"clear; (exec -a claude /bin/bash -c 'perl -e \"fork; alarm 120; 1 while 1\" & wait')\r"}
+{"cmd":"task_open","id":3}
+{"cmd":"split"}
+{"cmd":"wait","pane":3,"pattern":"\\$"}
+{"cmd":"type","pane":3,"text":"clear; (exec -a claude /bin/bash -c 'perl -e \"fork; alarm 120; 1 while 1\" & wait')\r"}
+{"section":"tasks"}
+{"until":"status_bar.call.paced","len":1}
+{"shot":"slowed"}
+{"click":"status:call"}
+{"until":"row_menu.items","len":4}
+{"shot":"menu"}
+{"click":"row-menu:3"}
+{"until":"status_bar.call.paced.0","is":"pushed"}
+{"section":"tasks"}
+{"shot":"pushed"}
+{"click":"task:3","button":"right"}
+{"until":"row_menu.items","exists":true}
+{"shot":"task-menu"}

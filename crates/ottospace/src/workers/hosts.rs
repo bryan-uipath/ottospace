@@ -364,7 +364,7 @@ fn worker() -> Result<PathBuf, String> {
         let web = up(5).map(|target| target.join("x86_64-unknown-linux-musl/release/ottospace-worker"));
         app.into_iter().chain(dev).chain(web).find(|p| p.is_file())
     };
-    found.ok_or_else(|| "this build of ottospace carries no Linux worker: install the app (osi install)".into())
+    found.ok_or_else(|| "this build of Taloplex carries no Linux worker: install the app (osi install)".into())
 }
 
 /// Checked, installed if it has another build's, paired, started.
@@ -400,7 +400,7 @@ fn set_up(setup: Setup, at: impl Fn(Stage)) -> Result<Joined, String> {
     // Its last line: a login shell may have said something first.
     let said: Said = (said.lines().next_back())
         .and_then(|line| serde_json::from_str(line).ok())
-        .ok_or("its worker said something this ottospace does not read")?;
+        .ok_or("its worker said something this Taloplex does not read")?;
     at(Stage::Starting);
     there(START, &[], TIMEOUT)?;
     let (os, arch) = (plain(&said.os, 16), plain(&said.arch, 16));

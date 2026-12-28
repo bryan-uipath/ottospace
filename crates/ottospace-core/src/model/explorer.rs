@@ -8,7 +8,7 @@ use crate::layout::Axis;
 use crate::vim::{self, Press};
 
 /// Why a client's listing or marks are refused: only the shell reads the folders.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace lists an explorer's folders";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex lists an explorer's folders";
 /// Said when ⌘O finds no checkout to show.
 pub(crate) const NO_CHECKOUT: &str = "No checkout on show: open one from Repos or ⌘P, then the explorer";
 

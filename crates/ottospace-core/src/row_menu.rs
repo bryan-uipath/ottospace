@@ -88,6 +88,8 @@ pub enum Item {
     /// The Changes section's branch group showing another pull request of `Model::stack_prs`,
     /// by its number: a refresh that replaces it closes the menu.
     Pr(u32),
+    /// The pull requests' whole stack, as one change.
+    WholeStack,
     /// A tool of the left rail's … (`Section::tool`): its section, as its cell's click.
     Tool(Section),
     /// The left rail's … with tabs in panes: the transcript shown or hidden, as its cell's click.
@@ -123,6 +125,8 @@ pub enum Item {
     Awake(crate::awake::Pick),
     /// A row of the call menu.
     CallMode(crate::call_mode::Mode),
+    /// Slowed work pushed to full speed, or back: its `full_speed::Work::id`.
+    FullSpeed(u32),
     /// A row of a city's layers menu.
     CityLayer(crate::city_layers::Pick),
     /// A notice said before, by its number (`notice::Log`): ↵ copies its words.
@@ -253,6 +257,7 @@ impl Item {
             Item::Permission(_) => "permission",
             Item::Base(_) => "base",
             Item::Pr(_) => "pr",
+            Item::WholeStack => "whole_stack",
             Item::Tool(section) => section.name(),
             Item::TranscriptShow => "transcript",
             Item::RoutineFile => "routine_file",
@@ -274,6 +279,7 @@ impl Item {
             Item::LocalForget => "local_forget",
             Item::Awake(_) => "awake",
             Item::CallMode(_) => "call_mode",
+            Item::FullSpeed(_) => "full_speed",
             Item::CityLayer(_) => "city_layer",
             Item::Notice(_) => "notice",
             Item::Task(_) => "task",
@@ -346,6 +352,7 @@ impl Item {
             Item::Permission(_) => "Permission mode",
             Item::Base(_) => "Base",
             Item::Pr(_) => "Pull request",
+            Item::WholeStack => "The whole stack",
             Item::Tool(section) => section.label(),
             Item::TranscriptShow => "Transcript",
             Item::RoutineFile => "Open file",
@@ -367,6 +374,7 @@ impl Item {
             Item::LocalForget => "Ask Again About Local Access",
             Item::Awake(_) => "Stay awake",
             Item::CallMode(_) => "Call mode",
+            Item::FullSpeed(_) => "Full speed",
             Item::CityLayer(_) => "Layer",
             Item::Notice(_) => "Notice",
             Item::Task(_) => "Task",
@@ -396,7 +404,7 @@ impl Item {
 }
 
 /// How much of a pull request's title its menu row draws.
-const MENU_TITLE: usize = 48;
+pub(crate) const MENU_TITLE: usize = 48;
 
 /// Whose menu it is: a row of the bar's, a workspace's item on the top row, …
 #[derive(Clone, Debug, PartialEq)]
@@ -592,6 +600,7 @@ impl Model {
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
                 return std::iter::once(Item::Rename)
                     .chain(self.briefable(*id).then_some(Item::Brief))
+                    .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
                     .chain(project)
                     .chain(levels)
                     .chain(self.move_items(*id))
@@ -653,8 +662,9 @@ impl Model {
                 return folded.filter_map(|chip| chip.number).map(Item::Pr).collect();
             }
             MenuOf::ChangesPr => {
-                let prs = self.changes_root().map(|root| self.stack_prs(root)).unwrap_or_default();
-                return prs.iter().map(|pr| Item::Pr(pr.number)).collect();
+                let Some(root) = self.changes_root() else { return Vec::new() };
+                let whole = (!self.stack_strip(root).is_empty()).then_some(Item::WholeStack);
+                return self.stack_prs(root).iter().map(|pr| Item::Pr(pr.number)).chain(whole).collect();
             }
             MenuOf::Snooze(id) if self.finish(&crate::talk::Subject::Task(*id)).is_some_and(|b| b.snooze) => {
                 return SNOOZE_FOR.into_iter().map(Item::Snooze).collect();
@@ -665,7 +675,10 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
-            MenuOf::CallMode => return crate::call_mode::PICKS.map(Item::CallMode).to_vec(),
+            MenuOf::CallMode => {
+                let works = self.full_speed.listed.iter().map(|id| Item::FullSpeed(*id));
+                return crate::call_mode::PICKS.into_iter().map(Item::CallMode).chain(works).collect();
+            }
             MenuOf::CityLayers(_) => return self.city_layers.picks().map(Item::CityLayer).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
@@ -806,13 +819,15 @@ impl Model {
                     None => format!("{check}Default · {}", own.as_deref().unwrap_or("the CLI's")),
                 }
             }
-            // Its words and why, the base read now checked: `✓ The whole stack · #683–#685 vs main`.
+            // Its words and why, the base read now checked: `✓ With all under it · #683–#685 vs main`.
             Item::Base(at) => {
                 let Some(root) = self.menu_checkout(&menu.row) else { return String::new() };
                 let Some(choice) = self.base_choices(root).into_iter().nth(usize::from(at)) else {
                     return String::new();
                 };
-                let on = self.change_pick(root).and_then(|pick| pick.base.as_ref()) == choice.base.as_ref();
+                let pick = self.change_pick(root);
+                let on = pick.and_then(|pick| pick.base.as_ref()) == choice.base.as_ref();
+                let on = on && !pick.is_some_and(|pick| pick.whole);
                 let check = if on { "✓ " } else { "" };
                 format!("{check}{} · {}", choice.label, choice.why)
             }
@@ -822,17 +837,25 @@ impl Model {
                 Some(at) => format!("Tomorrow {}", crate::calendar::clock(at, self.zone.at(at))),
                 None => item.label().into(),
             },
+            Item::WholeStack => {
+                let whole = self.menu_checkout(&menu.row).is_some_and(|root| self.whole_at(root).is_some());
+                format!("{}The whole stack · as one change", if whole { "✓ " } else { "" })
+            }
             Item::Pr(number) => {
                 let Some(root) = self.menu_checkout(&menu.row) else { return String::new() };
                 let Some(pr) = self.stack_prs(root).into_iter().find(|pr| pr.number == number) else {
                     return String::new();
                 };
-                let check = if self.shown_pr(root).map(|shown| shown.number) == Some(number) { "✓ " } else { "" };
+                let whole = self.change_pick(root).is_some_and(|pick| pick.whole);
+                let check =
+                    if !whole && self.shown_pr(root).map(|shown| shown.number) == Some(number) { "✓ " } else { "" };
                 let title = crate::ax::truncate(pr.title.as_deref().unwrap_or_default(), MENU_TITLE);
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
             Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
             Item::CallMode(pick) => self.call_mode.label(pick),
+            // By name where it stands beside others.
+            Item::FullSpeed(id) => self.pace_label(id, menu.row == MenuOf::CallMode),
             Item::CityLayer(pick) => self.city_layers.label(pick),
             Item::Notice(n) => self.notice_log.get(n).map(|past| past.line(&self.zone)).unwrap_or_default(),
             // Its name and level: `Slack · See`.
@@ -999,6 +1022,13 @@ impl Model {
         if row == MenuOf::Notices {
             self.notice_log.list();
         }
+        self.full_speed.listed = match &row {
+            MenuOf::CallMode => self.paced().into_iter().map(|(id, _)| id).collect(),
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) => {
+                self.task_pace(*id).map(|(work, _)| work).into_iter().collect()
+            }
+            _ => Vec::new(),
+        };
         let listed = self.menu_there(&row);
         let selected = match row {
             // On the breadcrumb itself, a click's too: the list says where you are.
@@ -1155,10 +1185,14 @@ impl Model {
                 let root = self.menu_checkout(row)?.to_string();
                 return Some(Action::ChangesPr { root, number: Some(*number) });
             }
+            (row @ MenuOf::ChangesPr, Item::WholeStack) => {
+                return Some(Action::ChangesWhole { root: self.menu_checkout(row)?.to_string(), whole: true });
+            }
             (MenuOf::Notices, Item::Notice(n)) => {
                 return Some(Action::CopyPath { path: self.notice_log.get(*n)?.notice.text.clone() });
             }
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
+            (_, Item::FullSpeed(work)) => return Some(Action::WorkPush { work: *work }),
             (MenuOf::CallMode, Item::CallMode(mode)) => return Some(Action::CallMode { mode: *mode }),
             (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
                 return Some(Action::CityLayers { layers: self.city_layers.picked(*pick) });
@@ -1420,7 +1454,9 @@ impl Model {
             Action::RepoPickFolder => effects.push(crate::model::Effect::PickRepoFolder),
             Action::ProjectAdd { add } => self.project_add(add, effects),
             Action::CloneOpen => self.clone_open(effects),
-            action @ (Action::ChangesBase { .. } | Action::ChangesPr { .. }) => self.act(action, effects),
+            action @ (Action::ChangesBase { .. } | Action::ChangesPr { .. } | Action::ChangesWhole { .. }) => {
+                self.act(action, effects)
+            }
             action @ (Action::TalkModel { .. } | Action::TalkEffort { .. } | Action::TalkPermission { .. }) => {
                 self.chat_act(action, effects)
             }
@@ -1452,6 +1488,7 @@ impl Model {
             action @ (Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
             | Action::CallMode { .. }
+            | Action::WorkPush { .. }
             | Action::CityLayers { .. }) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).

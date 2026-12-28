@@ -1102,7 +1102,7 @@ impl Model {
 
     /// Whether the box's line names a machine: one still paired, or picked and removed since.
     pub(super) fn box_sends(&self) -> bool {
-        self.compose_draft().is_some_and(|draft| draft.machine.is_some())
+        self.box_read().box_sends()
     }
 
     /// `name` (a `>` tag's) as `worker` grants it: its own alias first, else a worktree's repository.
@@ -1710,7 +1710,7 @@ pub(super) mod tests {
         assert!(!m.run_here(id), "written: the worker may have it");
         assert!(m.update(Action::RunHere { task: id }.sent_by(Origin::User)).is_empty());
         m.update(Action::TaskJob { task: id, job: kept(JobState::Gone) }.sent_by(Origin::Socket));
-        assert!(!m.run_here(id), "only ottospace says what the worker has");
+        assert!(!m.run_here(id), "only Taloplex says what the worker has");
         m.update(Action::TaskJob { task: id, job: kept(JobState::Gone) }.sent_by(Origin::System));
         assert!(m.run_here(id));
         m.update(Action::RunHere { task: id }.sent_by(Origin::Socket));

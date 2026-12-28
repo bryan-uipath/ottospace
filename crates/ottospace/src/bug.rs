@@ -350,7 +350,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(div().text_sm().text_color(rgb(theme::TEXT)).child("Report a bug in ottospace"))
+                    .child(div().text_sm().text_color(rgb(theme::TEXT)).child("Report a bug in Taloplex"))
                     .child(div().text_xs().text_color(rgb(theme::MUTED)).child("drag a box round what is wrong"))
                     .child(self.bug_button("bug:whole".into(), secondary("Whole app"), ui::State::Rest, cx))
                     .child(self.bug_control("bug:apps".into(), apps, cx))
@@ -359,7 +359,7 @@ impl Workspace {
                     .child(self.bug_control("bug:send".into(), send, cx)),
             )
             .child(div().text_xs().text_color(rgb(theme::MUTED)).child(
-                "Only ottospace's window is pictured, and it stays on this Mac for the agent you start. \
+                "Only Taloplex's window is pictured, and it stays on this Mac for the agent you start. \
                  It may show what is on screen now.",
             ));
         div().absolute().top(px(10.)).left_0().right_0().flex().justify_center().child(bar)

@@ -12,7 +12,7 @@ use crate::vim::{self, Press};
 use crate::wraps::Wrap;
 
 /// Why a client's report of what was read or drawn of a file is refused.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what it read and drew of a file";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what it read and drew of a file";
 /// Keys that scroll an editable viewer as they scroll a read-only one: ⌃ moves and pages.
 fn scrolls(key: &str) -> bool {
     key.starts_with("ctrl-") || matches!(key, "pageup" | "pagedown")
@@ -84,9 +84,10 @@ impl Model {
                 || (key == "escape" && view.marked.is_some())
                 // A diff's hunk steps: `]c`, `[c`; a review's file steps, `]f`, `[f`; its stack's, `]s`, `[s`.
                 // On the rail, its commit steps, `]k`, `[k`.
-                // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs; `go`:
+                // `gw`: its changes of white space; `gb`: its other side; `ga`: the whole stack, or one; `gs`: its breadcrumbs; `go`:
                 // where its moved code came from, or went.
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
+                || (view.is_page() && key == "a" && view.pending.after_g())
                 || (view.is_page() && (matches!(key, "]" | "[") || (matches!(key, "f" | "s" | "k") && view.bracket.is_some())))
                 || (view.diff && matches!(key, "c" | "n") && view.bracket.is_some())
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
@@ -448,7 +449,7 @@ impl Model {
             return;
         }
         // No root: a comment on it names the file by its whole path.
-        let base = Base { root: String::new(), base: ARMED.into(), from: Some(hash), head: None };
+        let base = Base { root: String::new(), base: ARMED.into(), from: Some(hash), ..Default::default() };
         let tab = self.focused.and_then(|id| self.tab_of(id));
         let armed = |id: &PaneId| {
             let of = self.viewers[id].base.as_ref();
@@ -613,6 +614,16 @@ impl Model {
         // Before a selection's keys: its rows are other lines after.
         if key == "w" && self.viewers.get(&id).is_some_and(|view| view.diff && view.pending.after_g()) {
             return self.whitespace_turn(effects);
+        }
+        // The whole stack as one change, or one pull request again.
+        if key == "a"
+            && let Some(view) = self.viewers.get_mut(&id).filter(|view| view.is_page() && view.pending.after_g())
+        {
+            view.drop_typed();
+            if let Some(root) = view.base.as_ref().map(|base| base.root.clone()) {
+                self.turn_whole(&root, effects);
+            }
+            return;
         }
         if self.crumbs_keyed(key) {
             self.viewers.entry(id).and_modify(Viewer::drop_typed);

@@ -12,7 +12,7 @@ pub const MAX_PER_TASK: usize = 16;
 pub const MAX_SUMMARY: usize = 280;
 /// A file's size, as copied.
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
-pub const SHELLS_ALONE: &str = "kept evidence is read by ottospace alone";
+pub const SHELLS_ALONE: &str = "kept evidence is read by Taloplex alone";
 pub const USERS_ALONE: &str = "only the user opens a piece of evidence";
 /// The call's tool, as each runner's transcript names it (`station::tool_label` of
 /// `mcp__ottospace_task__task_evidence`): drawn as a proof row.
@@ -536,7 +536,7 @@ pub(crate) mod tests {
         assert!(allowed("/tmp/shot.png", &roots, &denied));
         assert!(!allowed("/code/apple/shot.png", &roots, &denied), "a sibling is not inside");
         assert!(!allowed("/code/app", &roots, &denied), "the root itself is no file in it");
-        assert!(!allowed("/tmp/home/evidence/2/1.png", &roots, &denied), "ottospace's own folder");
+        assert!(!allowed("/tmp/home/evidence/2/1.png", &roots, &denied), "Taloplex's own folder");
         assert!(!allowed("/etc/passwd", &roots, &denied));
         assert!(!allowed("/x", &[String::new()], &[]), "an empty root holds nothing");
     }

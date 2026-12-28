@@ -14,7 +14,7 @@ use crate::marks::MarkInput;
 /// Why a client changes no app: a comment is the user's.
 pub const USERS_ALONE: &str = "only the user changes an app in Design";
 /// Why a client's word of what the builder did is refused.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says how a draft went";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says how a draft went";
 
 /// Why a comment on an app opens no line.
 const BUSY: &str = "A change to an app is not finished: send it, or leave it with Esc, then comment again";
