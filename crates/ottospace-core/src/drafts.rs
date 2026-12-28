@@ -1,4 +1,4 @@
-//! Messages an agent drafts for another task's agent (`session_send`, flag `session_send`): each
+//! Messages an agent drafts for another task's agent (`session_send`): each
 //! waits for the user: its row in its sender's conversation. Design: `docs/ai/session-send.md`.
 
 use serde::{Deserialize, Serialize};

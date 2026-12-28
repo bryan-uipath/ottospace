@@ -174,6 +174,8 @@ pub enum Mode {
     Talk,
     /// A waiting agent's card in a code city: keys answer it (`city_card`).
     Card,
+    /// The code view in the panes' place (`code_flip`): keys go to its diff, none to a hidden pane.
+    Code,
 }
 
 /// A terminal that runs something quitting would end.
@@ -1854,6 +1856,18 @@ pub enum Action {
         why: String,
         now: u64,
     },
+    /// A task's agent suggests a to-do (`todos`): a card in its conversation; nothing is written.
+    TodoSuggest {
+        task: TaskId,
+        words: String,
+        why: String,
+        now: u64,
+    },
+    /// The user's answer to the suggestion of `revision`, the one they were shown: in their note, or not.
+    TodoAnswer {
+        revision: u32,
+        add: bool,
+    },
     /// The user's answer to the card of `revision`, the one they were shown: Move, or Stay here.
     MoveAnswer {
         revision: u32,
@@ -2718,14 +2732,16 @@ pub enum Action {
     ChangesOpen {
         row: usize,
     },
-    /// The Changes section's branch group read from `base` (a ref of `Model::changes_choices`; none:
-    /// the default), as the user's pick in its base menu or a click on its stack strip.
+    /// The change of the checkout at `root` read from `base` (a ref of `Model::base_choices`; none:
+    /// the default), everywhere it shows, as the user's pick in its base menu.
     ChangesBase {
+        root: String,
         base: Option<String>,
     },
-    /// The Changes section's branch group shows the task's pull request `number`
-    /// (`Model::changes_prs`; none: the checkout's own), as the user's click on its chip.
+    /// The change of the checkout at `root` is pull request `number`'s (`Model::stack_prs`; none: the
+    /// checkout's own), everywhere it shows, as the user's click on its chip.
     ChangesPr {
+        root: String,
         number: Option<u32>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
@@ -2777,6 +2793,9 @@ pub enum Action {
     /// ⌘↵ in a viewer, or the tray's Send: the workspace's comments in one message to its agent
     /// (queued while it works), else the new-task box with them. Only the user's.
     DiffCommentsSend,
+    /// ⌘↵ in a comment's field: kept as ↵ does, and if the agent's it alone is sent (`DiffCommentsSend`), the
+    /// others left unsent. Only the user's.
+    DiffCommentNow,
     /// The tray's ×: the workspace's comments discarded, Undo offered a while. Only the user's.
     DiffCommentsDiscard,
     /// The tray's Undo: the discarded comments back. Only the user's.
@@ -4578,6 +4597,7 @@ impl Action {
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
             | Action::ProfileRulesClose
+            | Action::DiffCommentNow
             | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -5193,6 +5213,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::TodoSuggest { .. }
+            | Action::TodoAnswer { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
             | Action::SessionSendDraft { .. }
@@ -5318,7 +5340,6 @@ impl Action {
             | Action::TaskBack { .. }
             | Action::WorkBack { .. } => Some(Feature::Workers),
             Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
-            Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -5356,6 +5377,8 @@ impl Action {
             | Action::QuickOpen { .. }
             | Action::QuickPill { .. }
             | Action::TalkWide
+            | Action::SessionSendDraft { .. }
+            | Action::SessionSendDecide { .. }
             | Action::EvidenceAdd { .. }
             | Action::EvidenceOpen { .. }
             | Action::RestoreEvidence { .. }
@@ -5374,6 +5397,7 @@ impl Action {
             | Action::PrThreadsPlaced { .. }
             | Action::ReviewPosted { .. }
             | Action::ThreadResolved { .. }
+            | Action::DiffCommentNow
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -5497,6 +5521,8 @@ impl Action {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }
+            | Action::TodoSuggest { .. }
+            | Action::TodoAnswer { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
             | Action::SessionUnhide { .. }
@@ -6558,6 +6584,12 @@ pub enum Effect {
     IdeaNew,
     /// The user's choice of another notes folder: the system's picker, then `notes_dir`.
     PickNotesFolder,
+    /// The user's Add on an agent's suggestion: `change` made in today's to-do note, then `TodoAnswer` takes card
+    /// `revision` away.
+    TodoSuggested {
+        revision: u32,
+        change: crate::todo::Change,
+    },
     /// The user named a project (an `area`): make its folder `name` and its note, then `ProjectMade`.
     ProjectMake {
         area: bool,
@@ -7206,6 +7238,7 @@ pub mod shelve;
 pub mod side_rail;
 mod space_history;
 pub mod spaces;
+pub mod stack;
 pub mod stacks;
 pub mod start_picks;
 mod tab_name;
@@ -7230,6 +7263,7 @@ pub mod chat;
 pub mod city;
 pub mod city_card;
 mod clone;
+pub mod code_flip;
 pub mod comment;
 mod cookie_import;
 pub mod design;
@@ -7622,6 +7656,9 @@ pub struct Model {
     /// Moves agents propose, one a task, for the user to answer.
     #[serde(skip)]
     pub(crate) move_asks: sending::MoveAsks,
+    /// To-dos agents suggest, one a task, for the user to answer.
+    #[serde(skip)]
+    pub(crate) todo_asks: crate::todo::Suggestions,
     /// `summarize.hosts` as the settings say now: a link off them is no link (`brief_link`).
     #[serde(skip)]
     brief_hosts: Vec<String>,
@@ -8056,6 +8093,9 @@ pub struct Model {
     /// The Changes section's local files and ticks. Not in the state: paths are the user's (`changes_bar`).
     #[serde(skip)]
     pub changes_bar: crate::changes::Changes,
+    /// What the user picked to see of each checkout's change, by its path. Not in the state, as its paths.
+    #[serde(skip)]
+    pub(crate) picks: std::collections::BTreeMap<String, crate::changes::Pick>,
     /// The changed files the user ticked, in review lists and the Changes section.
     #[serde(skip)]
     pub done: std::collections::BTreeSet<crate::changes::Done>,
@@ -8359,6 +8399,7 @@ impl Default for Model {
             sending: Vec::new(),
             returning: Vec::new(),
             move_asks: Default::default(),
+            todo_asks: Default::default(),
             brief_hosts: Vec::new(),
             briefing: Default::default(),
             legacy_models: legacy_models(&crate::settings::Settings::default()),
@@ -8523,6 +8564,7 @@ impl Default for Model {
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
+            picks: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
@@ -8674,6 +8716,8 @@ impl Model {
             Mode::Visual
         } else if self.list.is_some() || self.rail_focus.is_some() {
             Mode::List
+        } else if self.code_here() {
+            Mode::Code
         } else {
             Mode::Normal
         }
@@ -9412,7 +9456,8 @@ impl Model {
                 Some(pr_post::SHELLS_ALONE)
             }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
-            Action::DiffCommentsSend
+            Action::DiffCommentNow
+            | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
@@ -9489,6 +9534,7 @@ impl Model {
             | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
             Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
             Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
+            Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
             Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
@@ -9497,6 +9543,8 @@ impl Model {
             _ if action.zooms() => Some(zoom::USERS_ALONE),
             action if self.zoom.is_some() && action.takes_keyboard() => Some(zoom::ZOOMED_OUT),
             action if self.zen.is_some() && zen::intrudes(action) => Some(zen::IN_ZEN),
+            // Nor is the pane the user cannot see closed by a client's "the focused one".
+            Action::Enter { .. } | Action::Close { pane: None } if self.code_here() => Some(code_flip::IN_CODE),
             // Done, Snooze and Done's Undo are the user's.
             Action::TaskDone { .. }
             | Action::TaskDoneAsked { .. }
@@ -10004,7 +10052,7 @@ impl Model {
             return Vec::new();
         }
         let sent = self.done_new_task(self.close_tab_asked(self.space_click(self.app_wheel(sent))));
-        let sent = self.agent_open_route(sent);
+        let sent = self.code_close(self.agent_open_route(sent));
         if let Some(go) = self.quit_go(&sent) {
             return go.into_iter().flat_map(|action| self.update(action.sent_by(Origin::User))).collect();
         }
@@ -10020,6 +10068,7 @@ impl Model {
         let (origin, line) = (sent.origin, self.compose_line().cloned());
         let overlays = self.overlay_before(&sent);
         let zen = self.zen_before();
+        let code = self.code_before();
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
         let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
@@ -10032,7 +10081,7 @@ impl Model {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
             on_show: *self.space() == Owner::Home,
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
-            typing: origin != Origin::User && (self.chat_keys() || self.composing()),
+            typing: origin != Origin::User && (self.chat_keys() || self.composing() || self.code_here()),
         };
         // A count of keys is no input: it ends no mode and changes nothing on show.
         if let Some(uses) = self.key_use_step(&sent) {
@@ -10180,6 +10229,7 @@ impl Model {
         if zenned {
             self.settle_place_box(origin, placed, &mut effects);
         }
+        self.settle_code(code, origin);
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         self.settle_program_edits(origin, &mut effects);
@@ -10188,7 +10238,7 @@ impl Model {
         self.settle_folds(&mut effects);
         self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
-        self.settle_reviews();
+        self.settle_reviews(&mut effects);
         // After the lists: one closed this step ended its tour.
         self.settle_city_stop(&mut effects);
         self.settle_briefs();
@@ -10322,7 +10372,11 @@ impl Model {
         // And who sees the comment being typed.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
-                && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
+                && matches!(
+                    action,
+                    Action::DiffCommentNow
+                        | Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }
+                ));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.
@@ -11111,6 +11165,7 @@ impl Model {
             Action::TaskGo { id } => {
                 let task = id.map_or_else(|| self.next_task(), |id| self.tasks.get(id).map(|task| task.id));
                 if let Some(id) = task {
+                    self.code_went();
                     self.open_space(self.task_space(id), effects);
                     // Only the user says which conversation is in front there.
                     if self.by_user {
@@ -12481,7 +12536,7 @@ impl Model {
             Action::Sneak { .. } if self.sneak.is_some() => self.sneak = None,
             Action::SneakEnter { .. } if self.sneak.is_some() => {}
             Action::Sneak { targets } | Action::SneakEnter { targets } => {
-                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card)
+                if matches!(self.mode(), Mode::Normal | Mode::List | Mode::Talk | Mode::Card | Mode::Code)
                     && !self.keys
                     && self.quick_look.is_none()
                 {
@@ -12864,8 +12919,8 @@ impl Model {
             Action::ReviewTour { pane } => self.review_tour(pane, effects),
             Action::ChangesDone { row } => self.changes_turn_done(row),
             Action::ChangesOpen { row } => self.changes_open(row, effects),
-            Action::ChangesBase { base } => self.changes_base(base),
-            Action::ChangesPr { number } => self.changes_pick_pr(number),
+            Action::ChangesBase { root, base } => self.pick_base(&root, base),
+            Action::ChangesPr { root, number } => self.pick_pr(&root, number),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -12881,6 +12936,7 @@ impl Model {
             }
             Action::PrThreadsPlaced { pane, placed } => self.pr_threads_placed(pane, placed),
             Action::DiffCommentsSend => self.comments_send(effects),
+            Action::DiffCommentNow => self.comment_now(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
@@ -13059,6 +13115,8 @@ impl Model {
             | Action::SettingPropose { .. }
             | Action::SettingAccept { .. }
             | Action::SettingDecline { .. }) => self.focus_act(action, effects),
+            Action::TodoSuggest { task, words, why, now } => self.todo_suggest(task, &words, &why, now),
+            Action::TodoAnswer { revision, add } => self.todo_answer(revision, add, effects),
             Action::MovePropose { task, machine, why, now } => self.move_propose(task, &machine, &why, now),
             Action::MoveAnswer { revision, go } => self.move_answer(revision, go, effects),
             action @ (Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. }) => {
@@ -14367,6 +14425,7 @@ impl Model {
         if self.by_user {
             self.city_card = None;
         }
+        self.code_went();
         // The user's own opening (a click, ↵, ⌘J) of a task put away or done: a task like any
         // other again; a done one's session gone on with.
         let mut revived = false;
@@ -14731,6 +14790,7 @@ impl Model {
         // A client's ⌘L takes no keys from a name being typed: ⌘↵ would act on the conversation.
         let on = on && self.mark_input.is_none();
         if on {
+            self.code_went();
             self.leave(effects);
             self.list = None;
         }
@@ -17988,6 +18048,7 @@ impl Model {
             None if beside.is_none_or(|b| Some(b) == self.focused) => self.split_focused(kind, axis),
             None => self.add(kind, target, axis),
         };
+        self.code_went();
         self.focused = Some(id);
         effects.push(Effect::Opened(id));
         id
@@ -18618,11 +18679,13 @@ impl Model {
         self.tasks.all().filter(|t| !t.dismissed).filter_map(|t| self.task_checkout(t)).collect()
     }
 
-    /// Whether a review list on show is of a checkout of `repo`: it opens with its pull request's words.
+    /// Whether a review list on show, or the second display's files, is of a checkout of `repo`: it opens with
+    /// its pull request's words, and shows its stack.
     pub fn reviews_repo(&self, repo: &Repo) -> bool {
         let of = |root: &str| repo.checkouts().iter().any(|c| c.path == root);
         let mut shown = self.shown_panes().into_iter().filter_map(|id| self.pane(id));
-        shown.any(|pane| matches!(&pane.kind, Kind::Review { root } if of(root)))
+        let rail = self.rail_page().and_then(|_| self.empty_folder(city::At::Rail));
+        rail.is_some_and(of) || shown.any(|pane| matches!(&pane.kind, Kind::Review { root } if of(root)))
     }
 
     /// The open pull request of the branch checked out at `path`, by `prs::pick`.
@@ -18967,6 +19030,7 @@ impl Model {
         if id == rail_review::RAIL || self.pane(id).is_none() || (!self.by_user && self.in_closing(id)) {
             return;
         }
+        self.code_went();
         self.show_tab_of(id, effects);
         if self.live != Some(id) {
             self.leave(effects);
@@ -19705,6 +19769,7 @@ mod tests {
         Action::ReviewPosted { .. },
         Action::ThreadResolved { .. },
         Action::DiffCommentsSend,
+        Action::DiffCommentNow,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
         Action::Thread { .. },
@@ -19925,6 +19990,8 @@ mod tests {
         Action::SettingAccept { .. },
         Action::SettingDecline { .. },
         Action::MovePropose { .. },
+        Action::TodoSuggest { .. },
+        Action::TodoAnswer { .. },
         Action::MoveAnswer { .. },
         Action::SessionSendDraft { .. },
         Action::SessionSendDecide { .. },
@@ -20482,8 +20549,8 @@ mod tests {
             Action::ReviewTour { pane: 1 },
             Action::ChangesDone { row: 0 },
             Action::ChangesOpen { row: 0 },
-            Action::ChangesBase { base: None },
-            Action::ChangesPr { number: None },
+            Action::ChangesBase { root: text(), base: None },
+            Action::ChangesPr { root: text(), number: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -20503,6 +20570,7 @@ mod tests {
             },
             Action::ReviewPosted { outcome: pr_post::Outcome::Failed { why: "no".into(), left: None } },
             Action::DiffCommentsSend,
+            Action::DiffCommentNow,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,
             Action::Thread { pane: 1, thread: 1, act: threads::ThreadAct::Fold },
@@ -20783,6 +20851,8 @@ mod tests {
             Action::SettingAccept { revision: 1 },
             Action::SettingDecline { revision: 1 },
             Action::MovePropose { task: 1, machine: text(), why: text(), now: 0 },
+            Action::TodoSuggest { task: 1, words: text(), why: text(), now: 0 },
+            Action::TodoAnswer { revision: 1, add: true },
             Action::MoveAnswer { revision: 1, go: true },
             Action::SessionSendDraft {
                 from: 1,
@@ -22168,6 +22238,7 @@ mod tests {
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
+                    Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
@@ -22200,6 +22271,7 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
+                    | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo
                     | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
@@ -33712,6 +33784,7 @@ mod tests {
                     | Action::FocusEditSave { .. } => Some(focus::USERS_ALONE),
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
+                    Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
@@ -33744,6 +33817,7 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
+                    | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo
                     | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),

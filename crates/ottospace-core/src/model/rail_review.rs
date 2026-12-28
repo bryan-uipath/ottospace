@@ -99,7 +99,7 @@ pub(super) struct Reading {
     open: Option<Open>,
     /// `RAIL`, while a diff is open: its file, whole path.
     pub(super) pane: Option<Pane>,
-    keys: bool,
+    pub(super) keys: bool,
     /// The closed folders, each with its checkout.
     shut: BTreeSet<(String, String)>,
     /// The checkouts of the last workspaces that had one, the newest first.
@@ -234,7 +234,7 @@ impl Model {
 
     /// The rail's diff has the keyboard, and shows.
     pub fn rail_keys(&self) -> bool {
-        self.side_rail.reading.keys && self.rail_open().is_some()
+        (self.side_rail.reading.keys || self.code_reads()) && self.rail_open().is_some()
     }
 
     /// A comment on its diff is being typed.
@@ -256,7 +256,7 @@ impl Model {
     }
 
     pub(super) fn rail_open(&self) -> Option<&Open> {
-        self.side_rail_code_frame()?;
+        self.code_open().then_some(())?;
         let root = self.empty_folder(At::Rail)?;
         self.side_rail.reading.open.as_ref().filter(|open| open.root == root)
     }
@@ -268,7 +268,7 @@ impl Model {
 
     /// What the backdrop draws, while it is open over a checkout.
     pub fn rail_page(&self) -> Option<Page> {
-        self.side_rail_code_frame()?;
+        self.code_open().then_some(())?;
         self.empty_folder(At::Rail)?;
         let city = self.side_rail.reading.city;
         Some(if city && self.rail_open().is_none() { Page::City } else { Page::Files { map: city } })
@@ -283,6 +283,10 @@ impl Model {
     /// What the shell is to read for that diff: another once the change moved, and it is read again.
     pub fn rail_reads(&self) -> Option<Reads> {
         let open = self.rail_open()?;
+        // Another pull request picked: this one's stays on show until that is read.
+        if self.change_pick(&open.root).is_some_and(|pick| pick.fresh) {
+            return None;
+        }
         let seen = self.rail_seen(&open.path);
         let pinned = open.pinned.as_ref() == Some(&seen);
         let now = self.city_diff_base(At::Rail, &open.path).filter(|_| !pinned);
@@ -412,9 +416,22 @@ impl Model {
             self.rail_write_end(effects);
         }
         self.settle_rail_function();
-        if self.side_rail.reading.city || self.side_rail_code_frame().is_none() || self.rail_open().is_some() {
+        if self.side_rail.reading.city || !self.code_open() || self.rail_open().is_some() {
             return;
         }
+        self.rail_file_first();
+    }
+
+    /// Another pull request's change came: the open file not in it, its first not read is open instead.
+    pub(super) fn rail_follow(&mut self, root: &str) {
+        let path = self.rail_open().filter(|open| open.root == root).map(|open| open.path.clone());
+        let Some((path, (_, files))) = path.zip(self.rail_change()) else { return };
+        if !files.iter().any(|file| file.path == path) {
+            self.rail_file_first();
+        }
+    }
+
+    fn rail_file_first(&mut self) {
         let Some((root, files)) = self.rail_change() else { return };
         let order = self.rail_order(files);
         let unread = |at: &&usize| !self.done.contains(&Self::rail_tick(root, &files[**at]));
@@ -512,6 +529,12 @@ impl Model {
                 let tick = self.rail_shown_tick().filter(|(_, _, path, seen)| self.rail_seen(path) == *seen);
                 if let Some(tick) = tick {
                     self.turn_done(tick);
+                }
+            }
+            // Here it has them while nothing over it does (`code_reads`).
+            Step::Keys { on } if self.code_here() => {
+                if on && !self.rail_writing() {
+                    self.code_keys(effects);
                 }
             }
             Step::Keys { on } => {
@@ -1041,6 +1064,19 @@ mod tests {
         m.update(Action::MarkSubmit.sent_by(Origin::User));
         let id = m.diff_comments[0].id;
         assert!(m.comments_send_takes());
+        // ⌘↵ is a field's only here: one left half typed in ottospace's window is not sent from this one.
+        key(&mut m, "j");
+        key(&mut m, "c");
+        assert_eq!(m.comments_go(), Some(Action::DiffCommentNow));
+        let mut there = m.mark_input.clone();
+        if let Some(MarkInput::Comment { pane, .. }) = &mut there {
+            *pane = 1;
+        }
+        let here = std::mem::replace(&mut m.mark_input, there);
+        assert_eq!(m.comments_go(), Some(Action::DiffCommentsSend));
+        assert!(m.update(Action::DiffCommentNow.sent_by(Origin::User)).is_empty() && m.compose.is_none());
+        m.mark_input = here;
+        m.update(Action::MarkCancel.sent_by(Origin::User));
         keys(&mut m, false);
         m.update(Action::Thread { pane: RAIL, thread: id, act: ThreadAct::Fold }.sent_by(Origin::User));
         assert_eq!(m.focused, panes.1);

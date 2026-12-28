@@ -1,4 +1,4 @@
-# An agent's message to another task's agent (`session_send` flag): ⌘J goes from another task to its
+# An agent's message to another task's agent: ⌘J goes from another task to its
 # row, at the foot of its sender's conversation; Send makes it the other agent's next turn, fenced.
 # Its pass: the stand-in `claude`'s, started last (`FAKE_SAY_PASS`).
 {"env":{"FAKE_SAY_PASS":"1"}}

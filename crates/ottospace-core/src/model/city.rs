@@ -448,6 +448,10 @@ impl Model {
     /// The empty places on show: the tab if it has no pane, else its empty panes and city panes; then the
     /// side rail's code backdrop.
     pub fn empty_places(&self) -> Vec<At> {
+        // Over the panes, it is the one drawn.
+        if self.code_here() {
+            return vec![At::Rail];
+        }
         let Some(tab) = self.tabs.get(self.active) else { return Vec::new() };
         let mut places: Vec<At> = match &self.layout {
             None => vec![At::Tab(tab.id)],
@@ -528,7 +532,7 @@ impl Model {
         let empty = match at {
             At::Tab(id) => self.tabs.iter().position(|tab| tab.id == id).is_some_and(|i| self.tree_at(i).is_none()),
             At::Pane(id) => self.is_empty_pane(id),
-            At::Rail => self.side_rail_code_frame().is_some(),
+            At::Rail => self.code_open(),
         };
         if !empty {
             return None;
@@ -546,7 +550,7 @@ impl Model {
     /// panes, a folder, and a pane that lets the city show (`see_through` under 1).
     /// None while the side rail's display shows its city: one on screen is enough.
     pub fn behind_tab(&self) -> Option<u32> {
-        self.behind_but_for_rail().filter(|_| !self.rail_city_shown())
+        self.behind_but_for_rail().filter(|_| !self.rail_city_shown() && !self.code_here())
     }
 
     fn behind_but_for_rail(&self) -> Option<u32> {
@@ -1157,7 +1161,7 @@ impl Model {
             // A pane too small draws none, a city pane neither; the rail's may be under an app.
             let draws = match at {
                 At::Pane(id) => self.pane_draws_city(*id) && !self.city_small.contains(id),
-                At::Rail => self.side_rail().is_some_and(|rail| rail.code_front),
+                At::Rail => self.side_rail().is_some_and(|rail| rail.code_front) || self.code_here(),
                 At::Tab(_) => true,
             };
             draws && self.empty_folder(*at).is_some_and(|dir| dir.trim_end_matches('/') == root)
@@ -1611,8 +1615,7 @@ impl Model {
         let change = self.changes.get(dir)?;
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };
         let file = files.iter().find(|f| f.path == id)?;
-        let base = crate::review::Base { root: dir.into(), base: base.clone(), from: file.from.clone(), head: None };
-        Some((file.status, base))
+        Some((file.status, change.base_of(dir, base, file)))
     }
 
     /// Whether the user's click on building `id` of `at`'s city opens its diff (`city_diff`): a
