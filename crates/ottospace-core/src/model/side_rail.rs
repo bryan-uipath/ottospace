@@ -98,6 +98,9 @@ pub enum Act {
     /// The code backdrop (the front workspace's city and changes, over the rail's display, apps on top of it)
     /// opens, comes over the apps on it, or closes. With one display, the panes turn over to it (`code_flip`). The user's.
     Code,
+    /// A pane goes to the rail's display, in place of the code, or comes back (`stage`): the one named, else the
+    /// focused one. The user's.
+    Move { pane: Option<super::PaneId> },
     /// The change read on the code backdrop. The user's.
     Review(Step),
     /// The diff open there was read. The shell's.
@@ -142,8 +145,10 @@ pub struct SideRail {
     grid: bool,
     listed: Vec<(Installed, bool)>,
     /// The code backdrop is open, and over the apps on its display.
-    code: bool,
-    code_front: bool,
+    pub(super) code: bool,
+    pub(super) code_front: bool,
+    /// The pane there in its place (`stage`): the code is as closed.
+    pub(super) stage: Option<super::PaneId>,
     /// The workspaces whose panes are turned over to it, with no display for a rail (`code_flip`).
     pub(super) here: Vec<super::spaces::Owner>,
     /// This step of the user's goes to a pane (`code_went`).
@@ -209,6 +214,8 @@ pub struct Shown {
     /// The code backdrop is open, and over the apps on its display.
     pub code: bool,
     pub code_front: bool,
+    /// The pane there in the code's place (`Act::Move`).
+    pub stage: Option<super::PaneId>,
     /// Where it is while out.
     pub frame: Frame,
 }
@@ -423,7 +430,8 @@ impl Model {
             return None;
         }
         let display = self.side_rail_display()?;
-        let SideRail { side, pinned, grid, code, code_front, ref menu, .. } = self.side_rail;
+        let SideRail { side, pinned, grid, code, code_front, stage, ref menu, .. } = self.side_rail;
+        let code = code && stage.is_none();
         let boxed = self.side_rail.boxed && self.compose_modal() && !self.edits_compose();
         let out = self.side_rail.out || boxed;
         let area = self.side_rail_area(display);
@@ -433,7 +441,7 @@ impl Model {
         };
         let (grid, menu) = (grid && out && !boxed, menu.is_some() && out && !boxed);
         let frame = Frame { x, w: WIDTH, ..area };
-        Some(Shown { display, side, out, pinned, boxed, grid, menu, code, code_front, frame })
+        Some(Shown { display, side, out, pinned, boxed, grid, menu, code, code_front, stage, frame })
     }
 
     /// `SetInstalled`: the grid's apps, one of a name (the first folder's, as a name is looked up).
@@ -486,9 +494,9 @@ impl Model {
         Some(self.displays[rail.display].frame)
     }
 
-    /// Where on it its page is: clear of the menu bar, the Dock and the pinned rail. From its top left.
+    /// Where on it its page, or the pane in its place, is: clear of the menu bar, the Dock and the pinned rail. From its top left.
     pub fn side_rail_code_room(&self) -> Option<Frame> {
-        let (all, room) = (self.side_rail_code_frame()?, self.side_rail_fill()?);
+        let (all, room) = (self.side_rail_backdrop()?, self.side_rail_fill()?);
         Some(Frame { x: room.x - all.x, y: room.y - all.y, ..room })
     }
 
@@ -593,6 +601,7 @@ impl Model {
             | Act::Counted { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
             Act::Pin
             | Act::Code
+            | Act::Move { .. }
             | Act::Review(_)
             | Act::Box { .. }
             | Act::App { .. }
@@ -649,7 +658,9 @@ impl Model {
                     // Under an app it comes over it; closed only while it is what the user sees.
                     let here = self.desktop.windows.iter().any(|w| self.side_rail_has(w.frame));
                     let under = !self.side_rail.code_front && here;
-                    self.side_rail.code = !self.side_rail.code || under;
+                    // A pane in its place goes home.
+                    let staged = self.side_rail.stage.take().is_some();
+                    self.side_rail.code = !self.side_rail.code || under || staged;
                     self.side_rail.code_front = self.side_rail.code;
                     self.side_rail.shut();
                     (self.side_rail.out, self.side_rail.since) = (true, None);
@@ -657,6 +668,7 @@ impl Model {
                     self.code_flip(effects);
                 }
             }
+            Act::Move { pane } => self.stage_move(pane, effects),
             Act::App { app, bundle } => {
                 if self.side_rail().is_some() && super::desktop::app_named(&app) {
                     self.side_rail.shut();

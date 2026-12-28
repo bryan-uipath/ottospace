@@ -85,6 +85,18 @@ struct Painted {
     /// Each control's id, the part of it that shows, what its scroll area shows (window points),
     /// and its key if it has one (`mark_key`).
     controls: BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)>,
+    /// Those of a pane moved to the side rail's display, in its window: a menu opens at one, no label shows.
+    stage: Option<(gpui::WindowId, BTreeMap<String, Bounds<Pixels>>)>,
+}
+
+impl Painted {
+    fn note(&mut self, of: gpui::WindowId, id: String, at: (Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)) {
+        if self.window == Some(of) {
+            self.controls.insert(id, at);
+        } else if let Some((_, stage)) = self.stage.as_mut().filter(|(window, _)| *window == of) {
+            stage.insert(id, at.0);
+        }
+    }
 }
 
 /// ottospace's own controls as the last frame drew them: what sneak mode puts labels on.
@@ -98,6 +110,11 @@ impl Controls {
         painted.window = Some(window.window_handle().window_id());
         painted.frame += 1;
         painted.controls.clear();
+    }
+
+    /// As `begin`, of the moved pane's window.
+    pub fn begin_stage(&self, window: &Window) {
+        self.0.borrow_mut().stage = Some((window.window_handle().window_id(), BTreeMap::new()));
     }
 
     /// An invisible layer over its parent that notes where the parent is. Goes beside a control's
@@ -115,9 +132,8 @@ impl Controls {
             let clip = window.content_mask().bounds;
             let shown = bounds.intersect(&clip);
             let mut painted = painted.borrow_mut();
-            let here = painted.window == Some(window.window_handle().window_id());
-            if here && shown.size.width > px(1.) && shown.size.height > px(1.) {
-                painted.controls.insert(id, (shown, clip, key.clone()));
+            if shown.size.width > px(1.) && shown.size.height > px(1.) {
+                painted.note(window.window_handle().window_id(), id, (shown, clip, key.clone()));
             }
         };
         canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
@@ -133,7 +149,7 @@ impl Controls {
                 let at = Bounds::new(bounds.origin + point(px(x), px(y)), gpui::size(px(w), px(h)));
                 let shown = at.intersect(&clip);
                 if shown.size.width > px(1.) && shown.size.height > px(1.) {
-                    painted.borrow_mut().controls.insert(id, (shown, clip, None));
+                    painted.borrow_mut().note(window.window_handle().window_id(), id, (shown, clip, None));
                 }
             }
         };
@@ -142,7 +158,9 @@ impl Controls {
 
     /// Where the control `id` was last drawn, if it was.
     pub fn bounds(&self, id: &str) -> Option<Bounds<Pixels>> {
-        self.0.borrow().controls.get(id).map(|(shown, ..)| *shown)
+        let painted = self.0.borrow();
+        let here = painted.controls.get(id).map(|(shown, ..)| *shown);
+        here.or_else(|| painted.stage.as_ref()?.1.get(id).copied())
     }
 
     /// Each control drawn whose id starts with `prefix`, and where.

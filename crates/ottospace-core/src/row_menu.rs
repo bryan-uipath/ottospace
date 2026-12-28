@@ -47,6 +47,10 @@ pub enum Item {
     ProjectsAdd(Add),
     /// An app pane's ⋯: the slot dialog, to keep this place for its app's windows.
     SlotKeep,
+    /// A pane goes to the side rail's display, or comes back (`Act::Move`).
+    Stage {
+        back: bool,
+    },
     /// A slot's ⋯: the dialog on its rule; the windows passed over offered again (while there
     /// are any); its window given back (while filled); or Clear slot.
     SlotEdit,
@@ -231,6 +235,8 @@ impl Item {
             Item::ProjectsAdd(Add::Todo) => "new_todo",
             Item::ProjectsAdd(Add::Folder) => "notes_folder",
             Item::SlotKeep => "slot_keep",
+            Item::Stage { back: false } => "to_display_two",
+            Item::Stage { back: true } => "from_display_two",
             Item::SlotEdit => "slot_edit",
             Item::SlotLookAgain => "slot_look_again",
             Item::SlotGiveBack => "slot_give_back",
@@ -324,6 +330,8 @@ impl Item {
             Item::ProjectsAdd(Add::Todo) => "New to-do",
             Item::ProjectsAdd(Add::Folder) => "Change notes folder…",
             Item::SlotKeep => "Create slot…",
+            Item::Stage { back: false } => "Move to display two",
+            Item::Stage { back: true } => "Bring back from display two",
             Item::SlotEdit => "Edit slot…",
             Item::SlotLookAgain => "Offer again",
             Item::SlotGiveBack => "Give back the window",
@@ -597,6 +605,8 @@ impl Model {
                     .chain(self.move_items(*id))
                     .chain(self.cancels(*id).then_some(Item::CancelTask))
                     .chain(self.can_stop(*id).then_some(Item::StopAgent))
+                    // The conversation's own ⋯: its pane, to the second display and back.
+                    .chain(matches!(of, MenuOf::Task(_)).then(|| self.stage_talk(*id)).flatten())
                     .collect();
             }
             // None first, then each.
@@ -711,6 +721,7 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
+                Some(Kind::Terminal) => return self.stage_item(*id).into_iter().collect(),
                 // A page with no address yet has no DevTools (`web_tools_of`).
                 Some(Kind::Web { url, .. }) if url.is_empty() => &[Item::CookieImport, Item::ProfileRules],
                 Some(Kind::Web { .. }) if self.local_kept.contains(id) => &[
@@ -975,7 +986,7 @@ impl Model {
             }
             MenuOf::ReviewBase(At::Tab(_) | At::Curtain) | MenuOf::ReviewStack(At::Tab(_) | At::Curtain, ..) => false,
             // On the tab on show.
-            MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
+            MenuOf::Pane(id) => self.shown_panes().contains(id) || self.stage() == Some(*id),
             // A row of an explorer on show; a file pane's title on show.
             MenuOf::Explorer(pane, _) | MenuOf::Title(pane) | MenuOf::Crumb(pane, _) => {
                 self.shown_panes().contains(pane)
@@ -1220,6 +1231,10 @@ impl Model {
             // Keep and Edit stand for the dialog: the shell reads the app's windows for its look.
             (MenuOf::Pane(pane), Item::SlotKeep | Item::SlotEdit) => {
                 return Some(Action::SlotDialogOpen { pane: *pane, look: crate::slot::Look::default() });
+            }
+            (MenuOf::Pane(pane), Item::Stage { .. }) => return Some(crate::model::stage::toggled(*pane)),
+            (MenuOf::Task(id), Item::Stage { .. }) => {
+                return self.talk_pane(&crate::talk::Subject::Task(*id)).map(crate::model::stage::toggled);
             }
             (MenuOf::Pane(pane), Item::SlotClear) => return Some(Action::SlotClear { pane: *pane }),
             (MenuOf::Pane(pane), Item::SlotLookAgain) => return Some(Action::SlotLookAgain { pane: *pane }),

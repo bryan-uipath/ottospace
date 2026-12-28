@@ -52,9 +52,9 @@ impl Render for Backdrop {
 }
 
 /// The workspace changed: the backdrop is drawn again, a little later while the person types in the main window,
-/// unless its city's camera moves (`]t`).
+/// unless its city's camera moves (`]t`), or a pane is there: it may be what they type in.
 fn backdrop_told(view: &mut View, cx: &mut Context<View>) {
-    if view.ws.upgrade().is_some_and(|ws| ws.read(cx).city_easing(At::Rail)) {
+    if view.ws.upgrade().is_some_and(|ws| ws.read(cx).city_easing(At::Rail) || ws.read(cx).model.stage().is_some()) {
         return cx.notify();
     }
     if view.waits {

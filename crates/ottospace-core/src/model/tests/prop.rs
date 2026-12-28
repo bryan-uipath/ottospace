@@ -3597,7 +3597,11 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(30) {
+        Action::SideRail(match g.rng.below(32) {
+            30 | 31 => {
+                let panes: Vec<PaneId> = g.m.panes.iter().map(|pane| pane.id).collect();
+                Act::Move { pane: (!g.rng.one_in(3)).then(|| g.one_of(&panes, |_| 99)) }
+            }
             29 => {
                 use crate::review::{Commit, File, Status};
                 let reading: Vec<String> = g.m.changes.keys().cloned().collect();
@@ -5329,6 +5333,14 @@ fn check_members(m: &Model) -> Result<(), String> {
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
     ensure!(m.any_project() == !m.project_names().is_empty(), "the box offers projects and lists none, or the reverse");
+    // A pane on the rail's display is a terminal or a conversation, on show in its workspace, never drawn twice.
+    if let Some(id) = m.stage() {
+        let kind = m.pane(id).map(|pane| &pane.kind);
+        ensure!(matches!(kind, Some(Kind::Terminal | Kind::Conversation { .. })), "{kind:?} on the rail's display");
+        ensure!(!m.stacked_behind(id) && !m.drawn_panes().contains(&id), "pane {id} is there and here");
+        ensure!(m.features.on(crate::features::Feature::SideRail), "pane {id} is there with no rail");
+        ensure!(m.zen.as_ref().is_none_or(|zen| zen.pane != id), "zen shows pane {id} there");
+    }
     // Under the code view no key goes to a pane.
     if m.code_here() {
         let talks = m.talk.as_ref().is_some_and(|t| t.keys && m.talk_pane(&t.task).is_some());

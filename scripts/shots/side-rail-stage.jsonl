@@ -1,0 +1,28 @@
+# A pane moved to the side rail's display (`side_rail` flag, ⌃⌘O): the terminal beside a conversation, over there
+# (a test run draws that display in its one window), then ottospace's own window with its line; the conversation too.
+{"env":{"OTTOSPACE_FEATURES":"side_rail","OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"plan the seat map >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"settle":1000}
+{"click":"talk:talk-start"}
+{"until":"drawer.page.ready","is":true}
+{"cmd":"focus","pane":2}
+{"cmd":"split"}
+{"settle":1200}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"click":{"rect":"bounds.4"}}
+{"cmd":"type","pane":4,"text":"seq 1 6\r"}
+{"settle":1500}
+{"shot":"here"}
+{"cmd":"key","keys":"cmd-ctrl-o","as":"user"}
+{"settle":1500}
+{"shot":"there"}
+{"cmd":"desktop_fixture","windows":[{"id":7,"pid":70,"app":"com.example.mail","name":"Mail","title":"Mail","frame":{"x":2000,"y":100,"w":600,"h":400},"front":true}]}
+{"settle":1500}
+{"shot":"line"}
+{"click":{"rect":"bounds.2"}}
+{"cmd":"key","keys":"cmd-ctrl-o","as":"user"}
+{"settle":2000}
+{"shot":"conversation"}
