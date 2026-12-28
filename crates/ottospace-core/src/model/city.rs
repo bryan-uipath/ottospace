@@ -2390,7 +2390,7 @@ mod tests {
         assert_eq!(m.sessions_waiting(), [("claude".to_string(), "s1".to_string())]);
         // An earlier task that has it and does not wait: the session is that one's.
         let mut first = m.tasks.list[0].clone();
-        (first.id, first.dismissed) = (99, true);
+        (first.id, first.dismissed) = (0, true);
         m.tasks.list.insert(0, first);
         assert!(m.sessions_waiting().is_empty());
     }
