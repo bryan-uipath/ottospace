@@ -5424,6 +5424,108 @@ done
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `dispatcher.md` on Codex: Ask's words go to its app server, a new isolated thread each (a stand-in),
+/// its look-ups answered and a shell it asks for refused; the row says Ask alone. A Codex that cannot be
+/// held, or is signed out, is said on the card and nothing else answers.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_codex_dispatcher_answers_ask_held_to_its_look_ups() {
+    let (root, _record, mut env) = native_setup("ask-codex", &[], &[]);
+    let (got, mode) = (root.join("got"), root.join("mode"));
+    // One line in, its answer out; `mode` says what goes wrong.
+    let script = r#"#!/bin/sh
+threads=0
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> 'ROOT/got'
+  mode=$(cat 'ROOT/mode' 2>/dev/null)
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\),"method".*/\1/p')
+  case "$line" in
+    *'"method":"account/read"'*)
+      [ "$mode" = out ] && account='null' || account='{"type":"made-up"}'
+      printf '{"id":%s,"result":{"account":%s,"requiresOpenaiAuth":true}}\n' "$id" "$account" ;;
+    *'"method":"thread/start"'*)
+      threads=$((threads + 1))
+      [ "$mode" = old ] && held='' || held='"isolatedDynamicTools":true,'
+      printf '{"id":%s,"result":{%s"thread":{"id":"t%s","environments":[]}}}\n' "$id" "$held" "$threads" ;;
+    *'"method":"turn/start"'*)
+      t=$(printf '%s' "$line" | sed -n 's/.*"threadId":"\(t[0-9]*\)".*/\1/p')
+      if [ "$mode" = ran ]; then
+        printf '{"method":"item/started","params":{"threadId":"%s","item":{"type":"commandExecution"}}}\n' "$t"; continue
+      fi
+      printf '{"id":90,"method":"item/tool/call","params":{"threadId":"%s","tool":"tasks","arguments":{}}}\n' "$t"
+      IFS= read -r back; printf '%s\n' "$back" >> 'ROOT/got'
+      printf '{"id":91,"method":"item/tool/call","params":{"threadId":"%s","tool":"exec_command","arguments":{"cmd":"ls"}}}\n' "$t"
+      IFS= read -r back; printf '%s\n' "$back" >> 'ROOT/got'
+      printf '{"method":"item/completed","params":{"threadId":"%s","item":{"type":"agentMessage","text":"{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"From %s\\",\\"why\\":\\"Asked.\\"}"}}}\n' "$t" "$t"
+      printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"status":"completed"}}}\n' "$t" ;;
+  esac
+done
+"#;
+    let codex = executable(&root, "codex", &script.replace("ROOT", root.to_str().unwrap()));
+    env.push(("OTTOSPACE_SAY_WARM".into(), codex));
+    // Claude's one-shot router: it must never be asked.
+    let claude = root.join("claude-asked");
+    let router = executable(&root, "router", &format!("#!/bin/sh\ntouch '{}'\n", claude.display()));
+    env.push(("OTTOSPACE_SAY".into(), router));
+    std::fs::create_dir_all(root.join("home/agents")).unwrap();
+    std::fs::write(root.join("home/agents/dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
+    let otto = launch_env("ask-codex", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let said = |o: &Otto, words: &str, answer: &str| {
+        o.call(json!({"cmd": "ask_bar", "text": words}));
+        o.wait_for(answer, |o| {
+            state(o)["ask_bar"]["said"].as_str().is_some_and(|said| said.contains(answer)).then_some(())
+        });
+    };
+    let sent = || -> Vec<Value> {
+        let got = std::fs::read_to_string(&got).unwrap_or_default();
+        got.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+    };
+    // Each ask in a thread of its own.
+    said(&otto, "what is next?", "From t1");
+    said(&otto, "and then?", "From t2");
+    let all = sent();
+    let started: Vec<&Value> = all.iter().filter(|line| line["method"] == "thread/start").collect();
+    let params = &started[0]["params"];
+    assert_eq!((&params["model"], &params["isolatedDynamicTools"]), (&json!("gpt-6.1-terra"), &json!(true)));
+    assert_eq!((&params["environments"], &params["sandbox"]), (&json!([]), &json!("read-only")));
+    let turns: Vec<&Value> = all.iter().filter(|line| line["method"] == "turn/start").collect();
+    assert_eq!(turns[0]["params"]["effort"], "low");
+    // So a process kept after an ask that read a brief tells none of it to the next (`Kept::read`).
+    let (first, next) = (&turns[0]["params"]["threadId"], &turns[1]["params"]);
+    assert!(*first != next["threadId"] && !next["input"].to_string().contains("From t1"), "{turns:?}");
+    let answers = |id: u64| all.iter().find(|line| line["id"] == id && !line["result"].is_null()).unwrap();
+    assert_eq!((&answers(90)["result"]["success"], &answers(91)["result"]["success"]), (&json!(true), &json!(false)));
+    // Its row: what it runs, and that its other jobs are not Codex's.
+    otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
+    otto.wait_for("the row", |o| {
+        let rows = state(o)["agents_bar"]["rows"].as_array().cloned().unwrap_or_default();
+        rows.iter().any(|row| row["detail"] == "codex gpt-6.1-terra · low · Ask alone").then_some(())
+    });
+    // An older Codex, one signed out, or one that ran a command: said; Claude is not asked in its place.
+    let not_held = "cannot be held to the two look-ups";
+    for (how, why) in [("old", not_held), ("out", "Codex is not signed in"), ("ran", not_held)] {
+        std::fs::write(&mode, how).unwrap();
+        // Another model starts another process, which reads `mode`.
+        let file = format!("---\nrunner: codex\nmodel: made-up-{how}\n---\n");
+        std::fs::write(root.join("home/agents/dispatcher.md"), file).unwrap();
+        otto.wait_for("the file read again", |o| {
+            let rows = state(o)["agents_bar"]["rows"].as_array().cloned().unwrap_or_default();
+            rows.iter()
+                .any(|row| row["detail"].as_str().is_some_and(|d| d.contains(&format!("made-up-{how}"))))
+                .then_some(())
+        });
+        said(&otto, &format!("what about {how}?"), why);
+    }
+    assert!(!claude.exists());
+    // One that ran something is not asked again.
+    let ran =
+        sent().iter().filter(|line| line["method"] == "turn/start" && line.to_string().contains("about ran?")).count();
+    assert_eq!(ran, 1);
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// In Chromium Ask's card is the page's slip, one width throughout: ⌘⌘ listens (the words heard), then
 /// asks; the dispatcher's words are held with Send and Drop, which only the user's click sends; the
 /// outcome has the seal, and a line opens and the card grows.
