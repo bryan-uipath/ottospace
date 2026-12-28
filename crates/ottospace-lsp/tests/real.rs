@@ -1,7 +1,7 @@
 //! `Server` against a real one, by hand: the program is named in the environment.
 //! e.g. `OTTOSPACE_LSP_TYPESCRIPT=/path/to/tsc cargo test -p ottospace-lsp --test real -- --ignored typescript`
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -41,7 +41,7 @@ fn hovers(known: &Known, program: &str, project: &Project, file: &str, text: &st
     command.args(known.args).current_dir(&project.0);
     let server = Server::start(command, vec![project.0.clone()], known.options()).unwrap();
     let file = project.0.join(file);
-    server.open(&file, known.language(Path::new(&file)).unwrap(), &std::fs::read_to_string(&file).unwrap());
+    server.open(&file, known.language(&file).unwrap(), &std::fs::read_to_string(&file).unwrap());
     let until = Instant::now() + Duration::from_secs(60);
     let next = || server.events().recv_timeout(until.saturating_duration_since(Instant::now())).expect("in time");
     while !matches!(next(), Event::Ready) {}
@@ -50,7 +50,7 @@ fn hovers(known: &Known, program: &str, project: &Project, file: &str, text: &st
     let place = json!({ "line": at.line, "character": at.character });
     loop {
         let params = json!({ "textDocument": { "uri": address(&file) }, "position": place });
-        let asked = server.ask("textDocument/hover", params);
+        let asked = server.ask("textDocument/hover", params).unwrap();
         let hover: Value = loop {
             match next() {
                 Event::Answer { id, result } if id == asked => break result.unwrap_or_default(),

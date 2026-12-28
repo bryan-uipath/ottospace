@@ -1,20 +1,66 @@
 //! Runs a language server as a child process: one thread writes its stdin from a queue, one reads
 //! its stdout into events and our replies. Neither waits on the caller, nor the caller on them.
 
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout, Command};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use ottospace_agents::Untrusted;
-use ottospace_agents::driver::{Ending, Launched, Tree, launch, lock};
+use ottospace_agents::driver::{Launched, Tree, launch, lock, read_some};
 use serde_json::Value;
 
 use crate::client::{Client, Event};
 use crate::frame::{Frames, framed};
 use crate::position::Encoding;
+
+/// How long one that closed a pipe has to exit before it is killed: its own exit code says more.
+const GRACE: Duration = Duration::from_secs(1);
+
+/// Says what the server does. After `Broken` or the exit, nothing.
+#[derive(Clone)]
+struct Voice(Arc<Mutex<Option<Sender<Event>>>>);
+
+impl Voice {
+    fn say(&self, event: Event) {
+        let mut tx = lock(&self.0);
+        let last = matches!(event, Event::Broken(_));
+        if let Some(tx) = &*tx {
+            let _ = tx.send(event);
+        }
+        if last {
+            *tx = None;
+        }
+    }
+
+    fn broken(&self, why: Untrusted, tree: &Tree) {
+        self.say(Event::Broken(why));
+        let _ = tree.kill();
+    }
+
+    /// A pipe closed: it is exiting, or runs on where nobody can speak to it.
+    fn closed(&self, tree: &Tree) {
+        if !within(GRACE, || tree.reaped()) {
+            let why = "it closed its pipe and runs on";
+            self.broken(Untrusted::new(why, why.len()), tree);
+        }
+    }
+}
+
+/// Waits up to `limit` for `done`.
+fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
+    let step = Duration::from_millis(10);
+    for _ in 0..limit.as_millis() / step.as_millis() {
+        if done() {
+            return true;
+        }
+        thread::sleep(step);
+    }
+    done()
+}
 
 /// One running server. Dropped, it is killed with everything it started.
 pub struct Server {
@@ -28,23 +74,31 @@ impl Server {
     /// Starts `command`, an absolute program with its arguments, for the files in `folders`.
     pub fn start(command: Command, folders: Vec<PathBuf>, options: Value) -> io::Result<Self> {
         let Launched { stdin, stdout, tree, ending, .. } = launch(command)?;
-        let client = Client::new(folders, options);
+        let client = Client::new(folders);
         let (writes, queue) = mpsc::channel();
-        let _ = writes.send(vec![client.opening(std::process::id())]);
-        if let Some(stdin) = stdin {
-            thread::spawn(move || write(stdin, queue));
-        }
+        let _ = writes.send(vec![client.opening(std::process::id(), options)]);
         let client = Arc::new(Mutex::new(client));
         let (tx, events) = mpsc::channel();
-        let (reading, replies, killing) = (client.clone(), writes.clone(), tree.clone());
+        let voice = Voice(Arc::new(Mutex::new(Some(tx.clone()))));
+        if let Some(stdin) = stdin {
+            let (voice, tree) = (voice.clone(), tree.clone());
+            thread::spawn(move || {
+                if write(stdin, queue).is_err() {
+                    voice.closed(&tree);
+                }
+            });
+        }
+        let (reading, replies, saying, killing) = (client.clone(), writes.clone(), voice.clone(), tree.clone());
+        let reader = thread::spawn(move || match stdout.and_then(|stdout| read(stdout, &reading, &replies, &saying)) {
+            Some(why) => saying.broken(why, &killing),
+            None => saying.closed(&killing),
+        });
         thread::spawn(move || {
-            if let Some(why) = stdout.and_then(|stdout| read(stdout, &reading, &replies, &tx)) {
-                let _ = tx.send(Event::Broken(why));
-                let _ = killing.kill();
-            }
-            // Its stdin closes with the last sender: ours here, and the `Server`'s.
-            drop(replies);
-            exited(ending, &tx);
+            let (code, signal, stderr) = ending.wait();
+            // What it said before is read first; a process it left may hold its stdout open for good.
+            within(GRACE, || reader.is_finished());
+            *lock(&voice.0) = None;
+            let _ = tx.send(Event::Exited { code, signal, stderr });
         });
         Ok(Self { tree, client, writes, events })
     }
@@ -75,8 +129,8 @@ impl Server {
         self.send(|client| ((), client.set_folders(folders)));
     }
 
-    pub fn ask(&self, method: &str, params: Value) -> u64 {
-        self.send(|client| client.ask(method, params))
+    pub fn ask(&self, method: &str, params: Value) -> Option<u64> {
+        self.send(|client| client.ask(method, params).map_or((None, Vec::new()), |(id, question)| (Some(id), question)))
     }
 
     pub fn encoding(&self) -> Option<Encoding> {
@@ -103,12 +157,12 @@ impl Drop for Server {
 }
 
 /// Writes what is queued until a write fails or nobody is left to queue.
-fn write(mut stdin: ChildStdin, queue: Receiver<Vec<Value>>) {
+fn write(mut stdin: ChildStdin, queue: Receiver<Vec<Value>>) -> io::Result<()> {
     for message in queue.into_iter().flatten() {
-        if stdin.write_all(&framed(&message.to_string())).and_then(|()| stdin.flush()).is_err() {
-            return;
-        }
+        stdin.write_all(&framed(&message.to_string()))?;
+        stdin.flush()?;
     }
+    Ok(())
 }
 
 /// Reads until the server's stdout ends, or to why it cannot be read on.
@@ -116,17 +170,12 @@ fn read(
     mut stdout: ChildStdout,
     client: &Mutex<Client>,
     replies: &Sender<Vec<Value>>,
-    tx: &Sender<Event>,
+    voice: &Voice,
 ) -> Option<Untrusted> {
     let broken = |why: &str| Some(Untrusted::new(why, why.len()));
     let (mut frames, mut buffer) = (Frames::default(), vec![0; 64 << 10]);
-    loop {
-        match stdout.read(&mut buffer) {
-            Ok(0) => return None,
-            Ok(n) => frames.push(&buffer[..n]),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => return None,
-        }
+    while let Some(n) = read_some(&mut stdout, &mut buffer) {
+        frames.push(&buffer[..n]);
         loop {
             let body = match frames.take() {
                 Ok(Some(body)) => body,
@@ -142,14 +191,10 @@ fn read(
             for event in read.events {
                 match event {
                     Event::Broken(why) => return Some(why),
-                    event => drop(tx.send(event)),
+                    event => voice.say(event),
                 }
             }
         }
     }
-}
-
-fn exited(ending: Ending, tx: &Sender<Event>) {
-    let (code, signal, stderr) = ending.wait();
-    let _ = tx.send(Event::Exited { code, signal, stderr });
+    None
 }

@@ -1,6 +1,6 @@
 # Language support, and extensions from Open VSX
 
-2026-12-28. Direction agreed, nothing built. Bryan: "explore support for open-vsx"; "basic hover/completion".
+2026-12-28. Direction agreed. Bryan: "explore support for open-vsx"; "basic hover/completion".
 Reverses "Not building: LSP, plugins" in [editor/plan.md](../editor/plan.md).
 
 ## Decided by Bryan, 2026-12-28
@@ -124,7 +124,7 @@ What the two can share is the launcher: a child on pipes, killed when late, rest
 - **Core** (`model/language.rs`): which server a file gets, what is asked, what is shown. A request carries the
   buffer's `version()`; an answer to an older one is dropped. Accepting a completion is one `replace_all`, so one undo.
 - **New crate `ottospace-lsp`**: framing, JSON-RPC, positions, child processes. It keeps the text it last sent and sends the one
-  span that changed (`Buffer::take_splices` has a reader already). Positions must do UTF-16: basedpyright offers no UTF-8.
+  span that changed. Positions must do UTF-16: basedpyright offers no UTF-8.
 - **Shell**: draws the popup; carries out `Effect::Lsp…`.
 - **Colours stay tree-sitter's.** No TextMate grammars.
 
@@ -136,13 +136,13 @@ the editor's own.)
 when a file there is opened, stops after some minutes with none, and at most two run, the least used stopped first.
 
 **Trust.** A server runs as you, and may run the repository's code (rust-analyzer: build scripts and proc macros,
-off by default here; `cargo` still reads the repository's own config, which can name programs). So a
+off by default here; `cargo` and rust-analyzer still
+read the repository's own config, which can name programs). So a
 server starts only in a repository you turned it on for, asked once, never by an agent. A pull request's checkout of
 someone else's asks again.
 
 A2 is not done without it: the core starts no server, and gives it no folder, that the user did not turn on (a test
-for each `Origin`). The settings we send are no guard: a repository's `.cargo/config.toml` or `rust-analyzer.toml` can
-name programs to run whatever they say.
+for each `Origin`).
 
 ## Roadmap
 
