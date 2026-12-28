@@ -13,7 +13,15 @@ pub const USERS_ALONE: &str = "only the user dictates";
 /// What was heard, and that the mic closed, is ottospace's to say.
 pub const SHELLS_ALONE: &str = "only ottospace says what it heard";
 /// The key went down with no box to take the words.
-pub const NO_TARGET: &str = "focus a terminal, the new-task box or a reply to dictate";
+pub const NO_TARGET: &str = "focus a terminal, a file, the new-task box or a reply to dictate";
+
+/// Kept, and no word came: said, never dropped in silence.
+pub const NOTHING_HEARD: &str = "nothing heard: hold Right ⌥, wait for Listening, then talk";
+
+/// A ⌘⌘ this soon after the one that opened Ask is the same press, repeated.
+pub const AGAIN_MS: u64 = 800;
+/// As long while its card is not drawn yet (a busy Mac).
+pub const UNSEEN_MS: u64 = 5_000;
 
 /// Shorter is a tap (hands-free); longer is held, and its release inserts.
 pub const HOLD_MS: u64 = 300;
@@ -28,6 +36,8 @@ pub enum Target {
     Reply(Subject),
     /// A terminal pane: its words pasted when kept, never with a ↵.
     Terminal(PaneId),
+    /// A file viewer's editor, or the one on a message (`editor::DRAFT`): its words at the caret.
+    Editor(PaneId),
     /// Ask (⌘⌘, say anything): its words submitted when kept.
     Ask,
 }
@@ -52,10 +62,12 @@ pub enum Route {
     Translate,
 }
 
-/// The shell in front and not said with ⇧: translated, once the user said yes (`translate`
+/// The shell in front and not said with ⇧: a plain command said as itself (`spoken::plain`) is
+/// typed, no translator. Else translated, once the user said yes (`translate`
 /// `Some(true)`), asked first when they never said (`None`). Anything else, typed as said.
-pub fn route(runs: Runs, as_said: bool, translate: Option<bool>) -> Route {
+pub fn route(words: &str, runs: Runs, as_said: bool, translate: Option<bool>) -> Route {
     match (runs, as_said, translate) {
+        (Runs::Shell, false, _) if spoken::plain(words).is_some() => Route::Type,
         (Runs::Shell, false, Some(true)) => Route::Translate,
         (Runs::Shell, false, None) => Route::Ask,
         _ => Route::Type,
@@ -250,11 +262,12 @@ fn stage_name<S: serde::Serializer>(stage: &Stage, s: S) -> Result<S::Ok, S::Err
     })
 }
 
-/// The kept `words` as typed into a terminal running `runs`: a shell's line with its spoken
-/// symbols (`spoken::as_typed`), else prose. One line either way.
-pub fn typed_for(words: &str, runs: Runs) -> String {
+/// The kept `words` as typed into a terminal running `runs`: a shell's plain command ("L S." is
+/// `ls`; `as_said`, never), else its line with its spoken symbols (`spoken::as_typed`); a program's, prose. One line either way.
+pub fn typed_for(words: &str, runs: Runs, as_said: bool) -> String {
     match runs {
-        Runs::Shell => spoken::as_typed(words),
+        Runs::Shell if as_said => spoken::as_typed(words),
+        Runs::Shell => spoken::plain(words).unwrap_or_else(|| spoken::as_typed(words)),
         Runs::Program => spoken::one_line(words),
     }
 }
@@ -277,6 +290,18 @@ impl Serialize for Press {
             Press::HandsFree => "hands_free",
             Press::Closing => "closing",
         })
+    }
+}
+
+impl Press {
+    /// What a strip or the status bar says meanwhile. `opening`: the mic is not open yet, what is said
+    /// now is not heard.
+    pub fn says(self, opening: bool) -> &'static str {
+        match self {
+            Press::Closing => "Finishing",
+            _ if opening => "Opening the mic",
+            _ => "Listening",
+        }
     }
 }
 
@@ -304,8 +329,14 @@ pub struct On {
     /// Its words go in when it closes: false once Esc, or its box closing, dropped them.
     #[serde(skip)]
     pub keep: bool,
+    /// It ended by a failure (the shell said why) or the window's focus going: with no words, silent.
+    #[serde(skip)]
+    pub(crate) excused: bool,
     /// Started with ⇧: into a terminal, typed as said, never translated.
     pub as_said: bool,
+    /// Taken over from Ask by a key still held: a chord then keeps the words, said before it.
+    #[serde(skip)]
+    pub from_ask: bool,
     /// Words the recogniser will not change again.
     #[serde(skip)]
     settled: String,
@@ -316,7 +347,19 @@ pub struct On {
 
 impl On {
     pub fn new(id: String, target: Target, press: Press, started: u64) -> Self {
-        On { id, target, press, started, keep: true, as_said: false, settled: String::new(), volatile: String::new() }
+        let (settled, volatile) = Default::default();
+        On {
+            id,
+            target,
+            press,
+            started,
+            keep: true,
+            excused: false,
+            as_said: false,
+            from_ask: false,
+            settled,
+            volatile,
+        }
     }
 
     /// A result: `settled` words join those before; `volatile` replaces the last guess.
@@ -358,11 +401,30 @@ mod tests {
 
     #[test]
     fn only_a_shell_translates_never_with_shift_and_asks_once() {
-        assert_eq!(route(Runs::Shell, false, None), Route::Ask);
-        assert_eq!(route(Runs::Shell, false, Some(true)), Route::Translate);
-        assert_eq!(route(Runs::Shell, false, Some(false)), Route::Type);
-        assert_eq!(route(Runs::Shell, true, Some(true)), Route::Type);
-        assert_eq!(route(Runs::Program, false, Some(true)), Route::Type);
+        let route_of = |runs, as_said, translate| route("List all files.", runs, as_said, translate);
+        assert_eq!(route_of(Runs::Shell, false, None), Route::Ask);
+        assert_eq!(route_of(Runs::Shell, false, Some(true)), Route::Translate);
+        assert_eq!(route_of(Runs::Shell, false, Some(false)), Route::Type);
+        assert_eq!(route_of(Runs::Shell, true, Some(true)), Route::Type);
+        assert_eq!(route_of(Runs::Program, false, Some(true)), Route::Type);
+    }
+
+    #[test]
+    fn a_plain_command_is_typed_with_no_translator_and_as_said_is_never_rewritten() {
+        for translate in [None, Some(true), Some(false)] {
+            assert_eq!(route("LS", Runs::Shell, false, translate), Route::Type);
+        }
+        assert_eq!(typed_for("LS", Runs::Shell, false), "ls");
+        assert_eq!(typed_for("Get status.", Runs::Shell, false), "git status");
+        // A program gets prose: the words as heard.
+        assert_eq!(typed_for("LS", Runs::Program, false), "LS");
+        // ⇧, "no" to the question, ↵ on a failed card: as said, whatever it sounds like.
+        assert_eq!(route("Else", Runs::Shell, true, Some(true)), Route::Type);
+        assert_eq!(typed_for("Else", Runs::Shell, true), "else");
+        assert_eq!(typed_for("Get status.", Runs::Shell, true), "get status");
+        // One that pushes or writes: the card.
+        assert_eq!(route("Git push", Runs::Shell, false, Some(true)), Route::Translate);
+        assert_eq!(route("git diff dash dash output equals a", Runs::Shell, false, None), Route::Ask);
     }
 
     #[test]
@@ -441,8 +503,15 @@ mod tests {
     #[test]
     fn a_shell_takes_a_command_line_and_a_program_takes_prose() {
         let said = "Git status, dash s.";
-        assert_eq!(typed_for(said, Runs::Shell), "git status -s");
-        assert_eq!(typed_for("Fix the\nlogin bug.", Runs::Program), "Fix the login bug.");
+        assert_eq!(typed_for(said, Runs::Shell, false), "git status -s");
+        assert_eq!(typed_for("Fix the\nlogin bug.", Runs::Program, false), "Fix the login bug.");
+    }
+
+    #[test]
+    fn it_says_listening_only_once_the_mic_is_open() {
+        assert_eq!(Press::HandsFree.says(true), "Opening the mic");
+        assert_eq!(Press::Held { since: 0 }.says(false), "Listening");
+        assert_eq!(Press::Closing.says(true), "Finishing");
     }
 
     #[test]

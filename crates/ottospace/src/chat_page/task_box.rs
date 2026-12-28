@@ -161,6 +161,7 @@ impl Workspace {
             caret: u(field.cursor()),
             marked: field.marked().map(|r| [u(r.start), u(r.end)]),
             keys,
+            said: self.dictate_said(Spot::Compose),
         });
         let quick = m.quick_pills().is_some();
         let picks = m.compose_shown().into_iter().map(|shown| BoxPick {
@@ -185,6 +186,8 @@ impl Workspace {
         let when = m.compose_choices().and_then(|c| c.when);
         let images = m.compose_images();
         let call = m.compose_call();
+        // How a brief comes is news, a line of the box's; the note is what it could not do.
+        let briefs = m.brief_says();
         // Said in the note: the hint goes where there is no room.
         let asks = m.compose_asks();
         Foot {
@@ -201,12 +204,16 @@ impl Workspace {
             task: Some(TaskBox {
                 idle: false,
                 native_height: native.then(|| self.drawer.task_field_height.get().max(LINE)),
-                lines: self.box_says().into_iter().collect(),
+                lines: self
+                    .box_says()
+                    .into_iter()
+                    .chain(m.compose_note().filter(|_| briefs).map(String::from))
+                    .collect(),
                 picks: picks.collect(),
                 chips: chips.collect(),
                 caps: if m.compose_hint().is_some() { m.tag_keys().collect() } else { Vec::new() },
                 goes,
-                note: asks.or_else(|| m.compose_note().map(str::to_string)),
+                note: asks.or_else(|| m.compose_note().filter(|_| !briefs).map(str::to_string)),
                 tags: if native {
                     Vec::new()
                 } else {
@@ -481,7 +488,7 @@ impl Workspace {
             [left, y, w, top + h - y]
         });
         let ring = bordered.zip(self.dictate_ring(Spot::Compose)).map(|(r, ring)| at(r).child(ring));
-        let strip = edge.zip(self.dictate_strip(Spot::Compose, cx));
+        let strip = edge.zip(self.dictate_strip(Spot::Compose, slot.is_none(), cx));
         let strip = strip.map(|(r, strip)| at(r).flex().occlude().bg(rgb(theme::BACKGROUND)).child(strip));
         let body = if let Some([x, y, w, h]) = slot {
             let panel = self.field.clone();

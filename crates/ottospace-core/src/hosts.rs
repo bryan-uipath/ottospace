@@ -13,9 +13,11 @@ use crate::workers::{Os, State, Worker};
 /// The most machines listed, and the longest name or status kept of one.
 const MOST: usize = 64;
 const LONGEST: usize = 64;
+/// A desktop is typed and clicked in: no agent's.
+pub const USERS_DESKTOP: &str = "only the user opens a machine's desktop";
 
 /// Which machine: its provider's key in the settings, and the provider's id for it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct HostId {
     pub provider: String,
     /// Checked (`is_id`): the one word of a listing ever in an argv.

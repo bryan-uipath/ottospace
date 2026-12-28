@@ -1,4 +1,4 @@
-//! Messages an agent drafts for another task's agent (`session_send`, flag `session_send`): each
+//! Messages an agent drafts for another task's agent (`session_send`): each
 //! waits for the user: its row in its sender's conversation. Design: `docs/ai/session-send.md`.
 
 use serde::{Deserialize, Serialize};
@@ -139,7 +139,7 @@ pub struct Received {
 }
 
 /// The one form of a message, fenced: `received` takes no other.
-fn written(from: TaskId, name: &str, answers: Option<TaskId>, text: &str) -> String {
+pub(crate) fn written(from: TaskId, name: &str, answers: Option<TaskId>, text: &str) -> String {
     let reply = answers.map(|to| in_reply_to(to) + "\n").unwrap_or_default();
     let said = format!("\nTask {from}'s name: {name}\n{reply}\n{text}\n");
     format!("{SENDER}{from}{APPROVED}{}", crate::summary::fence(FENCE, &said).trim_end())

@@ -48,7 +48,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `failed`, `unclonable`: the clones that failed) is null outside a
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `desktops` (each desktop's pane: `up`, or why not; never its address), `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
@@ -73,6 +73,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   device sends (`POST voice`) says: the file's text. With none, a clip fails with "no recogniser in
   a test run": never Apple's recogniser — unless `OTTOSPACE_VOICE_REAL=1` asks for it (a private instance
   a person talks to from a headset).
+- `OTTOSPACE_MEDIA=<program>` (read only under `OTTOSPACE_E2E`) stands for what pauses the user's player
+  (`dictation.pause_media`): run once dictation's mic is open 300 ms, its stdin closed when the mic closes. A
+  test run that names none pauses nothing.
 - `OTTOSPACE_TRANSLATE=<program>` (read only under `OTTOSPACE_E2E`) stands for dictation's translator:
   given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
@@ -92,7 +95,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   Design (`applets/design.rs`): run in the draft's folder, it reads a change a line on its stdin, edits `index.html` and
   prints a `tool_result` line an edit and a `result` line at its end (`scripts/shots/apps/bin/builder`). A test run
   that names none changes nothing: never the user's `claude`. The state's `apps_bar.design.rects` (null outside a
-  test run) are where its bar's controls are drawn, as sneak mode waits while its line has the keyboard.
+  test run) are where its bar's controls are drawn, as sneak mode waits while its line has the keyboard,
+  and `loads` (null too) how many versions its panes were given.
 - `OTTOSPACE_SAY=<program>` (read only under `OTTOSPACE_E2E`) stands for the router of a remote
   device's `POST say`: given the fenced words, context and candidates on its stdin
   (`Model::remote_say_input`), it prints one decision's line of JSON. A test run that names none
@@ -148,7 +152,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   `counts.shimmer_frames` for a working line's sweep (`ui::shimmer`): none at rest;
   `counts.space_pulse_frames` for a working space's mark breathing on the top row (none while none
   works); `counts.breath_frames` for a waiting task's dot breathing (a background task runs, its turn over;
-  not the page's: none once none waits); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`, `ghost_cursor`: none at
+  not the page's: none once none waits); `counts.ghost_frames` for the ghost cursor's glides (`ghost.rs`: none at
   rest). The state's `act_rects` (null outside a test run) gives each pane's ghost cursor drawn:
   its tip (`cursor`), its act's `target` (null: the header, or a use of the whole page), where it is bound (`to`: `target`, `header`, `corner`),
   its `mark` (`whole`: the page's outline), how much of that shows (`lit`), whether its `trail` shows, the last act's still going (`left`), whether another
@@ -187,7 +191,7 @@ By one gate (`control::test_refusal`).
   it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
   stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
   `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
-  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows) and `ask_rects` (`panel`: where its card is drawn, `close` its pill's × while it asks; `slip`: the web
+  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` and `later` its × and Finish in background while it asks; `slip`: the web
   build's page drawing it, `shown`, the `step` painted, and its `box`, lines and controls by name,
   never words; a test run draws it in the window, never a float panel) are null outside a test run. Outside a test run only the user asks.
 - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
@@ -212,6 +216,8 @@ By one gate (`control::test_refusal`).
   `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
   window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `frame`) is null outside a
   test run and with no rail. Outside a test run only the user's own hand calls or moves it.
+- The state's `code_button`: the top row's Code button (`on`, `here`: the code view is in the panes' place,
+  `added`: the change's lines). Null outside a test run and with no button.
 - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
   ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
   state's `counts.curtain_fronts` counts it. Outside a test run only macOS says which app is in front.
@@ -310,22 +316,25 @@ By one gate (`control::test_refusal`).
 - State field `curtain_drawn`: what the Curtain draws besides the counts and prompt while it is up:
   its first-use `note` (once ever, `curtain_noted` in the settings), the `low_battery` line (on
   battery below 20% its hold is let go) and its words' `drift` from the middle (points; a jump each
-  minute, none under `OTTOSPACE_REDUCE_MOTION`). Null outside a test run and while it is down.
+  minute, none under `OTTOSPACE_REDUCE_MOTION`), and its `city` (the repository's `name`, `working`,
+  `needs_you`, the letters of its name `typed` and how `dark` its turn has it; null with none, the face instead). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `open` (the
-  diff's file), `diff` (its read, as a viewer's), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
-  none picked), `function` (picked over the diff: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
-  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`). Controls: `side-rail:places` (the
+  diff's file), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
+  none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
+  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `stack` (as a review list's). Controls: `side-rail:stack:pr:<n>` (by place),
+  `side-rail:stack:base`, `side-rail:stack:base:<i>` (a row of either menu), `side-rail:stack:fold:<n>:<m>` (a `…`, by its first and last place), `side-rail:stack:fetch` (Fetch stack: a test run's fetches from a folder alone, `url.<folder>.insteadOf`), `side-rail:places` (the
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,
-  `function-<n>` (a changed function over its diff), `function-close`, `links-both`, `links-callers`, `links-uses`. Null outside a test run: a path is the user's data.
+  `function` (the line that names the caret's function, once it is in one), `function-close`, `links-both`, `links-callers`, `links-uses`. Null outside a test run: a path is the user's data.
 - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
   (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a
   `mouse` `move` with `"as":"user"`), how much of it shows (`alpha`) and of the curtain (`veil`,
   fading in), where it looks (`gaze`, `[x, y]`, -1 left or up to 1 right or down) and how open each
   eye is (`lids`, left and right, 0 to 1). The first peek comes 1.5 s after it is drawn. Null outside a
   test run and once lifted. `counts.curtain_frames` counts the frames its fades, peeks and wink
-  asked for (none at rest, none under `OTTOSPACE_REDUCE_MOTION`).
+  asked for (none at rest, none under `OTTOSPACE_REDUCE_MOTION`); `counts.curtain_steps`, its city's
+  steps as it turns.
 - State field `goto_rows`: go-to's rows (⌘P) while it lists places or files, each place's
   `place` (`workspace`, `checkout`, `task`), `name` (its lit chars: `hits`), `detail` and `why` (`label` and `text`:
   the words it was found by that the row does not show), or each `file` (a path in the
@@ -386,7 +395,7 @@ By one gate (`control::test_refusal`).
   (`id`, `at`: how many rows are over it), `open`, `held`, its steps' states and how many `lines`; never words.
 - State fields `drawer.page.card.task` (whose card the page has), `drawer.page.rows.board` (a call's
   board: `open`, its numbered `posts`, a count) and `.asking` (how many of its tabs need you); never a word.
-- State field `theme`: the theme in use (`theme` setting, `themes` flag), its `name` (a file's as the settings
+- State field `theme`: the theme in use (`theme` setting), its `name` (a file's as the settings
   write it) and the `background` everything is drawn on. Null outside a test run.
 - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
   Null outside a test run.
@@ -421,7 +430,7 @@ By one gate (`control::test_refusal`).
   the focused viewer (`reply`, `collapse`, `close`, `write_up`; `agent`, `note` while it is typed in), and each
   folded one's chip by its id (`chips`); never its words. Null outside a test run.
 - State field `city`: the code city of the first empty place on show that draws one:
-  `on` (`"tab"`, `{"pane": id}` or `"rail"`, the side rail's code backdrop), `pictures` (kept, one per folder, lit files and
+  `on` (`"tab"`, `{"pane": id}`, `"rail"`, the side rail's code backdrop, or `"curtain"`), `pictures` (kept, one per folder, lit files and
   size), `small` (the places too small for a city, drawing their lattice), `places`, `groups`,
   `picture` (its size in pixels), `bounds` and `scale` (where it was painted), `lit` (each lit
   building's rect), `lit_tops` (the middle of each one's top), `labels`, `failed` (why there is

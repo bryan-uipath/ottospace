@@ -27,6 +27,12 @@ pub enum Page {
     File { path: String },
     /// An app of the user's (`applets`), by its id: its folder's `index.html`.
     App { id: String },
+    /// A machine's desktop (`hosts`), as its provider's `desktop` serves it: that one page alone. Its id is
+    /// never in the state.
+    Desktop {
+        #[serde(skip_serializing)]
+        host: crate::hosts::HostId,
+    },
 }
 
 /// How large a page's picture (`picture`, pixels, painted at `scale`) is drawn in its place (points): it
@@ -503,8 +509,16 @@ impl Model {
         self.pane_where(|p| matches!(&p.kind, Kind::Page { page: of } if of == page))
     }
 
+    /// The panes showing a machine's desktop.
+    pub fn desktop_panes(&self) -> impl Iterator<Item = (PaneId, &crate::hosts::HostId)> {
+        self.panes.iter().filter_map(|pane| match &pane.kind {
+            Kind::Page { page: Page::Desktop { host } } => Some((pane.id, host)),
+            _ => None,
+        })
+    }
+
     /// `page` beside the focused pane, or the pane showing it focused. A report only while its run
-    /// has an HTML one; an app only while it is listed and opens.
+    /// has an HTML one; an app only while it is listed and opens; a desktop only over a link that is up.
     pub(crate) fn page_open(&mut self, page: Page, effects: &mut Vec<Effect>) {
         let there = match &page {
             Page::Report { task } => {
@@ -512,6 +526,7 @@ impl Model {
             }
             Page::File { .. } => false,
             Page::App { id } => self.applets.listed.iter().any(|app| app.id == *id && app.why.is_none()),
+            Page::Desktop { host } => self.host_desktop(host),
         };
         if !there {
             return;
@@ -610,6 +625,7 @@ impl Model {
             Page::Report { task } => task,
             Page::File { path } => return path.rsplit('/').next().unwrap_or_default().to_string(),
             Page::App { id } => return self.applets.name(id).to_string(),
+            Page::Desktop { host } => return format!("{} · desktop", self.host_name(host)),
         };
         let run = self.tasks.get(*task);
         let name = run.map(|t| t.routine.as_deref().map_or_else(|| t.title.clone(), crate::routines::shown));

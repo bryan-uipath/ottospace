@@ -24,8 +24,12 @@ note") and its "Decided" note.
 - **Since (2026-12-25)**: Archive moves a row's file or folder into the notes' `archives`, at the same place, with Undo;
   Delete… moves it to the Trash after a question. The user alone; never one with unsaved text or a running task.
 - **Since (2026-12-25)**: a note's front matter gives its project an `icon`, `priority`, `due` and `links`
-  (`ottospace-core::note_front`), read only. Priority, then due date, orders those not placed; one with either is active.
-- No MCP server: agents reach projects through the control socket, read-only.
+  (`ottospace-core::note_front`). Priority, then due date, orders those not placed; one with either is active.
+- **Since (2026-12-26)**: a project's + picks its first linked repository or worktree in Repos as the place.
+- **Since (2026-12-27)**: a row's menu sets its icon, priority, due date and links: that key's lines alone.
+- **Since (2026-12-27)**: a to-do list over them, the checkboxes of one note (`ottospace-core::todo`, `todo_note`): shown, ticked, added.
+  Agents: `projects` (names, dates, note paths), and `todos` with `agents_todos`: open items read, one suggested, the user adds it.
+  Carrying a dated note's open ones over to the next is not built.
 
 ## Assumptions (made here, not by the owner)
 

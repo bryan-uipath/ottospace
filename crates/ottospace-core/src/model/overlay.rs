@@ -198,7 +198,7 @@ impl Model {
         let target = self.focus_target();
         let own =
             matches!(before.action, Action::ToggleSection { .. } | Action::ListSection { .. } | Action::CloseSidebar);
-        let free = matches!(self.mode(), Mode::Normal | Mode::Talk | Mode::List);
+        let free = matches!(self.mode(), Mode::Normal | Mode::Talk | Mode::List | Mode::Code);
         if !before.sidebar && self.sidebar().is_some() && free {
             // Opened by the user: its list takes the keyboard, from the conversation too. Not from
             // a box, a mode or an app that has it.

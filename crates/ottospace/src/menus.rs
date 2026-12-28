@@ -96,7 +96,7 @@ pub fn app_menus() -> Vec<Menu> {
             .chain(mark_tab)
             .chain(transcribe)
             .chain([item("Pause or Resume Routines", commands::PauseRoutines)])
-            .chain([item("Show Changes", commands::ShowChanges)])
+            .chain([item("Show Changes", commands::ShowChanges), item("Show Code", commands::ShowCode)])
             .chain([item("Past Notices", commands::ShowNotices)])
             .chain(agent)
             .chain([
@@ -167,6 +167,7 @@ pub fn app_menus() -> Vec<Menu> {
                     item("New Idea Below", NewIdeaBelow),
                     item("New Idea in a Workspace", NewIdeaWorkspace),
                     item("New Project", NewProject),
+                    item("New To-Do", NewTodo),
                     item("This Week's Focus…", crate::week_focus::WeekFocus),
                     item("Capture the Pane", CapturePane),
                     item("Comment on Any Window", crate::comment::CommentAnywhere),

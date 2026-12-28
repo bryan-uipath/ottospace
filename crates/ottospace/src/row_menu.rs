@@ -3,6 +3,7 @@
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
 use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
+use ottospace_core::city_layers::{Pick, REST, Rest};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
 use ottospace_core::model::city::At;
@@ -41,8 +42,11 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Start(_, pick) => Some(format!("talk:{}", pick.control())),
         MenuOf::Permission(_) => Some("talk:talk-mode".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
+        MenuOf::Task(_) | MenuOf::HeadProject(_) => Some("talk:talk-more".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
+        MenuOf::ReviewBase(at) => Some(crate::stack_strip::control(*at, "base")),
+        MenuOf::ReviewStack(at, from, to) => Some(crate::stack_strip::control(*at, &format!("fold:{from}:{to}"))),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
         MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
@@ -87,6 +91,9 @@ impl Workspace {
                 let listed = self.model.list_rows().iter().position(|r| r == row)?;
                 return Some(format!("projects-menu:{listed}"));
             }
+            MenuOf::ProjectPriority(path) => {
+                return self.menu_control(&MenuOf::Row(ListRow::ProjectEntry(path.clone())));
+            }
             _ => {}
         }
         let MenuOf::Row(ListRow::Routine(name)) = row else { return dots_control(row) };
@@ -105,6 +112,9 @@ impl Workspace {
         if let MenuOf::Row(row) = row {
             return self.note_control(row);
         }
+        if let MenuOf::ProjectPriority(path) = row {
+            return self.note_control(&ListRow::ProjectEntry(path.clone()));
+        }
         let MenuOf::Space(id) = row else { return None };
         let of = ottospace_core::model::Owner::Workbook { id: *id };
         let place = self.model.shown_spaces().iter().position(|space| space.of == of)?;
@@ -118,7 +128,7 @@ impl Workspace {
                 self.chat_page_footed(subject)
             }
             MenuOf::Start(id, _) => self.chat_page_footed(&ottospace_core::talk::Subject::Task(*id)),
-            MenuOf::CityLayers(At::Rail) => true,
+            MenuOf::CityLayers(At::Rail) | MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..) => true,
             _ => false,
         }
     }
@@ -130,7 +140,10 @@ impl Workspace {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
         }
         // In a window of its own, whose controls the main one's frame clears: its page places the menu.
-        if *row == MenuOf::CityLayers(At::Rail) {
+        if matches!(
+            row,
+            MenuOf::CityLayers(At::Rail) | MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..)
+        ) {
             return Some(Rect { x: 0., y: 0., w: 0., h: 0. });
         }
         let control = |name: Option<String>| self.controls.bounds(&name?);
@@ -425,9 +438,8 @@ impl Workspace {
                 .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
         });
-        // The keys' item in view, as it changes; a wheel's scroll stays meanwhile.
-        if full > height && SELECTED.replace(menu.selected) != menu.selected {
-            self.bars.scroll_to_item("row-menu", menu.selected.unwrap_or_default());
+        if full > height {
+            self.menu_follow("row-menu", menu.selected);
         }
         let list =
             div().id("row-menu-rows").flex().flex_col().max_h(px(height - 10.)).overflow_y_scroll().children(rows);
@@ -440,18 +452,36 @@ impl Workspace {
         Some(panel.child(self.bars.rounded("row-menu", list, fade)))
     }
 
+    /// The keys' item of the open menu in view in its list `area`, as it changes; a wheel's scroll stays meanwhile.
+    pub(crate) fn menu_follow(&self, area: &str, selected: Option<usize>) {
+        if SELECTED.replace(selected) != selected {
+            self.bars.scroll_to_item(area, selected.unwrap_or_default());
+        }
+    }
+
     /// The side rail's city's layers, over its own page above their button, `off` from its right; a press
     /// beside them closes them.
     pub(crate) fn rail_layers_view(&self, off: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (menu, items) = self.model.row_menu().filter(|(menu, _)| menu.row == MenuOf::CityLayers(At::Rail))?;
-        let rows = items.iter().enumerate().map(|(index, item)| {
+        let (menu, _) = self.model.row_menu().filter(|(menu, _)| menu.row == MenuOf::CityLayers(At::Rail))?;
+        let layers = self.model.city_layers;
+        let rows = layers.picks().enumerate().map(|(index, pick)| {
+            // How the rest looks: its four under one heading.
+            let heading = (pick == Pick::Rest(Rest::Solid)).then(|| {
+                let line = div().mt_1().pt_1().border_t_1().border_color(rgb(theme::BORDER));
+                line.px_2().text_xs().text_color(rgb(theme::MUTED)).child(REST)
+            });
+            // A check's room on every row: the names line up.
+            let check = div().flex_none().w(px(18.)).children(layers.has(pick).then_some("✓"));
             let row = div().id(("rail-layer", index)).relative().h(px(ITEM)).px_2().flex().items_center().rounded_sm();
-            row.cursor_pointer()
+            let row = row
+                .cursor_pointer()
                 .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
-                .child(self.model.menu_label(*item))
+                .child(check)
+                .child(pick.name())
                 .child(self.controls.mark(item_control(index)))
-                .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)));
+            div().children(heading).child(row)
         });
         let list = dialog::floating(WIDTH).absolute().right(px(off)).bottom(px(42.)).p_1().text_sm().occlude();
         let list = list.children(rows);

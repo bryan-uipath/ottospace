@@ -1,6 +1,6 @@
 //! Reading the front workspace's change on the side rail's display: over the code backdrop, a file's
-//! diff beside the change's files, its city a map above them. The diff is the rail's own, no pane's:
-//! nothing in ottospace's window moves for it. Design: `docs/ai/side-rail/plan.md`.
+//! diff beside the change's files, its city a map above them. The diff is a viewer (`RAIL`) of no pane in
+//! ottospace's window: nothing there moves for it. Design: `docs/ai/side-rail/plan.md`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
@@ -8,11 +8,14 @@ use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Serialize};
 
 use super::city::{At, Hunk};
-use super::{Effect, Model};
+use super::{Effect, Kind, Model, Pane, PaneId};
 use crate::changes::{Area, Done, Tree, trees};
-use crate::insets::Insets;
+use crate::marks::MarkInput;
 use crate::review::{Base, File, Listing};
 use crate::viewer::{Read, Viewer};
+
+/// The viewer that shows the diff there.
+pub const RAIL: PaneId = PaneId::MAX - 1;
 
 /// What the user does to it (`side_rail::Act::Review`). A file opens by `Action::CityDiff`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -30,19 +33,16 @@ pub enum Step {
     Done { path: String, folder: bool },
     /// The open diff's file, as its change is drawn.
     DoneShown,
-    /// The diff's unchanged stretch or moved block at a row, folded or open again.
-    Fold { at: u32 },
-    /// To the other half of the moved block at a row.
-    Moved { at: u32 },
+    /// The diff has the keyboard: its display's window took it, or gave it back.
+    Keys { on: bool },
     /// The list of worktrees and repositories (`rail_places`), open or closed.
     Places { on: bool },
     /// Another checkout there: one of that list.
     Show { path: String },
     /// That pick kept as the workspace changes, or no longer.
     Keep { on: bool },
-    /// A function of the open diff, by name and the line it starts on (from 0): its callers and what it uses
-    /// (`rail_uses`). Again, or none: no longer.
-    Function { of: Option<(String, u32)> },
+    /// Who calls the function the caret is in and what it uses, listed in the files' place (`rail_uses`).
+    Callers { on: bool },
     /// Its callers, what it uses, or both.
     Links { show: super::rail_uses::Show },
 }
@@ -72,19 +72,24 @@ pub struct Reads {
     pub path: String,
     pub base: Base,
     pub seen: String,
+    /// White space alone is no change (`editor.ignore_whitespace`, `gw`).
+    pub spaceless: bool,
 }
 
 /// The diff open on it.
 #[derive(Clone, Debug, PartialEq)]
-struct Open {
-    root: String,
+pub(super) struct Open {
+    pub(super) root: String,
     /// From the checkout's top.
-    path: String,
-    view: Viewer,
+    pub(super) path: String,
     /// Between a picked strip's commits (`Hunk`) while its change is still this one (`File::seen`).
     pinned: Option<String>,
     /// The change its rows are of; none read yet.
     seen: Option<String>,
+    /// What those rows are in is here too (`Action::ViewerOutline`).
+    pub(super) outlined: bool,
+    /// It came at this step: a function on another line than before may be the same one.
+    pub(super) anew: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -92,15 +97,20 @@ pub(super) struct Reading {
     pub(super) tree: bool,
     pub(super) city: bool,
     open: Option<Open>,
+    /// `RAIL`, while a diff is open: its file, whole path.
+    pub(super) pane: Option<Pane>,
+    pub(super) keys: bool,
     /// The closed folders, each with its checkout.
     shut: BTreeSet<(String, String)>,
     /// The checkouts of the last workspaces that had one, the newest first.
     last: Vec<String>,
     /// The diff that was open of another checkout.
-    before: Option<Open>,
+    before: Option<(Open, Viewer)>,
     pub(super) places: super::rail_places::Places,
     pub(super) function: Option<super::rail_uses::Picked>,
     pub(super) links: super::rail_uses::Show,
+    /// They are listed.
+    pub(super) listed: bool,
 }
 
 impl Default for Reading {
@@ -109,12 +119,15 @@ impl Default for Reading {
             tree: true,
             city: true,
             open: None,
+            pane: None,
+            keys: false,
             shut: BTreeSet::new(),
             last: Vec::new(),
             before: None,
             places: Default::default(),
             function: None,
             links: Default::default(),
+            listed: false,
         }
     }
 }
@@ -191,12 +204,49 @@ impl Model {
     fn settle_rail_open(&mut self) {
         let Some(root) = self.empty_folder(At::Rail).map(String::from) else { return };
         let reading = &mut self.side_rail.reading;
-        let of = |open: &Option<Open>| open.as_ref().is_some_and(|open| open.root == root);
-        if !of(&reading.open) && of(&reading.before) {
-            std::mem::swap(&mut reading.open, &mut reading.before);
-            if let Some(open) = reading.open.as_mut() {
-                (open.view.read, open.seen) = (Read::Reading, None);
-            }
+        if reading.open.as_ref().is_none_or(|open| open.root != root)
+            && let Some((open, mut view)) = reading.before.take_if(|(open, _)| open.root == root)
+        {
+            view.read = Read::Reading;
+            self.rail_set(Open { seen: None, outlined: false, anew: false, ..open }, view);
+        }
+    }
+
+    /// Its rows' outline came since last asked.
+    pub(super) fn rail_outline_anew(&mut self) -> bool {
+        self.side_rail.reading.open.as_mut().is_some_and(|open| std::mem::take(&mut open.anew))
+    }
+
+    /// `open` in the rail's viewer; another checkout's there stays to come back to.
+    fn rail_set(&mut self, open: Open, view: Viewer) {
+        let kind = Kind::File { path: joined(&open.root, &open.path) };
+        let was = self.viewers.insert(RAIL, view);
+        let reading = &mut self.side_rail.reading;
+        if let Some(was) = reading.open.take().zip(was).filter(|(was, _)| was.root != open.root) {
+            reading.before = Some(was);
+        }
+        reading.pane = Some(Pane { id: RAIL, kind, cwd: None, fit: None, owned: false });
+        (reading.open, reading.function) = (Some(open), None);
+        // A comment being written on the file before ends with it.
+        self.marks.forget_pane(RAIL);
+        self.mark_input.take_if(|input| matches!(input, MarkInput::Comment { pane: RAIL, .. }));
+    }
+
+    /// The rail's diff has the keyboard, and shows.
+    pub fn rail_keys(&self) -> bool {
+        (self.side_rail.reading.keys || self.code_reads()) && self.rail_open().is_some()
+    }
+
+    /// A comment on its diff is being typed.
+    pub fn rail_writing(&self) -> bool {
+        self.rail_keys() && matches!(self.mark_input, Some(MarkInput::Comment { pane: RAIL, .. }))
+    }
+
+    /// The comment being typed on its diff is not kept.
+    fn rail_write_end(&mut self, effects: &mut Vec<Effect>) {
+        let there = |input: &mut MarkInput| matches!(input, MarkInput::Comment { pane: RAIL, .. });
+        if self.mark_input.take_if(there).is_some() {
+            self.settle_editor(effects);
         }
     }
 
@@ -205,20 +255,20 @@ impl Model {
         self.side_rail.reading.tree
     }
 
-    fn rail_open(&self) -> Option<&Open> {
-        self.side_rail_code_frame()?;
+    pub(super) fn rail_open(&self) -> Option<&Open> {
+        self.code_open().then_some(())?;
         let root = self.empty_folder(At::Rail)?;
         self.side_rail.reading.open.as_ref().filter(|open| open.root == root)
     }
 
     /// The diff open on the rail's display: its file, from the checkout's top, and its view.
     pub fn rail_diff(&self) -> Option<(&str, &Viewer)> {
-        self.rail_open().map(|open| (open.path.as_str(), &open.view))
+        self.rail_open().and_then(|open| Some((open.path.as_str(), self.viewer(RAIL)?)))
     }
 
     /// What the backdrop draws, while it is open over a checkout.
     pub fn rail_page(&self) -> Option<Page> {
-        self.side_rail_code_frame()?;
+        self.code_open().then_some(())?;
         self.empty_folder(At::Rail)?;
         let city = self.side_rail.reading.city;
         Some(if city && self.rail_open().is_none() { Page::City } else { Page::Files { map: city } })
@@ -233,16 +283,22 @@ impl Model {
     /// What the shell is to read for that diff: another once the change moved, and it is read again.
     pub fn rail_reads(&self) -> Option<Reads> {
         let open = self.rail_open()?;
+        // Another pull request picked: this one's stays on show until that is read.
+        if self.change_pick(&open.root).is_some_and(|pick| pick.fresh) {
+            return None;
+        }
         let seen = self.rail_seen(&open.path);
         let pinned = open.pinned.as_ref() == Some(&seen);
         let now = self.city_diff_base(At::Rail, &open.path).filter(|_| !pinned);
-        Some(Reads { path: joined(&open.root, &open.path), base: now.or(open.view.base.clone())?, seen })
+        let base = now.or(self.viewer(RAIL)?.base.clone())?;
+        Some(Reads { path: joined(&open.root, &open.path), base, seen, spaceless: self.whitespace_ignored() })
     }
 
     /// What `rail_reads` would be with file `path` opened: read ahead of the click.
     pub fn rail_reads_of(&self, path: &str) -> Option<Reads> {
         let base = self.city_diff_base(At::Rail, path)?;
-        Some(Reads { path: joined(&base.root, path), base, seen: self.rail_seen(path) })
+        let (seen, spaceless) = (self.rail_seen(path), self.whitespace_ignored());
+        Some(Reads { path: joined(&base.root, path), base, seen, spaceless })
     }
 
     /// The whole change as listed, as a number: a diff's moved code is found over all of it.
@@ -273,6 +329,22 @@ impl Model {
         after
             .find(|file| lines(file) && !self.done.contains(&Self::rail_tick(root, file)))
             .map(|file| file.path.as_str())
+    }
+
+    /// `]f` or `[f` in the open diff: the next or previous file's, as listed; at the end, none. From one no longer
+    /// of the change, the first or last.
+    pub(super) fn rail_file_step(&mut self, forward: bool) {
+        let Some((open, (_, files))) = self.rail_open().zip(self.rail_change()) else { return };
+        let order = self.rail_order(files);
+        let next = match order.iter().position(|at| files[*at].path == open.path) {
+            Some(at) => at.checked_add_signed(if forward { 1 } else { -1 }).and_then(|at| order.get(at)),
+            None if forward => order.first(),
+            None => order.last(),
+        };
+        let path = next.map(|at| files[*at].path.clone());
+        if let Some((path, base)) = path.and_then(|path| Some((path.clone(), self.city_diff_base(At::Rail, &path)?))) {
+            self.rail_file(&path, base, None);
+        }
     }
 
     fn rail_shown_tick(&self) -> Option<Done> {
@@ -345,24 +417,37 @@ impl Model {
         // Clicked again, it stays where it is.
         let same = |open: &Open| pinned.is_none() && open.pinned.is_none() && open.path == id;
         if !self.rail_open().is_some_and(same) {
-            let reading = &mut self.side_rail.reading;
-            if reading.open.as_ref().is_some_and(|open| open.root != root) {
-                reading.before = reading.open.take();
-            }
-            reading.open = Some(Open { root, path: id.to_string(), view, pinned, seen: None });
-            reading.function = None;
+            self.rail_set(Open { root, path: id.to_string(), pinned, seen: None, outlined: false, anew: false }, view);
         }
     }
 
     /// After every step: the city hidden and no file open there, the first not read is, else the first; in a
     /// closed folder too.
-    pub(super) fn settle_rail(&mut self) {
+    pub(super) fn settle_rail(&mut self, effects: &mut Vec<Effect>) {
         self.settle_rail_last();
         self.settle_rail_places();
         self.settle_rail_open();
-        if self.side_rail.reading.city || self.side_rail_code_frame().is_none() || self.rail_open().is_some() {
+        // Its display gone, or another checkout there: no key goes to a comment nobody sees.
+        if self.rail_open().is_none() {
+            self.rail_write_end(effects);
+        }
+        self.settle_rail_function();
+        if self.side_rail.reading.city || !self.code_open() || self.rail_open().is_some() {
             return;
         }
+        self.rail_file_first();
+    }
+
+    /// Another pull request's change came: the open file not in it, its first not read is open instead.
+    pub(super) fn rail_follow(&mut self, root: &str) {
+        let path = self.rail_open().filter(|open| open.root == root).map(|open| open.path.clone());
+        let Some((path, (_, files))) = path.zip(self.rail_change()) else { return };
+        if !files.iter().any(|file| file.path == path) {
+            self.rail_file_first();
+        }
+    }
+
+    fn rail_file_first(&mut self) {
         let Some((root, files)) = self.rail_change() else { return };
         let order = self.rail_order(files);
         let unread = |at: &&usize| !self.done.contains(&Self::rail_tick(root, &files[**at]));
@@ -373,23 +458,55 @@ impl Model {
     }
 
     /// The shell read the open diff. Its change moved meanwhile: not taken, it is read again.
-    pub(super) fn rail_read(&mut self, of: Reads, read: Read, effects: &mut Vec<Effect>) {
+    pub(super) fn rail_read(&mut self, of: Reads, read: Read) {
         if self.rail_reads().as_ref() != Some(&of) {
             return;
         }
         let Some(open) = self.side_rail.reading.open.as_mut() else { return };
         open.pinned = open.pinned.take().filter(|seen| *seen == of.seen);
-        let view = &mut open.view;
-        (view.base, open.seen) = (Some(of.base), Some(of.seen));
-        let fresh = view.take_read(read).1;
-        view.insets = Insets::default().folding(view.folds_asked());
-        let (hunk, half) = (view.start_hunk.take(), view.start_move.take());
-        let Read::Diff { hunks, moved, .. } = &view.read else { return };
-        let half = half.and_then(|of| moved.iter().find(|half| (half.line, half.away) == of)).map(|half| half.rows[0]);
-        let hunk = hunks.get(hunk.map_or(0, |n| (n as usize).min(hunks.len().saturating_sub(1))));
-        if let Some(at) = half.or(hunk.copied()).filter(|_| fresh) {
-            effects.push(Effect::RailScroll { row: view.insets.shown(at).saturating_sub(crate::viewer::CONTEXT) });
+        (open.seen, open.outlined) = (Some(of.seen), false);
+        if let Some(view) = self.viewers.get_mut(&RAIL) {
+            view.base = Some(of.base);
         }
+        self.viewer_read(RAIL, &of.path, read);
+    }
+
+    /// What the open diff's rows are in came.
+    pub(super) fn rail_outlined(&mut self) {
+        if let Some(open) = &mut self.side_rail.reading.open {
+            (open.outlined, open.anew) = (true, true);
+        }
+    }
+
+    /// `go` to the half of a move `to` in file `file` of the checkout (`from`: its own rename, never this one's):
+    /// that file's diff, between the same commits.
+    pub(super) fn rail_moved(&mut self, file: &str, from: Option<String>, to: (u32, bool)) {
+        if self.rail_turn(file, from)
+            && let Some(view) = self.viewers.get_mut(&RAIL)
+        {
+            view.start_move = Some(to);
+        }
+    }
+
+    /// File `path` is of the change listed there.
+    pub(super) fn rail_lists(&self, path: &str) -> bool {
+        self.rail_change().is_some_and(|(root, files)| files.iter().any(|file| path == joined(root, &file.path)))
+    }
+
+    /// The diff of file `file` of the checkout there, between the same commits as the open one's.
+    pub(super) fn rail_turn(&mut self, file: &str, from: Option<String>) -> bool {
+        let Some((root, pinned)) = self.rail_open().map(|open| (open.root.clone(), open.pinned.is_some())) else {
+            return false;
+        };
+        let rel = file.strip_prefix(root.trim_end_matches('/'));
+        let rel = rel.and_then(|rel| rel.strip_prefix('/')).map(String::from);
+        let Some((path, base)) = rel.zip(self.viewer(RAIL).and_then(|view| view.base.clone())) else { return false };
+        let listed = self.rail_change().and_then(|(_, files)| files.iter().find(|file| file.path == path));
+        let from = from.or_else(|| listed.and_then(|file| file.from.clone()));
+        let view = Viewer::diff(&path, None, Some(Base { from, ..base }));
+        let pinned = pinned.then(|| self.rail_seen(&path));
+        self.rail_set(Open { root, path, pinned, seen: None, outlined: false, anew: false }, view);
+        true
     }
 
     pub(super) fn rail_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -403,7 +520,7 @@ impl Model {
         let Some(root) = self.rail_page().and_then(|_| self.empty_folder(At::Rail)).map(String::from) else { return };
         match step {
             Step::Places { .. } | Step::Show { .. } | Step::Keep { .. } => {}
-            Step::Function { of } => self.rail_pick(of),
+            Step::Callers { on } => self.rail_callers(on),
             Step::Links { show } => self.side_rail.reading.links = show,
             Step::City { on } | Step::Tree { on } => {
                 let reading = &mut self.side_rail.reading;
@@ -414,7 +531,8 @@ impl Model {
             }
             Step::Expand => {
                 if self.side_rail.reading.city {
-                    self.side_rail.reading.open = None;
+                    let reading = &mut self.side_rail.reading;
+                    (reading.open, reading.pane, reading.keys) = (None, None, false);
                 }
             }
             Step::Folder { path } => {
@@ -445,37 +563,18 @@ impl Model {
                     self.turn_done(tick);
                 }
             }
-            Step::Fold { at } => {
-                let Some(open) = self.side_rail.reading.open.as_mut().filter(|open| open.root == root) else { return };
-                if open.view.fold_at(at) {
-                    let next = Insets::default().folding(open.view.folds_asked());
-                    let was = std::mem::replace(&mut open.view.insets, next);
-                    // The row clicked stays under the pointer.
-                    let by = i64::from(open.view.insets.shown(at)) - i64::from(was.shown(at));
-                    effects.push(Effect::RailShift { by });
+            // Here it has them while nothing over it does (`code_reads`).
+            Step::Keys { on } if self.code_here() => {
+                if on && !self.rail_writing() {
+                    self.code_keys(effects);
                 }
             }
-            Step::Moved { at } => {
-                let Some(open) = self.rail_open() else { return };
-                let (view, pinned) = (&open.view, open.pinned.is_some());
-                let Some(half) = view.moved_at(at).map(|n| view.moved()[n].clone()) else { return };
-                let to = (half.to, !half.away);
-                let Some(path) = half.file else {
-                    let other = view.moved().iter().find(|other| (other.line, other.away) == to);
-                    if let Some(at) = other.map(|other| other.rows[0]) {
-                        let row = view.insets.shown(at).saturating_sub(crate::viewer::CONTEXT);
-                        effects.push(Effect::RailScroll { row });
-                    }
-                    return;
-                };
-                let rel = path.strip_prefix(root.trim_end_matches('/')).and_then(|rel| rel.strip_prefix('/'));
-                let Some((rel, base)) = rel.zip(view.base.clone()) else { return };
-                // The other file's own rename, never this one's; between the same commits.
-                let mut view = Viewer::diff(rel, None, Some(Base { from: half.from, ..base }));
-                view.start_move = Some(to);
-                let pinned = pinned.then(|| self.rail_seen(rel));
-                self.side_rail.reading.open = Some(Open { root, path: rel.to_string(), view, pinned, seen: None });
-                self.side_rail.reading.function = None;
+            Step::Keys { on } => {
+                // A comment there ends as the keyboard goes to ottospace's window, as one in a pane does.
+                if !on {
+                    self.rail_write_end(effects);
+                }
+                self.side_rail.reading.keys = on;
             }
         }
     }
@@ -484,6 +583,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::diff_comments::DiffComment;
     use crate::model::side_rail::Act;
     use crate::model::{Action, Origin};
     use crate::review::Status;
@@ -546,32 +646,48 @@ mod tests {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
     }
 
-    /// A function picked in the open diff has its arcs, over the whole city too, until another file is opened.
+    /// The function the open diff's caret is in has its arcs, over the whole city too, until it is in another.
     #[test]
-    fn a_function_picked_shows_who_calls_it_and_what_it_uses() {
+    fn the_carets_function_shows_who_calls_it_and_what_it_uses() {
         use crate::model::rail_uses::{End, Links, Of, Show};
         let mut m = reading();
-        let pick = |m: &mut Model, name: &str| step(m, Step::Function { of: Some((name.into(), 4)) });
-        pick(&mut m, "go");
-        assert!(m.rail_function().is_none(), "no diff open");
-        open(&mut m, "z.md");
-        pick(&mut m, "go");
+        listed(&mut m, vec![file("z.rs")]);
+        // Rows 30 to 50 of its diff are `go`, from line `line` of its file; its type's method `run` is in rows 60 to 73, one more
+        // by that name (another trait's) from 74.
+        let read_there = |m: &mut Model, line: u32| {
+            open(m, "z.rs");
+            let of = m.rail_reads().unwrap();
+            read(m, of.clone(), diff(90));
+            let text = vec!["a line"; 90].join("\n").into();
+            let text = Action::ViewerText { pane: RAIL, path: of.path.clone(), file: of.path, text, stamp: None };
+            m.update(text.sent_by(Origin::System));
+            let mut outline = crate::outline::Outline::default();
+            outline.push("fn", "go".into(), [line, 9], None);
+            let of = Some(outline.push("impl", "Rail".into(), [20, 40], None));
+            outline.push("fn", "run".into(), [22, 30], of);
+            outline.push("fn", "run".into(), [36, 38], of);
+            let rows: Vec<u32> = (0..50).map(|line| if line < 10 { 26 + line } else { 38 + line }).collect();
+            let outline = outline.on_rows(&rows, |[from, to]| ([from, to.max(from + 15)], [0; 2]));
+            let of = std::sync::Arc::new([outline, Default::default()]);
+            m.update(Action::ViewerOutline { pane: RAIL, of }.sent_by(Origin::System));
+        };
+        assert!(m.rail_function().is_none() && m.rail_diff().is_none());
+        read_there(&mut m, 4);
+        assert_eq!(m.rail_diff().unwrap().1.on, Some(40));
         let (of, change) = m.rail_links_asked().unwrap();
-        assert_eq!((of.path.as_str(), of.name.as_str(), of.line), ("z.md", "go", 4));
+        assert_eq!((of.path.as_str(), of.name.as_str(), of.line), ("z.rs", "go", 4));
         let end = |path: &str| End { path: path.into(), name: None, line: 0, times: 1, sure: true, test: false };
         let test = End { test: true, ..end("a/t.rs") };
         let callers = vec![test, end("crates/a.rs"), end("crates/b.rs")];
-        let links = Links { owner: "Rail".into(), line: 6, callers, uses: vec![end("y.rs")] };
+        let links = Links { callers, uses: vec![end("y.rs")] };
         let linked = |m: &mut Model, of, change, links| {
             m.update(Action::SideRail(Act::Linked { of, change, links }).sent_by(Origin::System));
         };
-        // Another's: not taken. Of a change that moved since: shown, and asked again as what it was found to be.
+        // Another's: not taken. Of a change that moved since: shown, and asked again.
         linked(&mut m, Of { name: "other".into(), ..of.clone() }, change, Some(links.clone()));
         assert!(m.rail_arcs(9).is_empty());
-        linked(&mut m, of, change ^ 1, Some(links.clone()));
-        assert_eq!(m.rail_arcs(9).len(), 2);
-        let (of, _) = m.rail_links_asked().unwrap();
-        assert_eq!((of.owner.as_deref(), of.line), (Some("Rail"), 6));
+        linked(&mut m, of.clone(), change ^ 1, Some(links.clone()));
+        assert_eq!((m.rail_arcs(9).len(), m.rail_links_asked()), (2, Some((of.clone(), change))));
         linked(&mut m, of.clone(), change, Some(links.clone()));
         assert_eq!(m.rail_links_asked(), None);
         let arcs = |m: &Model| m.rail_arcs(9).into_iter().map(|arc| (arc.path, arc.uses)).collect::<Vec<_>>();
@@ -587,20 +703,73 @@ mod tests {
         assert_eq!(arcs(&m), [callers]);
         step(&mut m, Step::Links { show: Show::Uses });
         assert_eq!(arcs(&m), [uses]);
+        // Its change moved, and its line: asked again as it is now, its arcs stay meanwhile.
+        listed(&mut m, vec![File { seen: "2".into(), ..file("z.rs") }]);
+        read_there(&mut m, 5);
+        let asked = m.rail_links_asked().unwrap();
+        assert_eq!((asked.0.line, arcs(&m).len()), (5, 1));
+        linked(&mut m, asked.0.clone(), asked.1, Some(links.clone()));
+        let of = asked.0;
+        // Found before the diff is read again: they stay too.
+        listed(&mut m, vec![File { seen: "3".into(), ..file("z.rs") }]);
+        let change = m.rail_change_id();
+        linked(&mut m, of, change, Some(links.clone()));
+        read_there(&mut m, 6);
+        let asked = m.rail_links_asked().unwrap();
+        assert_eq!((asked.0.line, arcs(&m).len()), (6, 1));
+        linked(&mut m, asked.0.clone(), asked.1, Some(links.clone()));
+        let of = asked.0;
         // The whole city keeps it; its change moved, it is found again and stays meanwhile.
         step(&mut m, Step::Expand);
         assert_eq!((m.rail_page(), arcs(&m).len()), (Some(Page::City), 1));
-        listed(&mut m, vec![file("z.md")]);
+        listed(&mut m, vec![file("z.rs")]);
         assert_eq!((m.rail_links_asked().map(|(of, _)| of), arcs(&m).len()), (Some(of.clone()), 1));
         let change = m.rail_change_id();
         linked(&mut m, of, change, None);
         assert_eq!((m.rail_links_asked(), m.rail_function().map(|p| p.missed), arcs(&m).len()), (None, Some(true), 0));
-        // The same again: no longer. Another file: gone too.
-        open(&mut m, "z.md");
-        assert!(m.rail_function().is_none());
-        pick(&mut m, "go");
-        pick(&mut m, "go");
-        assert!(m.rail_function().is_none());
+        // Its list closed over the whole city, the arcs go too. Opened, it is in the place of the checkouts' list.
+        step(&mut m, Step::Places { on: true });
+        step(&mut m, Step::Callers { on: true });
+        assert!(m.rail_callers_listed() && !m.rail_places_shown());
+        step(&mut m, Step::Callers { on: false });
+        assert!(!m.rail_callers_listed() && m.rail_function().is_none());
+        // The caret moved: between two, none; in a type's method, that.
+        read_there(&mut m, 4);
+        step(&mut m, Step::Keys { on: true });
+        let at = |m: &mut Model, keys: &str| {
+            for key in keys.split(' ') {
+                m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+            }
+            m.rail_function().map(|p| (p.of.name.clone(), p.of.owner.clone()))
+        };
+        assert_eq!(at(&mut m, "j"), Some(("go".into(), "".into())));
+        assert_eq!(at(&mut m, "5 2 G"), None);
+        assert_eq!(at(&mut m, "6 3 G"), Some(("run".into(), "Rail".into())));
+        // The other by its name, while the first's are to be found again: none of the first's.
+        let (first, change) = m.rail_links_asked().unwrap();
+        linked(&mut m, first, change ^ 1, Some(links.clone()));
+        assert!(m.rail_function().unwrap().links.is_some());
+        assert!(at(&mut m, "8 1 G").is_some() && m.rail_function().unwrap().links.is_none());
+        // The side as it was has none.
+        assert_eq!(at(&mut m, "g b"), None);
+        assert_eq!(at(&mut m, "g b").map(|(name, _)| name), Some("run".into()));
+        // Its list, with nothing left to say, does not come back by itself.
+        assert_eq!(at(&mut m, "5 2 G"), None);
+        step(&mut m, Step::Callers { on: true });
+        assert!(m.rail_callers_listed());
+        step(&mut m, Step::Expand);
+        open(&mut m, "z.rs");
+        assert!(!m.rail_callers_listed() && m.rail_function().is_none());
+        // Another file: none until its own are known; of a language whose calls are not read, never.
+        listed(&mut m, vec![file("a.go"), file("z.rs")]);
+        open(&mut m, "a.go");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        let mut outline = crate::outline::Outline::default();
+        outline.push("function", "go".into(), [0, 89], None);
+        let of = std::sync::Arc::new([outline, Default::default()]);
+        m.update(Action::ViewerOutline { pane: RAIL, of }.sent_by(Origin::System));
+        assert!(!m.crumbs(RAIL).parts.is_empty() && m.rail_function().is_none());
     }
 
     /// A workspace with no checkout keeps the last one's city there, its open file too; a routine's run has its
@@ -840,16 +1009,222 @@ mod tests {
         let of = m.rail_reads().unwrap();
         assert_eq!(read(&mut m, Reads { seen: "0".into(), ..of.clone() }, diff(90)), []);
         assert_eq!(m.rail_diff().unwrap().1.read, Read::Reading);
-        let to = |row| vec![Effect::RailScroll { row: row - crate::viewer::CONTEXT }];
-        assert_eq!(read(&mut m, of.clone(), diff(90)), to(40));
-        assert_eq!(read(&mut m, of.clone(), diff(91)), [], "read again, it stays");
-        // Folded, a stretch is one row; what is clicked stays.
-        assert_eq!(step(&mut m, Step::Fold { at: 50 }), [Effect::RailShift { by: 0 }]);
-        assert_eq!(m.rail_diff().unwrap().1.insets.folds(), [[50, 80]]);
-        assert_eq!(step(&mut m, Step::Fold { at: 20 }), [Effect::RailShift { by: -20 }]);
-        assert_eq!(step(&mut m, Step::Fold { at: 40 }), [], "a change folds nothing");
-        assert_eq!(read(&mut m, of, diff(91)), []);
+        read(&mut m, of.clone(), diff(90));
+        let top = |m: &Model| m.rail_diff().unwrap().1.top;
+        assert_eq!(top(&m), 40 - crate::viewer::CONTEXT);
+        read(&mut m, of.clone(), diff(91));
+        assert_eq!(top(&m), 40 - crate::viewer::CONTEXT, "read again, it stays");
+        let fold = |m: &mut Model, at| {
+            m.update(Action::DiffFold { pane: RAIL, at: Some(at) }.sent_by(Origin::User));
+            m.rail_diff().unwrap().1.insets.folds().to_vec()
+        };
+        assert_eq!(fold(&mut m, 50), [[50, 80]]);
+        assert_eq!(fold(&mut m, 40), [[50, 80]], "a change folds nothing");
+        assert_eq!(fold(&mut m, 20), [[0, 30], [50, 80]]);
+        read(&mut m, of, diff(91));
         assert_eq!(m.rail_diff().unwrap().1.insets.folds(), [[0, 30], [50, 80]]);
+    }
+
+    /// `]f` and `[f` there: the files as listed, one in a closed folder too, before each is read; none past an end.
+    #[test]
+    fn bracket_f_goes_between_the_rails_files() {
+        let mut m = reading();
+        listed(&mut m, ["z.md", "a/one.rs", "b/two.rs"].map(file).to_vec());
+        open(&mut m, "z.md");
+        let turn = |m: &mut Model, bracket: &str| {
+            for key in [bracket, "f"] {
+                m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+            }
+            m.rail_open().map(|open| open.path.clone()).unwrap_or_default()
+        };
+        assert_eq!(turn(&mut m, "["), "z.md", "without the keyboard");
+        step(&mut m, Step::Keys { on: true });
+        let list = |m: &mut Model, tree| step(m, Step::Tree { on: tree });
+        list(&mut m, false);
+        assert_eq!(
+            ["[", "]", "]", "]", "["].map(|key| turn(&mut m, key)),
+            ["z.md", "a/one.rs", "b/two.rs", "b/two.rs", "a/one.rs"]
+        );
+        list(&mut m, true);
+        step(&mut m, Step::Folder { path: "b".into() });
+        let went = ["[", "]", "]", "]"].map(|key| turn(&mut m, key));
+        assert_eq!(went, ["a/one.rs", "b/two.rs", "z.md", "z.md"]);
+        // Reverted meanwhile, the open one is in no list.
+        listed(&mut m, ["a/one.rs", "b/two.rs"].map(file).to_vec());
+        assert_eq!(["]", "["].map(|key| turn(&mut m, key)), ["a/one.rs", "a/one.rs"]);
+        assert_eq!(m.keyboard_viewer(), Some(RAIL));
+    }
+
+    /// Vim's keys and a comment, as in a pane's diff, once it has the keyboard; none in ottospace's window.
+    #[test]
+    fn the_diff_takes_the_viewers_keys_and_comments() {
+        let mut m = reading();
+        open(&mut m, "z.md");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of.clone(), diff(90));
+        let text = vec!["fn a() {"; 90].join("\n").into();
+        let text = Action::ViewerText { pane: RAIL, path: of.path.clone(), file: of.path, text, stamp: None };
+        m.update(text.sent_by(Origin::System));
+        let on = |m: &Model| m.rail_diff().unwrap().1.on;
+        let key = |m: &mut Model, key: &str| m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+        assert_ne!(m.keyboard_viewer(), Some(RAIL));
+        step(&mut m, Step::Keys { on: true });
+        assert_eq!((m.keyboard_viewer(), on(&m)), (Some(RAIL), Some(40)));
+        key(&mut m, "j");
+        assert_eq!(on(&m), Some(41));
+        key(&mut m, "g");
+        key(&mut m, "m");
+        assert!(matches!(m.mark_input, Some(crate::marks::MarkInput::Comment { pane: RAIL, .. })));
+        assert!(m.rail_writing());
+        // Another file: its field goes with the one before.
+        open(&mut m, "crates/app/src/a.rs");
+        assert!(m.mark_input.is_none() && !m.rail_writing() && m.keyboard_viewer() == Some(RAIL));
+        step(&mut m, Step::Expand);
+        assert!(m.viewer(RAIL).is_none() && m.pane(RAIL).is_none() && m.keyboard_viewer() != Some(RAIL));
+    }
+
+    /// Whatever ottospace's window has open, the diff's keys are its own, and none of them reaches that window.
+    #[test]
+    fn the_diffs_keys_leave_ottospaces_window_as_it_is() {
+        use crate::model::threads::ThreadAct;
+        let mut m = reading();
+        open(&mut m, "z.md");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of.clone(), diff(90));
+        let text = vec!["fn a() {"; 90].join("\n").into();
+        let text = Action::ViewerText { pane: RAIL, path: of.path.clone(), file: of.path.clone(), text, stamp: None };
+        m.update(text.sent_by(Origin::System));
+        let key = |m: &mut Model, key: &str| m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+        let keys =
+            |m: &mut Model, on| m.update(Action::SideRail(Act::Review(Step::Keys { on })).sent_by(Origin::System));
+        m.update(Action::PaletteOpen.sent_by(Origin::User));
+        assert!(m.palette.is_some());
+        keys(&mut m, true);
+        assert_eq!(m.keyboard_viewer(), Some(RAIL));
+        let at = m.rail_diff().unwrap().1.on;
+        key(&mut m, "j");
+        assert_eq!(m.rail_diff().unwrap().1.on, at.map(|at| at + 1));
+        // No pane opens beside it, no line of it wraps, no breadcrumbs open.
+        let panes = (m.panes.clone(), m.focused);
+        for of in ["ctrl-g", "alt-z", "g", "s"] {
+            key(&mut m, of);
+        }
+        m.update(Action::ViewerEdit { pane: Some(RAIL) }.sent_by(Origin::User));
+        m.update(Action::Focus { pane: RAIL }.sent_by(Origin::User));
+        assert_eq!((&m.panes, m.focused, m.viewer_columns(RAIL)), (&panes.0, panes.1, None));
+        assert!(m.row_menu().is_none());
+        // White space hidden, it is read again so, by the rail.
+        key(&mut m, "escape");
+        key(&mut m, "g");
+        assert!(!key(&mut m, "w").contains(&Effect::DiffAgain { pane: RAIL }));
+        assert_eq!(m.rail_reads(), Some(Reads { spaceless: true, ..of }));
+        // A comment kept, and clicked with the keyboard elsewhere: no pane is focused.
+        key(&mut m, "c");
+        for edit in ["o", "k"] {
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(edit.into()) }.sent_by(Origin::User));
+        }
+        m.update(Action::MarkSubmit.sent_by(Origin::User));
+        let id = m.diff_comments[0].id;
+        assert!(m.comments_send_takes());
+        // ⌘↵ is a field's only here: one left half typed in ottospace's window is not sent from this one.
+        key(&mut m, "j");
+        key(&mut m, "c");
+        assert_eq!(m.comments_go(), Some(Action::DiffCommentNow));
+        let mut there = m.mark_input.clone();
+        if let Some(MarkInput::Comment { pane, .. }) = &mut there {
+            *pane = 1;
+        }
+        let here = std::mem::replace(&mut m.mark_input, there);
+        assert_eq!(m.comments_go(), Some(Action::DiffCommentsSend));
+        assert!(m.update(Action::DiffCommentNow.sent_by(Origin::User)).is_empty() && m.compose.is_none());
+        m.mark_input = here;
+        m.update(Action::MarkCancel.sent_by(Origin::User));
+        keys(&mut m, false);
+        m.update(Action::Thread { pane: RAIL, thread: id, act: ThreadAct::Fold }.sent_by(Origin::User));
+        assert_eq!(m.focused, panes.1);
+        // One half typed ends as the keyboard goes.
+        keys(&mut m, true);
+        key(&mut m, "j");
+        key(&mut m, "c");
+        assert!(m.rail_writing());
+        keys(&mut m, false);
+        assert!(m.mark_input.is_none());
+        // And as its display does.
+        keys(&mut m, true);
+        key(&mut m, "c");
+        assert!(m.rail_writing());
+        let frame = crate::ax::Frame::new(0., 0., 1920., 1080.);
+        let one = crate::model::displays::Display { uid: "b".into(), frame, scale: 2., visible: None };
+        m.update(Action::SetDisplays { displays: vec![one], main: Some("b".into()) }.sent_by(Origin::System));
+        assert!(m.mark_input.is_none() && m.keyboard_viewer() != Some(RAIL));
+    }
+
+    /// `]n` there goes on to the user's comment on another file of the change, in the same display.
+    #[test]
+    fn comments_there_are_gone_through_across_files() {
+        let mut m = reading();
+        open(&mut m, "crates/app/src/a.rs");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of.clone(), diff(90));
+        let text = vec!["fn a() {"; 90].join("\n").into();
+        let text = Action::ViewerText { pane: RAIL, path: of.path.clone(), file: of.path, text, stamp: None };
+        m.update(text.sent_by(Origin::System));
+        m.update(Action::SideRail(Act::Review(Step::Keys { on: true })).sent_by(Origin::System));
+        let key = |m: &mut Model, key: &str| m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+        key(&mut m, "c");
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("one".into()) }.sent_by(Origin::User));
+        m.update(Action::MarkSubmit.sent_by(Origin::User));
+        let mut next = m.diff_comments[0].clone();
+        (next.id, next.path, next.shown) = (5, format!("{APP}/z.md"), "z.md".into());
+        // On a file the change has not: not opened there.
+        let mut gone = next.clone();
+        (gone.id, gone.path, gone.shown) = (6, format!("{APP}/crates/x.rs"), "crates/x.rs".into());
+        m.diff_comments.extend([next, gone]);
+        let panes = (m.panes.clone(), m.focused);
+        key(&mut m, "]");
+        key(&mut m, "n");
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        assert_eq!(m.focused_thread(RAIL).map(|c| c.id), Some(5));
+        assert!(m.rail_keys() && (&m.panes, m.focused) == (&panes.0, panes.1));
+        key(&mut m, "[");
+        key(&mut m, "n");
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("crates/app/src/a.rs"));
+    }
+
+    /// Another checkout picked there: a comment on its diff is its own workspace's, whatever is on show.
+    #[test]
+    fn a_comment_there_is_its_checkouts_workspaces() {
+        let mut m = reading();
+        let first = m.space().clone();
+        let repo =
+            |path: &str| crate::repos::Repo { name: path.into(), path: path.into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo(APP), repo("/code/web")] }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/code/web".into(), axis: crate::Axis::Right });
+        assert_ne!(*m.space(), first);
+        assert_eq!(m.pane_space(RAIL), Some(m.space()));
+        step(&mut m, Step::Places { on: true });
+        step(&mut m, Step::Show { path: APP.into() });
+        assert_eq!(m.empty_folder(At::Rail), Some(APP));
+        assert_eq!(m.pane_space(RAIL), Some(&first));
+        // Each workspace's discarded by itself, and back by its own Undo.
+        let there = m.space().clone();
+        listed(&mut m, vec![file("z.md")]);
+        open(&mut m, "z.md");
+        for (id, space) in [(1, first.clone()), (2, there.clone())] {
+            let place = m.comment_place(RAIL).unwrap();
+            m.diff_comments.push(DiffComment { id, space, said: vec!["made up".into()], ..place });
+        }
+        let kept = |m: &Model| m.diff_comments.iter().map(|c| c.id).collect::<Vec<_>>();
+        step(&mut m, Step::Keys { on: true });
+        m.update(Action::DiffCommentsDiscard.sent_by(Origin::User));
+        assert_eq!((kept(&m), m.space_discarded().is_some()), (vec![2], true));
+        step(&mut m, Step::Keys { on: false });
+        assert!(m.space_discarded().is_none());
+        step(&mut m, Step::Keys { on: true });
+        m.update(Action::DiffCommentsUndo.sent_by(Origin::User));
+        assert_eq!(kept(&m), [2, 1]);
     }
 
     /// Its change still being listed as it opens, and in a closed folder: opened all the same.
@@ -925,7 +1300,7 @@ mod tests {
         let Read::Diff { rows, hunks, ends, added, removed, cut, gone, folds, .. } = diff(90) else { return };
         let there = Read::Diff { rows, hunks, ends, added, removed, cut, gone, folds, moved: vec![half] };
         read(&mut m, of, there);
-        step(&mut m, Step::Moved { at: 40 });
+        m.update(Action::DiffMoved { pane: RAIL, at: 40 }.sent_by(Origin::User));
         let of = m.rail_reads().unwrap();
         assert_eq!((of.path.as_str(), of.base.head.as_ref()), ("/code/app/crates/app/src/a.rs", Some(&head)));
         listed(&mut m, vec![File { seen: "2".into(), ..file("crates/app/src/a.rs") }]);

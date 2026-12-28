@@ -374,7 +374,7 @@ pub enum Request {
         limit: Option<usize>,
     },
     /// A task's agent (its pass) drafts a message to another task's agent, or to a session, of
-    /// any repository (`session_send` flag): a row in its conversation, sent only by the user's Send; to one
+    /// any repository: a row in its conversation, sent only by the user's Send; to one
     /// ottospace does not run, only copied by the user. `text`: up to 4000
     /// characters; `why`: one line, up to 280. Replies at once, `{"ok":true,"status":"pending",
     /// "draft":3}`, not the state. Refused: its own task, no such session, a fourth waiting.
@@ -749,7 +749,7 @@ pub enum Request {
         pane: PaneId,
         #[serde(rename = "ref")]
         node: u64,
-        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        /// What the agent is doing, on its ghost cursor: one short line.
         #[serde(default)]
         status: Option<String>,
     },
@@ -760,13 +760,13 @@ pub enum Request {
         #[serde(rename = "ref")]
         node: u64,
         value: String,
-        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        /// What the agent is doing, on its ghost cursor: one short line.
         #[serde(default)]
         status: Option<String>,
     },
     /// At See and act, on a web pane, for any task's pass (as `app_read`): a click in the middle of the
     /// node `ref` of the page's tree (`app_read`'s `ref`), scrolled into view first. The reply is
-    /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state. With `ghost_cursor` on, a
+    /// `{"ok":true,"pane":1,"task":2,"done":"click"}`, not the state. A
     /// test run's state gives each pane's ghost cursor drawn (`act_rects`: `cursor`, `target`, `to`,
     /// `mark`; null outside a test run) and `counts.ghost_frames`, the frames its glides asked for.
     /// `button`: `left` or `right`, for the page's own menu; it shows none, the reply's `note` says so.
@@ -776,7 +776,7 @@ pub enum Request {
         node: u64,
         #[serde(default)]
         button: ottospace_core::web_steps::Button,
-        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        /// What the agent is doing, on its ghost cursor: one short line.
         #[serde(default)]
         status: Option<String>,
     },
@@ -789,7 +789,7 @@ pub enum Request {
         text: String,
         #[serde(default)]
         replace: bool,
-        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        /// What the agent is doing, on its ghost cursor: one short line.
         #[serde(default)]
         status: Option<String>,
     },
@@ -804,7 +804,7 @@ pub enum Request {
         steps: Vec<ottospace_core::web_steps::Step>,
         #[serde(default)]
         timeout_ms: Option<u64>,
-        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        /// What the agent is doing, on its ghost cursor: one short line.
         #[serde(default)]
         status: Option<String>,
     },
@@ -813,7 +813,7 @@ pub enum Request {
     WebKey {
         pane: PaneId,
         key: String,
-        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        /// What the agent is doing, on its ghost cursor: one short line.
         #[serde(default)]
         status: Option<String>,
     },
@@ -821,7 +821,7 @@ pub enum Request {
     WebScroll {
         pane: PaneId,
         dy: i32,
-        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        /// What the agent is doing, on its ghost cursor: one short line.
         #[serde(default)]
         status: Option<String>,
     },
@@ -829,7 +829,7 @@ pub enum Request {
     WebGo {
         pane: PaneId,
         url: String,
-        /// What the agent is doing, on its ghost cursor (`ghost_cursor`): one short line.
+        /// What the agent is doing, on its ghost cursor: one short line.
         #[serde(default)]
         status: Option<String>,
     },
@@ -1117,6 +1117,20 @@ pub enum Request {
         day: Option<String>,
         #[serde(default)]
         days: Option<u32>,
+    },
+    /// The projects and areas of the user's notes: `{"ok":true,"projects":[{"name":"atlas","priority":1,
+    /// "due":"2027-01-15","note":"/notes/projects/atlas/README.md"},{"name":"ci","area":true,..}]}`, not the
+    /// state. Read-only: never a title or a note's words.
+    Projects,
+    /// The open items of the user's to-do note: `{"ok":true,"untrusted":true,"todos":[{"text":"..","under":".."}]}`,
+    /// not the state. With `suggest`, a card in the pass's task's conversation asks the user to add that one,
+    /// `{"ok":true,"status":"pending","revision":..}`: nothing is written until they do. Refused unless the
+    /// user's `agents_todos` is true.
+    Todos {
+        #[serde(default)]
+        suggest: Option<String>,
+        #[serde(default)]
+        why: String,
     },
     /// The user's `settings.json` as it is now: `{"ok":true,"values":{..},"withheld":["calendar_ics"],
     /// "wrong":[..],"descriptions":{..},"proposable":[..]}`, not the state. Read-only; the keys of `settings::WITHHELD`
@@ -1452,6 +1466,8 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::AppOpen { .. }
         | Request::TaskBrief { .. }
         | Request::Calendar { .. }
+        | Request::Projects
+        | Request::Todos { .. }
         | Request::Settings
         | Request::Note { .. }
         | Request::WeekFocus

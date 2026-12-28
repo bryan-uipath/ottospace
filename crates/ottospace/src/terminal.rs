@@ -299,7 +299,7 @@ pub struct Screen {
 
 pub struct Terminal {
     /// Started as the user's shell (`spawn`): not an agent, an editor or a throwaway `cat`.
-    pub(crate) is_shell: bool,
+    is_shell: bool,
     term: Arc<FairMutex<Term<Listener>>>,
     shared: Arc<Shared>,
     input: EventLoopSender,
@@ -517,15 +517,26 @@ impl Terminal {
         if self.shared.exited.load(Relaxed) {
             return None;
         }
+        running(&self.processes())
+    }
+
+    fn processes(&self) -> Processes {
         let proc = |pid| Proc { pid, name: process::name(pid) };
         let foreground = self.pty.as_ref().and_then(|pty| process::foreground(pty.as_fd()));
-        running(&Processes {
+        Processes {
             child: proc(self.child as i32),
             foreground,
             leader: foreground.and_then(process::name),
             leader_parent: foreground.and_then(process::parent),
             children: foreground.map(process::children).unwrap_or_default().into_iter().map(proc).collect(),
-        })
+        }
+    }
+
+    /// Started as a shell, and that shell in front, also behind `login` (`front_pid` says the shell
+    /// itself there), not a program it became.
+    pub(crate) fn at_shell(&self) -> bool {
+        self.is_shell
+            && ottospace_core::terminal::at_shell(&self.processes(), &std::env::var("SHELL").unwrap_or_default())
     }
 
     /// The directory the shell is in now: that of the process in front (at a prompt, the shell

@@ -523,8 +523,8 @@ impl Workspace {
             }
             return true;
         }
-        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`.
-        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move") {
+        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`, `chat-todo:…:add`.
+        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move" | "chat-todo") {
             let mut parts = name.rsplitn(3, ':');
             let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
             if let Some((act, id)) = act.and_then(ottospace_core::chat_page::RowAct::named).zip(id) {
@@ -744,6 +744,10 @@ impl Workspace {
             }
             ("talk", "talk-done", _) if let Some(id) = place => {
                 self.done(id, window, cx);
+                return true;
+            }
+            ("talk", "talk-more", _) if let Some(id) = place => {
+                self.open_row_menu(MenuOf::Task(id), false, window, cx);
                 return true;
             }
             ("talk", "talk-cancel", _) if let Some(id) = place => Action::RowDismiss { id },

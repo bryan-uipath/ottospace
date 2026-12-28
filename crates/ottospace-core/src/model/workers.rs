@@ -347,16 +347,7 @@ impl Model {
                     self.tasks.set_suggested(task, Some(machine));
                 }
             }
-            // A route is taken once, by the task just filed for it.
-            Action::AskRouted { route } => {
-                let Some(at) = self.ask_routes.iter().position(|(r, _)| *r == route) else { return };
-                let (_, worker) = self.ask_routes.remove(at);
-                let Some(task) = self.line_filed.take() else { return };
-                if self.workers.iter().any(|w| w.id == worker) && !self.task_started(task) {
-                    self.tasks.set_machine(task, Some(worker));
-                    self.keep_alias(task);
-                }
-            }
+            Action::AskRouted { route } => self.ask_filed(route, effects),
             _ => {}
         }
     }
@@ -364,7 +355,7 @@ impl Model {
     /// A task moved to a worker names its folder by the alias the worker grants: its repository's
     /// name (a worktree's: its repository's), as a tagged line's does (`file_titled`). Back here,
     /// a repository this Mac has needs none. In no folder: the worker's home, if it gives all of itself.
-    fn keep_alias(&mut self, task: TaskId) {
+    pub(super) fn keep_alias(&mut self, task: TaskId) {
         let Some(t) = self.tasks.get(task) else { return };
         let home = t.alias.as_deref() == Some(workers::HOME_ALIAS);
         if home || (t.machine.is_none() && t.repo.is_some()) {
@@ -580,6 +571,11 @@ impl Model {
         }
     }
 
+    /// What the user calls machine `id`; gone from the lists, its id.
+    pub fn host_name(&self, id: &HostId) -> String {
+        self.host_known(id).map_or_else(|| id.id.clone(), |h| h.name)
+    }
+
     /// The machine `id`, if it can be set up now (`hosts::unfit`).
     fn host_fits(&self, id: &HostId) -> Option<crate::hosts::Host> {
         if self.hosts.deleting.as_ref().is_some_and(|going| going.id == id.id) {
@@ -755,6 +751,12 @@ impl Model {
     /// they are, this is the worker paired, no other machine a secret would go to.
     pub fn host_varies(&self, host: &HostId) -> bool {
         self.host_runs(host) && !self.host_connects(host) && self.host_worker(host).is_some_and(|w| w.link == Link::Up)
+    }
+
+    /// Whether `host`'s desktop opens: its provider says where it is.
+    pub fn host_desktop(&self, host: &HostId) -> bool {
+        let there = self.workers_reach.providers.get(&host.provider).is_some_and(|p| p.desktop.is_some());
+        there && self.host_varies(host)
     }
 
     /// The change on its way to `host`'s variables.
@@ -1417,12 +1419,12 @@ pub(super) mod tests {
         let at_once =
             m.remote_say_decide(&answer("atlas", "app"), "build it on atlas", &ask, super::super::ask_bar::USER);
         assert!(!at_once.1, "{at_once:?}");
-        assert_eq!(m.ask_proposal_what(&checked).0, "New task: Build it in app on atlas");
+        assert_eq!(m.ask_proposal_what(&checked).0, "Start task: Build it in app on atlas, in its checkout");
         // Carried out on the user's Send: filed by the shell, then routed once.
         let mut effects = Vec::new();
         m.ask_bar_carry_for_test(checked, &mut effects);
         let route = match effects.as_slice() {
-            [Effect::AskFile { route: Some(route), .. }] => *route,
+            [Effect::AskFile { route, .. }] => *route,
             other => panic!("{other:?}"),
         };
         let line = |m: &mut Model, line: &str| {
@@ -1440,6 +1442,228 @@ pub(super) mod tests {
         let again = line(&mut m, ">app again");
         m.update(Action::AskRouted { route }.sent_by(Origin::System));
         assert_eq!(m.tasks.get(again).and_then(|t| t.machine), None, "a route is taken once");
+    }
+
+    /// A task asked for while this Mac is busy is offered to the worker with the most room; the words,
+    /// a free Mac or a worker with no room start it here at once.
+    #[test]
+    fn a_busy_mac_offers_a_dispatched_task_to_a_worker_with_room() {
+        use super::super::remote_say::{Context, Decision};
+        let mut m = paired();
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        let vitals =
+            |cpu| Vitals { cpu, cores: vec![], memory: 40, ram: None, disk: None, on_battery: false, jobs: 1, at: 5 };
+        let says = |m: &mut Model, cpu| {
+            let said = Said::Vitals(vitals(cpu));
+            m.update(Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9))));
+        };
+        let load = |m: &mut Model, cpu, by| {
+            m.update(Action::HereLoad { cpu: Some(cpu), memory: Some(50), settings: Default::default() }.sent_by(by))
+        };
+        let went = |m: &Model, words: &str| {
+            let answer = format!(r#"{{"do":"new_task","title":"{words}","text":"{words}","repo":"app"}}"#);
+            let ask = Context { machines: true, ..Context::default() };
+            match m.ask_decide(&answer, words, &ask) {
+                (Decision::NewTask { machine, .. }, at_once, offered)
+                    if at_once == machine.is_none() && offered == machine.is_some() =>
+                {
+                    machine
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        says(&mut m, 12);
+        assert_eq!(went(&m, "fix the build"), None, "its load not read");
+        load(&mut m, 95, Origin::Socket);
+        assert_eq!(went(&m, "fix the build"), None, "only the shell reads it");
+        load(&mut m, 40, Origin::System);
+        assert_eq!(went(&m, "fix the build"), None, "room here");
+        load(&mut m, 95, Origin::System);
+        assert_eq!(went(&m, "fix the build").as_deref(), Some("atlas"));
+        for kept in [
+            "fix the build here",
+            "fix the build, not on atlas",
+            "fix the build, keep it off atlas",
+            "fix the build, not on another machine",
+        ] {
+            assert_eq!(went(&m, kept), None, "{kept}");
+        }
+        // One of its tasks is in that checkout already: never two agents in one.
+        let id = m.tasks.add("Made-up".into(), 3, crate::tasks::State::Triaged);
+        m.tasks.get_mut(id).expect("made").repo = Some("/code/app".into());
+        m.tasks.set_machine(id, Some(WorkerId(9)));
+        assert_eq!(went(&m, "fix the build"), None, "its checkout is taken");
+        m.tasks.set_state(id, crate::tasks::State::Done);
+        let ask = Context { machines: true, ..Context::default() };
+        // A proposal for another reason says the machine too, before the yes.
+        m.saved_agents = vec![crate::agents::Saved::new("Bob".into(), None, None, "be brief")];
+        let picked = r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app","agent":"Bob"}"#;
+        let (held, at_once, _) = m.ask_decide(picked, "fix the build", &ask);
+        assert!(!at_once && matches!(held, Decision::NewTask { machine: Some(_), .. }), "{held:?}");
+        let input = m.remote_say_input("x", &ask, super::super::ask_bar::USER, &|s: &str| s.to_string());
+        assert!(input.contains("this Mac: cpu 95%, memory 50%, 0 agents running\n"), "{input}");
+        assert!(input.contains("cpu 12%, memory 40%, 1 jobs; folders: app)"), "{input}");
+        // In no repository: never by itself on a worker of full access.
+        m.workers[0].full = true;
+        let answer = r#"{"do":"new_task","title":"plan it","text":"plan it"}"#;
+        let (decision, ..) = m.ask_decide(answer, "plan it", &ask);
+        assert!(matches!(decision, Decision::NewTask { machine: None, .. }), "{decision:?}");
+        m.workers[0].full = false;
+        says(&mut m, 80);
+        assert_eq!(went(&m, "fix the build"), None, "no room there");
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        says(&mut m, 12);
+        assert_eq!(went(&m, "fix the build"), None, "the flag off");
+    }
+
+    /// The offer to move is a question: ↵ starts it there, Start here on this Mac in a new worktree; a
+    /// machine that filled up meanwhile starts it here, on the card or kept in Needs you.
+    #[test]
+    fn a_task_moves_to_another_machine_only_on_the_users_yes() {
+        use super::super::ask_bar::{ARM_MS, Offer};
+        let vitals = |cpu| {
+            let (cores, ram, disk) = (vec![], None, None);
+            let said = Said::Vitals(Vitals { cpu, cores, memory: 40, ram, disk, on_battery: false, jobs: 0, at: 5 });
+            Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)))
+        };
+        let answer = r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app"}"#;
+        let asked = || {
+            let mut m = paired();
+            let repo =
+                crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
+            m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            m.repo_dirs.worktrees = Some("/wt".into());
+            m.update(vitals(12));
+            m.update(
+                Action::HereLoad { cpu: Some(95), memory: Some(50), settings: Default::default() }
+                    .sent_by(Origin::System),
+            );
+            m.update(Action::AskBarOpen.sent_by(Origin::User));
+            m.update(Action::AskBarSubmit { text: "fix the build".into() }.sent_by(Origin::User));
+            let given = crate::dispatch::Given::default();
+            let routed = Action::AskBarRouted { id: 1, answer: Ok(answer.into()), given }.sent_by(Origin::System);
+            assert_eq!(m.update(routed), [], "nothing filed yet");
+            m
+        };
+        let armed = |m: &mut Model| {
+            m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
+            m.update(Action::Tick { now: 1_000 + ARM_MS }.sent_by(Origin::System));
+        };
+        // Files it, as the shell does; its machine, and whether it is for a new worktree.
+        let filed = |m: &mut Model, effects: Vec<Effect>| {
+            let Some(Effect::AskFile { line, route, .. }) =
+                effects.iter().find(|e| matches!(e, Effect::AskFile { .. }))
+            else {
+                panic!("nothing filed: {effects:?}")
+            };
+            let (line, known) = (line.clone(), Default::default());
+            m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None }.sent_by(Origin::System));
+            m.update(Action::AskRouted { route: *route }.sent_by(Origin::System));
+            let task = m.tasks.list.iter().max_by_key(|t| t.id).expect("filed");
+            (task.machine, task.fresh.is_some())
+        };
+        let here = |m: &mut Model| m.update(Action::AskBarOffer { ask: 1, offer: Offer::Here }.sent_by(Origin::User));
+
+        let mut m = asked();
+        let slip = m.ask_slip().expect("a card");
+        assert_eq!((slip.status.as_str(), slip.verb), ("This Mac is busy. Start it on another?", "Start there"));
+        assert_eq!((slip.held, slip.offers), (true, vec!["here"]));
+        assert_eq!(
+            slip.lines.last().map(|l| l.text.as_str()),
+            Some("Start task: fix the build in app on atlas, in its checkout")
+        );
+        assert_eq!(here(&mut m), [], "not armed: a click on its way");
+        armed(&mut m);
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent), (Some(WorkerId(9)), false));
+
+        let mut m = asked();
+        armed(&mut m);
+        let sent = here(&mut m);
+        assert_eq!(filed(&mut m, sent), (None, true));
+
+        // It filled up before the yes.
+        let mut m = asked();
+        armed(&mut m);
+        m.update(vitals(90));
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent), (None, true));
+
+        // Left alone, it waits in Needs you with the same choice.
+        let mut m = asked();
+        m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
+        m.update(Action::Tick { now: 90_000 }.sent_by(Origin::System));
+        let task = m.dispatches.first().expect("kept").task;
+        assert!(m.ask_preamble(task).is_some_and(|p| p.here && p.proposal.is_some()));
+        let sent = here(&mut m);
+        assert_eq!(filed(&mut m, sent), (None, true));
+
+        // Make it a task asks too.
+        let mut m = asked();
+        m.update(Action::AskBarSubmit { text: "fix the build".into() }.sent_by(Origin::User));
+        let none = Ok(r#"{"do":"none","why":"Made up."}"#.into());
+        let given = crate::dispatch::Given::default();
+        m.update(Action::AskBarRouted { id: 2, answer: none, given }.sent_by(Origin::System));
+        m.ask_bar.as_mut().expect("a card").context.repo = Some("app".into());
+        assert_eq!(m.update(Action::AskBarOffer { ask: 2, offer: Offer::Task }.sent_by(Origin::User)), []);
+        assert_eq!(m.ask_slip().expect("a card").offers, ["here"]);
+
+        // Words that only mention the machine ask for no move: the same question, and the same room check.
+        let mention = "fix the atlas config in app";
+        let mut m = asked();
+        m.update(Action::AskBarSubmit { text: mention.into() }.sent_by(Origin::User));
+        let given = crate::dispatch::Given::default();
+        let none = Ok(r#"{"do":"reply","text":"Made up."}"#.into());
+        m.update(Action::AskBarRouted { id: 2, answer: none, given: given.clone() }.sent_by(Origin::System));
+        m.ask_bar.as_mut().expect("a card").context.repo = Some("app".into());
+        assert_eq!(m.update(Action::AskBarOffer { ask: 2, offer: Offer::Task }.sent_by(Origin::User)), []);
+        assert_eq!(m.ask_slip().expect("a card").offers, ["here"]);
+        armed(&mut m);
+        m.update(vitals(90));
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent), (None, true), "it filled up");
+
+        // The router's machine: its yes is never this Mac's, and no Start here where it cannot start.
+        let routed = |repo: &str| {
+            let mut m = asked();
+            m.workers[0].full = true;
+            m.workers[0].aliases.push("infra".into());
+            m.update(vitals(90));
+            m.update(Action::AskBarSubmit { text: "clean up on the Windows box".into() }.sent_by(Origin::User));
+            let answer = format!(
+                r#"{{"do":"new_task","title":"clean up","text":"clean up on the Windows box","machine":"atlas"{repo}}}"#
+            );
+            let given = crate::dispatch::Given::default();
+            m.update(Action::AskBarRouted { id: 2, answer: Ok(answer), given }.sent_by(Origin::System));
+            armed(&mut m);
+            m
+        };
+        let mut m = routed("");
+        let slip = m.ask_slip().expect("a card");
+        assert_eq!((slip.status.as_str(), slip.offers), ("Start it on another machine?", vec!["here"]));
+        let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
+        assert_eq!(filed(&mut m, sent).0, Some(WorkerId(9)), "busy, but asked for");
+        let mut m = routed(r#","repo":"infra""#);
+        assert_eq!(m.ask_slip().expect("a card").offers, Vec::<&str>::new(), "only atlas has it");
+        let stay = Action::AskBarOffer { ask: 2, offer: Offer::Here }.sent_by(Origin::User);
+        assert_eq!(m.update(stay), []);
+        assert!(m.ask_bar().is_some_and(|bar| bar.proposal.is_some()), "still there to send");
+    }
+
+    /// A repository named by its worktree is that repository's checkout on the worker: taken is taken.
+    #[test]
+    fn a_worktrees_name_finds_the_workers_checkout_taken() {
+        let mut m = paired();
+        let worktrees =
+            vec![crate::repos::Worktree { name: "feature".into(), path: "/wt/f".into(), branch: None, locked: false }];
+        let app = crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        let id = m.tasks.add("Made-up".into(), 3, crate::tasks::State::Triaged);
+        m.tasks.get_mut(id).expect("made").repo = Some("/code/app".into());
+        m.tasks.set_machine(id, Some(WorkerId(9)));
+        assert!(m.works_in(WorkerId(9), "feature") && m.works_in(WorkerId(9), "app"));
     }
 
     fn kept(state: crate::workers::JobState) -> Option<crate::workers::Job> {
@@ -2170,6 +2394,39 @@ pub(super) mod tests {
         // Its provider gone from the settings: a worker as any other.
         m.update(Action::SettingsRead { text: "{}".into(), written: false });
         assert!(m.host_rows().is_empty() && m.host_known(&id("up")).is_none());
+    }
+
+    #[test]
+    fn a_machines_desktop_opens_in_a_pane_for_the_user_alone() {
+        use super::super::web::Page;
+        let mut m = Model::default();
+        let reach = |m: &mut Model, desktop: &str| {
+            let ssh = r#""list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]"#;
+            let text = format!(r#"{{"workers": {{"providers": {{"lab": {{{ssh}{desktop}}}}}}}}}"#);
+            m.update(Action::SettingsRead { text, written: false });
+        };
+        reach(&mut m, "");
+        m.update(Action::ToggleSection { section: super::super::Section::Machines }.sent_by(Origin::User));
+        let host = HostId { provider: "lab".into(), id: "up".into() };
+        m.workers.push(Worker { host: Some(host.clone()), ..atlas() });
+        let page = Page::Desktop { host: host.clone() };
+        let open = Action::PageOpen { page: page.clone() };
+        m.update(open.clone().sent_by(Origin::User));
+        assert_eq!(m.page_pane(&page), None, "its provider names none");
+        reach(&mut m, r#", "desktop": {"port": 6080}"#);
+        assert_eq!(m.refusal(&open, Origin::Socket), Some(crate::hosts::USERS_DESKTOP));
+        m.workers[0].link = Link::Lost { since: 0 };
+        m.update(open.sent_by(Origin::User));
+        assert_eq!(m.page_pane(&page), None, "its link is down");
+        m.workers[0].link = Link::Up;
+        let menu = Action::RowMenu { row: crate::row_menu::MenuOf::Host(host), dots: None, keys: false };
+        m.update(menu.sent_by(Origin::User));
+        m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
+        let pane = m.page_pane(&page).unwrap();
+        assert_eq!(m.focused, Some(pane));
+        let state = serde_json::to_string(&m.panes).unwrap();
+        assert!(state.contains("desktop") && !state.contains("lab"), "never which: {state}");
+        assert!(!crate::agent_mode::grantable(&m.pane(pane).unwrap().kind), "no agent sees it");
     }
 
     /// Variables…: names alone, the user's; one change at a time, and an older answer is not taken.
@@ -2961,5 +3218,31 @@ pub(super) mod tests {
         m.making.push(making);
         m.update(Action::TaskMachine { task: id, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
         assert_eq!(m.tasks.get(id).and_then(|t| t.machine), None);
+    }
+
+    /// The folder typed for a machine is the user's: a project's + puts no linked repository over it.
+    #[test]
+    fn a_projects_plus_keeps_the_machine_and_folder_a_kept_line_names() {
+        use crate::note_front::{Front, NoteLink, To};
+        let mut m = paired();
+        m.repos =
+            vec![crate::repos::Repo { path: "/code/web".into(), name: "web".into(), branch: None, worktrees: vec![] }];
+        let links = vec![NoteLink { text: "~/code/web".into(), place: To::Folder("/code/web".into()) }];
+        let project = crate::projects::Project {
+            path: "/n/projects/sync".into(),
+            title: "Sync".into(),
+            note: None,
+            modified: 1,
+            front: Front { links, ..Default::default() },
+        };
+        let set = Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::OpenCompose { text: "fix zoom >app %atlas".into() });
+        m.put_compose_aside();
+        m.update(Action::ProjectNewTask { path: "/n/projects/sync".into() });
+        let draft = m.compose_draft().unwrap();
+        let of = (draft.repo.as_deref(), draft.machine.as_deref(), draft.project.as_deref());
+        assert_eq!(of, (Some("app"), Some("atlas"), Some("sync")));
+        assert_eq!(m.compose_line().map(String::as_str), Some("fix zoom >app %atlas"));
     }
 }
