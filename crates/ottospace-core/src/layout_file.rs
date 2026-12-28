@@ -31,7 +31,7 @@ const MAX_FOLDED: usize = 256;
 pub const USERS_ALONE: &str = "only the user starts fresh or opens a restored pane's app";
 
 /// Why no one else says the file is written.
-pub const SHELLS_ALONE: &str = "only ottospace writes the layout";
+pub const SHELLS_ALONE: &str = "only Taloplex writes the layout";
 
 /// `layout.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -845,7 +845,7 @@ impl Model {
             let id = saved.tab.and_then(|at| built.get(at)).map(|(id, _)| *id);
             let id = id.filter(|id| self.tabs.iter().any(|tab| tab.id == *id && tab.space == *of));
             if let Some(space) = self.spaces.iter_mut().find(|space| space.of == *of).filter(|_| id.is_some()) {
-                space.last = id;
+                (space.last, space.seen) = (id, true);
             }
         }
         self.restore_selected(layout.selected.filter(|_| !layout.home), &built, effects);

@@ -12,7 +12,7 @@ use crate::viewer::{Read, Shows, Viewer};
 /// Why a client may not finish or cancel what a program waits for.
 pub(crate) const USERS_ALONE: &str = "only the user finishes or cancels what a program waits for";
 /// Why a client may not say that a waiting program went away.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says that a waiting program is gone";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says that a waiting program is gone";
 
 /// What happens to a program's wait (`Action::ProgramEdit`).
 #[derive(Clone, Debug, PartialEq, Serialize)]

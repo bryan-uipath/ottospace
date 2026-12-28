@@ -1532,7 +1532,11 @@ impl Model {
     fn city_changes<'a>(&'a self, at: At, dir: &str) -> (&'a [crate::review::File], Option<&'a str>) {
         let Some(change) = self.changes.get(dir).filter(|_| at != At::Curtain) else { return (&[], None) };
         // Not shown, a click on its file still opens its diff (`city_changed`).
-        let changes = if self.city_layers.changes { change.files() } else { &[] };
+        let changes = match self.city_layers.changes {
+            true if at == At::Rail => self.rail_commit().map_or(&change.lit, |commit| &commit.files),
+            true => change.files(),
+            false => &[],
+        };
         let cursor = self.review_list_on(dir, self.tab_at(at)).and_then(|p| match &self.reviews.get(&p)?.selected {
             Some(crate::review::Pick::File(path)) => Some(path.as_str()),
             _ => None,
@@ -1567,7 +1571,8 @@ impl Model {
     /// threads not resolved, and the user's own not sent.
     pub fn city_reviewed(&self, dir: &str, changes: &[crate::review::File]) -> Reviewed {
         use crate::changes::Area;
-        let done = self.done.iter().filter(|(root, area, ..)| root == dir && *area == Area::Branch);
+        let of_city = |area: &Area| matches!(area, Area::Branch | Area::Uncommitted);
+        let done = self.done.iter().filter(|(root, area, ..)| root == dir && of_city(area));
         let done: HashSet<(&str, &str)> = done.map(|(_, _, path, seen)| (path.as_str(), seen.as_str())).collect();
         let pr = self.review_pr(dir);
         let own = self.diff_comments.iter().filter(|c| c.unsent() && c.on_checkout(pr.as_ref()));
@@ -1582,7 +1587,8 @@ impl Model {
             return Reviewed::new();
         }
         let of = |file: &crate::review::File| {
-            let read = done.contains(&(file.path.as_str(), file.seen.as_str()));
+            // Committed and changed since: both its diffs (`Change::relight`).
+            let read = file.seen.split('\n').all(|seen| done.contains(&(file.path.as_str(), seen)));
             let comments = comments.get(file.path.as_str()).copied().unwrap_or(0);
             (read || comments > 0).then(|| (file.path.clone(), (read, comments)))
         };
@@ -1601,10 +1607,12 @@ impl Model {
         if matches!(at, At::Tab(tab) if self.tabs.get(self.active).is_none_or(|shown| shown.id != tab)) {
             return;
         }
-        let Some(base) = self.city_diff_base(at, id) else { return };
         if at == At::Rail {
-            return self.rail_file(id, base, hunk);
+            // A strip is between commits: its file's committed diff.
+            let area = self.rail_area(id).filter(|_| hunk.is_none()).unwrap_or(crate::changes::Area::Branch);
+            return self.rail_file(area, id, hunk);
         }
+        let Some(base) = self.city_base(at, id) else { return };
         let path = format!("{}/{id}", dir.trim_end_matches('/'));
         if let Some(list) = self.review_list_on(&dir, self.tab_at(at)) {
             self.review_pick(list, id, effects);
@@ -1624,14 +1632,10 @@ impl Model {
         }
     }
 
+    /// Where its committed diff starts; none for a removed file: it has no building.
     pub fn city_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
-        self.base_of(at, id).filter(|(status, _)| *status != crate::review::Status::Removed).map(|(_, base)| base)
-    }
-
-    /// Where the diff a click opens starts. A removed file's too from the rail's list: it has a row there,
-    /// no building.
-    pub(crate) fn city_diff_base(&self, at: At, id: &str) -> Option<crate::review::Base> {
-        if at == At::Rail { self.base_of(at, id).map(|(_, base)| base) } else { self.city_base(at, id) }
+        let (status, base) = self.base_of(at, id)?;
+        (status != crate::review::Status::Removed).then_some(base)
     }
 
     /// The change `at`'s city shows, however far it is read.
@@ -1639,8 +1643,16 @@ impl Model {
         self.changes.get(self.empty_folder(at)?).map(|change| &**change)
     }
 
-    fn base_of(&self, at: At, id: &str) -> Option<(crate::review::Status, crate::review::Base)> {
+    pub(super) fn base_of(&self, at: At, id: &str) -> Option<(crate::review::Status, crate::review::Base)> {
         let dir = self.empty_folder(at)?;
+        if let Some(commit) = self.rail_commit().filter(|_| at == At::Rail) {
+            let file = commit.files.iter().find(|f| f.path == id)?;
+            let (from, head) = (file.from.clone(), Some(commit.id.clone()));
+            return Some((
+                file.status,
+                crate::review::Base { root: dir.into(), base: commit.parent.clone(), from, head },
+            ));
+        }
         let change = self.changes.get(dir)?;
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };
         let file = files.iter().find(|f| f.path == id)?;
@@ -1651,7 +1663,9 @@ impl Model {
     /// file of the change there. Then a double-click opens nothing more.
     pub fn city_changed(&self, at: At, id: &str) -> bool {
         let id = id.strip_suffix('/').unwrap_or(id);
-        self.city_base(at, id).is_some()
+        // Not committed yet: the code view alone has its diff.
+        let local = || self.city_change(at).is_some_and(|change| change.local_files().iter().any(|f| f.path == id));
+        self.city_base(at, id).is_some() || at == At::Rail && self.rail_commit().is_none() && local()
     }
 
     /// The tab place `at` is on.
@@ -3004,6 +3018,19 @@ src/main.rs:9:loop
         assert!(!m.due(gone - 1) && m.due(gone));
         looks(&mut m, gone);
         assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
+        // Every one with an agent is on the board, the city's marked; one with none only while its city shows.
+        let board = |m: &Model, city: &str| {
+            let rows = m.curtain_board(city).into_iter();
+            rows.map(|row| (row.dir, row.working, row.here)).collect::<Vec<_>>()
+        };
+        let (app, web) = (("/code/app".to_string(), 1), ("/code/web".to_string(), 2));
+        let on = |here: bool, (dir, working): &(String, usize)| (dir.clone(), *working, here);
+        assert_eq!(board(&m, "/code/web"), [on(false, &app), on(true, &web)]);
+        let quiet = Model { at_work: vec![], repos: m.repos.clone(), ..Model::default() };
+        assert_eq!(board(&quiet, "/code/web"), [("/code/web".to_string(), 0, true)]);
+        let begun = m.curtain.unwrap();
+        let first = begun.since + crate::curtain::PICK_MS;
+        assert_eq!((begun.listed, begun.turn.since), (first, gone), "one board from the first city on");
         // Then the first again, after a whole turn.
         let ends = gone + crate::curtain::turn::TURN_MS;
         assert_eq!(m.curtain.unwrap().turn.ends, Some(ends));
@@ -3930,7 +3957,7 @@ src/main.rs:9:loop
         m.update(Action::SetDisplays { displays, main: Some("b".into()) }.sent_by(Origin::System));
         m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
         let tab = m.empty_places()[0];
-        assert!(m.city_diff_base(At::Rail, "old.rs").is_some() && m.city_diff_base(tab, "old.rs").is_none());
+        assert!(m.rail_area("old.rs").is_some() && m.city_base(tab, "old.rs").is_none());
         assert!(!m.city_changed(At::Rail, "old.rs"), "no building");
         let panes = m.panes.len();
         m.update(Action::CityDiff { at: At::Rail, id: "old.rs".into(), hunk: None }.sent_by(Origin::User));

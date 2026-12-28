@@ -386,13 +386,13 @@ pub const WORKERS_ALONE: &str = "only a worker says its status";
 /// Why a pairing, removal or assignment from anyone but the user is refused.
 pub const USERS_ALONE: &str = "only the user pairs, removes or assigns a worker";
 /// Why a lost link from anyone but ottospace is refused.
-pub const SHELLS_ALONE: &str = "only ottospace says a worker's link dropped";
+pub const SHELLS_ALONE: &str = "only Taloplex says a worker's link dropped";
 /// Why a move's end from anyone but ottospace is refused.
-pub const WORK_ALONE: &str = "only ottospace says a task's work has moved";
+pub const WORK_ALONE: &str = "only Taloplex says a task's work has moved";
 /// Why the Machines pane's pairing controls from anyone but the user are refused.
 pub const PAIRS_ALONE: &str = "only the user pairs a worker";
 /// Why a pairing's progress or the paired list from anyone but ottospace is refused.
-pub const LINKS_ALONE: &str = "only ottospace says how a pairing goes";
+pub const LINKS_ALONE: &str = "only Taloplex says how a pairing goes";
 
 /// A worker sends only its own status; nobody else sends it. Pairing, removal and assignment
 /// are the user's; a lost link the shell's.

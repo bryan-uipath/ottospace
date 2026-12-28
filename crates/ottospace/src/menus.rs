@@ -25,9 +25,9 @@ pub fn app_menus() -> Vec<Menu> {
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
     vec![
         Menu {
-            name: "ottospace".into(),
+            name: "Taloplex".into(),
             items: vec![
-                item("About ottospace", About),
+                item("About Taloplex", About),
                 MenuItem::separator(),
                 item("Open Settings", commands::EditSettings),
                 MenuItem::separator(),
@@ -37,9 +37,9 @@ pub fn app_menus() -> Vec<Menu> {
                 item("Color Theme…", themes::ShowThemes),
                 MenuItem::separator(),
                 item("Draw the Curtain", commands::DrawCurtain),
-                item("Hide ottospace", Hide),
+                item("Hide Taloplex", Hide),
                 MenuItem::separator(),
-                item("Quit ottospace", Quit),
+                item("Quit Taloplex", Quit),
             ],
         },
         Menu {
@@ -193,9 +193,10 @@ pub fn app_menus() -> Vec<Menu> {
                 item("Read the Inspected App Again", commands::InspectorRefresh),
                 item("Copy State as JSON", commands::CopyState),
                 item("Spin the City and Time Its Frames", commands::CitySpin),
+                item("Compare Speech Engines", commands::CompareSpeech),
                 item("Time Typing in This Terminal", commands::TypingTime),
                 item("Open the Settings File", commands::OpenSettings),
-                item("Open the ottospace Folder", commands::OpenFolder),
+                item("Open the Taloplex Folder", commands::OpenFolder),
                 item("Bring All Windows Back", commands::BringBack),
             ],
         },

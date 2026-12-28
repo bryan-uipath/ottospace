@@ -10,7 +10,7 @@ use crate::model::{MAX_FILTER, PaneId};
 /// Why a client's request opens, ticks in, imports from or closes no import dialog.
 pub const USERS_ALONE: &str = "only the user imports a sign-in";
 /// Why a client says nothing of what Chrome holds or how a write went.
-pub const SHELLS_ALONE: &str = "only ottospace says what Chrome holds";
+pub const SHELLS_ALONE: &str = "only Taloplex says what Chrome holds";
 /// Why a second import waits.
 pub const ONE_AT_A_TIME: &str = "An import is running: wait for it";
 /// Why Import with nothing ticked imports nothing.

@@ -45,7 +45,8 @@ The owner (2026-11-30): Done on an ephemeral task should clean up its worktree, 
   empty" should go away) closes by itself once every task in it is done and at rest, it is off
   show and Done's Undo is over (`spent_spaces`, at a tick): one Done left on show, a routine's
   run, those kept from before. One stays that holds a terminal, a file or a window, words not sent
-  (comments, replies), a new-task box pinned to it, an agent to resume, or a workbook bound to it.
+  (comments, replies), a new-task box pinned to it, an agent to resume. A workbook bound to it goes too. An empty
+  workspace of no task closes the same way (`spaces.md`, "Empty").
   The task's row in Tasks opens it again.
 - `Task::made`: the worktree the new-task box made for it (`WorktreeAdded` of its `making`).
   Done asks `Effect::RemoveWorktree` while it is listed, unless another live task works there

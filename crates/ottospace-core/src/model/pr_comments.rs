@@ -8,7 +8,7 @@ use crate::features::Feature;
 use crate::pr_threads::Thread;
 
 /// Why a client may not say what is on GitHub.
-pub const SHELLS_ALONE: &str = "only ottospace reads a pull request's threads";
+pub const SHELLS_ALONE: &str = "only Taloplex reads a pull request's threads";
 
 /// A pull request at the commit a viewer's diff of it ends at.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -3,8 +3,10 @@
 //! sliver until the pointer calls it: nothing is resized as it slides. In a test run the window
 //! draws it: no panel opens on the user's screen, and ottospace's window is never moved.
 
+mod commits;
 mod here;
 pub(crate) mod links;
+mod local;
 mod panel;
 mod places;
 mod review;
@@ -265,6 +267,8 @@ pub(crate) struct SideRail {
     diff: review::Diff,
     links: links::Asked,
     counts: places::Counts,
+    local: local::Reader,
+    commits: commits::Commits,
     /// Some of them are still to be read.
     icons_due: bool,
     /// The box's panel has the keyboard, taken from this app (its pid; none: ottospace's).
@@ -337,7 +341,6 @@ impl Workspace {
             || rail.icons_due
             || !test_run() && self.model.side_rail_waits()
             || rail.surge.is_some()
-            || rail.panel.busy()
             // The backdrop opens, then goes where it belongs among the apps.
             || !test_run() && self.model.side_rail().is_some_and(|rail| rail.code) && self.side_rail.front.is_none()
     }
@@ -371,7 +374,7 @@ impl Workspace {
             self.dispatch(Action::SideRail(Act::MoveApp { app: carry.app, to }), Origin::User, window, cx);
         }
         // Before a press may open another app's.
-        self.layout_panel_tick(window, cx);
+        self.layout_panel_tick();
         for press in std::mem::take(&mut self.side_rail.pressed) {
             self.side_rail_press(press, window, cx);
         }
@@ -401,6 +404,8 @@ impl Workspace {
         self.rail_diff_tick(window, cx);
         self.rail_links_tick(window, cx);
         self.rail_places_tick(window, cx);
+        self.rail_local_tick(window, cx);
+        self.rail_commits_tick(window, cx);
         if test_run() {
             return;
         }
@@ -630,10 +635,7 @@ impl Workspace {
                 let drop = Act::Drop { x, y, window: placed.window };
                 self.dispatch(Action::SideRail(drop), Origin::User, window, cx);
             }
-        } else if !self.side_rail.panel.held()
-            && self.side_rail.carry.is_none()
-            && self.model.side_rail_minds(at.x, at.y)
-        {
+        } else if self.side_rail.carry.is_none() && self.model.side_rail_minds(at.x, at.y) {
             let act = Act::Pointer { x: at.x, y: at.y, now: loop_ms() };
             self.dispatch(Action::SideRail(act), Origin::System, window, cx);
         }
@@ -728,7 +730,7 @@ impl Workspace {
     fn draw_side_rail(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if at == 1 {
             let target = self.side_rail.held.and_then(|[x, y]| self.model.side_rail_target(x, y));
-            let says = if target.is_some_and(|t| t.swap) { "Swap with ottospace" } else { "Move the rail here" };
+            let says = if target.is_some_and(|t| t.swap) { "Swap with Taloplex" } else { "Move the rail here" };
             let area = div().size_full().flex().items_center().justify_center().border_2();
             let area = area.border_color(rgb(theme::PRIMARY)).bg(gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(0.15));
             let says = div().px_4().py_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(says);
@@ -843,8 +845,8 @@ impl Workspace {
             .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)));
         let Some((dir, files)): Option<(String, Rc<[File]>)> = self.city_for(At::Rail).map(|city| {
             // The change's own: its city may not light them (`city_layers`).
-            let files = self.model.city_change(At::Rail).map_or(&[][..], |change| change.files());
-            (city.dir.to_string(), Rc::from(files))
+            let files = self.model.rail_files().into_iter().cloned().collect();
+            (city.dir.to_string(), files)
         }) else {
             let list = self.rail_places_view(theme::BACKGROUND, cx).map(|list| {
                 let says = muted("This workspace has no checkout. Pick one to show here.".into());
@@ -1007,7 +1009,7 @@ impl Workspace {
     fn side_rail_chip(&self) -> AnyElement {
         let target = self.side_rail.held.and_then(|[x, y]| self.model.side_rail_target(x, y));
         let says = match target {
-            Some(target) if target.swap => "Swap with ottospace",
+            Some(target) if target.swap => "Swap with Taloplex",
             Some(_) => "Move the rail here",
             None => "Drag to the other display",
         };

@@ -277,7 +277,7 @@ fn dialog_examples() -> (Div, Div) {
     let x = |name: &str| dialog::close(id(format!("x-{name}")), State::Rest);
     let quit = dialog::frame(
         dialog::QUESTION,
-        "Quit ottospace?",
+        "Quit Taloplex?",
         Some("Two programs are still running.".into()),
         x("quit"),
         Some(div().text_size(px(theme::TEXT_XS)).child("npm run dev · in shop").child("cargo watch · in docs")),

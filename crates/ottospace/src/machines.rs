@@ -309,7 +309,7 @@ impl Workspace {
                                 .map(|e| div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::ERROR)).child(e)),
                         ),
                 );
-                let purpose = "On the worker: open ottospace worker, pair with this Mac's address, then type the code it shows here.";
+                let purpose = "On the worker: open Taloplex worker, pair with this Mac's address, then type the code it shows here.";
                 (
                     Some(0),
                     "Pair a worker".into(),
@@ -655,7 +655,7 @@ impl Workspace {
                 _ => format!("Deletes {name} for good, with all on it."),
             }),
             (None, true) => Some(format!(
-                "Installs the ottospace worker on {name} over SSH and shares the repositories in its home folder. \
+                "Installs the Taloplex worker on {name} over SSH and shares the repositories in its home folder. \
                  Tasks run there as you, with the sign-ins it holds."
             )),
             _ if access == Some(true) => Some(format!(

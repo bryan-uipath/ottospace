@@ -43,10 +43,12 @@ pub enum Feature {
     Apps,
     TerminalEditor,
     NetworkUsage,
+    /// Only the most urgent tasks' commands at full speed while the Mac is busy (`full_speed`).
+    FullSpeed,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 14] = [
+pub const ALL: [Feature; 15] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -61,6 +63,7 @@ pub const ALL: [Feature; 14] = [
     Feature::Apps,
     Feature::TerminalEditor,
     Feature::NetworkUsage,
+    Feature::FullSpeed,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -150,6 +153,7 @@ impl Feature {
             Feature::Apps => "apps",
             Feature::TerminalEditor => "terminal_editor",
             Feature::NetworkUsage => "network_usage",
+            Feature::FullSpeed => "full_speed",
         }
     }
 
@@ -162,7 +166,8 @@ impl Feature {
             | Feature::WebDevtools
             | Feature::SideRail
             | Feature::TerminalEditor
-            | Feature::NetworkUsage => Stage::Experimental,
+            | Feature::NetworkUsage
+            | Feature::FullSpeed => Stage::Experimental,
             Feature::Workers
             | Feature::ChangeDots
             | Feature::PrThreads
@@ -194,6 +199,7 @@ impl Feature {
             Feature::Apps => "Apps",
             Feature::TerminalEditor => "The editor for programs in terminals",
             Feature::NetworkUsage => "Network use in the status bar",
+            Feature::FullSpeed => "Full speed by priority",
         }
     }
 
@@ -233,16 +239,19 @@ impl Feature {
                 "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
             Feature::SideRail => {
-                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md)"
+                "With a second display, a thin rail at its edge far from Taloplex: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or Taloplex, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md)"
             }
             Feature::Calls => {
                 "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
             }
             Feature::TerminalEditor => {
-                "A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md)"
+                "A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in Taloplex's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md)"
             }
             Feature::NetworkUsage => {
                 "Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent"
+            }
+            Feature::FullSpeed => {
+                "While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed (design: docs/ai/full-speed.md)"
             }
             Feature::Apps => {
                 "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md)"
@@ -271,6 +280,7 @@ impl Feature {
             Feature::Apps => "feature off: apps",
             Feature::TerminalEditor => "feature off: terminal_editor",
             Feature::NetworkUsage => "feature off: network_usage",
+            Feature::FullSpeed => "feature off: full_speed",
         }
     }
 }
@@ -399,6 +409,7 @@ mod tests {
             Feature::SideRail,
             Feature::TerminalEditor,
             Feature::NetworkUsage,
+            Feature::FullSpeed,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -431,6 +442,7 @@ mod tests {
                 Feature::Apps,
                 Feature::TerminalEditor,
                 Feature::NetworkUsage,
+                Feature::FullSpeed,
             ])
         );
         assert_eq!(
@@ -442,10 +454,11 @@ mod tests {
                 .with(Feature::WebDevtools, true)
                 .with(Feature::SideRail, true)
                 .with(Feature::TerminalEditor, true)
-                .with(Feature::NetworkUsage, true),
+                .with(Feature::NetworkUsage, true)
+                .with(Feature::FullSpeed, true),
             Features::all()
         );
-        let list = " network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -496,7 +509,8 @@ mod tests {
                     ("calls", true),
                     ("apps", true),
                     ("terminal_editor", false),
-                    ("network_usage", false)
+                    ("network_usage", false),
+                    ("full_speed", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -531,7 +545,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

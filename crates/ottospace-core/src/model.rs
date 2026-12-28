@@ -204,7 +204,7 @@ pub const DIVIDER_USERS: &str = "only the user drags a divider: resize moves one
 /// Why a client's Open Settings is refused.
 pub const SETTINGS_USERS: &str = "only the user opens the settings";
 /// Why a client's `ModelsRead` is refused.
-pub const MODELS_SHELLS: &str = "only ottospace reads the models a CLI offers";
+pub const MODELS_SHELLS: &str = "only Taloplex reads the models a CLI offers";
 
 /// A question's answer, as its button: its words, what it does, its look, its keys.
 #[derive(Clone, Debug, PartialEq)]
@@ -374,7 +374,7 @@ impl Confirm {
         if let Some(review) = &self.review {
             return format!("Submit review to PR #{}?", review.of.number);
         }
-        "Quit ottospace?".into()
+        "Quit Taloplex?".into()
     }
 
     /// Its yes loses work for good (a worktree's folder, its changes): ⌘↵ answers it (`answer_delete`).
@@ -1405,6 +1405,8 @@ pub enum Action {
     ProfileRulesSave,
     /// Esc or Cancel.
     ProfileRulesClose,
+    /// Compare Speech Engines (`speech_compare`): the user's steps in it, and the shell's news.
+    SpeechCompare(crate::speech_compare::Act),
     /// The user's ↗ in web pane `pane`'s header: its page in the default browser
     /// (`Effect::OpenWeb`), the pane kept. A picture's viewer: its file there.
     WebPopOut {
@@ -1667,6 +1669,24 @@ pub enum Action {
     /// The ☕ menu's Keep screen unlocked, or the settings' `awake_unlocked`.
     AwakeUnlocked {
         on: bool,
+    },
+    /// The call menu's pick (the user's), or the settings' `call_mode` (the shell's).
+    CallMode {
+        mode: crate::call_mode::Mode,
+    },
+    /// Whether another app uses a microphone, on each change. The shell's alone.
+    CallHeard {
+        in_call: bool,
+    },
+    /// Whose agents' commands load the Mac, and whether it is busy, on each change (`full_speed`). The
+    /// shell's alone.
+    WorkHeard {
+        heavy: Vec<(u32, spaces::Owner)>,
+        busy: bool,
+    },
+    /// The user's push of slowed work to full speed, or its end (`full_speed::Work::id`).
+    WorkPush {
+        work: u32,
     },
     /// Draw the Curtain over ottospace: the user's palette command or menu item.
     CurtainDraw {
@@ -3725,6 +3745,7 @@ pub enum Action {
     /// its conversation, to read or go on with. `title`: what the user said. Only the shell's
     /// (`Origin::System`).
     DispatcherJob {
+        runner: crate::runner::RunnerId,
         title: String,
         session: String,
         folder: String,
@@ -4011,12 +4032,11 @@ pub enum Action {
         id: String,
         at: u64,
     },
-    /// ⌘⌘, say anything: Ask opens and listens hands-free; again, it stops and its words
-    /// are asked. `id` and `at` are the shell's. Only the user's. `unseen`: its card is not drawn yet.
+    /// ⌘⌘, say anything: Ask opens and listens hands-free, or adds to what it was asked. `id` and `at` are
+    /// the shell's. Only the user's.
     SayToggle {
         id: String,
         at: u64,
-        unseen: bool,
     },
     /// Esc, or another key while Right Option is down: stops, keeping nothing.
     DictateCancel,
@@ -4035,12 +4055,12 @@ pub enum Action {
     DictateClosed {
         id: String,
     },
-    /// The shell's: words kept at `pane`'s shell prompt go to a command card, `ask`ing first
-    /// whether they may go to the translator (`dictation::route`).
+    /// The shell's: words kept at `pane`'s shell prompt go to a command card, asking first whether they may
+    /// go to the translator, unless the user said `yes` to the runner it is now (`Dictation::translate_for`).
     DictateCard {
         pane: PaneId,
         words: String,
-        ask: bool,
+        yes: Option<RunnerId>,
     },
     /// The user's ↵ (`enter`) or Esc on the command card: yes or no to the question, insert or
     /// drop the command, type as said after a failure.
@@ -4624,6 +4644,8 @@ impl Action {
             | Action::BtwOpen
             | Action::BtwKeys { on: true }
             | Action::FocusEditOpen => true,
+            // The shell's news of it lands whatever has the keys.
+            Action::SpeechCompare(act) => act.users(),
             Action::Split { .. }
             | Action::WebTools { .. }
             | Action::Open { .. }
@@ -4914,6 +4936,10 @@ impl Action {
             | Action::CityLayers { .. }
             | Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
+            | Action::CallMode { .. }
+            | Action::CallHeard { .. }
+            | Action::WorkHeard { .. }
+            | Action::WorkPush { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
@@ -5323,6 +5349,9 @@ impl Action {
             | Action::AppletDiscuss { .. }
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            Action::CallMode { .. } | Action::CallHeard { .. } => None,
+            // The flag is the ranking's alone: a call's slowed work is listed and pushed without it.
+            Action::WorkHeard { .. } | Action::WorkPush { .. } => None,
             Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -5487,6 +5516,7 @@ impl Action {
             | Action::ViewerRecovered { .. }
             | Action::ViewerConflict { .. }
             | Action::ViewerComment { .. }
+            | Action::SpeechCompare(_)
             | Action::ProfileRulesClose => None,
             // Shared with workbooks (a name typed, a row's letter), or data a restore reads.
             Action::MarkType { .. }
@@ -6301,10 +6331,10 @@ pub enum Effect {
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
-    /// Write `app`'s window layout (`window_layouts`); none: forgotten.
-    SaveWindowLayout {
+    /// Write `app`'s window layouts (`window_layouts`); none: forgotten.
+    SaveWindowLayouts {
         app: String,
-        layout: Option<crate::window_layout::Layout>,
+        layouts: Vec<crate::window_layout::Layout>,
     },
     /// A layout of these windows was saved: a surge of light round each, over display `over`.
     Surge {
@@ -6334,6 +6364,10 @@ pub enum Effect {
     SaveAwake {
         mode: crate::awake::Saved,
         unlocked: bool,
+    },
+    /// The user's pick of the call menu: write `call_mode` in the settings file.
+    SaveCallMode {
+        mode: crate::call_mode::Mode,
     },
     /// The user's check of a network in Machines: `workers.interfaces` written as these, the rest
     /// of the file as it is now (a port set by hand stays).
@@ -6473,6 +6507,8 @@ pub enum Effect {
         profile: String,
         change: crate::profile_rules::Change,
     },
+    /// Compare Speech Engines: record, stop, hear, download or forget.
+    SpeechCompare(crate::speech_compare::Do),
     /// Say `text` in the toast as information: what the user's own step did.
     Told {
         text: String,
@@ -6793,20 +6829,23 @@ pub enum Effect {
         input: String,
         suggest: bool,
     },
-    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer.
+    /// Translate the `words` kept at `pane`'s prompt: `DictateTranslated` with the answer. `by`: who the user
+    /// said yes to, never read again.
     Translate {
         pane: PaneId,
         card: u64,
         words: String,
+        by: crate::agents::OneShot,
     },
     /// A command the user took from the card, into `pane` as a paste: never with a ↵.
     TypeCommand {
         pane: PaneId,
         text: String,
     },
-    /// The user's answer to the card's question, kept in `settings.json` as `dictation.translate`.
+    /// The user's answer to the card's question, a `yes` to that runner or a no, kept in `settings.json` as
+    /// `dictation.translate` and `translate_for`.
     SaveTranslate {
-        on: bool,
+        yes: Option<RunnerId>,
     },
     /// Start the streams of transcript `id`, then `ListenBegan` (or `ListenFailed`).
     ListenOpen {
@@ -7254,6 +7293,7 @@ pub mod focus;
 pub mod inspector_pane;
 pub mod pane_record;
 pub mod rail;
+pub mod rail_commits;
 pub mod rail_places;
 pub mod rail_review;
 pub mod rail_uses;
@@ -7284,6 +7324,7 @@ mod agent;
 pub mod agent_front;
 mod apart;
 mod ax_mode;
+pub mod box_read;
 pub mod btw;
 mod bug;
 pub mod call_rows;
@@ -7311,6 +7352,7 @@ pub mod kept_comments;
 pub mod lanes;
 mod later_start;
 pub mod local_access;
+mod lookups;
 mod memory;
 pub mod mention;
 mod names;
@@ -7336,6 +7378,7 @@ mod review;
 mod rounds;
 mod sending;
 pub mod slots;
+mod speech_compare;
 pub mod themes;
 pub mod threads;
 pub mod tour;
@@ -7854,6 +7897,9 @@ pub struct Model {
     /// The Agent Permissions… dialog, while open. Never in the state: a profile's name is the user's.
     #[serde(skip)]
     pub profile_rules: Option<crate::profile_rules::Dialog>,
+    /// Compare Speech Engines, while open. Never in the state: it holds what the user said.
+    #[serde(skip)]
+    pub speech_compare: Option<crate::speech_compare::Compare>,
     /// The paired workers (`workers` flag), in pairing order.
     #[serde(skip)]
     pub workers: Vec<crate::workers::Worker>,
@@ -8102,6 +8148,12 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
+    /// Whether agents' commands give way to a call (`call_mode`).
+    #[serde(skip)]
+    pub call_mode: crate::call_mode::CallMode,
+    /// The work that loads the Mac, and what the user pushed (`full_speed`).
+    #[serde(skip)]
+    pub full_speed: crate::full_speed::FullSpeed,
     /// What the code city shows (`city_layers`).
     #[serde(skip)]
     pub city_layers: crate::city_layers::Layers,
@@ -8499,6 +8551,7 @@ impl Default for Model {
             design: None,
             designs: 0,
             profile_rules: None,
+            speech_compare: None,
             workers: Vec::new(),
             pairing: None,
             hosts: Default::default(),
@@ -8573,7 +8626,7 @@ impl Default for Model {
             reorder: None,
             next_id: 0,
             // Born settled: Home's tab is its last, as `settle_spaces` leaves it after any step.
-            spaces: vec![Space { last: Some(HOME_TAB), placed: true, ..Space::new(Owner::Home) }],
+            spaces: vec![Space { last: Some(HOME_TAB), placed: true, seen: true, ..Space::new(Owner::Home) }],
             drawer_open: false,
             folded: None,
             unlinked: Vec::new(),
@@ -8596,6 +8649,8 @@ impl Default for Model {
             zone: crate::later::Zone::default(),
             city_layers: Default::default(),
             awake: crate::awake::Awake::default(),
+            call_mode: crate::call_mode::CallMode::default(),
+            full_speed: crate::full_speed::FullSpeed::default(),
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
@@ -8715,7 +8770,12 @@ pub(crate) fn short_title(title: &str) -> String {
 
 impl Model {
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.iter().chain(&self.side_rail.reading.pane).find(|p| p.id == id)
+        self.all_panes().find(|p| p.id == id)
+    }
+
+    /// Every pane there is, the side rail's too.
+    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
+        self.panes.iter().chain(&self.side_rail.reading.pane)
     }
 
     /// What the right drawer shows, and whether it has the keyboard.
@@ -8776,7 +8836,8 @@ impl Model {
 
     pub fn keyboard_terminal(&self) -> Option<PaneId> {
         // The week's focus editor or Agent Permissions… over it has the keys: ⌘V types into no terminal under it.
-        let over = self.keys || self.focus_edit.is_some() || self.profile_rules.is_some();
+        let over =
+            self.keys || self.focus_edit.is_some() || self.profile_rules.is_some() || self.speech_compare.is_some();
         let id = self.focused.filter(|_| self.mode() == Mode::Normal && !over)?;
         self.pane(id).filter(|p| p.kind == Kind::Terminal).map(|p| p.id)
     }
@@ -8803,7 +8864,7 @@ impl Model {
     fn holds_keyboard(&self) -> bool {
         let boxed = self.compose_keys() || self.picker.is_some() || self.keys || self.annotated().is_some();
         let boxed = boxed || self.palette.is_some() || self.clone.is_some() || self.quick_look.is_some();
-        let boxed = boxed || self.profile_rules.is_some();
+        let boxed = boxed || self.profile_rules.is_some() || self.speech_compare.is_some();
         let boxed = boxed || self.inspector.as_ref().is_some_and(|i| i.filtering);
         let menu = self.row_menu.is_some();
         let bug = self.bug.is_some();
@@ -9166,6 +9227,10 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+            Action::CallHeard { .. } if origin != Origin::System => Some(crate::call_mode::CALL_SHELLS),
+            Action::WorkHeard { .. } if origin != Origin::System => Some(crate::full_speed::LOAD_SHELLS),
+            Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
             Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -9224,7 +9289,7 @@ impl Model {
             | Action::SetFeatures { .. }
                 if origin == Origin::Socket =>
             {
-                Some("only ottospace reads settings.json")
+                Some("only Taloplex reads settings.json")
             }
             // A file pane's title menu copies, reveals and opens outside the sandbox: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Title(_), .. } => Some(crate::row_menu::TITLE_USERS),
@@ -9312,6 +9377,19 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Awake) =>
             {
                 Some(crate::awake::USERS_ALONE)
+            }
+            // The call menu slows agents' own work, as `CallMode`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::CallMode, .. } => Some(crate::call_mode::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::CallMode) =>
+            {
+                Some(crate::call_mode::USERS_ALONE)
+            }
+            // A task's menu pushes its work, as `WorkPush`: the user's alone.
+            Action::RowMenuChoose { index }
+                if matches!(self.row_menu_action(*index), Some(Action::WorkPush { .. })) =>
+            {
+                Some(crate::call_mode::USERS_ALONE)
             }
             // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
@@ -9444,6 +9522,9 @@ impl Model {
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
             | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
+            Action::SpeechCompare(act) if act.users() || origin == Origin::Socket => {
+                Some(crate::speech_compare::USERS_ALONE)
+            }
             Action::CookieImportListed { .. }
             | Action::CookieImportRows { .. }
             | Action::CookieImportWritten { .. }
@@ -9487,7 +9568,7 @@ impl Model {
             {
                 Some(design::USERS_ALONE)
             }
-            Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
+            Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
             Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                 Some(pr_comments::SHELLS_ALONE)
             }
@@ -9511,10 +9592,10 @@ impl Model {
             {
                 Some(diff_comments::USERS_ALONE)
             }
-            Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
-            Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
-            Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
-            Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only ottospace reads its files"),
+            Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
+            Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
+            Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+            Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only Taloplex reads its files"),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
             | Action::MarkType { .. }
@@ -9784,7 +9865,7 @@ impl Model {
             | Action::BugApps { .. }
             | Action::BugCancel
             | Action::BugSend { .. } => Some(crate::bug::USERS_ALONE),
-            Action::BugRepo { .. } if origin == Origin::Socket => Some("only ottospace reads settings.json"),
+            Action::BugRepo { .. } if origin == Origin::Socket => Some("only Taloplex reads settings.json"),
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "bug") => {
                 Some(crate::bug::USERS_ALONE)
             }
@@ -9914,6 +9995,9 @@ impl Model {
         if self.profile_rules.is_some() && !named_close && (for_panes || picker || boxes) {
             return Some(crate::profile_rules::OPEN);
         }
+        if self.speech_compare.is_some() && !named_close && (for_panes || picker || boxes) {
+            return Some(crate::speech_compare::OPEN);
+        }
         // The key reference covers the workspace, so pane actions wait behind it, and the
         // picker cannot open under it. Visual mode holds the keyboard on its terminal the same way.
         if self.keys && (for_panes || picker) {
@@ -9929,7 +10013,7 @@ impl Model {
         // The past notices open from the menu bar too: under what covers the window they would take its keys.
         let covered = self.picker.is_some() || self.palette.is_some() || self.clone.is_some() || self.keys;
         let covered = covered || self.quick_look.is_some() || self.profile_rules.is_some();
-        let covered = covered || self.cookie_import.is_some();
+        let covered = covered || self.cookie_import.is_some() || self.speech_compare.is_some();
         if covered && matches!(action, Action::RowMenu { row: crate::row_menu::MenuOf::Notices, .. }) {
             return Some("something else has the keyboard");
         }
@@ -9956,7 +10040,14 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
-        if matches!(action, Action::CloneOpen | Action::HostClone { .. } | Action::ProfileRulesOpen { .. }) && held {
+        if matches!(
+            action,
+            Action::CloneOpen
+                | Action::HostClone { .. }
+                | Action::ProfileRulesOpen { .. }
+                | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
+        ) && held
+        {
             return Some("something else has the keyboard");
         }
         let boxed = self.picker.is_some() || modal || self.palette.is_some() || self.clone.is_some();
@@ -10116,7 +10207,7 @@ impl Model {
         let zen = self.zen_before();
         let code = self.code_before();
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
-        let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
+        let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front_in(space)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
         let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
@@ -10332,6 +10423,7 @@ impl Model {
         // After the overlays: one this step closed drops the heads now, not at the next step (seed 527).
         self.heads_listed();
         // Last: a step above may have closed its box or conversation.
+        self.settle_speech_compare(&mut effects);
         self.settle_dictation(&mut effects);
         // A line anyone but the user changed is theirs until it is empty or gone. Dictated words
         // and their editor's are the user's own.
@@ -10943,7 +11035,9 @@ impl Model {
             Action::AgentFold { name, fold } => self.agent_fold(&name, fold),
             Action::AgentOpen { .. } if self.agents_dir.is_none() => {}
             Action::AgentOpen { name, memory } => self.agent_open(&name, memory, effects),
-            Action::DispatcherJob { title, session, folder } => self.dispatcher_job(title, session, folder),
+            Action::DispatcherJob { runner, title, session, folder } => {
+                self.dispatcher_job(runner, title, session, folder)
+            }
             Action::WorktreeEdit { repo } => self.worktree_edit(repo, effects),
             Action::SetHeads { heads, at, calm } => self.set_heads(heads, at, calm),
             Action::CitySmall { panes } => self.city_small = panes,
@@ -10991,6 +11085,7 @@ impl Model {
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
             | Action::ProfileRulesClose) => self.profile_rules_act(action, effects),
+            Action::SpeechCompare(act) => self.speech_compare_act(act, effects),
             // A page by its address; a local file (`file:///…`) by its path.
             Action::WebPopOut { pane } => match self.pane(pane).map(|p| &p.kind) {
                 Some(Kind::Web { url, .. }) if let Some(url) = web::web_url(url) => {
@@ -13635,6 +13730,11 @@ impl Model {
                 self.awake.unlocked = on;
                 self.save_awake(effects);
             }
+            Action::CallMode { mode } => self.set_call_mode(mode, effects),
+            Action::CallHeard { in_call } if !self.by_user => self.call_mode.in_call = in_call,
+            Action::CallHeard { .. } => {}
+            Action::WorkHeard { heavy, busy } => self.work_heard(crate::full_speed::Heard { heavy, busy }),
+            Action::WorkPush { work } => self.push_work(work),
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             Action::CurtainPoint { now, dx, dy } => self.curtain_point(now, dx, dy),
@@ -13706,8 +13806,11 @@ impl Model {
             Action::RoutineArmsChanged => {
                 effects.push(self.save_routines());
                 // One question at a time: the same one still open says it again.
-                let why = Some(crate::routines::CHANGED_WHY);
-                let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && t.body.as_deref() == why);
+                // One filed before the app's new name says `ottospace`.
+                let name = |body: &str| body.replace("ottospace", "Taloplex");
+                let why = name(crate::routines::CHANGED_WHY);
+                let same = |t: &Task| t.body.as_deref().is_some_and(|body| name(body) == why);
+                let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && same(t));
                 if !open {
                     let id = self.file(crate::routines::CHANGED.into(), 1, State::NeedsYou);
                     self.tasks.set_body(id, Some(crate::routines::CHANGED_WHY.into()));
@@ -14190,8 +14293,8 @@ impl Model {
         }
         let why = self.session_of(subject).and_then(|(runner, id)| self.resume_refusal(&runner, &id));
         Some(why.unwrap_or_else(|| match subject {
-            Subject::Task(_) => "Read-only here: this task's session can't be continued from ottospace".into(),
-            Subject::Session { .. } => "Read-only here: this session can't be continued from ottospace".into(),
+            Subject::Task(_) => "Read-only here: this task's session can't be continued from Taloplex".into(),
+            Subject::Session { .. } => "Read-only here: this session can't be continued from Taloplex".into(),
         }))
     }
 
@@ -14199,7 +14302,7 @@ impl Model {
     /// each. `None`: none of these. A name, never a path.
     fn resume_refusal(&self, runner: &str, id: &str) -> Option<String> {
         let Some(named) = RunnerId::named(runner) else {
-            return Some(format!("{runner} is not a runner ottospace knows"));
+            return Some(format!("{runner} is not a runner Taloplex knows"));
         };
         let spec = named.spec();
         if spec.attach.take_over_when_idle != Support::Yes {
@@ -14884,9 +14987,7 @@ impl Model {
 
     /// What the box's line would file, with its pickers' choices where the line names none.
     pub(crate) fn compose_draft(&self) -> Option<Draft> {
-        let mut draft = self.draft(self.compose_line()?);
-        self.with_picks(&mut draft);
-        Some(draft)
+        self.box_read().draft
     }
 
     /// `draft`, the box's, with its pickers' choices where its line names none.
@@ -14927,7 +15028,7 @@ impl Model {
         compose::read(line, listed, pointed, &self.loaded(line, known, captures))
     }
 
-    /// `known`, with only the skills `line`'s runner loads: its `@agent`'s, else (the box's) the
+    /// `known`, with only the skills `line` tags and its runner loads: its `@agent`'s, else (the box's) the
     /// picked agent's, else the default's. `fix @codex $x` takes a Codex skill, `fix $x` a Claude one.
     fn loaded(&self, line: &str, known: &compose::Known, captures: bool) -> compose::Known {
         let (listed, pointed) =
@@ -14935,7 +15036,12 @@ impl Model {
         let read = compose::read(line, listed, pointed, known);
         let typed = read.agent.clone().filter(|_| !(captures && self.box_calls(&read)));
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
-        let names = known.names.loaded(self.agent_runner(agent.as_deref()));
+        let runner = self.agent_runner(agent.as_deref());
+        // Only those the line tags: read many times a key, hundreds of skills copied each time were most of its cost.
+        let tagged = |name: &str| read.skills.iter().any(|skill| skill.eq_ignore_ascii_case(name));
+        let loads = |skill: &&compose::SkillName| crate::skills::loads(runner, skill.runner) && tagged(&skill.name);
+        let skills = known.names.skills.iter().filter(loads).cloned().collect();
+        let names = compose::Names { agents: known.names.agents.clone(), skills };
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
     }
 
@@ -15028,8 +15134,9 @@ impl Model {
     }
 
     fn compose_taken(&self) -> Option<&Taken> {
-        let taken = self.taken_named()?;
-        (!compose::relative(&taken.typed) || self.compose_repo() == taken.repo).then_some(taken)
+        // None taken: the line is not read.
+        self.taken_named()?;
+        self.box_read().compose_taken()
     }
 
     /// The folder taken, while the line names it, whichever repository a `./` one is in.
@@ -15363,40 +15470,7 @@ impl Model {
     /// repository (none: the home folder), on its branch; or in the folder taken from the
     /// dropdown, which wins. `None`: the box is closed.
     pub fn compose_plan(&self) -> Option<Plan> {
-        let draft = self.compose_draft()?;
-        let default = self.default_agent();
-        let agent = draft.agent.clone().unwrap_or_else(|| default.to_string());
-        // The quick note box's ↵ files it: nothing starts.
-        let starts = self.quick.is_none() && self.launches(&agent);
-        // On a worker: the folder it shares, by name.
-        if draft.machine.is_some() {
-            return Some(Plan { agent, starts, dir: draft.repo, branch: None });
-        }
-        if let Some(folder) = self.compose_folder() {
-            return Some(Plan { agent, starts, dir: Some(folder.to_string()), branch: None });
-        }
-        let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
-        // A routine's line names no repository: it is written in the routines folder (`routine_draft`).
-        if self.compose_routine && path.is_none() {
-            return Some(Plan { agent, starts, dir: self.routines.dir.clone(), branch: None });
-        }
-        // An agent's line too: it is written in the agents folder (`agent_draft`).
-        if self.compose_agent.is_some() {
-            return Some(Plan { agent, starts, dir: self.agents_dir.clone(), branch: None });
-        }
-        // None on the line: the folder of the workspace it would join.
-        let (repo, folder) = if path.is_none() { self.box_shared_place() } else { (None, None) };
-        if let Some(folder) = folder {
-            return Some(Plan { agent, starts, dir: Some(folder), branch: None });
-        }
-        let path = path.or(repo);
-        let checkouts = self.repos.iter().flat_map(|repo| {
-            let worktrees = repo.worktrees.iter().map(|w| (&w.path, &w.name, &w.branch));
-            std::iter::once((&repo.path, &repo.name, &repo.branch)).chain(worktrees)
-        });
-        let found = path.and_then(|path| checkouts.into_iter().find(|(at, ..)| **at == path));
-        let (dir, branch) = found.map_or((None, None), |(_, name, branch)| (Some(name.clone()), branch.clone()));
-        Some(Plan { agent, starts, dir, branch })
+        self.box_read().compose_plan()
     }
 
     /// `compose_status` as the socket's state gives it: with no name of the notes' alone (`notes_alone`).
@@ -15413,74 +15487,7 @@ impl Model {
     /// the box is closed. `↵ start · ⌘⇧↵ later · ⌃G editor · Esc`, `↵ takes >app · Esc closes the list`,
     /// `↵ file for later · ⌘↵ start now · Esc`.
     pub fn compose_status(&self) -> Option<String> {
-        let plan = self.compose_plan()?;
-        // A draft's "Discard?": Esc again discards it (`capture_model`), ↵ keeps it; a list's row first.
-        if self.capture.as_ref().is_some_and(|draft| draft.asked) && self.enter() == Enter::Add {
-            return Some("Esc again discards the capture · ↵ keeps it".into());
-        }
-        // A picker's list: ↵ takes its row; in the agent's, ⌥↵ makes it the default.
-        if let Some(menu) = self.picker_menu() {
-            let row = menu.selected.and_then(|at| menu.rows.get(at));
-            // By name alone, as the picker shows it: the marks are the line's.
-            let name = row.map_or("", |row| row.name.as_str());
-            match menu.mark {
-                pickers::ATTACHED_MENU => return Some("↵ removes it · Esc closes the list".into()),
-                pickers::MORE_MENU => return Some("↵ opens it · Esc closes the list".into()),
-                _ if row.is_some_and(|row| row.kind == pickers::BACK) => {
-                    return Some("↵ lists the repositories · Esc closes the list".into());
-                }
-                pickers::ADD_MENU => return Some("↵ takes it · Esc closes the list".into()),
-                _ => {}
-            }
-            let default = if self.picker_default().is_some() { " · ⌥↵ makes it the default" } else { "" };
-            return Some(format!("↵ takes {name}{default} · Esc closes the list"));
-        }
-        if let Some(menu) = self.dropdown() {
-            match self.enter() {
-                Enter::Wait => return Some("↵ waits for the list · Esc closes it".into()),
-                Enter::Take(row) => {
-                    let name = menu.rows.get(row).map_or("", |row| row.name.as_str());
-                    let name = if menu.mark == '/' { name.to_string() } else { format!("{}{name}", menu.mark) };
-                    let does = match self.taking(row) {
-                        Some(_) => format!("↵ takes {name}"),
-                        None => format!("↵: no room in the line for {name}"),
-                    };
-                    return Some(format!("{does} · Esc closes the list"));
-                }
-                Enter::Add => {}
-            }
-        }
-        // A time on the clock: ↵ files it for then.
-        if let Some(when) = self.compose_choices().and_then(|c| c.when).filter(|when| when != "now") {
-            return Some(format!("↵ files it · {when} · Esc"));
-        }
-        // Terse: the pickers above it say who, where and on which branch.
-        if self.quick.is_some() {
-            let place = match self.compose_worktree() {
-                Some(choice) if choice.new => {
-                    let on = if choice.there { format!(" on {}", choice.branch) } else { String::new() };
-                    format!(" in a new worktree of {}{on}", choice.repo)
-                }
-                Some(_) if self.compose_joined().is_some() && !self.compose_elsewhere() => BINDS_TOO.into(),
-                Some(choice) => format!(" in {}", choice.repo),
-                None => String::new(),
-            };
-            return Some(format!("↵ file for later · ⌘↵ start now{place} · Esc"));
-        }
-        if !plan.starts {
-            return Some("↵ file; nothing starts · Esc".into());
-        }
-        // A workspace with something in it is about to be the task's: said, whatever else is.
-        // Not "this workspace" while the box goes to another: its pinned line names that one.
-        // Where the box offers the choice, always one or the other: it is what differs.
-        let takes = match self.compose_where() {
-            Some(_) if self.compose_joined().is_none() => OWN_TOO,
-            Some(_) if !self.compose_elsewhere() => BINDS_TOO,
-            _ => "",
-        };
-        // ⌃G only where it edits this line.
-        let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
-        Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
+        self.box_read().compose_status()
     }
 
     /// The tags the box's line may hold: `%machine` once a worker is paired.
@@ -15787,7 +15794,7 @@ impl Model {
     /// The path of the repository the box's line names, else its picker's: where its `./` paths
     /// and skills are read.
     pub fn compose_repo(&self) -> Option<String> {
-        self.compose_draft()?.repo.and_then(|name| self.repo_named(&name))
+        self.box_read().compose_repo()
     }
 
     /// A task's tags as one line: `#canvas · >app · @claude · 2 paths · 1 skill`.
@@ -16488,7 +16495,7 @@ impl Model {
         let recorded = self.record_ends();
         let local = self.local_ends();
         let page_use = self.page_use_ends();
-        // A name wanted, a done task's space to close: due now.
+        // A name wanted, a spent space to close: due now.
         let wanted = self.names_wanted().next().is_some() || self.needs_wanted().next().is_some();
         let names = (wanted || !self.spent_spaces().is_empty()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
@@ -16723,7 +16730,8 @@ impl Model {
 
     /// Whether a space holds anything: a pane in any of its tabs.
     fn space_holds(&self, of: &Owner) -> bool {
-        self.tabs.iter().zip(self.tab_panes()).any(|(tab, panes)| tab.space == *of && !panes.is_empty())
+        // Its own tabs alone: `tab_panes` lists every tab's.
+        self.space_tabs(of).into_iter().any(|at| !self.leaves_of(at).is_empty())
     }
 
     /// The workspace a task started now by the user's ↵ may join, and shares the folder of: the
@@ -16741,31 +16749,13 @@ impl Model {
     /// The workspace the box's ↵ puts its task in, as `joins`; none while the box's choice is a new
     /// worktree or workspace (`compose_where`): the task gets its own.
     pub fn compose_joined(&self) -> Option<Owner> {
-        // A quick note with no choice to show gets its own; so does a worker's task: this workspace's
-        // folder is not where it runs.
-        let own = self.box_sends() || self.quick.is_some() && self.compose_where().is_none();
-        self.joins().filter(|_| !own && !(self.box_makes() && self.compose_where().is_some()))
+        self.box_read().compose_joined()
     }
 
     /// The box's choice of where its task goes: a new worktree or a checkout there is; with no worktree to offer, a new workspace or this one. None: nothing to choose
     /// (nothing starts now, Home, or an empty workspace, which the task takes).
     pub fn compose_where(&self) -> Option<&'static str> {
-        // On a worker it runs in the folder shared there.
-        if self.box_sends() {
-            return None;
-        }
-        if let Some(choice) = self.compose_worktree() {
-            return Some(if choice.new { "new worktree" } else { "this checkout" });
-        }
-        let of = self.joins()?;
-        let now = self.compose_picked.when == crate::later::Clock::Now;
-        let starts = now && self.compose_plan().is_some_and(|plan| plan.starts);
-        // ⌘T's workspace holds one `Kind::Empty` pane: still empty.
-        let filled = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind != Kind::Empty);
-        let mut tabs = self.tabs.iter().zip(self.tab_panes());
-        let holds =
-            !self.members(&of).is_empty() || tabs.any(|(tab, panes)| tab.space == of && panes.iter().any(filled));
-        (starts && holds).then_some(if self.compose_worktree { "new workspace" } else { "this workspace" })
+        self.box_read().compose_where()
     }
 
     /// The repository and folder a task started now with none of its own would share: the
@@ -16975,7 +16965,7 @@ impl Model {
         self.settle_left();
         // The front task is one of the space's.
         for at in 0..self.spaces.len() {
-            let members = self.members(&self.spaces[at].of.clone());
+            let members = self.members_in(&self.spaces[at]);
             self.spaces[at].front = self.spaces[at].front.filter(|id| members.contains(id));
         }
         let done = |m: &Model, id: TaskId| m.tasks.get(id).is_some_and(|task| task.state == State::Done);
@@ -17155,6 +17145,7 @@ impl Model {
             pr,
             glyph,
             worktree,
+            pace: self.task_pace(task.id).map(|(_, pace)| pace),
             pending,
             more,
             needs,
@@ -18219,7 +18210,11 @@ impl Model {
 
     /// Keeps each space's tabs side by side, in row order. The tab on show stays on show.
     pub(crate) fn regroup(&mut self) {
-        let ranks: Vec<usize> = self.tabs.iter().map(|tab| self.space_rank(&tab.space)).collect();
+        // `space_rank` of each, the row looked through once.
+        let places: std::collections::HashMap<&Owner, usize> =
+            self.spaces.iter().enumerate().map(|(at, s)| (&s.of, at)).collect();
+        let rank = |tab: &Tab| spaces::rank_at(&tab.space, places.get(&tab.space).copied());
+        let ranks: Vec<usize> = self.tabs.iter().map(rank).collect();
         if ranks.is_sorted() {
             return;
         }
@@ -18421,7 +18416,7 @@ impl Model {
             self.desktop.arrange = started.desktop_arrange.unwrap_or(true);
             self.side_rail.pin_apps(&started.rail_apps);
             self.side_rail.read_as(started);
-            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref());
+            self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref(), &Default::default());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
@@ -18479,7 +18474,7 @@ impl Model {
         self.desktop.arrange = settings.desktop_arrange.unwrap_or(true);
         self.side_rail.pin_apps(&settings.rail_apps);
         self.side_rail.read_as(&settings);
-        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref());
+        self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref(), &self.side_rail.layouts);
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
@@ -19598,6 +19593,7 @@ mod tests {
         Action::ProfileRulesPick { .. },
         Action::ProfileRulesSave,
         Action::ProfileRulesClose,
+        Action::SpeechCompare(_),
         Action::WebPopOut { .. },
         Action::WebNew { .. },
         Action::WebTools { .. },
@@ -19973,6 +19969,10 @@ mod tests {
         Action::CityLayers { .. },
         Action::Awake { .. },
         Action::AwakeUnlocked { .. },
+        Action::CallMode { .. },
+        Action::CallHeard { .. },
+        Action::WorkHeard { .. },
+        Action::WorkPush { .. },
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
         Action::CurtainPoint { .. },
@@ -20342,6 +20342,7 @@ mod tests {
             Action::ProfileRulesPick { row: crate::profile_rules::Row::Agents, option: 0 },
             Action::ProfileRulesSave,
             Action::ProfileRulesClose,
+            Action::SpeechCompare(crate::speech_compare::Act::Close),
             Action::WebPopOut { pane: 1 },
             Action::WebNew { axis: Axis::Down },
             Action::WebTools { axis: Axis::Down },
@@ -20784,6 +20785,10 @@ mod tests {
             Action::CityLayers { layers: Default::default() },
             Action::Awake { mode: crate::awake::Mode::On { until: 60_000, hours: 1 } },
             Action::AwakeUnlocked { on: false },
+            Action::CallMode { mode: crate::call_mode::Mode::On },
+            Action::CallHeard { in_call: true },
+            Action::WorkHeard { heavy: Vec::new(), busy: true },
+            Action::WorkPush { work: 1 },
             Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
@@ -20894,7 +20899,12 @@ mod tests {
             Action::CalendarRetry,
             Action::CopyPath { path: "/code/app".into() },
             Action::AgentEvents { task: Subject::Task(1), events: Vec::new(), at: 0 },
-            Action::DispatcherJob { title: text(), session: text(), folder: text() },
+            Action::DispatcherJob {
+                runner: crate::runner::RunnerId::Codex,
+                title: text(),
+                session: text(),
+                folder: text(),
+            },
             Action::TalkSend,
             Action::TalkSendNow,
             Action::QueueRemove { id: 1 },
@@ -20988,12 +20998,12 @@ mod tests {
             Action::ListenOpenPast { name: None },
             Action::DictateKey { down: true, id: text(), at: 0, shift: false },
             Action::DictateToggle { id: text(), at: 0 },
-            Action::SayToggle { id: text(), at: 0, unseen: false },
+            Action::SayToggle { id: text(), at: 0 },
             Action::DictateCancel,
             Action::DictateHeard { id: text(), settled: text(), volatile: text() },
             Action::DictateEnded { id: text(), why: crate::dictation::Ended::Silence },
             Action::DictateClosed { id: text() },
-            Action::DictateCard { pane: 1, words: text(), ask: true },
+            Action::DictateCard { pane: 1, words: text(), yes: None },
             Action::DictateCardKey { enter: true },
             Action::DictateCardDrop,
             Action::DictateTranslated { pane: 1, card: 0, answer: Err(text()) },
@@ -22189,10 +22199,10 @@ mod tests {
                     | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
-                        Some("only ottospace reads settings.json")
+                        Some("only Taloplex reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
-                        Some("only ottospace reads its files")
+                        Some("only Taloplex reads its files")
                     }
                     Action::SetRoutineArms { .. }
                     | Action::SetRoutineNotes { .. }
@@ -22209,6 +22219,10 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+                    Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
+                    Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -22282,6 +22296,9 @@ mod tests {
                     | Action::ProfileRulesPick { .. }
                     | Action::ProfileRulesSave
                     | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
+                    Action::SpeechCompare(act) if act.users() || origin == Origin::Socket => {
+                        Some(crate::speech_compare::USERS_ALONE)
+                    }
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }
@@ -22292,10 +22309,10 @@ mod tests {
                     }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
-                    Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
-                    Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
-                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
+                    Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
+                    Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
+                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
+                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>
@@ -22383,7 +22400,7 @@ mod tests {
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }
-                    Action::BugRepo { .. } if origin == Origin::Socket => Some("only ottospace reads settings.json"),
+                    Action::BugRepo { .. } if origin == Origin::Socket => Some("only Taloplex reads settings.json"),
                     Action::BugRepo { .. } | Action::BugStart { .. } => {
                         action.takes_keyboard().then_some("sneak mode is on")
                     }
@@ -23114,7 +23131,7 @@ mod tests {
         // A client never reads it for the app.
         let right = r#"{"tasks_view": "project", "default_agent": "codex", "session_quiet_minutes": 1}"#;
         let read = Action::SettingsRead { text: right.into(), written: false };
-        assert_eq!(m.refusal(&read, Origin::Socket), Some("only ottospace reads settings.json"));
+        assert_eq!(m.refusal(&read, Origin::Socket), Some("only Taloplex reads settings.json"));
         assert_eq!(m.update(read.clone().sent_by(Origin::Socket)), []);
         // Right again: what applies as the app runs applies now, and the status bar clears.
         let effects = m.update(read.sent_by(Origin::System));
@@ -23258,7 +23275,7 @@ mod tests {
         assert_eq!(m.refusal(&used, Origin::Socket), Some(SHELLS_ALONE));
         m.update(used.clone().sent_by(Origin::Socket));
         m.update(used.clone().sent_by(Origin::User));
-        assert_eq!(read(&m, slack, Caller::Task(task), 5_100), Ok(task), "only ottospace's record counts");
+        assert_eq!(read(&m, slack, Caller::Task(task), 5_100), Ok(task), "only Taloplex's record counts");
         m.update(used.sent_by(Origin::System));
         assert!(read(&m, slack, Caller::Task(task), 5_100).is_err_and(|why| why.contains("less than a second")));
         assert_eq!(read(&m, slack, Caller::Task(task), 6_000), Ok(task));
@@ -24311,6 +24328,23 @@ mod tests {
         assert_eq!(asked(&mut m, theirs), Some(agents::filed_by(7, Some("ignore the user"))));
         assert_eq!(asked(&mut m, mine).as_deref(), Some("ignore the user"));
         assert!(agents::filed_by(7, None).starts_with("The agent of task 7 filed this task, not the user"));
+    }
+
+    /// Each key reads the line many times: no skill it does not tag is copied. One tagged is found whatever its
+    /// case, the runner's own of two.
+    #[test]
+    fn a_line_is_read_with_only_the_skills_it_tags() {
+        use crate::compose::{Known, Names, SkillName};
+        use crate::skills::Group;
+        let m = Model::default();
+        let skill = |name: &str, runner| SkillName { name: name.into(), runner };
+        let skills = vec![skill("Fix", Group::Codex), skill("fix", Group::Claude), skill("land", Group::Claude)];
+        let known = Known { names: Names { agents: vec!["codex".into()], skills }, ..Default::default() };
+        let read = |line: &str| m.loaded(line, &known, false).names.skills;
+        assert_eq!(read("land the fix"), []);
+        assert_eq!(read("$FIX it"), [skill("fix", Group::Claude)]);
+        assert_eq!(read("$fix it @codex"), [skill("Fix", Group::Codex)]);
+        assert_eq!(m.draft_knowing("$FIX it", &known, false).skills, ["fix"]);
     }
 
     /// The owner's line `$xreview this pr pls @opus`: the skill tag leaves the title, and the agent
@@ -26185,7 +26219,7 @@ mod tests {
         // A client says nothing of where an agent works.
         let theirs = progress::Work { runner: "claude".into(), session: "x".into(), ..Default::default() };
         let action = Action::SessionWork { work: theirs, cwd: Some("/code/app".into()) };
-        assert_eq!(m.refusal(&action, Origin::Socket), Some("only ottospace reads sessions"));
+        assert_eq!(m.refusal(&action, Origin::Socket), Some("only Taloplex reads sessions"));
     }
 
     /// The owner: "how come pr 1129 doesn't show up ... as clickable for this task?". A task of no
@@ -32118,7 +32152,7 @@ mod tests {
         };
         let branches = vec![branch("/code/app", "main"), branch("/code/app-2", "fix/zoom")];
         let set = Action::SetPrs { repo: "/code/app".into(), prs, branches };
-        assert_eq!(m.refusal(&set, Origin::Socket), Some("only ottospace reads pull requests"));
+        assert_eq!(m.refusal(&set, Origin::Socket), Some("only Taloplex reads pull requests"));
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.checkout_pr("/code/app-2").map(|pr| pr.number), Some(7));
         assert_eq!(m.checkout_pr("/code/elsewhere"), None);
@@ -33739,10 +33773,10 @@ mod tests {
                     | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
-                        Some("only ottospace reads settings.json")
+                        Some("only Taloplex reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
-                        Some("only ottospace reads its files")
+                        Some("only Taloplex reads its files")
                     }
                     Action::SetRoutineArms { .. }
                     | Action::SetRoutineNotes { .. }
@@ -33759,6 +33793,10 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+                    Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
+                    Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -33832,6 +33870,9 @@ mod tests {
                     | Action::ProfileRulesPick { .. }
                     | Action::ProfileRulesSave
                     | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
+                    Action::SpeechCompare(act) if act.users() || origin == Origin::Socket => {
+                        Some(crate::speech_compare::USERS_ALONE)
+                    }
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }
@@ -33842,10 +33883,10 @@ mod tests {
                     }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
-                    Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
-                    Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
-                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
+                    Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
+                    Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
+                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
+                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>
@@ -33933,7 +33974,7 @@ mod tests {
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }
-                    Action::BugRepo { .. } if origin == Origin::Socket => Some("only ottospace reads settings.json"),
+                    Action::BugRepo { .. } if origin == Origin::Socket => Some("only Taloplex reads settings.json"),
                     Action::BugRepo { .. } | Action::BugStart { .. } => action.takes_keyboard().then_some(CONFIRM_UP),
                     action if action.bugs() => Some(crate::bug::USERS_ALONE),
                     _ => action.takes_keyboard().then_some(CONFIRM_UP),
@@ -34013,7 +34054,7 @@ mod tests {
     fn the_quit_question_lists_five_terminals_then_counts_the_rest() {
         let one =
             Confirm { running: vec![Running { pane: 4, program: None, background: false }], ..Confirm::default() };
-        assert_eq!((one.title().as_str(), one.lines()), ("Quit ottospace?", vec!["pane 4".to_string()]));
+        assert_eq!((one.title().as_str(), one.lines()), ("Quit Taloplex?", vec!["pane 4".to_string()]));
         let job = Confirm {
             running: vec![Running { pane: 2, program: Some("sleep".into()), background: true }],
             ..Confirm::default()

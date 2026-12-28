@@ -487,6 +487,7 @@ impl Gen<'_> {
             9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
+            7 if self.rng.coin() => MenuOf::CallMode,
             7 if self.rng.coin() => {
                 let places = self.m.empty_places();
                 MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
@@ -907,6 +908,26 @@ impl Gen<'_> {
 
     fn delta(&mut self) -> i32 {
         self.rng.pick(&[1, -1, 1, -1, 2, -3, 0, i32::MAX, i32::MIN])
+    }
+
+    /// A step of Compare Speech Engines, its clip often the one on.
+    fn speech_act(&mut self) -> crate::speech_compare::Act {
+        use crate::speech::Engine;
+        use crate::speech_compare::{Act, Row, Stage};
+        let engine = self.rng.pick(&[Engine::Apple, Engine::Whisper, Engine::Parakeet]);
+        let (id, why) = (self.name(&["a", "b"]), self.rng.one_in(3).then(|| self.text()));
+        match self.rng.pick(&[0, 1, 1, 2, 3, 4, 5, 6]) {
+            0 => {
+                let stage = self.rng.pick(&[Stage::Ready, Stage::Missing { megabytes: 574 }, Stage::Off("off".into())]);
+                Act::Open { rows: vec![Row { engine, model: self.text(), used: false, stage }] }
+            }
+            1 => Act::Talk { id },
+            2 => Act::Recorded { id, why },
+            3 => Act::Heard { id, engine, said: why.map_or(Ok((self.text(), 200)), Err) },
+            4 => Act::Fetch { engine },
+            5 => Act::Fetched { engine, why },
+            _ => Act::Close,
+        }
     }
 
     fn time(&mut self) -> u64 {
@@ -1912,6 +1933,7 @@ const MAKERS: &[Make] = &[
     |g| Action::ProfileRulesPick { row: g.rng.pick(&crate::profile_rules::Row::ALL), option: g.index(3) },
     |_| Action::ProfileRulesSave,
     |_| Action::ProfileRulesClose,
+    |g| Action::SpeechCompare(g.speech_act()),
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
@@ -2246,6 +2268,13 @@ const MAKERS: &[Make] = &[
         Action::Awake { mode: g.rng.pick(&modes) }
     },
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
+    |g| Action::CallMode { mode: g.rng.pick(&crate::call_mode::PICKS) },
+    |g| Action::CallHeard { in_call: g.rng.coin() },
+    |g| {
+        let heavy = (0..g.rng.below(5)).map(|n| (n as u32, g.owner())).collect();
+        Action::WorkHeard { heavy, busy: g.rng.coin() }
+    },
+    |g| Action::WorkPush { work: g.rng.below(6) as u32 },
     |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
@@ -3570,11 +3599,64 @@ const MAKERS: &[Make] = &[
     |g| g.displays(),
     |g| {
         use crate::model::side_rail::Act;
-        use crate::window_layout::Change;
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(28) {
+        Action::SideRail(match g.rng.below(30) {
+            29 => {
+                use crate::review::{Commit, File, Status};
+                let reading: Vec<String> = g.m.changes.keys().cloned().collect();
+                let root = g.one_of(&reading, |g| g.checkout());
+                let asking = g.m.rail_commits_asked().map_or(1, |(.., asking)| asking);
+                let commit = |n: usize, g: &mut Gen| {
+                    let id = n.to_string().repeat(40);
+                    let paths = ["src/a.rs", "src/main.rs", "../x"];
+                    let file = |path: &str| File {
+                        path: path.into(),
+                        from: None,
+                        status: Status::Modified,
+                        added: 2,
+                        removed: 1,
+                        commits: 0,
+                        seen: id.clone(),
+                        binary: false,
+                    };
+                    let files = paths[..g.rng.below(4)].iter().map(|path| file(path)).collect();
+                    Commit {
+                        id: id.clone(),
+                        parent: "0".repeat(40),
+                        subject: "made up".into(),
+                        at: 1,
+                        files,
+                        cut: false,
+                    }
+                };
+                let commits = (0..g.rng.below(4)).map(|n| commit(n + 1, g)).collect();
+                Act::Commits { root, asking, commits: (!g.rng.one_in(4)).then_some(commits), cut: g.rng.coin() }
+            }
+            28 => {
+                use crate::review::{File, Status};
+                let reading: Vec<String> = g.m.changes.keys().cloned().collect();
+                let root = g.one_of(&reading, |g| g.checkout());
+                let file = |path: &str, g: &mut Gen| File {
+                    path: path.into(),
+                    from: None,
+                    status: g.rng.pick(&[Status::Added, Status::Modified, Status::Removed]),
+                    added: 2,
+                    removed: 1,
+                    commits: 0,
+                    seen: g.rng.below(3).to_string(),
+                    binary: false,
+                };
+                let paths = ["src/a.rs", "src/main.rs", "new.md", "../x", ""];
+                let files = (0..g.rng.below(4)).map(|_| file(paths[g.rng.below(paths.len())], g)).collect();
+                Act::Local {
+                    root,
+                    head: g.rng.coin().then(|| "1".into()),
+                    files: (!g.rng.one_in(4)).then_some(files),
+                    cut: g.rng.coin(),
+                }
+            }
             27 => Act::MoveApp { app: g.rng.pick(&["Slack", "Notes", "Zoom"]).into(), to: g.rng.below(4) },
             26 => {
                 use crate::model::rail_uses::{End, Links, Of};
@@ -3616,14 +3698,19 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(10) {
+                Act::Review(match g.rng.below(13) {
+                    10 | 11 => Step::Commit {
+                        id: g.rng.pick(&[None, Some(1), Some(2), Some(9)]).map(|n: u32| n.to_string().repeat(40)),
+                    },
+                    12 => Step::Commits { on: g.rng.coin() },
                     8 => Step::Callers { on: g.rng.coin() },
                     9 => Step::Links { show: g.rng.pick(&[Links::Both, Links::Callers, Links::Uses]) },
                     0 => Step::City { on: g.rng.coin() },
                     1 => Step::Tree { on: g.rng.coin() },
                     2 => Step::Expand,
-                    3 => Step::Folder { path },
-                    4 => Step::Done { path, folder: g.rng.coin() },
+                    3 if g.rng.coin() => Step::File { path, local: g.rng.coin() },
+                    3 => Step::Folder { path, local: g.rng.coin() },
+                    4 => Step::Done { path, folder: g.rng.coin(), local: g.rng.coin() },
                     7 => Step::DoneShown,
                     _ => Step::Keys { on: g.rng.coin() },
                 })
@@ -3644,14 +3731,6 @@ const MAKERS: &[Make] = &[
             }
             15 => Act::Covered,
             17 => Act::Seen { look: g.look() },
-            16 => {
-                let (app, bundle) = g.rng.pick(&[("zoom.us", None), ("Notes", None), ("x", Some("com.google.Chrome"))]);
-                let change = match g.rng.below(2) {
-                    0 => Change::Big(g.rng.pick(&[0., 0.5, 9e9])),
-                    _ => Change::Rank { role: g.rng.pick(&["chat", "main", "x"]).into(), to: g.rng.below(9) },
-                };
-                Act::Shape { app: app.into(), bundle: bundle.map(str::to_string), change, done: g.rng.coin() }
-            }
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
@@ -3755,7 +3834,7 @@ const MAKERS: &[Make] = &[
         };
         Action::AskBarRouted {
             id,
-            given: crate::dispatch::Given { text: g.text(), earlier: 0 },
+            given: crate::dispatch::Given { text: g.text(), ..Default::default() },
             answer: match g.rng.below(7) {
                 0 => Err("it took too long".into()),
                 1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
@@ -3913,6 +3992,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::DispatcherJob {
+        runner: g.rng.pick(&crate::runner::RunnerId::ALL),
         title: g.text(),
         session: g.rng.pick(&["0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "", "../x"]).into(),
         folder: g.rng.pick(&["/home/dispatcher/j", "rel"]).into(),
@@ -4205,7 +4285,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
     |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
-    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time(), unseen: g.rng.coin() },
+    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time() },
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
     |g| {
@@ -4213,7 +4293,11 @@ const MAKERS: &[Make] = &[
         Action::DictateEnded { id: g.dictate_id(), why }
     },
     |g| Action::DictateClosed { id: g.dictate_id() },
-    |g| Action::DictateCard { pane: g.pane(), words: g.text(), ask: g.rng.coin() },
+    |g| Action::DictateCard {
+        pane: g.pane(),
+        words: g.text(),
+        yes: g.rng.coin().then_some(g.rng.pick(&RunnerId::ALL)),
+    },
     |g| Action::DictateCardKey { enter: g.rng.coin() },
     |_| Action::DictateCardDrop,
     |g| {
@@ -4479,6 +4563,7 @@ const WAYS_OUT: &[Action] = &[
     Action::CloneClose { cancel: false },
     Action::CookieImportClose,
     Action::ProfileRulesClose,
+    Action::SpeechCompare(crate::speech_compare::Act::Close),
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
     Action::QuickLookClose,
@@ -5298,7 +5383,7 @@ fn check(m: &Model) -> Result<(), String> {
     }
     // The side rail is never on ottospace's display, and pinned it is out.
     if let Some(rail) = m.side_rail() {
-        ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
+        ensure!(Some(rail.display) != m.main_display(), "the side rail is on Taloplex's display");
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
         let read = m.rail_lines().iter().filter(|l| matches!(l, rail_review::Line::File { done: true, .. })).count();
         ensure!(read <= m.rail_done(), "more files drawn read than are");
@@ -6437,7 +6522,7 @@ fn check(m: &Model) -> Result<(), String> {
                 m.shown_panes().contains(id) && m.review(*id).is_some()
             }
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) => false,
-            MenuOf::Awake => true,
+            MenuOf::Awake | MenuOf::CallMode => true,
             MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
@@ -7509,6 +7594,9 @@ impl Run {
         // Words said into Ask are the user's own, kept at the mic's close (⌘⌘).
         let said_to_ask = matches!(action, Action::DictateClosed { .. })
             && m.dictation.as_ref().is_some_and(|on| on.target == crate::dictation::Target::Ask);
+        // Nothing said over an ask that waited: the same is asked again, never other words.
+        let waiting_ask =
+            m.ask_bar().filter(|_| origin != Origin::Socket).and_then(|bar| bar.back.as_ref()?.asked.clone());
         let setting_before = m.setting_asks.pending.clone();
         let agent_menu_before =
             m.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::Row(ListRow::Agent(_))));
@@ -8415,15 +8503,20 @@ impl Run {
         }
         // Only the user closes a workspace: no one else's step discards one, or takes one off the list,
         // but one it left with no task and no tab, which nothing could show again: one of no task, or
-        // one whose task the step took that had no tab before (seed 959).
+        // one whose task the step took that had no tab before (seed 959). A tick closes one with nothing in it
+        // (`spent_spaces`), its task, if it had one, done.
         if origin != Origin::User && !matches!(action, Action::RestoreLayout { .. } | Action::WorktreeAdded { .. }) {
             let now = listed(m);
+            let ticked = matches!(action, Action::Tick { .. });
             let stranded = |id: workbook::WorkbookId, task: Option<TaskId>, had_tabs: bool| {
                 task.is_none_or(|task| m.tasks.live(task).is_none() && !had_tabs)
                     && !m.tabs.iter().any(|t| t.space == Owner::Workbook { id })
             };
             let gone: Vec<&String> = (books_listed_before.iter())
                 .filter(|(uid, id, task, had_tabs)| !now.contains(uid) && !stranded(*id, *task, *had_tabs))
+                .filter(|(_, _, task, _)| {
+                    !(ticked && task.is_some_and(|id| m.tasks.get(id).is_none_or(|t| !t.undone())))
+                })
                 .map(|(uid, ..)| uid)
                 .collect();
             ensure!(gone.is_empty(), "{origin:?}'s {action:?} took workspaces {gone:?} off the list");
@@ -8878,7 +8971,7 @@ impl Run {
             );
         }
         if matches!(action, Action::SneakApp { .. }) && m.sneak.is_some() {
-            ensure!(own_labels(m) == own_before, "an app's tree changed ottospace's own labels");
+            ensure!(own_labels(m) == own_before, "an app's tree changed Taloplex's own labels");
         }
         if sneak.is_some() && !sneak_own {
             let now = m.sneak.as_ref().map(|sneak| sneak.typed.clone());
@@ -9318,10 +9411,15 @@ impl Run {
                     );
                 }
                 // Words go to the translator only while a card translates them.
-                Effect::Translate { .. } => {
+                Effect::Translate { by, .. } => {
                     let translating =
                         m.dictate_card.as_ref().is_some_and(|card| card.stage == crate::dictation::Stage::Translating);
                     ensure!(translating, "{action:?} translated with no card translating");
+                    // By the dispatcher as it is, and a yes given to it alone.
+                    ensure!(m.dispatcher(true).as_ref() == Ok(by), "{action:?} translated by {by:?}");
+                    if let Action::DictateCard { yes, .. } = &action {
+                        ensure!(*yes == Some(by.runner), "{action:?} translated by {by:?} unasked");
+                    }
                 }
                 Effect::ListenClose { id } => {
                     ensure!(listen_before.as_ref() == Some(id), "{action:?} closed {id:?}, not on");
@@ -9717,7 +9815,7 @@ impl Run {
                 Effect::MoveMain { .. } => ensure!(
                     origin == Origin::User
                         && matches!(action, Action::SideRail(crate::model::side_rail::Act::Drop { .. })),
-                    "{origin:?}'s {action:?} moved ottospace"
+                    "{origin:?}'s {action:?} moved Taloplex"
                 ),
                 // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
                 Effect::MoveWindows { moves, by_user } => {
@@ -9730,14 +9828,15 @@ impl Run {
                     ensure!(!agents || (m.desktop().arrange && !front), "{origin:?}'s {action:?} moved {moves:?}");
                 }
                 // Only the user's own words from Ask go to the dispatcher.
-                Effect::AskDispatch { .. } => {
+                Effect::AskDispatch { words, .. } => {
+                    let again = waiting_ask.as_ref().is_some_and(|asked| asked.words == *words);
                     let ask = origin == Origin::User
                         && matches!(
                             action,
                             Action::AskBarSubmit { .. }
                                 | Action::AskBarOffer { offer: super::super::ask_bar::Offer::Pick(_), .. }
                         );
-                    ensure!(ask || said_to_ask, "{origin:?}'s {action:?} dispatched")
+                    ensure!(ask || said_to_ask || again, "{origin:?}'s {action:?} dispatched")
                 }
                 // The router warmed only as the user opens Ask or says anything.
                 Effect::AskWarm => {
@@ -10142,7 +10241,7 @@ impl Run {
                 }
                 Effect::AxModeWrite { pid, on: false, .. } => {
                     let was = ax_before.iter().find(|app| app.pid == *pid);
-                    ensure!(was.is_some_and(|app| app.ours()), "{action:?} wrote {pid} off, not ottospace's: {was:?}");
+                    ensure!(was.is_some_and(|app| app.ours()), "{action:?} wrote {pid} off, not Taloplex's: {was:?}");
                     ensure!(m.ax_mode.app(*pid).is_none(), "{action:?} wrote {pid} off and kept it");
                 }
                 Effect::PressApp { pane, path, role, at, .. } => {
@@ -10280,6 +10379,12 @@ impl Run {
                     let saved = user && matches!(action, Action::ProfileRulesSave) && shown;
                     ensure!(saved, "{origin:?}'s {action:?} wrote a profile's rule {change:?}");
                 }
+                // The microphone opens at the user's own ↵ alone, never beside dictation's.
+                Effect::SpeechCompare(crate::speech_compare::Do::Record { .. }) => {
+                    let asked = matches!(action, Action::SpeechCompare(crate::speech_compare::Act::Talk { .. }));
+                    ensure!(user && asked && m.dictation.is_none(), "{origin:?}'s {action:?} opened the microphone");
+                }
+                Effect::SpeechCompare(_) => {}
                 Effect::CookieWrite { pane, .. } => {
                     let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });
                     ensure!(rows, "{origin:?}'s {action:?} wrote cookies");
@@ -10625,6 +10730,12 @@ impl Run {
                     let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
                     ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
                 }
+                Effect::SaveCallMode { mode } => {
+                    let pick = |a: Option<&Action>| matches!(a, Some(Action::CallMode { .. }));
+                    let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
+                    let held = m.call_mode.mode.saved() == *mode;
+                    ensure!(user && picked && held, "{origin:?}'s {action:?} wrote call mode {mode:?}")
+                }
                 // The system is asked by the user's key, once a prompt: never by a client's.
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
@@ -10642,7 +10753,7 @@ impl Run {
                 ),
                 Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
                 Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
-                Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
+                Effect::SaveWindowLayouts { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"
@@ -10659,7 +10770,7 @@ impl Run {
                     origin == Origin::System
                         && matches!(action, Action::CurtainFrontLost | Action::CurtainAnswer { ok: false, .. })
                         && m.curtain.is_some_and(|c| !c.asking),
-                    "{origin:?}'s {action:?} brought ottospace in front"
+                    "{origin:?}'s {action:?} brought Taloplex in front"
                 ),
                 // A hold is the model's judgement, said once at its change.
                 Effect::KeepAwake { hold } => ensure!(m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}"),
@@ -11563,6 +11674,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
         ("undo", "crate::todo::Change"),
+        ("engine", "crate::speech::Engine"),
         ("add", "projects::Add"),
         ("offer", "crate::model::ask_bar::Offer"),
         ("place", "To"),
@@ -11608,6 +11720,7 @@ fn code(sent: &Envelope) -> String {
         ("range", "sessions::Range"),
         ("waits_for", "WaitsFor"),
         ("runner", "RunnerId"),
+        ("yes", "RunnerId"),
         ("models", "RunnerId"),
         ("marks", "crate::explorer::Mark"),
         // A conversation's: `TaskStop { id: Task(1) }`.
@@ -11619,6 +11732,7 @@ fn code(sent: &Envelope) -> String {
         ("binding", "Binding"),
         ("notice", "crate::notice::Kind"),
         ("space", "Owner"),
+        ("heavy", "Owner"),
         ("row", "ListRow"),
         ("item", "RailItem"),
         ("dots", "Rect"),
@@ -11641,6 +11755,7 @@ fn code(sent: &Envelope) -> String {
         ("page", "crate::model::web::Page"),
         // An app's `applets::App`, a struct whose name a pane's kind also has.
         ("listed", "crate::applets"),
+        ("looks", "crate::dispatch"),
         ("app", "crate::applets"),
         ("about", "crate::applets"),
         ("start", "crate::applets::Start"),
@@ -11853,8 +11968,11 @@ fn code(sent: &Envelope) -> String {
     }
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
-        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
-            || matches!(act, Act::Review(_) | Act::Read { .. } | Act::Linked { .. })
+        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Seen { .. })
+            || matches!(
+                act,
+                Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Commits { .. } | Act::Linked { .. }
+            )
         {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
@@ -11952,6 +12070,9 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
+            _ if field.as_deref() == Some("mode") && out.starts_with("Action::CallMode") => {
+                out += &format!("crate::call_mode::Mode::{token}")
+            }
             // `mode` is Stay awake's elsewhere.
             _ if field.as_deref() == Some("mode") && out.starts_with("Action::TalkPermission") => {
                 out += &format!("agents::Permission::{token}")
@@ -12744,7 +12865,7 @@ fn an_asks_filed_task_leaves_the_users_box() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "x".into(), at: 0, unseen: false }.sent_by(Origin::User),
+        Action::SayToggle { id: "x".into(), at: 0 }.sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
         Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System),
     ])
@@ -17723,13 +17844,24 @@ fn a_users_pr_click_may_open_a_web_pane() {
     .unwrap();
 }
 
+/// Esc over more said to an ask that waits: that ask alone is asked again.
+#[test]
+fn seed_275_esc_over_an_ask_that_waits_asks_it_again() {
+    replay(&[
+        Action::AskBarSubmit { text: "zoom left".into() }.sent_by(Origin::User),
+        Action::SayToggle { id: "d2".into(), at: 1000001 }.sent_by(Origin::User),
+        Action::AskBarKey { enter: false, chord: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A dispatcher's answer from any origin but the socket's may tell its failure, as the model
 /// refuses only the socket's (`SHELLS_ALONE`) (seed 791).
 #[test]
 fn seed_791_a_routed_failure_is_told() {
     replay(&[
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "d".into(), at: 60000, unseen: false }.sent_by(Origin::User),
+        Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
         Action::AskBarRouted { id: 1, answer: Err("it took too long".into()), given: Default::default() }
             .sent_by(Origin::User),
     ])

@@ -86,6 +86,7 @@ mod ax_mode;
 mod btw;
 mod bug;
 mod calendar;
+mod call_mode;
 mod caps_return;
 mod changes;
 mod chat_page;
@@ -197,6 +198,7 @@ mod slot_icon;
 mod slot_panes;
 mod sneak;
 mod sneak_apps;
+mod speech_compare;
 mod speech_helper;
 mod stack_fetch;
 mod stack_strip;
@@ -699,6 +701,8 @@ impl AssetSource for Assets {
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/bell.svg" => Some(include_bytes!("../assets/icons/bell.svg")),
             "icons/coffee.svg" => Some(include_bytes!("../assets/icons/coffee.svg")),
+            "icons/phone.svg" => Some(include_bytes!("../assets/icons/phone.svg")),
+            "icons/phone-off.svg" => Some(include_bytes!("../assets/icons/phone-off.svg")),
             "icons/coffee-off.svg" => Some(include_bytes!("../assets/icons/coffee-off.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
@@ -1484,6 +1488,8 @@ struct Workspace {
     zoom_spent: bool,
     /// The key that worked the command card is held: its repeats go nowhere.
     dictate_card_spent: bool,
+    /// Compare Speech Engines' recording, while it is open.
+    speech_clip: Option<speech_compare::Clip>,
     /// Reads of the focused app pane's tree while sneak mode is on.
     sneak_reads: sneak_apps::Reads,
     ax_modes: ax_mode::AxModes,
@@ -2119,6 +2125,7 @@ impl Workspace {
                     }
                     this.with_origin(Origin::System, |this| {
                         this.read_power(window, cx);
+                        this.read_call(window, cx);
                         // About every 2 s: slots' looks and Away's clock.
                         if ticks.every(120, 0) {
                             this.look_at_slots(window, cx);
@@ -2314,6 +2321,9 @@ impl Workspace {
         let (power, battery) = awake::launch_power();
         model.update(Action::SetPower { power, battery }.sent_by(Origin::System));
         for action in awake::from_settings(&config::get().settings, &model.awake) {
+            model.update(action.sent_by(Origin::System));
+        }
+        if let Some(action) = call_mode::from_settings(&config::get().settings, &model.call_mode) {
             model.update(action.sent_by(Origin::System));
         }
         let layers = ottospace_core::city_layers::Layers::from_settings(&config::get().settings);
@@ -2515,6 +2525,7 @@ impl Workspace {
             sneak_spent: false,
             zoom_spent: false,
             dictate_card_spent: false,
+            speech_clip: None,
             sneak_reads: sneak_apps::Reads::default(),
             ax_modes: ax_mode::AxModes::default(),
             wheel: app_wheel::Wheel::default(),
@@ -3306,6 +3317,7 @@ impl Workspace {
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::CurtainLift { curtain, city } => self.curtain_lift(*curtain, city.clone(), cx),
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
+                Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveDesktopGrant { app, level } => {
                     if let Err(why) = config::save_desktop_grant(app, *level) {
@@ -3319,8 +3331,8 @@ impl Workspace {
                 Effect::SaveRailApps { apps } => {
                     self.save_list(|| config::save_value("rail_apps", &serde_json::json!(apps)));
                 }
-                Effect::SaveWindowLayout { app, layout } => {
-                    self.side_rail.saved = self.save_list(|| config::save_window_layout(app, layout.as_ref()));
+                Effect::SaveWindowLayouts { app, layouts } => {
+                    self.side_rail.saved = self.save_list(|| config::save_window_layouts(app, layouts));
                 }
                 Effect::Surge { over, windows } if self.side_rail.saved => self.side_rail_surge(*over, windows, cx),
                 // The save it is of failed, and said so.
@@ -3373,6 +3385,7 @@ impl Workspace {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
                     }
                 }
+                Effect::SpeechCompare(todo) => self.speech_compare_effect(todo, window, cx),
                 Effect::SaveDefaultAgent { agent } => {
                     if let Err(why) = config::save_value("default_agent", &serde_json::json!(agent)) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3574,14 +3587,14 @@ impl Workspace {
                 Effect::MicOpen { .. } | Effect::MicClose { .. } | Effect::DictateType { .. } => {
                     self.dictate_effect(effect, window, cx)
                 }
-                Effect::Translate { pane, card, words } => {
-                    self.dictate_translate(*pane, *card, words.clone(), window, cx)
+                Effect::Translate { pane, card, words, by } => {
+                    self.dictate_translate(*pane, *card, words.clone(), by.clone(), window, cx)
                 }
                 Effect::NameTask { .. } | Effect::SummarizeNeeds { .. } | Effect::SummarizeTask { .. } => {
                     self.summarize_effect(effect, window, cx)
                 }
                 Effect::TypeCommand { pane, text } => self.dictate_type_command(*pane, text),
-                Effect::SaveTranslate { on } => self.dictate_save_translate(*on),
+                Effect::SaveTranslate { yes } => self.dictate_save_translate(*yes),
                 Effect::NoticeDismissed { kind } => self.notice_dismissed(*kind),
                 Effect::Told { text } => self.told = Some((text.clone(), Instant::now())),
                 // A picture of the pane is asked for: the cursor's going scrolls the terminal to
@@ -3701,6 +3714,7 @@ impl Workspace {
                     apply_display_sync(window, settings.developer.display_sync());
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
+                    agents.extend(call_mode::from_settings(settings, &self.model.call_mode));
                     let layers = ottospace_core::city_layers::Layers::from_settings(settings);
                     agents.push(Action::CityLayers { layers });
                     config::set_live(settings.as_ref().clone())
@@ -3867,7 +3881,7 @@ impl Workspace {
                     let names = known.names.loaded(self.model.agent_runner(agent.as_deref()));
                     match compose::unknown(&names, assign.agent.as_deref(), &assign.skills) {
                         Some(name) => format!(
-                            "`{name}` is not an agent or a skill this ottospace knows; `agent` and `skills` take the names `task_new` completes"
+                            "`{name}` is not an agent or a skill this Taloplex knows; `agent` and `skills` take the names `task_new` completes"
                         ),
                         None => {
                             // As they are spelled where they were read, as `task_new` keeps them.
@@ -6101,7 +6115,7 @@ impl Workspace {
         if stopped && !self.sessions_stopped {
             self.sessions_stopped = true;
             self.error =
-                Some("sessions: the reader stopped; sessions are not listed until ottospace starts again".into());
+                Some("sessions: the reader stopped; sessions are not listed until Taloplex starts again".into());
             cx.notify();
         }
     }
@@ -6145,7 +6159,7 @@ impl Workspace {
                     let caller = this.caller(pass.as_ref());
                     this.model.pane_reads(id, caller).map(|()| this.terminals.get(&id).map(|t| t.text(true)))
                 });
-                let Ok(text) = text else { break control::error("ottospace is closing") };
+                let Ok(text) = text else { break control::error("Taloplex is closing") };
                 let text = match text {
                     Ok(text) => text,
                     Err(why) => break control::error(&why),
@@ -6657,6 +6671,7 @@ impl Workspace {
             "clone": std::env::var_os("OTTOSPACE_E2E").map(|_| self.clone_json()),
             "cookie_import": std::env::var_os("OTTOSPACE_E2E").map(|_| self.cookie_import_json()),
             "profile_rules": std::env::var_os("OTTOSPACE_E2E").map(|_| self.profile_rules_json()),
+            "speech_compare": std::env::var_os("OTTOSPACE_E2E").map(|_| self.speech_compare_json()),
             // The text field that has the keyboard (the new-task box's line or the picker's
             // filter), or null: its text, cursor and selection.
             "field": self.field_snapshot(),
@@ -7761,14 +7776,15 @@ impl Workspace {
         }
         // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
         // never reaches the box or the shell under them.
-        // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).
+        // A ↵ or Esc the card took, held: its repeats reach nothing (a red one's second ↵, then the
+        // shell; what Ask went back to).
         if self.dictate_card_spent && event.is_held {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
-        // Ask's panel first: its Esc and ↵ while it has something to answer; a ↵ held reaches nothing.
+        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing.
         if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
-            self.dictate_card_spent = key.key == "enter";
+            self.dictate_card_spent = true;
             return cx.stop_propagation();
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
@@ -7924,6 +7940,10 @@ impl Workspace {
         }
         if self.model.profile_rules.is_some() {
             self.profile_rules_key(event, window, cx);
+            return;
+        }
+        if self.model.speech_compare.is_some() {
+            self.speech_compare_key(event, window, cx);
             return;
         }
         if self.model.cookie_import.is_some() {
@@ -10253,6 +10273,8 @@ impl Workspace {
                             })
                             .when(!renaming, |d| d.children(task_title_cells(task, self.model.briefing().names)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
+                            // Its builds run slower now, or at full speed by the user's push.
+                            .children(row.pace.map(|pace| muted().flex_none().child(pace.word())))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
                             .children(pr.map(|(marker, _)| marker.flex_none())),
                     )
@@ -12137,7 +12159,7 @@ impl Workspace {
                 }));
         // Report a bug in ottospace: only while the settings name a checkout of it.
         let report = self.model.bug_icon().then(|| {
-            let tip = "Report a bug in ottospace  ⌃⌘B";
+            let tip = "Report a bug in Taloplex  ⌃⌘B";
             button("report-bug".into(), BUG_ICON, "bug".into(), tip, key(&ReportBug), false).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.error = this.bug_start(this.input, window, cx).err();
@@ -12484,6 +12506,7 @@ impl Workspace {
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
             .child(segments.notices)
+            .child(segments.call)
             .child(segments.awake)
             .child(segments.apps)
             // Over the words too.
@@ -13705,6 +13728,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
+        let window_size = (window_width, f32::from(window.viewport_size().height));
         let shown_left = left + if self.model.sidebar().is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
@@ -13902,6 +13926,7 @@ impl Render for Workspace {
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))
             .children(self.model.cookie_import.as_ref().map(|dialog| self.render_cookie_import(dialog, cx)))
             .children(self.model.profile_rules.as_ref().map(|dialog| self.render_profile_rules(dialog, cx)))
+            .children(self.model.speech_compare.as_ref().map(|compare| self.render_speech_compare(compare, cx)))
             .children(self.render_pointing())
             .when(self.model.keys, |d| d.child(self.render_keys(cx)))
             .children(self.render_quick_look(window, cx))
@@ -13909,8 +13934,8 @@ impl Render for Workspace {
             .children(self.render_bug(window, cx))
             .children(self.model.confirm.as_ref().map(|confirm| self.render_confirm(confirm, cx)))
             // Over everything: nothing under it takes a click.
-            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, cx)))
-            .children(self.render_curtain_lift(cx))
+            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, window_size, cx)))
+            .children(self.render_curtain_lift(window_size, cx))
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
             .child(self.hold_bar())
@@ -13949,7 +13974,7 @@ fn ctl(args: &[String]) -> ! {
     // An agent ottospace started for a task carries its pass: the reply knows whose it is.
     let request = control::with_pass(request, pass::from_env().as_deref());
     let reply = control::send(&control::path(), &request).unwrap_or_else(|err| {
-        eprintln!("no ottospace at {}: {err}", control::path().display());
+        eprintln!("no Taloplex at {}: {err}", control::path().display());
         std::process::exit(1);
     });
     println!("{reply}");
@@ -14142,7 +14167,7 @@ fn main() {
         let shown = pid.and_then(|pid| i32::try_from(pid).ok()).is_some_and(ottospace_mac::ax::activate);
         let pid = pid.map_or(String::new(), |pid| format!(" (pid {pid})"));
         let hint = if shown { "" } else { ", not brought to the front" };
-        eprintln!("ottospace is already running{pid}{hint}; another folder: set OTTOSPACE_HOME");
+        eprintln!("Taloplex is already running{pid}{hint}; another folder: set OTTOSPACE_HOME");
         std::process::exit(0);
     }
     // E2E runs get no window hosting, so tests cannot move or strand the user's real windows.
@@ -14211,7 +14236,7 @@ fn main() {
         }
         // Draw under the title bar; the top bar leaves room for the traffic lights.
         let titlebar = TitlebarOptions {
-            title: Some("ottospace".into()),
+            title: Some("Taloplex".into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(10.), px(13.))),
         };

@@ -44,9 +44,9 @@ impl Kept {
     }
 }
 /// Why a client's word on the day is refused.
-pub const DAY_SHELLS: &str = "only ottospace says when the day began";
+pub const DAY_SHELLS: &str = "only Taloplex says when the day began";
 /// Why a client's report of a worktree removed is refused.
-pub const SHELLS_ALONE: &str = "only ottospace says what git did with a worktree";
+pub const SHELLS_ALONE: &str = "only Taloplex says what git did with a worktree";
 /// How long "Done · <task>" offers its Undo, in milliseconds: as every other Undo.
 pub const DONE_MS: u64 = crate::tasks::NOTICE_MS;
 
