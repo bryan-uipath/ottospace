@@ -73,6 +73,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   device sends (`POST voice`) says: the file's text. With none, a clip fails with "no recogniser in
   a test run": never Apple's recogniser — unless `OTTOSPACE_VOICE_REAL=1` asks for it (a private instance
   a person talks to from a headset).
+- `OTTOSPACE_MEDIA=<program>` (read only under `OTTOSPACE_E2E`) stands for what pauses the user's player
+  (`dictation.pause_media`): run once dictation's mic is open 300 ms, its stdin closed when the mic closes. A
+  test run that names none pauses nothing.
 - `OTTOSPACE_TRANSLATE=<program>` (read only under `OTTOSPACE_E2E`) stands for dictation's translator:
   given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
@@ -188,7 +191,7 @@ By one gate (`control::test_refusal`).
   it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
   stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
   `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
-  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` and `later` its pill's × and Background while it asks; `slip`: the web
+  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` and `later` its × and Finish in background while it asks; `slip`: the web
   build's page drawing it, `shown`, the `step` painted, and its `box`, lines and controls by name,
   never words; a test run draws it in the window, never a float panel) are null outside a test run. Outside a test run only the user asks.
 - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
@@ -213,6 +216,8 @@ By one gate (`control::test_refusal`).
   `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
   window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `frame`) is null outside a
   test run and with no rail. Outside a test run only the user's own hand calls or moves it.
+- The state's `code_button`: the top row's Code button (`on`, `here`: the code view is in the panes' place,
+  `added`: the change's lines). Null outside a test run and with no button.
 - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
   ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
   state's `counts.curtain_fronts` counts it. Outside a test run only macOS says which app is in front.
@@ -388,7 +393,7 @@ By one gate (`control::test_refusal`).
   (`id`, `at`: how many rows are over it), `open`, `held`, its steps' states and how many `lines`; never words.
 - State fields `drawer.page.card.task` (whose card the page has), `drawer.page.rows.board` (a call's
   board: `open`, its numbered `posts`, a count) and `.asking` (how many of its tabs need you); never a word.
-- State field `theme`: the theme in use (`theme` setting, `themes` flag), its `name` (a file's as the settings
+- State field `theme`: the theme in use (`theme` setting), its `name` (a file's as the settings
   write it) and the `background` everything is drawn on. Null outside a test run.
 - State field `reviews[n].rows[m].path`: a review list's file row's path from its checkout's top.
   Null outside a test run.

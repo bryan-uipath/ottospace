@@ -12,9 +12,11 @@ use crate::{Mark, Marks, mark};
 
 /// The slip page's key: each message it sends names it.
 const KEY: &str = "ask";
-/// The page's size: the card's width, and taller than its tallest. The panel shows the slip's box
+/// The room round the card in its box, for its glow and confetti (`.slip-wrap`'s padding).
+pub(crate) const ROOM: f32 = 20.;
+/// The page's size: the card's width and its room, and taller than its tallest. The panel shows the slip's box
 /// alone (`ask-slip`), so a step's new height never resizes the page.
-const PAGE_WIDTH: f32 = 520.;
+const PAGE_WIDTH: f32 = 560.;
 const PAGE_HEIGHT: f32 = 640.;
 
 impl Workspace {
@@ -38,7 +40,7 @@ impl Workspace {
         let lit = meter.as_ref().map(|(_, level)| (level.clamp(0., 1.) * 5.).ceil() as u8);
         let loading = self.model.dictation.as_ref().filter(|_| listening).and_then(|on| self.dictate_loading(on));
         let body = json!({
-            "slip": slip, "keys": self.ask_hint(), "meter": lit, "clock": meter.map(|(t, _)| t), "loading": loading,
+            "slip": slip, "keys": self.ask_keys_now(), "meter": lit, "clock": meter.map(|(t, _)| t), "loading": loading,
         });
         let text = body.to_string();
         let mut sent = self.ask.page.borrow_mut();
@@ -108,7 +110,7 @@ impl Workspace {
         let body = self.page_pointer(div().id("ask-page"), ChatHost::Ask, cx).size_full().child(page);
         let card = div().relative().w(px(w)).h(px(h)).overflow_hidden().child(body);
         // The page's clicks are its own, as in the float panel (a window of its own): in a test run's
-        // window none reaches the workspace under it (the pill's × would fold the drawer too).
+        // window none reaches the workspace under it (its × would fold the drawer too).
         let card = card.occlude();
         Some(card.child(mark(marks, Mark::AskPanel)).into_any_element())
     }
@@ -158,7 +160,7 @@ impl Workspace {
                 }
                 Ok(Ask::Moving(on)) => self.web.chat_moving(ChatHost::Ask, on),
                 // The user's click, on the card painted, checked again by the core: a click on an old
-                // step's picture (the pill's ×, as ⌘⌘ listens again) is for a card gone.
+                // step's picture (an old ×, as ⌘⌘ listens again) is for a card gone.
                 Ok(Ask::Slip { ask, act })
                     if self.ask_page_shown()
                         && self
@@ -216,7 +218,10 @@ impl Workspace {
     /// controls are, by name (`heard`, `line:0`, `send`, `drop`, `close`), in window
     /// points. Never words.
     pub(crate) fn ask_page_rects(&self) -> Value {
-        let shown = self.ask_page_shown();
+        // Not while the window's last frame still has the native card there, narrower: its place is not the slip's.
+        let drawn = self.marks.borrow().get(&Mark::AskPanel).map(|b| f32::from(b.size.width));
+        let fits = self.ask_page_box().zip(drawn).is_some_and(|([_, _, w, _], drawn)| (w - drawn).abs() < 1.);
+        let shown = self.ask_page_shown() && fits;
         let mut out = serde_json::Map::new();
         out.insert("shown".into(), json!(shown));
         out.insert("step".into(), json!(self.ask.step_drawn.filter(|_| shown)));

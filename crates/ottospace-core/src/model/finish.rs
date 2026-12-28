@@ -151,7 +151,7 @@ impl Model {
 
     /// The person's message or answer to a snoozed task ends its snooze, header's and row's: they
     /// took it up again, so it is under Running, not Later.
-    pub(super) fn end_snooze(&mut self, subject: &Subject) {
+    pub(crate) fn end_snooze(&mut self, subject: &Subject) {
         // A member's is the snooze of the task it shows as.
         let Some(id) = subject.task().map(|id| self.tasks.host(id)) else { return };
         if self.snoozed(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {

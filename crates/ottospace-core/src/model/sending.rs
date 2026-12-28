@@ -43,10 +43,6 @@ impl Stage {
 /// The most moves agents propose in an hour, taken or refused.
 const PROPOSALS_PER_HOUR: usize = 6;
 
-fn within_hour(at: u64, now: u64) -> bool {
-    at.saturating_add(crate::sessions::HOUR_MS) > now
-}
-
 /// A move its task's agent proposes, waiting for the user.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MoveAsk {
@@ -168,7 +164,9 @@ impl Model {
 
     /// The machine named `name` for a move of `task` its agent proposes, or why it is refused.
     pub fn move_proposable(&self, task: TaskId, name: &str, why: &str, now: u64) -> Result<WorkerId, String> {
-        if self.move_asks.recent.iter().filter(|at| within_hour(**at, now)).count() >= PROPOSALS_PER_HOUR {
+        if self.move_asks.recent.iter().filter(|at| crate::sessions::within_hour(**at, now)).count()
+            >= PROPOSALS_PER_HOUR
+        {
             return Err(format!("{PROPOSALS_PER_HOUR} proposals in the last hour: wait"));
         }
         if crate::capture::plain(why, crate::setting_ask::MAX_WHY).is_empty() {
@@ -186,7 +184,7 @@ impl Model {
     pub(super) fn move_propose(&mut self, task: TaskId, name: &str, why: &str, now: u64) {
         let to = self.move_proposable(task, name, why, now);
         let asks = &mut self.move_asks;
-        asks.recent.retain(|at| within_hour(*at, now));
+        asks.recent.retain(|at| crate::sessions::within_hour(*at, now));
         if asks.recent.len() < PROPOSALS_PER_HOUR {
             asks.recent.push(now);
         }

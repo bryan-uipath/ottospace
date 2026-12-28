@@ -374,7 +374,7 @@ pub enum Request {
         limit: Option<usize>,
     },
     /// A task's agent (its pass) drafts a message to another task's agent, or to a session, of
-    /// any repository (`session_send` flag): a row in its conversation, sent only by the user's Send; to one
+    /// any repository: a row in its conversation, sent only by the user's Send; to one
     /// ottospace does not run, only copied by the user. `text`: up to 4000
     /// characters; `why`: one line, up to 280. Replies at once, `{"ok":true,"status":"pending",
     /// "draft":3}`, not the state. Refused: its own task, no such session, a fourth waiting.
@@ -1118,6 +1118,20 @@ pub enum Request {
         #[serde(default)]
         days: Option<u32>,
     },
+    /// The projects and areas of the user's notes: `{"ok":true,"projects":[{"name":"atlas","priority":1,
+    /// "due":"2027-01-15","note":"/notes/projects/atlas/README.md"},{"name":"ci","area":true,..}]}`, not the
+    /// state. Read-only: never a title or a note's words.
+    Projects,
+    /// The open items of the user's to-do note: `{"ok":true,"untrusted":true,"todos":[{"text":"..","under":".."}]}`,
+    /// not the state. With `suggest`, a card in the pass's task's conversation asks the user to add that one,
+    /// `{"ok":true,"status":"pending","revision":..}`: nothing is written until they do. Refused unless the
+    /// user's `agents_todos` is true.
+    Todos {
+        #[serde(default)]
+        suggest: Option<String>,
+        #[serde(default)]
+        why: String,
+    },
     /// The user's `settings.json` as it is now: `{"ok":true,"values":{..},"withheld":["calendar_ics"],
     /// "wrong":[..],"descriptions":{..},"proposable":[..]}`, not the state. Read-only; the keys of `settings::WITHHELD`
     /// are left out, only named. No file, or a test run that names no folder: `values` empty. A file
@@ -1452,6 +1466,8 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::AppOpen { .. }
         | Request::TaskBrief { .. }
         | Request::Calendar { .. }
+        | Request::Projects
+        | Request::Todos { .. }
         | Request::Settings
         | Request::Note { .. }
         | Request::WeekFocus
