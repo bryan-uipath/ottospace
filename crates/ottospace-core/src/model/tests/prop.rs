@@ -5231,6 +5231,9 @@ fn check_workers(m: &Model) -> Result<(), String> {
 
 /// A call's member is by id alone: on no list, in no space, and of a task on the list.
 fn check_members(m: &Model) -> Result<(), String> {
+    // A task is found by halving its list (`tasks::placed`).
+    let by_id = |tasks: &[crate::tasks::Task]| tasks.is_sorted_by(|a, b| a.id < b.id);
+    ensure!(by_id(&m.tasks.list) && by_id(&m.tasks.members), "the tasks are out of the order of their ids");
     ensure!(m.tasks.list.iter().all(|t| t.member_of.is_none()), "a member is on the list");
     let member = |id: &TaskId| m.tasks.members.iter().any(|t| t.id == *id);
     ensure!(!m.tasks.list.iter().any(|t| member(&t.id)), "a member's id is on the list too");
