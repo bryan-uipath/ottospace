@@ -13,7 +13,7 @@ use crate::features::Feature;
 use crate::row_menu::MenuOf;
 use crate::settings::Installed;
 use crate::slot::{Look, Seen};
-use crate::window_layout::{self, Change, Layout, Layouts, Plan};
+use crate::window_layout::{self, Layout, Layouts, Plan};
 
 /// Why anyone but the user may not pin or move the rail.
 pub const USERS_ALONE: &str = "only the user pins or moves the side rail";
@@ -42,11 +42,11 @@ const MENU_WIDTH: f64 = 320.;
 pub const MENU_ROW: f64 = 30.;
 pub const MENU_WORDS: f64 = 46.;
 pub const MENU_PAD: f64 = 8.;
-/// Its map of the display, the room under it, a role's row, and the windows left alone: their heading,
+/// Its map of the display, the room under it, a placed window's row, and the windows left alone: their heading,
 /// each one's line, and the most lines.
 pub const MENU_MAP: f64 = 140.;
 pub const MENU_GAP: f64 = 8.;
-pub const MENU_ROLE: f64 = 42.;
+pub const MENU_WINDOW: f64 = 30.;
 pub const MENU_HEAD: f64 = 24.;
 pub const MENU_LEFT: f64 = 20.;
 pub const MENU_LEFT_MOST: usize = 3;
@@ -78,20 +78,18 @@ pub enum Act {
     /// front window filling the rail's display. `bundle`: its id, as installed (`Visual Studio Code` runs as
     /// `Code`). The user's.
     App { app: String, bundle: Option<String> },
-    /// As `App`, its windows (`look`) found: by their ranks. The user's.
+    /// As `App`, its windows (`look`) found: by the saved layout nearest them. The user's.
     Snap { app: String, bundle: Option<String>, look: Look },
     /// A pinned app's panel opens beside its icon, `y` down the rail, or closes. The user's.
     Menu { app: String, bundle: Option<String>, y: f64, look: Look },
     /// The open panel's app has these windows now: one opened or closed since. The shell's.
     Seen { look: Look },
-    /// Its windows on the rail's display (`look`) are its layout, as they lie. The user's.
+    /// Its windows on the rail's display (`look`) are a layout of it, as they lie. The user's.
     Keep { app: String, bundle: Option<String>, look: Look },
     /// Its windows go back where they were before the last click. The user's.
     Back { app: String, bundle: Option<String> },
-    /// Its layout is gone: as it was before the user made one. The user's.
+    /// The layout its open panel shows is gone. The user's.
     Forget { app: String, bundle: Option<String> },
-    /// Its layout changed from its panel, no window moved; `done`: let go, and written. The user's.
-    Shape { app: String, bundle: Option<String>, change: Change, done: bool },
     /// The grid of every app opens beside the rail, or closes. The user's.
     Grid {
         /// The apps last used, by path, the last one first.
@@ -151,7 +149,7 @@ pub struct SideRail {
     pub(super) reading: Reading,
     /// A pinned app's menu is open.
     menu: Option<Menu>,
-    /// What the user chose of where each app's windows go (`window_layouts`).
+    /// Where the user saved each app's windows (`window_layouts`).
     pub(super) layouts: Layouts,
     /// The apps last used as the grid opened, by path; and how many of `listed` they are, its first.
     recent: (Vec<String>, usize),
@@ -183,7 +181,7 @@ impl Menu {
 pub enum MenuRow {
     /// As a click on its icon.
     Snap,
-    /// Their ranks and the big area's width, as they lie.
+    /// Their places, as they lie.
     Keep,
     /// Its windows back where they were before the last click.
     Back,
@@ -304,14 +302,10 @@ impl Model {
         bundle.and_then(find).or_else(|| find(app))
     }
 
-    /// This app's windows go by roles, ottospace's or a layout the user saved: a click on it is `Act::Snap`.
-    pub fn side_rail_layout(&self, app: &str, bundle: Option<&str>) -> bool {
-        window_layout::known(app, bundle) || self.side_rail_saved(app, bundle).is_some()
-    }
-
-    /// What the user chose of it.
-    fn side_rail_saved(&self, app: &str, bundle: Option<&str>) -> Option<&Layout> {
-        self.side_rail.layouts.get(&self.side_rail_layout_key(app, bundle)?)
+    /// The layouts the user saved of it.
+    fn side_rail_layouts(&self, app: &str, bundle: Option<&str>) -> &[Layout] {
+        let saved = self.side_rail_layout_key(app, bundle).and_then(|key| self.side_rail.layouts.get(&key));
+        saved.map_or(&[], Vec::as_slice)
     }
 
     /// The windows of `look` a layout is of: those on the desktop (not a floating panel: none moves
@@ -329,18 +323,16 @@ impl Model {
         self.side_rail().is_some_and(|rail| self.display_under(seen.frame) == Some(rail.display))
     }
 
+    /// How many of them a save goes by.
+    fn side_rail_lying(&self, look: &Look) -> usize {
+        let lying = self.side_rail_windows(look).into_iter().filter(|seen| self.side_rail_lies(seen));
+        lying.count().min(window_layout::WINDOWS)
+    }
+
     /// Where each window of `look` goes at a click.
     fn side_rail_plan(&self, app: &str, bundle: Option<&str>, look: &Look) -> Plan {
-        let saved = self.side_rail_saved(app, bundle);
-        let roles = window_layout::roles(app, bundle, saved.is_some());
         let area = self.side_rail_fill().unwrap_or_default();
-        window_layout::plan(
-            roles,
-            &saved.cloned().unwrap_or_default(),
-            &self.side_rail_windows(look),
-            &look.windows,
-            area,
-        )
+        window_layout::plan(self.side_rail_layouts(app, bundle), &self.side_rail_windows(look), area)
     }
 
     /// The open panel's: what its app's icon would do.
@@ -367,7 +359,7 @@ impl Model {
             (MenuRow::Snap, !self.side_rail_windows(&menu.look).is_empty()),
             (MenuRow::Back, self.app_unsnaps(of.0, of.1)),
             (MenuRow::Keep, menu.windows > 0),
-            (MenuRow::Forget, self.side_rail_saved(of.0, of.1).is_some()),
+            (MenuRow::Forget, self.side_rail_plan(of.0, of.1, &menu.look).saved.is_some()),
             (MenuRow::Unpin, true),
         ];
         Some((menu, rows.into_iter().filter(|(_, on)| *on).map(|(row, _)| row).collect()))
@@ -383,7 +375,7 @@ impl Model {
             0 => 0.,
             lines => MENU_HEAD + lines as f64 * MENU_LEFT,
         };
-        let list = plan.roles.len() as f64 * MENU_ROLE + left + MENU_GAP;
+        let list = plan.places.len() as f64 * MENU_WINDOW + left + MENU_GAP;
         let (at, h) = (rail.frame, MENU_WORDS + map + list + rows.len() as f64 * MENU_ROW + 2. * MENU_PAD);
         let x = if rail.side == Side::Left { at.x + at.w + GRID_OFF } else { at.x - GRID_OFF - MENU_WIDTH };
         let y = (at.y + menu.y).clamp(at.y, (at.y + at.h - h).max(at.y));
@@ -606,7 +598,6 @@ impl Model {
             | Act::Keep { .. }
             | Act::Back { .. }
             | Act::Forget { .. }
-            | Act::Shape { .. }
             | Act::Grid { .. }
             | Act::PinApp { .. }
             | Act::MoveApp { .. }
@@ -644,7 +635,7 @@ impl Model {
             Act::Linked { of, change, links } => self.rail_linked(&of, change, links),
             Act::Counted { path, lines } => self.rail_counted(path, lines),
             Act::Seen { look } => {
-                let windows = self.side_rail_windows(&look).iter().filter(|s| self.side_rail_lies(s)).count();
+                let windows = self.side_rail_lying(&look);
                 if let Some(menu) = self.side_rail.menu.as_mut() {
                     (menu.look, menu.windows) = (look, windows);
                 }
@@ -694,7 +685,7 @@ impl Model {
                 let again = rail.menu && self.side_rail.menu.as_ref().is_some_and(|menu| menu.app == app);
                 self.side_rail.shut();
                 if !again {
-                    let windows = self.side_rail_windows(&look).iter().filter(|s| self.side_rail_lies(s)).count();
+                    let windows = self.side_rail_lying(&look);
                     self.side_rail.menu = Some(Menu { app, bundle, y, look, windows, saved: false });
                 }
                 (self.side_rail.out, self.side_rail.since) = (true, None);
@@ -706,21 +697,14 @@ impl Model {
                 if lying.is_empty() || !super::desktop::app_named(&app) {
                     return;
                 }
-                let (roles, was) = self.side_rail_shape(&app, bundle.as_deref());
-                let layout = window_layout::take(
-                    roles,
-                    &was,
-                    &all,
-                    &look.windows,
-                    &lying,
-                    self.side_rail_fill().unwrap_or_default(),
-                );
-                let lit = lying.iter().map(|s| s.frame).collect();
+                let area = self.side_rail_fill().unwrap_or_default();
+                let layouts = window_layout::keep(self.side_rail_layouts(&app, bundle.as_deref()), &lying, area);
+                let lit = lying.iter().take(window_layout::WINDOWS).map(|s| s.frame).collect();
                 if let Some(menu) = self.side_rail.menu.as_mut().filter(|menu| menu.app == app) {
-                    (menu.windows, menu.saved) = (lying.len(), true);
+                    (menu.windows, menu.saved) = (lying.len().min(window_layout::WINDOWS), true);
                     menu.look = look;
                 }
-                self.side_rail_shaped(app, bundle, layout, true, effects);
+                self.side_rail_saves(app, bundle, layouts, effects);
                 effects.push(Effect::Surge { over: self.displays[rail.display].frame, windows: lit });
             }
             Act::Back { app, bundle } => {
@@ -731,22 +715,12 @@ impl Model {
                 }
             }
             Act::Forget { app, bundle } => {
+                let plan = self.side_rail_menu().filter(|(menu, _)| menu.app == app).and(self.side_rail_menu_plan());
                 self.side_rail.shut();
-                if let Some(app) = self.side_rail_layout_key(&app, bundle.as_deref()) {
-                    self.side_rail.layouts.remove(&app);
-                    effects.push(Effect::SaveWindowLayout { app, layout: None });
-                }
-            }
-            Act::Shape { app, bundle, change, done } => {
-                if self.side_rail().is_none() || !self.side_rail_layout(&app, bundle.as_deref()) {
-                    return;
-                }
-                let (roles, was) = self.side_rail_shape(&app, bundle.as_deref());
-                let changed = window_layout::change(roles, &was, &change);
-                // Let go where it last was: that is still to be written.
-                let last = self.side_rail_saved(&app, bundle.as_deref()).is_some().then_some(was);
-                if let Some(layout) = changed.or(last.filter(|_| done)) {
-                    self.side_rail_shaped(app, bundle, layout, done, effects);
+                if let Some(at) = plan.and_then(|plan| plan.saved) {
+                    let mut layouts = self.side_rail_layouts(&app, bundle.as_deref()).to_vec();
+                    layouts.remove(at);
+                    self.side_rail_saves(app, bundle, layouts, effects);
                 }
             }
             Act::Grid { recent } => {
@@ -811,24 +785,20 @@ impl Model {
         }
     }
 
-    /// The roles a layout of the app has, and its layout now.
-    fn side_rail_shape(&self, app: &str, bundle: Option<&str>) -> (&'static [window_layout::Role], Layout) {
-        (window_layout::roles(app, bundle, true), self.side_rail_saved(app, bundle).cloned().unwrap_or_default())
-    }
-
-    fn side_rail_shaped(
+    /// `layouts` are the app's from now on, written too.
+    fn side_rail_saves(
         &mut self,
         app: String,
         bundle: Option<String>,
-        layout: Layout,
-        write: bool,
+        layouts: Vec<Layout>,
         effects: &mut Vec<Effect>,
     ) {
-        let key = self.side_rail_layout_key(&app, bundle.as_deref()).or(bundle).unwrap_or(app);
-        self.side_rail.layouts.insert(key.clone(), layout.clone());
-        if write {
-            effects.push(Effect::SaveWindowLayout { app: key, layout: Some(layout) });
+        let app = self.side_rail_layout_key(&app, bundle.as_deref()).or(bundle).unwrap_or(app);
+        match layouts.is_empty() {
+            true => drop(self.side_rail.layouts.remove(&app)),
+            false => drop(self.side_rail.layouts.insert(app.clone(), layouts.clone())),
         }
+        effects.push(Effect::SaveWindowLayouts { app, layouts });
     }
 
     fn side_rail_side(&mut self) {
@@ -1198,11 +1168,12 @@ mod tests {
         assert_eq!(m.side_rail_menu_frame().map(|f| (f.x, f.y)), Some((-1920. + WIDTH + GRID_OFF, 130.)));
         assert_eq!(m.side_rail_menu_plan().unwrap().places.len(), 1, "not saved: the front one fills the display");
         let saved = user(&mut m, Act::Keep { app: app(), bundle: bundle.clone(), look: lies });
-        let [Effect::SaveWindowLayout { app: of, layout }, Effect::Surge { windows: lit, .. }] = &saved[..] else {
+        let [Effect::SaveWindowLayouts { app: of, layouts }, Effect::Surge { windows: lit, .. }] = &saved[..] else {
             panic!("{saved:?}")
         };
         assert_eq!(lit[..], [left, right]);
-        assert_eq!(layout.clone().map(|l| (l.rank.join(" "), l.big)), Some(("main others".into(), 0.6667)));
+        let shares: Vec<_> = layouts[0].iter().map(|spot| (spot.title.as_str(), spot.at)).collect();
+        assert_eq!(shares, [("Meeting", [0., 0., 0.6667, 1.]), ("Chat", [0.6667, 0., 0.3333, 1.])]);
         assert_eq!(rows(&m), (2, true, vec![MenuRow::Snap, MenuRow::Keep, MenuRow::Forget, MenuRow::Unpin]));
         // Both moved away since; the click puts each back, Undo where it was.
         let away = [[200., 200., 500., 500.], [900., 200., 500., 500.]];
@@ -1216,7 +1187,7 @@ mod tests {
         assert_eq!(moved(&user(&mut m, snap(&now))), [(1, left), (2, right)]);
         assert_eq!(m.side_rail_menu(), None, "a click closes it");
         user(&mut m, Act::Menu { app: app(), bundle: bundle.clone(), y: 100., look: Look::default() });
-        assert_eq!(rows(&m).2, [MenuRow::Back, MenuRow::Forget, MenuRow::Unpin]);
+        assert_eq!(rows(&m).2, [MenuRow::Back, MenuRow::Unpin]);
         let back = user(&mut m, Act::Back { app: app(), bundle: bundle.clone() });
         assert_eq!(m.side_rail_menu(), None, "a second click is no other row's");
         assert_eq!(moved(&back), [(1, at(1, away[0]).frame), (2, at(2, away[1]).frame)]);
@@ -1230,8 +1201,10 @@ mod tests {
         assert_eq!(moved(&user(&mut m, snap(&now))), [(2, right)]);
         assert_eq!(moved(&user(&mut m, Act::Back { app: app(), bundle: bundle.clone() })).len(), 2);
         // Forgotten: a click fills the display.
-        user(&mut m, Act::Forget { app: app(), bundle });
-        assert!(!m.side_rail_layout("Zoom", None));
+        user(&mut m, Act::Menu { app: app(), bundle: bundle.clone(), y: 100., look: now.clone() });
+        let gone = user(&mut m, Act::Forget { app: app(), bundle: bundle.clone() });
+        assert_eq!(gone, [Effect::SaveWindowLayouts { app: app(), layouts: Vec::new() }]);
+        assert_eq!(user(&mut m, Act::Forget { app: app(), bundle }), [], "its panel is shut");
         assert_eq!(moved(&user(&mut m, snap(&now))).len(), 1);
         assert_eq!(of, "Zoom");
     }
@@ -1239,7 +1212,12 @@ mod tests {
     #[test]
     fn a_snap_adds_a_window_to_undo_and_ends_the_wait_of_one_opened() {
         let (mut m, _) = two();
-        m.side_rail.layouts = [("Zoom".to_string(), Layout { big: 0.5, ..Layout::default() })].into();
+        let half = |x| crate::window_layout::Spot {
+            kind: "AXStandardWindow".into(),
+            at: [x, 0., 0.5, 1.],
+            ..Default::default()
+        };
+        m.side_rail.layouts = [("Zoom".to_string(), vec![vec![half(0.), half(0.5)]])].into();
         let snap = |look: &Look| Act::Snap { app: "Zoom".into(), bundle: None, look: look.clone() };
         // Not running: opened, and followed until a snap.
         assert_eq!(moved(&user(&mut m, snap(&Look::default()))), []);
@@ -1263,42 +1241,52 @@ mod tests {
     }
 
     #[test]
-    fn an_app_of_known_roles_is_ranked_from_its_panel_and_the_projector_shines_beside_the_rail() {
+    fn a_layout_for_each_set_of_windows_and_the_projector_shines_the_one_a_click_goes_by() {
         let (mut m, _) = two();
         m.side_rail.pin_apps(&["zoom.us".into()]);
         let (app, bundle) = (|| "zoom.us".to_string(), || Some("us.zoom.xos".to_string()));
-        let at = [100., 100., 500., 500.];
-        let zoom = look(&[(1, "Weekly sync", at), (2, "Meeting chat", at), (3, "Zoom Workplace", at)]);
-        windows(&mut m, (1..=3).map(|id| window(id, "zoom.us")).collect());
-        assert!(m.side_rail_layout("zoom.us", None) && m.side_rail_projector().is_none());
-        user(&mut m, Act::Menu { app: app(), bundle: bundle(), y: 100., look: zoom.clone() });
-        let first = |m: &Model| m.side_rail_menu_plan().unwrap().places[0].clone();
-        assert_eq!((first(&m).role.id, first(&m).to), ("meeting", Frame::new(-1920., 30., 1267., 1050.)));
-        assert_eq!(m.side_rail_menu().unwrap().1, [MenuRow::Snap, MenuRow::Unpin]);
+        let (big, side) = ([-1920., 30., 1280., 1050.], [-640., 30., 640., 1050.]);
+        let (top, low) = ([-640., 30., 640., 525.], [-640., 555., 640., 525.]);
+        let two = look(&[(1, "Zoom Meeting", big), (2, "Weekly sync", side)]);
+        let three = look(&[(3, "Zoom Workplace", low), (1, "Zoom Meeting", big), (2, "Weekly sync", top)]);
+        let is = |n: u32| (1..=n).map(|id| window(id, "zoom.us")).collect::<Vec<_>>();
+        let keep = |look: &Look| Act::Keep { app: app(), bundle: bundle(), look: look.clone() };
+        let menu = |look: &Look| Act::Menu { app: app(), bundle: bundle(), y: 100., look: look.clone() };
+        let snap = |look: &Look| Act::Snap { app: app(), bundle: bundle(), look: look.clone() };
+        windows(&mut m, is(3));
+        assert_eq!(m.side_rail_projector(), None);
+        user(&mut m, menu(&three));
+        assert_eq!(m.side_rail_menu_plan().unwrap().saved, None);
+        user(&mut m, keep(&three));
         let four = m.side_rail_menu_frame().unwrap().h;
-        assert_eq!(four, MENU_WORDS + MENU_MAP + 2. * MENU_GAP + 4. * MENU_ROLE + MENU_HEAD + MENU_LEFT + 76.);
+        assert_eq!(four, MENU_WORDS + MENU_MAP + 2. * MENU_GAP + 3. * MENU_WINDOW + 4. * MENU_ROW + 2. * MENU_PAD);
         let (over, lamp) = m.side_rail_projector().unwrap();
         assert_eq!((over.x, over.w, lamp), (-1920. + WIDTH, 1920. - WIDTH, (-1920. + WIDTH, 149.)));
-        // Dragged: the panel follows, no window moves, and it is written once let go.
-        let shape = |change, done| Act::Shape { app: app(), bundle: bundle(), change, done };
-        let up = || Change::Rank { role: "chat".into(), to: 0 };
-        assert_eq!(user(&mut m, shape(up(), false)), []);
-        assert_eq!(first(&m).role.id, "chat");
-        let written = user(&mut m, shape(up(), true));
-        let [Effect::SaveWindowLayout { app: key, layout: Some(layout) }] = &written[..] else { panic!("{written:?}") };
-        assert_eq!((key.as_str(), layout.rank[0].as_str()), ("us.zoom.xos", "chat"));
-        assert_eq!(user(&mut m, shape(Change::Big(0.5), true)).len(), 1);
-        assert!(m.side_rail_menu().unwrap().1.contains(&MenuRow::Forget));
-        // The click does as the panel showed.
-        let shown: Vec<_> = m.side_rail_menu_plan().unwrap().places.iter().map(|p| (p.window, p.to)).collect();
-        assert_eq!(moved(&user(&mut m, Act::Snap { app: app(), bundle: bundle(), look: zoom.clone() })), shown);
-        assert_eq!(m.side_rail_projector(), None);
-        user(&mut m, Act::Forget { app: app(), bundle: bundle() });
-        user(&mut m, Act::Menu { app: app(), bundle: bundle(), y: 100., look: zoom });
-        assert_eq!(first(&m).role.id, "meeting");
-        // An app of no roles has none to rank until saved.
-        assert_eq!(user(&mut m, Act::Shape { app: "Mail".into(), bundle: None, change: up(), done: true }), []);
-        assert!(!m.side_rail_layout("Mail", None));
+        // The chat closed, and saved without it: written with the first, by its bundle id.
+        windows(&mut m, is(2));
+        let written = user(&mut m, keep(&two));
+        let Effect::SaveWindowLayouts { app: key, layouts } = &written[0] else { panic!("{written:?}") };
+        assert_eq!((key.as_str(), layouts.iter().map(Vec::len).collect::<Vec<_>>()), ("us.zoom.xos", vec![2, 3]));
+        // Each set goes by its own, as the panel shows.
+        let away = |of: &Look| {
+            let mut of = of.clone();
+            of.windows.iter_mut().for_each(|s| s.frame = Frame::new(100., 100., 500., 500.));
+            of
+        };
+        for (n, of) in [(2, &two), (3, &three)] {
+            windows(&mut m, is(n));
+            m.side_rail.shut();
+            user(&mut m, menu(&away(of)));
+            let shown: Vec<_> = m.side_rail_menu_plan().unwrap().places.iter().map(|p| (p.window, p.to)).collect();
+            assert!(of.windows.iter().all(|s| shown.contains(&(s.window, s.frame))), "{shown:?}");
+            assert_eq!(moved(&user(&mut m, snap(&away(of)))), shown);
+        }
+        // Forgotten, the other stays.
+        user(&mut m, menu(&three));
+        let left = user(&mut m, Act::Forget { app: app(), bundle: bundle() });
+        assert!(
+            matches!(&left[..], [Effect::SaveWindowLayouts { layouts, .. }] if layouts.len() == 1 && layouts[0].len() == 2)
+        );
     }
 
     #[test]
@@ -1306,20 +1294,18 @@ mod tests {
         let (mut m, _) = two();
         user(&mut m, Act::Pin);
         windows(&mut m, (1..=2).map(|id| window(id, "Slack")).collect());
-        let at = [-1800., 100., 500., 500.];
-        user(&mut m, Act::Menu { app: "Slack".into(), bundle: None, y: 100., look: look(&[(1, "general", at)]) });
-        assert_eq!(m.side_rail_menu_plan().unwrap().places.len(), 1);
-        let seen = Act::Seen { look: look(&[(2, "Huddle", at), (1, "general", at)]) };
+        let (left, right) = ([-1868., 30., 934., 1050.], [-934., 30., 934., 1050.]);
+        user(&mut m, Act::Menu { app: "Slack".into(), bundle: None, y: 100., look: look(&[(1, "general", left)]) });
+        assert_eq!(m.side_rail_menu().unwrap().0.windows, 1);
+        let both = look(&[(2, "Huddle", right), (1, "general", left)]);
+        let seen = Act::Seen { look: both.clone() };
         assert!(m.refusal(&Action::SideRail(seen.clone()), Origin::Socket).is_some());
         m.update(Action::SideRail(seen).sent_by(Origin::System));
-        let placed = m.side_rail_menu_plan().unwrap().places;
-        assert_eq!((placed.len(), m.side_rail_menu().unwrap().0.windows), (2, 2));
-        let lie: Vec<_> = placed.iter().map(|p| (p.window, "", [p.to.x, p.to.y, p.to.w, p.to.h])).collect();
-        user(&mut m, Act::Keep { app: "Slack".into(), bundle: None, look: look(&lie) });
-        assert_eq!(
-            m.side_rail_menu_plan().unwrap().places.iter().map(|p| p.to).collect::<Vec<_>>(),
-            [placed[0].to, placed[1].to]
-        );
+        assert_eq!(m.side_rail_menu().unwrap().0.windows, 2);
+        user(&mut m, Act::Keep { app: "Slack".into(), bundle: None, look: both });
+        let to: Vec<_> = m.side_rail_menu_plan().unwrap().places.iter().map(|p| (p.window, p.to)).collect();
+        let frame = |[x, y, w, h]: [f64; 4]| Frame::new(x, y, w, h);
+        assert_eq!(to, [(1, frame(left)), (2, frame(right))]);
     }
 
     #[test]
