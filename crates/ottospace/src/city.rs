@@ -2323,7 +2323,10 @@ impl Workspace {
         // behind would show over a live layer of its own.
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
         self.city_glide_start(floor, at);
-        let view = self.eased_view(at, city.view);
+        let mut view = self.eased_view(at, city.view);
+        if at == At::Curtain {
+            view.yaw += self.curtain_yaw();
+        }
         let easing = self.city_easing(at);
         // Its camera moving: the user's drag of it that has moved, a reset easing back, or a
         // wheel or trackpad step under `WHEELING` ago (`city_wheel` draws again after it).

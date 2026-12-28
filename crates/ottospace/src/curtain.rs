@@ -75,6 +75,10 @@ pub struct Answers {
     take: Receiver<(u64, bool)>,
     /// Each shown repository's name, by its folder: empty until read.
     names: HashMap<String, String>,
+    /// How far its city has turned: in the turn begun when, by how many degrees, as last drawn when.
+    spun: Cell<(u64, f32, Option<Instant>)>,
+    /// Its next step is on a timer.
+    spinning: Cell<bool>,
     /// Asks made (`counts.auth_asks`).
     pub asks: u64,
     /// Its windows over the displays, by place in `Model::curtain_covers`.
@@ -116,6 +120,8 @@ impl Default for Answers {
             send,
             take,
             names: HashMap::new(),
+            spun: Cell::default(),
+            spinning: Cell::new(false),
             asks: 0,
             covers: Vec::new(),
             level: (rules::COVER_LEVEL, 0),
@@ -670,6 +676,7 @@ impl Workspace {
                     .border_color(rgb(theme::BORDER_STRONG))
                     .text_color(rgb(theme::TEXT)),
             );
+        self.curtain_spin(cx);
         let picture = self.render_city(Floor::Curtain, At::Curtain, div().into_any_element(), cx);
         let picture = div().absolute().inset_0().child(picture);
         // Over its live layer too, which is under the window's content.
@@ -677,6 +684,39 @@ impl Workspace {
         let ground = if crate::city::synthwave() { gpui::black() } else { rgb(theme::BACKGROUND).into() };
         let dark = div().absolute().inset_0().bg(ground.opacity(turn.dark));
         base.relative().child(picture).child(dark).child(words).children((prompt > 0.).then_some(asks))
+    }
+
+    /// How far its city has turned by this frame, in degrees; held as it was while it may not turn
+    /// (`Model::curtain_spins`), or fades.
+    pub(crate) fn curtain_yaw(&self) -> f32 {
+        let (of, yaw, last) = self.curtain.spun.get();
+        let Some(curtain) = self.model.curtain else { return yaw };
+        let yaw = if of == curtain.turn.since { yaw } else { 0. };
+        let spins = self.model.curtain_spins(crate::dial::calm());
+        // A late frame turns it no further than a short one: never a jump.
+        let step = last.filter(|_| spins).map_or(0., |last| last.elapsed().as_secs_f32().min(0.1));
+        let yaw = (yaw + step * rules::turn::SPIN) % 360.;
+        self.curtain.spun.set((curtain.turn.since, yaw, spins.then(Instant::now)));
+        yaw
+    }
+
+    /// Its next step drawn `face::FRAME_MS` on, in its own window alone: nothing else changed.
+    fn curtain_spin(&self, cx: &mut Context<Self>) {
+        if !self.model.curtain_spins(crate::dial::calm()) || self.curtain.spinning.replace(true) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(face::FRAME_MS)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.curtain.spinning.set(false);
+                let at = this.model.curtain_covers().iter().position(|cover| cover.prompt);
+                match at.and_then(|at| this.curtain.covers.get(at)).and_then(float_panel::Panel::handle) {
+                    Some(handle) => cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh()))),
+                    None => cx.notify(),
+                }
+            });
+        })
+        .detach();
     }
 
     /// Stay awake's hold without Keep screen unlocked: no sleep, but the screen may lock.
