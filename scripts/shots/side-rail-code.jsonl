@@ -26,6 +26,13 @@
 {"until":"rail_review.drawn","is":true}
 {"settle":2500}
 {"shot":"review"}
+{"cmd":"key","keys":"j j shift-v j","as":"user"}
+{"settle":500}
+{"shot":"review-keys"}
+{"cmd":"key","keys":"c","as":"user"}
+{"settle":800}
+{"shot":"review-comment"}
+{"cmd":"key","keys":"escape escape escape","as":"user"}
 {"click":"side-rail:city-hide"}
 {"until":"rail_review.page","is":"files"}
 {"click":"side-rail:done-5"}

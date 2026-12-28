@@ -23,23 +23,30 @@ pub const SHELLS_ALONE: &str = "only the dispatcher answers an ask";
 /// What an ask's dispatcher is told while one already waits: no second router.
 pub const STILL_ASKING: &str = "Still asking the dispatcher…";
 
-/// How long a line with nothing to answer shows before the panel closes: longer for more words,
-/// e.g. 4.6 s for `Opened Slack`, at most 20 s.
-pub(crate) fn shown_ms(said: &str) -> u64 {
-    (4_000 + 50 * said.chars().count() as u64).min(20_000)
-}
+/// How long a receipt (`Opened Slack`) shows before the card closes. An answer, a question or a
+/// failure stays until the user closes it.
+pub const RECEIPT_MS: u64 = 4_000;
 
 /// How long a proposal shows before ↵ or ⌘↵ sends it: a key already on its way never does.
 pub const ARM_MS: u64 = 500;
 
-/// How long a proposal waits for an answer: then dropped, its keys given back (`PROPOSAL_GONE`).
+/// How long a proposal waits on the card: then it goes on in a task that needs you (`ask_bar_keep`).
 pub const PROPOSAL_MS: u64 = 30_000;
 
-/// How long a card shows after one of its lines was opened to read.
-pub const READ_MS: u64 = 120_000;
+/// How long the card still shows, as it says it: `closes in 3 s`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Life {
+    /// Whole seconds left, of `of`.
+    pub left: u64,
+    pub of: u64,
+    /// The pointer is over the card: the time stands still.
+    pub paused: bool,
+    /// It then moves to Needs you (a proposal), else it closes.
+    pub keeps: bool,
+}
 
-/// What a notice says of a proposal left unanswered.
-pub const PROPOSAL_GONE: &str = "Ask's proposal dropped: say it again";
+/// How long a receipt shows after one of its lines was opened to read.
+pub const READ_MS: u64 = 120_000;
 
 /// The keys Ask's panel takes now (`Action::AskBarKey`): Esc and ↵ in ottospace; ⌘↵ (`send`)
 /// from any app, never a plain key another app is typing.
@@ -48,6 +55,8 @@ pub struct AskKeys {
     pub escape: bool,
     pub enter: bool,
     pub send: bool,
+    /// ⌥Esc closes the card, from any app: a wait is cancelled, a proposal dropped.
+    pub dismiss: bool,
     /// The panel holds the keyboard (say anything listens), from any app: ↵ and Esc reach it. Once
     /// false the shell gives the keyboard back to the app in front before ⌘⌘.
     pub hold: bool,
@@ -69,10 +78,13 @@ pub struct AskBar {
     pub(crate) asked: Option<Asked>,
     /// What the dispatcher proposes: carried out on ↵ (`AskBarConfirm`), dropped on close.
     pub proposal: Option<Decision>,
-    /// When its line closes it (`shown_ms`), set by the first tick that sees it.
+    /// When its time is up (`life_ms`), set by the first tick that sees it.
     pub(crate) until: Option<u64>,
+    /// The pointer is over it: its time stands still, `left` ms of it to go.
+    pub(crate) over: bool,
+    pub(crate) left: Option<u64>,
     /// When its proposal first showed, set by the first tick that sees it: ↵ and ⌘↵ send it
-    /// `ARM_MS` on, and it is dropped `PROPOSAL_MS` on.
+    /// `ARM_MS` on.
     pub(crate) shown: Option<u64>,
     /// The ask its proposal or outcome answers (`Asked::id`): the slip's Send and Drop name it.
     pub(crate) id: u64,
@@ -82,8 +94,8 @@ pub struct AskBar {
     pub(crate) to: Option<String>,
     /// When it was asked (ms since 1970).
     pub(crate) at: u64,
-    /// When the user last opened a line of it: what they read is not dropped or closed under them.
-    pub(crate) read: Option<u64>,
+    /// The user opened a line of it: a receipt then shows `READ_MS`, a proposal its time again.
+    pub(crate) read: bool,
 }
 
 impl AskBar {
@@ -97,9 +109,20 @@ impl AskBar {
         self.said.is_none() && self.proposal.is_none() && self.asked.is_none()
     }
 
-    /// Only a line, with nothing to answer or wait for: it closes by itself.
-    fn said_only(&self) -> bool {
-        self.said.is_some() && self.proposal.is_none() && self.asked.is_none()
+    /// How long it shows: a proposal, or a receipt of something done. None: until the user closes it.
+    fn life_ms(&self) -> Option<u64> {
+        if self.proposal.is_some() {
+            return Some(PROPOSAL_MS);
+        }
+        let done = matches!(
+            self.ask.as_ref().map(|ask| &ask.did),
+            Some(Did::Sent { .. } | Did::Filing { .. } | Did::Filed { .. } | Did::Snoozed { .. })
+        );
+        (self.said.is_some() && self.asked.is_none() && (self.here || done)).then_some(if self.read {
+            READ_MS
+        } else {
+            RECEIPT_MS
+        })
     }
 }
 
@@ -300,6 +323,8 @@ impl Model {
         match action {
             Action::AskBarOpen
             | Action::AskBarClose
+            | Action::AskBarLater
+            | Action::AskBarHover { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
@@ -323,11 +348,13 @@ impl Model {
                 self.ask_bar = Some(AskBar::default());
                 self.ask_warm(effects);
             }
-            // Closed while it waits: the ask goes on in a task of its own.
-            Action::AskBarClose => {
+            // Closed while it waits: cancelled, its answer dropped as it comes.
+            Action::AskBarClose => self.ask_bar = None,
+            Action::AskBarLater if self.ask_bar.as_ref().is_some_and(AskBar::waiting) => {
                 self.ask_bar_park(effects);
                 self.ask_bar = None;
             }
+            Action::AskBarHover { over } => self.ask_bar_hover(over),
             Action::AskBarSubmit { text } => self.ask_bar_submit(text, false, effects),
             Action::AskBarRouted { id, answer, given } => self.ask_bar_routed(id, answer, &given, effects),
             Action::AskBarConfirm => self.ask_bar_confirm(effects),
@@ -337,9 +364,14 @@ impl Model {
             Action::RunFold { task, run } => self.run_fold(task, run),
             Action::AskBarRead { ask } => {
                 let now = self.now;
-                if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask) {
-                    bar.read = Some(now);
-                    bar.until = bar.until.max(Some(now.saturating_add(READ_MS)));
+                if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask && bar.life_ms().is_some()) {
+                    bar.read = true;
+                    let more = bar.life_ms();
+                    // Under the pointer its time stands still: `left` is what it goes on with.
+                    match bar.over {
+                        true => bar.left = bar.left.max(more),
+                        false => bar.until = bar.until.max(more.map(|ms| now.saturating_add(ms))),
+                    }
                 }
             }
             Action::AskUndo { ask, redo } => self.ask_undo(ask, redo),
@@ -414,26 +446,27 @@ impl Model {
         let armed = listening.is_none()
             && bar.proposal.is_some()
             && bar.shown.is_some_and(|at| at.saturating_add(ARM_MS) <= self.now);
-        // Waiting: Esc moves the ask into a task of its own (`ask_bar_park`), unless a terminal,
-        // an app or a mode has the keys (vim's Esc, a palette's).
+        // Waiting, or a line shown: Esc closes it, unless a terminal, an app or a mode has the keys
+        // (vim's Esc, a palette's); ⌥Esc does there.
         let free = self.mode() == super::Mode::Normal
             && !self.focused.and_then(|id| self.pane(id)).is_some_and(|p| p.kind == super::Kind::Terminal);
         AskKeys {
-            escape: listening.is_some() || bar.proposal.is_some() || (bar.asked.is_some() && free),
+            escape: listening.is_some() || bar.proposal.is_some() || (!bar.empty() && free),
             enter: listening == Some(Press::HandsFree) || armed,
             send: armed,
+            dismiss: listening.is_none() && !bar.empty(),
             hold: listening == Some(Press::HandsFree),
         }
     }
 
-    /// ↵ or Esc on the panel, or ⌘↵ (`chord`) from another app, if it takes that key now (`ask_keys`).
+    /// ↵ or Esc on the panel, or ⌘↵ or ⌥Esc (`chord`) from any app, if it takes that key now (`ask_keys`).
     fn ask_bar_key(&mut self, enter: bool, chord: bool, effects: &mut Vec<Effect>) {
         let keys = self.ask_keys();
         let taken = match (enter, chord) {
             (true, true) => keys.send,
             (true, false) => keys.enter,
             (false, false) => keys.escape,
-            (false, true) => false,
+            (false, true) => keys.dismiss,
         };
         if !taken {
             return;
@@ -443,10 +476,7 @@ impl Model {
             // Its words dropped, and Ask with them.
             (Some(_), false) => self.act(Action::DictateCancel, effects),
             (None, true) => self.ask_bar_confirm(effects),
-            (None, false) => {
-                self.ask_bar_park(effects);
-                self.ask_bar = None;
-            }
+            (None, false) => self.ask_bar = None,
         }
     }
 
@@ -466,25 +496,41 @@ impl Model {
         }
     }
 
-    /// Each tick: a proposal's time starts (`ARM_MS`), and one unanswered `PROPOSAL_MS` is dropped;
-    /// a line alone closes the panel once it has shown long enough (`shown_ms`), not while it
-    /// listens again.
+    /// Each tick: a proposal's time to arm starts (`ARM_MS`); a card whose time is up (`life_ms`)
+    /// closes, a proposal kept in a task that needs you. Not while it listens again, nor under
+    /// the pointer.
     pub(super) fn ask_bar_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
         self.ask_tasks_tick();
-        if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.proposal.is_some()) {
-            let shown = *bar.shown.get_or_insert(now);
-            if bar.read.unwrap_or(shown).max(shown).saturating_add(PROPOSAL_MS) <= now {
-                self.ask_bar = None;
-                effects.push(Effect::Notice { text: PROPOSAL_GONE.into() });
-            }
-            return;
-        }
         let listening = self.ask_listening().is_some();
-        let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.said_only() && !listening) else { return };
-        let until = *bar.until.get_or_insert_with(|| now.saturating_add(bar.said.as_deref().map_or(0, shown_ms)));
-        if until <= now {
+        let Some(bar) = self.ask_bar.as_mut().filter(|_| !listening) else { return };
+        if bar.proposal.is_some() {
+            bar.shown.get_or_insert(now);
+        }
+        let Some(life) = bar.life_ms().filter(|_| !bar.over) else { return };
+        if *bar.until.get_or_insert(now.saturating_add(life)) <= now {
+            self.ask_bar_keep(effects);
             self.ask_bar = None;
         }
+    }
+
+    /// The pointer came over the card, or left it: its time stands still meanwhile.
+    fn ask_bar_hover(&mut self, over: bool) {
+        let now = self.now;
+        let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.over != over) else { return };
+        bar.over = over;
+        match over {
+            true => bar.left = bar.until.take().map(|until| until.saturating_sub(now)),
+            false => bar.until = bar.left.take().map(|left| now.saturating_add(left)),
+        }
+    }
+
+    /// How long the card still shows; none: until the user closes it.
+    pub fn ask_life(&self) -> Option<Life> {
+        let bar = self.ask_bar.as_ref().filter(|_| self.ask_listening().is_none())?;
+        let life = bar.life_ms()?;
+        let left = bar.left.or(bar.until.map(|until| until.saturating_sub(self.now))).unwrap_or(life);
+        let secs = |ms: u64| ms.div_ceil(1_000);
+        Some(Life { left: secs(left), of: secs(life), paused: bar.over, keeps: bar.proposal.is_some() })
     }
 
     /// When the panel's line closes it, or its proposal arms or is dropped, next: now, for one no
@@ -504,19 +550,23 @@ impl Model {
 
     /// `ask_bar_due` of the card alone.
     fn ask_card_due(&self) -> Option<u64> {
-        let bar = self.ask_bar.as_ref()?;
-        if bar.proposal.is_some() {
-            let Some(shown) = bar.shown else { return Some(0) };
-            let armed = shown.saturating_add(ARM_MS);
-            let last = bar.read.unwrap_or(shown).max(shown);
-            return Some(if armed > self.now { armed } else { last.saturating_add(PROPOSAL_MS) });
-        }
-        let listening = self.ask_listening().is_some();
+        let bar = self.ask_bar.as_ref().filter(|_| self.ask_listening().is_none())?;
         // Waiting: the next whole second, for the card's count.
-        if let Some(asked) = bar.asked.as_ref().filter(|_| !listening) {
+        if let Some(asked) = bar.asked.as_ref() {
             return Some(self.next_second(asked.since));
         }
-        bar.said_only().then_some(()).filter(|_| !listening).map(|_| bar.until.unwrap_or(0))
+        let arms = match (&bar.proposal, bar.shown) {
+            (Some(_), None) => Some(0),
+            (Some(_), Some(shown)) => Some(shown.saturating_add(ARM_MS)).filter(|at| *at > self.now),
+            _ => None,
+        };
+        // The next whole second of its time left, which it says.
+        let ends = bar.life_ms().filter(|_| !bar.over).map(|_| {
+            let Some(until) = bar.until else { return 0 };
+            let secs = until.saturating_sub(self.now).div_ceil(1_000);
+            until.saturating_sub(secs.saturating_sub(1).saturating_mul(1_000))
+        });
+        arms.into_iter().chain(ends).min()
     }
 
     /// What the user looks at as they ask: the conversation shown (a session's: no task), else
@@ -658,7 +708,7 @@ impl Model {
         self.ask_bar_carry(decision, (0, 0, ask), By::Yours, effects).0
     }
 
-    /// The ask waiting, moved into a task of its own as its card goes (closed, Esc, ⌘⌘ again): its
+    /// The ask waiting, moved into a task of its own as its card goes (Finish in background, ⌘⌘ again): its
     /// answer lands there (`Dispatch`), a notice says where. Under Running, the dispatcher's.
     pub(super) fn ask_bar_park(&mut self, effects: &mut Vec<Effect>) {
         let Some(asked) = self.ask_bar.as_mut().and_then(|bar| bar.asked.take()) else { return };
@@ -682,6 +732,33 @@ impl Model {
             snoozed: None,
         };
         self.dispatches.push(dispatch);
+    }
+
+    /// The proposal on the card, unanswered, kept in a task of its own that needs you: sent only by
+    /// its Send there, as a moved ask's.
+    pub(super) fn ask_bar_keep(&mut self, effects: &mut Vec<Effect>) {
+        let Some(bar) = self.ask_bar.as_mut() else { return };
+        let Some(proposal) = bar.proposal.take() else { return };
+        let (words, id, since, ask) = (bar.heard.take().unwrap_or_default(), bar.id, bar.at, bar.ask.take());
+        let answered = ask.as_ref().map(|ask| since.saturating_add(ask.took));
+        let title = ask_quote(&words);
+        let task = self.file(title.clone(), 3, State::NeedsYou);
+        self.tasks.mark_dispatched(task);
+        effects.push(Effect::Told { text: format!("Ask's proposal waits in “{title}”: ⌘J") });
+        self.dispatches.push(Dispatch {
+            task,
+            words,
+            asked: None,
+            since,
+            answered,
+            to: proposal.task(),
+            proposal: Some(proposal),
+            outcome: None,
+            target: None,
+            id,
+            ask,
+            snoozed: None,
+        });
     }
 
     /// The dispatcher's answer to the ask moved into `self.dispatches[at]`: carried out as on the
@@ -921,6 +998,7 @@ impl Model {
         let took = bar.ask.as_ref().map(|ask| format!("{:.1} s", ask.took as f64 / 1_000.));
         let slip = |step, status: &str, heard: Option<&str>| AskSlip {
             id: bar.id,
+            life: self.ask_life(),
             step,
             what: "Dispatcher".into(),
             status: status.into(),
@@ -1244,7 +1322,7 @@ mod tests {
         // Closed with a proposal: dropped, and ↵ after it sends nothing.
         submit(&mut m, "tell the rebase to hurry");
         routed(&mut m, 2, r#"{"do":"message","task":1,"text":"hurry up"}"#);
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         assert_eq!(m.update(Action::AskBarConfirm.sent_by(Origin::User)), []);
     }
 
@@ -1320,7 +1398,7 @@ mod tests {
     /// ⌘⌘ with `words` heard: Ask listening hands-free.
     fn listening(words: &str) -> Model {
         let mut m = with_task();
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
         let heard = Action::DictateHeard { id: "d1".into(), settled: words.into(), volatile: String::new() };
         m.update(heard.sent_by(Origin::System));
@@ -1339,7 +1417,7 @@ mod tests {
         key(&mut m, true);
         assert_eq!(keys(&m), (true, false), "closing");
         assert!(matches!(&mic_closed(&mut m)[..], [Effect::AskDispatch { words, .. }] if words == "what is next?"));
-        // Waiting: Esc moves the ask into a task of its own; ↵ is not the card's.
+        // Waiting: Esc cancels it; ↵ is not the card's.
         assert_eq!(keys(&m), (true, false), "waiting");
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
         // ↵ only once it has shown: one typed just as it lands sends nothing.
@@ -1349,12 +1427,12 @@ mod tests {
         assert_eq!(keys(&m), (true, true), "a proposal");
         assert!(!key(&mut m, true).is_empty(), "↵ sends it");
         assert_eq!(said(&m), Some("Sent to Rebase it"));
-        // A line alone takes no key: ↵ and Esc reach the app under it.
-        assert_eq!(keys(&m), (false, false));
-        assert_eq!(key(&mut m, false), []);
+        // A receipt: Esc closes it; ↵ reaches the app under it.
+        assert_eq!(keys(&m), (true, false));
+        assert_eq!(key(&mut m, true), []);
         assert!(m.ask_bar.is_some());
-        m.update(Action::AskBarClose.sent_by(Origin::User));
-        assert_eq!(keys(&m), (false, false), "closed");
+        key(&mut m, false);
+        assert_eq!((m.ask_bar.is_none(), keys(&m)), (true, (false, false)), "closed");
     }
 
     #[test]
@@ -1412,14 +1490,14 @@ mod tests {
         key(&mut m, false);
         assert_eq!(m.ask_bar, None);
         assert_eq!(mic_closed(&mut m), []);
-        // Waiting: the card closes, the ask goes on in a task of its own; its answer lands there.
+        // Waiting: cancelled, no task of it; its answer, late, does nothing.
         let mut m = listening("what is next?");
         key(&mut m, true);
         mic_closed(&mut m);
         key(&mut m, false);
-        assert_eq!((m.ask_bar.is_none(), m.dispatches.len()), (true, 1));
-        let reply = routed(&mut m, 1, r#"{"do":"reply","task":null,"text":"Nothing."}"#);
-        assert_eq!(reply, [Effect::Told { text: "Nothing.".into() }]);
+        assert_eq!((m.ask_bar.is_none(), m.dispatches.len()), (true, 0));
+        let words = r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#;
+        assert_eq!((routed(&mut m, 1, words), m.ask_bar.is_none()), (vec![], true));
         // A proposal: dropped, nothing sent.
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
@@ -1428,44 +1506,123 @@ mod tests {
         assert_eq!(m.ask_bar, None);
     }
 
-    #[test]
-    fn a_line_alone_closes_the_panel_once_shown_long_enough() {
+    /// A receipt on show, first seen at 1 s: the user's message sent.
+    fn receipt() -> Model {
         let mut m = with_task();
-        submit(&mut m, "what is next?");
-        let reply = r#"{"do":"reply","task":null,"text":"Rebase it waits."}"#;
-        // Waiting: never closed by time; due each whole second, for the card's count.
-        assert_eq!(m.ask_bar_due(), Some(1_000));
-        routed(&mut m, 1, reply);
-        // Due at once: the first tick times it.
-        assert_eq!(m.ask_bar_due(), Some(0));
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        m.update(Action::AskBarConfirm.sent_by(Origin::User));
         tick(&mut m, 1_000);
-        let shown = shown_ms("Rebase it waits.");
-        assert_eq!((shown, m.ask_bar_due()), (4_800, Some(1_000 + shown)));
-        tick(&mut m, 1_000 + shown - 1);
-        assert!(m.ask_bar.is_some());
-        tick(&mut m, 1_000 + shown);
+        m
+    }
+
+    fn hover(m: &mut Model, over: bool) {
+        m.update(Action::AskBarHover { over }.sent_by(Origin::User));
+    }
+
+    #[test]
+    fn a_receipt_closes_by_itself_saying_when_and_an_answer_stays() {
+        let mut m = receipt();
+        let life = |left| Some(Life { left, of: 4, paused: false, keeps: false });
+        assert_eq!((m.ask_life(), m.ask_bar_due()), (life(4), Some(2_000)));
+        tick(&mut m, 2_000);
+        assert_eq!((m.ask_life(), m.ask_bar_due()), (life(3), Some(3_000)));
+        tick(&mut m, 1_000 + RECEIPT_MS - 1);
+        assert_eq!((m.ask_life(), m.ask_bar_due()), (life(1), Some(1_000 + RECEIPT_MS)));
+        tick(&mut m, 1_000 + RECEIPT_MS);
         assert_eq!(m.ask_bar, None);
-        // A proposal waits for the user `PROPOSAL_MS`, then is dropped, saying so.
-        submit_open(&mut m, "tell the rebase to hurry");
-        routed(&mut m, 2, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        // An answer, a question back, a failure: until the user closes it.
+        let answers = [
+            Ok(r#"{"do":"reply","task":null,"text":"Rebase it waits."}"#.to_string()),
+            Ok(r#"{"do":"none","why":"unsure"}"#.to_string()),
+            Err("it took too long".to_string()),
+        ];
+        for (n, answer) in answers.into_iter().enumerate() {
+            submit_open(&mut m, "what is next?");
+            // Waiting: never closed by time; due each whole second, for the card's count.
+            assert!(m.ask_bar_due().is_some() && m.ask_life().is_none());
+            m.update(
+                Action::AskBarRouted { id: 2 + n as u64, answer, given: Given::default() }.sent_by(Origin::System),
+            );
+            tick(&mut m, 1_000_000 * (n as u64 + 1));
+            assert!(said(&m).is_some());
+            assert_eq!((m.ask_life(), m.ask_bar_due()), (None, None));
+            m.update(Action::AskBarClose.sent_by(Origin::User));
+        }
+    }
+
+    #[test]
+    fn the_pointer_over_the_card_stops_its_time() {
+        let mut m = receipt();
+        tick(&mut m, 2_500);
+        hover(&mut m, true);
+        tick(&mut m, 60_000);
+        assert_eq!(m.ask_life(), Some(Life { left: 3, of: 4, paused: true, keeps: false }));
+        assert_eq!(m.ask_bar_due(), None);
+        // Left: what was left of it goes on.
+        hover(&mut m, false);
+        tick(&mut m, 62_499);
+        assert!(m.ask_bar.is_some());
+        tick(&mut m, 62_500);
+        assert_eq!(m.ask_bar, None);
+        // Over it before its first tick: whole once left.
+        let mut m = with_task();
+        submit(&mut m, "tile slack and zoom");
+        hover(&mut m, true);
+        tick(&mut m, 90_000);
+        hover(&mut m, false);
+        tick(&mut m, 90_000);
+        assert_eq!(m.ask_life().map(|life| life.left), Some(4));
+        // Only the user's pointer.
+        assert_eq!(m.refusal(&Action::AskBarHover { over: true }, Origin::Socket), Some(USERS_ALONE));
+    }
+
+    #[test]
+    fn a_proposal_unanswered_waits_in_a_task_that_needs_you() {
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
         tick(&mut m, 100_000);
         assert_eq!(m.ask_bar_due(), Some(100_000 + ARM_MS));
         tick(&mut m, 100_000 + ARM_MS);
-        assert_eq!(m.ask_bar_due(), Some(100_000 + PROPOSAL_MS));
+        assert_eq!(m.ask_life(), Some(Life { left: 30, of: 30, paused: false, keeps: true }));
         tick(&mut m, 100_000 + PROPOSAL_MS - 1);
         assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()));
-        let gone = m.update(Action::Tick { now: 100_000 + PROPOSAL_MS }.sent_by(Origin::System));
-        assert!(gone.contains(&Effect::Notice { text: PROPOSAL_GONE.into() }), "{gone:?}");
+        let kept = m.update(Action::Tick { now: 100_000 + PROPOSAL_MS }.sent_by(Origin::System));
+        let told = Effect::Told { text: "Ask's proposal waits in “tell the rebase to hurry”: ⌘J".into() };
+        assert!(kept.contains(&told), "{kept:?}");
         assert_eq!((m.ask_bar.is_none(), m.ask_keys()), (true, AskKeys::default()));
-        assert_eq!(shown_ms(&"x".repeat(400)), 20_000);
-        // A line timed, then ⌘⌘: it listens at once in the line's place, however long.
-        submit_open(&mut m, "tell the rebase to hurry");
-        routed(&mut m, 3, r#"{"do":"reply","task":null,"text":"Nothing."}"#);
-        tick(&mut m, 200_000);
-        m.update(Action::SayToggle { id: "d1".into(), at: 100_001 }.sent_by(Origin::User));
-        tick(&mut m, 300_000);
-        assert!(m.ask_bar.is_some() && m.dictation.is_some());
-        assert_eq!(m.ask_bar_due(), None);
+        assert_eq!(state(&m, 2), Some((State::NeedsYou, true)));
+        assert_eq!(m.ask_preamble(2).unwrap().proposal.as_deref(), Some("Send to Rebase it: “hurry up”"));
+        // Sent from there, once.
+        let sent = m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+        assert!(sent.contains(&Effect::Told { text: "Sent to Rebase it".into() }), "{sent:?}");
+        assert_eq!(state(&m, 2), Some((State::Done, true)));
+    }
+
+    #[test]
+    fn option_esc_closes_the_card_from_any_app_but_while_it_listens() {
+        let chord = |m: &mut Model| m.update(Action::AskBarKey { enter: false, chord: true }.sent_by(Origin::User));
+        let mut m = listening("what is next?");
+        assert!(!m.ask_keys().dismiss, "its own Esc then");
+        key(&mut m, true);
+        mic_closed(&mut m);
+        assert!(m.ask_keys().dismiss, "waiting");
+        chord(&mut m);
+        assert_eq!((m.ask_bar.is_none(), m.dispatches.len()), (true, 0));
+        let mut m = receipt();
+        chord(&mut m);
+        assert_eq!((m.ask_bar.is_none(), m.ask_keys()), (true, AskKeys::default()));
+        // A proposal: dropped, kept nowhere.
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        assert_eq!(chord(&mut m), []);
+        assert_eq!((m.ask_bar.is_none(), m.dispatches.len()), (true, 0));
+        // Under the curtain it takes none.
+        let mut m = receipt();
+        m.update(Action::CurtainDraw { now: 2_000, seed: 7 }.sent_by(Origin::User));
+        assert!(!m.ask_keys().dismiss);
     }
 
     #[test]
@@ -1485,7 +1642,7 @@ mod tests {
         assert_eq!(chord(&mut m), []);
         tick(&mut m, 1_100 + ARM_MS);
         assert!(m.ask_keys().send);
-        assert_eq!(m.ask_bar_due(), Some(1_100 + PROPOSAL_MS));
+        assert_eq!(m.ask_bar_due(), Some(2_100), "its next second");
         // Under the curtain no key reaches it.
         m.update(Action::CurtainDraw { now: 2_000, seed: 7 }.sent_by(Origin::User));
         assert_eq!(m.ask_keys(), AskKeys::default());
@@ -1511,8 +1668,10 @@ mod tests {
         submit(&mut m, "tell the rebase to hurry");
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
         let effects = toggle(&mut m);
-        assert!(effects.contains(&Effect::Notice { text: PROPOSAL_GONE.into() }), "{effects:?}");
-        assert!(listens(&m) && m.ask_bar.as_ref().is_some_and(AskBar::empty), "the proposal dropped");
+        let kept = Effect::Told { text: "Ask's proposal waits in “tell the rebase to hurry”: ⌘J".into() };
+        assert!(effects.contains(&kept), "{effects:?}");
+        assert!(listens(&m) && m.ask_bar.as_ref().is_some_and(AskBar::empty));
+        assert_eq!(state(&m, 2), Some((State::NeedsYou, true)));
         // A wait: it goes on in a task of its own, a notice saying where; its answer lands there.
         let mut m = with_task();
         submit(&mut m, "what is next?");
@@ -1582,6 +1741,7 @@ mod tests {
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up","why":"You named it."}"#);
         let slip = m.ask_slip().unwrap();
         assert_eq!((slip.step, slip.id, slip.held, slip.time.as_str()), ("held", 1, true, "2.5 s"));
+        assert_eq!(slip.life.map(|life| (life.left, life.keeps)), Some((30, true)));
         assert_eq!(slip.what, "Dispatcher → claude");
         assert_eq!(steps(&m), ["Heard", "Your OK", "claude gets it"]);
         // What it holds, and what Send does with it.
@@ -1638,12 +1798,12 @@ mod tests {
         m.update(read.sent_by(Origin::User));
         tick(&mut m, 2_000 + PROPOSAL_MS);
         assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()), "read since");
-        assert_eq!(m.ask_bar_due(), Some(1_000 + 2 * PROPOSAL_MS));
         tick(&mut m, 1_000 + 2 * PROPOSAL_MS);
-        assert_eq!(m.ask_bar, None);
-        // A line alone stays too.
-        submit_open(&mut m, "what is next?");
-        routed(&mut m, 2, r#"{"do":"reply","task":1,"text":"Rebase it."}"#);
+        assert_eq!((&m.ask_bar, state(&m, 2)), (&None, Some((State::NeedsYou, true))), "kept, not dropped");
+        // A receipt too, for longer.
+        m.update(Action::TaskTalk { id: 1 }.sent_by(Origin::User));
+        submit_open(&mut m, "hurry up");
+        routed(&mut m, 2, r#"{"do":"message","task":1,"text":"hurry up"}"#);
         tick(&mut m, 200_000);
         m.update(Action::AskBarRead { ask: 2 }.sent_by(Origin::User));
         tick(&mut m, 200_000 + READ_MS - 1);
@@ -1711,7 +1871,7 @@ mod tests {
         let mut m = with_task();
         tick(&mut m, 1_000);
         submit(&mut m, "tell the rebase to hurry");
-        let moved = m.update(Action::AskBarClose.sent_by(Origin::User));
+        let moved = m.update(Action::AskBarLater.sent_by(Origin::User));
         let notice =
             Effect::Told { text: "Still asking: the answer goes to its task, “tell the rebase to hurry”".into() };
         assert!(moved.contains(&notice), "{moved:?}");
@@ -1752,7 +1912,7 @@ mod tests {
     #[test]
     fn a_moved_asks_proposal_dropped_its_own_words_filed_and_its_task_gone_takes_nothing() {
         let mut m = with_task();
-        let close = |m: &mut Model| m.update(Action::AskBarClose.sent_by(Origin::User));
+        let close = |m: &mut Model| m.update(Action::AskBarLater.sent_by(Origin::User));
         submit(&mut m, "tell the rebase to hurry");
         close(&mut m);
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
@@ -1817,7 +1977,7 @@ mod tests {
         // Moved into the task's conversation.
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 1, &message);
         assert!(blocks(&m, 1)[0].2.contains(&quoted), "{:?}", blocks(&m, 1));
         let effects = m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
@@ -1830,7 +1990,7 @@ mod tests {
     fn a_dispatchers_task_left_running_with_no_ask_is_done() {
         let mut m = with_task();
         submit(&mut m, "what is next?");
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         // As after a restart: the task kept, its ask not.
         m.dispatches.clear();
         tick(&mut m, 5_000);
@@ -1840,7 +2000,7 @@ mod tests {
     #[test]
     fn a_moved_ask_is_no_target_its_refusal_needs_you_and_a_restart_ends_its_proposal() {
         let mut m = with_task();
-        let close = |m: &mut Model| m.update(Action::AskBarClose.sent_by(Origin::User));
+        let close = |m: &mut Model| m.update(Action::AskBarLater.sent_by(Origin::User));
         submit(&mut m, "what is next?");
         close(&mut m);
         // Its own task is no candidate, and a message to it is refused: the refusal needs you.
@@ -1903,7 +2063,7 @@ mod tests {
     fn a_send_from_the_asks_own_task_opens_its_block_in_the_task_it_went_on_in() {
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
         m.update(Action::TaskTalk { id: 2 }.sent_by(Origin::User));
         m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
@@ -1916,7 +2076,7 @@ mod tests {
     fn a_refused_send_says_so_in_its_block_and_a_dismissed_proposal_shows_none() {
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
         // Its own task dismissed: its Send is gone, so is its block.
         m.tasks.dismiss(2);
@@ -1935,7 +2095,7 @@ mod tests {
     fn a_held_proposal_shows_its_words_open_then_that_it_was_sent_or_dropped() {
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
         let lines = |more: &[&str]| {
             ["“tell the rebase to hurry”", "“hurry up”"].iter().chain(more).map(|l| l.to_string()).collect::<Vec<_>>()
@@ -1945,7 +2105,7 @@ mod tests {
         assert_eq!(blocks(&m, 1), [("Sent".into(), true, lines(&["Sent to claude"]))]);
         // Dropped: said so.
         submit_open(&mut m, "tell it to stop");
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 2, r#"{"do":"message","task":1,"text":"stop"}"#);
         m.update(Action::AskTaskAnswer { task: 3, send: false }.sent_by(Origin::User));
         let last = blocks(&m, 1).pop().unwrap();
@@ -1976,7 +2136,7 @@ mod tests {
     fn a_moved_asks_snooze_leaves_one_line_with_undo_and_redo() {
         let mut m = with_task();
         submit(&mut m, "snooze the rebase");
-        m.update(Action::AskBarClose.sent_by(Origin::User));
+        m.update(Action::AskBarLater.sent_by(Origin::User));
         routed(&mut m, 1, r#"{"do":"snooze","task":1,"minutes":60}"#);
         // Held: the block, open, with its words.
         assert_eq!(blocks(&m, 1)[0].2[1], "“snooze for 1 hour”");
@@ -2095,7 +2255,13 @@ mod tests {
     #[test]
     fn only_the_user_asks() {
         let mut m = model();
-        for action in [Action::AskBarOpen, Action::AskBarClose, Action::AskBarSubmit { text: "open slack".into() }] {
+        for action in [
+            Action::AskBarOpen,
+            Action::AskBarClose,
+            Action::AskBarLater,
+            Action::AskBarHover { over: true },
+            Action::AskBarSubmit { text: "open slack".into() },
+        ] {
             assert_eq!(m.refusal(&action, Origin::Socket), Some(USERS_ALONE));
             assert_eq!(m.update(action.sent_by(Origin::Socket)), []);
         }

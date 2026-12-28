@@ -1,4 +1,4 @@
-{"env":{"FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"ghost_cursor"}}
+{"env":{"FAKE_SAY_PASS":"1"}}
 # The ghost cursor over a run of acts on an app pane (--record), as `ghost-cursor-path` on a page. A test run hosts no window:
 # `act_fixture` tells the cursor of an act, nothing is pressed.
 {"cmd":"task_new","line":"plan the launch"}

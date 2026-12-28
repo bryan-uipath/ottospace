@@ -373,7 +373,9 @@ impl Model {
     /// The slot dialog's title words, while its rule is by title and the picker is not over it.
     pub(crate) fn slot_words(&self) -> Option<&crate::edit::Field> {
         // A bug report over the dialog has its own field.
-        let open = |d: &&Dialog| d.by == By::Title && self.picker.is_none() && self.bug.is_none();
+        // Nor while a comment is typed in the rail's window.
+        let free = self.picker.is_none() && self.bug.is_none() && !self.rail_writing();
+        let open = |d: &&Dialog| d.by == By::Title && free;
         let dialog = self.slot_dialog.as_ref().filter(open)?;
         Some(&dialog.words)
     }

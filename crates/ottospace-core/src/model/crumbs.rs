@@ -29,6 +29,9 @@ impl Model {
         if let Some(view) = self.viewers.get_mut(&pane) {
             view.outline = of;
         }
+        if pane == super::rail_review::RAIL {
+            self.rail_outlined();
+        }
     }
 
     pub fn crumbs(&self, pane: PaneId) -> Crumbs {
@@ -59,8 +62,8 @@ impl Model {
         self.viewers.get(&pane).map(|view| &view.outline[usize::from(view.before)])
     }
 
-    /// That outline, and the parts of it the line looked at is in.
-    fn crumb_parts(&self, pane: PaneId) -> Option<(&Outline, Vec<usize>)> {
+    /// That outline, and the parts of it the line looked at is in, the outermost first.
+    pub(super) fn crumb_parts(&self, pane: PaneId) -> Option<(&Outline, Vec<usize>)> {
         let view = self.viewers.get(&pane)?;
         let outline = self.crumb_outline(pane)?;
         // The caret's line; out of sight, the first on show.
@@ -136,7 +139,9 @@ impl Model {
 
     /// `key` is a diff's `gs`: the user's alone. (A file typed into: `edit_keyed`.)
     pub(super) fn crumbs_keyed(&self, key: &str) -> bool {
-        let view = self.keyboard_viewer().and_then(|id| self.viewers.get(&id));
+        // The rail's diff has no breadcrumbs.
+        let id = self.keyboard_viewer().filter(|id| *id != super::rail_review::RAIL);
+        let view = id.and_then(|id| self.viewers.get(&id));
         key == "s" && view.is_some_and(|view| view.diff && view.pending.after_g())
     }
 

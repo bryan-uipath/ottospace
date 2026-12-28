@@ -164,7 +164,7 @@ impl Model {
         // While the box holds captures, `compose` is its title.
         // The editor's row stands for the open line, not one put aside.
         let open = self.compose.as_ref().filter(|_| self.capture.is_none() && editing != Some(&Target::Compose));
-        let kept = self.compose_kept.as_ref().map(|kept| &kept.line);
+        let kept = self.kept_lines().map(|kept| &kept.line);
         if open.into_iter().chain(kept).any(|line| words(line.text())) {
             row(Kind::NewTask, String::new(), None);
         }

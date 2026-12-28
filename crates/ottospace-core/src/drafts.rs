@@ -139,7 +139,7 @@ pub struct Received {
 }
 
 /// The one form of a message, fenced: `received` takes no other.
-fn written(from: TaskId, name: &str, answers: Option<TaskId>, text: &str) -> String {
+pub(crate) fn written(from: TaskId, name: &str, answers: Option<TaskId>, text: &str) -> String {
     let reply = answers.map(|to| in_reply_to(to) + "\n").unwrap_or_default();
     let said = format!("\nTask {from}'s name: {name}\n{reply}\n{text}\n");
     format!("{SENDER}{from}{APPROVED}{}", crate::summary::fence(FENCE, &said).trim_end())
