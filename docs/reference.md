@@ -1893,6 +1893,8 @@ Call mode is the phone before the ☕: while you are in a call, what agents run 
 
 A task whose agent's builds and tests use a tenth of the Mac or more is heavy work; while it runs slower its row in Tasks says `slowed`. The phone's menu lists each one, the most urgent first: a pick (or **Run at full speed** in the task's own menu) pushes it to full speed, even in a call, until that work ends or you pick it again; its row says `full speed`. With the `full_speed` flag the Mac being busy (CPU 90% or more) slows work outside a call too: the two most urgent tasks (P1 first; among equals, the first to be heavy) keep full speed, the others wait their turn at it, slowed, never stopped. Priority alone decides, not which task is on show. Under the Curtain all run at full speed; in a call none does, the Curtain up or not.
 
+At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, from the new-task box, a quick note or Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends, when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. **Start now** in its menu, or Start in its conversation, starts it over the limit. Never held: a message to a task already started, a routine's run, a start from a phone, a task on another machine. A lower limit stops nothing that runs.
+
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off, See, and See and act. See shows agents its windows' titles in `windows`; Off hides them; See and act grants no more than See until agents have a tool that acts on the desktop. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
 `1 page behind`, beside a robot in amber, says an agent is using a web page that is not on show: the page stays live there (it takes the agent's clicks and keys, loads and runs) while the agent's turn runs, at most 5 minutes after its last use of it; for an agent whose turns Taloplex does not see, 1 minute. Then it is hidden, as any page not on show. The hover names the workspaces; a click goes to the page used last, where its header's robot at Off ends it.
@@ -1991,6 +1993,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `awake` | Stay awake: `auto` (while an agent works or a run is due within 12 hours, on the adapter) or `off`. A timed On is not kept | `auto` |
 | `awake_unlocked` | Stay awake keeps the display on and the screen from locking while it holds; `false`: only sleep is stopped, the screen free to lock | `false` |
 | `call_mode` | [Call mode](#status-bar): `auto` (what agents run gives way while another app uses a microphone) or `off`. An On is not kept | `auto` |
+| `max_running_tasks` | The most tasks whose agents work at once on this Mac: `{"working": 5, "curtain": 10}`, `curtain` while the Curtain is up, `working` otherwise and in a call. One you start over it [waits for room](#status-bar) under Later. `0`: no limit | 5 and 10 |
 | `curtain_noted` | The Curtain's one-time note (it is not a lock: Force Quit gets past it, ⌃⌘Q locks your Mac) was shown. Written when the first Curtain is drawn; `false` shows it again | `false` |
 | `sessions_range` | Which sessions Elsewhere lists: `today`, `week` (7 days), `month` (30 days) or `all`. Set by hand: nothing on screen picks it | `week` |
 | `capture_key` | The key that captures the pane in use, from any app: modifiers (`ctrl`, `alt`, `cmd`, `shift`) and a key, with `-` between them. `"off"`: no key. `OTTOSPACE_CAPTURE_KEY` wins over it. Not `ctrl-alt-space`: macOS uses it to change the input source | `ctrl-alt-cmd-space` |
@@ -3150,6 +3153,8 @@ first brainstorm:
 [session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it from its row in the conversation, to tasks Taloplex runs only (Copy for the rest); fenced as another agent's, drawn as its own message in both transcripts. Built.
 
 [routines.md](ai/routines.md): routines and agents from ottobot, in stages, toward Taloplex subsuming it.
+
+[max-running.md](ai/max-running.md): at most so many tasks at once; the rest wait for room under Later.
 
 [later.md](ai/later.md): one Later, always with a When (a time, spare usage, when it needs you, someday), replacing Snooze, Captured and On hold; resuming after a usage limit; Routines' Schedule; the check log. Design note, not built.
 

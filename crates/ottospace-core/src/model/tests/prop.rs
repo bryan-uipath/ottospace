@@ -2275,6 +2275,10 @@ const MAKERS: &[Make] = &[
         let heavy = (0..g.rng.below(5)).map(|n| (n as u32, g.owner())).collect();
         Action::WorkHeard { heavy, busy: g.rng.coin() }
     },
+    |g| {
+        let (working, curtain) = (g.rng.below(3), g.rng.below(4));
+        Action::MaxRunning { limits: crate::model::room::Limits { working, curtain } }
+    },
     |g| Action::WorkPush { work: g.rng.below(6) as u32 },
     |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
@@ -10284,13 +10288,20 @@ impl Run {
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or any start of an armed task, which spends its arm.
                     let spent = arms.len() < later_before.len();
-                    ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
+                    // What the user asked the dispatcher to start, over the limit: filed for room.
+                    let asked = origin == Origin::System
+                        && matches!(action, Action::AskRouted { .. })
+                        && !m.room_line().is_empty();
+                    ensure!(
+                        fired || spent || asked || origin == Origin::User,
+                        "{origin:?}'s {action:?} wrote the arms"
+                    );
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
                     // Only the user's own ↵ with a time on the clock arms one more.
                     let files =
                         origin == Origin::User && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter);
                     ensure!(
-                        arms.len() <= later_before.len() + usize::from(files),
+                        arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"
                     );
                 }
@@ -12088,6 +12099,7 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
+            _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",

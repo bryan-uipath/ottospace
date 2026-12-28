@@ -12803,6 +12803,47 @@ fn a_task_filed_for_later_starts_in_the_new_worktree_its_box_chose() {
     });
 }
 
+/// `max_running_tasks`: the user's ⌘↵ over it files the task to wait for room, its row saying its place; it starts
+/// by itself once one ends, and Start now in its menu starts one over the limit.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
+    let root = support::temp(&format!("ottospace-e2e-max-running-{}", std::process::id()));
+    let (bin, sessions) = (root.join("bin"), root.join("sessions"));
+    fake_agents(&bin, &sessions);
+    let settings = json!({"repos": [], "conversation_view": "terminal", "max_running_tasks": {"working": 1}});
+    let home = user_folder("max-running", &settings.to_string());
+    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
+    let otto = Otto::launch_with("max-running", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let task = |o: &Otto, id: usize| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"][id - 1].clone();
+    let runs = |o: &Otto, id: usize| {
+        let task = task(o, id);
+        (task["state"] == "running" && task["later"].is_null()).then_some(())
+    };
+    for name in ["o n e", "t w o", "t h r e e"] {
+        otto.user_key("cmd-n");
+        otto.user_key(&format!("{name} cmd-enter"));
+        otto.wait_for("one at work", |o| runs(o, 1));
+    }
+    for id in [2, 3] {
+        assert_eq!(task(&otto, id)["later"]["when"], "room", "{}", task(&otto, id));
+    }
+    let notice = otto.call(json!({"cmd": "state"}))["notice"].clone();
+    assert_eq!(notice, "Later · starts when there's room · 1 running");
+    otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "needs_you"}));
+    otto.wait_for("the next in line at work", |o| runs(o, 2));
+    assert_eq!(task(&otto, 3)["later"]["when"], "room");
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let p = at(otto.control("task:3"), 0.3, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    assert_eq!(otto.drawn()["row_menu"]["items"][0]["label"], "Start now");
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.wait_for("the third at work, over the limit", |o| runs(o, 3).and_then(|()| runs(o, 2)));
+}
+
 /// Where's list in the new-task box: its Existing branch tab, clicked, lists the repository's checkouts by branch,
 /// the list still open; the one taken is where ↵ starts the agent. A client's click changes nothing.
 #[test]

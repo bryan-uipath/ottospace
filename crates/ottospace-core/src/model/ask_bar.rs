@@ -1118,11 +1118,18 @@ impl Model {
         self.ask_fresh(task);
         // Read before it starts: its new worktree, once made, is what it is in.
         let detail = self.ask_where(task);
-        let started = !later && !lost && self.ask_start(task, effects);
+        // Over the most that run at once, it waits its turn (`room`).
+        let held = !later && !lost && self.over_limit(task);
+        if held {
+            let fresh = self.tasks.get(task).and_then(|task| task.fresh.clone());
+            self.later_set(task, crate::later::Later::room(fresh), effects);
+        }
+        let started = !later && !lost && !held && self.ask_start(task, effects);
         let title = self.named(&Subject::Task(task));
         let said = match (started, later) {
             (true, _) => format!("Started {title}"),
             (false, true) => format!("Filed for later: {title}"),
+            (false, false) if held => format!("Filed {title}: starts when there's room"),
             (false, false) if lost => format!("Filed {title}: its machine is gone"),
             (false, false) => format!("Filed {title}: no agent could start it"),
         };
@@ -2057,6 +2064,26 @@ mod tests {
         );
         offer(&mut m, Offer::Open);
         assert_eq!((m.ask_bar.is_none(), m.talk.as_ref().map(|t| t.task.task())), (true, Some(Some(2))));
+    }
+
+    #[test]
+    fn a_dispatched_task_over_the_limit_waits_for_room() {
+        let mut m = with_repos();
+        m.later.read = true;
+        m.limits = crate::model::room::Limits { working: 1, curtain: 1 };
+        m.update(Action::OpenCompose { text: "one".into() }.sent_by(Origin::User));
+        m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::User));
+        assert_eq!(m.running_here(), 1);
+        submit(&mut m, "fix the flaky test in app");
+        let filed = r#"{"do":"new_task","title":"Fix the flaky test","text":"fix the flaky test","repo":"app"}"#;
+        let filed = routed(&mut m, 1, filed);
+        let effects = file(&mut m, &filed);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. } | Effect::StartAgent { .. })));
+        assert_eq!(said(&m), Some("Filed Fix the flaky test: starts when there's room"));
+        // Room: it starts in the worktree it was filed for.
+        m.limits.working = 2;
+        let effects = m.update(Action::Tick { now: m.now + 1 }.sent_by(Origin::System));
+        assert!(effects.iter().any(|e| matches!(e, Effect::AddWorktree { fresh: true, .. })), "{effects:?}");
     }
 
     #[test]
