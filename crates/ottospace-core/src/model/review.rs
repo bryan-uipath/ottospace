@@ -87,7 +87,7 @@ impl Model {
             }
         };
         let change = std::sync::Arc::make_mut(change);
-        change.listing = listing;
+        (change.listing, change.moved) = (listing, false);
         change.relight();
         self.review_followed(&root, effects);
     }

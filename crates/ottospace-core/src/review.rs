@@ -655,6 +655,8 @@ pub struct Change {
     pub local: Option<(Vec<File>, bool)>,
     /// The commit checked out then.
     pub(crate) local_head: Option<String>,
+    /// Another commit is checked out since `listing` was read: it is being read again.
+    pub(crate) moved: bool,
     /// What the code view's city lights: `files`, and `local` with them.
     pub(crate) lit: Vec<File>,
 }
@@ -669,6 +671,7 @@ impl Default for Change {
             asking: 0,
             local: None,
             local_head: None,
+            moved: false,
             lit: Vec::new(),
         }
     }

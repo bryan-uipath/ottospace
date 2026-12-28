@@ -222,10 +222,7 @@ fn edits(patch: review::Patch, lines: usize) -> Edits {
 
 /// Whether git has no `rel` to compare the file in `top` with: not tracked, or nothing committed yet.
 fn is_new(top: &Path, rel: &str) -> bool {
-    let mut git = crate::child::git_read(top);
-    git.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "-z", "--", rel]);
-    let said = crate::child::run(git, TIMEOUT, 64 * 1024).ok().filter(|said| said.ok);
-    said.is_some_and(|said| said.out.is_empty() || head(top, Instant::now() + TIMEOUT, &|| false).is_none())
+    crate::viewer::untracked(top, rel) || head(top, Instant::now() + TIMEOUT, &|| false).is_none()
 }
 
 /// The file `rel` as it is now, with its edits since `base` (the reviewed change), else since the
@@ -283,7 +280,7 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
         Some((ancestor, head)) => ["-M", ancestor.as_str()].into_iter().chain(head.as_deref()).collect(),
         None => vec!["HEAD"],
     };
-    let show = crate::viewer::Show { space: true, whole: false, filters: true };
+    let show = crate::viewer::Show { space: true, whole: false, filters: false };
     let patch = crate::child::git_unfiltered(&top).map(|git| crate::viewer::patch_by(git, &between, &rels, show));
     let edits = match patch {
         Some(Ok(patch)) if !patch.gone => edits(patch, lines),

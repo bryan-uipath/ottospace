@@ -497,6 +497,7 @@ impl Workspace {
             || change.is_some_and(|change| change.head.is_none() && matches!(change.local, Some((_, true))));
         let says = match listing {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
+            Some(Listing::Unread) => self.model.unread_why(dir),
             // With no base, what is not committed is there all the same.
             Some(_) if !files.is_empty() => {
                 let (n, more) = (files.len(), if cut { "+" } else { "" });
@@ -504,7 +505,6 @@ impl Workspace {
                 format!("{} of {n}{more} {noun} read · +{added} −{removed}", self.model.rail_done())
             }
             Some(Listing::NoBase) => "No base branch to compare with".into(),
-            Some(Listing::Unread) => self.model.unread_why(dir),
             Some(Listing::Read { .. }) => "No changes from the base".into(),
         };
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center();

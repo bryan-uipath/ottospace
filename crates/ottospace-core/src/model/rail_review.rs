@@ -217,6 +217,8 @@ impl Model {
         }
         let change = std::sync::Arc::make_mut(change);
         if change.local.is_some() && change.local_head != head {
+            // With no base there is nothing to read again.
+            change.moved = !change.asked.is_empty();
             change.asked.clear();
         }
         (change.local, change.local_head) = (now, head);
@@ -224,12 +226,17 @@ impl Model {
     }
 
     /// The open diff's file is in the other group alone now (committed since, or another pull request picked):
-    /// that is its diff.
+    /// that is its diff, once no comment is being typed on this one.
     fn settle_rail_area(&mut self) {
+        if self.typed_comment(RAIL).is_some() {
+            return;
+        }
         let Some((open, change)) = self.rail_open().zip(self.city_change(At::Rail)) else { return };
         let has = |files: &[File]| files.iter().any(|file| file.path == open.path);
         // Each group once it is read: one still being read has none of its files yet.
-        let read = matches!(change.listing, Listing::Read { .. }) && (change.local.is_some() || change.head.is_some());
+        let read = matches!(change.listing, Listing::Read { .. })
+            && !change.moved
+            && (change.local.is_some() || change.head.is_some());
         let area = match (has(change.local_files()), has(change.files())) {
             (true, false) => Area::Uncommitted,
             (false, true) => Area::Branch,
@@ -378,6 +385,13 @@ impl Model {
         let seen = self.rail_seen(open.area, &open.path);
         let pinned = open.pinned.as_ref() == Some(&seen);
         let now = self.rail_base(open.area, &open.path).filter(|_| !pinned);
+        // Not uncommitted any more: it stays while a comment is typed on it, or until its commit is read.
+        if now.is_none() && !pinned && open.area == Area::Uncommitted {
+            let moved = self.city_change(At::Rail).is_some_and(|change| change.moved);
+            if moved || self.typed_comment(RAIL).is_some() {
+                return None;
+            }
+        }
         let base = now.or(self.viewer(RAIL)?.base.clone())?;
         Some(Reads { path: joined(&open.root, &open.path), base, seen, spaceless: self.whitespace_ignored() })
     }
@@ -557,11 +571,14 @@ impl Model {
         self.rail_file_first();
     }
 
-    /// Another pull request's change came: the open file not in it, its first not read is open instead.
+    /// Another pull request's change came: the open file not in it, its first not read is open instead; with no
+    /// file in it, none.
     pub(super) fn rail_follow(&mut self, root: &str) {
         let path = self.rail_open().filter(|open| open.root == root).map(|open| open.path.clone());
         let Some((path, (_, files))) = path.zip(self.rail_change()) else { return };
-        if !files.iter().any(|(_, file)| file.path == path) {
+        if files.is_empty() {
+            self.side_rail.reading.open = None;
+        } else if !files.iter().any(|(_, file)| file.path == path) {
             self.rail_file_first();
         }
     }
@@ -1523,6 +1540,39 @@ mod tests {
         assert_eq!(page(&m).1, Some("a.rs"));
     }
 
+    /// Its file is in both groups, or a comment is being typed on it: nothing of it goes before the commit is read.
+    #[test]
+    fn a_commit_keeps_the_open_diff_and_the_comment_typed_on_it() {
+        let mut m = reading();
+        listed(&mut m, vec![file("a.rs")]);
+        local(&mut m, "1", vec![file("a.rs")]);
+        open(&mut m, "a.rs");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        local(&mut m, "2", vec![]);
+        assert_eq!((m.rail_is_local(), m.rail_reads()), (true, None), "the branch's files are the last commit's");
+        listed(&mut m, vec![File { seen: "2".into(), ..file("a.rs") }]);
+        assert_eq!((m.rail_is_local(), m.rail_reads().unwrap().seen), (false, "2".into()));
+
+        local(&mut m, "2", vec![file("a.rs")]);
+        step(&mut m, Step::File { path: "a.rs".into(), local: true });
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        let (path, text) = (format!("{APP}/a.rs"), vec!["fn a() {"; 90].join("\n").into());
+        let text = Action::ViewerText { pane: RAIL, path: path.clone(), file: path, text, stamp: None };
+        m.update(text.sent_by(Origin::System));
+        step(&mut m, Step::Keys { on: true });
+        for key in ["j", "c"] {
+            m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+        }
+        assert!(m.rail_writing());
+        local(&mut m, "3", vec![]);
+        listed(&mut m, vec![file("a.rs")]);
+        assert_eq!((m.rail_writing(), m.rail_is_local(), m.rail_reads()), (true, true, None));
+        m.update(Action::MarkCancel.sent_by(Origin::User));
+        assert_eq!((m.rail_writing(), m.rail_is_local()), (false, false));
+    }
+
     /// What is not committed is on what is checked out: another pull request of the stack has none of it.
     #[test]
     fn another_pull_request_picked_has_nothing_uncommitted() {
@@ -1565,6 +1615,15 @@ mod tests {
         assert_eq!(m.city_at(At::Rail).unwrap().changes.len(), 1);
         step(&mut m, Step::File { path: "a.rs".into(), local: true });
         assert!(!m.rail_is_local());
+        // Read again with nothing in it: no diff of what is checked out stays.
+        m.update(Action::ChangesPr { root: APP.into(), number: None }.sent_by(Origin::User));
+        answer(&mut m, vec![]);
+        assert!(m.rail_is_local());
+        m.update(Action::ChangesPr { root: APP.into(), number: Some(1) }.sent_by(Origin::User));
+        answer(&mut m, vec![]);
+        assert_eq!((m.rail_reads(), m.rail_diff().map(|(path, _)| path)), (None, None));
+        answer(&mut m, vec![file("a.rs")]);
+        open(&mut m, "a.rs");
         // Back: there again, the file open in it, once the branch's change is read.
         m.update(Action::ChangesPr { root: APP.into(), number: None }.sent_by(Origin::User));
         assert!(!m.rail_is_local());

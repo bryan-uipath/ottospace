@@ -808,6 +808,8 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
     let revs: Option<&[&str]> = match base.base.as_str() {
         review::STAGED => Some(&["-M", "--cached", "HEAD"]),
         review::UNSTAGED => Some(&["-M"]),
+        // Nothing committed yet: from nothing.
+        review::UNCOMMITTED if head_commit(&top).is_none() => Some(&["-M", EMPTY_TREE]),
         review::CONFLICTED | review::UNCOMMITTED => Some(&["-M", "HEAD"]),
         name if review::base_ref(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
@@ -834,14 +836,12 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
             // Read ahead of any click: by no filter the repository names.
             let local = base.base == review::UNCOMMITTED;
             let show = Show { filters: !local, ..show };
-            match git_diff(&top, revs, &rels, path, show, whole) {
-                // A new file: all of it.
-                (Read::NoChange, None) if local && untracked(&top, rel) => {
-                    match git_diff(&top, &[NO_INDEX], &["/dev/null", rel], path, show, &Whole::default()) {
-                        (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
-                        read => read,
-                    }
-                }
+            let mut found = git_diff(&top, revs, &rels, path, show, whole);
+            // A new file: all of it.
+            if local && matches!(found, (Read::NoChange, None)) && untracked(Path::new(&top), rel) {
+                found = git_diff(&top, &[NO_INDEX], &["/dev/null", rel], path, show, &Whole::default());
+            }
+            match found {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
                     (read, Some(Loaded::Diff(review::Patch { head, ..patch }, marks)))
@@ -854,11 +854,14 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
 }
 
 /// Whether git does not track `rel` in the checkout at `top`.
-fn untracked(top: &str, rel: &str) -> bool {
-    let mut git = crate::child::git_read(Path::new(top));
+pub(super) fn untracked(top: &Path, rel: &str) -> bool {
+    let mut git = crate::child::git_read(top);
     git.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "--others", "-z", "--", rel]);
     crate::child::run(git, DIFF_TIME, 64 * 1024).is_ok_and(|said| said.ok && !said.out.is_empty())
 }
+
+/// Git's own name for a tree with nothing in it, in every SHA-1 repository.
+pub(super) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// `git diff` of two files, in no repository.
 const NO_INDEX: &str = "--no-index";
@@ -936,7 +939,8 @@ pub(super) fn patch_by(
 ) -> Result<review::Patch, Read> {
     if !show.filters {
         // Into no submodule either: its own config names programs too.
-        diff.args(["-c", "diff.submodule=short"]);
+        // Nor is the index written: an agent's `git add` may be at it.
+        diff.args(["-c", "diff.submodule=short", "-c", "diff.autoRefreshIndex=false"]);
     }
     // A fixed argv; the paths literal pathspecs, never patterns.
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
@@ -1003,7 +1007,8 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show, who
 fn moves_of(top: &str, revs: &[&str], space: bool) -> Option<Moves> {
     let mut diff = crate::child::git_unfiltered(Path::new(top))?;
     // Paths as they are, whatever the user's git says of them.
-    diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff"]);
+    diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.quotePath=false"]);
+    diff.args(["-c", "diff.autoRefreshIndex=false", "diff", "--no-color", "--no-ext-diff"]);
     diff.args(["--no-textconv", "--ignore-submodules=all"]);
     diff.args(["--src-prefix=a/", "--dst-prefix=b/", "--no-renames", "-U1"])
         .args((!space).then_some("-w"))
@@ -5378,6 +5383,11 @@ mod tests {
         git(&["init", "-q", "-b", "main"]);
         fs::write(top.join("c.rs"), "made-up\n").expect("a file");
         git(&["add", "."]);
+        // Nothing committed yet: all of it.
+        let root = top.to_string_lossy().into_owned();
+        let first = review::Base { root: root.clone(), base: review::UNCOMMITTED.into(), ..Default::default() };
+        let read = read_base_diff(&format!("{root}/c.rs"), &first, &[root.clone()], true).0;
+        assert!(matches!(read, Read::Diff { added: 1, .. }), "{read:?}");
         git(&["commit", "-q", "-m", "one"]);
         git(&["checkout", "-q", "-b", "other"]);
         fs::write(top.join("c.rs"), "made-up other\n").expect("an edit");

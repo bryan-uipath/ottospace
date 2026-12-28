@@ -60,8 +60,8 @@ impl Model {
             return None;
         }
         let change = self.own_folder(At::Rail).and_then(|root| self.changes.get(root));
-        let files = || change.into_iter().flat_map(|change| change.files().iter().chain(change.local_files()));
-        let lines = (files().map(|f| f.added).sum(), files().map(|f| f.removed).sum());
+        let files = change.map_or(&[][..], |change| &change.lit);
+        let lines = (files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());
         Some(CodeButton { on: self.code_open(), lines: Some(lines).filter(|lines| *lines != (0, 0)) })
     }
 

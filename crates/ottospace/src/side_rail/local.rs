@@ -2,7 +2,7 @@
 //! every few seconds: an agent at work changes it all the time.
 
 use std::io::Read as _;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -41,24 +41,44 @@ fn read(root: &str, roots: &[String]) -> Found {
     let Some(top) = crate::explorer_pane::listed_top(root, roots) else { return (None, None, false) };
     // Before the files: one committed meanwhile is seen at the next read.
     let head = child::git_head(&top);
-    let Some((files, cut)) = changed(&top) else { return (head, None, false) };
+    let Some((files, cut)) = changed(&top, head.is_some()) else { return (head, None, false) };
     (head, Some(files), cut)
 }
 
-fn changed(top: &Path) -> Option<(Vec<File>, bool)> {
+/// `committed`: there is a commit to compare with; none yet: from nothing.
+fn changed(top: &Path, committed: bool) -> Option<(Vec<File>, bool)> {
     let mut diff = child::git_unfiltered(top)?;
-    diff.env("GIT_NO_LAZY_FETCH", "1").args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
-    diff.args(["--ignore-submodules=dirty", "-M", "--raw", "--no-abbrev", "--numstat", "-z", "HEAD", "--"]);
+    // The index is never written: an agent's `git add` may be at it.
+    diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "diff.autoRefreshIndex=false"]);
+    diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
+    diff.args(["--ignore-submodules=dirty", "-M", "--raw", "--no-abbrev", "--numstat", "-z"]);
+    diff.args([if committed { "HEAD" } else { crate::viewer::EMPTY_TREE }, "--"]);
     let mut new = child::git_read(top);
     new.args(["ls-files", "--others", "--exclude-standard", "-z"]);
-    let said = |git| child::run(git, TIME, MOST).ok().filter(|said| said.ok && (said.out.len() as u64) < MOST);
-    let (mut files, mut cut) = parse_change(&said(diff)?.out);
-    let new = said(new)?.out;
-    let stamp = |path: &str| std::fs::symlink_metadata(top.join(path)).ok().and_then(crate::repos::stamp);
-    // Git has no id of a file as saved: its time and size.
-    for file in &mut files {
-        file.seen += &format!(" {:?}", stamp(&file.path));
-    }
+    let diff = child::run(diff, TIME, MOST).ok().filter(|said| said.ok && (said.out.len() as u64) < MOST)?;
+    let (mut files, mut cut) = parse_change(&diff.out);
+    // The new ones too many, or not read: what git has is listed all the same, cut.
+    let new = child::run(new, TIME, MOST).ok().filter(|said| said.ok || said.out.len() as u64 >= MOST);
+    cut |= new.as_ref().is_none_or(|said| said.out.len() as u64 >= MOST);
+    let new = new.map(|said| said.out).unwrap_or_default();
+    // The last may be cut short.
+    let new = new.rsplit_once('\0').map_or("", |(whole, _)| whole);
+    // Git has no id of a file as saved: its times and size.
+    let stamp = |path: &str| {
+        let meta = std::fs::symlink_metadata(top.join(path)).ok()?;
+        Some((meta.ctime(), meta.ctime_nsec(), crate::repos::stamp(meta)?))
+    };
+    files.retain_mut(|file| {
+        let raw: Vec<&str> = file.seen.split(' ').collect();
+        let [mode, now, id, ..] = raw[..] else { return false };
+        // Saved again as it was: git lists it, no line of it changed.
+        let lines = file.added + file.removed > 0 || file.binary;
+        let same = file.status == Status::Modified && mode == now && !lines;
+        // Not its id in the index: `git add` changes no file.
+        let id = if file.status == Status::Added { "" } else { id };
+        file.seen = format!("{id} {} {:?}", file.from.as_deref().unwrap_or_default(), stamp(&file.path));
+        !same
+    });
     let mut left = COUNTED_ALL;
     for path in new.split_terminator('\0') {
         // Taken out of the index alone: git has it as removed.
@@ -69,7 +89,7 @@ fn changed(top: &Path) -> Option<(Vec<File>, bool)> {
             cut = true;
             break;
         }
-        let seen = format!("? {:?}", stamp(path));
+        let seen = format!("  {:?}", stamp(path));
         let (added, binary) = lines(&top.join(path), &mut left);
         let (path, from) = (path.to_string(), None);
         files.push(File { path, from, status: Status::Added, added, removed: 0, commits: 0, seen, binary });
@@ -139,15 +159,16 @@ impl Workspace {
 mod tests {
     use super::*;
 
+    struct Gone(std::path::PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     #[test]
     fn what_is_not_committed_is_staged_not_staged_and_new_together() {
         let dir = std::env::temp_dir().join(format!("ottospace-local-{}", std::process::id()));
-        struct Gone(std::path::PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
         std::fs::create_dir_all(&dir).expect("a folder");
         let _gone = Gone(dir.clone());
         let top = dir.canonicalize().expect("resolved");
@@ -191,5 +212,45 @@ mod tests {
             ("out.rs", Status::Removed, 0, 1, false),
         ];
         assert_eq!(says, all);
+
+        // A save that changes nothing: not listed, and the index is not written for it.
+        let index = || std::fs::metadata(top.join(".git/index")).expect("there").modified().expect("a time");
+        let seen = || {
+            let mut seen: Vec<_> = read(&root, std::slice::from_ref(&root)).1.expect("read");
+            seen.sort_by(|a, b| a.path.cmp(&b.path));
+            seen.into_iter().map(|file| (file.path, file.seen)).collect::<Vec<_>>()
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        write("kept.rs", "one\n");
+        let was = (index(), seen());
+        assert_eq!((was.1.len(), index()), (6, was.0));
+        // Staged: as it was. Saved with its time set back: another.
+        git(&["add", "both.rs", "new.rs"]);
+        assert_eq!(seen(), was.1);
+        let old = std::fs::metadata(top.join("both.rs")).expect("there").modified().expect("a time");
+        write("both.rs", "one\ntwo\nTHREE\n");
+        let file = std::fs::File::options().write(true).open(top.join("both.rs")).expect("open");
+        file.set_modified(old).expect("set");
+        assert_ne!(seen()[0], was.1[0]);
+    }
+
+    #[test]
+    fn with_nothing_committed_yet_every_file_is_listed() {
+        let dir = std::env::temp_dir().join(format!("ottospace-unborn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let _gone = Gone(dir.clone());
+        let top = dir.canonicalize().expect("resolved");
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git").arg("-C").arg(&top).args(args).output();
+            assert!(done.expect("git runs").status.success(), "{args:?}");
+        };
+        git(&["init", "-q"]);
+        std::fs::write(top.join("a.rs"), "one\n").expect("a file");
+        git(&["add", "a.rs"]);
+        std::fs::write(top.join("b.rs"), "one\n").expect("a file");
+        let root = top.to_string_lossy().into_owned();
+        let (head, files, _) = read(&root, std::slice::from_ref(&root));
+        let paths: Vec<_> = files.expect("read").into_iter().map(|file| (file.path, file.added)).collect();
+        assert_eq!((head, paths), (None, vec![("a.rs".into(), 1), ("b.rs".into(), 1)]));
     }
 }
