@@ -1,10 +1,9 @@
-//! Which theme is in use (`themes` flag, the `theme` setting): one of ours or a bundled one at once, a
+//! Which theme is in use (the `theme` setting): one of ours or a bundled one at once, a
 //! file or an installed VS Code extension's once the shell has read it. One that cannot be used keeps the theme in use and is said as a
 //! problem of `settings.json`. Design: `docs/ai/theming.md`.
 
 use super::{Effect, Model};
 use crate::commands::ThemeChoice;
-use crate::features::Feature;
 use crate::theme::Theme;
 use crate::theme_vscode::{self, File, Installed, Kind};
 
@@ -131,7 +130,7 @@ pub(super) struct Themes {
     pub(super) set: Option<Setting>,
     /// macOS is light now (`Action::SystemLook`).
     system_light: bool,
-    /// What was last followed: that of `set` for now, or none with the flag off.
+    /// What was last followed: that of `set` for now, or none without a setting.
     followed: Option<Choice>,
     /// In use, and its name: a file's as the settings write it.
     theme: Theme,
@@ -196,10 +195,9 @@ impl Model {
     }
 
     /// Uses the theme the settings name, after a good read of them (`read`: its file is read again, it may
-    /// be another now) or a flag's turn.
+    /// be another now) or as macOS turns.
     pub(super) fn theme_follow(&mut self, read: bool, effects: &mut Vec<Effect>) {
-        let set = self.themes.set.as_ref().filter(|_| self.features.on(Feature::Themes));
-        let wanted = set.map(|set| set.now(self.themes.system_light).clone());
+        let wanted = self.themes.set.as_ref().map(|set| set.now(self.themes.system_light).clone());
         let same = wanted == self.themes.followed;
         self.themes.followed.clone_from(&wanted);
         if !same {
@@ -385,13 +383,8 @@ mod tests {
         m.update(Action::ThemeRead { of: Choice::File("~/mine.json".into()), theme }.sent_by(Origin::System))
     }
 
-    fn turn(m: &mut Model, on: bool) -> Vec<Effect> {
-        let features = m.features.clone().with(Feature::Themes, on);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System))
-    }
-
     #[test]
-    fn a_named_theme_is_used_at_once_and_ours_again_without_it_or_its_flag() {
+    fn a_named_theme_is_used_at_once_and_ours_again_without_it() {
         for (name, text) in BUNDLED {
             let made = File::parse(text).unwrap().theme(None).unwrap();
             for ground in [theme::BACKGROUND, theme::RAISED] {
@@ -405,11 +398,9 @@ mod tests {
         assert_eq!(read(&mut m, r#"{"theme": "Dracula", "opacity": 0.9}"#), [], "in use already");
         assert_eq!(ground(&read(&mut m, r#"{"theme": "Dark Modern"}"#)), Some(0x1f1f1f));
         assert_eq!(m.theme_name(), "Dark Modern");
-        assert_eq!((ground(&turn(&mut m, false)), m.theme_name()), (Some(0x09090b), OURS));
-        assert_eq!(ground(&turn(&mut m, true)), Some(0x1f1f1f));
         assert_eq!(ground(&read(&mut m, r#"{"theme": "ottospace light"}"#)), Some(0xffffff));
         assert!(m.theme_light());
-        assert_eq!(ground(&read(&mut m, "{}")), Some(0x09090b));
+        assert_eq!((ground(&read(&mut m, "{}")), m.theme_name()), (Some(0x09090b), OURS));
         assert_eq!(read(&mut m, r#"{"theme": "Drakula"}"#), []);
         let said = m.settings_line().unwrap();
         assert!(
@@ -431,7 +422,6 @@ mod tests {
         assert_eq!((ground(&file(&mut m, Ok(text))), m.theme_name()), (Some(0x101820), "~/mine.json"));
         assert_eq!(read(&mut m, mine), ask, "it may be another now");
         assert_eq!(file(&mut m, Ok(text)), [], "the same");
-        assert_eq!(turn(&mut m, true), [], "no read for a flag that did not turn");
         read(&mut m, r#"{"theme": "Dracula"}"#);
         assert_eq!(file(&mut m, Ok(text)), [], "not asked for now");
         assert_eq!(m.theme_name(), "Dracula");
@@ -441,7 +431,7 @@ mod tests {
     fn a_bad_files_problem_is_said_once_until_mended_or_not_asked_for() {
         let mine = r#"{"theme": {"file": "~/mine.json"}}"#;
         let said = "settings.json: theme: no such file";
-        for undo in ["", "{}", r#"{"theme": "ottospace"}"#] {
+        for undo in ["{}", r#"{"theme": "ottospace"}"#] {
             let mut m = Model::default();
             read(&mut m, r#"{"theme": "Dracula"}"#);
             read(&mut m, mine);
@@ -455,8 +445,8 @@ mod tests {
             read(&mut m, mine);
             file(&mut m, Err("no such file"));
             assert_eq!(m.notice_hidden.len(), 1);
-            // Named no more, or the flag off: ours again, nothing said.
-            let gone = if undo.is_empty() { turn(&mut m, false) } else { read(&mut m, undo) };
+            // Named no more: ours again, nothing said.
+            let gone = read(&mut m, undo);
             assert_eq!((ground(&gone), m.settings_line()), (Some(0x09090b), None), "{undo}");
             assert!(m.notice_hidden.is_empty());
         }
@@ -488,13 +478,6 @@ mod tests {
         user(&mut m, Action::PaletteThemes);
         assert!(user(&mut m, Action::PaletteChoose { index: Some(3) }).contains(&write));
         assert_eq!((ground(&read(&mut m, r#"{"theme": "Dracula"}"#)), m.theme_name()), (Some(0x282a36), "Dracula"));
-
-        // The flag off: the list goes with its preview, and opens no more.
-        user(&mut m, Action::PaletteThemes);
-        user(&mut m, Action::PaletteMove { delta: -1 });
-        assert_eq!((ground(&turn(&mut m, false)), m.palette.is_none()), (Some(0x09090b), true));
-        user(&mut m, Action::PaletteThemes);
-        assert!(m.palette.is_none());
     }
 
     #[test]
@@ -621,10 +604,6 @@ mod tests {
             m.theme_choose(choice, &mut effects);
             assert_eq!(effects, [Effect::SaveTheme { theme: Choice::Named(LIGHT), light }]);
         }
-        turn(&mut m, false);
-        assert_eq!(look(&mut m, true), [], "the flag is off");
-        turn(&mut m, true);
-        assert_eq!(m.theme_name(), "GitHub Light");
         // One theme stays as it is.
         read(&mut m, r#"{"theme": "Dracula"}"#);
         assert_eq!(look(&mut m, false), []);

@@ -181,7 +181,7 @@ impl Workspace {
         };
         // A read begun before it was written does not list it.
         self.projects.last = None;
-        self.dispatch(Action::AskIdeaFiled { ask, filed }, Origin::System, window, cx);
+        self.dispatch(Action::AskIdeaFiled { ask, text: text.into(), filed }, Origin::System, window, cx);
         cx.notify();
     }
 

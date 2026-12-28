@@ -25,10 +25,24 @@ impl Model {
                     DRAFT => self.profile_rules.is_none() && self.quick_look.is_none(),
                     _ => self.keys_to_pane(),
                 };
-                let editor = || self.keyboard_editor().filter(|id| bare(*id));
-                self.keyboard_terminal().map(Target::Terminal).or_else(|| editor().map(Target::Editor))
+                let editor = || match self.keyboard_editor() {
+                    Some(id) => bare(id).then_some(Target::Editor(id)),
+                    None => self.dictate_unfocused(),
+                };
+                self.keyboard_terminal().map(Target::Terminal).or_else(editor)
             }
         }
+    }
+
+    /// No box, terminal or file has the keyboard: the open conversation's, so talking needs no click
+    /// first. A web page with the keyboard keeps its ⌥ chords.
+    fn dictate_unfocused(&self) -> Option<Target> {
+        let open = self.talk.as_ref().is_some_and(|talk| talk.open);
+        let over = self.keys || self.focus_edit.is_some() || self.profile_rules.is_some();
+        let free = open && self.mode() == super::Mode::Normal && !over && self.keyboard_web().is_none();
+        let reply = self.shown_draft_chat().filter(|_| free).map(|chat| Target::Reply(chat.subject.clone()));
+        // Not while its draft is in the editor: the box takes no words then.
+        reply.filter(|target| self.dictate_open(target))
     }
 
     /// Whether `target` can still take the words: its box open, its terminal or editor there and on
@@ -72,6 +86,12 @@ impl Model {
                         on.as_said = shift;
                     }
                 }
+                // Over Ask's card, which says so: the words go on into the open task's box instead.
+                Some(Press::HandsFree) if self.dictate_from_ask() => {
+                    if let Some(on) = &mut self.dictation {
+                        (on.press, on.as_said) = (Press::Held { since: at }, shift);
+                    }
+                }
                 Some(Press::HandsFree) => self.dictate_stop(true, effects),
                 Some(_) => {}
             },
@@ -94,7 +114,7 @@ impl Model {
             // ⌘⌘: Ask listens at once, hands-free, in place of what it showed; again, or with any
             // dictation on, it stops and keeps. Under the curtain nobody says anything as the user.
             Action::SayToggle { .. } if self.curtain.is_some() => {}
-            Action::SayToggle { id, at } => match press {
+            Action::SayToggle { id, at, unseen } => match press {
                 None => {
                     self.ask_bar_listen(effects);
                     self.dictation = Some(On::new(id.clone(), Target::Ask, Press::HandsFree, at));
@@ -102,6 +122,8 @@ impl Model {
                     self.ask_warm(effects);
                 }
                 Some(Press::Closing) => {}
+                // Pressed again before its card is seen: it was to open it, never to close it.
+                Some(_) if self.said_again(at, unseen) => {}
                 Some(_) => self.dictate_stop(true, effects),
             },
             Action::DictateCancel => {
@@ -181,6 +203,31 @@ impl Model {
         }
     }
 
+    /// A held key was a chord's (⌥B): nothing heard is kept, but what was said to Ask before it is.
+    pub fn dictate_chord(&self, at: u64) -> Action {
+        match self.dictation.as_ref().filter(|on| on.from_ask) {
+            Some(on) => Action::DictateToggle { id: on.id.clone(), at },
+            None => Action::DictateCancel,
+        }
+    }
+
+    /// Ask listens over an open task's box: its card closes and the box takes the words. False: not so.
+    fn dictate_from_ask(&mut self) -> bool {
+        let target = self.dictate_target().filter(|target| matches!(target, Target::Reply(_)));
+        let on = self.dictation.as_mut().filter(|on| on.target == Target::Ask);
+        let (Some(target), Some(on)) = (target, on) else { return false };
+        (on.target, on.from_ask) = (target, true);
+        self.ask_bar_unsaid();
+        true
+    }
+
+    /// ⌘⌘ pressed again while Ask has heard nothing: just after the first, or its card not drawn yet.
+    fn said_again(&self, at: u64, unseen: bool) -> bool {
+        let Some(on) = self.dictation.as_ref().filter(|on| on.target == Target::Ask) else { return false };
+        let wait = if unseen { dictation::UNSEEN_MS } else { dictation::AGAIN_MS };
+        on.words().is_empty() && at.saturating_sub(on.started) < wait
+    }
+
     /// A start into the box with the keyboard, else the status bar says where to go.
     fn dictate_start(&mut self, id: String, press: Press, at: u64, effects: &mut Vec<Effect>) {
         match self.dictate_target() {
@@ -246,6 +293,12 @@ impl Model {
         };
         if let Some(field) = field {
             field.apply(Edit::Paste(text));
+        }
+        // Said without a click: the keyboard follows the words, so ↵ sends them. Not from a terminal,
+        // a file or a page the user went to meanwhile.
+        let elsewhere = self.keyboard_terminal().is_some() || self.keyboard_editor().is_some();
+        if !elsewhere && self.dictate_unfocused().as_ref() == Some(target) {
+            self.talk_keys(true, effects);
         }
     }
 
@@ -436,6 +489,75 @@ mod tests {
         let toggle = Action::DictateToggle { id: "d1".into(), at: 0 };
         assert_eq!(m.update(toggle), [Effect::Notice { text: dictation::NO_TARGET.into() }]);
         assert!(m.dictation.is_none());
+    }
+
+    #[test]
+    fn an_open_conversation_is_dictated_into_without_a_click_and_then_has_the_keyboard() {
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        assert!(m.dictate_target().is_some_and(|target| matches!(target, Target::Reply(_))));
+        assert_eq!(m.update(key(true, 0)), [open()]);
+        assert!(m.field().is_none(), "nothing takes the keyboard before the words are kept");
+        system(&mut m, heard("hurry", ""));
+        m.update(key(false, dictation::HOLD_MS));
+        system(&mut m, closed());
+        assert_eq!(m.field().map(|(of, field)| (of, field.text())), Some(("talk", "hurry")));
+
+        // Dropped: the keyboard stays where it was.
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.update(key(true, 0));
+        system(&mut m, heard("hurry", ""));
+        m.update(Action::DictateCancel);
+        system(&mut m, closed());
+        assert!(m.field().is_none());
+
+        // Folded, its box is out of sight: nothing.
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.talk.as_mut().unwrap().open = false;
+        assert_eq!(m.dictate_target(), None);
+
+        // A focused terminal still gets the words.
+        let mut m = two_live();
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        assert!(matches!(m.dictate_target(), Some(Target::Terminal(_))));
+
+        // Gone to as the words close: they go into the box, the keyboard stays in the terminal.
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.update(key(true, 0));
+        system(&mut m, heard("hurry", ""));
+        m.update(key(false, dictation::HOLD_MS));
+        m.update(Action::Split { axis: crate::layout::Axis::Right, kind: Kind::Terminal });
+        system(&mut m, closed());
+        assert!(m.field().is_none() && m.keyboard_terminal().is_some());
+    }
+
+    /// The card names the key: pressed over it, what was said and is still said goes into the task's box.
+    #[test]
+    fn the_key_over_asks_card_moves_the_words_into_the_open_tasks_box() {
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false });
+        system(&mut m, heard("please", ""));
+        assert_eq!(m.update(key(true, 9_000)), [], "the microphone stays open");
+        assert!(m.ask_bar.is_none(), "its card is gone");
+        system(&mut m, heard("please hurry", ""));
+        m.update(key(false, 9_000 + dictation::HOLD_MS));
+        let asked = m.update(closed().sent_by(super::super::Origin::System));
+        assert!(!asked.iter().any(|e| matches!(e, Effect::AskDispatch { .. })), "{asked:?}");
+        assert!(m.field().is_some_and(|(_, field)| field.text().contains("hurry")));
+
+        // The key was a chord's after all: what was said to Ask before it is not lost.
+        let mut m = two_live();
+        m.update(Action::TalkKeys { on: false });
+        m.update(Action::SayToggle { id: "d1".into(), at: 0, unseen: false });
+        system(&mut m, heard("please hurry", ""));
+        m.update(key(true, 9_000));
+        m.update(m.dictate_chord(9_100));
+        m.update(closed().sent_by(super::super::Origin::System));
+        assert!(m.field().is_some_and(|(_, field)| field.text().contains("hurry")));
     }
 
     #[test]
@@ -847,7 +969,7 @@ mod tests {
     }
 
     fn say(m: &mut Model, at: u64) -> Vec<Effect> {
-        m.update(Action::SayToggle { id: "d1".into(), at }.sent_by(Origin::User))
+        m.update(Action::SayToggle { id: "d1".into(), at, unseen: false }.sent_by(Origin::User))
     }
 
     #[test]
@@ -876,6 +998,26 @@ mod tests {
     }
 
     #[test]
+    fn say_anything_pressed_again_before_a_word_never_closes_it() {
+        let press = |m: &mut Model, at: u64, unseen: bool| {
+            m.update(Action::SayToggle { id: "d2".into(), at, unseen }.sent_by(Origin::User))
+        };
+        let mut m = Model::default();
+        say(&mut m, 1_000);
+        assert!(press(&mut m, 1_000 + dictation::AGAIN_MS - 1, false).is_empty());
+        // Its card not on show yet (a busy Mac): longer.
+        assert!(press(&mut m, 1_000 + dictation::UNSEEN_MS - 1, true).is_empty());
+        assert_eq!(m.dictation.as_ref().map(|on| on.press), Some(Press::HandsFree));
+        // On show with nothing said: it closes.
+        assert_eq!(press(&mut m, 1_000 + dictation::AGAIN_MS, false), [close()]);
+        // A word heard: it asks, however soon.
+        let mut m = Model::default();
+        say(&mut m, 1_000);
+        system(&mut m, heard("", "next"));
+        assert_eq!(press(&mut m, 1_100, true), [close()]);
+    }
+
+    #[test]
     fn say_anything_dropped_by_esc_or_asks_close_and_only_the_users() {
         let mut m = Model::default();
         say(&mut m, 0);
@@ -887,7 +1029,7 @@ mod tests {
         system(&mut m, heard("open slack", ""));
         m.update(Action::AskBarClose.sent_by(Origin::User));
         assert!(system(&mut m, closed()).is_empty());
-        let toggle = Action::SayToggle { id: "d2".into(), at: 20 };
+        let toggle = Action::SayToggle { id: "d2".into(), at: 20, unseen: false };
         assert_eq!(m.refusal(&toggle, Origin::Socket), Some(dictation::USERS_ALONE));
         assert!(m.update(toggle.sent_by(Origin::Socket)).is_empty());
     }

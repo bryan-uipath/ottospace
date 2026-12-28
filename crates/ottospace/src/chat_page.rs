@@ -1192,7 +1192,10 @@ impl Workspace {
         let open = self.model.draft_open(subject);
         // While a Deny's words are written in the card, the composer's draft is drawn as it is, unkeyed.
         let keyed = talk && !chat.deny && !chat.answers_other();
-        let draft = (open && editing.is_none()).then(|| self.page_draft(&chat.draft, keyed));
+        let draft = (open && editing.is_none()).then(|| chat_page::Draft {
+            said: self.dictate_said(crate::dictate::Spot::Reply).filter(|_| keyed),
+            ..self.page_draft(&chat.draft, keyed)
+        });
         let task = subject.task();
         let chips = match task.and_then(|id| self.model.suggestion(id)) {
             Some(Suggestion::Choices(choices, lit)) => choices
@@ -1286,6 +1289,7 @@ impl Workspace {
             caret: u(field.cursor()),
             marked: field.marked().map(|m| [u(m.start), u(m.end)]),
             keys: keyed && self.model.field().is_some_and(|(of, _)| of == "talk"),
+            said: None,
         }
     }
 
@@ -1821,8 +1825,10 @@ impl Workspace {
         // Dictation over the page: the ring round the field, the strip
         // floating above the composer.
         let ring = field.zip(self.dictate_ring(crate::dictate::Spot::Reply)).map(|(r, ring)| at(r).child(ring));
-        let strip = composer.zip(self.dictate_strip(crate::dictate::Spot::Reply, cx)).map(|(r, strip)| {
-            let float = at([r[0], r[1] - 40., r[2], 36.]).flex().rounded_md().occlude();
+        let strip = composer.zip(self.dictate_strip(crate::dictate::Spot::Reply, true, cx)).map(|(r, strip)| {
+            // At the composer's right, as wide as its controls: the words are in the field.
+            let w = r[2].min(340.);
+            let float = at([r[0] + r[2] - w, r[1] - 40., w, 36.]).flex().rounded_md().occlude();
             float.bg(rgb(theme::RAISED)).border_1().border_color(rgb(theme::BORDER_STRONG)).child(strip)
         });
         // Files from Finder, while the message can be written: their paths into it, quoted.
