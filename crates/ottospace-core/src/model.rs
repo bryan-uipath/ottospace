@@ -4615,7 +4615,6 @@ impl Action {
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
             | Action::ProfileRulesClose
-            | Action::SpeechCompare(_)
             | Action::DiffCommentNow
             | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
@@ -4626,6 +4625,8 @@ impl Action {
             | Action::BtwOpen
             | Action::BtwKeys { on: true }
             | Action::FocusEditOpen => true,
+            // The shell's news of it lands whatever has the keys.
+            Action::SpeechCompare(act) => act.users(),
             Action::Split { .. }
             | Action::WebTools { .. }
             | Action::Open { .. }
@@ -9456,8 +9457,9 @@ impl Model {
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
             | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
-            Action::SpeechCompare(act) if act.users() => Some(crate::speech_compare::USERS_ALONE),
-            Action::SpeechCompare(_) if origin == Origin::Socket => Some(crate::speech_compare::SHELLS_ALONE),
+            Action::SpeechCompare(act) if act.users() || origin == Origin::Socket => {
+                Some(crate::speech_compare::USERS_ALONE)
+            }
             Action::CookieImportListed { .. }
             | Action::CookieImportRows { .. }
             | Action::CookieImportWritten { .. }
@@ -22315,8 +22317,9 @@ mod tests {
                     | Action::ProfileRulesPick { .. }
                     | Action::ProfileRulesSave
                     | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
-                    Action::SpeechCompare(act) if act.users() => Some(crate::speech_compare::USERS_ALONE),
-                    Action::SpeechCompare(_) if origin == Origin::Socket => Some(crate::speech_compare::SHELLS_ALONE),
+                    Action::SpeechCompare(act) if act.users() || origin == Origin::Socket => {
+                        Some(crate::speech_compare::USERS_ALONE)
+                    }
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }
@@ -33867,8 +33870,9 @@ mod tests {
                     | Action::ProfileRulesPick { .. }
                     | Action::ProfileRulesSave
                     | Action::ProfileRulesClose => Some(crate::profile_rules::USERS_ALONE),
-                    Action::SpeechCompare(act) if act.users() => Some(crate::speech_compare::USERS_ALONE),
-                    Action::SpeechCompare(_) if origin == Origin::Socket => Some(crate::speech_compare::SHELLS_ALONE),
+                    Action::SpeechCompare(act) if act.users() || origin == Origin::Socket => {
+                        Some(crate::speech_compare::USERS_ALONE)
+                    }
                     Action::CookieImportListed { .. }
                     | Action::CookieImportRows { .. }
                     | Action::CookieImportWritten { .. }

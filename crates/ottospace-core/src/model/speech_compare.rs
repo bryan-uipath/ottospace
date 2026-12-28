@@ -6,7 +6,10 @@ use crate::speech_compare::{Act, Compare, DICTATING, Do};
 impl Model {
     pub(crate) fn speech_compare_act(&mut self, act: Act, effects: &mut Vec<Effect>) {
         match (act, &mut self.speech_compare) {
-            (Act::Open { rows }, None) => self.speech_compare = Some(Compare::new(rows)),
+            (Act::Open { rows }, None) => {
+                self.leave(effects);
+                self.speech_compare = Some(Compare::new(rows));
+            }
             (Act::Close, Some(_)) => {
                 self.speech_compare = None;
                 effects.push(Effect::SpeechCompare(Do::End));
