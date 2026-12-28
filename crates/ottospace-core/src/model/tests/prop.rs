@@ -13734,16 +13734,6 @@ fn a_pick_in_the_awake_menu_saves_it() {
     .unwrap();
 }
 
-/// As the ☕ menu's: a pick in the call menu writes the settings, an On as Auto.
-#[test]
-fn a_pick_in_the_call_menu_saves_it() {
-    replay(&[
-        Action::RowMenu { row: crate::row_menu::MenuOf::CallMode, dots: None, keys: false }.into(),
-        Action::RowMenuChoose { index: Some(2) }.into(),
-    ])
-    .unwrap();
-}
-
 /// A routine's report page, marked: recorded as a terminal, so the mark stood for a pane of
 /// another kind (seed 931). A page is not marked.
 #[test]

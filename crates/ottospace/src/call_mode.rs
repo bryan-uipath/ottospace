@@ -32,51 +32,47 @@ pub fn from_settings(settings: &Settings, held: &CallMode) -> Option<Action> {
 pub struct GivesWay {
     /// By pid, when each started: a pid used again is another process.
     held: HashMap<i32, u64>,
-    /// Nothing is left to put back. False at launch: a run that crashed in a call left some.
-    settled: bool,
 }
 
 impl GivesWay {
-    /// Puts what the agents among `roots`' processes run in the background (`on`), or back. Said every
+    /// Puts what the agents among `roots`' processes run in the background (`on`), or back. Called every
     /// 2 s: a command started since joins then, and what one in the background starts follows it by
     /// itself. How many are held.
     pub fn sweep(&mut self, roots: &[i32], on: bool) -> usize {
         self.held.retain(|pid, began| process::started(*pid) == Some(*began));
+        // What those held started, too: one whose agent ended is in no agent's tree now.
+        let under: Vec<i32> = self.held.keys().flat_map(|pid| process::tree(*pid)).map(|p| p.pid).collect();
         if on {
-            self.settled = false;
-            for pid in commands(roots) {
-                let slowed = process::in_background(pid) || process::set_background(pid, true);
-                self.held.extend(process::started(pid).filter(|_| slowed).map(|began| (pid, began)));
+            for pid in under.into_iter().chain(commands(roots)) {
+                if process::set_background(pid, true) {
+                    self.held.extend(process::started(pid).map(|began| (pid, began)));
+                }
             }
-        } else if !self.settled {
-            // Those held too: one whose agent ended is in no tree now. Again until none is found: one
-            // may start while its parent is put back.
-            let held = self.held.keys().flat_map(|pid| process::tree(*pid)).map(|p| p.pid);
-            let mut found: Vec<i32> = held.chain(commands(roots)).filter(|pid| process::in_background(*pid)).collect();
-            found.sort_unstable();
-            found.dedup();
-            let back = found.iter().filter(|pid| process::set_background(**pid, false)).count();
-            self.held.clear();
-            self.settled = back == 0;
+        } else {
+            let slowed = under.into_iter().filter(|pid| process::in_background(*pid));
+            // Held until none is found: one may start while its parent is put back.
+            if slowed.filter(|pid| process::set_background(*pid, false)).count() == 0 {
+                self.held.clear();
+            }
         }
         self.held.len()
     }
 }
 
-/// Every process under an agent in `roots`' trees: what it runs, never the agent, so it still answers
-/// at once; nor what the user runs in a terminal.
+/// The most processes looked through for agents.
+const LOOKED: usize = 2000;
+
+/// Every process under an agent in `roots`' trees, however deep (`login`, `zsh`, `npx`, `node`, `codex`):
+/// what it runs, never the agent, so it still answers at once; nor what the user runs in a terminal.
 fn commands(roots: &[i32]) -> Vec<i32> {
-    let mut found = Vec::new();
-    for root in roots {
-        // As `pane_runners`: an agent is at most three levels under the shell.
-        let mut queue = vec![(*root, 0)];
-        while let Some((pid, depth)) = queue.pop() {
-            let arg0 = process::args(pid).and_then(|args| args.into_iter().next());
-            if arg0.as_deref().and_then(RunnerId::of_program).is_some() {
-                found.extend(process::tree(pid).into_iter().map(|p| p.pid).filter(|under| *under != pid));
-            } else if depth < 3 {
-                queue.extend(process::children(pid).into_iter().map(|child| (child, depth + 1)));
-            }
+    let (mut found, mut queue, mut looked) = (Vec::new(), roots.to_vec(), 0);
+    while let Some(pid) = queue.pop().filter(|_| looked < LOOKED) {
+        looked += 1;
+        let arg0 = process::args(pid).and_then(|args| args.into_iter().next());
+        if arg0.as_deref().and_then(RunnerId::of_program).is_some() {
+            found.extend(process::tree(pid).into_iter().map(|p| p.pid).filter(|under| *under != pid));
+        } else {
+            queue.extend(process::children(pid));
         }
     }
     found
@@ -88,7 +84,6 @@ impl Workspace {
         let heard = self.usage_reader.as_ref().and_then(|reader| reader.call.try_iter().last());
         if let Some(in_call) = heard {
             drop(self.dispatch(Action::CallHeard { in_call }, Origin::System, window, cx));
-            cx.notify();
         }
     }
 
@@ -97,5 +92,52 @@ impl Workspace {
         if let Err(why) = config::save_value("call_mode", &serde_json::json!(mode)) {
             self.broke(format!("{}{why}", Self::NOT_WRITTEN));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+
+    use super::*;
+
+    /// An agent four levels down is found; what it left running when it ended is put back, with what
+    /// that has started since.
+    #[test]
+    fn what_an_agent_left_running_is_put_back_with_its_children() {
+        // An agent running this in a call: all of it is in the background already.
+        if process::in_background(std::process::id() as i32) {
+            return eprintln!("skipped: call mode slows this test run");
+        }
+        // bash, thrice, each waiting on the next; the last is `claude`, its command below it.
+        let command = r#"echo $$; read go; sleep 30 & echo $!; wait"#;
+        let mut shell = Command::new("/bin/bash")
+            .args(["-c", r#"/bin/bash -c '/bin/bash -c "$NEXT"; :'; :"#])
+            .env("NEXT", r#"(exec -a claude /bin/bash -c "$AGENT"); :"#)
+            .env("AGENT", r#"exec 3<&0; /bin/sh -c "$COMMAND" <&3 & wait"#)
+            .env("COMMAND", command)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let (root, mut lines) = (shell.id() as i32, BufReader::new(shell.stdout.take().unwrap()).lines());
+        let mut pid = || lines.next().unwrap().unwrap().parse::<i32>().unwrap();
+        let command = pid();
+        let agent = process::parent(command).unwrap();
+        let mut gives = GivesWay::default();
+        assert_eq!(gives.sweep(&[root], true), 1);
+        assert!(process::in_background(command) && !process::in_background(agent));
+        // The agent ends; its command runs on, and starts another.
+        Command::new("/bin/kill").args(["-9", &agent.to_string()]).status().unwrap();
+        shell.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        let child = pid();
+        assert!(process::in_background(child));
+        assert_eq!(gives.sweep(&[root], true), 2, "both held, under no agent now");
+        gives.sweep(&[root], false);
+        assert!(!process::in_background(command) && !process::in_background(child));
+        assert_eq!(gives.sweep(&[root], false), 0);
+        Command::new("/bin/kill").args([child.to_string(), command.to_string()]).status().unwrap();
+        shell.wait().unwrap();
     }
 }
