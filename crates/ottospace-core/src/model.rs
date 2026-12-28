@@ -3516,6 +3516,13 @@ pub enum Action {
         text: String,
         filed: Result<String, String>,
     },
+    /// Ask `ask`'s `change` was made in the to-do note at `written` (its real path), or why not
+    /// (`Effect::AskTodo`). Only the shell's.
+    AskTodoWritten {
+        ask: u64,
+        change: crate::todo::Change,
+        written: Result<String, String>,
+    },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
     /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
     AskTaskFiled {
@@ -4963,6 +4970,7 @@ impl Action {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::AskIdeaFiled { .. }
             | Action::SetProjects { .. }
             | Action::SetNotesFiles { .. }
@@ -5390,6 +5398,7 @@ impl Action {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::AskIdeaFiled { .. }
             // Ask's task starts by it, with a worker or without.
             | Action::AskRouted { .. }
@@ -6829,6 +6838,13 @@ pub enum Effect {
     AskIdea {
         ask: u64,
         text: String,
+    },
+    /// Ask `ask`'s to-do, added to the to-do note (`note` none: today's), or taken back out of `note`; then
+    /// `AskTodoWritten`.
+    AskTodo {
+        ask: u64,
+        note: Option<String>,
+        change: crate::todo::Change,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -13366,6 +13382,7 @@ impl Model {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::AskIdeaFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
                 let selected = self.list_row();
@@ -19746,6 +19763,7 @@ mod tests {
         Action::AskBarOffer { .. },
         Action::AskTaskFiled { .. },
         Action::AskIdeaFiled { .. },
+        Action::AskTodoWritten { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetNotesFiles { .. },
@@ -20555,6 +20573,7 @@ mod tests {
             Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
+            Action::AskTodoWritten { ask: 1, change: crate::todo::Change::Add { words: text() }, written: Ok(text()) },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
@@ -21938,6 +21957,7 @@ mod tests {
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskTaskFiled { .. }
+                    | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
                     | Action::HereLoad { .. }
                         if origin == Origin::Socket =>
@@ -33480,6 +33500,7 @@ mod tests {
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskTaskFiled { .. }
+                    | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
                     | Action::HereLoad { .. }
                         if origin == Origin::Socket =>

@@ -5246,10 +5246,18 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_DICTATE_FIXTURE".into(), fixture.to_str().unwrap().into()));
     env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    // Notes, with a to-do list.
+    let (note, settings) = (root.join("notes/todo.md"), root.join("home/settings.json"));
+    std::fs::create_dir_all(root.join("notes/projects")).unwrap();
+    std::fs::write(&note, "# To do\n\n- [ ] made-up bread\n").unwrap();
+    let mut set: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    set["notes_dir"] = json!(root.join("notes"));
+    std::fs::write(&settings, set.to_string()).unwrap();
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = Otto::launch_with("ask-page", &env);
     otto.call(json!({"cmd": "task_new", "line": "rebase it >app"}));
     let slip = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_rects"]["slip"].clone();
+    let state_said = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_bar"]["said"].clone();
     let at_step = |o: &Otto, step: &str| {
         let step = json!(step);
         o.wait_for(&format!("the slip, {step}"), |o| Some(slip(o)).filter(|s| s["shown"] == true && s["step"] == step))
@@ -5291,6 +5299,15 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     assert!(done["life"].is_array() && done["close"].is_array(), "{done}");
     otto.user_click(at(rect(&slip(&otto)["close"]), 0.5, 0.5));
     otto.wait_for("the receipt closed", |o| o.call(json!({"cmd": "state"}))["ask_bar"].is_null().then_some(()));
+    // A to-do: a line of the note, taken back by the card's Undo.
+    let noted = || std::fs::read_to_string(&note).unwrap();
+    otto.call(json!({"cmd": "ask_bar", "text": "to-do: made-up milk"}));
+    let added = at_step(&otto, "done");
+    assert_eq!(noted(), "# To do\n\n- [ ] made-up bread\n- [ ] made-up milk\n");
+    assert!(added["undo"].is_array() && added["open"].is_null(), "{added}");
+    otto.user_click(at(rect(&slip(&otto)["undo"]), 0.5, 0.5));
+    otto.wait_for("the to-do taken back", |o| (state_said(o) == "To-do removed").then_some(()));
+    assert_eq!(noted(), "# To do\n\n- [ ] made-up bread\n");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

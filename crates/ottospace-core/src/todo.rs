@@ -37,6 +37,8 @@ pub enum Change {
     Tick { line: usize, words: String, alike: Vec<usize>, done: bool },
     /// A new item under the to-do heading.
     Add { words: String },
+    /// An item just added (`Add`), taken back: the last open one of those words under the to-do heading.
+    Drop { words: String },
 }
 
 /// The list, as last read.
@@ -178,6 +180,7 @@ impl Change {
                 let all = |text: &str| plain_lines(text).filter(|(_, line)| checkbox(line).is_some()).count();
                 if all(&added) == all(text) { Err(UNCLOSED) } else { Ok(added) }
             }
+            Change::Drop { words } => drop_added(text, words),
         }
     }
 }
@@ -200,10 +203,25 @@ fn tick(text: &str, line: usize, words: &str, alike: &[usize], done: bool) -> Re
     Ok(text)
 }
 
+fn drop_added(text: &str, words: &str) -> Result<String, &'static str> {
+    let (words, mut own) = (one_line(words), false);
+    let item = |(at, line): (usize, &str)| {
+        own = heading(line.trim_start()).map_or(own, is_todo);
+        checkbox(line).filter(|(_, done, of)| own && !done && *of == words).map(|_| at)
+    };
+    let at = plain_lines(text).filter_map(item).last().ok_or(MOVED)?;
+    Ok(text.split_inclusive('\n').enumerate().filter(|(n, _)| *n != at).map(|(_, line)| line).collect())
+}
+
+/// The words as an item's line has them.
+fn one_line(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// After the last line under the to-do heading; a note with none gets one at its end.
 fn add(text: &str, words: &str) -> String {
     let eol = if text.split_inclusive('\n').next().is_some_and(|line| line.ends_with("\r\n")) { "\r\n" } else { "\n" };
-    let item = format!("- [ ] {}{eol}", words.split_whitespace().collect::<Vec<_>>().join(" "));
+    let item = format!("- [ ] {}{eol}", one_line(words));
     if text.trim().is_empty() {
         return format!("# To do{eol}{eol}{item}");
     }
@@ -323,6 +341,21 @@ mod tests {
 
     fn change(words: &str, line: usize, done: bool) -> Change {
         Change::Tick { line, words: words.into(), alike: vec![line], done }
+    }
+
+    #[test]
+    fn an_item_added_is_taken_back_the_rest_as_it_was() {
+        let words = || "buy  milk".to_string();
+        for text in
+            ["# To do\n\n- [ ] buy milk\n- [ ] pay\n\n## Backlog\n\n- [ ] buy milk\n", "## To do\r\n- [x] buy milk\r\n"]
+        {
+            let added = Change::Add { words: words() }.apply(text).unwrap();
+            assert_eq!(Change::Drop { words: words() }.apply(&added).as_deref(), Ok(text));
+        }
+        // Ticked or changed since, or under another heading: not that one.
+        for text in ["# To do\n- [x] buy milk\n", "# To do\n- [ ] buy oat milk\n", "# Later\n- [ ] buy milk\n"] {
+            assert_eq!(Change::Drop { words: words() }.apply(text), Err(MOVED));
+        }
     }
 
     #[test]

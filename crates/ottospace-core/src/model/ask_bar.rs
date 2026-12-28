@@ -13,6 +13,7 @@ use crate::dictation::{Press, Target};
 use crate::dispatch::{self, ANSWER_MOST, Did, Exact, GIVEN_MOST, Given, What};
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
+use crate::todo::Change;
 use crate::transcript::clean;
 
 /// Why only the user opens, sends, confirms or closes Ask: its words are the user's.
@@ -118,11 +119,13 @@ pub enum Offer {
     Task,
     /// A proposal that moves its task to another machine: a yes, but on this Mac.
     Here,
+    /// The to-do it added, taken back out of the note.
+    Undo,
     /// Which task it meant (`Decision::Ask`): its words said again, that one looked at.
     Pick(TaskId),
 }
 
-/// What an ask made: a task filed (started or not), or an idea's file.
+/// What an ask made: a task filed (started or not), an idea's file, or a line of the to-do note.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Went {
     /// `detail`: where it works, as it was filed (`app · new worktree`); `started`: its agent starts.
@@ -132,13 +135,26 @@ pub(crate) enum Went {
         started: bool,
     },
     Idea(String),
+    Todo {
+        note: String,
+        words: String,
+    },
 }
 
 impl Went {
+    /// What its card offers.
+    fn offer(&self) -> &'static str {
+        match self {
+            Went::Todo { .. } => "undo",
+            _ => "open",
+        }
+    }
+
     /// Where it is: `app · new worktree`.
     fn place(&self) -> Option<&str> {
         match self {
             Went::Idea(_) => Some("in your notes"),
+            Went::Todo { words, .. } => Some(words),
             Went::Task { detail, .. } => detail.as_deref(),
         }
     }
@@ -303,7 +319,7 @@ impl Trust {
     pub fn of(decision: &Decision) -> Option<Trust> {
         match decision {
             Decision::Message { .. } | Decision::NewTask { .. } => Some(Trust::Send),
-            Decision::Snooze { .. } | Decision::Idea { .. } => Some(Trust::Arrange),
+            Decision::Snooze { .. } | Decision::Idea { .. } | Decision::Todo { .. } => Some(Trust::Arrange),
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => None,
         }
     }
@@ -367,9 +383,18 @@ fn clears(words: &str) -> bool {
 /// The idea the words say to keep, no dispatcher: `idea: …`, `new idea …`, `file an idea: …`. Only
 /// what leads with it: `I have an idea, tell the login task to…` is the dispatcher's.
 fn idea(words: &str) -> Option<&str> {
-    const SAID: &[&str] = &["new idea", "file an idea", "save an idea", "add an idea", "note an idea", "idea"];
+    led(words, &["new idea", "file an idea", "save an idea", "add an idea", "note an idea", "idea"])
+}
+
+/// The to-do the words say to add, no dispatcher: `to-do: …`.
+fn todo(words: &str) -> Option<&str> {
+    led(words, &["new to-do", "add a to-do", "to-do", "todo", "to do"])
+}
+
+/// What follows one of `said` and a pause.
+fn led<'a>(words: &'a str, said: &[&str]) -> Option<&'a str> {
     let words = words.trim();
-    let rest = SAID.iter().find_map(|said| {
+    let rest = said.iter().find_map(|said| {
         let head = words.get(..said.len()).filter(|head| head.eq_ignore_ascii_case(said))?;
         Some(&words[head.len()..])
     })?;
@@ -500,6 +525,7 @@ impl Model {
             Action::AskUndo { ask, redo } => self.ask_undo(ask, redo),
             Action::AskBarOffer { ask, offer } => self.ask_bar_offer(ask, offer, effects),
             Action::AskIdeaFiled { ask, text, filed } => self.ask_idea_filed(ask, text, filed, effects),
+            Action::AskTodoWritten { ask, change, written } => self.ask_todo_written(ask, change, written, effects),
             Action::AskTaskFiled { ask, task } => {
                 if let Some(at) = self.ask_filings.iter().position(|(id, ..)| *id == ask) {
                     let (_, at, mut done) = self.ask_filings.remove(at);
@@ -643,7 +669,14 @@ impl Model {
                     }
                     Went::Task { .. } => {}
                     Went::Idea(path) => self.act(Action::ProjectOpen { path, axis: super::Axis::Right }, effects),
+                    Went::Todo { .. } => {}
                 }
+            }
+            Offer::Undo => {
+                let Some(Went::Todo { note, words }) = bar.went else { return };
+                // Once: the card offers it no more.
+                self.ask_bar.as_mut().expect("shown").went = None;
+                effects.push(Effect::AskTodo { ask, note: Some(note), change: Change::Drop { words } });
             }
             Offer::Task if bar.answers() => {
                 let words = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
@@ -853,7 +886,10 @@ impl Model {
             }
             Ok(answer) => match self.ask_decide(&answer, &asked.words, &asked.context) {
                 (
-                    decision @ (Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }),
+                    decision @ (Decision::Message { .. }
+                    | Decision::NewTask { .. }
+                    | Decision::Snooze { .. }
+                    | Decision::Todo { .. }),
                     false,
                     moved,
                 ) => {
@@ -946,6 +982,12 @@ impl Model {
             Decision::Idea { text } => {
                 effects.push(Effect::AskIdea { ask: id, text });
                 let said = "Keeping your idea…".to_string();
+                ask.did = Did::Doing { said: said.clone() };
+                said
+            }
+            Decision::Todo { text } => {
+                effects.push(Effect::AskTodo { ask: id, note: None, change: Change::Add { words: text } });
+                let said = "Adding your to-do…".to_string();
                 ask.did = Did::Doing { said: said.clone() };
                 said
             }
@@ -1055,29 +1097,56 @@ impl Model {
                 self.projects.idea_saved(&path, title, self.now);
                 self.ask_went(ask, Went::Idea(path), "Idea kept".into(), effects);
             }
-            Err(why) => {
-                let said = format!("Idea not kept: {why}");
-                // Kept without the dispatcher, it has no record yet: with one it can be made a task.
-                let words = self.ask_bar.as_ref().and_then(|bar| bar.heard.clone()).unwrap_or_default();
-                let context = Context::default();
-                let asked = Asked { id: ask, words, context, since: self.now, voice: false, here: None };
-                let record = self.ask_record(&asked, &Given::default(), None);
-                if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask) {
-                    (bar.here, bar.said) = (false, Some(said));
-                    bar.ask.get_or_insert(record).did = Did::Not { why };
-                    return;
+            Err(why) => self.ask_not_kept(ask, &text, format!("Idea not kept: {why}"), why, effects),
+        }
+    }
+
+    /// The to-do of ask `ask` was written in the note, or taken back out of it (Undo), or not.
+    fn ask_todo_written(
+        &mut self,
+        ask: u64,
+        change: Change,
+        written: Result<String, String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        match (change, written) {
+            (Change::Add { words }, Ok(note)) => {
+                self.ask_went(ask, Went::Todo { note, words }, "To-do added".into(), effects);
+            }
+            (Change::Add { words }, Err(why)) => {
+                self.ask_not_kept(ask, &words, format!("To-do not added: {why}"), why, effects);
+            }
+            (_, undone) => {
+                let said = undone.map_or_else(|why| format!("Still in your to-dos: {why}"), |_| "To-do removed".into());
+                match self.ask_bar.as_mut().filter(|bar| bar.id == ask) {
+                    Some(bar) => (bar.said, bar.until, bar.left) = (Some(said), None, None),
+                    None => effects.push(Effect::Told { text: said }),
                 }
-                effects.push(Effect::Told { text: said.clone() });
-                let moved = self.dispatches.iter().find(|d| d.id == ask).map(|d| d.task);
-                let task = moved.unwrap_or_else(|| {
-                    let task = self.file(ask_quote(&text), 3, State::NeedsYou);
-                    self.tasks.mark_dispatched(task);
-                    self.dispatches.push(Dispatch::new(task, text, ask, self.now));
-                    task
-                });
-                self.ask_task_end(task, said, State::NeedsYou);
             }
         }
+    }
+
+    /// What ask `ask` was to keep, `text`, was not: `said` on its card, its words in a task if that is gone.
+    fn ask_not_kept(&mut self, ask: u64, text: &str, said: String, why: String, effects: &mut Vec<Effect>) {
+        // Kept without the dispatcher, it has no record yet: with one it can be made a task.
+        let words = self.ask_bar.as_ref().and_then(|bar| bar.heard.clone()).unwrap_or_default();
+        let context = Context::default();
+        let asked = Asked { id: ask, words, context, since: self.now, voice: false, here: None };
+        let record = self.ask_record(&asked, &Given::default(), None);
+        if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask) {
+            (bar.here, bar.said) = (false, Some(said));
+            bar.ask.get_or_insert(record).did = Did::Not { why };
+            return;
+        }
+        effects.push(Effect::Told { text: said.clone() });
+        let moved = self.dispatches.iter().find(|d| d.id == ask).map(|d| d.task);
+        let task = moved.unwrap_or_else(|| {
+            let task = self.file(ask_quote(text), 3, State::NeedsYou);
+            self.tasks.mark_dispatched(task);
+            self.dispatches.push(Dispatch::new(task, text.into(), ask, self.now));
+            task
+        });
+        self.ask_task_end(task, said, State::NeedsYou);
     }
 
     /// The ask waiting, moved into a task of its own as its card goes (Finish in background, ⌘⌘ again): its
@@ -1139,7 +1208,10 @@ impl Model {
         };
         match decision {
             (
-                decision @ (Decision::Message { .. } | Decision::NewTask { .. } | Decision::Snooze { .. }),
+                decision @ (Decision::Message { .. }
+                | Decision::NewTask { .. }
+                | Decision::Snooze { .. }
+                | Decision::Todo { .. }),
                 false,
                 offered,
             ) => {
@@ -1296,6 +1368,7 @@ impl Model {
                 format!("{}: {}{repo}", if later { "File for later" } else { "Start task" }, tags.unwrap_or(title))
             }
             "idea" => "Keep the idea".into(),
+            "todo" => "Add a to-do".into(),
             "snooze" => format!("Snooze {title}"),
             other => other.to_string(),
         };
@@ -1428,6 +1501,7 @@ impl Model {
                     Decision::NewTask { .. } => ("Start this task?", "Start task"),
                     Decision::Message { .. } => ("Send this message?", "Send message"),
                     Decision::Snooze { .. } => ("Snooze it?", "Snooze"),
+                    Decision::Todo { .. } => ("Add this to-do?", "Add to-do"),
                     _ => ("Do this?", "Do it"),
                 };
                 let offers = if self.card_stays(bar) { vec!["here"] } else { Vec::new() };
@@ -1445,7 +1519,7 @@ impl Model {
                     ..Line::default()
                 };
                 s.lines = heard.into_iter().chain([done]).collect();
-                s.offers = bar.went.iter().map(|_| "open").collect();
+                s.offers = bar.went.iter().map(Went::offer).collect();
                 s.cheer = cheer;
                 s
             }
@@ -1464,7 +1538,7 @@ impl Model {
                 s.choices = self.ask_choices();
                 s.offers = match (bar.answers(), &bar.went) {
                     (true, _) => vec!["reply", "task"],
-                    (_, Some(_)) => vec!["open"],
+                    (_, Some(went)) => vec![went.offer()],
                     _ => Vec::new(),
                 };
                 s
@@ -1550,6 +1624,17 @@ impl Model {
             effects.push(Effect::AskIdea { ask: id, text: idea.into() });
             let asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
             let said = Some("Keeping your idea…".into());
+            self.ask_bar = Some(AskBar { said, asked, id, heard: Some(text), here: true, ..AskBar::default() });
+            return;
+        }
+        // "To-do: …": a line of the to-do note, no dispatcher.
+        let item = todo(&text).filter(|_| self.projects.on).map(crate::spoken::one_line);
+        if let Some(words) = item.filter(|words| words.chars().count() <= crate::todo::MAX_WORDS) {
+            self.ask_bar_asks += 1;
+            let id = self.ask_bar_asks;
+            effects.push(Effect::AskTodo { ask: id, note: None, change: Change::Add { words } });
+            let asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
+            let said = Some("Adding your to-do…".into());
             self.ask_bar = Some(AskBar { said, asked, id, heard: Some(text), here: true, ..AskBar::default() });
             return;
         }
@@ -1951,6 +2036,79 @@ mod tests {
         let d = m.dispatches.last().expect("kept");
         assert_eq!((d.words.as_str(), d.outcome.as_deref()), ("a made-up lighthouse", Some("Idea not kept: no room")));
         assert_eq!(state(&m, d.task), Some((State::NeedsYou, true)));
+    }
+
+    #[test]
+    fn a_to_do_is_added_in_the_users_words_and_undone() {
+        assert_eq!(todo("To-do: buy milk"), Some("buy milk"));
+        assert_eq!(todo("todo buy milk"), None);
+        let add = |ask, words: &str| Effect::AskTodo { ask, note: None, change: Change::Add { words: words.into() } };
+        let written = |ask, change, written: Result<&str, &str>| {
+            let written = written.map(String::from).map_err(String::from);
+            Action::AskTodoWritten { ask, change, written }.sent_by(Origin::System)
+        };
+        let mut m = with_task();
+        // No notes: nothing to add it to.
+        submit(&mut m, "remind me to water the made-up plants");
+        assert_eq!(routed(&mut m, 1, r#"{"do":"todo","text":"water the made-up plants"}"#), []);
+        m.projects.on = true;
+        submit(&mut m, "remind me to water the made-up plants");
+        let added = routed(&mut m, 2, r#"{"do":"todo","text":"water the made-up plants"}"#);
+        assert_eq!(added, [add(2, "water the made-up plants")]);
+        let words = || "water the made-up plants".to_string();
+        m.update(written(2, Change::Add { words: words() }, Ok("/n/todo.md")));
+        assert_eq!((said(&m), slip(&m).step, slip(&m).offers), (Some("To-do added"), "done", vec!["undo"]));
+        // Undo, once, and the user's alone.
+        let undo = Action::AskBarOffer { ask: 2, offer: Offer::Undo };
+        assert_eq!(m.update(undo.clone().sent_by(Origin::Socket)), []);
+        let change = Change::Drop { words: words() };
+        let taken = Effect::AskTodo { ask: 2, note: Some("/n/todo.md".into()), change: change.clone() };
+        assert_eq!(m.update(undo.clone().sent_by(Origin::User)), [taken]);
+        assert_eq!(m.update(undo.sent_by(Origin::User)), []);
+        m.update(written(2, change, Ok("/n/todo.md")));
+        assert_eq!((said(&m), slip(&m).offers), (Some("To-do removed"), vec![]));
+        // Words the router wrote, or a no it left out: a proposal, added on a yes.
+        for (now, text) in
+            [("remind me about the plants", "sell the plants"), ("don't water the plants", "water the plants")]
+        {
+            submit(&mut m, now);
+            let ask = m.ask_bar_asks;
+            assert_eq!(routed(&mut m, ask, &format!(r#"{{"do":"todo","text":"{text}"}}"#)), [], "{now}");
+            assert_eq!((slip(&m).step, slip(&m).verb), ("held", "Add to-do"));
+        }
+        // Said as one: no dispatcher. Not written: its words stay on the card.
+        assert_eq!(submit(&mut m, "to-do: buy made-up milk"), [add(5, "buy made-up milk")]);
+        m.update(written(5, Change::Add { words: "buy made-up milk".into() }, Err("no room")));
+        assert_eq!((slip(&m).step, slip(&m).heard.as_str()), ("failed", "to-do: buy made-up milk"));
+    }
+
+    #[test]
+    fn a_task_goes_under_a_project_of_the_notes_no_task_names_yet() {
+        let mut m = with_task();
+        let project = crate::projects::Project {
+            path: "/n/projects/atlas".into(),
+            title: "Atlas".into(),
+            note: None,
+            modified: 1,
+            front: Default::default(),
+        };
+        let set = Action::SetProjects { on: true, listed: vec![project], areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+        let words = "fix the atlas map";
+        submit(&mut m, words);
+        let answer = r#"{"do":"new_task","title":"fix the atlas map","text":"fix the atlas map","project":"atlas"}"#;
+        let filed = routed(&mut m, 1, answer);
+        assert!(matches!(&filed[..], [Effect::AskFile { line, .. }] if line.contains("#atlas")), "{filed:?}");
+        // The router is told of it for Ask alone: a device reads only what tasks name.
+        for (machines, told) in [(true, true), (false, false)] {
+            let context = Context { machines, ..Context::default() };
+            assert_eq!(
+                m.remote_say_input(words, &context, USER, &|s: &str| s.to_string()).contains("projects: atlas"),
+                told
+            );
+            let (decision, _) = m.remote_say_decide(answer, words, &context, USER);
+            assert_eq!(matches!(decision, Decision::NewTask { .. }), told, "{decision:?}");
+        }
     }
 
     #[test]
