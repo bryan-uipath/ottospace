@@ -130,7 +130,7 @@ pub(super) struct Themes {
     pub(super) set: Option<Setting>,
     /// macOS is light now (`Action::SystemLook`).
     system_light: bool,
-    /// What was last followed: that of `set` for now, or none with the flag off.
+    /// What was last followed: that of `set` for now, or none without a setting.
     followed: Option<Choice>,
     /// In use, and its name: a file's as the settings write it.
     theme: Theme,
