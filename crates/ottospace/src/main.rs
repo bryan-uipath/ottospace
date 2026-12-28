@@ -3074,11 +3074,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> String {
-        let refused = match self.model.features.on(Feature::SessionSend) {
-            false => Some(Feature::SessionSend.off().to_string()),
-            true => self.model.draft_refusal(from, &given),
-        };
-        if let Some(why) = refused {
+        if let Some(why) = self.model.draft_refusal(from, &given) {
             return control::error(&why);
         }
         let draft = Action::SessionSendDraft { from, given: Box::new(given), title, at: now_ms() };
@@ -5227,10 +5223,6 @@ impl Workspace {
                         let _ = reply.send(self.session_send(from, given, None, window, cx));
                         continue;
                     };
-                    if !self.model.features.on(Feature::SessionSend) {
-                        let _ = reply.send(control::error(Feature::SessionSend.off()));
-                        continue;
-                    }
                     let config = config::session_dirs();
                     // One at a time, off the UI thread: it looks through every folder of sessions.
                     static LOOKING: AtomicBool = AtomicBool::new(false);
@@ -5269,9 +5261,6 @@ impl Workspace {
                 }
                 Request::SessionDrafts => {
                     let message = match self.caller(pass.as_ref()) {
-                        _ if !self.model.features.on(Feature::SessionSend) => {
-                            control::error(Feature::SessionSend.off())
-                        }
                         Caller::Task(from) => {
                             let drafts = self.model.tasks.get(from).map(|t| t.drafts.as_slice()).unwrap_or_default();
                             let drafts = ottospace_core::drafts::listed(drafts);
