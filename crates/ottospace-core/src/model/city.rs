@@ -1648,10 +1648,9 @@ impl Model {
         if let Some(commit) = self.rail_commit().filter(|_| at == At::Rail) {
             let file = commit.files.iter().find(|f| f.path == id)?;
             let (from, head) = (file.from.clone(), Some(commit.id.clone()));
-            return Some((
-                file.status,
-                crate::review::Base { root: dir.into(), base: commit.parent.clone(), from, head },
-            ));
+            // One commit's alone, with the whole stack on too: no pull request's change, so no numbers and no comment to one.
+            let base = commit.parent.clone();
+            return Some((file.status, crate::review::Base { root: dir.into(), base, from, head, layers: Vec::new() }));
         }
         let change = self.changes.get(dir)?;
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };

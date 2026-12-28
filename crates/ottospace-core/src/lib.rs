@@ -61,6 +61,7 @@ pub mod fill;
 pub mod fly;
 pub mod focus;
 pub mod front;
+pub mod full_speed;
 #[cfg(test)]
 mod fuzz;
 pub mod gist;
@@ -78,6 +79,7 @@ pub mod inspect;
 pub mod key_use;
 pub mod keys;
 pub mod later;
+pub mod layers;
 pub mod layout;
 pub mod layout_file;
 pub mod limits;

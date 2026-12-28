@@ -29,6 +29,8 @@ Measured on the owner's Mac (10 performance and 4 efficiency cores, its usual lo
 - **Fewer tasks at once**: one build alone takes every core, and a paused agent loses its turn's stream.
 - **`rustc` alone**: `duped`, tests and `node` load the Mac as much.
 
+Outside a call, and pushing one task over it: `full-speed.md`.
+
 ## Limits
 
 - Slowed work is many times slower: a test with a tight timeout may fail in a call.
