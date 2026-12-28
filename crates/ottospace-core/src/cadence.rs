@@ -3,6 +3,8 @@
 //! once a `SLOW_MS` while a check with no event of its own needs it, at the next thing due, or
 //! not at all until woken. The loop's jobs keep their periods in ticks of `FRAME_MS` (`Ticks`).
 
+use std::time::Duration;
+
 /// One frame: the loop's fastest step, and its tick.
 pub const FRAME_MS: u64 = 16;
 /// How long the loop runs each frame after anything happened: a job of a period up to this runs
@@ -95,6 +97,15 @@ impl Clock {
     }
 }
 
+/// While the person types in the main window, the side rail's backdrop is drawn this seldom: each
+/// draw of it is main thread time a key would wait for.
+pub const BACKDROP_TYPING: Duration = Duration::from_millis(250);
+
+/// How long the backdrop's redraw waits, `since_key` after the main window's last key. None: now.
+pub fn backdrop_wait(since_key: Option<Duration>) -> Option<Duration> {
+    since_key.filter(|since| *since < BACKDROP_TYPING).map(|_| BACKDROP_TYPING)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,5 +175,14 @@ mod tests {
         assert_eq!(clock.wait(now, Load { due: Some(now - 50), ..Load::default() }), Wait::For(FRAME_MS));
         assert_eq!(clock.wait(now, Load::default()), Wait::Woken);
         assert_eq!(clock.wait(now, Load { due: Some(u64::MAX), ..Load::default() }), Wait::For(MOST_MS));
+    }
+
+    #[test]
+    fn the_backdrop_waits_only_while_keys_come() {
+        let ms = Duration::from_millis;
+        assert_eq!(backdrop_wait(None), None);
+        assert_eq!(backdrop_wait(Some(ms(0))), Some(BACKDROP_TYPING));
+        assert_eq!(backdrop_wait(Some(ms(249))), Some(BACKDROP_TYPING));
+        assert_eq!(backdrop_wait(Some(BACKDROP_TYPING)), None);
     }
 }

@@ -723,7 +723,8 @@ impl Model {
         let waiting: Vec<(TaskId, Agent)> = (self.tasks.list.iter())
             .filter(|t| !tasks.iter().any(|(id, _)| *id == t.id))
             .filter_map(|t| {
-                let from = works(t.id).filter(|_| self.task_waits(t.id))?;
+                // Few wait: asked first, as where a task works looks through every checkout.
+                let from = Some(t.id).filter(|id| self.task_waits(*id)).and_then(&works)?;
                 Some((t.id, Agent::waiting(Who::Task(t.id), t.colour, self.task_files_last(t.id), None, from)))
             })
             .collect();

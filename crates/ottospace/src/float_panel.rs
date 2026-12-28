@@ -6,8 +6,8 @@
 //! when, is the caller's.
 
 use gpui::{
-    AnyElement, AnyWindowHandle, Bounds, Context, Render, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowKind, WindowOptions, div, point, prelude::*, px, size,
+    AnyElement, AnyView, AnyWindowHandle, Bounds, Context, Entity, Render, StyleRefinement, WeakEntity, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, div, point, prelude::*, px, size,
 };
 use ottospace_core::ax::Frame;
 
@@ -27,6 +27,8 @@ struct View {
     ws: WeakEntity<Workspace>,
     draw: Draw,
     at: usize,
+    /// A redraw is on its way (`backdrop_told`).
+    waits: bool,
 }
 
 impl Render for View {
@@ -35,6 +37,34 @@ impl Render for View {
         let drawn = self.ws.update(cx, |ws, cx| draw(ws, at, window, cx));
         drawn.unwrap_or_else(|_| div().into_any_element())
     }
+}
+
+/// The backdrop's root: `View` drawn again only when told (`backdrop_told`). GPUI draws a window again whenever
+/// an entity it read changes, here the workspace: at each key.
+struct Backdrop(Entity<View>);
+
+impl Render for Backdrop {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        AnyView::from(self.0.clone()).cached(StyleRefinement::default().size_full())
+    }
+}
+
+/// The workspace changed: the backdrop is drawn again, a little later while the person types in the main window.
+fn backdrop_told(view: &mut View, cx: &mut Context<View>) {
+    if view.waits {
+        return;
+    }
+    let since = ottospace_mac::app_input::last().map(|at| at.elapsed());
+    let Some(wait) = ottospace_core::cadence::backdrop_wait(since) else { return cx.notify() };
+    view.waits = true;
+    cx.spawn(async move |view, cx| {
+        cx.background_executor().timer(wait).await;
+        let _ = view.update(cx, |view, cx| {
+            view.waits = false;
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// One panel: closed, opening, or open at `frame`.
@@ -164,15 +194,24 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
         (panel.cover, panel.rail, panel.backdrop, panel.clicks, panel.level, panel.keys, panel.typed)
     });
     let (cover, rail, backdrop, clicks, level, keys, typed) = kind.unwrap_or_default();
-    let opened = cx.open_window(options, move |_, cx| {
+    let content = move |cx: &mut gpui::App| {
         cx.new(|cx| {
             if let Some(ws) = view.upgrade().filter(|_| typed.is_some() || clicks) {
-                cx.observe(&ws, |_, _, cx| cx.notify()).detach();
+                let told = if backdrop { backdrop_told } else { |_: &mut View, cx: &mut Context<View>| cx.notify() };
+                cx.observe(&ws, move |view, _, cx| told(view, cx)).detach();
             }
-            View { ws: view, draw, at }
+            View { ws: view, draw, at, waits: false }
         })
-    });
-    let handle: Option<AnyWindowHandle> = opened.ok().map(Into::into);
+    };
+    let handle: Option<AnyWindowHandle> = if backdrop {
+        let root = |_: &mut Window, cx: &mut gpui::App| {
+            let view = content(cx);
+            cx.new(|_| Backdrop(view))
+        };
+        cx.open_window(options, root).ok().map(Into::into)
+    } else {
+        cx.open_window(options, |_, cx| content(cx)).ok().map(Into::into)
+    };
     let intercept = handle.zip(keys).map(|(handle, keys)| {
         let ws = ws.clone();
         cx.intercept_keystrokes(move |event, window, cx| {
