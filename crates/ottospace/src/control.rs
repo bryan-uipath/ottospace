@@ -374,7 +374,7 @@ pub enum Request {
         limit: Option<usize>,
     },
     /// A task's agent (its pass) drafts a message to another task's agent, or to a session, of
-    /// any repository (`session_send` flag): a row in its conversation, sent only by the user's Send; to one
+    /// any repository: a row in its conversation, sent only by the user's Send; to one
     /// ottospace does not run, only copied by the user. `text`: up to 4000
     /// characters; `why`: one line, up to 280. Replies at once, `{"ok":true,"status":"pending",
     /// "draft":3}`, not the state. Refused: its own task, no such session, a fourth waiting.

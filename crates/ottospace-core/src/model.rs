@@ -5332,7 +5332,6 @@ impl Action {
             | Action::TaskBack { .. }
             | Action::WorkBack { .. } => Some(Feature::Workers),
             Action::ReviewSubmit | Action::ReviewDiscard => Some(Feature::PrPost),
-            Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. } => Some(Feature::SessionSend),
             Action::RemoteAnswer { .. }
             | Action::RemoteInput { .. }
             | Action::RemoteMessage { .. }
@@ -5370,6 +5369,8 @@ impl Action {
             | Action::QuickOpen { .. }
             | Action::QuickPill { .. }
             | Action::TalkWide
+            | Action::SessionSendDraft { .. }
+            | Action::SessionSendDecide { .. }
             | Action::EvidenceAdd { .. }
             | Action::EvidenceOpen { .. }
             | Action::RestoreEvidence { .. }

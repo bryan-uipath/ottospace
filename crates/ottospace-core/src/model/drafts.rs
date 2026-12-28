@@ -6,7 +6,6 @@
 use super::{Action, Effect, Model};
 use crate::chat_page::{RowAct, RowAsks};
 use crate::drafts::{Draft, EXPIRES_MS, Given, MAX_ID, MAX_OPEN, MAX_PENDING, Status, shown};
-use crate::features::Feature;
 use crate::talk::Subject;
 use crate::tasks::{Caller, TaskId};
 
@@ -187,7 +186,7 @@ impl Model {
 
     /// What `draft`'s row in its sender's conversation asks the user, while it waits.
     pub(crate) fn draft_asks(&self, draft: &Draft) -> Option<RowAsks> {
-        if draft.status != Status::Pending || !self.features.on(Feature::SessionSend) {
+        if draft.status != Status::Pending {
             return None;
         }
         // Read in the order written: a short one never passes an older one its queue has no room for.
@@ -385,7 +384,6 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::features::Features;
     use crate::model::Origin;
     use crate::model::chat::tests::two_live;
     use crate::tasks::State;
@@ -702,17 +700,6 @@ mod tests {
         draft(&mut m, a, b, "x");
         let name = m.message_draft(1).unwrap().name.clone();
         assert!(name.starts_with("fix it xxx") && name.chars().count() <= crate::tasks::NAME_MOST + 1, "{name}");
-    }
-
-    #[test]
-    fn with_the_flag_off_nothing_is_drafted_or_shown() {
-        let (mut m, a, b) = two();
-        draft(&mut m, a, b, "x");
-        let features = Features::all().with(Feature::SessionSend, false);
-        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        assert!(ready(&m).is_empty());
-        draft(&mut m, a, b, "y");
-        assert_eq!(m.every_draft().count(), 1);
     }
 
     /// Only a recipient's oldest is asked: a shorter one that fits never goes before it.
