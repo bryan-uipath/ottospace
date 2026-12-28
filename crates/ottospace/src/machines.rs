@@ -61,6 +61,8 @@ fn state_colour(worker: &Worker, now: u64) -> theme::Token {
 
 /// How many cores' dots a machine's row draws side by side: they fit the narrowest sidebar.
 const CORES_WIDE: usize = 24;
+/// Where they go in `detail_line`: a character no text has.
+const CORES_AT: char = '\u{e000}';
 
 /// A muted line under a heading: what is there when nothing is.
 fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
@@ -106,8 +108,9 @@ fn detail_line(worker: &Worker, now: u64) -> String {
             let disk = v.disk.map(|(free, _)| format!(" · {} free", bytes_text(free))).unwrap_or_default();
             // An older worker says neither its cores nor its memory's size.
             let cores = if v.cores.is_empty() { String::new() } else { format!(" of {}", cores_text(v.cores.len())) };
+            let dots = if v.cores.is_empty() { String::new() } else { CORES_AT.to_string() };
             let memory = v.ram.map_or_else(|| format!("{}%", v.memory), ram_text);
-            format!("{os} · CPU {}%{cores} · memory {memory}{disk}{battery}", v.cpu)
+            format!("{os} · CPU {}%{cores}{dots} · memory {memory}{disk}{battery}", v.cpu)
         }
         None => os,
     }
@@ -670,15 +673,8 @@ impl Workspace {
             (None, false) if hosts.granting.as_ref() == Some(id) => {
                 Some("Changing what agents there may do…".to_string())
             }
-            (None, false) if hosts.cloning.as_ref() == Some(id) => {
-                let mut asked = hosts.clones.iter().map(|r| r.name.as_str());
-                let first = asked.next().unwrap_or("a repository");
-                let next = match asked.collect::<Vec<_>>().join(", ") {
-                    next if next.is_empty() => next,
-                    next => format!(" Next: {next}."),
-                };
-                Some(format!("Cloning {first} there… it can take minutes.{next}"))
-            }
+            // Its rows say it.
+            (None, false) if hosts.cloning.as_ref() == Some(id) => None,
             // Said above.
             (None, false) if signing.is_some() => None,
             (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
@@ -709,6 +705,9 @@ impl Workspace {
             (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
         });
         rows.extend(signs.into_iter().chain(said).map(hint));
+        if free && hosts.cloning.as_ref() == Some(id) {
+            rows.extend(self.render_clones(id, cx));
+        }
         let mut acts = Vec::new();
         if signing.is_some_and(|s| s.code.is_some()) {
             acts.push(button("host-code", ghost_label("Copy code"), Action::HostSignHelp { copy: true }, cx));
@@ -762,6 +761,45 @@ impl Workspace {
             None => format!("{name} is not connected: its desktop opens once it is."),
         };
         div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(words).into_any_element()
+    }
+
+    /// The clones asked for on `id`: the one on its way (how far, the command, git's last line), then each
+    /// waiting, with × to take it off.
+    fn render_clones(&self, id: &HostId, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let hosts = &self.model.hosts;
+        let said = &hosts.clone_said;
+        let line = || div().flex().items_center().gap_2().px_2().text_xs();
+        let mono = |text: String| {
+            let text = cut_text(text).font_family(crate::terminal::font_family());
+            line().text_color(rgb(theme::MUTED)).child(text.flex_1()).into_any_element()
+        };
+        let mut rows = Vec::new();
+        for (n, remote) in hosts.clones.iter().enumerate() {
+            let name = cut_text(remote.slug()).flex_1();
+            if n > 0 {
+                let off = Action::HostUnclone { host: id.clone(), remote: remote.clone() };
+                let off = self.machine_act("host-unclone", n, ghost_label("×"), off, cx);
+                let row = line().text_color(rgb(theme::MUTED)).child(name).child(row_meta("waiting"));
+                rows.push(row.child(off).into_any_element());
+                continue;
+            }
+            let percent = ottospace_core::clone::percent(&said.line);
+            let state = percent.map_or("cloning…".to_string(), |n| format!("cloning · {n}%"));
+            rows.push(line().child(name).child(row_meta(state)).into_any_element());
+            if let Some(percent) = percent {
+                let done = div().h_full().w(gpui::relative(f32::from(percent) / 100.)).bg(rgb(theme::PRIMARY));
+                let bar = div().h(px(2.)).w_full().bg(rgb(theme::BORDER)).child(done);
+                rows.push(div().px_2().py_1().child(bar).into_any_element());
+            }
+            if !said.command.is_empty() {
+                rows.push(mono(format!("$ {}", said.command)));
+            }
+            rows.push(match said.line.is_empty() {
+                true => hint("Starting… a large repository can take minutes."),
+                false => div().pb_1().child(mono(said.line.clone())).into_any_element(),
+            });
+        }
+        rows
     }
 
     /// A machine's variables under its row: each name with Remove, and the ways to add more.
@@ -870,13 +908,17 @@ impl Workspace {
                     drop(this.dispatch(Action::MachineOpen { worker: id }, this.input, window, cx));
                 }));
             rows.push(row.into_any_element());
-            rows.push(hint(detail_line(worker, now)));
-            // Each core a dot, by how pegged it is.
-            let up = worker.link == ottospace_core::workers::Link::Up && worker.folders > 0;
-            if let Some(v) = worker.vitals.as_ref().filter(|v| up && !v.cores.is_empty()) {
-                let dots = crate::status_bar::core_dots(&v.cores, CORES_WIDE);
-                rows.push(div().px_2().pb_1().child(dots).into_any_element());
-            }
+            // Each core a dot, by how pegged it is, beside the CPU's figure as in the status bar.
+            let detail = detail_line(worker, now);
+            rows.push(match (detail.split_once(CORES_AT), &worker.vitals) {
+                (Some((cpu, rest)), Some(v)) => {
+                    let dots = crate::status_bar::core_dots(&v.cores, CORES_WIDE);
+                    let line = div().flex().flex_wrap().items_center().gap_x_1().px_2().pb_1().text_xs();
+                    let line = line.text_color(rgb(theme::MUTED)).child(cpu.to_string());
+                    line.child(dots).child(rest.trim_start().to_string()).into_any_element()
+                }
+                _ => hint(detail),
+            });
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
             let port = self.model.workers_reach.port();

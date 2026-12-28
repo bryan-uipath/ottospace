@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ottospace_core::capture::plain;
+use ottospace_core::clone::Remote;
 use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
@@ -73,6 +74,8 @@ pub(crate) enum News {
     /// A machine made, or deleted.
     Done(Ask, Result<(), String>),
     Cloned(HostId, Result<(), String>),
+    /// A line its worker printed as it clones that repository.
+    CloneSaid(HostId, Remote, String),
     /// Whether Claude, then its `gh`, are signed in there, if it said.
     Signed(HostId, u64, Option<bool>, Option<Gh>),
     /// The names of a machine's variables now, for that ask.
@@ -172,15 +175,20 @@ impl Machines {
         });
     }
 
-    /// `repo` (`owner/name`) cloned on `host` by its worker, which then shares it.
-    pub(crate) fn clone_on(&self, host: HostId, repo: String, provider: Provider) {
+    /// `repo` cloned on `host` by its worker, which then shares it.
+    pub(crate) fn clone_on(&self, host: HostId, repo: Remote, provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let ask = format!("{}\n", serde_json::json!({ "repo": repo }));
+            let ask = format!("{}\n", serde_json::json!({ "repo": repo.slug(), "progress": true }));
+            let (says, at) = (tx.clone(), host.clone());
+            let heard = move |line: &str| {
+                let _ = says.send(News::CloneSaid(at.clone(), repo.clone(), line.to_string()));
+                ottospace_mac::wake::post();
+            };
             // Held open: its end, this app's too, ends the clone there. A dead link is noticed.
             let alive = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
             let done = ssh(&provider, &host, &alive, CLONE);
-            let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, true));
+            let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, Some(Box::new(heard))));
             let _ = tx.send(News::Cloned(host, done.map(drop).map_err(worker_said)));
             ottospace_mac::wake::post();
         });
@@ -444,11 +452,21 @@ fn run(command: Command, input: &[u8], within: Duration) -> Result<String, Strin
 }
 
 fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Result<String, String> {
-    run_with(command, input, within, most, false)
+    run_with(command, input, within, most, None)
 }
 
-/// `hold`: its stdin stays open until it ends.
-fn run_with(command: Command, input: &[u8], within: Duration, most: u64, hold: bool) -> Result<String, String> {
+/// Given each line a command prints, as it does.
+type Heard = Box<dyn FnMut(&str) + Send>;
+
+/// `heard`: its lines go there, none is returned or counted, and its stdin stays open until it ends.
+fn run_with(
+    command: Command,
+    input: &[u8],
+    within: Duration,
+    most: u64,
+    heard: Option<Heard>,
+) -> Result<String, String> {
+    let hold = heard.is_some();
     let mut child = Group::spawn(command)?;
     let (ended, held) = channel::<()>();
     if let Some(mut stdin) = child.0.stdin.take() {
@@ -469,7 +487,18 @@ fn run_with(command: Command, input: &[u8], within: Duration, most: u64, hold: b
         });
         rx
     };
-    let out = read(child.0.stdout.take().map(|p| Box::new(p) as _));
+    let out = match heard {
+        None => read(child.0.stdout.take().map(|p| Box::new(p) as _)),
+        Some(heard) => {
+            let (tx, rx) = mpsc::channel();
+            let out = child.0.stdout.take();
+            std::thread::spawn(move || {
+                let _ = out.map(|out| lines(out, heard));
+                let _ = tx.send(String::new());
+            });
+            rx
+        }
+    };
     let err = read(child.0.stderr.take().map(|p| Box::new(p) as _));
     let deadline = Instant::now() + within;
     let status = loop {
@@ -663,6 +692,19 @@ mod tests {
         assert!(long(MOST).is_err_and(|e| e.contains("more than 64 KB")));
         assert_eq!(long(LIST_MOST).map(|out| out.len()), Ok(100_000));
         assert!(run(sh("sleep 30"), b"", Duration::from_millis(100)).is_err_and(|e| e.contains("no answer")));
+    }
+
+    #[test]
+    fn a_commands_lines_are_heard_as_it_runs_its_stdin_open() {
+        let mut c = Command::new("/bin/sh");
+        // Ends only once its first line was heard: its stdin's end would end `read` with no word.
+        c.args(["-c", "read -r a; echo \"at: $a\"; read -r b && exit 1; echo end"]);
+        let (tx, rx) = channel();
+        let heard: Heard = Box::new(move |line| drop(tx.send(line.to_string())));
+        let ran = std::thread::spawn(move || run_with(c, b"x\n", Duration::from_secs(1), MOST, Some(heard)));
+        assert_eq!(rx.recv_timeout(TIMEOUT).as_deref(), Ok("at: x"));
+        assert_eq!(ran.join().unwrap(), Err("no answer in 1 seconds".into()), "its stdin was open");
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]

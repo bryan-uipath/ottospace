@@ -1,0 +1,25 @@
+#!/bin/sh
+# A stand-in for a provider's CLI: made-up machines, no SSH.
+# Claude signed in from the second list on; its gh never.
+if [ "$1" = list ]; then
+  [ -e "{ROOT}/listed" ] && touch "{ROOT}/again"
+  touch "{ROOT}/listed"
+  exec cat "{ROOT}/vms.json"
+fi
+case "$*" in *signed-in*)
+  [ -e "{ROOT}/again" ] && echo "signed-in:yes" || echo "signed-in:no"
+  echo "github:out"
+  exit ;;
+esac
+case "$*" in *"gh auth login"*)
+  echo "! First copy your one-time code: 1A2B-3C4D"
+  exec sleep 60 ;;
+esac
+# A clone there, held at 45%.
+case "$*" in *'"$b" clone'*)
+  echo "ran: gh repo clone octo/web"
+  echo "at: Receiving objects:  45% (5210/11577), 38.20 MiB | 9.41 MiB/s"
+  exec sleep 60 ;;
+esac
+echo "ssh: connect to host atlas: Operation timed out" >&2
+exit 1
