@@ -5425,7 +5425,7 @@ done
 }
 
 /// `dispatcher.md` on Codex: Ask's words go to its app server, a new isolated thread each (a stand-in),
-/// its look-ups answered and a shell it asks for refused; the row says Ask alone. A Codex that cannot be
+/// its look-ups answered and a shell it asks for refused; the row says sandboxed. A Codex that cannot be
 /// held, or is signed out, is said on the card and nothing else answers.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -5496,11 +5496,11 @@ done
     assert!(*first != next["threadId"] && !next["input"].to_string().contains("From t1"), "{turns:?}");
     let answers = |id: u64| all.iter().find(|line| line["id"] == id && !line["result"].is_null()).unwrap();
     assert_eq!((&answers(90)["result"]["success"], &answers(91)["result"]["success"]), (&json!(true), &json!(false)));
-    // Its row: what it runs, and that its other jobs are not Codex's.
+    // Its row: what it runs, and whose settings its other jobs run under.
     otto.call(json!({"cmd": "section", "section": "agents", "as": "user"}));
     otto.wait_for("the row", |o| {
         let rows = state(o)["agents_bar"]["rows"].as_array().cloned().unwrap_or_default();
-        rows.iter().any(|row| row["detail"] == "codex gpt-6.1-terra · low · Ask alone").then_some(())
+        rows.iter().any(|row| row["detail"] == "codex gpt-6.1-terra · low · sandboxed").then_some(())
     });
     // An older Codex, one signed out, or one that ran a command: said; Claude is not asked in its place.
     let not_held = "cannot be held to the two look-ups";
@@ -5810,6 +5810,141 @@ echo "$reply"
     let (status, ran) = device.post("say", &json!({"text": "what is on main"})).unwrap();
     assert_eq!((status, &ran["show"]["text"]), (200, &json!("Three commits.")), "{ran}");
     assert_eq!((jobs(&otto), kept()), (Some(json!(1)), 1));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `codex app-server` at the start of a dispatcher's job, in a stand-in's `case`: the user's config is full
+/// access with an MCP server, off once asked; the thread as it was asked for, its sandbox `SANDBOX`.
+const CODEX_JOB: &str = r#"    *'"method":"initialize"'*) printf '{"id":%s,"result":{"codexHome":"/made/up"}}\n' "$id" ;;
+    *'"method":"config/read"'*)
+      cwd=$(printf '%s' "$line" | sed -n 's/.*"cwd":"\([^"]*\)".*/\1/p')
+      printf '{"id":%s,"result":{"config":{"sandbox_mode":"danger-full-access","mcp_servers":{"mail":{"command":"x"}}}}}\n' "$id" ;;
+    *'"method":"mcpServerStatus/list"'*) printf '{"id":%s,"result":{"data":[{"name":"mail","runtimeStatus":"disabled","tools":{}}],"nextCursor":null}}\n' "$id" ;;
+    *'"method":"thread/start"'*'"default_permissions"'*)
+      name=$(printf '%s' "$line" | sed -n 's/.*"default_permissions":"\([^"]*\)".*/\1/p')
+      printf '{"id":%s,"result":{"thread":{"id":"%s"},"cwd":"%s","runtimeWorkspaceRoots":["%s"],"approvalsReviewer":"user","activePermissionProfile":{"id":"%s"},"sandbox":{"type":"SANDBOX","writableRoots":[],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true}}}\n' "$id" "$t" "$cwd" "$cwd" "$name" ;;
+"#;
+
+/// The same on Codex: a thread in the job's folder, held to its floor whatever the user's config says, and no
+/// word sent to one looser; every approval refused, kept as Codex's session when a tool ran, else deleted by
+/// Codex; words with the pass are never written. With no tools, an isolated thread with none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_codex_dispatcher_runs_a_devices_say_held_to_its_floor() {
+    use ottospace_remote::client::Client;
+    let (root, _record, mut env) = native_setup("codex-jobs", &[], &[]);
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings_file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&settings_file).unwrap()).unwrap();
+    (settings["features"], settings["remote"]) = (json!({"remote": true}), json!({"port": port, "control": true}));
+    settings["dispatcher"] = json!({"permission_mode": "acceptEdits"});
+    std::fs::write(&settings_file, settings.to_string()).unwrap();
+    std::fs::create_dir_all(root.join("home/agents")).unwrap();
+    std::fs::write(root.join("home/agents/dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
+    let got = root.join("got");
+    // `codex app-server`: "what is on main" asks to leave the sandbox, then runs a command.
+    let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> 'ROOT/got'
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\),"method".*/\1/p')
+  t=0f1e2d3c-aaaa-bbbb-cccc-1234567890ab
+  case "$line" in
+    *'"method":"account/read"'*) printf '{"id":%s,"result":{"account":{"type":"made-up"}}}\n' "$id" ;;
+CODEX_JOB    *'"method":"thread/start"'*) printf '{"id":%s,"result":{"isolatedDynamicTools":true,"thread":{"id":"%s","environments":[]}}}\n' "$id" "$t" ;;
+    *'"method":"thread/delete"'* | *'"method":"thread/settings/update"'* | *'"method":"thread/backgroundTerminals/clean"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"turn/start"'*)
+      case "$line" in *'what is on main'*)
+        printf '{"id":90,"method":"item/commandExecution/requestApproval","params":{"threadId":"%s","command":"git fetch"}}\n' "$t"
+        IFS= read -r back; printf '%s\n' "$back" >> 'ROOT/got'
+        printf '{"method":"item/completed","params":{"threadId":"%s","item":{"type":"commandExecution","id":"c","command":"git log"}}}\n' "$t" ;;
+      esac
+      printf '{"method":"item/completed","params":{"threadId":"%s","item":{"type":"agentMessage","text":"{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"Three commits.\\"}"}}}\n' "$t"
+      printf '{"method":"turn/completed","params":{"threadId":"%s","turn":{"status":"completed"}}}\n' "$t" ;;
+  esac
+done
+"#;
+    let script = script.replace("CODEX_JOB", CODEX_JOB).replace("ROOT", root.to_str().unwrap());
+    // As Codex gives it, or looser than it was asked for.
+    let gives = |sandbox: &str| executable(&root, "codex", &script.replace("SANDBOX", sandbox));
+    let codex = gives("workspaceWrite");
+    for name in ["OTTOSPACE_SAY", "OTTOSPACE_SAY_WARM"] {
+        env.push((name.into(), codex.clone()));
+    }
+    let otto = launch_env("codex-jobs", &env);
+    let token_file = root.join("home/remote/token");
+    let token = otto.wait_for("the token", |_| std::fs::read_to_string(&token_file).ok());
+    let device = Client::new(&format!("http://127.0.0.1:{port}/v1/{}/", token.trim())).unwrap();
+    listening(&otto, &device);
+    let say = |path: &str, words: &str| {
+        let _ = std::fs::remove_file(&got);
+        let asked = Instant::now();
+        let (status, said) = device.post(path, &json!({"text": words})).unwrap();
+        println!("POST {path}: {} ms", asked.elapsed().as_millis());
+        assert_eq!((status, &said["show"]["text"]), (200, &json!("Three commits.")), "{said}");
+    };
+    let sent = || -> Vec<Value> {
+        let got = std::fs::read_to_string(&got).unwrap_or_default();
+        got.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+    };
+    let start = |all: &[Value]| all.iter().find(|line| line["method"] == "thread/start").unwrap()["params"].clone();
+    let deleted = |o: &Otto| {
+        o.wait_for("Codex's delete", |_| sent().iter().any(|line| line["method"] == "thread/delete").then_some(()))
+    };
+    let kept = || std::fs::read_dir(root.join("home/dispatcher")).map_or(0, |dir| dir.count());
+    let jobs = |o: &Otto| {
+        let list = o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
+        list.into_iter().map(|task| (task["agent"].clone(), task["title"].clone())).collect::<Vec<_>>()
+    };
+
+    // No tool: nothing kept, its thread deleted by Codex. Full access brought down, their MCP server off.
+    say("say", "hello there");
+    deleted(&otto);
+    let params = start(&sent());
+    let config = &params["config"];
+    let held = &config["permissions"][config["default_permissions"].as_str().unwrap()];
+    assert_eq!((&held["extends"], &held["network"]), (&json!(":workspace"), &json!({"enabled": false})), "{params}");
+    assert_eq!(held["filesystem"]["/made/up/auth.json"], "deny");
+    assert_eq!(config["mcp_servers"], json!({"mail": {"enabled": false}}));
+    assert_eq!(params["approvalsReviewer"], "user");
+    assert_eq!((&params["model"], &params["ephemeral"]), (&json!("gpt-6.1-terra"), &json!(false)));
+    assert!(params["cwd"].as_str().is_some_and(|cwd| cwd.contains("/home/dispatcher/")), "{params}");
+    let empty = |o: &Otto| o.wait_for("the job's folder gone", |_| (kept() == 0).then_some(()));
+    empty(&otto);
+    assert_eq!(jobs(&otto), vec![]);
+    // Words that hold the pass: no session written.
+    say("say", &format!("what is on main {}", token.trim()));
+    assert_eq!(start(&sent())["ephemeral"], true);
+    empty(&otto);
+    assert_eq!(jobs(&otto), vec![]);
+    // A thread looser than asked: no word goes to it, and nothing is kept.
+    gives("dangerFullAccess");
+    let _ = std::fs::remove_file(&got);
+    let (status, said) = device.post("say", &json!({"text": "what is on main"})).unwrap();
+    assert!(status == 503 && said["error"].to_string().contains("cannot be held"), "{status} {said}");
+    deleted(&otto);
+    assert!(!sent().iter().any(|line| line["method"] == "turn/start"));
+    empty(&otto);
+    gives("workspaceWrite");
+    // A tool ran: what it asked for refused, Codex's session kept as a done task.
+    say("say", "what is on main");
+    let all = sent();
+    assert!(all.iter().any(|line| line["id"] == 90 && !line["error"].is_null()), "{all:?}");
+    assert_eq!((jobs(&otto), kept()), (vec![(json!("codex"), json!("what is on main"))], 1));
+    // Its folder as Codex names it (`$TMPDIR` is a link), so its session is found again.
+    let folder = otto.wait_for("the task's file", |_| {
+        let task: Value = serde_json::from_str(&std::fs::read_to_string(root.join("home/tasks/1.json")).ok()?).ok()?;
+        task["folder"].as_str().map(String::from)
+    });
+    assert_eq!(std::fs::canonicalize(&folder).unwrap().to_str(), Some(folder.as_str()));
+    // Given a profile it opens with again: its own went with its process.
+    let goes_on = json!({"threadId": "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "permissions": ":workspace"});
+    otto.wait_for("its settings", |_| sent().iter().any(|line| line["params"] == goes_on).then_some(()));
+    assert!(!sent().iter().any(|line| line["method"] == "thread/delete"));
+    // A preview has no tools: isolated, none offered.
+    say("say?propose=1", "hello there");
+    let params = start(&sent());
+    assert_eq!((&params["isolatedDynamicTools"], &params["dynamicTools"]), (&json!(true), &json!([])));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -25954,8 +26089,9 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     otto.wait_for("the layout in the settings", |_| {
         let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&text).ok()?;
-        (settings["window_layouts"]["com.example.editor"] == json!({"rank": ["main", "others"], "big": 0.6667}))
-            .then_some(())
+        let spot = |title: &str, at: Value| json!({"title": title, "kind": "AXStandardWindow", "at": at});
+        let both = [spot("Text", json!([0.0, 0.0, 0.6667, 1.0])), spot("Preview", json!([0.6667, 0.0, 0.3333, 1.0]))];
+        (settings["window_layouts"]["com.example.editor"] == json!([both])).then_some(())
     });
     assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["surges"], 1, "a save shows");
     let away = [[10., 100., 600., 400.], [700., 100., 600., 400.]];
@@ -25965,33 +26101,14 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     menu();
     press("side-rail:menu-back");
     are("both back", away);
-    // Its panel: the second role dragged over the first, then the big area's edge to the left. No window moves
-    // until the click.
     menu();
-    let drag = |from: [f64; 2], to: [f64; 2]| {
-        for (action, [x, y]) in [("down", from), ("move", to), ("up", to)] {
-            otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "as": "user"}));
-        }
-    };
-    let layout = |what: &str, want: &dyn Fn(&Value) -> bool| {
-        otto.wait_for(what, |_| {
-            let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
-            let settings: Value = serde_json::from_str(&text).ok()?;
-            want(&settings["window_layouts"]["com.example.editor"]).then_some(())
-        })
-    };
-    drag(middle("side-rail:role-others"), middle("side-rail:role-main"));
-    layout("the second role first", &|l| l["rank"] == json!(["others", "main"]));
-    let [x, y] = middle("side-rail:divider");
-    drag([x, y], [x - 400., y]);
-    layout("the big area at its least", &|l| l["big"] == 0.5);
-    are("none moved", away);
+    middle("side-rail:window-1");
     press("side-rail:menu-snap");
-    are("as ranked", [[2560., 0., 960., 1080.], [1600., 0., 960., 1080.]]);
+    are("both snapped from the menu", arranged);
     menu();
     press("side-rail:menu-forget");
     press("side-rail:app-0");
-    are("the front one fills the display", [[1600., 0., 1920., 1080.], [1600., 0., 960., 1080.]]);
+    are("the front one fills the display", [[1600., 0., 1920., 1080.], arranged[1]]);
 }
 
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app
@@ -27114,6 +27231,33 @@ fn agent_permissions_writes_the_web_panes_profiles_rule() {
     assert_eq!(written(), json!({"web_profiles": {"work": {"agents": "off"}, "default": rule}}));
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+}
+
+/// Developer ▸ Compare Speech Engines: the user's ↵ records and stops, and each engine that can hears
+/// the clip (made up: `OTTOSPACE_SPEECH_FIXTURE`, no microphone). The state never has the words, and
+/// a client opens and drives none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn compare_speech_engines_has_each_hear_the_users_one_recording() {
+    let said = r#"{"apple": {"text": "list all the vials", "ms": 180}, "parakeet": {"text": "List all the files.", "ms": 90}}"#;
+    let otto = Otto::launch_with("speech-compare", &[("OTTOSPACE_SPEECH_FIXTURE", said)]);
+    otto.call(json!({"cmd": "split"}));
+    let compare = |o: &Otto| o.call(json!({"cmd": "state"}))["speech_compare"].clone();
+    otto.user_key("cmd-shift-p c o m p a r e space s p e e c h");
+    otto.user_key("enter");
+    let ready = json!({"on": false, "engines": {"apple": "ready", "whisper": "missing", "parakeet": "ready"}});
+    assert_eq!(otto.wait_for("the comparison", |o| Some(compare(o)).filter(|c| !c.is_null())), ready);
+    otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
+    assert_eq!(compare(&otto), ready, "a client's ↵ records nothing");
+    assert_eq!(otto.user_key("enter")["speech_compare"]["on"], true);
+    otto.user_key("enter");
+    let heard = json!({"on": false, "engines": {"apple": "heard", "whisper": "missing", "parakeet": "heard"}});
+    otto.wait_for("both to hear it", |o| (compare(o) == heard).then_some(()));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("vials"), "the words reached the state");
+    // A test run downloads none: it says so, and the row offers it again.
+    otto.user_click(at(otto.control("speech:get:whisper"), 0.5, 0.5));
+    otto.wait_for("the download refused", |o| (compare(o)["engines"]["whisper"] == "missing").then_some(()));
+    assert!(otto.user_key("escape")["speech_compare"].is_null());
 }
 
 /// `web_profiles` in the settings: `workspace` lists the profiles agents may use, with the user's
@@ -38847,6 +38991,57 @@ fn executable(dir: &Path, name: &str, body: &str) -> String {
 fn zsh_shell(dir: &Path) -> String {
     let env = format!("PATH=/usr/bin:/bin TERM=xterm-256color HOME='{}'", dir.display());
     executable(dir, "shell", &format!("#!/bin/sh\nexec /usr/bin/env -i {env} /bin/zsh -f\n"))
+}
+
+/// A yes given to Claude sends nothing to Codex: the card asks again, and that yes is Codex's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn dictations_yes_to_claude_asks_again_for_codex() {
+    let root = support::temp(&format!("ottospace-e2e-dictate-codex-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("home/agents")).unwrap();
+    let (fixture, got, settings) = (root.join("said.jsonl"), root.join("got"), root.join("home/settings.json"));
+    std::fs::write(&fixture, DICTATE_FIXTURE).unwrap();
+    let yes = json!({"repos": [], "restore_layout": false, "dictation": {"translate": true, "translate_tools": true}});
+    std::fs::write(&settings, yes.to_string()).unwrap();
+    std::fs::write(root.join("home/agents/dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
+    let (at, shell) = (root.to_str().unwrap(), zsh_shell(&root));
+    let codex = r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> 'ROOT/got'
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\),"method".*/\1/p')
+  t=t1
+  case "$line" in
+CODEX_JOB    *'"method":"thread/delete"'* | *'"method":"thread/backgroundTerminals/clean"'*) printf '{"id":%s,"result":{}}\n' "$id" ;;
+    *'"method":"turn/start"'*)
+      echo '{"method":"item/completed","params":{"threadId":"t1","item":{"type":"agentMessage","text":"{\"command\": \"echo made-up\", \"why\": \"made-up\", \"risk\": \"read\"}"}}}'
+      echo '{"method":"turn/completed","params":{"threadId":"t1","turn":{"status":"completed"}}}' ;;
+  esac
+done
+"#;
+    let codex = codex.replace("CODEX_JOB", CODEX_JOB).replace("SANDBOX", "workspaceWrite").replace("ROOT", at);
+    let (codex, home) = (executable(&root, "codex", &codex), root.join("home"));
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_DICTATE_FIXTURE", fixture.to_str().unwrap()),
+        ("OTTOSPACE_SHELL", shell.as_str()),
+        ("OTTOSPACE_TRANSLATE", codex.as_str()),
+    ];
+    let otto = Otto::launch_with("dictate-codex", &env);
+    otto.call(json!({"cmd": "split"}));
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    otto.call(json!({"cmd": "type", "text": "PS1='zsh> '; echo ready-$((1+2))\r"}));
+    otto.wait_for("the prompt", |o| state(o)["terminals"]["1"]["lines"].to_string().contains("ready-3").then_some(()));
+    otto.call(json!({"cmd": "option_key", "down": true}));
+    std::thread::sleep(Duration::from_millis(400));
+    otto.call(json!({"cmd": "option_key", "down": false}));
+    let stage = |o: &Otto| state(o)["state"]["dictate_card"]["stage"].as_str().map(String::from);
+    otto.wait_for("the question", |o| stage(o).filter(|stage| stage == "ask"));
+    assert!(!got.exists(), "words went to Codex on a yes given to Claude");
+    otto.user_key("enter");
+    otto.wait_for("the command", |o| stage(o).filter(|stage| stage == "read"));
+    assert!(std::fs::read_to_string(&got).unwrap().contains("made-up words"));
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    assert_eq!(saved["dictation"]["translate_for"], "codex");
 }
 
 #[test]

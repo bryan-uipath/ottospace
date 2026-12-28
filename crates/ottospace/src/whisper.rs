@@ -110,6 +110,14 @@ impl Recogniser {
         }
         wake.notify_one();
     }
+
+    /// All of `samples`, and its end at once: decoded whole, no guess of their first part before.
+    pub(crate) fn finish(self, samples: &[f32]) {
+        if let Ok(mut input) = self.shared.0.lock() {
+            input.raw.extend_from_slice(samples);
+            input.ended = true;
+        }
+    }
 }
 
 impl Drop for Recogniser {

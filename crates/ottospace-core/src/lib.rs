@@ -126,6 +126,7 @@ pub mod sneak;
 pub mod sneak_apps;
 pub mod sneak_place;
 pub mod speech;
+pub mod speech_compare;
 pub mod spent;
 pub mod spoken;
 pub mod stats;
