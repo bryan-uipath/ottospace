@@ -1,0 +1,26 @@
+# A project's menu sets its icon, priority, due date and links, in its note. Made-up names.
+{"cmd":"split","kind":"empty"}
+{"write":"home/notes/projects/night-shift/README.md","text":"---\nowner: me\n---\n# Night shift\n"}
+{"write":"home/notes/projects/quiet-bar/README.md","text":"---\nicon: 🔕\npriority: 2\n---\n# A quieter bar\n"}
+{"settle":300}
+{"cmd":"section","section":"projects","as":"user"}
+{"until":"projects_bar.rows","len":2}
+{"settle":500}
+{"click":"projects-row:1","button":"right"}
+{"settle":500}
+{"shot":"menu"}
+{"click":"row-menu:2"}
+{"settle":300}
+{"cmd":"key","keys":"f r i","as":"user"}
+{"settle":300}
+{"shot":"typing"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1200}
+{"click":"projects-row:1","button":"right"}
+{"settle":300}
+{"click":"row-menu:1"}
+{"settle":500}
+{"shot":"priority"}
+{"click":"row-menu:0"}
+{"settle":1500}
+{"shot":"set"}

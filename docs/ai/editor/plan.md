@@ -99,7 +99,8 @@ read and posted, with back-and-forth navigation.
 
 ## Proposed (owner to confirm)
 
-1. Review keys (`j k V c ]c ]n`) stay in read-only diff views. An editable file, insert mode, uses
+1. Review keys (`j k V c ]c ]n`) stay in read-only diff views. Since (2026-12-27, the owner: vim's motions in a diff, and one
+   editor for the side rail's too): a diff has a caret over its rows, only read (`model/diff_caret.rs`); `j k V` are vim's there. An editable file, insert mode, uses
    the gutter `+` and a comment chord, plus a next / previous chord over one stop list (comments,
    then hunks). Chords chosen in PR 8 after a key audit: not ⇧⌘M (the new-task box's ✎,
    `ComposePen`) and not F8 alone (Play/Pause on a Mac keyboard unless fn is held).

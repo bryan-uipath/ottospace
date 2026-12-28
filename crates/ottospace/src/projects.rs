@@ -208,6 +208,18 @@ impl Workspace {
         cx.notify();
     }
 
+    /// A row's icon, priority, date or a link, written in the project's `note`.
+    pub(crate) fn note_set(&mut self, note: &str, set: &note_front::Set) {
+        if self.note_unsaved(note) {
+            return;
+        }
+        // No path in the toast: its words reach socket replies.
+        if let Err(why) = crate::editing::note_set(note, set) {
+            self.broke(format!("Not set: {why}"));
+        }
+        self.projects.last = None;
+    }
+
     /// Text under the real path of `path` (the notes may be past a link) is not saved: said, and it stays.
     fn note_unsaved(&mut self, path: &str) -> bool {
         let real = fs::canonicalize(path).ok();
@@ -276,8 +288,12 @@ impl Workspace {
 
     /// A row's ⋯ (`projects-menu:<listed>`), and whether its menu is open: its words stay then.
     fn note_dots(&self, row: ListRow, listed: usize, cx: &mut Context<Self>) -> (AnyElement, bool) {
+        // Its priorities' menu hangs from the same ⋯.
+        let open = self.model.row_menu_of().is_some_and(|menu| match menu {
+            MenuOf::ProjectPriority(path) => row == ListRow::ProjectEntry(path.clone()),
+            menu => *menu == MenuOf::Row(row.clone()),
+        });
         let menu = MenuOf::Row(row);
-        let open = self.model.row_menu_of() == Some(&menu);
         let dots = self.row_dots(("projects-menu", listed), format!("projects-menu:{listed}"), menu, cx);
         (dots.into_any_element(), open)
     }
@@ -403,7 +419,7 @@ impl Workspace {
 
     /// The new project's or area's name as it is typed, over the list.
     fn project_name_field(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let Some(MarkInput::Project { area, .. }) = &self.model.mark_input else { return None };
+        let Some(MarkInput::Project { area, set: None, .. }) = &self.model.mark_input else { return None };
         let field = self.render_field(if *area { "Area name" } else { "Project name" }, cx);
         let line = div().flex_none().mx_2().mt_2().px_2().py_0p5().rounded_md().border_1();
         Some(line.border_color(rgb(theme::MARK)).text_size(px(13.)).child(field).into_any_element())
@@ -607,7 +623,23 @@ impl Workspace {
                 .when(!idea, |row| row.on_drag(dragged, |_, _, _, cx| cx.new(|_| gpui::EmptyView)))
                 .child(fold)
                 .child(icon)
-                .child(cut_text(project.title.clone()).flex_1())
+                .child(match &this.model.mark_input {
+                    // A key of its note being typed (its menu's): the field in its title's place.
+                    Some(MarkInput::Project { set: Some((of, key)), .. }) if *of == path => {
+                        let field = div().flex().flex_1().min_w_0().text_color(rgb(theme::MARK));
+                        let field = field.child(this.render_field(key.hint(), cx));
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap_1p5()
+                            .child(row_meta(key.label()))
+                            .child(field)
+                            .into_any_element()
+                    }
+                    _ => cut_text(project.title.clone()).flex_1().into_any_element(),
+                })
                 .children(pinned.then(|| {
                     // Dragged into place by the user: it stays above the rest.
                     let pin = svg().path("icons/pin.svg").size(px(10.)).flex_none().text_color(rgb(theme::MUTED));
@@ -1125,6 +1157,30 @@ mod tests {
         fs::create_dir(dir.join("odd")).unwrap();
         fs::write(dir.join("odd/areas"), "").unwrap();
         assert!(set_up(&dir.join("odd"), false).is_err_and(|why| why.contains("areas")));
+    }
+
+    #[test]
+    fn a_key_is_set_in_a_note_and_a_folder_without_one_gets_it() {
+        use crate::editing::note_set;
+        use ottospace_core::note_front::Set;
+        let scratch = Scratch::dir(&format!("ottospace-note-set-{}", std::process::id()));
+        let note = scratch.as_ref().join("README.md");
+        let path = note.to_str().unwrap();
+        assert_eq!(note_set(path, &Set::Priority(None)), Ok(()));
+        assert!(!note.exists(), "nothing to say makes no note");
+        assert_eq!(note_set(path, &Set::Priority(Some(1))), Ok(()));
+        assert_eq!(fs::read_to_string(&note).unwrap(), "---\npriority: 1\n---\n");
+        // One only its writer knows how to change is left as it is.
+        let odd = "---\nlinks: [~/a,\n  ~/b]\n---\n";
+        fs::write(&note, odd).unwrap();
+        assert!(note_set(path, &Set::Link("~/c".into())).is_err());
+        assert_eq!(fs::read_to_string(&note).unwrap(), odd);
+        // Nor what a link names, listed nowhere.
+        let (away, link) = (scratch.as_ref().join("away.md"), scratch.as_ref().join("link.md"));
+        fs::write(&away, "# Away\n").unwrap();
+        std::os::unix::fs::symlink(&away, &link).unwrap();
+        assert!(note_set(link.to_str().unwrap(), &Set::Priority(Some(1))).is_err());
+        assert_eq!(fs::read_to_string(&away).unwrap(), "# Away\n");
     }
 
     #[test]

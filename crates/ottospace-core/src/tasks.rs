@@ -621,6 +621,10 @@ pub struct Task {
     /// (`returning.rs`). Only its file has it (`file_json`).
     #[serde(default, skip_serializing)]
     pub said: Option<String>,
+    /// What it is asked besides its title, filed from another task's brief (`new_brief`): an agent's words,
+    /// the user's edits in them. Only its file has it (`file_json`).
+    #[serde(default, skip_serializing)]
+    pub brief: Option<String>,
     /// The folder of the user's notes it works in, having no other (`project_home`): its session goes on
     /// there. Only its file has it (`file_json`): the state gives no path of the notes.
     #[serde(default, skip_serializing)]
@@ -747,6 +751,9 @@ impl Task {
         }
         if let Some((fields, said)) = value.as_object_mut().zip(self.said.as_ref()) {
             fields.insert("said".into(), said.as_str().into());
+        }
+        if let Some((fields, brief)) = value.as_object_mut().zip(self.brief.as_ref()) {
+            fields.insert("brief".into(), brief.as_str().into());
         }
         if let Some((fields, notes)) = value.as_object_mut().zip(self.notes.as_ref()) {
             fields.insert("notes".into(), notes.as_str().into());
@@ -1310,6 +1317,7 @@ impl Tasks {
             notes: None,
             loads: false,
             said: None,
+            brief: None,
             extra: Default::default(),
         });
         self.next_id
@@ -1324,6 +1332,7 @@ impl Tasks {
                 repo: host.repo.clone(),
                 line: host.line.clone(),
                 body: host.body.clone(),
+                brief: host.brief.clone(),
                 filed_by: host.filed_by,
                 images: host.images.clone(),
                 refs: host.refs.clone(),
@@ -2054,6 +2063,7 @@ mod tests {
             notes: None,
             loads: false,
             said: None,
+            brief: None,
             extra: Default::default(),
         };
         let mut tasks = Tasks::default();

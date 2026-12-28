@@ -1,4 +1,4 @@
-# A function picked over its diff on the side rail (`side_rail` flag): who calls it and what it uses, as arcs
+# The function the caret of the side rail's diff is in (`side_rail` flag): who calls it and what it uses, as arcs
 # over the small city and the whole one. Made-up repository.
 {"env":{"OTTOSPACE_FEATURES":"side_rail"}}
 {"tree": "repos/app", "files": 150}
@@ -33,11 +33,12 @@
 {"settle":1500}
 {"controls":true}
 {"print":"rail_review"}
-{"shot":"diff"}
-{"click":"side-rail:function-0"}
 {"until":"rail_review.function.callers","is":11}
 {"settle":2000}
-{"shot":"picked"}
+{"shot":"diff"}
+{"click":"side-rail:function"}
+{"settle":800}
+{"shot":"listed"}
 {"click":"side-rail:city-expand"}
 {"until":"rail_review.page","is":"city"}
 {"settle":2500}

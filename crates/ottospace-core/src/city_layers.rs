@@ -87,6 +87,27 @@ const PICKS: [Pick; 10] = [
     Pick::Rest(Rest::Outlines),
 ];
 
+impl Pick {
+    /// Its name; of how the rest looks, under a heading that says so (`REST`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Pick::Colours => "Commit colours",
+            Pick::Hotspots => "Hot spots",
+            Pick::Fixes => "Fixes",
+            Pick::Skyline => "Commit skyline",
+            Pick::Prs => "Pull requests",
+            Pick::Changes => "Changes",
+            Pick::Rest(Rest::Solid) => "Solid",
+            Pick::Rest(Rest::Glass) => "Glass",
+            Pick::Rest(Rest::Faint) => "Faint",
+            Pick::Rest(Rest::Outlines) => "Outlines",
+        }
+    }
+}
+
+/// What the names of `Pick::Rest` are of.
+pub const REST: &str = "Unchanged files";
+
 impl Layers {
     /// The menu's rows: how the rest looks only with the changes on.
     pub fn picks(self) -> impl Iterator<Item = Pick> {
@@ -103,7 +124,8 @@ impl Layers {
         }
     }
 
-    fn has(self, pick: Pick) -> bool {
+    /// `pick` is on.
+    pub fn has(self, pick: Pick) -> bool {
         match pick {
             Pick::Colours => self.ground.is_none(),
             Pick::Hotspots => matches!(self.ground, Some(Layer::Hotspots(_))),
@@ -132,19 +154,11 @@ impl Layers {
 
     /// Its row, as drawn: checked if it is on.
     pub fn label(self, pick: Pick) -> String {
-        let name = match pick {
-            Pick::Colours => "Commit colours",
-            Pick::Hotspots => "Hot spots",
-            Pick::Fixes => "Fixes",
-            Pick::Skyline => "Commit skyline",
-            Pick::Prs => "Pull requests",
-            Pick::Changes => "Changes",
-            Pick::Rest(Rest::Solid) => "Unchanged files: solid",
-            Pick::Rest(Rest::Glass) => "Unchanged files: glass",
-            Pick::Rest(Rest::Faint) => "Unchanged files: faint",
-            Pick::Rest(Rest::Outlines) => "Unchanged files: outlines",
-        };
-        format!("{}{name}", if self.has(pick) { "✓ " } else { "" })
+        let (check, name) = (if self.has(pick) { "✓ " } else { "" }, pick.name());
+        match pick {
+            Pick::Rest(_) => format!("{check}{REST}: {}", name.to_lowercase()),
+            _ => format!("{check}{name}"),
+        }
     }
 }
 

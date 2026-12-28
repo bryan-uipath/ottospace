@@ -82,6 +82,12 @@ impl Models {
         let spec = runner.spec().effort.iter().flat_map(|effort| effort.levels.iter().map(|level| level.to_string()));
         listed.cloned().unwrap_or_else(|| spec.collect())
     }
+
+    /// The first of `efforts` its model takes: a pick left from another agent gives way to this one's own.
+    pub(crate) fn takes(&self, runner: RunnerId, model: Option<&str>, efforts: &[String]) -> Option<String> {
+        let levels = self.levels(runner, model);
+        efforts.iter().find(|level| levels.contains(level)).cloned()
+    }
 }
 
 /// The most models a CLI's list keeps (`Action::ModelsRead`).
@@ -203,9 +209,8 @@ pub fn effort_args(runner: RunnerId, effort: Option<&str>) -> Vec<String> {
     }
 }
 
-/// The effort a task's agent `name` starts at: the task's own pick (`picked`), else its saved
-/// agent's `effort:`, else the worker's (`default_effort`) where it starts the worker's runner;
-/// only a level its runner and model take (`Models::levels`). `None`: the CLI's own.
+/// The effort a task's agent `name` starts at: the first of `efforts` its runner and model take
+/// (`Models::levels`). `None`: the CLI's own.
 pub fn effort(
     name: &str,
     picked: Option<&str>,
@@ -214,19 +219,24 @@ pub fn effort(
     models: &Models,
     saved: &[Saved],
 ) -> Option<String> {
-    let agent = resolve(name, models, saved);
+    let (agent, worker) = (resolve(name, models, saved), resolve(default, models, saved));
     let runner = agent.runner?;
-    let worker = resolve(default, models, saved);
-    let worker_effort = default_effort.filter(|_| worker.runner == Some(runner));
+    let efforts = efforts(&agent, picked, &worker, default_effort);
     // As it starts: a bare runner on the worker's model (`launch`).
     let model = agent.model.or(worker.model.filter(|_| worker.runner == Some(runner)));
-    // The first its model takes: a pick left from another agent gives way to this one's own.
-    let levels = models.levels(runner, model.as_deref());
-    [picked, agent.effort.as_deref(), worker_effort]
-        .into_iter()
-        .flatten()
-        .find(|level| levels.iter().any(|l| l == level))
-        .map(String::from)
+    models.takes(runner, model.as_deref(), &efforts)
+}
+
+/// The levels asked of a task's `agent`, first to last: the task's own pick (`picked`), its saved
+/// agent's `effort:`, the worker's (`default_effort`) where it starts the worker's runner.
+pub(crate) fn efforts(
+    agent: &Agent,
+    picked: Option<&str>,
+    worker: &Agent,
+    default_effort: Option<&str>,
+) -> Vec<String> {
+    let worker_effort = default_effort.filter(|_| worker.runner == agent.runner);
+    [picked, agent.effort.as_deref(), worker_effort].into_iter().flatten().map(String::from).collect()
 }
 
 /// True if `id` can be a model's id: letters, digits, and `.`, `-` or `_` between them one at a
@@ -301,6 +311,8 @@ pub struct Saved {
     /// Its `icon:`, one character (`🦊`): on its ghost cursor, in place of its runner's.
     pub icon: Option<String>,
     pub instructions: String,
+    /// Its instructions' SHA-256, hex, as their reader made it: what a timed start's arm keeps of them (`later::Starts`).
+    pub hash: String,
 }
 
 impl Saved {
@@ -320,7 +332,8 @@ impl Saved {
         let model = model.or_else(|| alias(runner?, model_text?));
         let file = format!("{name}.md");
         let effort = model_text.and_then(model_effort);
-        Saved { name, file, runner, model, effort, icon: None, instructions: instructions.trim().to_string() }
+        let instructions = instructions.trim().to_string();
+        Saved { name, file, runner, model, effort, icon: None, instructions, hash: String::new() }
     }
 }
 
@@ -475,8 +488,13 @@ pub fn resolve(name: &str, models: &Models, saved: &[Saved]) -> Agent {
 
 /// A saved agent's instructions, if `name` is one (as `resolve` reads it) and its file has any.
 pub fn instructions<'a>(name: &str, models: &Models, saved: &'a [Saved]) -> Option<&'a str> {
+    Some(instructed(name, models, saved)?.instructions.as_str())
+}
+
+/// The saved agent `name` is, if its file has instructions.
+pub(crate) fn instructed<'a>(name: &str, models: &Models, saved: &'a [Saved]) -> Option<&'a Saved> {
     let found = find(name, saved).filter(|_| read(name, models).runner.is_none())?;
-    Some(found.instructions.as_str()).filter(|text| !text.is_empty())
+    Some(found).filter(|found| !found.instructions.is_empty())
 }
 
 fn find<'a>(name: &str, saved: &'a [Saved]) -> Option<&'a Saved> {
