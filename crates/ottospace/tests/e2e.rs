@@ -5248,11 +5248,11 @@ done
     let names: Vec<&Value> = listed["result"]["tools"].as_array().unwrap().iter().map(|tool| &tool["name"]).collect();
     assert_eq!(names, ["tasks", "brief"]);
     otto.call(json!({"cmd": "ask_bar", "text": "hurry up"}));
-    let close = otto.wait_for("the pill's ×", |o| {
+    let later = otto.wait_for("the pill's Background", |o| {
         let rects = o.call(json!({"cmd": "state"}))["ask_rects"].clone();
-        (rects["slip"]["step"] == "asking").then(|| rect(&rects["slip"]["close"]))
+        (rects["slip"]["step"] == "asking").then(|| rect(&rects["slip"]["later"]))
     });
-    otto.user_click(at(close, 0.5, 0.5));
+    otto.user_click(at(later, 0.5, 0.5));
     let blocks = |o: &Otto| page(o)["dispatched"].as_array().cloned().unwrap_or_default();
     let sent = otto.wait_for("sent and answered", |o| {
         let all = blocks(o);
