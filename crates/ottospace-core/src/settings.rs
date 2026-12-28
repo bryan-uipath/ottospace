@@ -1041,7 +1041,8 @@ pub(crate) fn clean(line: String) -> String {
     line
 }
 
-/// Dictation's translator (`docs/ai/dictation.md` §4): what words said at a shell prompt become.
+/// Dictation's translator (`docs/ai/dictation.md` §4): what words said at a shell prompt become; and
+/// what plays meanwhile.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dictation {
@@ -1059,6 +1060,9 @@ pub struct Dictation {
     /// step 3b). A yes from before, to "no tools", asks again (`Dictation::translate_now`).
     #[serde(default)]
     pub translate_tools: Option<bool>,
+    /// What plays on this Mac is paused while the mic is open, then played again. Off by default.
+    #[serde(default)]
+    pub pause_media: bool,
 }
 
 /// The dispatcher's call under your Claude Code permission rules (`docs/ai/agents.md`, step 3b).
@@ -2340,6 +2344,10 @@ mod tests {
         let now = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().translate_now();
         assert_eq!(now(r#"{"dictation": {"translate": true}}"#), None);
         assert_eq!(now(r#"{"dictation": {"translate": false}}"#), Some(false));
+        // What plays is paused only when asked for, and the card's answer keeps that.
+        let pauses = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().pause_media;
+        assert!(!pauses(r#"{"dictation": {"translate": true}}"#));
+        assert!(pauses(&with_dictation_translate(r#"{"dictation": {"pause_media": true}}"#, true).unwrap()));
         let said = with_dictation_translate(r#"{"dictation": {"translate": true}}"#, true).unwrap();
         assert_eq!(now(&said), Some(true));
     }

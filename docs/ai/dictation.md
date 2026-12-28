@@ -180,6 +180,24 @@ folder names, git branches, `package.json` scripts, `Cargo.toml` package names, 
 recent shell history. So "ottospace core" comes back as `ottospace-core`. The boxes take the
 task's checkout's.
 
+## 5a. What plays meanwhile
+
+`dictation.pause_media` (`true`; off by default): what plays is paused while the mic is open, then
+played again (`dictate_media.rs`).
+
+| Way | Permission | Why (not) |
+|---|---|---|
+| **MediaRemote, by `osascript`** (chosen) | None | Any app that shows in Now Playing. Says whether it plays, and has a pause apart from play. Private; since macOS 15.4 it answers only Apple's own programs, so `osascript` asks |
+| The media key | Accessibility | A toggle: it starts music that was not playing |
+| Scripts for Music and Spotify | Automation, asked per app | Two apps only |
+
+- Paused 300 ms after the mic opens: Right ⌥ in a chord opens it for a moment.
+- Played again only if ottospace paused it, and the same app is still the one, still paused.
+- One helper a dictation, waiting on its stdin: ottospace quitting or crashing plays it again too.
+- One helper at a time: a quick second dictation waits for the first to play again, then pauses.
+- You pausing by hand while dictating, after playing it again by hand, is not told apart: it plays again.
+- MediaRemote names one app, the last to play: a second one playing goes on.
+
 ## 6. Model
 
 ```
