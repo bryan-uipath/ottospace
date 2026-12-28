@@ -40988,14 +40988,15 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     let gh = root.join("gh");
     let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/review-stack/gh");
     std::fs::copy(stand_in, &gh).unwrap();
-    // main › #683 adds one, two, three › #684 puts `top` over them and edits two › #685 adds four.
+    // main › #683 adds one, two, three › #684 puts `top` over them and edits two › #685 adds four, too far
+    // below `one` to show it.
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
-    store_commit(&app, "made up\n");
+    store_commit(&app, "made up\na\nb\nc\n");
     let stack = [
-        ("store", "made up\none\ntwo\nthree\n"),
-        ("store-new", "top\nmade up\none\n2\nthree\n"),
-        ("feature-store-take", "top\nmade up\none\n2\nthree\nfour\n"),
+        ("store", "made up\none\ntwo\nthree\na\nb\nc\n"),
+        ("store-new", "top\nmade up\none\n2\nthree\na\nb\nc\n"),
+        ("feature-store-take", "top\nmade up\none\n2\nthree\na\nb\nc\nfour\n"),
     ];
     for (branch, text) in stack {
         git(&app, &["checkout", "-q", "-b", branch]);
@@ -41026,6 +41027,12 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
         drawn["viewers"].as_object().and_then(|all| all.values().find(|view| view["body"] == "diff").cloned())
     };
     otto.wait_for("its diff", |o| view(&look(o)));
+    // Known once gh has said what each is on.
+    otto.wait_for("the stack", |o| {
+        let drawn = o.drawn();
+        let review = drawn["reviews"].as_object()?.values().next()?.clone();
+        (review["stack"]["chips"].as_array()?.len() == 4).then_some(())
+    });
     otto.user_key("g a");
     otto.wait_for("the whole stack", |o| view(&look(o)).filter(|view| view["owners"].is_array()));
     let kept = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].as_array().unwrap().clone();

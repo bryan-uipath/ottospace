@@ -3070,15 +3070,22 @@ impl Workspace {
             });
             let row = || div().flex().items_center().gap(gap).whitespace_nowrap();
             let reply = button(0, reply).on_click(act(ThreadAct::Reply));
+            // Little room: beside the box, or the last action is cut off.
+            let (beside, first) = if narrow { (to, None) } else { (None, to) };
             let actions = row()
-                .children(to)
+                .children(first)
                 .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
                 .children(close.map(|word| button(2, hint(word, "x")).on_click(act(ThreadAct::Close))))
                 .children(write.then(|| button(7, hint("Write up", "gp")).on_click(act(ThreadAct::WriteUp))))
                 .children(resolve.map(|word| button(6, hint(word, "R")).on_click(act(ThreadAct::Resolve))))
                 .children(more.map(|more| div().text_color(rgb(theme::MUTED)).child(more)));
             return match narrow {
-                true => div().flex().flex_col().gap(px(2.)).child(reply.flex_none()).child(actions.overflow_hidden()),
+                true => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(row().flex_none().child(reply).children(beside))
+                    .child(actions.overflow_hidden()),
                 false => row().child(reply).child(actions.flex_none()),
             };
         };
