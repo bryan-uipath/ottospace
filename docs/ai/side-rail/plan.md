@@ -242,6 +242,12 @@ The diff there is the native viewer (Bryan, 2026-12-27: "we can reuse our native
 comments, to an agent, as a note or on the pull request. It is a view with no pane (`rail_review::RAIL`), so every rule of a
 diff in a pane holds there. A click gives its window the keyboard; Esc gives it back to the app it came from.
 
+With one display (Bryan, 2026-12-27: "in the title bar we could have a button for the diff city view, so we could flip between
+it"; [options](one-display.html), the flip chosen): the top row's Code button turns the workspace's panes over to the same view
+and back. The split tree is untouched, as under zen. With a second display it is the rail's own Code button. A long task title
+is cut before the button is; with little room the button is its icon alone. Next there: uncommitted files; "Open in Code" from
+Changes; Review folded in.
+
 Next, each a pull request, in this order:
 
 1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its

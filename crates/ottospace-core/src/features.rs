@@ -36,7 +36,6 @@ pub enum Feature {
     WebDevtools,
     Workers,
     ChangeDots,
-    SessionSend,
     PrThreads,
     PrPost,
     SideRail,
@@ -47,7 +46,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 15] = [
+pub const ALL: [Feature; 14] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -55,7 +54,6 @@ pub const ALL: [Feature; 15] = [
     Feature::WebDevtools,
     Feature::Workers,
     Feature::ChangeDots,
-    Feature::SessionSend,
     Feature::PrThreads,
     Feature::PrPost,
     Feature::SideRail,
@@ -116,6 +114,7 @@ pub const RETIRED: &[&str] = &[
     "warm_target",
     "usage_limits",
     "themes",
+    "session_send",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -144,7 +143,6 @@ impl Feature {
             Feature::WebDevtools => "web_devtools",
             Feature::Workers => "workers",
             Feature::ChangeDots => "change_dots",
-            Feature::SessionSend => "session_send",
             Feature::PrThreads => "pr_threads",
             Feature::PrPost => "pr_post",
             Feature::SideRail => "side_rail",
@@ -164,7 +162,6 @@ impl Feature {
             | Feature::WebDevtools
             | Feature::Workers
             | Feature::ChangeDots
-            | Feature::SessionSend
             | Feature::PrThreads
             | Feature::PrPost
             | Feature::SideRail
@@ -190,7 +187,6 @@ impl Feature {
             Feature::WebDevtools => "Web DevTools for agents",
             Feature::Workers => "Remote workers",
             Feature::ChangeDots => "Change dots in the city",
-            Feature::SessionSend => "Messages between agents",
             Feature::PrThreads => "Pull request threads in diffs",
             Feature::PrPost => "Pull request reviews from diffs",
             Feature::SideRail => "Side rail on a second display",
@@ -230,9 +226,6 @@ impl Feature {
             Feature::ChangeDots => {
                 "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
             }
-            Feature::SessionSend => {
-                "A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
-            }
             Feature::PrThreads => {
                 "A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md)"
             }
@@ -240,7 +233,7 @@ impl Feature {
                 "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
             Feature::SideRail => {
-                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap (design: docs/ai/side-rail/plan.md)"
+                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md)"
             }
             Feature::Calls => {
                 "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
@@ -271,7 +264,6 @@ impl Feature {
             Feature::WebDevtools => "feature off: web_devtools",
             Feature::Workers => "feature off: workers",
             Feature::ChangeDots => "feature off: change_dots",
-            Feature::SessionSend => "feature off: session_send",
             Feature::PrThreads => "feature off: pr_threads",
             Feature::PrPost => "feature off: pr_post",
             Feature::SideRail => "feature off: side_rail",
@@ -406,7 +398,6 @@ mod tests {
             Feature::WebDevtools,
             Feature::Workers,
             Feature::ChangeDots,
-            Feature::SessionSend,
             Feature::PrThreads,
             Feature::PrPost,
             Feature::SideRail,
@@ -439,7 +430,6 @@ mod tests {
                 Feature::WebDevtools,
                 Feature::Workers,
                 Feature::ChangeDots,
-                Feature::SessionSend,
                 Feature::PrThreads,
                 Feature::PrPost,
                 Feature::SideRail,
@@ -458,7 +448,6 @@ mod tests {
                 .with(Feature::WebDevtools, true)
                 .with(Feature::Workers, true)
                 .with(Feature::ChangeDots, true)
-                .with(Feature::SessionSend, true)
                 .with(Feature::PrThreads, true)
                 .with(Feature::PrPost, true)
                 .with(Feature::SideRail, true)
@@ -468,7 +457,7 @@ mod tests {
                 .with(Feature::NetworkUsage, true),
             Features::all()
         );
-        let list = " network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,session_send,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -513,7 +502,6 @@ mod tests {
                     ("web_devtools", false),
                     ("workers", false),
                     ("change_dots", false),
-                    ("session_send", false),
                     ("pr_threads", false),
                     ("pr_post", false),
                     ("side_rail", false),
@@ -555,7 +543,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

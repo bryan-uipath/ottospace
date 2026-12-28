@@ -113,6 +113,7 @@ mod dialog;
 mod dictate;
 mod dictate_card;
 mod dictate_live;
+mod dictate_media;
 mod divider;
 mod dock;
 mod drawer_rail;
@@ -1107,7 +1108,7 @@ actions!(
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
 // The quick note box.
-actions!(ottospace, [QuickNote, NewIdea, NewIdeaBelow, NewIdeaWorkspace, NewProject]);
+actions!(ottospace, [QuickNote, NewIdea, NewIdeaBelow, NewIdeaWorkspace, NewProject, NewTodo]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // The repository of the focused pane's folder, to the Repos list.
@@ -1228,6 +1229,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-alt-r", TalkWide, None),
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
         KeyBinding::new("cmd-shift-g", crate::commands::ShowChanges, None),
+        KeyBinding::new("cmd-ctrl-c", crate::commands::ShowCode, None),
         KeyBinding::new("cmd-enter", TalkGo, None),
         KeyBinding::new("cmd-shift-a", DialToggle, None),
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
@@ -3074,11 +3076,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> String {
-        let refused = match self.model.features.on(Feature::SessionSend) {
-            false => Some(Feature::SessionSend.off().to_string()),
-            true => self.model.draft_refusal(from, &given),
-        };
-        if let Some(why) = refused {
+        if let Some(why) = self.model.draft_refusal(from, &given) {
             return control::error(&why);
         }
         let draft = Action::SessionSendDraft { from, given: Box::new(given), title, at: now_ms() };
@@ -3293,6 +3291,7 @@ impl Workspace {
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line, ask, route } => self.ask_file(line.clone(), *ask, *route),
                 Effect::AskIdea { ask, text } => self.keep_idea(*ask, text, window, cx),
+                Effect::AskTodo { ask, note, change } => self.ask_todo(*ask, note.as_deref(), change, window, cx),
                 Effect::AskWarm => self.ask_warm(cx),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on),
                 Effect::KeepAwake { .. } => self.keep_awake(),
@@ -3380,6 +3379,8 @@ impl Workspace {
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
                 Effect::NoteSet { note, set } => self.note_set(note, set),
+                Effect::TodoWrite { note, change } => self.todo_write(note, change, window, cx),
+                Effect::TodoSuggested { revision, change } => self.todo_suggested(*revision, change, window, cx),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
@@ -5224,10 +5225,6 @@ impl Workspace {
                         let _ = reply.send(self.session_send(from, given, None, window, cx));
                         continue;
                     };
-                    if !self.model.features.on(Feature::SessionSend) {
-                        let _ = reply.send(control::error(Feature::SessionSend.off()));
-                        continue;
-                    }
                     let config = config::session_dirs();
                     // One at a time, off the UI thread: it looks through every folder of sessions.
                     static LOOKING: AtomicBool = AtomicBool::new(false);
@@ -5266,9 +5263,6 @@ impl Workspace {
                 }
                 Request::SessionDrafts => {
                     let message = match self.caller(pass.as_ref()) {
-                        _ if !self.model.features.on(Feature::SessionSend) => {
-                            control::error(Feature::SessionSend.off())
-                        }
                         Caller::Task(from) => {
                             let drafts = self.model.tasks.get(from).map(|t| t.drafts.as_slice()).unwrap_or_default();
                             let drafts = ottospace_core::drafts::listed(drafts);
@@ -5510,6 +5504,14 @@ impl Workspace {
                 }
                 Request::Calendar { day, days } => {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
+                    continue;
+                }
+                Request::Projects => {
+                    self.projects.told.push(reply);
+                    continue;
+                }
+                Request::Todos { suggest, why } => {
+                    let _ = reply.send(self.serve_todos(suggest, why, pass.as_ref(), window, cx));
                     continue;
                 }
                 Request::TaskMove { machine, why } => {
@@ -6967,6 +6969,8 @@ impl Workspace {
             "city_card": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.city_card_state()),
             // Test runs only: the side rail: its display's place, side, out, pinned. Null outside one.
             "side_rail": std::env::var_os("OTTOSPACE_E2E").and_then(|_| self.model.side_rail()),
+            // Test runs only: the top row's Code button (`on`, `here`, its counts). Null outside one, or with none.
+            "code_button": self.code_button_state(),
             // Test runs only: the change read on the side rail's display. Null outside one.
             "rail_review": self.rail_review_state(),
             // Test runs only: what a copy or paste lights while its notice shows (`Clip::lights`;
@@ -7944,6 +7948,9 @@ impl Workspace {
         }
         if self.model.mode() == Mode::Talk {
             return self.talk_key(event, window, cx);
+        }
+        if self.model.mode() == Mode::Code {
+            return self.code_here_key(event, window, cx);
         }
         // A watched session's transcript, selected: Esc clears it, never the focused terminal's.
         if self.chat_page_key(&key.key, crate::mods(key.modifiers)) {
@@ -12066,6 +12073,7 @@ impl Workspace {
     /// Comment, then new tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
     /// Whole Display, its arrows out while off and in while on.
     fn render_top_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let code = self.render_code_button(cx);
         // Each the same: an icon, its sneak label, its tip.
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
@@ -12130,6 +12138,7 @@ impl Workspace {
             .flex()
             .items_center()
             .gap_1()
+            .children(code)
             .child(comment)
             .children(splits)
             .child(fill)
@@ -12323,6 +12332,7 @@ impl Workspace {
             | Mode::Confirm
             | Mode::Annotate
             | Mode::Card
+            | Mode::Code
             | Mode::Talk => ("", ""),
             Mode::App => ("APP", app_hint.as_str()),
             Mode::Visual => ("SELECT", "esc"),
@@ -12344,8 +12354,12 @@ impl Workspace {
                 Some(MarkInput::Applet { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Project { set: Some(_), .. }) => ("", "↵ set · esc cancels"),
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
+                Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
+                Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
+                    ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")
+                }
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
                 Some(MarkInput::Design { .. }) => {
                     ("DESIGN", "↵ send · ⌘Z undo · ⌘↵ keep · esc leaves, the draft waits")
@@ -13198,13 +13212,14 @@ impl Workspace {
                     this.bug_send(false, window, cx);
                 } else if this.model.talk_sends() && this.model.talk_typing() {
                     this.dispatch(Action::TalkSendNow, this.input, window, cx);
+                } else if ottospace_mac::window::key_repeating() {
+                    // Held, it opened the box or sent the one: never what comes after.
                 } else if this.model.compose_keys() {
                     this.dispatch(Action::ComposeSubmit { open: true }, this.input, window, cx);
                 } else if let Some(pane) = this.model.program_done_takes() {
                     let wait = ottospace_core::model::program_edit::Step::Done { pane };
                     this.dispatch(Action::ProgramEdit { wait }, this.input, window, cx);
-                } else if this.model.comments_send_takes() {
-                    this.dispatch(Action::DiffCommentsSend, this.input, window, cx);
+                } else if this.comments_go(this.input, window, cx) {
                 } else if let Some(Action::TaskDone { id }) = this.model.done_key() {
                     this.done(id, window, cx);
                 }
@@ -13269,6 +13284,9 @@ impl Workspace {
             // Tasks ▸ New Project and the palette.
             .on_action(cx.listener(|this, _: &NewProject, window, cx| {
                 this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Project }, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NewTodo, window, cx| {
+                this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Todo }, window, cx)
             }))
             // Tasks ▸ This Week's Focus… and the palette: its editor.
             .on_action(cx.listener(|this, _: &crate::week_focus::WeekFocus, window, cx| {
@@ -13370,6 +13388,12 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
                 this.dispatch(Action::ToggleSection { section: Section::Changes }, this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &crate::commands::ShowCode, window, cx| {
+                // Held down, it does not flicker.
+                if this.input == Origin::User && !ottospace_mac::window::key_repeating() {
+                    this.code_press(window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);
@@ -13631,6 +13655,9 @@ impl Render for Workspace {
         let zen = self.render_zen(cx);
         let zoned = zen.is_none();
         let covered = covered || !zoned;
+        // The code view, in the panes' place too (`code_flip`).
+        let code = self.render_code_here(window, cx);
+        let covered = covered || code.is_some();
         // The tab on show: the live tree.
         let panes = Instant::now();
         let slide = self.pane_edge(covered, window);
@@ -13700,6 +13727,7 @@ impl Render for Workspace {
         let whole = self.chip_reserve(window);
         // The comment button and its gap: 32.
         let free = centre - (TRAFFIC_LIGHTS - left).max(0.) - 140. - 32. - go_back::BACK_ROOM;
+        let free = free - self.code_button_room(free);
         let reserve = if whole <= free - TITLED_SPACE { whole } else { self.chip_badge().min(whole) };
         let room = free - reserve;
         // The city's live layers under this window (`city_live_layer`): the background is painted
@@ -13804,6 +13832,7 @@ impl Render for Workspace {
                                                             .relative()
                                                             .overflow_hidden()
                                                             .children(home)
+                                                            .children(code)
                                                             .children(behind)
                                                             .children(tree)
                                                             .children(slide)

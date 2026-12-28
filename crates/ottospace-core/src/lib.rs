@@ -139,6 +139,7 @@ pub mod terminal;
 pub mod theme;
 pub mod theme_vscode;
 pub mod titlebar;
+pub mod todo;
 pub mod transcript;
 pub mod typing;
 pub mod uses;

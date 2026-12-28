@@ -98,7 +98,7 @@ pub enum Act {
         recent: Vec<String>,
     },
     /// The code backdrop (the front workspace's city and changes, over the rail's display, apps on top of it)
-    /// opens, comes over the apps on it, or closes. The user's.
+    /// opens, comes over the apps on it, or closes. With one display, the panes turn over to it (`code_flip`). The user's.
     Code,
     /// The change read on the code backdrop. The user's.
     Review(Step),
@@ -140,6 +140,10 @@ pub struct SideRail {
     /// The code backdrop is open, and over the apps on its display.
     code: bool,
     code_front: bool,
+    /// The workspaces whose panes are turned over to it, with no display for a rail (`code_flip`).
+    pub(super) here: Vec<super::spaces::Owner>,
+    /// This step of the user's goes to a pane (`code_went`).
+    pub(super) went: bool,
     /// The change read on it.
     pub(super) reading: Reading,
     /// A pinned app's menu is open.
@@ -391,7 +395,8 @@ impl Model {
         Some(Frame { x, w: area.w - inset, ..area })
     }
 
-    fn side_rail_display(&self) -> Option<usize> {
+    /// Its display, seen or not.
+    pub(super) fn side_rail_display(&self) -> Option<usize> {
         let uid = self.side_rail.display.as_ref()?;
         self.displays.iter().position(|d| d.uid == *uid)
     }
@@ -642,6 +647,8 @@ impl Model {
                     self.side_rail.code_front = self.side_rail.code;
                     self.side_rail.shut();
                     (self.side_rail.out, self.side_rail.since) = (true, None);
+                } else {
+                    self.code_flip(effects);
                 }
             }
             Act::App { app, bundle } => {
@@ -839,6 +846,11 @@ impl Model {
             self.side_rail.out = self.side_rail.pinned && to.is_some();
             (self.side_rail.display, self.side_rail.since) = (to, None);
             self.side_rail.shut();
+        }
+        // Here no more once it has a display; its window there gone, that has no keys.
+        match self.side_rail_display().is_some() {
+            true => self.side_rail.here.clear(),
+            false => self.side_rail.reading.keys = false,
         }
         self.side_rail_side();
     }
