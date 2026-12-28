@@ -199,6 +199,7 @@ mod sneak;
 mod sneak_apps;
 mod speech_helper;
 mod stack_fetch;
+mod stack_owners;
 mod stack_strip;
 mod stall;
 mod status_bar;

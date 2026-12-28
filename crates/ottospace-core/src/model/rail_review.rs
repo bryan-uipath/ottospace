@@ -796,7 +796,7 @@ mod tests {
         assert!(m.own_folder(At::Rail).is_none());
         // A file of it opened there: back on the last workspace's, its own is open as it was.
         let report = m.focused;
-        let base = Base { root: web.into(), base: "main".into(), from: None, head: None };
+        let base = Base { root: web.into(), base: "main".into(), from: None, head: None, layers: Vec::new() };
         m.rail_file("w.rs", base, None);
         assert_eq!(m.rail_diff().map(|(path, _)| path), Some("w.rs"));
         m.update(Action::Close { pane: report });

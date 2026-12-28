@@ -27,6 +27,8 @@ const LETTER: f32 = 7.;
 /// The row's padding, the base's own and its arrow, and the gap; and `14/14` before the base, once folded.
 const BASE: f32 = 16. + 24. + 4.;
 const PLACE: f32 = 30. + 4.;
+/// `One | Whole`.
+const WHOLE: f32 = 88. + 4.;
 
 /// A chip's room: its words', padded.
 fn chip_wide(chip: &Chip) -> f32 {
@@ -46,7 +48,7 @@ impl Workspace {
         let me = chips.iter().position(|chip| chip.place == Place::Me).unwrap_or(0);
         let wide = self.strips_wide.borrow().get(&control(at, "strip")).copied().unwrap_or(360.);
         let base = (self.model.base_label(root).chars().count() as f32 * 6.).min(120.);
-        let bits = fold(&widths, me, DOTS + SEP, wide + SEP - BASE - PLACE - base, PLACE);
+        let bits = fold(&widths, me, DOTS + SEP, wide + SEP - BASE - PLACE - WHOLE - base, PLACE);
         (chips, bits)
     }
 
@@ -146,6 +148,8 @@ impl Workspace {
                 this.open_row_menu(MenuOf::ReviewBase(at), false, window, cx);
             }));
         let gone = gone.then(|| div().w_full().child(crate::changes::PICK_GONE));
+        let whole = (!chips.is_empty()).then(|| self.whole_turn(root, at, cx));
+        let behind = self.behind_row(root);
         let fetch = self.fetch_row(root, control(at, "fetch"), cx);
         let strip = div().relative().flex_none().w_full().px_2().py_1();
         let strip = strip.border_b_1().border_color(rgb(theme::BORDER)).text_xs().text_color(rgb(theme::MUTED));
@@ -165,15 +169,56 @@ impl Workspace {
         // Never a second row: a name wider than told is cut.
         let bits = div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap_1().children(bits);
         let place = place.map(|place| div().flex_none().child(place));
-        let row = div().flex().items_center().gap_1().child(bits).children(place).child(base);
+        let row = div().flex().items_center().gap_1().child(bits).children(place).children(whole).child(base);
         Some(
             strip
                 .child(laid.absolute().inset_0())
                 .child(row)
                 .children(gone)
+                .children(behind)
                 .children(fetch)
                 .children(self.rail_stack_menu(at, cx)),
         )
+    }
+
+    /// `One | Whole`: one pull request, or the whole stack as one change; the one that shows lit.
+    fn whole_turn(&self, root: &str, at: At, cx: &mut Context<Self>) -> gpui::Div {
+        let on = self.model.change_pick(root).is_some_and(|pick| pick.whole);
+        let half = |whole: bool, name: &'static str, tip: &'static str| {
+            let (id, root) = (control(at, if whole { "whole" } else { "one" }), root.to_string());
+            let lit = on == whole;
+            div()
+                .id(ElementId::Name(id.clone().into()))
+                .relative()
+                .px_1p5()
+                .rounded_sm()
+                .cursor_pointer()
+                .text_color(rgb(if lit { theme::TEXT } else { theme::MUTED }))
+                .when(lit, |half| half.bg(rgb(theme::SELECTED)))
+                .hover(|s| s.text_color(rgb(theme::TEXT)))
+                .child(name)
+                .child(self.controls.mark(id))
+                .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let pick = Action::ChangesWhole { root: root.clone(), whole };
+                    this.dispatch(pick, this.input, window, cx);
+                    cx.notify();
+                }))
+        };
+        let turn = div().flex_none().flex().rounded_sm().border_1().border_color(rgb(theme::BORDER_STRONG));
+        turn.child(half(false, "One", "One pull request at a time (ga)")).child(half(
+            true,
+            "Whole",
+            "The whole stack as one change (ga)",
+        ))
+    }
+
+    /// Under a whole stack out of step: who lacks whose last commit.
+    pub(crate) fn behind_row(&self, root: &str) -> Option<gpui::Div> {
+        let behind = self.model.prs_behind(root);
+        let said: Vec<String> = behind.iter().map(|(over, under)| format!("#{over} is behind #{under}")).collect();
+        let said = format!("{}: a line with no number is in no pull request", said.join(", "));
+        (!behind.is_empty()).then(|| div().w_full().pt_1().text_color(rgb(theme::WARNING)).child(said))
     }
 
     /// Under a strip whose commits are not all on this Mac: how many, and the button that fetches them.
@@ -271,6 +316,7 @@ impl Workspace {
         serde_json::json!({
             "chips": chips, "folds": folds, "base": { "picked": picked, "button": bounds("base") },
             "missing": missing, "fetch": bounds("fetch"),
+            "whole": self.model.whole_at(root).is_some(), "behind": self.model.prs_behind(root).len(),
         })
     }
 }

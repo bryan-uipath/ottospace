@@ -48,6 +48,8 @@ pub struct Patch {
     pub head: Option<String>,
     /// The code in it that only moved, by its rows (`moves::mark`).
     pub moved: Vec<crate::moves::Moved>,
+    /// The whole stack's: each row's pull request (`layers::owners`); empty: of one alone.
+    pub owners: Vec<Option<u32>>,
 }
 
 /// The fewest unchanged rows worth folding into one.
@@ -580,6 +582,9 @@ pub struct Base {
     pub from: Option<String>,
     /// Another pull request's commit (`commit_id`) the change ends at, not checked out; none: `HEAD`.
     pub head: Option<String>,
+    /// The whole stack's: each pull request's number and commit, the bottom one first. Empty: of one alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layers: Vec<(u32, String)>,
 }
 
 /// The base a change to another commit `head` is read from: the last commit's is `head`'s parent.
@@ -646,6 +651,8 @@ pub struct Change {
     pub pr: bool,
     /// The commit it ends at (`Base::head`); none: `HEAD`.
     pub head: Option<String>,
+    /// The whole stack's (`Base::layers`).
+    pub layers: Vec<(u32, String)>,
     /// Counts its asks: the shell reads it again for each (`changes` is what it reads, by pull,
     /// as the city's files are).
     pub asking: u64,
@@ -653,7 +660,7 @@ pub struct Change {
 
 impl Default for Change {
     fn default() -> Self {
-        Change { listing: Listing::Unlisted, asked: Vec::new(), pr: false, head: None, asking: 0 }
+        Change { listing: Listing::Unlisted, asked: Vec::new(), pr: false, head: None, layers: Vec::new(), asking: 0 }
     }
 }
 
@@ -674,7 +681,8 @@ impl Change {
 
     /// What `file`'s diff is read from: this change's `base`, at the commit it ends at.
     pub(crate) fn base_of(&self, root: &str, base: &str, file: &File) -> Base {
-        Base { root: root.into(), base: base.into(), from: file.from.clone(), head: self.head.clone() }
+        let (head, layers) = (self.head.clone(), self.layers.clone());
+        Base { root: root.into(), base: base.into(), from: file.from.clone(), head, layers }
     }
 }
 

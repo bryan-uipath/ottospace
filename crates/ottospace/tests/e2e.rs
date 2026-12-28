@@ -40939,6 +40939,22 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     otto.user_click(at(rect(&chips[2]["row"]), 0.5, 0.5));
     otto.wait_for("the one over it", |o| list(o, ["both.rs", "s2.rs"], ["root", "parent", "me"]));
     let _ = otto.wait_for("its first file", |o| diff(o, "/both.rs"));
+    // `ga`: the whole stack, each changed line with its pull request, by place; again, back.
+    let whole = |o: &Otto, on: bool| {
+        let s = o.drawn();
+        let review = s["reviews"].as_object()?.values().next()?.clone();
+        let paths: Vec<&str> = review["rows"].as_array()?.iter().filter_map(|row| row["path"].as_str()).collect();
+        let files: &[&str] = if on { &["both.rs", "s1.rs", "s2.rs"] } else { &["both.rs", "s2.rs"] };
+        let view = s["viewers"].as_object()?.values().find(|view| view["body"] == "diff")?.clone();
+        // `one` went in the first, `three` came in the second.
+        let owners = if on { json!([[1, 0], [2, 1]]) } else { Value::Null };
+        (paths == files && review["stack"]["whole"] == on && view["owners"] == owners).then_some(review)
+    };
+    otto.user_key("g a");
+    let review = otto.wait_for("the whole stack", |o| whole(o, true));
+    assert_eq!(review["stack"]["behind"], 0);
+    otto.user_key("g a");
+    otto.wait_for("one again", |o| whole(o, false));
     // On the second display too: a pick there is every view's.
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
     let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});

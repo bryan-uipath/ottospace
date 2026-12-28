@@ -251,8 +251,13 @@ pub(super) mod tests {
         m.update(prs(HEAD).sent_by(Origin::System));
         m.update(Action::OpenDiff { path: "/r/src/a.rs".into(), beside: None });
         let pane = m.focused.unwrap_or_default();
-        let base =
-            crate::review::Base { root: "/r".into(), base: "origin/main".into(), from: None, head: Some(HEAD.into()) };
+        let base = crate::review::Base {
+            root: "/r".into(),
+            base: "origin/main".into(),
+            from: None,
+            head: Some(HEAD.into()),
+            layers: Vec::new(),
+        };
         m.viewers.get_mut(&pane).unwrap().base = Some(base);
         let read = Read::Diff {
             rows: 40,

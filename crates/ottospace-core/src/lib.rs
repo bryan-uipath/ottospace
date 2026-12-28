@@ -77,6 +77,7 @@ pub mod inspect;
 pub mod key_use;
 pub mod keys;
 pub mod later;
+pub mod layers;
 pub mod layout;
 pub mod layout_file;
 pub mod limits;

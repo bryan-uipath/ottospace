@@ -183,14 +183,15 @@ impl Model {
                     _ if local.is_some_and(|f| f.conflict) => crate::review::CONFLICTED,
                     _ => crate::review::UNSTAGED,
                 };
-                let base = Base { root, base: base.into(), from, head: None };
+                let base = Base { root, base: base.into(), from, head: None, layers: Vec::new() };
                 self.open_diff(full, anchor, Some(base), effects);
             }
             Area::Branch => {
                 let Some(change) = self.changes_branch() else { return };
                 let Listing::Read { base, files, .. } = &change.listing else { return };
                 let from = files.iter().find(|f| f.path == path).and_then(|f| f.from.clone());
-                let base = Base { root, base: base.clone(), from, head: change.head.clone() };
+                let base =
+                    Base { root, base: base.clone(), from, head: change.head.clone(), layers: change.layers.clone() };
                 self.open_diff(full, anchor, Some(base), effects);
             }
         }
@@ -200,6 +201,7 @@ impl Model {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::changes::Place;
     use crate::layout::Axis;
     use crate::model::{Kind, Origin, Repo, Section};
     use crate::review::File;
@@ -311,16 +313,26 @@ pub(super) mod tests {
         let viewer = m.focused.unwrap_or_default();
         assert_ne!(viewer, terminal);
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        let local = Base { root: ROOT.into(), base: crate::review::STAGED.into(), from: None, head: None };
+        let local =
+            Base { root: ROOT.into(), base: crate::review::STAGED.into(), from: None, head: None, layers: Vec::new() };
         assert_eq!((view.diff, view.base), (true, Some(local)));
         assert_eq!(m.pane(viewer).map(|p| p.kind.clone()), Some(Kind::File { path: format!("{ROOT}/src/a.rs") }));
         m.update(Action::ChangesOpen { row: 1 });
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        let unstaged = Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None, head: None };
+        let unstaged = Base {
+            root: ROOT.into(),
+            base: crate::review::UNSTAGED.into(),
+            from: None,
+            head: None,
+            layers: Vec::new(),
+        };
         assert_eq!(view.base, Some(unstaged), "the working tree's change from the index");
         m.update(Action::ChangesOpen { row: 3 });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
-        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None }));
+        assert_eq!(
+            view.base,
+            Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None, layers: Vec::new() })
+        );
         m.update(Action::ChangesOpen { row: 2 });
         assert_eq!(m.focused, Some(viewer), "the untracked file in the same viewer, focused");
         let view = m.viewer(viewer).cloned().unwrap_or_default();
@@ -515,7 +527,7 @@ pub(super) mod tests {
             [
                 (None, "This pull request"),
                 (Some("store"), "With #684"),
-                (Some("main"), "The whole stack"),
+                (Some("main"), "With all under it"),
                 (Some(crate::review::LAST_COMMIT), "The last commit"),
             ]
         );
@@ -1019,6 +1031,88 @@ pub(super) mod tests {
         assert_eq!(m.picked_roots(), [ROOT]);
         m.update(said(branches).sent_by(Origin::System));
         assert!(m.picked_roots().is_empty() && picked(&m).gone);
+    }
+
+    fn whole(whole: bool) -> Action {
+        Action::ChangesWhole { root: ROOT.into(), whole }
+    }
+
+    /// `ga` in a diff: the whole stack from under it to its top, each pull request with its commit, the file kept;
+    /// again, the one it came from.
+    #[test]
+    fn the_whole_stack_is_one_change_and_ga_goes_back() {
+        let (mut m, id) = diffed();
+        m.update(pick_of(684));
+        answer(&mut m, "origin/store", &["a.rs"]);
+        keys(&mut m, &["g", "a"]);
+        let change = m.changes[ROOT].clone();
+        let line: Vec<_> = STACK.iter().zip(HEADS).map(|((n, ..), oid)| (*n, oid.to_string())).collect();
+        assert_eq!((change.asked[0].as_str(), change.head.as_deref()), ("origin/main", Some(HEADS[3])));
+        assert_eq!((&change.layers, change.pr, m.base_label(ROOT)), (&line, false, "vs main".into()));
+        answer(&mut m, "origin/main", &["0.rs", "a.rs"]);
+        let base = m.viewer(id).unwrap().base.clone().unwrap();
+        assert_eq!((base.layers, path(&m, id)), (line, "/code/app/a.rs".into()));
+        assert!(m.stack_strip(ROOT).iter().all(|chip| chip.number.is_none() || chip.place == Place::Me));
+        assert_eq!(m.comment_spot(id, None), None, "no pull request's: nothing is posted from it");
+        let said = keys(&mut m, &["]", "s"]);
+        let back = "The whole stack shows: ga goes back to #684";
+        assert!(said.contains(&Effect::Notice { text: back.into() }), "{said:?}");
+        // One pushed to: read again, with its commit.
+        let mut heads = HEADS;
+        heads[0] = OID;
+        let stack: Vec<_> = STACK.iter().zip(heads).map(|((n, h, b), oid)| (*n, *h, *b, Some(oid))).collect();
+        prs_at(&mut m, "feature", &stack);
+        assert!(m.changes[ROOT].layers[0].1 == OID && m.changes[ROOT].asking > change.asking);
+        answer(&mut m, "origin/main", &["a.rs"]);
+        assert_eq!(m.viewer(id).unwrap().base.as_ref().unwrap().layers[0].1, OID);
+
+        keys(&mut m, &["g", "a"]);
+        assert_eq!((m.shown_pr(ROOT).map(|pr| pr.number), m.whole_at(ROOT)), (Some(684), None));
+        assert!(m.changes[ROOT].layers.is_empty() && m.changes[ROOT].head.as_deref() == Some(HEADS[1]));
+        // A click on one: that one alone.
+        m.update(whole(true));
+        m.update(pick_of(686));
+        assert_eq!((picked(&m).whole, picked(&m).pr), (false, Some(686)));
+    }
+
+    /// The checkout's own at the top is read to `HEAD`. One merged leaves the whole of the rest; the last two: gone.
+    #[test]
+    fn the_whole_stack_stays_while_there_is_one() {
+        let mut m = stacked();
+        let of = |n: usize| STACK[n..].iter().zip(&HEADS[n..]).take(3 - n);
+        let set = |m: &mut Model, n: usize| {
+            let stack: Vec<_> = of(n).map(|((n, h, b), oid)| (*n, *h, *b, Some(*oid))).collect();
+            prs_at(m, "feature", &stack);
+        };
+        set(&mut m, 0);
+        m.update(pick_of(683));
+        m.update(whole(true));
+        assert_eq!((m.changes[ROOT].head.clone(), m.changes[ROOT].layers.len()), (None, 3));
+        set(&mut m, 1);
+        assert_eq!((picked(&m).whole, picked(&m).gone, m.changes[ROOT].layers.len()), (true, false, 2));
+        set(&mut m, 2);
+        assert_eq!((picked(&m).whole, picked(&m).gone, m.changes[ROOT].layers.len()), (false, true, 0));
+    }
+
+    /// Two on one: no one line, said; not once one of them is picked. None at all where there is no stack.
+    #[test]
+    fn a_fork_has_no_whole_stack_until_one_of_it_is_picked() {
+        let mut m = opened();
+        let on = |number, head, base| (number, head, base, Some(OID));
+        let fork =
+            [on(684, "store", "main"), on(685, "feature", "store"), on(690, "a", "feature"), on(691, "b", "feature")];
+        prs_at(&mut m, "feature", &fork);
+        let said = |text: &str| vec![Effect::Notice { text: text.into() }];
+        assert_eq!(m.update(whole(true)), said("2 pull requests are on #685: pick one"));
+        m.update(pick_of(691));
+        m.update(whole(true));
+        let line: Vec<u32> = m.whole_at(ROOT).unwrap().iter().map(|(n, _)| *n).collect();
+        assert_eq!(line, [684, 685, 691]);
+        let places: Vec<_> = m.stack_strip(ROOT).iter().map(|chip| (chip.number, chip.place)).collect();
+        assert!(places.contains(&(Some(690), Place::Child)) && places.contains(&(Some(691), Place::Me)));
+        let mut m = opened();
+        prs_at(&mut m, "feature", &fork[1..2]);
+        assert_eq!(m.update(whole(true)), said("#685 is not in a stack"));
     }
 
     /// `[s` to a parent with two on it, then `]s`: back up the checkout's own branch.
