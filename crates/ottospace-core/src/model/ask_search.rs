@@ -159,7 +159,8 @@ pub struct Found {
 
 impl Model {
     /// The tasks `words`, said with `context`, are about. `fence` and `clean`: as `look_up`'s.
-    pub fn ask_search(&self, words: &str, context: &Context, fence: &str, clean: Hides) -> Found {
+    pub fn ask_search(&self, words: &str, context: &Context, fence: Option<&str>, clean: Hides) -> Found {
+        let Some(fence) = fence else { return Found::default() };
         // A new request over an answer is about its own words; a reply, about what it answers too.
         let whole = if remote_say::alone(words) { words.to_string() } else { context.whole(words) };
         let sought = Sought::new(&whole);
@@ -275,7 +276,7 @@ mod tests {
     }
 
     fn found(m: &Model, words: &str) -> Found {
-        m.ask_search(words, &Context::default(), "f1", &|text| text.replace("PASS", "[hidden]"))
+        m.ask_search(words, &Context::default(), Some("f1"), &|text| text.replace("PASS", "[hidden]"))
     }
 
     /// The tasks whose briefs were given.
@@ -340,7 +341,7 @@ mod tests {
         let m = model();
         let before = Some(("what about the image".to_string(), "Which one?".to_string()));
         let context = Context { before, ..Context::default() };
-        assert_eq!(briefs(&m.ask_search("the proxy one", &context, "f1", &|t| t.into())), [10]);
+        assert_eq!(briefs(&m.ask_search("the proxy one", &context, Some("f1"), &|t| t.into())), [10]);
     }
 
     /// The answer before it is not what a new request is about: it starts as it would alone.
@@ -350,9 +351,9 @@ mod tests {
         let before = Some(("what time does the database backup run".to_string(), "At 02:30.".to_string()));
         let context = Context { before, ..Context::default() };
         for words in ["fix the login", "open slack", "add a dark mode to the site"] {
-            assert!(briefs(&m.ask_search(words, &context, "f1", &|t| t.into())).is_empty(), "{words}");
+            assert!(briefs(&m.ask_search(words, &context, Some("f1"), &|t| t.into())).is_empty(), "{words}");
         }
-        assert_eq!(briefs(&m.ask_search("how many days does it keep?", &context, "f1", &|t| t.into())), [7]);
+        assert_eq!(briefs(&m.ask_search("how many days does it keep?", &context, Some("f1"), &|t| t.into())), [7]);
     }
 
     /// A match on what the brief hides, or past where it is cut, brings none.

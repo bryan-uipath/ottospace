@@ -20,6 +20,9 @@ const READ: usize = 16_000;
 /// The most characters of a title.
 const TITLE: usize = 300;
 
+/// Why nothing is told without a fence nobody can guess.
+const NO_FENCE: &str = "the system's random source could not be read";
+
 /// What `quoted` adds to a line, at most.
 const EDGE: usize = 3;
 /// The parts of a brief that are someone's words (`lookup_parts`), and its title's name.
@@ -81,9 +84,13 @@ impl Model {
         rows.into_iter().map(|(_, task)| task).filter(|task| !asks(task)).collect()
     }
 
-    /// The answer to the dispatcher's `want`, and what is kept of it. `fence`: a word made up for it.
+    /// The answer to the dispatcher's `want`, and what is kept of it. `fence`: a word made up for it; none
+    /// (no random bytes), nothing is told.
     /// `clean` hides a live pass. Changes nothing.
-    pub fn look_up(&self, want: Want, fence: &str, clean: Hides) -> (Sought, Result<String, String>) {
+    pub fn look_up(&self, want: Want, fence: Option<&str>, clean: Hides) -> (Sought, Result<String, String>) {
+        let Some(fence) = fence else {
+            return (Sought::Refused { why: NO_FENCE.into() }, Err(NO_FENCE.into()));
+        };
         match want {
             Want::Tasks => {
                 let rows = self.lookup_tasks().into_iter().map(|task| self.lookup_row(task, clean)).collect();
@@ -203,7 +210,23 @@ mod tests {
     }
 
     fn look(m: &Model, want: Want) -> Result<String, String> {
-        m.look_up(want, "f1", &|text| text.replace("PASS", "[hidden]")).1
+        m.look_up(want, Some("f1"), &|text| text.replace("PASS", "[hidden]")).1
+    }
+
+    /// No fence nobody can guess, no task's words: neither looked up nor found.
+    #[test]
+    fn nothing_is_told_without_a_fence() {
+        let mut m = Model::default();
+        m.tasks.add("Database backup job".into(), 3, crate::tasks::State::Triaged);
+        for want in [Want::Tasks, Want::Brief { task: 1 }] {
+            let (sought, said) = m.look_up(want, None, &|text| text.into());
+            assert!(matches!(sought, Sought::Refused { .. }) && said == Err(NO_FENCE.into()));
+        }
+        let words = "what time does the database backup run";
+        let search = |fence| m.ask_search(words, &Default::default(), fence, &|text| text.into());
+        assert!(!search(Some("f1")).text.is_empty());
+        let none = search(None);
+        assert!(none.text.is_empty() && none.looks.found.is_empty());
     }
 
     /// The lines outside the fence: ottospace's own.
@@ -266,7 +289,8 @@ mod tests {
             assert!(look(&m, Want::Brief { task: 1 }).unwrap().contains("Asked (cut)"));
         }
         m.tasks.list[0].title = "long ".repeat(60_000);
-        let (Sought::Brief { name, .. }, _) = m.look_up(Want::Brief { task: 1 }, "f1", &|text| text.into()) else {
+        let (Sought::Brief { name, .. }, _) = m.look_up(Want::Brief { task: 1 }, Some("f1"), &|text| text.into())
+        else {
             panic!()
         };
         assert_eq!(name.chars().count(), TITLE);
@@ -280,7 +304,7 @@ mod tests {
     fn a_look_up_is_bounded_and_says_what_it_left_out() {
         let titles: Vec<String> = (0..300).map(|n| format!("{n} {}", "é".repeat(120))).collect();
         let mut m = model(&titles.iter().map(String::as_str).collect::<Vec<_>>());
-        let (sought, said) = m.look_up(Want::Tasks, "f1", &|text| text.into());
+        let (sought, said) = m.look_up(Want::Tasks, Some("f1"), &|text| text.into());
         let said = said.unwrap();
         let Sought::Tasks { found, left } = sought else { panic!() };
         assert_eq!((found + left, said.lines().filter(|l| l.starts_with("| ")).count()), (300, found as usize));

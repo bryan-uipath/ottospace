@@ -515,8 +515,8 @@ impl Workspace {
         let mut input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
         // The tasks the words are about, looked for first: every router that may answer gets them.
         let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
-        let fence = crate::collect::new_word().unwrap_or_default();
-        let found = self.model.ask_search(words, context, &fence, &|text| super::hidden(text, token));
+        let fence = crate::collect::new_word();
+        let found = self.model.ask_search(words, context, fence.as_deref(), &|text| super::hidden(text, token));
         input.push_str(&found.text);
         let mut looks = found.looks;
         let by = self.model.dispatcher(false);
@@ -572,11 +572,11 @@ impl Workspace {
                     loop {
                         match asked.try_recv() {
                             Ok((want, reply)) => {
-                                let fence = crate::collect::new_word().unwrap_or_default();
+                                let fence = crate::collect::new_word();
                                 let said = this.read_with(cx, |this, _| {
                                     let token =
                                         this.remote.running.as_ref().map_or("", |running| running.token.as_str());
-                                    this.model.look_up(want, &fence, &|text| super::hidden(text, token))
+                                    this.model.look_up(want, fence.as_deref(), &|text| super::hidden(text, token))
                                 });
                                 let Ok(said) = said else { break };
                                 let _ = reply.send(said);
