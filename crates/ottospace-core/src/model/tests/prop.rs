@@ -487,6 +487,7 @@ impl Gen<'_> {
             9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
+            7 if self.rng.coin() => MenuOf::CallMode,
             7 if self.rng.coin() => {
                 let places = self.m.empty_places();
                 MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
@@ -2267,6 +2268,8 @@ const MAKERS: &[Make] = &[
         Action::Awake { mode: g.rng.pick(&modes) }
     },
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
+    |g| Action::CallMode { mode: g.rng.pick(&crate::call_mode::PICKS) },
+    |g| Action::CallHeard { in_call: g.rng.coin() },
     |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
@@ -6514,7 +6517,7 @@ fn check(m: &Model) -> Result<(), String> {
                 m.shown_panes().contains(id) && m.review(*id).is_some()
             }
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) => false,
-            MenuOf::Awake => true,
+            MenuOf::Awake | MenuOf::CallMode => true,
             MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
@@ -10722,6 +10725,12 @@ impl Run {
                     let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
                     ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
                 }
+                Effect::SaveCallMode { mode } => {
+                    let pick = |a: Option<&Action>| matches!(a, Some(Action::CallMode { .. }));
+                    let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
+                    let held = m.call_mode.mode.saved() == *mode;
+                    ensure!(user && picked && held, "{origin:?}'s {action:?} wrote call mode {mode:?}")
+                }
                 // The system is asked by the user's key, once a prompt: never by a client's.
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
@@ -12055,6 +12064,9 @@ fn code(sent: &Envelope) -> String {
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
+            _ if field.as_deref() == Some("mode") && out.starts_with("Action::CallMode") => {
+                out += &format!("crate::call_mode::Mode::{token}")
+            }
             // `mode` is Stay awake's elsewhere.
             _ if field.as_deref() == Some("mode") && out.starts_with("Action::TalkPermission") => {
                 out += &format!("agents::Permission::{token}")

@@ -15463,6 +15463,53 @@ fn the_cup_in_the_status_bar_picks_what_keeps_the_mac_awake() {
     assert_eq!((&off["held"], &off["left"]), (&json!("none"), &Value::Null), "{off}");
 }
 
+/// Call mode On slows what an agent in a terminal runs, never the agent nor what the user runs; Off puts
+/// it back. The user's pick, never a client's.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn call_mode_slows_what_agents_run_and_puts_it_back() {
+    // An agent running this in a call: all of it is in the background already.
+    if ottospace_mac::process::in_background(std::process::id() as i32) {
+        return eprintln!("skipped: call mode slows this test run");
+    }
+    let home = user_folder("call-mode", "").canonicalize().unwrap();
+    // A stand-in agent, `claude` by its first argument, with a command of its own; beside it the user's.
+    let agent = home.join("agent.sh");
+    std::fs::write(&agent, "sleep 611 & echo agent-command=$!; wait\n").unwrap();
+    let otto = Otto::launch("call-mode");
+    otto.call(json!({"cmd": "split"}));
+    // A script: typed, `$!` is the shell's history.
+    let both = home.join("both.sh");
+    let line = format!("(exec -a claude /bin/bash '{}') & sleep 612 & echo users-command=$!; wait\n", agent.display());
+    std::fs::write(&both, line).unwrap();
+    otto.call(json!({"cmd": "type", "text": format!("/bin/bash '{}'\r", both.display())}));
+    let pid = |name: &str| {
+        otto.wait_for(name, |o| {
+            let text = o.call(json!({"cmd": "capture", "pane": 1}))["text"].as_str()?.to_string();
+            text.lines().find_map(|l| l.trim().strip_prefix(&format!("{name}="))?.parse::<i32>().ok())
+        })
+    };
+    let (agents, users) = (pid("agent-command"), pid("users-command"));
+    let slowed = |pid: i32| ottospace_mac::process::in_background(pid);
+    let call = |o: &Otto| o.drawn()["status_bar"]["call"].clone();
+    let shown = otto.wait_for("the phone", |o| Some(call(o)).filter(|c| c["rect"].is_array()));
+    assert_eq!((&shown["mode"], &shown["on"], &shown["slowed"]), (&json!("auto"), &json!(false), &json!(0)));
+    let p = at(rect(&shown["rect"]), 0.5, 0.5);
+    otto.click(p, 1);
+    assert!(otto.drawn()["row_menu"].is_null(), "a client's click opened it");
+    let pick = |row: usize| {
+        otto.user_click(p);
+        let menu = otto.drawn()["row_menu"].clone();
+        otto.user_click(at(rect(&menu["items"][row]["rect"]), 0.5, 0.5));
+    };
+    pick(2);
+    otto.wait_for("the agent's command slowed", |o| Some(call(o)).filter(|c| c["on"] == true && c["slowed"] == 1));
+    let agent = ottospace_mac::process::parent(agents).unwrap();
+    assert_eq!((slowed(agents), slowed(agent), slowed(users)), (true, false, false));
+    pick(0);
+    otto.wait_for("it put back", |o| (call(o)["slowed"] == 0 && !slowed(agents)).then_some(()));
+}
+
 /// Auto keeps the Mac awake for an armed routine's run within 12 hours, no agent at work; its
 /// menu says when the run is.
 #[test]
