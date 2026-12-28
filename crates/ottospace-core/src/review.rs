@@ -512,18 +512,19 @@ pub const OURS: &str = "refs/ottospace/stack/";
 
 /// A pull request's commit and branch as a ref of ours; its branch in it for `base_name`.
 pub fn ours_pr(oid: &str, branch: &str) -> String {
-    format!("{OURS}{oid}/{branch}")
+    // `tip`: git holds no `a` beside an `a/b`.
+    format!("{OURS}{oid}/{branch}/tip")
 }
 
 /// Where the branch under a stack was when last fetched. Its change is read from `ours_pr` of that commit: a base's
 /// name is another once its commit is.
 pub fn ours_root(branch: &str) -> String {
-    format!("{OURS}root/{branch}")
+    format!("{OURS}root/{branch}/tip")
 }
 
 /// The commit and branch of a ref of ours (`ours_pr`).
 pub(crate) fn ours_of(base: &str) -> Option<(&str, &str)> {
-    base.strip_prefix(OURS)?.split_once('/').filter(|(oid, _)| commit_id(oid))
+    base.strip_prefix(OURS)?.strip_suffix("/tip")?.split_once('/').filter(|(oid, _)| commit_id(oid))
 }
 
 /// The branch a ref of ours is of.

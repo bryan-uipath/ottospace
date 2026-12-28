@@ -89,8 +89,8 @@ Built (`model/stack_fetch.rs`, the shell's `stack_fetch.rs`). Offered where a pu
 never a timer, an agent or a client.
 
 - `git fetch origin`, a fixed argv: each pull request's commit into
-  `refs/ottospace/stack/<commit>/<branch>`, the root branch into `refs/ottospace/stack/root/<branch>`
-  and, by the commit it is at, `refs/ottospace/stack/<commit>/<branch>`: a base's name changes when its commit does.
+  `refs/ottospace/stack/<commit>/<branch>/tip`, the root branch into `refs/ottospace/stack/root/<branch>/tip`
+  and, by the commit it is at, `refs/ottospace/stack/<commit>/<branch>/tip`: a base's name changes when its commit does.
 - **Never `origin/*`.** Moving those under the user would let their bare `git push --force-with-lease` overwrite work
   they have not seen. Naming our refs is not enough: git also updates tracking refs by the remote's own refspec, so
   `--refmap=` is passed empty.

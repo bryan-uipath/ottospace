@@ -2,6 +2,7 @@
 //! press alone) through the user's `git`, a fixed argv, into refs of ours: never `origin/*`, which their
 //! `git push --force-with-lease` trusts to be what they have seen. Design: `docs/ai/review/stacks.md`.
 
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -21,21 +22,44 @@ const MOST: u64 = 1024 * 1024;
 /// How often each stack on show is checked again: the user's own fetch may have come.
 const EVERY: Duration = Duration::from_secs(15);
 
+/// What a job found.
+enum Came {
+    /// Of the check of `round`; none: git could not say.
+    Seen {
+        round: u64,
+        root: String,
+        stack: Stack,
+        seen: Option<(usize, Vec<String>)>,
+    },
+    Fetched {
+        root: String,
+        why: Option<Why>,
+    },
+}
+
+/// A check asked, not to be asked again: under way, or `failed` till the next look at all.
+struct Asked {
+    root: String,
+    stack: Stack,
+    failed: bool,
+}
+
 pub struct Fetcher {
-    done: Sender<Action>,
-    came: Receiver<Action>,
-    /// The checks under way.
-    asked: Vec<(String, Stack)>,
+    done: Sender<Came>,
+    came: Receiver<Came>,
+    asked: Vec<Asked>,
     all: Instant,
+    /// Another once a fetch ends: a check begun before it saw what was here then.
+    round: u64,
 }
 
 impl Fetcher {
     pub fn new() -> Self {
         let (done, came) = channel();
-        Self { done, came, asked: Vec::new(), all: Instant::now() }
+        Self { done, came, asked: Vec::new(), all: Instant::now(), round: 0 }
     }
 
-    fn run(&self, job: impl FnOnce() -> Action + Send + 'static) {
+    fn run(&self, job: impl FnOnce() -> Came + Send + 'static) {
         let done = self.done.clone();
         std::thread::spawn(move || {
             if done.send(job()).is_ok() {
@@ -52,7 +76,7 @@ impl Fetcher {
                 Some(top) => fetch(&top, &stack, keep.as_deref()).err(),
                 None => Some(Why::Unlisted),
             };
-            Action::StackFetched { root, why }
+            Came::Fetched { root, why }
         })
     }
 }
@@ -64,41 +88,46 @@ fn read(top: &Path) -> Command {
     git
 }
 
-/// How many of `stack`'s commits `top` lacks, and the refs of ours it has of it.
-fn check(top: &Path, stack: &Stack) -> (usize, Vec<String>) {
+/// How many of `stack`'s commits `top` lacks, and the refs of ours it has of it; none: git could not say.
+fn check(top: &Path, stack: &Stack) -> Option<(usize, Vec<String>)> {
     let mut ask = read(top);
     ask.args(["cat-file", "--batch-check"]);
     let input: String = stack.prs.iter().map(|(oid, _)| format!("{oid}\n")).collect();
-    let said = crate::child::run_with(ask, input, READ_TIME, MOST);
-    let missing = said.map_or(0, |said| said.out.lines().filter(|line| said.ok && line.ends_with(" missing")).count());
+    let said = crate::child::run_with(ask, input, READ_TIME, MOST).ok().filter(|said| said.ok)?;
+    let missing = said.out.lines().filter(|line| line.ends_with(" missing")).count();
     let mut wanted: Vec<String> = stack.prs.iter().map(|(oid, branch)| ours_pr(oid, branch)).collect();
-    let mut refs = ours(top);
+    let mut refs = refs_in(top, OURS)?;
     let root = ours_root(&stack.root);
-    let at = refs.iter().find(|r| r.name == root).map(|r| ours_pr(&r.oid, &stack.root));
-    wanted.extend(at.filter(|name| !behind(top, name, &stack.root)));
+    if let Some(at) = refs.iter().find(|r| r.name == root)
+        && !behind(top, at, &stack.root)?
+    {
+        wanted.push(ours_pr(&at.oid, &stack.root));
+    }
     refs.retain(|r| !r.symbolic && wanted.contains(&r.name));
-    (missing, refs.into_iter().map(|r| r.name).collect())
+    Some((missing, refs.into_iter().map(|r| r.name).collect()))
 }
 
-/// A ref of ours, as `top` has it.
-struct Ours {
+/// A ref, and when its commit was made.
+struct Ref {
     name: String,
     oid: String,
+    made: u64,
     /// It stands for another ref: never one we made, and git would write or delete that one through it.
     symbolic: bool,
 }
 
-/// The refs of ours in `top`.
-fn ours(top: &Path) -> Vec<Ours> {
+/// The refs in `top` that are `under`, or under it; none: git could not say.
+fn refs_in(top: &Path, under: &str) -> Option<Vec<Ref>> {
     let mut list = read(top);
-    list.args(["for-each-ref", "--format=%(objectname) %(refname) %(symref)", OURS]);
-    let said = crate::child::run(list, READ_TIME, MOST).ok().filter(|said| said.ok);
+    list.args(["for-each-ref", "--format=%(objectname) %(refname) %(committerdate:unix) %(symref)", under]);
+    let said = crate::child::run(list, READ_TIME, MOST).ok().filter(|said| said.ok)?;
     let one = |line: &str| {
         let mut words = line.split(' ');
         let (oid, name) = (words.next()?.to_string(), words.next()?.to_string());
-        Some(Ours { name, oid, symbolic: words.next().is_some_and(|of| !of.is_empty()) })
+        let made = words.next()?.parse().unwrap_or(0);
+        Some(Ref { name, oid, made, symbolic: words.next().is_some_and(|of| !of.is_empty()) })
     };
-    said.map(|said| said.out.lines().filter_map(one).collect()).unwrap_or_default()
+    Some(said.out.lines().filter_map(one).collect())
 }
 
 /// Changes refs of ours, each a line of `update-ref --stdin`; never what one stands for.
@@ -123,16 +152,20 @@ fn why(said: &str) -> Why {
     }
 }
 
-/// Whether ours of `branch` is behind `origin`'s: the user fetched since.
-fn behind(top: &Path, ours: &str, branch: &str) -> bool {
+/// Whether `ours` of the branch is behind `origin`'s: the user fetched since. Parted (one of them is from before a
+/// force push): the older commit is. None: git could not say.
+fn behind(top: &Path, ours: &Ref, branch: &str) -> Option<bool> {
     let theirs = format!("refs/remotes/origin/{branch}");
-    let ok = |args: &[&str]| {
+    let Some(theirs) = refs_in(top, &theirs)?.into_iter().find(|r| r.name == theirs) else { return Some(false) };
+    let holds = |old: &Ref, new: &Ref| {
         let mut git = read(top);
-        git.args(args);
-        crate::child::run(git, READ_TIME, 256).is_ok_and(|said| said.ok)
+        git.args(["merge-base", "--is-ancestor", &old.oid, &new.oid]);
+        Some(crate::child::run(git, READ_TIME, 256).ok()?.ok)
     };
-    ok(&["rev-parse", "--verify", "--quiet", "--end-of-options", &theirs])
-        && !ok(&["merge-base", "--is-ancestor", &theirs, ours])
+    if holds(&theirs, ours)? {
+        return Some(false);
+    }
+    Some(holds(ours, &theirs)? || theirs.made > ours.made)
 }
 
 /// `git` that writes refs of ours: no hook, in a file or named by the config (`hooks`), no prompt, no remote helper
@@ -146,21 +179,31 @@ fn writer(top: &Path, hooks: &[String]) -> Command {
     // the user's sign-in.
     let test = std::env::var_os("OTTOSPACE_E2E").is_some() || cfg!(test);
     git.env("GIT_ALLOW_PROTOCOL", if test { "file" } else { "file:ssh:https" });
-    // By the environment: a hook's name may hold a `=`.
-    git.env("GIT_CONFIG_COUNT", hooks.len().to_string());
-    for (n, hook) in hooks.iter().enumerate() {
-        git.env(format!("GIT_CONFIG_KEY_{n}"), format!("{hook}.enabled"));
-        git.env(format!("GIT_CONFIG_VALUE_{n}"), "false");
-    }
+    // Git 2.48 and 2.49 set `origin/HEAD` at any fetch.
+    git.args(["-c", "remote.origin.followRemoteHEAD=never"]);
+    crate::child::hooks_off(&mut git, hooks);
     git.env("SSH_ASKPASS_REQUIRE", "never").env("GIT_ASKPASS", "/usr/bin/false");
+    // SAFETY: `setsid` is async-signal-safe and touches no memory of ours. A session of its own has no terminal: ssh
+    // asks for a passphrase or about a host on `/dev/tty` else.
+    unsafe {
+        git.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
+    }
     git
 }
 
 /// Each pull request's commit and the branch under them, into refs of ours; then ours of no commit in `keep` go.
 fn fetch(top: &Path, stack: &Stack, keep: Option<&[String]>) -> Result<(), Why> {
-    let mut hooks = ottospace_moves::git::programs(top, READ_TIME).map_err(|_| Why::Git)?;
-    hooks.retain(|name| name.starts_with("hook."));
-    let symbolic: String = ours(top).iter().filter(|r| r.symbolic).map(|r| format!("delete {}\n", r.name)).collect();
+    let hooks = crate::child::config_hooks(top, READ_TIME).map_err(|_| Why::Git)?;
+    let root = ours_root(&stack.root);
+    let prs: Vec<(&String, String)> = stack.prs.iter().map(|(oid, branch)| (oid, ours_pr(oid, branch))).collect();
+    // Git would write through one that stands for another ref, there or not (`for-each-ref` does not list those).
+    let symbolic = |name: &&str| {
+        let mut ask = read(top);
+        ask.args(["symbolic-ref", "--quiet", name]);
+        crate::child::run(ask, READ_TIME, MOST).map_or(true, |said| said.ok)
+    };
+    let names = prs.iter().map(|(_, name)| name.as_str()).chain([root.as_str()]);
+    let symbolic: String = names.filter(symbolic).map(|name| format!("delete {name}\n")).collect();
     if !symbolic.is_empty() {
         update(top, &hooks, symbolic)?;
     }
@@ -170,20 +213,21 @@ fn fetch(top: &Path, stack: &Stack, keep: Option<&[String]>) -> Result<(), Why> 
     // `--upload-pack`: not a program the config names (`remote.origin.uploadpack`).
     git.args(["--no-recurse-submodules", "--no-auto-maintenance", "--upload-pack=git-upload-pack", "--refmap="]);
     git.arg("origin");
-    git.args(stack.prs.iter().map(|(oid, branch)| format!("+{oid}:{}", ours_pr(oid, branch))));
-    git.arg(format!("+refs/heads/{}:{}", stack.root, ours_root(&stack.root)));
+    git.args(prs.iter().map(|(oid, name)| format!("+{oid}:{name}")));
+    git.arg(format!("+refs/heads/{}:{root}", stack.root));
     let said = crate::child::run(git, FETCH_TIME, MOST).map_err(|_| Why::Slow)?;
     if !said.ok {
         return Err(why(&said.err));
     }
-    let refs = ours(top);
-    let roots: Vec<&Ours> = refs.iter().filter(|r| r.name.starts_with(&ours_root(""))).collect();
-    let at = roots.iter().find(|r| r.name == ours_root(&stack.root)).ok_or(Why::Git)?;
+    let refs = refs_in(top, OURS).ok_or(Why::Git)?;
+    let is_root = |name: &str| name.strip_prefix(OURS).is_some_and(|name| name.starts_with("root/"));
+    let roots: Vec<&Ref> = refs.iter().filter(|r| is_root(&r.name)).collect();
+    let at = roots.iter().find(|r| r.name == root).ok_or(Why::Git)?;
     update(top, &hooks, format!("update {} {}\n", ours_pr(&at.oid, &stack.root), at.oid))?;
     let Some(keep) = keep else { return Ok(()) };
     let kept = |name: &str| {
         let mut oids = keep.iter().chain(roots.iter().map(|r| &r.oid));
-        name.starts_with(&ours_root("")) || oids.any(|oid| name.starts_with(&ours_pr(oid, "")))
+        is_root(name) || oids.any(|oid| name.starts_with(&format!("{OURS}{oid}/")))
     };
     let gone: String = refs.iter().filter(|r| !kept(&r.name)).map(|r| format!("delete {}\n", r.name)).collect();
     if !gone.is_empty() {
@@ -200,22 +244,42 @@ impl Workspace {
         if all {
             self.stack_fetcher.all = Instant::now();
         }
+        let fetcher = &mut self.stack_fetcher;
+        fetcher.asked.retain(|asked| !(all && asked.failed));
         for (root, stack) in self.model.stack_asks(all) {
-            if self.stack_fetcher.asked.contains(&(root.clone(), stack.clone())) {
+            if fetcher.asked.iter().any(|asked| (&asked.root, &asked.stack) == (&root, &stack)) {
                 continue;
             }
-            self.stack_fetcher.asked.push((root.clone(), stack.clone()));
-            let roots = self.model.checkout_roots();
-            self.stack_fetcher.run(move || {
+            fetcher.asked.push(Asked { root: root.clone(), stack: stack.clone(), failed: false });
+            let (roots, round) = (self.model.checkout_roots(), fetcher.round);
+            fetcher.run(move || {
                 let top = crate::explorer_pane::listed_top(&root, &roots);
-                let (missing, refs) = top.map(|top| check(&top, &stack)).unwrap_or_default();
-                Action::StackSeen { root, stack, missing, refs }
+                let seen = top.and_then(|top| check(&top, &stack));
+                Came::Seen { round, root, stack, seen }
             });
         }
-        for action in self.stack_fetcher.came.try_iter().collect::<Vec<_>>() {
-            if let Action::StackSeen { root, stack, .. } = &action {
-                self.stack_fetcher.asked.retain(|(of, had)| (of, had) != (root, stack));
-            }
+        for came in fetcher.came.try_iter().collect::<Vec<_>>() {
+            let fetcher = &mut self.stack_fetcher;
+            let action = match came {
+                Came::Seen { round, .. } if round != fetcher.round => continue,
+                Came::Seen { root, stack, seen, .. } => {
+                    let Some(at) = fetcher.asked.iter().position(|a| (&a.root, &a.stack) == (&root, &stack)) else {
+                        continue;
+                    };
+                    // What was known stays; asked again at the next look at all.
+                    let Some((missing, refs)) = seen else {
+                        fetcher.asked[at].failed = true;
+                        continue;
+                    };
+                    fetcher.asked.remove(at);
+                    Action::StackSeen { root, stack, missing, refs }
+                }
+                Came::Fetched { root, why } => {
+                    fetcher.round += 1;
+                    fetcher.asked.clear();
+                    Action::StackFetched { root, why }
+                }
+            };
             self.dispatch(action, Origin::System, window, cx);
             cx.notify();
         }
@@ -249,7 +313,7 @@ mod tests {
         git(&far, &["commit", "-q", "--allow-empty", "-m", "three"]);
         let oid = git(&far, &["rev-parse", "HEAD"]);
         let stack = Stack { prs: vec![(oid.clone(), "a/b".into())], root: "main".into() };
-        assert_eq!(check(&near, &stack), (1, vec![]));
+        assert_eq!(check(&near, &stack), Some((1, vec![])));
         let old = ours_pr(&git(&near, &["rev-parse", "HEAD"]), "closed");
         git(&near, &["update-ref", &old, "HEAD"]);
 
@@ -272,6 +336,9 @@ mod tests {
         for name in [ours_pr(&oid, "a/b"), format!("{OURS}{}/x", "2".repeat(40))] {
             git(&near, &["symbolic-ref", &name, "refs/heads/topic"]);
         }
+        // One to a branch that is not there: git would make it.
+        git(&near, &["symbolic-ref", &ours_root("main"), "refs/heads/made"]);
+        git(&near, &["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"]);
         let bundle = dir.join("bundle");
         git(&far, &["bundle", "create", "-q", bundle.to_str().unwrap(), "main"]);
         git(&near, &["config", "fetch.bundleURI", bundle.to_str().unwrap()]);
@@ -284,8 +351,8 @@ mod tests {
         let main = git(&far, &["rev-parse", "main"]);
         let mut refs = vec![ours_pr(&oid, "a/b"), ours_pr(&main, "main")];
         refs.sort();
-        assert_eq!(check(&near, &stack), (0, refs.clone()));
-        let mut names: Vec<String> = ours(&near).into_iter().map(|r| r.name).collect();
+        assert_eq!(check(&near, &stack), Some((0, refs.clone())));
+        let mut names: Vec<String> = refs_in(&near, OURS).unwrap().into_iter().map(|r| r.name).collect();
         names.retain(|name| *name != ours_root("main"));
         assert_eq!(names, refs, "the closed one's is gone");
         let theirs = git(&near, &["for-each-ref"]);
@@ -297,7 +364,28 @@ mod tests {
         git(&far, &["checkout", "-q", "main"]);
         git(&far, &["commit", "-q", "--allow-empty", "-m", "four"]);
         git(&near, &["fetch", "-q"]);
-        assert_eq!(check(&near, &stack).1, [ours_pr(&oid, "a/b")]);
+        assert_eq!(check(&near, &stack).unwrap().1, [ours_pr(&oid, "a/b")]);
+
+        // Main rewritten there, and fetched by us alone: ours is read, not origin's from before.
+        git(&far, &["checkout", "-q", "--orphan", "new"]);
+        let later = ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "five"];
+        let mut commit = crate::child::git(&far);
+        commit.args(later).env("GIT_COMMITTER_DATE", "@4000000000 +0000");
+        assert!(crate::child::run(commit, READ_TIME, MOST).unwrap().ok);
+        git(&far, &["branch", "-qf", "main", "new"]);
+        fetch(&near, &stack, None).unwrap();
+        let new = ours_pr(&git(&far, &["rev-parse", "new"]), "main");
+        assert!(check(&near, &stack).unwrap().1.contains(&new));
+
+        // A root under the name of one that was: both kept.
+        let under = Stack { root: "main/1".into(), ..stack.clone() };
+        git(&far, &["checkout", "-q", "new"]);
+        git(&far, &["branch", "-qD", "main"]);
+        git(&far, &["branch", "-q", "main/1"]);
+        fetch(&near, &under, None).unwrap();
+
+        // No git there: not known, never "all here".
+        assert_eq!(check(&dir.join("none"), &stack), None);
 
         // Nor a remote helper, whatever the config allows.
         let url = git(&near, &["config", "remote.origin.url"]);

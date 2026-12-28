@@ -4,7 +4,7 @@
 
 use super::{Effect, Model};
 use crate::changes::Pick;
-use crate::review::{commit_id, ours_branch, ours_pr, ref_name};
+use crate::review::{Change, Listing, commit_id, ours_branch, ours_pr, ref_name};
 
 pub const USERS_ALONE: &str = "only the user fetches a stack";
 pub const SHELLS_ALONE: &str = "only ottospace says what of a stack is here";
@@ -88,11 +88,13 @@ impl Model {
         if self.pr_stack(&root).as_ref() != Some(&stack) {
             return;
         }
-        // Fetched by us, or by the user meanwhile: the change is another, or can be read now.
-        let came = |was: &Held| was.again || was.refs != refs || (was.stack == stack && was.missing > missing);
-        let fresh = self.stacks_held.get(&root).map_or(!refs.is_empty(), came);
+        // Fetched by us, or by the user meanwhile: read again only if it is from another commit, or can be read now.
+        let came = self.stacks_held.get(&root).is_some_and(|was| was.again || was.missing > missing);
+        let failed = |c: &std::sync::Arc<Change>| matches!(c.listing, Listing::Unread | Listing::NoBase);
+        let failed = self.changes.get(&root).is_some_and(failed);
+        let was = self.change_from(&root);
         self.stacks_held.insert(root.clone(), Held { stack, missing, refs, again: false });
-        if fresh {
+        if (came && failed) || self.change_from(&root) != was {
             // Its open diffs follow, though nothing is picked.
             let branch = self.checkout_branch_name(&root);
             self.picks.entry(root.clone()).or_insert_with(|| Pick { branch, ..Default::default() });
@@ -193,6 +195,12 @@ mod tests {
         // Shown as its branch, and still its pull request's own base.
         assert_eq!(crate::review::base_name(&ours), "store-new");
         assert_eq!(m.base_label(ROOT), "vs #684");
+        // One over it pushed to: this one's change is as it was, and is not read again.
+        let asked = m.changes[ROOT].asking;
+        let (root, stack) = m.stack_asks(true).pop().unwrap();
+        let refs = vec![ours.clone(), ours_pr(MAIN, "main")];
+        m.update(Action::StackSeen { root, stack, missing: 1, refs }.sent_by(Origin::System));
+        assert_eq!(m.changes[ROOT].asking, asked);
         // The bottom one's: the root's.
         m.update(Action::ChangesPr { root: ROOT.into(), number: Some(683) });
         assert_eq!(m.changes[ROOT].asked, [ours_pr(MAIN, "main"), "origin/main".into(), "main".into()]);
@@ -208,7 +216,12 @@ mod tests {
         let effects = m.update(failed.sent_by(Origin::System));
         assert_eq!(effects, [Effect::Failed { text: "The stack was not fetched: origin did not answer".into() }]);
         assert_eq!(m.stack_fetch(ROOT), Some(Fetch::Missing(1)));
-        // The user fetched it themselves: no button, and the change is read again.
+        // The user fetched it themselves: no button, and the change that could not be read is read again.
+        let change = m.changes[ROOT].clone();
+        let (asked, base) = (change.asked.clone(), change.asked.first().cloned());
+        let unread =
+            Action::ReviewListed { root: ROOT.into(), asked, base, files: None, cut: false, head: change.head.clone() };
+        m.update(unread.sent_by(Origin::System));
         let asked = m.changes[ROOT].asking;
         seen(&mut m, 0, false);
         assert_eq!(m.stack_fetch(ROOT), None);

@@ -259,7 +259,7 @@ impl DiffComment {
     fn of(&self, space: &Owner, path: &str, view: &Viewer) -> bool {
         self.space == *space && self.path == path && self.diff == view.diff && {
             // One branch, whichever copy of it the diff was read from: `origin/x`, `x`, or ours of `x`.
-            let of = |base: &Option<String>| base.as_ref().map(|b| b.trim_start_matches("origin/").to_string());
+            let of = |base: &Option<String>| base.as_ref().map(|b| b.strip_prefix("origin/").unwrap_or(b).to_string());
             of(&self.base) == of(&base(view))
         }
     }
