@@ -22,7 +22,7 @@ impl Model {
             None => {
                 // Never a file under a dialog, a menu or Quick Look: they have the keys.
                 let bare = |id| match id {
-                    DRAFT => self.profile_rules.is_none() && self.quick_look.is_none(),
+                    DRAFT => self.profile_rules.is_none() && self.speech_compare.is_none() && self.quick_look.is_none(),
                     _ => self.keys_to_pane(),
                 };
                 let editor = || match self.keyboard_editor() {
@@ -38,7 +38,8 @@ impl Model {
     /// first. A web page with the keyboard keeps its ⌥ chords.
     fn dictate_unfocused(&self) -> Option<Target> {
         let open = self.talk.as_ref().is_some_and(|talk| talk.open);
-        let over = self.keys || self.focus_edit.is_some() || self.profile_rules.is_some();
+        let over =
+            self.keys || self.focus_edit.is_some() || self.profile_rules.is_some() || self.speech_compare.is_some();
         let free = open && self.mode() == super::Mode::Normal && !over && self.keyboard_web().is_none();
         let reply = self.shown_draft_chat().filter(|_| free).map(|chat| Target::Reply(chat.subject.clone()));
         // Not while its draft is in the editor: the box takes no words then.
