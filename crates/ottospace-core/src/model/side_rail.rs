@@ -25,8 +25,6 @@ pub const WIDTH: f64 = 52.;
 pub const SLIVER: f64 = 5.;
 /// The pointer this near the edge is at it. The far edge stops the pointer: it need not be wide.
 const EDGE: f64 = 2.;
-/// The most apps with an icon of their own on it.
-pub const APPS: usize = 4;
 /// The grid of every app: its columns, a cell, the room round them, how far from the rail it is and how
 /// far down, and the most of the display's height it takes.
 pub const GRID_COLUMNS: usize = 5;
@@ -52,8 +50,6 @@ pub const MENU_ROLE: f64 = 42.;
 pub const MENU_HEAD: f64 = 24.;
 pub const MENU_LEFT: f64 = 20.;
 pub const MENU_LEFT_MOST: usize = 3;
-/// Why a fifth app is not pinned.
-pub const FULL: &str = "four apps at most on the side rail: unpin one first";
 /// At the edge this long, the rail comes out: a pointer passing by does not call it.
 pub const DWELL_MS: u64 = 150;
 /// Off the rail this long, it goes back in.
@@ -102,7 +98,7 @@ pub enum Act {
         recent: Vec<String>,
     },
     /// The code backdrop (the front workspace's city and changes, over the rail's display, apps on top of it)
-    /// opens, comes over the apps on it, or closes. The user's.
+    /// opens, comes over the apps on it, or closes. With one display, the panes turn over to it (`code_flip`). The user's.
     Code,
     /// The change read on the code backdrop. The user's.
     Review(Step),
@@ -116,6 +112,8 @@ pub enum Act {
     Covered,
     /// `app` pinned to the rail, or unpinned. The user's.
     PinApp { app: String },
+    /// A pinned app dragged to place `to` among them: the top ones show on a rail too short for all. The user's.
+    MoveApp { app: String, to: usize },
     /// The rail dropped at a point, ottospace's main window being at `window`. The user's.
     Drop { x: f64, y: f64, window: Frame },
 }
@@ -142,6 +140,10 @@ pub struct SideRail {
     /// The code backdrop is open, and over the apps on its display.
     code: bool,
     code_front: bool,
+    /// The workspaces whose panes are turned over to it, with no display for a rail (`code_flip`).
+    pub(super) here: Vec<super::spaces::Owner>,
+    /// This step of the user's goes to a pane (`code_went`).
+    pub(super) went: bool,
     /// The change read on it.
     pub(super) reading: Reading,
     /// A pinned app's menu is open.
@@ -258,11 +260,11 @@ impl SideRail {
         self.reading.city = settings.rail_city.unwrap_or(true);
     }
 
-    /// The settings' `rail_apps`: the first `APPS`, each once, none that is no app's name.
+    /// The settings' `rail_apps`: each once, none that is no app's name.
     pub(super) fn pin_apps(&mut self, named: &[String]) {
         let mut apps: Vec<String> = Vec::new();
         for app in named.iter().map(|app| app.trim()).filter(|app| super::desktop::app_named(app)) {
-            if apps.len() < APPS && !apps.iter().any(|a| a.eq_ignore_ascii_case(app)) {
+            if !apps.iter().any(|a| a.eq_ignore_ascii_case(app)) {
                 apps.push(app.to_string());
             }
         }
@@ -393,7 +395,8 @@ impl Model {
         Some(Frame { x, w: area.w - inset, ..area })
     }
 
-    fn side_rail_display(&self) -> Option<usize> {
+    /// Its display, seen or not.
+    pub(super) fn side_rail_display(&self) -> Option<usize> {
         let uid = self.side_rail.display.as_ref()?;
         self.displays.iter().position(|d| d.uid == *uid)
     }
@@ -596,6 +599,7 @@ impl Model {
             | Act::Shape { .. }
             | Act::Grid { .. }
             | Act::PinApp { .. }
+            | Act::MoveApp { .. }
             | Act::Drop { .. } => (origin != Origin::User).then_some(USERS_ALONE),
         }
     }
@@ -643,6 +647,8 @@ impl Model {
                     self.side_rail.code_front = self.side_rail.code;
                     self.side_rail.shut();
                     (self.side_rail.out, self.side_rail.since) = (true, None);
+                } else {
+                    self.code_flip(effects);
                 }
             }
             Act::App { app, bundle } => {
@@ -741,14 +747,23 @@ impl Model {
                 let pinned = apps.len();
                 apps.retain(|pin| !pin.eq_ignore_ascii_case(&app));
                 if apps.len() == pinned {
-                    if pinned >= APPS {
-                        return effects.push(Effect::Failed { text: FULL.into() });
-                    }
                     apps.push(app);
                 }
                 self.side_rail.pin_apps(&apps);
                 if self.side_rail.apps.len() != pinned {
                     effects.push(Effect::SaveRailApps { apps: self.side_rail.apps.clone() });
+                }
+            }
+            Act::MoveApp { app, to } => {
+                let apps = &mut self.side_rail.apps;
+                let Some(from) = apps.iter().position(|pin| pin.eq_ignore_ascii_case(&app)) else { return };
+                let to = to.min(apps.len() - 1);
+                if to != from {
+                    let app = apps.remove(from);
+                    apps.insert(to, app);
+                    // Its icon may be elsewhere now.
+                    self.side_rail.menu = None;
+                    effects.push(Effect::SaveRailApps { apps: apps.clone() });
                 }
             }
             Act::Box { beside: false } => self.side_rail.boxed = false,
@@ -831,6 +846,11 @@ impl Model {
             self.side_rail.out = self.side_rail.pinned && to.is_some();
             (self.side_rail.display, self.side_rail.since) = (to, None);
             self.side_rail.shut();
+        }
+        // Here no more once it has a display; its window there gone, that has no keys.
+        match self.side_rail_display().is_some() {
+            true => self.side_rail.here.clear(),
+            false => self.side_rail.reading.keys = false,
         }
         self.side_rail_side();
     }
@@ -1395,17 +1415,25 @@ mod tests {
     }
 
     #[test]
-    fn an_app_is_pinned_and_unpinned_four_at_most() {
+    fn apps_are_pinned_unpinned_and_moved_however_many() {
         let (mut m, _) = two();
-        let mut pin = |app: &str| user(&mut m, Act::PinApp { app: app.into() });
+        let pin = |m: &mut Model, app: &str| user(m, Act::PinApp { app: app.into() });
+        let to = |m: &mut Model, app: &str, to| user(m, Act::MoveApp { app: app.into(), to });
         let saved = |apps: &[&str]| [Effect::SaveRailApps { apps: apps.iter().map(|a| a.to_string()).collect() }];
-        assert_eq!(pin("A"), saved(&["A"]));
+        assert_eq!(pin(&mut m, "A"), saved(&["A"]));
         for app in ["B", "C", "D"] {
-            pin(app);
+            pin(&mut m, app);
         }
-        assert_eq!(pin("E"), [Effect::Failed { text: FULL.into() }]);
-        assert_eq!(pin("b"), saved(&["A", "C", "D"]));
-        assert_eq!(pin("/bin/sh"), []);
+        assert_eq!(pin(&mut m, "E"), saved(&["A", "B", "C", "D", "E"]));
+        assert_eq!(pin(&mut m, "b"), saved(&["A", "C", "D", "E"]));
+        assert_eq!(pin(&mut m, "/bin/sh"), []);
+        // Up, down past the end; where it is, or no pin: nothing written.
+        assert_eq!(to(&mut m, "e", 0), saved(&["E", "A", "C", "D"]));
+        assert_eq!(to(&mut m, "A", 9), saved(&["E", "C", "D", "A"]));
+        assert_eq!(to(&mut m, "A", 3), []);
+        assert_eq!(to(&mut m, "B", 0), []);
+        m.update(Action::SideRail(Act::MoveApp { app: "A".into(), to: 0 }).sent_by(Origin::Socket));
+        assert_eq!(m.side_rail_apps(), ["E", "C", "D", "A"], "the user's alone");
     }
 
     #[test]

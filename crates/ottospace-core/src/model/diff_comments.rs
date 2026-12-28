@@ -783,6 +783,43 @@ impl Model {
         self.keyboard_viewer().is_some() && !self.edits_comment() && !self.space_comments().is_empty()
     }
 
+    /// ⌘↵ in a viewer or a comment's field there: the one typed alone, else all of them.
+    pub fn comments_go(&self) -> Option<super::Action> {
+        if self.comment_field().is_some() {
+            return Some(super::Action::DiffCommentNow);
+        }
+        self.comments_send_takes().then_some(super::Action::DiffCommentsSend)
+    }
+
+    /// The viewer whose comment's field has the keyboard. Not the other window's, left half typed, nor
+    /// one typed in the editor: its words are not back in the field yet.
+    fn comment_field(&self) -> Option<PaneId> {
+        let Some(MarkInput::Comment { pane, .. }) = self.mark_input else { return None };
+        let here = (pane == super::rail_review::RAIL) == self.rail_keys();
+        (here && !self.edits_comment()).then_some(pane)
+    }
+
+    /// ⌘↵ in a comment's field: kept, and sent alone if it is the agent's.
+    pub(super) fn comment_now(&mut self, effects: &mut Vec<Effect>) {
+        let Some(typed) = self.comment_field().and_then(|pane| self.typed_comment(pane)) else { return };
+        let said = self.mark_input.as_ref().and_then(|input| input.text()).is_some_and(|t| !t.text().trim().is_empty());
+        self.mark_submit(effects);
+        // No words: what its thread kept before still waits.
+        if said {
+            self.comments_give(&[typed.id], effects);
+        }
+    }
+
+    /// ⌘↵ in the field in viewer `pane` goes to an agent (else the new-task box): what the field says.
+    pub fn typed_reaches_agent(&self, pane: PaneId) -> bool {
+        let diff = self.viewers.get(&pane).is_some_and(|view| view.diff);
+        let saved = match self.pane(pane).map(|p| &p.kind) {
+            Some(Kind::File { path }) => self.saved_agent_at(path, diff),
+            _ => None,
+        };
+        self.comments_agent().is_some() && saved.is_none()
+    }
+
     /// Send goes to an agent (else the new-task box): what the tray's button says.
     pub fn comments_reach_agent(&self) -> bool {
         self.comments_agent().is_some() && self.comments_agent_file(&self.space_comments()).is_none()
@@ -791,7 +828,13 @@ impl Model {
     /// ⌘↵ or the tray's Send: the workspace's comments in one message to its agent, queued while
     /// it works; with no agent there, the new-task box with them. Sent, each stays until closed.
     pub(super) fn comments_send(&mut self, effects: &mut Vec<Effect>) {
-        let comments = self.space_comments();
+        let all: Vec<u32> = self.space_comments().iter().map(|c| c.id).collect();
+        self.comments_give(&all, effects);
+    }
+
+    /// Those of `ids` not sent yet, as `comments_send` says.
+    fn comments_give(&mut self, ids: &[u32], effects: &mut Vec<Effect>) {
+        let comments: Vec<_> = self.space_comments().into_iter().filter(|c| ids.contains(&c.id)).collect();
         if comments.is_empty() {
             return;
         }
@@ -820,16 +863,16 @@ impl Model {
                 return effects.push(Effect::Notice { text: TOO_LONG.into() });
             }
             None => {
+                let waiting = comments.iter().map(|c| (c.id, c.said.len())).collect();
                 self.open_box(text, false, effects);
                 if draft.is_some() {
                     self.compose_agent = draft;
                 }
-                let waiting = self.space_comments().into_iter().map(|c| (c.id, c.said.len())).collect();
                 self.compose_comments = waiting;
                 return;
             }
         }
-        for c in self.diff_comments.iter_mut().filter(|c| c.space == space && c.waits()) {
+        for c in self.diff_comments.iter_mut().filter(|c| c.space == space && c.waits() && ids.contains(&c.id)) {
             (c.sent, c.asked) = (c.said.len(), asked);
         }
     }
@@ -881,13 +924,15 @@ impl Model {
         }
     }
 
+    /// The saved agent whose file `path` is, open as itself.
+    fn saved_agent_at(&self, path: &str, diff: bool) -> Option<String> {
+        let file = path.strip_prefix(self.agents_dir.as_deref()?)?.strip_prefix('/').filter(|_| !diff)?;
+        self.saved_agents.iter().find(|saved| saved.file == file).map(|saved| saved.name.clone())
+    }
+
     /// The saved agent whose file every comment is on: its name, for its draft.
     fn comments_agent_file(&self, comments: &[&DiffComment]) -> Option<String> {
-        let dir = self.agents_dir.as_deref()?;
-        let name = |c: &DiffComment| {
-            let file = c.path.strip_prefix(dir)?.strip_prefix('/').filter(|_| !c.diff)?;
-            self.saved_agents.iter().find(|saved| saved.file == file).map(|saved| saved.name.clone())
-        };
+        let name = |c: &DiffComment| self.saved_agent_at(&c.path, c.diff);
         let first = name(comments.first()?)?;
         comments.iter().all(|c| name(c).as_deref() == Some(first.as_str())).then_some(first)
     }
@@ -1471,6 +1516,83 @@ mod tests {
         let told = m.update(Action::DiffCommentsSend);
         assert!(told.contains(&Effect::Notice { text: super::TOO_LONG.into() }) && m.compose.is_none());
         assert_eq!(m.space_comments().len(), 8);
+    }
+
+    /// ⌘↵ while one is typed: it alone goes, those kept before wait.
+    #[test]
+    fn a_comment_typed_is_sent_alone() {
+        let write = |m: &mut Model, words: &str| {
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert(words.into()) });
+            assert_eq!(m.comments_go(), Some(Action::DiffCommentNow));
+            m.update(Action::DiffCommentNow)
+        };
+        let mut m = crate::model::chat::tests::two_live();
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        let pane = m.focused.unwrap_or_default();
+        let read = Read::Diff {
+            rows: 40,
+            hunks: vec![0],
+            ends: vec![],
+            added: 3,
+            removed: 1,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![],
+        };
+        m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+        comment(&mut m, pane, [1, 1], "later");
+        assert_eq!(m.comments_go(), Some(Action::DiffCommentsSend));
+        let sent = |effects: &[Effect]| {
+            effects.iter().find_map(|e| if let Effect::AgentSend { text, .. } = e { Some(text.clone()) } else { None })
+        };
+        let field = |m: &mut Model, rows| {
+            m.viewers.get_mut(&pane).unwrap().select = Some(rows);
+            keys(m, &["c"]);
+        };
+        field(&mut m, [5, 5]);
+        assert!(m.update(Action::DiffCommentNow.sent_by(Origin::Socket)).is_empty() && m.mark_input.is_some());
+        let effects = write(&mut m, "why?");
+        let text = sent(&effects).unwrap();
+        assert!(text.starts_with("Review comments (1):") && text.contains("why?") && !text.contains("later"), "{text}");
+        let waits = |m: &Model| m.space_comments().iter().map(|c| c.said.join("|")).collect::<Vec<_>>();
+        assert!(m.mark_input.is_none() && waits(&m) == ["later"]);
+        // Its follow-up too, alone.
+        let id = m.diff_comments.iter().find(|c| c.said == ["why?"]).unwrap().id;
+        m.update(Action::Thread { pane, thread: id, act: crate::model::threads::ThreadAct::Reply });
+        // Its agent works: queued.
+        write(&mut m, "and here?");
+        let c = m.diff_comments.iter().find(|c| c.id == id).unwrap();
+        assert_eq!((c.said.join("|"), c.sent), ("why?|and here?".into(), 2));
+        assert_eq!(waits(&m), ["later"]);
+        // Answered with no words: what that thread kept before is not sent.
+        m.update(Action::Thread { pane, thread: id, act: crate::model::threads::ThreadAct::Reply });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("one more".into()) });
+        m.update(Action::MarkSubmit);
+        m.update(Action::Thread { pane, thread: id, act: crate::model::threads::ThreadAct::Reply });
+        m.update(Action::DiffCommentNow);
+        assert_eq!(waits(&m), ["later", "why?|and here?|one more"]);
+        m.diff_comments.iter_mut().find(|c| c.id == id).unwrap().said.pop();
+        // A note is kept, never sent.
+        field(&mut m, [9, 9]);
+        let to = crate::model::threads::ThreadAct::To(crate::model::threads::Audience::Me);
+        let typed = m.typed_comment(pane).unwrap().id;
+        m.update(Action::Thread { pane, thread: typed, act: to });
+        assert_eq!(sent(&write(&mut m, "mine")), None);
+        assert!(m.diff_comments.iter().any(|c| c.said == ["mine"] && c.sent == 0) && waits(&m) == ["later"]);
+        // With no words, nothing.
+        field(&mut m, [12, 12]);
+        assert_eq!(sent(&m.update(Action::DiffCommentNow)), None);
+        assert_eq!((m.diff_comments.len(), m.mark_input.is_none()), (3, true));
+        // No agent: the new-task box, with it alone.
+        let (mut m, pane) = diff();
+        comment(&mut m, pane, [1, 1], "later");
+        m.viewers.get_mut(&pane).unwrap().select = Some([5, 5]);
+        keys(&mut m, &["c"]);
+        write(&mut m, "why?");
+        assert!(m.compose.as_ref().is_some_and(|l| l.text().contains("why?") && !l.text().contains("later")));
+        m.update(Action::ComposeSubmit { open: false });
+        assert_eq!(waits(&m), ["later"]);
     }
 
     #[test]
