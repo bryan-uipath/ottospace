@@ -6294,10 +6294,11 @@ pub enum Effect {
     },
     /// Bring ottospace back to the front: keys under the Curtain reach no hidden app.
     CurtainFront,
-    /// The system's yes lifted the Curtain drawn at `since`: its eyes wink and it fades over the
-    /// workspace, which already takes input (`curtain::face::lift`).
+    /// The system's yes lifted this Curtain: its eyes wink, or the city it showed (its folder) stays,
+    /// and it fades over the workspace, which already takes input (`curtain::face::lift`).
     CurtainLift {
-        since: u64,
+        curtain: crate::curtain::Curtain,
+        city: Option<String>,
     },
     /// The Curtain's first-use note was shown: write `curtain_noted` in the settings file.
     SaveCurtainNoted,
@@ -8116,6 +8117,9 @@ pub struct Model {
     /// The Curtain's first-use note was shown once (`curtain_noted` in the settings).
     #[serde(skip)]
     pub curtain_noted: bool,
+    /// The repository whose city the Curtain shows, by its folder (`curtain_pick`). Not in the state: a path.
+    #[serde(skip)]
+    pub(crate) curtain_city: Option<String>,
     /// The Apps section's list. Not in the state: names are the user's (`apps_bar`).
     #[serde(skip)]
     pub applets: crate::applets::Apps,
@@ -8574,7 +8578,7 @@ impl Default for Model {
             reorder: None,
             next_id: 0,
             // Born settled: Home's tab is its last, as `settle_spaces` leaves it after any step.
-            spaces: vec![Space { last: Some(HOME_TAB), placed: true, ..Space::new(Owner::Home) }],
+            spaces: vec![Space { last: Some(HOME_TAB), placed: true, seen: true, ..Space::new(Owner::Home) }],
             drawer_open: false,
             folded: None,
             unlinked: Vec::new(),
@@ -8600,6 +8604,7 @@ impl Default for Model {
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
+            curtain_city: None,
             applets: Default::default(),
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
@@ -16490,7 +16495,7 @@ impl Model {
         let recorded = self.record_ends();
         let local = self.local_ends();
         let page_use = self.page_use_ends();
-        // A name wanted, a done task's space to close: due now.
+        // A name wanted, a spent space to close: due now.
         let wanted = self.names_wanted().next().is_some() || self.needs_wanted().next().is_some();
         let names = (wanted || !self.spent_spaces().is_empty()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();

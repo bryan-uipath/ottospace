@@ -1083,13 +1083,14 @@ its setting and the control socket still say `workbook`.)
   number no listed workspace has): its space goes after the selected one on the top row, with one empty tab,
   selected, ready for ⌘E or ⌘D. It never takes the tab on show. A Repos click, a task started on
   Home and what you open on Home make one too.
+- **Empty**: one with nothing in it closes by itself once you leave it, named or not.
 - **Close**: × on its space (⌘⌃W), or its last tab closed or moved away, closes it: it leaves the
   list at once, and `Workspace closed` shows on a [toast](#toasts) for six seconds with Undo, which
   brings it back on the row as it was; its terminals and apps run until then, and close when its
   time is up (× on the toast ends it at once). If a terminal in it runs a program, ×, ⌘⌃W and
   closing its last tab (⌘⇧W, the tab's ×) ask first, as ⌘Q does ("Close this workspace?": ↵
   closes it, with its Undo; Esc keeps it). A workspace bound to a task is the task's space: × hides
-  it. Only your own acts close one: a client's `hide_space` or `close_tab` leaves it listed, and no
+  it. But for an empty one, only your own acts close one: a client's `hide_space` or `close_tab` leaves it listed, and no
   client's step brings a closing one back or changes what its Undo keeps (its `select_tab`, a pane
   moved into or out of it, a close of its tab or pane: refused).
 - **Restart**: a workspace open when you quit comes back with the
@@ -1584,7 +1585,7 @@ says so.
   click goes to one. The bar over the list has a piece for each file (one bar for all where they have no room), wider the more it changes, filled as
   its changes are seen and full once ticked; a click opens it. Nothing waits for the marks. `]f` and
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
-  its paths). A stacked pull request's list has its stack over it, `main › #683 › #684 › #685`, the one shown lit (a long one on one
+  its paths); in the second display's diff too, through its files. A stacked pull request's list has its stack over it, `main › #683 › #684 › #685`, the one shown lit (a long one on one
   row: `main › … › #1723 › #1724 › … › #1730`, `8/14`, a `…`'s menu the rest), and so
   have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
   `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that
@@ -2077,7 +2078,12 @@ then does nothing (a toast says so). A preference is a normal setting.
   ottospace's window. While it is up ⌘Tab, the Dock, the menu bar, Hide and (macOS 27) screen
   corners are off while ottospace is in front, set back as they were when it lifts; Force Quit
   (⌥⌘Esc) stays. Its window joins every Space while it is up (as it was again when it lifts); another app coming
-  forward brings ottospace back. While macOS
+  forward brings ottospace back. With an agent in a repository Repos lists (its worktrees too), the
+  prompt's display shows that repository's code city, opaque, in place of the face: first the one
+  with the most agents that need you, else at work; then each with an agent in turn, 18 s each, out of
+  the dark and back into it. On the power adapter it turns slowly, never under Reduce Motion. Under it its `owner/name` (its folder's name with no GitHub remote) and its
+  agents' counts, the name typed as its turn comes and taken back as it goes; no file, folder, task,
+  change or pull request is named, and no agent says in words what it does or asks (its icon shows its tool). A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings ottospace forward, so keys go
@@ -2088,7 +2094,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   pointer brings it in calm, never the prompt, and it follows the pointer across every display (the
   eye on its side opens a little, the far one narrows; above lifts the lids, below lowers them),
   fading out 5 s after the pointer stops; with the prompt up, the squint follows it too. Touch ID's
-  yes lifts it at once: the eyes wink and it fades over a workspace already taking your keys and
+  yes lifts it at once: the eyes wink (a city stays as it was) and it fades over a workspace already taking your keys and
   clicks. Under Reduce Motion: at once, no peeks, the face still with the prompt; a pointer move shows it at
   once, its gaze jumping. Its words and
   face move a little each minute so nothing burns in (still under Reduce Motion). The first one ever says once that it is not a lock: Force Quit gets past it, ⌃⌘Q locks

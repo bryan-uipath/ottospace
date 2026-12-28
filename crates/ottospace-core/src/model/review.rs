@@ -410,7 +410,9 @@ impl Model {
             Kind::Review { root } => Some(root.clone()),
             _ => None,
         });
-        let places = self.empty_places().into_iter().chain(self.behind_tab().map(At::Tab));
+        // The Curtain's city shows no change.
+        let places = self.empty_places().into_iter().filter(|at| *at != At::Curtain);
+        let places = places.chain(self.behind_tab().map(At::Tab));
         let mut cities = places.filter_map(|at| self.empty_folder(at).map(String::from)).collect::<Vec<_>>();
         // And each a device follows the city of (`remote_city`).
         cities.extend(self.remote_city_dirs().into_iter().map(String::from));

@@ -8420,15 +8420,20 @@ impl Run {
         }
         // Only the user closes a workspace: no one else's step discards one, or takes one off the list,
         // but one it left with no task and no tab, which nothing could show again: one of no task, or
-        // one whose task the step took that had no tab before (seed 959).
+        // one whose task the step took that had no tab before (seed 959). A tick closes one with nothing in it
+        // (`spent_spaces`), its task, if it had one, done.
         if origin != Origin::User && !matches!(action, Action::RestoreLayout { .. } | Action::WorktreeAdded { .. }) {
             let now = listed(m);
+            let ticked = matches!(action, Action::Tick { .. });
             let stranded = |id: workbook::WorkbookId, task: Option<TaskId>, had_tabs: bool| {
                 task.is_none_or(|task| m.tasks.live(task).is_none() && !had_tabs)
                     && !m.tabs.iter().any(|t| t.space == Owner::Workbook { id })
             };
             let gone: Vec<&String> = (books_listed_before.iter())
                 .filter(|(uid, id, task, had_tabs)| !now.contains(uid) && !stranded(*id, *task, *had_tabs))
+                .filter(|(_, _, task, _)| {
+                    !(ticked && task.is_some_and(|id| m.tasks.get(id).is_none_or(|t| !t.undone())))
+                })
                 .map(|(uid, ..)| uid)
                 .collect();
             ensure!(gone.is_empty(), "{origin:?}'s {action:?} took workspaces {gone:?} off the list");
