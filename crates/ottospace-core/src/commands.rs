@@ -167,6 +167,7 @@ commands! {
     InspectorRefresh: "Read the Inspected App Again", Developer, "Update the inspector's tree";
     CopyState: "Copy State as JSON", Developer, "What Taloplex tells agents about itself, to the clipboard";
     CitySpin: "Spin the City and Time Its Frames", Developer, "Turn the code city once round and report its frame times";
+    CompareSpeech: "Compare Speech Engines", Developer, "Say something once and see what Apple, Whisper and Parakeet each hear";
     TypingTime: "Time Typing in This Terminal", Developer, "Measure the delay from a key to its letter on screen";
     // Before the Developer one: a tie of "Open Settings" goes to the earlier.
     EditSettings: "Open Settings", App, "Edit settings.json in a tab here";
