@@ -1,0 +1,64 @@
+# The Curtain's board, as the other displays have it (`OTTOSPACE_CURTAIN_BOARD`): the command typed (`typing`), then
+# each repository with an agent, the one cursor left at the one whose city shows (`listed`), moved as it changes (`moved`).
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_CURTAIN_BOARD": "1"}}
+{"tree": "repos/app", "files": 60}
+{"commit": "repos/app", "remote": "git@github.com:made-up/app.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/app"}
+{"until": "repos_bar.0"}
+{"tree": "repos/web", "files": 60}
+{"commit": "repos/web", "remote": "git@github.com:made-up/web.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/web"}
+{"until": "repos_bar.1"}
+{"tree": "repos/tools", "files": 60}
+{"commit": "repos/tools", "remote": "git@github.com:made-up/tools.git"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/tools"}
+{"until": "repos_bar.2"}
+{"cmd": "task_new", "line": "tidy the parser >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "fix the login loop >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:2", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "speed up the list >web"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:3", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "name the panes >web"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:4", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "sort the report >tools"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:5", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"sleep_ms": 2500}
+{"cmd": "key", "keys": "cmd-shift-p", "as": "user"}
+{"sleep_ms": 500}
+{"keys_typed": "Draw the Curtain"}
+{"sleep_ms": 700}
+{"record": "start"}
+{"cmd": "key", "keys": "enter", "as": "user"}
+{"until": "curtain_drawn.board.typed", "is": 7}
+{"shot": "typing"}
+{"until": "curtain_drawn.board.in", "is": 8}
+{"sleep_ms": 1100}
+{"until": "curtain_drawn.board.cursor", "is": false}
+{"until": "curtain_drawn.board.cursor", "is": true}
+{"shot": "listed"}
+{"until": "curtain_drawn.board.rows.1.here", "is": true, "timeout_ms": 30000}
+{"until": "curtain_drawn.board.cursor", "is": false}
+{"until": "curtain_drawn.board.cursor", "is": true}
+{"shot": "moved"}
+{"sleep_ms": 3000}

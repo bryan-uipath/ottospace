@@ -13909,7 +13909,12 @@ impl Render for Workspace {
             .children(self.render_bug(window, cx))
             .children(self.model.confirm.as_ref().map(|confirm| self.render_confirm(confirm, cx)))
             // Over everything: nothing under it takes a click.
-            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, cx)))
+            .children(
+                self.model
+                    .curtain
+                    .as_ref()
+                    .map(|curtain| self.render_curtain(curtain, f32::from(window.viewport_size().width), cx)),
+            )
             .children(self.render_curtain_lift(cx))
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)

@@ -3004,6 +3004,16 @@ src/main.rs:9:loop
         assert!(!m.due(gone - 1) && m.due(gone));
         looks(&mut m, gone);
         assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
+        // Every one with an agent is on the board, the city's marked; one with none only while its city shows.
+        let board = |m: &Model, city: &str| {
+            let rows = m.curtain_board(city).into_iter();
+            rows.map(|row| (row.dir, row.working, row.here)).collect::<Vec<_>>()
+        };
+        let (app, web) = (("/code/app".to_string(), 1), ("/code/web".to_string(), 2));
+        let on = |here: bool, (dir, working): &(String, usize)| (dir.clone(), *working, here);
+        assert_eq!(board(&m, "/code/web"), [on(false, &app), on(true, &web)]);
+        let quiet = Model { at_work: vec![], repos: m.repos.clone(), ..Model::default() };
+        assert_eq!(board(&quiet, "/code/web"), [("/code/web".to_string(), 0, true)]);
         // Then the first again, after a whole turn.
         let ends = gone + crate::curtain::turn::TURN_MS;
         assert_eq!(m.curtain.unwrap().turn.ends, Some(ends));

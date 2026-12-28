@@ -10,6 +10,7 @@ use crate::ax::Frame;
 use crate::model::city::At;
 use crate::model::{Effect, Model};
 
+pub mod board;
 pub mod face;
 pub mod turn;
 
