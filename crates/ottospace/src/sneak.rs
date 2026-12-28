@@ -529,6 +529,7 @@ impl Workspace {
                 let add = match what {
                     "project" => Add::Project,
                     "idea" => Add::Idea,
+                    "todo" => Add::Todo,
                     _ => Add::Folder,
                 };
                 self.row_menu_act(Action::ProjectAdd { add }, window, cx);
@@ -685,6 +686,23 @@ impl Workspace {
                     Some(ListRow::ProjectLink(path, at)) => Some(Action::ProjectLink { path, at, axis: Axis::Right }),
                     _ => None,
                 }
+            }
+            // A to-do by its line, a heading of theirs by its row in the list.
+            ("todo", _) => name.parse().ok().map(|line| Action::TodoTick { line }),
+            ("todo-head", _) => {
+                match name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at)) {
+                    Some(ListRow::TodoHead(head)) => Some(Action::TodoFold { head }),
+                    _ => None,
+                }
+            }
+            // The to-do heading's words: its note, and a new item.
+            ("todo-note", _) => {
+                let path = self.model.projects.todos.note.clone();
+                path.map(|path| Action::ProjectOpen { path, axis: Axis::Right })
+            }
+            ("todo-new", _) => {
+                self.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Todo }, window, cx);
+                None
             }
             // Its ⋯, by the same: its menu, the keys on Archive.
             ("projects-menu" | "applet-menu", _) => {

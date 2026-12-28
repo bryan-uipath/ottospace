@@ -1926,6 +1926,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `transcripts_dir` | Where transcripts are kept: one Markdown file each, `YYYY-MM-DD-HHMM-<app>.md`, written as lines come. With a calendar feed, its header lists the meetings it was possibly of (on at the start, or starting within 5 minutes; else one that ended within 5): `- Possibly, by your calendar:` and each title with its times; never a place, link or attendees. One that starts later while it records is a `*calendar*` line at its start. A transcript of an app keeps one file a meeting: when the meeting's windows (the one picked and those the app opened since) are gone for 10 s, the file ends; the next words heard begin a new one with its own header; 30 minutes with nothing heard after, it stops. A folder ottospace makes is private to you (0700), each file too (0600). A relative path is inside `~/.ottospace`. Read at each start | `transcripts` in `~/.ottospace` |
 | `transcribe_mic` | A transcript also hears your microphone, its lines `me` (the app's are `them`), each by its own recogniser on this Mac. macOS asks for the microphone the first time. With speakers, not headphones, a line may be heard twice. Denied or lost: a toast says why, the file a line, and the app's words go on. Between meetings your words begin no new file. `false`: the app alone. Read at each start | `true` |
 | `notes_dir` | Your notes: a folder, or a git repository, with `projects`, `areas` and `resources` at its top. Those missing are made, empty; beside them only what you type is written: a file you edit, an idea (⌘I, `raw/ideas`), or a new project's or area's folder and `README.md`. **Change notes folder…** in the Projects section's + sets it from a folder picker, and asks first when the folder lacks any of the three. The [Projects](#projects) section lists what is in the first two. A folder that is not there is not made, and the section says so. `~` is expanded; a relative path is inside `~/.ottospace`. It replaces `projects_dir`: set it to the folder over that one | `notes` in `~/.ottospace`, made at the first start, a git repository of its own |
+| `todo_note` | The note whose checkboxes are your [to-dos](#to-dos): a `.md` path inside the notes folder, there yet or not. `{year}`, `{week}` (ISO) and `{date}` are today's: `weekly/{year}-w{week}.md` | `todo.md` |
 | `repos_prs` | Each worktree's open pull request, and its closed ones (whether a done task's worktree has merged: its ×; with none open, its merged one's mark), read with your `gh` (`gh pr list`, read-only) while Repos is open, its own city (`city_prs`) or a review list of it is on show, or a chat on a task in it is (its header marks the pull request, else its merged one; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
 | `sessions` | List agent sessions that are no task's under Elsewhere in the Tasks section. `false`: no session file is ever read | `true` |
 | `session_dirs` | Where the runners keep their sessions: `claude` is a list of Claude Code config directories (one for each account), `codex` is Codex's home. A runner left out keeps its default. An app started from the Dock does not see `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: name other directories here | `~/.claude`, `~/.codex` |
@@ -2105,8 +2106,9 @@ scroll, and follows the file: changed by hand meanwhile, it shows the new value.
 ### Projects
 
 The left rail has a Projects cell under Repos (design: [projects.md](ai/projects.md)). It lists your notes
-folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
+folder (`notes_dir`, by default `~/.ottospace/notes`) under these headings:
 
+- **To do**: the open checkboxes of one note ([To-dos](#to-dos)). Only while it has any.
 - **Active**: the entries of `projects` you pinned, in the week's focus, with an open task, with a priority or
   a due date, or changed in the last 30 days.
 - **Quiet**: its other entries. Folded until you open it.
@@ -2117,8 +2119,8 @@ folder (`notes_dir`, by default `~/.ottospace/notes`) under five headings:
   to write on (⇧ below); it saves itself as you type. No reminder: an idea may just sit.
 
 With nothing listed yet, the section says what a project is, with New project, Jot an idea and Use my notes
-folder…. Its header's + always offers New project, New area, New idea and Change notes folder…; New Project is also in
-⌘P and the Tasks menu. Type a name, ↵: its folder is made in `projects` (or `areas`), named for tags
+folder…. Its header's + always offers New project, New area, New idea, New to-do and Change notes folder…; New Project and
+New To-Do are also in ⌘P and the Tasks menu. Type a name, ↵: its folder is made in `projects` (or `areas`), named for tags
 (`Offline sync` → `offline-sync`), and its `README.md`, titled as you typed, opens to write in (⌘S saves).
 A name starts with a letter, and no project and area share one. Esc makes nothing.
 
@@ -2172,6 +2174,21 @@ file or folder in one. Archive moves it into your notes' `archives`, at the same
 (`projects/offline-sync` → `archives/projects/offline-sync`, `-2` if taken), with Undo for a few seconds. Delete… asks
 (⌘↵), then moves it to the Trash. Neither moves one with unsaved text or a running task. Open tasks keep the
 project's name. In a git repository both are plain moves: ottospace commits nothing. Yours alone: a client does neither.
+
+#### To-dos
+
+The list is the checkboxes of one Markdown note, `todo.md` in your notes folder or the one `todo_note` names:
+`- [ ] call back`, `1. [ ] ship it`, not those in a code block. They show under the note's own headings (a click folds
+one; one named backlog, someday or done starts folded), at most 500. Other lines are not listed.
+
+A click (or ↵) on one ticks it: its `[ ]` becomes `[x]` in the note, nothing else changes. It stays, struck through, until
+the section closes, so another click unticks it. **New to-do** (the + on the heading's hover or the section's, ⌘P) opens a line: ↵ adds
+it under the note's `To do` heading, made at its end if there is none, and waits for the next; an empty ↵ or Esc ends. The file
+is made at the first one. The heading's other icon opens the note.
+
+`"todo_note": "weekly/{year}-w{week}.md"` is a new note each week (`{week}` is the ISO week, `{date}` the day,
+`2027-01-15`). Open items of the last one are not carried over. Not written while the note has unsaved text, or if the
+line changed meanwhile: it says so. Yours alone: a client neither ticks nor adds, and the words are never in the state.
 
 An idea's menu has **Promote to project…** first: its page becomes `projects/<its first line>/README.md` (`-2` if taken),
 the first line made a heading, and the new-task box opens with the project picked, to say how to start on it.

@@ -1106,7 +1106,7 @@ actions!(
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
 // The quick note box.
-actions!(ottospace, [QuickNote, NewIdea, NewIdeaBelow, NewIdeaWorkspace, NewProject]);
+actions!(ottospace, [QuickNote, NewIdea, NewIdeaBelow, NewIdeaWorkspace, NewProject, NewTodo]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // The repository of the focused pane's folder, to the Repos list.
@@ -3374,6 +3374,7 @@ impl Workspace {
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
                 Effect::NoteSet { note, set } => self.note_set(note, set),
+                Effect::TodoWrite { note, change } => self.todo_write(note, change),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
@@ -12328,6 +12329,7 @@ impl Workspace {
                 Some(MarkInput::Applet { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Project { set: Some(_), .. }) => ("", "↵ set · esc cancels"),
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
+                Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
@@ -13253,6 +13255,9 @@ impl Workspace {
             // Tasks ▸ New Project and the palette.
             .on_action(cx.listener(|this, _: &NewProject, window, cx| {
                 this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Project }, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NewTodo, window, cx| {
+                this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Todo }, window, cx)
             }))
             // Tasks ▸ This Week's Focus… and the palette: its editor.
             .on_action(cx.listener(|this, _: &crate::week_focus::WeekFocus, window, cx| {

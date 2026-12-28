@@ -134,6 +134,10 @@ pub struct Settings {
     /// made. The Projects section lists what is in the first two. Default: `~/.ottospace/notes`.
     #[serde(default)]
     pub notes_dir: Option<String>,
+    /// The note whose checkboxes are the to-do list, from the notes folder: `{year}`, `{week}` (ISO) and `{date}`
+    /// stand for today's, e.g. `weekly/{year}-w{week}.md`. Made at the first item. Default: `todo.md`.
+    #[serde(default)]
+    pub todo_note: Option<String>,
     /// Retired: `notes_dir` names the folder over it. Still read, so a file that has it is not
     /// refused; a toast says what to set.
     #[serde(default)]
@@ -1348,6 +1352,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         // Read at each start.
         transcribe_mic: _,
         notes_dir: _,
+        todo_note: _,
         projects_dir: _,
         repos_prs: _,
         wheel_to_apps: _,

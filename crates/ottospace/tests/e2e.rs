@@ -37021,6 +37021,49 @@ fn a_projects_front_matter_is_set_from_its_rows_menu() {
     let _ = std::fs::remove_dir_all(&notes);
 }
 
+/// The to-do list: the checkboxes of the note `todo_note` names, ticked by a click and added to by typing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_to_do_is_ticked_and_added_in_its_note() {
+    let notes = support::temp(&format!("ottospace-e2e-todo-{}", std::process::id()));
+    let note = notes.join("weekly/week.md");
+    std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+    std::fs::write(&note, "# Week\n## Sync\n- [ ] ship\n1. [ ] tell\n## Backlog\n- [ ] later\n").unwrap();
+    let settings = json!({"notes_dir": notes, "todo_note": "weekly/week.md", "repos": [], "restore_layout": false, "sessions": false});
+    let home = user_folder("todo", &settings.to_string());
+    let otto = Otto::launch_with("todo", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
+    otto.call(json!({"cmd": "section", "section": "projects", "as": "user"}));
+    let says = |want: &str| {
+        otto.wait_for("its note", |_| (std::fs::read_to_string(&note).unwrap_or_default() == want).then_some(()))
+    };
+    let ship = otto.wait_for("its row", |o| o.control_opt("todo:2"));
+    let drawn = otto.drawn();
+    assert_eq!(drawn["projects_bar"]["todo"], 3);
+    assert!(!drawn.to_string().contains("ship"), "its words are the user's");
+    assert_eq!(otto.control_opt("todo:5"), None, "the backlog starts folded");
+    // A client ticks nothing.
+    let client = |action: &str| {
+        let [x, y] = at(ship, 0.5, 0.5);
+        otto.raw(&json!({"cmd": "mouse", "action": action, "x": x, "y": y}).to_string())
+    };
+    client("down");
+    client("up");
+    assert_eq!(otto.drawn()["projects_bar"]["todo"], 3);
+    otto.user_click(at(ship, 0.5, 0.5));
+    says("# Week\n## Sync\n- [x] ship\n1. [ ] tell\n## Backlog\n- [ ] later\n");
+    // It stays, to untick.
+    otto.user_click(at(otto.control("todo:2"), 0.5, 0.5));
+    says("# Week\n## Sync\n- [ ] ship\n1. [ ] tell\n## Backlog\n- [ ] later\n");
+    // Typed one after another; Esc ends.
+    otto.user_click(at(otto.control("todo-new:0"), 0.5, 0.5));
+    otto.user_key("m i l k enter");
+    otto.user_key("e g g s enter escape");
+    says("# Week\n## Sync\n- [ ] ship\n1. [ ] tell\n## Backlog\n- [ ] later\n\n## To do\n\n- [ ] milk\n- [ ] eggs\n");
+    otto.wait_for("both listed", |o| (o.drawn()["projects_bar"]["todo"] == 5).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// Promote on an idea's row: its page is the project's note, still open, and the new-task box has the project; Undo
 /// makes it an idea again.
 #[test]

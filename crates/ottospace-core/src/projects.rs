@@ -51,6 +51,8 @@ pub enum Add {
     Area,
     /// ⌘I's page.
     Idea,
+    /// A line of the to-do note.
+    Todo,
     /// Another notes folder, from the system's picker.
     Folder,
 }
@@ -71,6 +73,8 @@ pub fn first_note(title: &str) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Group {
+    /// The to-do note's checkboxes (`todo`), no projects.
+    Todo,
     /// Projects placed, in the week's focus, changed lately, or with a priority or a due date.
     Active,
     /// The other projects: folded until opened.
@@ -84,15 +88,17 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 5] = [Group::Active, Group::Quiet, Group::Areas, Group::Resources, Group::Ideas];
+    pub const ALL: [Group; 6] =
+        [Group::Todo, Group::Active, Group::Quiet, Group::Areas, Group::Resources, Group::Ideas];
 
     /// Its rows are projects or areas: tasks name them, and the user places them.
     pub fn holds_tasks(self) -> bool {
-        !matches!(self, Group::Resources | Group::Ideas)
+        !matches!(self, Group::Todo | Group::Resources | Group::Ideas)
     }
 
     pub fn label(self) -> &'static str {
         match self {
+            Group::Todo => "To do",
             Group::Active => "Active",
             Group::Quiet => "Quiet",
             Group::Areas => "Areas",
@@ -104,6 +110,7 @@ impl Group {
     /// Its name in the state and in its heading's control: `quiet`.
     pub fn name(self) -> &'static str {
         match self {
+            Group::Todo => "todo",
             Group::Active => "active",
             Group::Quiet => "quiet",
             Group::Areas => "areas",
@@ -193,6 +200,8 @@ pub struct Projects {
     pub placed: Vec<String>,
     /// When ottospace last opened each, ms since 1970, by path.
     pub used: BTreeMap<String, u64>,
+    /// The to-do list, over them all.
+    pub todos: crate::todo::Todos,
 }
 
 /// `projects.json` in ottospace's folder: the order and the open times. Never in the notes.
@@ -687,6 +696,7 @@ impl crate::model::Model {
         let area = match add {
             Add::Project => false,
             Add::Area => true,
+            Add::Todo => false,
             Add::Idea => return effects.push(crate::Effect::IdeaNew),
             Add::Folder => return effects.push(crate::Effect::PickNotesFolder),
         };
@@ -696,7 +706,12 @@ impl crate::model::Model {
                 self.act(crate::Action::ToggleSection { section: crate::Section::Projects }, effects);
             }
             let text = crate::edit::Field::new("", MAX_NAME);
-            self.mark_input = Some(crate::marks::MarkInput::Project { area, set: None, text });
+            self.mark_input = Some(match add {
+                Add::Todo => {
+                    crate::marks::MarkInput::Todo { text: crate::edit::Field::new("", crate::todo::MAX_WORDS) }
+                }
+                _ => crate::marks::MarkInput::Project { area, set: None, text },
+            });
         }
     }
 
@@ -735,11 +750,18 @@ impl crate::model::Model {
 
     /// The section closed under the name being typed, or its row gone: the typing ends.
     pub(crate) fn settle_project_name(&mut self) {
-        let Some(crate::marks::MarkInput::Project { set, .. }) = &self.mark_input else { return };
+        let closed = self.sidebar() != Some(crate::Section::Projects);
+        // Nor do the to-dos ticked while it was open stay.
+        if closed {
+            self.projects.todos.ticked.clear();
+        }
+        let set = match &self.mark_input {
+            Some(crate::marks::MarkInput::Project { set, .. }) => set,
+            Some(crate::marks::MarkInput::Todo { .. }) => &None,
+            _ => return,
+        };
         let row = |path: &String| crate::list::ListRow::ProjectEntry(path.clone());
-        if self.sidebar() != Some(crate::Section::Projects)
-            || set.as_ref().is_some_and(|(path, _)| !self.list_rows().contains(&row(path)))
-        {
+        if closed || set.as_ref().is_some_and(|(path, _)| !self.list_rows().contains(&row(path))) {
             self.mark_input = None;
         }
     }
@@ -811,6 +833,9 @@ impl crate::model::Model {
     /// The file `ProjectOpen` opens for `path`, and what it is of, now used: an idea or a file listed is
     /// itself, a folder its note.
     pub(crate) fn project_file(&self, path: &str) -> Option<(String, String)> {
+        if self.projects.todos.note.as_deref() == Some(path) {
+            return Some((path.to_string(), path.to_string()));
+        }
         // By its note too: that row shows before the folder is read.
         let own = |p: &&Project| p.path == path || p.note.as_deref() == Some(path);
         if let Some(top) = self.projects.ideas.iter().chain(self.projects.tops()).find(own) {
@@ -884,7 +909,7 @@ impl crate::model::Model {
     pub(crate) fn project_list_rows(&self) -> Vec<crate::list::ListRow> {
         use crate::list::ListRow;
         let open = self.open_projects();
-        let mut rows = Vec::new();
+        let mut rows = self.todo_list_rows();
         for (group, projects) in self.project_headings() {
             rows.push(ListRow::ProjectGroup(group));
             for project in projects.into_iter().filter(|_| !self.projects.is_folded(group)) {
@@ -974,10 +999,15 @@ fn past_front(text: &str) -> impl Iterator<Item = &str> {
 /// The first ATX heading's words, past a front matter block (`---` … `---` at the top) and
 /// outside fenced code.
 fn first_heading(text: &str) -> Option<String> {
-    let lines = past_front(text);
+    plain_lines(text).find_map(|(_, line)| heading(line.trim_start()).map(str::to_string))
+}
+
+/// The lines past a front matter block and outside fenced code, each with its place in `text`.
+pub(crate) fn plain_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let front = text.lines().count() - past_front(text).count();
     // The open fence's character and length: only a run as long of it closes it.
     let mut fence: Option<(char, usize)> = None;
-    for line in lines {
+    (front..).zip(past_front(text)).filter(move |(_, line)| {
         let line = line.trim_start();
         let mark = line.chars().next().filter(|c| *c == '`' || *c == '~');
         let run = mark.map_or(0, |c| line.chars().take_while(|x| *x == c).count());
@@ -986,18 +1016,12 @@ fn first_heading(text: &str) -> Option<String> {
             (Some((open, len)), Some(c)) if c == open && run >= len && line[run..].trim().is_empty() => fence = None,
             _ => {}
         }
-        if fence.is_some() || run >= 3 {
-            continue;
-        }
-        if let Some(words) = heading(line) {
-            return Some(words.to_string());
-        }
-    }
-    None
+        fence.is_none() && run < 3
+    })
 }
 
 /// `line`'s words if it is an ATX heading, `# ` to `###### `.
-fn heading(line: &str) -> Option<&str> {
+pub(crate) fn heading(line: &str) -> Option<&str> {
     let hashes = line.chars().take_while(|c| *c == '#').count();
     let rest = &line[hashes..];
     let heads = (1..=6).contains(&hashes) && (rest.is_empty() || rest.starts_with([' ', '\t']));
@@ -1149,7 +1173,7 @@ mod tests {
         use crate::{Action, Effect};
         let mut m = empty_notes();
         m.update(Action::ToggleSection { section: crate::Section::Projects });
-        for (at, effect) in [(2, Effect::IdeaNew), (3, Effect::PickNotesFolder)] {
+        for (at, effect) in [(2, Effect::IdeaNew), (4, Effect::PickNotesFolder)] {
             m.update(Action::RowMenu { row: MenuOf::ProjectsAdd, dots: None, keys: false });
             assert_eq!(m.update(Action::RowMenuChoose { index: Some(at) }), [effect]);
         }

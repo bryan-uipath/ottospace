@@ -231,6 +231,11 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// A new to-do is being typed in the Projects section. The user's alone; its words are never in the state.
+    Todo {
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
     /// A web pane's address is being typed in its header (`model::web`). The user's alone. Its
     /// text is never in the state: an address may carry a token.
     Address {
@@ -280,6 +285,7 @@ impl MarkInput {
             | MarkInput::Address { text, .. }
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
+            | MarkInput::Todo { text }
             | MarkInput::Applet { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
@@ -296,6 +302,7 @@ impl MarkInput {
             | MarkInput::Address { text, .. }
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
+            | MarkInput::Todo { text }
             | MarkInput::Applet { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
@@ -1531,6 +1538,7 @@ impl Model {
                 | MarkInput::Task { .. }
                 | MarkInput::Worktree { .. }
                 | MarkInput::Project { .. }
+                | MarkInput::Todo { .. }
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
@@ -1551,6 +1559,7 @@ impl Model {
                 | MarkInput::Task { .. }
                 | MarkInput::Worktree { .. }
                 | MarkInput::Project { .. }
+                | MarkInput::Todo { .. }
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
@@ -1603,6 +1612,10 @@ impl Model {
             Some(MarkInput::Project { area, text, .. }) => {
                 let (area, title) = (*area, text.text().to_string());
                 self.project_submit(area, &title, effects);
+            }
+            Some(MarkInput::Todo { text }) => {
+                let typed = text.text().to_string();
+                self.todo_submit(&typed, effects);
             }
             Some(MarkInput::Address { pane, text }) => {
                 let (pane, typed) = (*pane, text.text().to_string());
