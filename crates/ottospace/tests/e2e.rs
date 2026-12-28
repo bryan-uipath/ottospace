@@ -25259,20 +25259,18 @@ fn many_pinned_apps_scroll_on_the_side_rail_and_a_drag_reorders_them() {
     otto.call(json!({"cmd": "drag", "from": from, "to": to}));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(saved(), json!(names));
-    // Nor does its release end the user's.
-    let mouse = |action: &str, [x, y]: [f64; 2], who: &str| {
-        let mut request = json!({"cmd": "mouse", "action": action, "x": x, "y": y});
-        if who == "user" {
-            request["as"] = json!("user");
-        }
+    // Nor does its release end the user's: that drops the third first.
+    let mouse = |action: &str, [x, y]: [f64; 2]| json!({"cmd": "mouse", "action": action, "x": x, "y": y});
+    let user = |mut request: Value| {
+        request["as"] = json!("user");
         otto.call(request)
     };
-    mouse("down", from, "user");
-    mouse("move", to, "client");
-    mouse("up", to, "client");
+    user(mouse("down", from));
+    user(mouse("move", to));
+    otto.call(mouse("up", to));
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(saved(), json!(names));
-    otto.call(json!({"cmd": "drag", "from": from, "to": to, "as": "user"}));
+    user(mouse("up", to));
     let mut moved = names.clone();
     moved[..3].rotate_right(1);
     otto.wait_for("the third first", |_| (saved() == json!(moved)).then_some(()));
