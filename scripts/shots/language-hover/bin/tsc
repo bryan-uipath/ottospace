@@ -1,0 +1,52 @@
+#!/usr/bin/perl
+# A made-up TypeScript server, for the picture and `a_word_is_explained_by_the_users_language_server`:
+# it says what `hover.json` beside it holds for the word asked about, else only its name.
+use strict;
+use warnings;
+use JSON::PP;
+use File::Basename;
+
+binmode STDIN;
+binmode STDOUT;
+$| = 1;
+my %says = ();
+if (open(my $file, '<', dirname($0) . '/hover.json')) {
+    local $/;
+    %says = %{decode_json(<$file>)};
+}
+my %texts;
+
+sub answer {
+    my ($id, $result) = @_;
+    my $body = encode_json({jsonrpc => '2.0', id => $id, result => $result});
+    print 'Content-Length: ' . length($body) . "\r\n\r\n$body";
+}
+
+while (defined(my $header = <STDIN>)) {
+    my ($length) = $header =~ /^Content-Length: (\d+)/i or next;
+    <STDIN>;
+    read(STDIN, my $body, $length);
+    my $message = decode_json($body);
+    my ($method, $id, $params) = @$message{qw(method id params)};
+    my $file = $params->{textDocument}{uri};
+    if ($method eq 'initialize') {
+        answer($id, {capabilities => {textDocumentSync => 1, hoverProvider => JSON::PP::true}});
+    } elsif ($method eq 'textDocument/didOpen') {
+        $texts{$file} = $params->{textDocument}{text};
+    } elsif ($method eq 'textDocument/didChange') {
+        $texts{$file} = $params->{contentChanges}[0]{text};
+    } elsif ($method eq 'textDocument/hover') {
+        my $line = (split /\n/, $texts{$file}, -1)[$params->{position}{line}];
+        my $at = $params->{position}{character};
+        my $word;
+        while ($line =~ /(\w+)/g) {
+            $word = $1 if $-[0] <= $at && $at < $+[0];
+        }
+        my $text = defined $word ? $says{$word} // "```typescript\nconst $word\n```" : undef;
+        answer($id, defined $text ? {contents => {kind => 'markdown', value => $text}} : undef);
+    } elsif ($method eq 'shutdown') {
+        answer($id, undef);
+    } elsif ($method eq 'exit') {
+        exit 0;
+    }
+}

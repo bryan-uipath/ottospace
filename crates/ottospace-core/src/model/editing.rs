@@ -174,6 +174,7 @@ impl Model {
     pub(super) fn edit_keyed(&self, key: &str) -> bool {
         let Some(id) = self.keyboard_editor() else { return false };
         caret::edit_key(key).is_some()
+            || self.language_key(key).is_some()
             || super::cursors::adds(key).is_some()
             || super::cursors::nexts(key)
             || self.viewers.get(&id).is_some_and(|view| Self::vim_takes(view, key))

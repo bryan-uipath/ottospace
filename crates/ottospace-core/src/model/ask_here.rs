@@ -534,6 +534,8 @@ mod tests {
             "features",
             "dispatcher",
             "desktop_grants",
+            "language_repos",
+            "editor.language_servers",
             "remote",
             "city_exclude",
             "nope",

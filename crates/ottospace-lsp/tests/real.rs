@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ottospace_lsp::client::{Event, address};
+use ottospace_lsp::client::{Event, address, hover_text};
 use ottospace_lsp::known::{Known, RUST, TYPESCRIPT};
 use ottospace_lsp::position::position;
 use ottospace_lsp::server::Server;
@@ -39,7 +39,7 @@ fn hovers(known: &Known, program: &str, project: &Project, file: &str, text: &st
     let program = std::env::var(program).unwrap_or_else(|_| panic!("name the server's program in {program}"));
     let mut command = Command::new(program);
     command.args(known.args).current_dir(&project.0);
-    let server = Server::start(command, vec![project.0.clone()], known.options()).unwrap();
+    let server = Server::start(command, vec![project.0.clone()], known.options(), || {}).unwrap();
     let file = project.0.join(file);
     server.open(&file, known.language(&file).unwrap(), &std::fs::read_to_string(&file).unwrap());
     let until = Instant::now() + Duration::from_secs(60);
@@ -58,7 +58,7 @@ fn hovers(known: &Known, program: &str, project: &Project, file: &str, text: &st
                 _ => {}
             }
         };
-        if hover.to_string().contains(want) {
+        if hover_text(&hover).is_some_and(|text| text.starts_with("```") && text.contains(want)) {
             break;
         }
         assert!(Instant::now() < until, "last hover: {hover}");

@@ -3471,6 +3471,8 @@ pub enum Action {
     },
     /// The side rail: the pointer near it, its pin, a drop (`side_rail`).
     SideRail(side_rail::Act),
+    /// A language server's: the hover, its repository turned on, what the shell heard (`language`).
+    Language(language::Step),
     /// The desktop's windows as the shell read them. Only the shell's (System).
     DesktopWindows {
         windows: Vec<desktop::Window>,
@@ -5029,6 +5031,7 @@ impl Action {
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::SideRail(_)
+            | Action::Language(_)
             | Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
@@ -5346,6 +5349,7 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
+            Action::Language(_) => Some(Feature::Language),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
@@ -6359,6 +6363,21 @@ pub enum Effect {
     SaveRailApps {
         apps: Vec<String>,
     },
+    /// Where is `file`: its repository and checkout (`language::Step::Placed`).
+    LanguagePlace {
+        file: String,
+    },
+    /// The user turned a language server on in `repo`: write it in the settings' `language_repos`.
+    SaveLanguageRepo {
+        repo: String,
+    },
+    /// Ask `repo`'s server, once it is ready, what is at `byte` of `file` (`language::Step::Answer`).
+    LanguageAsk {
+        ask: u64,
+        repo: String,
+        file: String,
+        byte: usize,
+    },
     /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
     SaveDesktopGrant {
         app: String,
@@ -7300,6 +7319,7 @@ pub mod drafts;
 mod evidence;
 pub mod focus;
 pub mod inspector_pane;
+pub mod language;
 pub mod pane_record;
 pub mod rail;
 pub mod rail_commits;
@@ -7437,6 +7457,9 @@ pub struct Model {
     /// The rail on a display ottospace is not on (`side_rail`). Not in the state: a uid is in it.
     #[serde(skip)]
     pub(crate) side_rail: side_rail::SideRail,
+    /// Language servers and their hover (`language`). Not in the state: it is of the user's code.
+    #[serde(skip)]
+    pub(crate) language: language::Language,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8411,6 +8434,7 @@ impl Default for Model {
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
+            language: language::Language::default(),
             ask_bar: None,
             ask_bar_asks: 0,
             dispatches: Vec::new(),
@@ -9831,6 +9855,7 @@ impl Model {
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
+            Action::Language(step) => Self::language_refusal(step, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it,
             // moves to it or closes it.
             Action::EditorOpen => Some(editor::USERS_ALONE),
@@ -10385,6 +10410,7 @@ impl Model {
         self.settle_program_edits(origin, &mut effects);
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
+        self.settle_language(&mut effects);
         self.settle_folds(&mut effects);
         self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
@@ -13604,6 +13630,7 @@ impl Model {
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
             Action::SideRail(act) => self.side_rail_act(act, effects),
+            Action::Language(step) => self.language_step(step, effects),
             // Carried out in `update`, with its origin.
             Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
@@ -18432,6 +18459,7 @@ impl Model {
             self.side_rail.read_as(started);
             self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref(), &Default::default());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
+            self.language.read_as(started);
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
             self.relative_numbers = started.editor.relative_numbers;
@@ -18490,6 +18518,7 @@ impl Model {
         self.side_rail.read_as(&settings);
         self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref(), &self.side_rail.layouts);
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
+        self.language.read_as(&settings);
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
@@ -19908,6 +19937,7 @@ mod tests {
         Action::FillEnded,
         Action::SetDisplays { .. },
         Action::SideRail(_),
+        Action::Language(_),
         Action::DesktopWindows { .. },
         Action::DesktopGrant { .. },
         Action::WindowPlace { .. },
@@ -20737,6 +20767,7 @@ mod tests {
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
             Action::SideRail(side_rail::Act::Pin),
+            Action::Language(language::Step::Hover),
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
@@ -22141,6 +22172,7 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::Language(_) => Some(language::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
@@ -33715,6 +33747,7 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::Language(_) => Some(language::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),

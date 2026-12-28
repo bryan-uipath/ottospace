@@ -1757,18 +1757,7 @@ impl Workspace {
                     .child(label.clone().filter(|_| !prose).unwrap_or_default())
                     .child(button);
                 let id = format!("chat-code:{at}");
-                // Coloured where cleaning left the text as marked.
-                let cleaned = clean(shown);
-                let styles = if cleaned == *shown {
-                    let style = |token| HighlightStyle {
-                        color: Some(rgb(highlight::colour(token)).into()),
-                        ..Default::default()
-                    };
-                    marks.iter().map(|(range, token)| (range.clone(), style(*token))).collect()
-                } else {
-                    Vec::new()
-                };
-                let code = div().child(StyledText::new(cleaned).with_highlights(styles));
+                let code = coloured(shown, marks);
                 let body = match prose {
                     // Wrapped to the drawer: nothing to scroll across.
                     true => div().child(code_font(code).px_2().py_1()),
@@ -3059,6 +3048,24 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
             }
         }
     }
+}
+
+/// A fence's code, coloured where cleaning left the text as marked.
+fn coloured(shown: &str, marks: &[(std::ops::Range<usize>, highlight::Token)]) -> Div {
+    let cleaned = clean(shown);
+    let styles = if cleaned == *shown {
+        let style = |token| HighlightStyle { color: Some(rgb(highlight::colour(token)).into()), ..Default::default() };
+        marks.iter().map(|(range, token)| (range.clone(), style(*token))).collect()
+    } else {
+        Vec::new()
+    };
+    div().child(StyledText::new(cleaned).with_highlights(styles))
+}
+
+/// `block` if it is a fence, its code alone and wrapped: no box, name or Copy.
+pub(crate) fn bare_code(block: &Block) -> Option<Div> {
+    let Block::Code { shown, marks, .. } = block else { return None };
+    Some(code_font(coloured(shown, marks)))
 }
 
 fn muted(text: String) -> Div {

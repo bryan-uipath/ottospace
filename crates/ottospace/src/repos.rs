@@ -109,7 +109,7 @@ pub(crate) fn stamp(meta: fs::Metadata) -> Option<u64> {
 }
 
 /// A checkout's git folder: its `.git`, or where its `.git` file points (a linked worktree's).
-fn git_dir(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn git_dir(dir: &Path) -> Option<PathBuf> {
     let dot_git = dir.join(".git");
     if dot_git.is_dir() {
         return Some(dot_git);

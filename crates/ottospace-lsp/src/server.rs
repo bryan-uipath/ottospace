@@ -20,13 +20,16 @@ use crate::position::Encoding;
 /// How long one that closed a pipe has to exit before it is killed: its own exit code says more.
 const GRACE: Duration = Duration::from_secs(1);
 
-/// Says what the server does. After `Broken` or the exit, nothing.
+/// Says what the server does, and wakes who listens. After `Broken` or the exit, nothing.
 #[derive(Clone)]
-struct Voice(Arc<Mutex<Option<Sender<Event>>>>);
+struct Voice {
+    tx: Arc<Mutex<Option<Sender<Event>>>>,
+    wake: fn(),
+}
 
 impl Voice {
     fn say(&self, event: Event) {
-        let mut tx = lock(&self.0);
+        let mut tx = lock(&self.tx);
         let last = matches!(event, Event::Broken(_));
         if let Some(tx) = &*tx {
             let _ = tx.send(event);
@@ -34,6 +37,7 @@ impl Voice {
         if last {
             *tx = None;
         }
+        (self.wake)();
     }
 
     fn broken(&self, why: Untrusted, tree: &Tree) {
@@ -71,15 +75,16 @@ pub struct Server {
 }
 
 impl Server {
-    /// Starts `command`, an absolute program with its arguments, for the files in `folders`.
-    pub fn start(command: Command, folders: Vec<PathBuf>, options: Value) -> io::Result<Self> {
+    /// Starts `command`, an absolute program with its arguments, for the files in `folders`. `wake` is
+    /// called after each event, on a thread of ours.
+    pub fn start(command: Command, folders: Vec<PathBuf>, options: Value, wake: fn()) -> io::Result<Self> {
         let Launched { stdin, stdout, tree, ending, .. } = launch(command)?;
         let client = Client::new(folders);
         let (writes, queue) = mpsc::channel();
         let _ = writes.send(vec![client.opening(std::process::id(), options)]);
         let client = Arc::new(Mutex::new(client));
         let (tx, events) = mpsc::channel();
-        let voice = Voice(Arc::new(Mutex::new(Some(tx.clone()))));
+        let voice = Voice { tx: Arc::new(Mutex::new(Some(tx.clone()))), wake };
         if let Some(stdin) = stdin {
             let (voice, tree) = (voice.clone(), tree.clone());
             thread::spawn(move || {
@@ -97,8 +102,9 @@ impl Server {
             let (code, signal, stderr) = ending.wait();
             // What it said before is read first; a process it left may hold its stdout open for good.
             within(GRACE, || reader.is_finished());
-            *lock(&voice.0) = None;
+            *lock(&voice.tx) = None;
             let _ = tx.send(Event::Exited { code, signal, stderr });
+            wake();
         });
         Ok(Self { tree, client, writes, events })
     }

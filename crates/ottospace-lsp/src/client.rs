@@ -95,6 +95,27 @@ fn asked(id: u64, method: &str, params: Value) -> Value {
     message
 }
 
+/// How much of a hover is kept.
+const HOVER: usize = 16 << 10;
+
+/// A `textDocument/hover` answer's text, as markdown. None: it knows nothing there.
+pub fn hover_text(answer: &Value) -> Option<String> {
+    let contents = &answer["contents"];
+    // One text or several; each its words, or `{language, value}` for code, or `{kind, value}`.
+    let one = |said: &Value| match (said.as_str(), said["value"].as_str(), said["language"].as_str()) {
+        (Some(words), ..) | (_, Some(words), None) => words.trim().to_string(),
+        (_, Some(code), Some(language)) => format!("```{language}\n{code}\n```"),
+        _ => String::new(),
+    };
+    let texts: Vec<String> = match contents.as_array() {
+        Some(several) => several.iter().map(one).collect(),
+        None => vec![one(contents)],
+    };
+    let mut text = texts.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n\n");
+    text.truncate(text.floor_char_boundary(HOVER));
+    (!text.is_empty()).then_some(text)
+}
+
 /// `path` as a `file:` address. Bytes not plain in one are escaped, e.g. a space is `%20`.
 pub fn address(path: &Path) -> String {
     let mut address = String::from("file://");
@@ -141,7 +162,11 @@ impl Client {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
                 "window": { "workDoneProgress": true },
                 "workspace": { "workspaceFolders": true },
-                "textDocument": { "synchronization": {} },
+                "textDocument": {
+                    "synchronization": {},
+                    // Without it TypeScript's answers in plain text.
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
+                },
             },
         });
         asked(OPENING, "initialize", params)
@@ -457,6 +482,17 @@ mod tests {
         assert_eq!(said(1, json!({ "kind": "report", "percentage": 5 })), []);
         assert_eq!(said(1, json!({ "kind": "end" })), working("Indexing"));
         assert_eq!(said(2, json!({ "kind": "end" })), [Event::Working(None)]);
+    }
+
+    #[test]
+    fn a_hovers_text_is_read_however_it_is_given() {
+        let text = |contents: Value| hover_text(&json!({ "contents": contents }));
+        assert_eq!(text(json!({ "kind": "markdown", "value": "**a**\n" })).as_deref(), Some("**a**"));
+        let several = json!([{ "language": "ts", "value": "let a" }, "", "It is a."]);
+        assert_eq!(text(several).as_deref(), Some("```ts\nlet a\n```\n\nIt is a."));
+        assert_eq!(hover_text(&Value::Null), None);
+        assert_eq!(text(json!([])), None);
+        assert_eq!(text(json!("é".repeat(HOVER))).map(|text| text.len()), Some(HOVER));
     }
 
     #[test]

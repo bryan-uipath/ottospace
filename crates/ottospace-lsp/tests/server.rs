@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 fn start(role: &str) -> Server {
     let mut command = Command::new(env!("CARGO_BIN_EXE_ottospace-lsp-fake"));
     command.arg(role);
-    Server::start(command, vec!["/w/one".into()], Value::Null).unwrap()
+    Server::start(command, vec!["/w/one".into()], Value::Null, || {}).unwrap()
 }
 
 fn next(server: &Server) -> Event {

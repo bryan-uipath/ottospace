@@ -276,6 +276,12 @@ impl Model {
                 return;
             }
             Command::Crumbs => return self.crumbs_ask(id, effects),
+            Command::Hover => {
+                if let Some(step) = self.language_key("cmd-y") {
+                    self.language_step(step, effects);
+                }
+                return;
+            }
             Command::CommentStep { forward, count } => {
                 let step = self.comment_step(id, forward, count.unwrap_or(1));
                 effects.extend(step);

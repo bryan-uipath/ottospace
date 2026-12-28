@@ -602,6 +602,20 @@ impl FileView {
     }
 
     /// The scroll handle of what is drawn: a list keeps its offset in a plain one, shared.
+    /// Its caret as last drawn, in the window.
+    pub(crate) fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.caret_at.get()
+    }
+
+    pub(crate) fn list_bounds(&self) -> Bounds<Pixels> {
+        self.handle().bounds()
+    }
+
+    /// The folder its file is in.
+    pub(crate) fn dir(&self) -> String {
+        name_and_dir(&self.path).1
+    }
+
     fn handle(&self) -> ScrollHandle {
         match self.body {
             Body::Lines(..) | Body::Diff(..) => self.lines.0.borrow().base_handle.clone(),
@@ -1322,6 +1336,12 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     let name = with_mods(&event.keystroke);
     let letter = types && event.keystroke.key_char.as_deref().is_some_and(|typed| typed != "Ω");
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
+}
+
+/// ⌘Y, and what ↵ answers in the hover's question.
+fn hover_key(event: &KeyDownEvent) -> Option<String> {
+    let name = with_mods(&event.keystroke);
+    (name == "cmd-y" && !event.is_held).then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -2085,6 +2105,7 @@ impl Workspace {
             let named = crate::editing::edit_name(event)
                 .or_else(|| arrow_name(event))
                 .or_else(|| wrap_key(event, types).filter(|key| self.model.viewer_takes(key)))
+                .or_else(|| hover_key(event))
                 .or_else(|| (scrolls || commands).then(|| key_name(event)).flatten())
                 .or_else(|| commands.then(|| alt_typed(event)).flatten());
             let Some(key) = named.filter(|key| self.model.viewer_takes(key)) else { return false };
@@ -2698,7 +2719,10 @@ impl Workspace {
         let chip = self.dictate_chip(id, cx);
         let (mode, foot) = if chip.is_some() { (None, None) } else { (mode, foot) };
         let pane = pane.children(ime).child(body).children(motion).children(front).children(mode).children(foot);
-        pane.children(self.dictate_ring(crate::dictate::Spot::Pane(id))).children(chip).into_any_element()
+        pane.children(self.dictate_ring(crate::dictate::Spot::Pane(id)))
+            .children(chip)
+            .children(self.language_card(id, cx))
+            .into_any_element()
     }
 
     /// Over viewer `id`'s rows, after them: its caret where it is drawn and its trail, clipped to
