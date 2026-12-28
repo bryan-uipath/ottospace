@@ -800,14 +800,18 @@ impl Model {
             && (only || matches!(&parsed, Decision::Idea { .. } | Decision::Todo { .. }) && !points_back(words));
         // A reply that may not be the go-ahead the router took it for waits for a yes: one it told alone
         // though it answers something ("please", "in web"), a no, or one that drops a "don't start yet".
-        let refuses = before.is_some() && rejects(words);
-        let unsure = before.is_some_and(|before| {
-            // "What happens later?" puts nothing off; "file it but don't start yet?" does.
-            let asks = before.trim_end().ends_with('?') && !lower_words(before).iter().any(|w| is_no(w));
-            let put_off = defers(before) && !asks && !defers(words);
-            let kept = matches!(&parsed, Decision::NewTask { later: false, .. }) && put_off;
-            refuses || kept || !anew && (only || lower_words(words).iter().any(|w| is_no(w)))
-        });
+        // So with what was added to an ask not answered yet, a line each ("no, leave it").
+        let added_no =
+            words.trim().lines().skip(1).any(|line| rejects(line) || lower_words(line).iter().any(|w| is_no(w)));
+        let refuses = added_no || before.is_some() && rejects(words);
+        let unsure = added_no
+            || before.is_some_and(|before| {
+                // "What happens later?" puts nothing off; "file it but don't start yet?" does.
+                let asks = before.trim_end().ends_with('?') && !lower_words(before).iter().any(|w| is_no(w));
+                let put_off = defers(before) && !asks && !defers(words);
+                let kept = matches!(&parsed, Decision::NewTask { later: false, .. }) && put_off;
+                refuses || kept || !anew && (only || lower_words(words).iter().any(|w| is_no(w)))
+            });
         let whole = &if anew { words.trim().to_string() } else { context.whole(words).trim().to_string() };
         let theirs = [words, context.before.as_ref().map_or(words, |(said, _)| said), whole];
         // Which of the user's own words a text is, exactly as they said them.
@@ -878,6 +882,7 @@ impl Model {
                 // What they said before, alone, is not what they say now ("no, leave it").
                 context.task == Some(*task)
                     && !(ask && elsewhere(whole))
+                    && !added_no
                     && mine.as_ref().is_some_and(|mine| {
                         mine == words.trim()
                             || (mine == whole && !refuses && !lower_words(words).iter().any(|w| is_no(w)))

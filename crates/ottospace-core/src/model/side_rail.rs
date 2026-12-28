@@ -104,6 +104,9 @@ pub enum Act {
     Review(Step),
     /// The diff open there was read. The shell's.
     Read { of: Reads, read: crate::viewer::Read },
+    /// The uncommitted files of `root` were read (`Model::rail_local_asked`), `head` checked out; none: git
+    /// could not. The shell's.
+    Local { root: String, head: Option<String>, files: Option<Vec<crate::review::File>>, cut: bool },
     /// The callers of its caret's function were found (`Model::rail_links_asked`); none: no such one. The shell's.
     Linked { of: super::rail_uses::Of, change: u64, links: Option<super::rail_uses::Links> },
     /// A checkout's change was read for the list of them (`Model::rail_places_asked`). The shell's.
@@ -584,6 +587,7 @@ impl Model {
             | Act::Covered
             | Act::Seen { .. }
             | Act::Read { .. }
+            | Act::Local { .. }
             | Act::Linked { .. }
             | Act::Counted { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
             Act::Pin
@@ -630,6 +634,7 @@ impl Model {
             Act::Covered => self.side_rail_under(),
             Act::Review(step) => self.rail_step(step, effects),
             Act::Read { of, read } => self.rail_read(of, read),
+            Act::Local { root, head, files, cut } => self.rail_local(&root, head, files, cut),
             Act::Linked { of, change, links } => self.rail_linked(&of, change, links),
             Act::Counted { path, lines } => self.rail_counted(path, lines),
             Act::Seen { look } => {
