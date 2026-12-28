@@ -87,6 +87,8 @@ struct Kept {
     says: u32,
     /// What it looked up: in its context as its says are.
     looks: u32,
+    /// It read a brief, now in its context: not kept, or a plain ask after it could be steered by it.
+    read: bool,
     asked: Instant,
     /// Run with no settings files (`BARE_FAILED`).
     bare: bool,
@@ -138,7 +140,7 @@ impl Kept {
             router.asks.send(line).map_err(|_| "the router ended")?;
         }
         let (key, asked) = (key.into(), Instant::now());
-        Ok(Kept { router, threads, unwanted, key, says: 0, looks: 0, asked, bare, _folder: folder })
+        Ok(Kept { router, threads, unwanted, key, says: 0, looks: 0, read: false, asked, bare, _folder: folder })
     }
 
     /// A job's last words with Codex (`Threads::close`): done. Waits, `CLOSES` at most: off the main thread.
@@ -204,6 +206,8 @@ impl Kept {
                 Step::Send(line) => self.router.asks.send(line).map_err(|_| "the router ended")?,
                 Step::Look(call) => {
                     self.looks += 1;
+                    // A thread of its own holds one ask's words alone.
+                    self.read |= self.threads.is_none() && matches!(call.want, Some(Want::Brief { .. }));
                     let said = look(call.want);
                     if gives_up <= Instant::now() {
                         return Err("the router took too long".into());
@@ -379,7 +383,7 @@ fn route_kept(
         BARE_FAILED.store(true, SeqCst);
     }
     // Unwanted meanwhile (the flag or the listener went): ended, its context with it.
-    if answer.is_ok() && router.unwanted == UNWANTED.load(SeqCst) {
+    if answer.is_ok() && !router.read && router.unwanted == UNWANTED.load(SeqCst) {
         *kept = Some(router);
     }
     answer.map(|answer| (answer, earlier))

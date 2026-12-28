@@ -119,6 +119,8 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
     if let Some((said, ms)) = &ask.here {
         lines.push(line("editor", clean(said), "matched here, no dispatcher", *ms));
     }
+    // Why it waits, though a plain ask might not (`Model::ask_decide`).
+    let asks = if matches!(ask.did, Did::Held { .. }) { "so it asks first" } else { "" };
     for look in &ask.looks.list {
         let (icon, text, quiet) = match &look.sought {
             Sought::Tasks { found, left: 0 } => ("robot", "Listed the tasks".to_string(), format!("{found} found")),
@@ -126,9 +128,9 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
                 ("robot", "Listed the tasks".into(), format!("{found} of {} given", found.saturating_add(*left)))
             }
             Sought::Brief { task, name } if name.is_empty() => {
-                ("read", format!("Read the brief of task {task}"), String::new())
+                ("read", format!("Read the brief of task {task}"), asks.into())
             }
-            Sought::Brief { name, .. } => ("read", format!("Read the brief of {}", clean(name)), String::new()),
+            Sought::Brief { name, .. } => ("read", format!("Read the brief of {}", clean(name)), asks.into()),
             Sought::Refused { why } => ("robot", "Asked for something it was not given".into(), clean(why)),
         };
         let mut l = line(icon, text, &quiet, look.at);

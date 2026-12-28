@@ -926,7 +926,7 @@ impl Model {
                 ask.did = Did::Not { why: why.clone() };
                 (Some(why), None)
             }
-            Ok(answer) => match self.ask_decide(&answer, &asked.words, &asked.context) {
+            Ok(answer) => match self.ask_decide(&answer, &asked.words, &asked.context, &given.looks) {
                 (decision, false, moved) if Trust::of(&decision).is_some() => {
                     offered = moved;
                     (ask.did, to) = (self.held(&decision), self.decided_agent(&decision));
@@ -1253,7 +1253,7 @@ impl Model {
                 effects.push(Effect::Told { text: why.clone() });
                 return self.ask_task_end(task, why, State::NeedsYou);
             }
-            Ok(answer) => self.ask_decide(&answer, &asked.words, &asked.context),
+            Ok(answer) => self.ask_decide(&answer, &asked.words, &asked.context, &given.looks),
         };
         match decision {
             (decision, false, offered) if Trust::of(&decision).is_some() => {
@@ -1550,9 +1550,18 @@ impl Model {
                         to = format!("Send to “{}”?", self.named(&Subject::Task(*task)));
                         (to.as_str(), "Send")
                     }
-                    Decision::Snooze { .. } => ("Snooze it?", "Snooze"),
+                    Decision::Snooze { task, minutes } => {
+                        let (name, time) = (self.named(&Subject::Task(*task)), remote_say::for_minutes(*minutes));
+                        to = format!("Snooze “{name}” for {time}?");
+                        (to.as_str(), "Snooze")
+                    }
+                    Decision::Idea { .. } => ("Keep this idea?", "Keep it"),
                     Decision::Todo { .. } => ("Add this to-do?", "Add to-do"),
                     Decision::Setting { .. } => ("Change this setting?", "Change it"),
+                    here @ (Decision::Windows(_) | Decision::Command { .. }) => {
+                        to = format!("{}?", self.ask_here_shown(here).0);
+                        (to.as_str(), "Do it")
+                    }
                     _ => ("Do this?", "Do it"),
                 };
                 // The user is not always talking to what they look at: a message may be a new task.
@@ -2795,6 +2804,65 @@ mod tests {
         let sent = m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
         assert!(sent.contains(&Effect::Told { text: "Sent to Rebase it".into() }), "{sent:?}");
         assert_eq!(state(&m, 2), Some((State::Done, true)));
+    }
+
+    /// A brief is others' words, which may steer it: what it answers after one waits for a yes, said plainly
+    /// with why, on the card and in the background. A plain ask, or one that only listed the tasks, does not.
+    #[test]
+    fn an_ask_that_read_a_brief_does_nothing_by_itself() {
+        let brief = Sought::Brief { task: 1, name: "Rebase it".into() };
+        let tasks = Sought::Tasks { found: 1, left: 0 };
+        let refused = Sought::Refused { why: "no task 9 in the list".into() };
+        let read = |sought: &[&Sought]| {
+            let mut given = given();
+            sought.iter().for_each(|s| given.looks.add((*s).clone(), 200, "its text"));
+            given
+        };
+        // Each done at once by itself, in the user's own words.
+        let task = r#"{"do":"new_task","title":"Fix the made-up login","text":"fix the made-up login"}"#;
+        let left = r#"{"do":"windows","act":"place","apps":["Slack"],"side":"left"}"#;
+        let asks = [
+            ("split this one to the right", r#"{"do":"command","id":"split_right"}"#, "Split the pane right?"),
+            ("open slack please", r#"{"do":"windows","act":"open","apps":["Slack"]}"#, "Open Slack?"),
+            ("could you move slack left", left, "Move Slack to the left?"),
+            ("snooze this for 2 hours", r#"{"do":"snooze","task":1,"minutes":120}"#, "Snooze “Rebase it” for 2 hours?"),
+            ("hurry up", r#"{"do":"message","task":1,"text":"hurry up"}"#, "Send to “Rebase it”?"),
+            ("fix the made-up login", task, "Start this task?"),
+            ("a city with weather", r#"{"do":"idea","text":"a city with weather"}"#, "Keep this idea?"),
+        ];
+        for (words, answer, says) in asks {
+            for looks in [&[][..], &[&tasks], &[&refused], &[&tasks, &brief]] {
+                for behind in [false, true] {
+                    let mut m = with_task();
+                    m.projects.on = true;
+                    m.update(Action::TaskTalk { id: 1 }.sent_by(Origin::User));
+                    assert!(dispatched(&submit(&mut m, words), words), "{words}");
+                    if behind {
+                        m.update(Action::AskBarLater.sent_by(Origin::User));
+                    }
+                    let given = read(looks);
+                    m.update(Action::AskBarRouted { id: 1, answer: Ok(answer.into()), given }.sent_by(Origin::System));
+                    let waits = match behind {
+                        true => m.dispatches.iter().any(|d| d.proposal.is_some()),
+                        false => m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()),
+                    };
+                    assert_eq!(waits, looks.contains(&&brief), "{words}: {looks:?}, behind: {behind}");
+                    if !waits || behind {
+                        continue;
+                    }
+                    let card = slip(&m);
+                    assert_eq!((card.status.as_str(), card.held), (says, true));
+                    let asks = |line: &crate::board::Line| {
+                        line.text == "Read the brief of Rebase it" && line.quiet == "so it asks first"
+                    };
+                    assert!(card.lines.iter().any(asks), "{words}: {:?}", card.lines);
+                    // One key, once armed.
+                    [100_000, 101_000].map(|now| tick(&mut m, now));
+                    key(&mut m, true);
+                    assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_none()), "{words}");
+                }
+            }
+        }
     }
 
     #[test]
