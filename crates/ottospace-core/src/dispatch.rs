@@ -219,6 +219,9 @@ pub struct Asked {
     pub earlier: u32,
     #[serde(default, skip_serializing_if = "Looks::is_empty")]
     pub looks: Looks,
+    /// It replies to an answer that came after a brief (`Context::read`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answer: Option<Exact>,
     /// When its answer came, and when it was carried out, dropped or refused.
@@ -231,6 +234,11 @@ pub struct Asked {
 }
 
 impl Asked {
+    /// A brief may be in its answer: it was read for this one, or for the one this replies to.
+    pub fn after_brief(&self) -> bool {
+        self.read || self.looks.read_brief()
+    }
+
     /// `Run::bare`: an ask always has words.
     pub fn bare(&self) -> bool {
         self.words.is_empty()
@@ -404,6 +412,7 @@ mod tests {
                 given: Some(Exact::new("all it was given", GIVEN_MOST)),
                 earlier: 0,
                 looks: Looks::default(),
+                read: false,
                 answer: Some(Exact::new("{}", ANSWER_MOST)),
                 took: 1_800,
                 done: 1_900,

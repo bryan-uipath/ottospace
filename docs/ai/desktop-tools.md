@@ -274,7 +274,8 @@ come first.
 
    **After a brief, it asks.** A brief is others' words (an agent's handoff, a pasted report). Once an ask read
    one, whatever it answers waits for ↵ on the card (`ask_decide`), the user's own words too: `Split the pane
-   right?`, its line saying `Read the brief of Bump the auth crate · so it asks first`. A reply or a question
+   right?`, its line saying `Read the brief of Bump the auth crate · so it asks first`. So does what replies to such an answer
+   (`Context::read`): its words go with it. A yes given later is for the pane it was asked of. A reply or a question
    does nothing, so it is just shown. Claude's router is not kept after one: the next ask's has never read it.
 
    Each is a line of the block, in its order, with its time, and opens to exactly what it was told: `Listed
