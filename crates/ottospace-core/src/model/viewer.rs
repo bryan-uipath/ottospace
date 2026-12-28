@@ -448,7 +448,7 @@ impl Model {
             return;
         }
         // No root: a comment on it names the file by its whole path.
-        let base = Base { root: String::new(), base: ARMED.into(), from: Some(hash), head: None, layers: Vec::new() };
+        let base = Base { root: String::new(), base: ARMED.into(), from: Some(hash), ..Default::default() };
         let tab = self.focused.and_then(|id| self.tab_of(id));
         let armed = |id: &PaneId| {
             let of = self.viewers[id].base.as_ref();

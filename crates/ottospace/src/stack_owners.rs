@@ -1,7 +1,6 @@
 //! Which pull request each changed line of a whole stack's diff comes from: the file's change in each of them, by
 //! git, local objects only, read into `layers::owners`. Design: `docs/ai/review/stacks.md`.
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -12,12 +11,12 @@ use ottospace_core::review::{Base, Patch, commit_id, parse_all};
 const TIME: Duration = Duration::from_secs(5);
 const MOST: u64 = 16 * 1024 * 1024;
 
-/// A step from the stack's base to its top: whose it is, and the trees it goes between.
+/// A step from the stack's base to its top: whose it is, and the commits it goes between.
 type Step = (Option<u32>, [String; 2]);
 
 fn git(top: &Path, args: &[&str], input: Option<String>) -> Option<String> {
-    let mut git = crate::child::git_read(top);
-    git.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.quotePath=false"]).args(args);
+    let mut git = crate::stack_fetch::read(top);
+    git.args(["-c", "core.quotePath=false"]).args(args);
     let said = match input {
         Some(input) => crate::child::run_with(git, input, TIME, MOST),
         None => crate::child::run(git, TIME, MOST),
@@ -45,13 +44,7 @@ fn steps(top: &Path, base: &str, head: &str, layers: &[(u32, String)]) -> Option
     let low = ends(meet(base, head)?, end);
     let high = ends(layers.last()?.1.clone(), head.to_string());
     let theirs = points.into_iter().rev().map(|(number, ends)| (Some(number), ends));
-    let all: Vec<Step> = [low].into_iter().chain(theirs).chain([high]).filter(|(_, [a, b])| a != b).collect();
-    // As trees: `diff-tree` takes a pair of those alone.
-    let input: String = all.iter().flat_map(|(_, ends)| ends).map(|id| format!("{id}^{{tree}}\n")).collect();
-    let said = git(top, &["cat-file", "--batch-check=%(objectname)"], Some(input))?;
-    let trees: Vec<String> = said.lines().filter(|id| commit_id(id)).map(str::to_string).collect();
-    let whole = trees.len() == all.len() * 2;
-    whole.then(|| all.into_iter().zip(trees.chunks(2)).map(|((of, _), t)| (of, [t[0].clone(), t[1].clone()])).collect())
+    Some([low].into_iter().chain(theirs).chain([high]).filter(|(_, [a, b])| a != b).collect())
 }
 
 /// The last stack's steps, kept: every file of it asks for them. By the checkout, the base's commit, the top and the
@@ -74,19 +67,20 @@ fn steps_kept(top: &str, base: &str, head: &str, layers: &[(u32, String)]) -> Op
 
 /// `git diff-tree` of every step with `args`: what it said of each.
 fn each(top: &Path, steps: &[Step], args: &[&str], paths: &[String]) -> Option<Vec<String>> {
-    let heads: Vec<String> = steps.iter().map(|(_, [from, to])| format!("{from} {to}")).collect();
-    let mut all = vec!["--literal-pathspecs", "diff-tree", "--stdin", "-r", "-M", "--no-color", "--no-ext-diff"];
-    all.extend(["--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]);
+    // A commit, then what it is read from in place of its parent; `--always`: named also where nothing changed.
+    let input: String = steps.iter().map(|(_, [from, to])| format!("{to} {from}\n")).collect();
+    let mut all = vec!["--literal-pathspecs", "diff-tree", "--stdin", "--always", "-r", "-M", "--no-color"];
+    all.extend(["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"]);
     all.extend(args);
     all.push("--");
     all.extend(paths.iter().map(String::as_str));
-    let said = git(top, &all, Some(heads.iter().map(|head| format!("{head}\n")).collect()))?;
-    // Each pair is said before its own.
+    let said = git(top, &all, Some(input))?;
+    // Each commit is said before its own.
     let mut parts = vec![String::new(); steps.len()];
     let mut at = None;
     for line in said.split_inclusive('\n') {
         let next = at.map_or(0, |at| at + 1);
-        if heads.get(next).is_some_and(|head| line.trim_end_matches('\n') == head) {
+        if steps.get(next).is_some_and(|(_, [_, to])| line.trim_end_matches('\n') == to) {
             at = Some(next);
         } else if let Some(at) = at {
             parts[at].push_str(line);
@@ -95,43 +89,54 @@ fn each(top: &Path, steps: &[Step], args: &[&str], paths: &[String]) -> Option<V
     (at == steps.len().checked_sub(1)).then_some(parts)
 }
 
-/// Each row of `patch`'s pull request: the diff of the file at `rel` in checkout `top` from `base` to `head`. Empty:
-/// git could not say.
-pub(crate) fn of(top: &str, base: &Base, head: &str, rel: &str, patch: &Patch) -> Vec<Option<u32>> {
-    read(top, base, head, rel, patch).unwrap_or_default()
-}
-
-fn read(top: &str, base: &Base, head: &str, rel: &str, patch: &Patch) -> Option<Vec<Option<u32>>> {
+/// Each row of `patch`'s pull request: the diff of the file at `rel` in checkout `top` from `base` to `head`. None: git
+/// could not say.
+pub(crate) fn of(top: &str, base: &Base, head: &str, rel: &str, patch: &Patch) -> Option<Vec<Option<u32>>> {
+    // One not here (`Model::layers_here`).
+    if !base.layers.iter().all(|(_, oid)| commit_id(oid)) {
+        return None;
+    }
     let steps = steps_kept(top, &base.base, head, &base.layers)?;
     let top = Path::new(top);
-    // Its name before each step, from the top down: renamed on the way, or not.
-    let mut paths: Vec<String> = vec![rel.to_string()];
-    let mut said = each(top, &steps, &["-p", "-U0"], &paths)?;
+    // As `git diff` reads the whole: `diff-tree` does not ask the user's setting.
+    let how = git(top, &["config", "--get", "--default", "default", "diff.algorithm"], None)?;
+    let how = format!("--diff-algorithm={}", how.trim());
+    let lines = ["-p", "-U0", how.as_str()];
+    let mut said = each(top, &steps, &lines, &[rel.to_string()])?;
+    // Its name in each step, renamed on the way or not: from the top down, a removed file's from the base up.
     let mut names: Vec<String> = vec![rel.to_string(); steps.len()];
-    if said.iter().any(|said| said.contains("\nnew file mode ")) {
+    let mark = if patch.gone { "\ndeleted file mode " } else { "\nnew file mode " };
+    if said.iter().any(|said| said.contains(mark)) {
         let renames = each(top, &steps, &["--diff-filter=R", "--name-status"], &[])?;
-        let mut name = rel.to_string();
-        for (at, said) in renames.iter().enumerate().rev() {
-            names[at] = name.clone();
-            let was = said.lines().find_map(|line| {
+        let renamed = |at: usize, name: &str| {
+            let two = |line: &str| {
                 let (from, to) = line.strip_prefix('R')?.split_once('\t')?.1.split_once('\t')?;
-                (to == name).then(|| from.to_string())
-            });
-            name = was.unwrap_or(name);
-            if !paths.contains(&name) {
-                paths.push(name.clone());
-            }
+                Some((from.to_string(), to.to_string()))
+            };
+            renames[at].lines().filter_map(two).find(|(from, to)| if patch.gone { from == name } else { to == name })
+        };
+        let (mut name, mut paths) = (rel.to_string(), vec![rel.to_string()]);
+        for step in 0..steps.len() {
+            let at = if patch.gone { step } else { steps.len() - 1 - step };
+            let two = renamed(at, &name);
+            // A step's file is by its new name.
+            names[at] = two.as_ref().map_or(name.clone(), |(_, to)| to.clone());
+            name = two.map_or(name, |(from, to)| if patch.gone { to } else { from });
+            paths.push(name.clone());
         }
-        if paths.len() > 1 {
-            said = each(top, &steps, &["-p", "-U0"], &paths)?;
+        if paths.iter().any(|path| path != rel) {
+            said = each(top, &steps, &lines, &paths)?;
         }
     }
     let mut layers = Vec::new();
     for (at, (number, _)) in steps.iter().enumerate() {
-        let files: HashMap<String, Patch> = parse_all(&format!("\n{}", said[at])).into_iter().collect();
-        let patch = files.into_iter().find(|(path, _)| *path == names[at]).map(|(_, patch)| patch).unwrap_or_default();
-        // Not all of it: no line can be carried through.
-        if patch.cut || patch.binary {
+        // As bytes in one of them: no line can be carried through.
+        if said[at].contains("\nBinary files ") {
+            return None;
+        }
+        let file = parse_all(&format!("\n{}", said[at])).into_iter().rfind(|(path, _)| *path == names[at]);
+        let patch = file.map(|(_, patch)| patch).unwrap_or_default();
+        if patch.cut {
             return None;
         }
         layers.push(Layer { number: *number, patch });
@@ -177,11 +182,11 @@ mod tests {
         let three = commit("new.rs", lines(&[(1, "one"), (9, "two"), (15, "three")]));
         let mine = commit("new.rs", lines(&[(1, "one"), (9, "two"), (15, "three"), (18, "mine")]));
         let top = dir.to_str().unwrap();
-        let said = |layers: Vec<(u32, String)>, head: &str| {
+        let said = |layers: Vec<(u32, String)>, head: &str, rel: &str| {
             let whole = run(&["diff", "-M", "main", head, "--", "old.rs", "new.rs"]);
             let patch = ottospace_core::review::parse(&whole);
             let base = Base { root: top.into(), base: "main".into(), layers, ..Default::default() };
-            let owners = of(top, &base, head, "new.rs", &patch);
+            let owners = of(top, &base, head, rel, &patch).unwrap_or_default();
             let mut said = Vec::new();
             for (row, owner) in patch.rows.iter().zip(owners) {
                 if let ottospace_core::review::Row::Line { text, .. } = row
@@ -206,11 +211,19 @@ mod tests {
             ]
         };
         let stack = |one: &str| vec![(1, one.to_string()), (2, two.clone()), (3, three.clone())];
-        assert_eq!(said(stack(&one), &mine), all(None));
+        assert_eq!(said(stack(&one), &mine, "new.rs"), all(None));
         // #1 moved on without the others: theirs are still theirs.
         run(&["checkout", "-q", "one"]);
         let moved = commit("old.rs", lines(&[(1, "one again"), (9, "one")]));
-        assert_eq!(said(stack(&moved), &mine), all(None));
-        assert_eq!(said(vec![(1, one), (2, "0".repeat(40))], &two), [], "not here");
+        assert_eq!(said(stack(&moved), &mine, "new.rs"), all(None));
+        // Renamed by #2, removed by #4: each line is who last had it go, never the rename's.
+        run(&["checkout", "-q", "three"]);
+        run(&["rm", "-q", "new.rs"]);
+        run(&["commit", "-qm", "four"]);
+        let four = run(&["rev-parse", "HEAD"]);
+        let gone = [stack(&one), vec![(4, four.clone())]].concat();
+        let owners: Vec<_> = said(gone, &four, "old.rs").into_iter().map(|(_, owner)| owner).collect();
+        assert_eq!((owners.len(), owners[0], owners[1], owners[9]), (20, Some(4), Some(1), Some(1)));
+        assert_eq!(said(vec![(1, one), (2, "0".repeat(40))], &two, "new.rs"), [], "not here");
     }
 }

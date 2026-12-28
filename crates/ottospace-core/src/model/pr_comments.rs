@@ -88,7 +88,8 @@ impl Model {
     /// The open pull request viewer `pane`'s diff is the whole change of: from its base to its head.
     pub fn viewer_pr(&self, pane: PaneId) -> Option<Of> {
         let view = self.viewers.get(&pane).filter(|view| view.diff && self.features.on(Feature::PrThreads))?;
-        let base = view.base.as_ref()?;
+        // A whole stack's is no one pull request's, though another may go from its base to its head.
+        let base = view.base.as_ref().filter(|base| base.layers.is_empty())?;
         let to_base = |pr: &&crate::prs::Pr| {
             pr.base_ref_name.as_deref().is_some_and(|of| crate::changes::reads_from(&base.base, of))
         };
@@ -256,7 +257,7 @@ pub(super) mod tests {
             base: "origin/main".into(),
             from: None,
             head: Some(HEAD.into()),
-            layers: Vec::new(),
+            ..Default::default()
         };
         m.viewers.get_mut(&pane).unwrap().base = Some(base);
         let read = Read::Diff {

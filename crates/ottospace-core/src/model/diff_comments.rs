@@ -242,7 +242,7 @@ impl DiffComment {
     fn reopens(&self) -> Option<Base> {
         self.compared.clone().or_else(|| {
             let base = self.base.clone().filter(|base| !base.ends_with(NOT_CHECKED_OUT))?;
-            Some(Base { root: self.root()?.into(), base, from: None, head: None, layers: Vec::new() })
+            Some(Base { root: self.root()?.into(), base, from: None, ..Default::default() })
         })
     }
 
@@ -1319,7 +1319,7 @@ mod tests {
                 base: "main".into(),
                 from: None,
                 head,
-                layers: Vec::new(),
+                ..Default::default()
             });
         }
         keys(&mut m, &["V", "c"]);
@@ -1838,8 +1838,8 @@ mod tests {
             root: "/r".into(),
             base: crate::review::STAGED.into(),
             from: Some("old.rs".into()),
-            head: None,
-            layers: Vec::new(),
+
+            ..Default::default()
         };
         (m.diff_comments[0].base, m.diff_comments[0].compared) = (Some(staged.base.clone()), Some(staged.clone()));
         step(&mut m, "]");
@@ -1847,8 +1847,7 @@ mod tests {
         assert_eq!((base(&m), m.focused == Some(pane)), (Some(staged), false));
         // The same base of another checkout: its own diff beside, this one stays.
         let (mut m, pane) = diff();
-        let of =
-            |root: &str| Base { root: root.into(), base: "main".into(), from: None, head: None, layers: Vec::new() };
+        let of = |root: &str| Base { root: root.into(), base: "main".into(), from: None, ..Default::default() };
         m.viewers.get_mut(&pane).unwrap().base = Some(of("/r"));
         kept(&mut m, 1, "b.rs", true, [4, 4]);
         m.diff_comments[0].path = "/w/b.rs".into();

@@ -106,14 +106,10 @@ mod tests {
     /// line's the one that took it.
     #[test]
     fn every_owner_is_the_edit_that_wrote_or_took_the_line() {
-        let mut rng = 7u64;
-        let mut next = |below: u64| {
-            rng = rng.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (rng >> 33) % below
-        };
+        let mut rng = crate::fuzz::Rng::new(7);
         for _ in 0..300 {
             // Each line: who wrote it (none: the base), and its base line.
-            let base: Vec<(Option<u32>, u32)> = (1..=next(12) as u32).map(|n| (None, n)).collect();
+            let base: Vec<(Option<u32>, u32)> = (1..=rng.below(12) as u32).map(|n| (None, n)).collect();
             let (mut file, mut layers, mut took) = (base.clone(), Vec::new(), std::collections::BTreeMap::new());
             for number in 1..=4u32 {
                 let (mut rows, mut now) = (Vec::new(), Vec::new());
@@ -123,10 +119,10 @@ mod tests {
                     rows.push(Row::Line { sign: Sign::Added, old: None, new, text: String::new() });
                 };
                 for (at, line) in file.iter().enumerate() {
-                    if next(5) == 0 {
+                    if rng.one_in(5) {
                         add(&mut now, &mut rows);
                     }
-                    if next(4) == 0 {
+                    if rng.one_in(4) {
                         let old = Some(at as u32 + 1);
                         rows.push(Row::Line { sign: Sign::Removed, old, new: None, text: String::new() });
                         if line.0.is_none() {
@@ -136,7 +132,7 @@ mod tests {
                         now.push(*line);
                     }
                 }
-                if next(3) == 0 {
+                if rng.one_in(3) {
                     add(&mut now, &mut rows);
                 }
                 file = now;

@@ -379,8 +379,8 @@ impl Model {
                     root: root.clone(),
                     base: BRIEF.into(),
                     from: self.review_brief(&root).map(|read| read.record.clone()),
-                    head: None,
-                    layers: Vec::new(),
+
+                    ..Default::default()
                 };
                 return self.open_brief(pane, base, effects);
             }
@@ -588,10 +588,7 @@ mod tests {
         assert!(effects.contains(&Effect::ViewFile { pane: viewer }) && viewer != id, "{effects:?}");
         let view = m.viewer(viewer).cloned().unwrap_or_default();
         assert_eq!((view.diff, view.opener), (true, Some(id)));
-        assert_eq!(
-            view.base,
-            Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None, layers: Vec::new() })
-        );
+        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, ..Default::default() }));
         // `]f` in the diff view: the test beside its code, in the same viewer.
         m.update(Action::ViewerKey { key: "]".into() });
         m.update(Action::ViewerKey { key: "f".into() });
@@ -919,13 +916,7 @@ mod tests {
             assert_eq!(m.viewer(viewer).and_then(|v| v.base.clone()).map(|b| b.base), Some(base.into()));
         }
         // Its unstaged change, opened beside the list: no page of it, and Space is a page down.
-        let base = Base {
-            root: ROOT.into(),
-            base: crate::review::UNSTAGED.into(),
-            from: None,
-            head: None,
-            layers: Vec::new(),
-        };
+        let base = Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None, ..Default::default() };
         m.open_diff(format!("{ROOT}/README.md"), Some(id), Some(base), &mut vec![]);
         assert!(m.focused == Some(viewer) && m.review_page(viewer).is_none() && !m.viewer_reads("space"));
         m.update(Action::ViewerKey { key: "space".into() });

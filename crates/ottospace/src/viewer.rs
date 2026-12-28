@@ -833,10 +833,11 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
             match git_diff(&top, revs, &rels, path, show, whole) {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
-                    let owners = match head.as_deref().filter(|_| !base.layers.is_empty()) {
-                        Some(head) => crate::stack_owners::of(&top, base, head, rel, &patch),
-                        None => Vec::new(),
-                    };
+                    let owners = head
+                        .as_deref()
+                        .filter(|_| !base.layers.is_empty())
+                        .and_then(|head| crate::stack_owners::of(&top, base, head, rel, &patch))
+                        .unwrap_or_default();
                     (read, Some(Loaded::Diff(review::Patch { head, owners, ..patch }, marks)))
                 }
                 read => read,
@@ -4915,9 +4916,12 @@ fn diff_rows(
                                 })
                                 // In the numbers' own gap: the gutter's width is told by both (`gutter`).
                                 .when_some(owners, |row, wide| {
-                                    let said = owner_said(&patch, at).filter(|_| part == 0);
+                                    // Bright where its lines start, then faint: known wherever the view is.
+                                    let starts = owner_said(&patch, at).is_some();
+                                    let owner = patch.owners.get(at).copied().flatten().filter(|_| part == 0);
                                     let cell = div().flex_none().w(wide).mr(px(-8.)).text_color(rgb(theme::INSPECT));
-                                    row.child(cell.children(said.map(|n| SharedString::from(format!("#{n}")))))
+                                    let cell = cell.when(!starts, |cell| cell.opacity(0.35));
+                                    row.child(cell.children(owner.map(|n| SharedString::from(format!("#{n}")))))
                                 })
                                 .child(
                                     div()
@@ -5612,7 +5616,7 @@ mod tests {
         write("to.rs", &format!("fn two() {{}}\n{block}"));
         git(&["commit", "-q", "-a", "-m", "moved"]);
         let root = top.to_string_lossy().into_owned();
-        let base = review::Base { root: root.clone(), base: "main".into(), from: None, head: None, layers: Vec::new() };
+        let base = review::Base { root: root.clone(), base: "main".into(), from: None, ..Default::default() };
         let whole = Whole::default();
         let of = |name: &str| Reads {
             path: format!("{root}/{name}"),
@@ -5673,8 +5677,8 @@ mod tests {
             root: root.clone(),
             base: "main".into(),
             from: from.map(String::from),
-            head: None,
-            layers: Vec::new(),
+
+            ..Default::default()
         };
         let counts = |read: Read| match read {
             Read::Diff { added, removed, .. } => Some((added, removed)),

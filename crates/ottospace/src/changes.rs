@@ -373,7 +373,6 @@ impl Workspace {
         let base = serde_json::json!({
             "picked": self.changes_pick().is_some_and(|pick| pick.base.is_some()),
             "gone": self.changes_pick().is_some_and(|pick| pick.gone),
-            "whole": self.changes_pick().is_some_and(|pick| pick.whole),
             "choices": root.map_or(0, |root| self.model.base_choices(root).len()),
             "button": self.controls.bounds("changes:base").map(rect).filter(|_| root.is_some()),
         });

@@ -2753,12 +2753,12 @@ pub enum Action {
     StackFetch {
         root: String,
     },
-    /// What of the stack at `root` is here (`Model::stack_asks`): how many commits are `missing`, and the refs of
+    /// What of the stack at `root` is here (`Model::stack_asks`): the commits `missing`, and the refs of
     /// ours. The shell's alone.
     StackSeen {
         root: String,
         stack: stack_fetch::Stack,
-        missing: usize,
+        missing: Vec<String>,
         refs: Vec<String>,
         /// Those of `Stack::on`, by place, that lack the commit they are on.
         behind: Vec<usize>,
@@ -20635,7 +20635,7 @@ mod tests {
             Action::StackSeen {
                 root: text(),
                 stack: Default::default(),
-                missing: 0,
+                missing: Vec::new(),
                 refs: Vec::new(),
                 behind: Vec::new(),
             },

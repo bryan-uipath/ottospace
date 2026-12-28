@@ -1656,13 +1656,7 @@ pub(crate) mod tests {
         };
         m.update(Action::RoutineDiff { name: "ci".into() });
         let first = diffs(&m);
-        let base = Base {
-            root: String::new(),
-            base: ARMED.into(),
-            from: Some("armed".into()),
-            head: None,
-            layers: Vec::new(),
-        };
+        let base = Base { root: String::new(), base: ARMED.into(), from: Some("armed".into()), ..Default::default() };
         assert_eq!(first.len(), 1);
         assert_eq!((&first[0].1, &first[0].2), (&Kind::File { path: "/r/ci.md".into() }, &Some(base)));
         // Again: the same pane, not read again.

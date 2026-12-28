@@ -104,20 +104,15 @@ impl Model {
         if !stacked(&chips) {
             return Vec::new();
         }
-        // The whole stack: each of it shows.
-        if let Some(line) = self.whole_at(root) {
-            for chip in &mut chips {
-                chip.place = match chip.number {
-                    Some(n) if line.iter().any(|(number, _)| *number == n) => Place::Me,
-                    Some(_) => Place::Child,
-                    None => Place::Root,
-                };
-            }
-            return chips;
-        }
+        let whole = self.whole_at(root);
         let at = chips.iter().position(|chip| chip.number.is_some() && chip.number == shown);
         for (n, chip) in chips.iter_mut().enumerate().filter(|(_, chip)| chip.number.is_some()) {
             chip.place = match at {
+                // The whole stack: each of it shows.
+                _ if let Some(line) = &whole => match line.iter().any(|(number, _)| chip.number == Some(*number)) {
+                    true => Place::Me,
+                    false => Place::Child,
+                },
                 Some(at) if n == at => Place::Me,
                 Some(at) if n > at => Place::Child,
                 _ => Place::Parent,
@@ -128,8 +123,11 @@ impl Model {
 
     /// Where the pull request that shows stands in its stack, and of how many: `(2, 4)`. None unless stacked.
     pub fn stack_place(&self, root: &str) -> Option<(usize, usize)> {
+        if self.whole_at(root).is_some() {
+            return None;
+        }
         let strip = self.stack_strip(root);
-        let mut numbered = strip.iter().filter(|chip| chip.number.is_some() && self.whole_at(root).is_none());
+        let mut numbered = strip.iter().filter(|chip| chip.number.is_some());
         let of = numbered.clone().count();
         numbered.position(|chip| chip.place == Place::Me).map(|at| (at + 1, of))
     }
@@ -238,13 +236,15 @@ impl Model {
     }
 
     /// The pull requests from the bottom of the stack up to its top, through the one that shows :
-    /// each one's number and commit. Else why there is no one line.
+    /// each one's number and commit. Else why there is no one line, no number in it: a notice is in the state.
     pub(crate) fn stack_line(&self, root: &str) -> Result<Vec<(u32, String)>, String> {
         let shown = self.shown_pr(root).zip(self.checkout_open_prs(root));
         let Some((me, open)) = shown else { return Err("No open pull request here".into()) };
         let chips = self.stack_at(root);
-        if !stacked(&chips) {
-            return Err(format!("#{} is not in a stack", me.number));
+        // The checkout's own stack's: another's has no strip to go back by.
+        let own = self.checkout_pr(root).map(|own| crate::changes::stack(open, own)).unwrap_or_default();
+        if !stacked(&chips) || !own.iter().any(|chip| chip.number == Some(me.number)) {
+            return Err("This pull request is not in this checkout's stack".into());
         }
         let under = chips.iter().filter(|chip| chip.place == Place::Parent).filter_map(|chip| chip.number);
         let mut line: Vec<&Pr> = under.filter_map(|n| open.iter().find(|pr| pr.number == n)).collect();
@@ -254,12 +254,12 @@ impl Model {
             match self.stack_over(root, open, at)[..] {
                 [over] if !line.iter().any(|pr| pr.number == over.number) => at = over,
                 [] | [_] => break,
-                ref forks => return Err(format!("{} pull requests are on #{}: pick one", forks.len(), at.number)),
+                _ => return Err("The stack forks: pick a pull request of one side".into()),
             }
         }
         let commit = |pr: &&Pr| match pr.head_ref_oid.clone().filter(|oid| commit_id(oid)) {
             Some(oid) => Ok((pr.number, oid)),
-            None => Err(format!("#{} cannot be shown: its commit is not known yet", pr.number)),
+            None => Err("The whole stack cannot be shown: a commit of it is not known yet".into()),
         };
         line.iter().map(commit).collect()
     }
@@ -315,8 +315,7 @@ impl Model {
             return effects.push(Effect::Notice { text: "No open pull request here".into() });
         };
         if self.whole_at(root).is_some() {
-            return effects
-                .push(Effect::Notice { text: format!("The whole stack shows: ga goes back to #{}", me.number) });
+            return effects.push(Effect::Notice { text: "The whole stack shows: ga goes back to one".into() });
         }
         let next: Vec<&Pr> = if up {
             self.stack_over(root, open, me)
@@ -357,10 +356,9 @@ impl Model {
                 // The whole stack is still there to show, without it.
                 let whole = self.whole_at(&root).is_some();
                 self.picks.entry(root).and_modify(|pick| (pick.whole, pick.gone) = (whole, !whole));
-            } else if pick.whole && self.whole_at(&root).is_none() {
-                self.pick(&root, pick.pr, None, false);
-                self.picks.entry(root).and_modify(|pick| pick.gone = true);
-            } else if pick.base.is_some() && !self.base_choices(&root).iter().any(|c| c.base == pick.base) {
+            } else if (pick.whole && self.whole_at(&root).is_none())
+                || (pick.base.is_some() && !self.base_choices(&root).iter().any(|c| c.base == pick.base))
+            {
                 self.pick(&root, pick.pr, None, false);
                 self.picks.entry(root).and_modify(|pick| pick.gone = true);
             }
@@ -400,7 +398,7 @@ impl Model {
             let own = self.checkout_pr(root).map(|pr| pr.number);
             let head = line.last().filter(|(number, _)| Some(*number) != own).map(|(_, oid)| oid.clone());
             let bases = if ref_name(&under) { pick_bases(&under) } else { Vec::new() };
-            return (self.with_ours(root, &under, bases), false, head, line);
+            return (self.with_ours(root, &under, bases), false, head, self.layers_here(root, line));
         }
         let head = self.picked_pr(root).and_then(|pr| pr.head_ref_oid.clone());
         let own = self.shown_pr(root).and_then(|pr| pr.base_ref_name.as_deref());
@@ -458,6 +456,7 @@ impl Model {
         };
         for (id, opener, path) in self.change_diffs(root).filter_map(shows).collect::<Vec<_>>() {
             let list = opener.filter(|list| self.reviews.contains_key(list));
+            let was = self.viewers.get(&id).and_then(|view| view.base.as_ref()?.from.clone());
             if let Some(file) = files.iter().find(|file| file.path == path) {
                 let Some(view) = self.viewers.get_mut(&id) else { continue };
                 (view.base, view.again) = (Some(of(file)), true);
@@ -465,10 +464,14 @@ impl Model {
                 effects.push(Effect::DiffAgain { pane: id });
                 continue;
             }
+            // The same file by another name: renamed in the one, not yet or no more in the other.
+            let renamed = |file: &&File| file.from.as_ref() == Some(&path) || was.as_ref() == Some(&file.path);
+            let renamed = files.iter().find(renamed).map(|file| file.path.clone());
             // Not in this one: the first file not done, in its list's order.
             let pages = list.map(|list| self.review_pages(list)).unwrap_or_default();
             let mut pages = pages.iter().filter(|page| matches!(page.pick, crate::review::Pick::File(_)));
-            let next = pages.clone().find(|page| !page.done).or(pages.next()).map(|page| page.name().to_string());
+            let first = pages.clone().find(|page| !page.done).or(pages.next()).map(|page| page.name().to_string());
+            let next = renamed.or(first);
             let Some(file) = next.map_or(files.first(), |next| files.iter().find(|file| file.path == next)) else {
                 continue;
             };

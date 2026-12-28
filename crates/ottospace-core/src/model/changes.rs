@@ -183,15 +183,14 @@ impl Model {
                     _ if local.is_some_and(|f| f.conflict) => crate::review::CONFLICTED,
                     _ => crate::review::UNSTAGED,
                 };
-                let base = Base { root, base: base.into(), from, head: None, layers: Vec::new() };
+                let base = Base { root, base: base.into(), from, ..Default::default() };
                 self.open_diff(full, anchor, Some(base), effects);
             }
             Area::Branch => {
                 let Some(change) = self.changes_branch() else { return };
                 let Listing::Read { base, files, .. } = &change.listing else { return };
-                let from = files.iter().find(|f| f.path == path).and_then(|f| f.from.clone());
-                let base =
-                    Base { root, base: base.clone(), from, head: change.head.clone(), layers: change.layers.clone() };
+                let Some(file) = files.iter().find(|f| f.path == path) else { return };
+                let base = change.base_of(&root, base, file);
                 self.open_diff(full, anchor, Some(base), effects);
             }
         }
@@ -313,26 +312,17 @@ pub(super) mod tests {
         let viewer = m.focused.unwrap_or_default();
         assert_ne!(viewer, terminal);
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        let local =
-            Base { root: ROOT.into(), base: crate::review::STAGED.into(), from: None, head: None, layers: Vec::new() };
+        let local = Base { root: ROOT.into(), base: crate::review::STAGED.into(), from: None, ..Default::default() };
         assert_eq!((view.diff, view.base), (true, Some(local)));
         assert_eq!(m.pane(viewer).map(|p| p.kind.clone()), Some(Kind::File { path: format!("{ROOT}/src/a.rs") }));
         m.update(Action::ChangesOpen { row: 1 });
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        let unstaged = Base {
-            root: ROOT.into(),
-            base: crate::review::UNSTAGED.into(),
-            from: None,
-            head: None,
-            layers: Vec::new(),
-        };
+        let unstaged =
+            Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None, ..Default::default() };
         assert_eq!(view.base, Some(unstaged), "the working tree's change from the index");
         m.update(Action::ChangesOpen { row: 3 });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
-        assert_eq!(
-            view.base,
-            Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None, layers: Vec::new() })
-        );
+        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, ..Default::default() }));
         m.update(Action::ChangesOpen { row: 2 });
         assert_eq!(m.focused, Some(viewer), "the untracked file in the same viewer, focused");
         let view = m.viewer(viewer).cloned().unwrap_or_default();
@@ -1051,11 +1041,22 @@ pub(super) mod tests {
         assert_eq!((&change.layers, change.pr, m.base_label(ROOT)), (&line, false, "vs main".into()));
         answer(&mut m, "origin/main", &["0.rs", "a.rs"]);
         let base = m.viewer(id).unwrap().base.clone().unwrap();
+        let base_was = base.clone();
         assert_eq!((base.layers, path(&m, id)), (line, "/code/app/a.rs".into()));
         assert!(m.stack_strip(ROOT).iter().all(|chip| chip.number.is_none() || chip.place == Place::Me));
-        assert_eq!(m.comment_spot(id, None), None, "no pull request's: nothing is posted from it");
+        // Nor of one of the same commit, from the same base: nothing is posted from the whole.
+        let mut all: Vec<_> = STACK.iter().zip(HEADS).map(|((n, h, b), oid)| (*n, *h, *b, Some(oid))).collect();
+        all.push((700, "all", "main", Some(HEADS[3])));
+        prs_at(&mut m, "feature", &all);
+        for pr in m.prs.iter_mut().flat_map(|(_, open, _)| open) {
+            pr.url = Some(format!("https://github.com/o/app/pull/{}", pr.number));
+        }
+        assert_eq!((m.viewer_pr(id), m.comment_spot(id, None)), (None, None));
+        m.viewers.get_mut(&id).unwrap().base.as_mut().unwrap().layers.clear();
+        assert_eq!(m.viewer_pr(id).map(|of| of.number), Some(700), "alone, it is that one's");
+        m.viewers.get_mut(&id).unwrap().base = Some(base_was);
         let said = keys(&mut m, &["]", "s"]);
-        let back = "The whole stack shows: ga goes back to #684";
+        let back = "The whole stack shows: ga goes back to one";
         assert!(said.contains(&Effect::Notice { text: back.into() }), "{said:?}");
         // One pushed to: read again, with its commit.
         let mut heads = HEADS;
@@ -1073,6 +1074,34 @@ pub(super) mod tests {
         m.update(whole(true));
         m.update(pick_of(686));
         assert_eq!((picked(&m).whole, picked(&m).pr), (false, Some(686)));
+    }
+
+    /// A file renamed in the stack is the same one, by its new name in the whole and its old one before.
+    #[test]
+    fn a_renamed_file_is_followed_into_the_whole_stack_and_back() {
+        let (mut m, id) = diffed();
+        let listed = |m: &mut Model, base: &str, files: &[(&str, Option<&str>)]| {
+            let file = |(path, from): &(&str, Option<&str>)| File {
+                path: path.to_string(),
+                from: from.map(String::from),
+                status: Status::Renamed,
+                added: 1,
+                removed: 0,
+                commits: 0,
+                seen: path.to_string(),
+                binary: false,
+            };
+            let (asked, head) = (m.changes[ROOT].asked.clone(), m.changes[ROOT].head.clone());
+            let (base, files) = (Some(base.to_string()), Some(files.iter().map(file).collect()));
+            let read = Action::ReviewListed { root: ROOT.into(), asked, base, files, cut: false, head };
+            m.update(read.sent_by(Origin::System));
+        };
+        keys(&mut m, &["g", "a"]);
+        listed(&mut m, "origin/main", &[("0.rs", None), ("z.rs", Some("a.rs"))]);
+        assert_eq!(path(&m, id), "/code/app/z.rs");
+        keys(&mut m, &["g", "a"]);
+        listed(&mut m, "origin/store-new", &[("0.rs", None), ("a.rs", None)]);
+        assert_eq!(path(&m, id), "/code/app/a.rs");
     }
 
     /// The checkout's own at the top is read to `HEAD`. One merged leaves the whole of the rest; the last two: gone.
@@ -1103,7 +1132,7 @@ pub(super) mod tests {
             [on(684, "store", "main"), on(685, "feature", "store"), on(690, "a", "feature"), on(691, "b", "feature")];
         prs_at(&mut m, "feature", &fork);
         let said = |text: &str| vec![Effect::Notice { text: text.into() }];
-        assert_eq!(m.update(whole(true)), said("2 pull requests are on #685: pick one"));
+        assert_eq!(m.update(whole(true)), said("The stack forks: pick a pull request of one side"));
         m.update(pick_of(691));
         m.update(whole(true));
         let line: Vec<u32> = m.whole_at(ROOT).unwrap().iter().map(|(n, _)| *n).collect();
@@ -1112,7 +1141,7 @@ pub(super) mod tests {
         assert!(places.contains(&(Some(690), Place::Child)) && places.contains(&(Some(691), Place::Me)));
         let mut m = opened();
         prs_at(&mut m, "feature", &fork[1..2]);
-        assert_eq!(m.update(whole(true)), said("#685 is not in a stack"));
+        assert_eq!(m.update(whole(true)), said("This pull request is not in this checkout's stack"));
     }
 
     /// `[s` to a parent with two on it, then `]s`: back up the checkout's own branch.

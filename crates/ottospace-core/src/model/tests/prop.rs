@@ -3154,7 +3154,8 @@ const MAKERS: &[Make] = &[
         let refs = if g.rng.coin() { ours.collect() } else { Vec::new() };
         // One past the end too.
         let behind = (0..=stack.on.len()).filter(|_| g.rng.coin()).collect();
-        Action::StackSeen { root, stack, missing: g.rng.below(3) as usize, refs, behind }
+        let missing = stack.prs.iter().filter(|_| g.rng.coin()).map(|(oid, _)| oid.clone()).collect();
+        Action::StackSeen { root, stack, missing, refs, behind }
     },
     |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
     |g| {
