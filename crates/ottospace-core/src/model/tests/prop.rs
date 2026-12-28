@@ -5205,9 +5205,6 @@ fn check(m: &Model) -> Result<(), String> {
     if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
         return Err("a theme's preview outlived its list".into());
     }
-    if !m.features.on(Feature::Themes) && m.palette.as_ref().is_some_and(|p| p.themes.is_some()) {
-        return Err("Color Theme… is open with its flag off".into());
-    }
     // Design is of an app's pane that is there, its flag on.
     if let Some(d) = &m.design {
         let app = crate::model::web::Page::App { id: d.app.clone() };

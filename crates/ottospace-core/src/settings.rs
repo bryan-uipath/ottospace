@@ -106,7 +106,7 @@ pub struct Settings {
     /// The directory tasks are kept in. Default: `tasks` beside the settings file.
     #[serde(default)]
     pub tasks: Option<String>,
-    /// The colours of the app, with the `themes` flag on: `"ottospace"` (the default),
+    /// The colours of the app: `"ottospace"` (the default),
     /// `"ottospace light"`, `"Dark Modern"`, `"Dracula"`,
     /// `"GitHub Light"`, or
     /// `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file, or an installed one's id,

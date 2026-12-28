@@ -1,6 +1,5 @@
-# The code city in ours, Dracula and Dark Modern, switched live (`themes` flag), then without
+# The code city in ours, Dracula and Dark Modern, switched live, then without
 # `city_synthwave`, then in our light theme. Its fixtures are code-city's.
-{"env":{"OTTOSPACE_FEATURES":"themes"}}
 {"cmd": "section", "section": "repos"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/app"}
 {"cmd": "close"}

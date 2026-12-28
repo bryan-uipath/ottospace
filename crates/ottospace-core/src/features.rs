@@ -42,7 +42,6 @@ pub enum Feature {
     PrPost,
     SideRail,
     UsageLimits,
-    Themes,
     Calls,
     Apps,
     TerminalEditor,
@@ -50,7 +49,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 18] = [
+pub const ALL: [Feature; 17] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -64,7 +63,6 @@ pub const ALL: [Feature; 18] = [
     Feature::PrPost,
     Feature::SideRail,
     Feature::UsageLimits,
-    Feature::Themes,
     Feature::Calls,
     Feature::Apps,
     Feature::TerminalEditor,
@@ -119,6 +117,7 @@ pub const RETIRED: &[&str] = &[
     "cookie_import",
     "editor",
     "ghost_cursor",
+    "themes",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -147,7 +146,6 @@ impl Feature {
             Feature::PrPost => "pr_post",
             Feature::SideRail => "side_rail",
             Feature::UsageLimits => "usage_limits",
-            Feature::Themes => "themes",
             Feature::Calls => "calls",
             Feature::Apps => "apps",
             Feature::TerminalEditor => "terminal_editor",
@@ -170,7 +168,6 @@ impl Feature {
             | Feature::PrPost
             | Feature::SideRail
             | Feature::UsageLimits
-            | Feature::Themes
             | Feature::Calls
             | Feature::Apps
             | Feature::TerminalEditor
@@ -199,7 +196,6 @@ impl Feature {
             Feature::PrPost => "Pull request reviews from diffs",
             Feature::SideRail => "Side rail on a second display",
             Feature::UsageLimits => "Usage limits in the status bar",
-            Feature::Themes => "Colour themes",
             Feature::Calls => "Several agents on one task",
             Feature::Apps => "Apps",
             Feature::TerminalEditor => "The editor for programs in terminals",
@@ -254,9 +250,6 @@ impl Feature {
             Feature::UsageLimits => {
                 "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
             }
-            Feature::Themes => {
-                "The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
-            }
             Feature::Calls => {
                 "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
             }
@@ -292,7 +285,6 @@ impl Feature {
             Feature::PrPost => "feature off: pr_post",
             Feature::SideRail => "feature off: side_rail",
             Feature::UsageLimits => "feature off: usage_limits",
-            Feature::Themes => "feature off: themes",
             Feature::Calls => "feature off: calls",
             Feature::Apps => "feature off: apps",
             Feature::TerminalEditor => "feature off: terminal_editor",
@@ -430,7 +422,6 @@ mod tests {
             Feature::PrPost,
             Feature::SideRail,
             Feature::UsageLimits,
-            Feature::Themes,
             Feature::Calls,
             Feature::Apps,
             Feature::TerminalEditor,
@@ -466,7 +457,6 @@ mod tests {
                 Feature::PrPost,
                 Feature::SideRail,
                 Feature::UsageLimits,
-                Feature::Themes,
                 Feature::Calls,
                 Feature::Apps,
                 Feature::TerminalEditor,
@@ -488,14 +478,13 @@ mod tests {
                 .with(Feature::PrPost, true)
                 .with(Feature::SideRail, true)
                 .with(Feature::UsageLimits, true)
-                .with(Feature::Themes, true)
                 .with(Feature::Calls, true)
                 .with(Feature::Apps, true)
                 .with(Feature::TerminalEditor, true)
                 .with(Feature::NetworkUsage, true),
             Features::all()
         );
-        let list = " network_usage,terminal_editor,apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " network_usage,terminal_editor,apps,calls,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -546,7 +535,6 @@ mod tests {
                     ("pr_post", false),
                     ("side_rail", false),
                     ("usage_limits", false),
-                    ("themes", false),
                     ("calls", false),
                     ("apps", false),
                     ("terminal_editor", false),
@@ -585,7 +573,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps, terminal_editor, network_usage"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, calls, apps, terminal_editor, network_usage"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
