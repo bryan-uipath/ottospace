@@ -95,13 +95,21 @@ fn behind(top: &Path, ours: &str, branch: &str) -> bool {
         && !ok(&["merge-base", "--is-ancestor", &theirs, ours])
 }
 
-/// `git` that writes refs of ours: no hook of the repository's, no prompt.
-fn writer(top: &Path) -> Command {
+/// `git` that writes refs of ours: no hook, in a file or named by the config (`hooks`), no prompt, no remote helper
+/// but ssh and https. Its sign-in is the user's as they set it here (`core.sshCommand`, `credential.helper`).
+fn writer(top: &Path, hooks: &[String]) -> Command {
     let mut git = crate::child::git(top);
-    git.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.ext.allow=never"]);
+    git.args(["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"]);
+    git.args(["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"]);
     // A test run fetches from a folder alone, never over the network with the user's sign-in.
-    if std::env::var_os("OTTOSPACE_E2E").is_some() || cfg!(test) {
-        git.args(["-c", "protocol.allow=never", "-c", "protocol.file.allow=always"]);
+    if std::env::var_os("OTTOSPACE_E2E").is_none() && !cfg!(test) {
+        git.args(["-c", "protocol.ssh.allow=always", "-c", "protocol.https.allow=always"]);
+    }
+    // By the environment: a hook's name may hold a `=`.
+    git.env("GIT_CONFIG_COUNT", hooks.len().to_string());
+    for (n, hook) in hooks.iter().enumerate() {
+        git.env(format!("GIT_CONFIG_KEY_{n}"), format!("{hook}.enabled"));
+        git.env(format!("GIT_CONFIG_VALUE_{n}"), "false");
     }
     git.env("SSH_ASKPASS_REQUIRE", "never").env("GIT_ASKPASS", "/usr/bin/false");
     git
@@ -109,10 +117,14 @@ fn writer(top: &Path) -> Command {
 
 /// Each pull request's commit and the branch under them, into refs of ours; then ours of no commit in `keep` go.
 fn fetch(top: &Path, stack: &Stack, keep: &[String]) -> Result<(), String> {
-    let mut git = writer(top);
+    let mut hooks = ottospace_moves::git::programs(top, READ_TIME)?;
+    hooks.retain(|name| name.starts_with("hook."));
+    let mut git = writer(top, &hooks);
     git.args(["fetch", "--quiet", "--no-tags", "--no-prune", "--no-write-fetch-head"]);
     // `--refmap=`: git would else move `origin/*` too, by the remote's own refspec.
-    git.args(["--no-recurse-submodules", "--no-auto-maintenance", "--refmap=", "origin"]);
+    // `--upload-pack`: not a program the config names (`remote.origin.uploadpack`).
+    git.args(["--no-recurse-submodules", "--no-auto-maintenance", "--upload-pack=git-upload-pack", "--refmap="]);
+    git.arg("origin");
     git.args(stack.prs.iter().map(|(oid, branch)| format!("+{oid}:{}", ours_pr(oid, branch))));
     git.arg(format!("+refs/heads/{}:{}", stack.root, ours_root(&stack.root)));
     let said = crate::child::run(git, FETCH_TIME, MOST)?;
@@ -127,7 +139,7 @@ fn fetch(top: &Path, stack: &Stack, keep: &[String]) -> Result<(), String> {
     });
     let gone: String = old.map(|name| format!("delete {name}\n")).collect();
     if !gone.is_empty() {
-        let mut git = writer(top);
+        let mut git = writer(top, &hooks);
         git.args(["update-ref", "--stdin"]);
         // Left behind, they only hold their objects till the next fetch.
         let _ = crate::child::run_with(git, gone, READ_TIME, MOST);
@@ -192,7 +204,20 @@ mod tests {
         let old = ours_pr(&git(&near, &["rev-parse", "HEAD"]), "closed");
         git(&near, &["update-ref", &old, "HEAD"]);
 
+        // Nor does a program the repository names run: a hook in a file or the config, or an upload-pack.
+        let (ran, hook) = (dir.join("ran"), near.join(".git/hooks/reference-transaction"));
+        let touch = format!("touch '{}'", ran.display());
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(&hook, format!("#!/bin/sh\n{touch}\n")).unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        git(&near, &["config", "hook.made=up.event", "reference-transaction"]);
+        git(&near, &["config", "hook.made=up.command", &touch]);
+        git(&near, &["config", "remote.origin.uploadpack", &format!("{touch}; git-upload-pack")]);
+        let _ = std::fs::remove_file(&ran);
+
         fetch(&near, &stack, std::slice::from_ref(&oid)).unwrap();
+        assert!(!ran.exists(), "a program of the repository's ran");
+        git(&near, &["config", "--remove-section", "hook.made=up"]);
         let refs = vec![ours_pr(&oid, "a/b"), ours_root("main")];
         assert_eq!(check(&near, &stack), (0, refs.clone()));
         assert_eq!(ours(&near), refs, "the closed one's is gone");
