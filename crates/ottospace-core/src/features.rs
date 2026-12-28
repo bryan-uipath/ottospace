@@ -36,13 +36,10 @@ pub enum Feature {
     WebDevtools,
     Workers,
     ChangeDots,
-    WarmTarget,
     SessionSend,
     PrThreads,
     PrPost,
     SideRail,
-    UsageLimits,
-    Themes,
     Calls,
     Apps,
     TerminalEditor,
@@ -50,7 +47,7 @@ pub enum Feature {
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 18] = [
+pub const ALL: [Feature; 15] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -58,13 +55,10 @@ pub const ALL: [Feature; 18] = [
     Feature::WebDevtools,
     Feature::Workers,
     Feature::ChangeDots,
-    Feature::WarmTarget,
     Feature::SessionSend,
     Feature::PrThreads,
     Feature::PrPost,
     Feature::SideRail,
-    Feature::UsageLimits,
-    Feature::Themes,
     Feature::Calls,
     Feature::Apps,
     Feature::TerminalEditor,
@@ -119,6 +113,9 @@ pub const RETIRED: &[&str] = &[
     "cookie_import",
     "editor",
     "ghost_cursor",
+    "warm_target",
+    "usage_limits",
+    "themes",
 ];
 
 /// Flags of removed features: a setting of one is ignored, never said. e.g. `apps_section`.
@@ -127,8 +124,14 @@ pub const ORPHANED: &[&str] = &["apps_section"];
 /// Of `RETIRED`, the flags whose feature was removed.
 const REMOVED: &[&str] = &["multi_monitor", "decisions", "decision_sources"];
 
-/// Of `RETIRED`, the flags that are settings now, under `summarize`; until it names one, the flag holds (`settings::Briefing::of`).
-const SETTINGS: &[&str] = &["task_names", "task_summaries", "suggested_reply"];
+/// Of `RETIRED`, the flags that are settings now, and each one's key; until the file has it, an opt-out by
+/// the flag holds (`settings::Briefing::of`, `Settings::read`).
+const SETTINGS: &[(&str, &str)] = &[
+    ("task_names", "summarize.task_names"),
+    ("task_summaries", "summarize.task_summaries"),
+    ("suggested_reply", "summarize.suggested_reply"),
+    ("warm_target", "warm_target"),
+];
 
 impl Feature {
     /// Its key under `features` in `settings.json`.
@@ -141,13 +144,10 @@ impl Feature {
             Feature::WebDevtools => "web_devtools",
             Feature::Workers => "workers",
             Feature::ChangeDots => "change_dots",
-            Feature::WarmTarget => "warm_target",
             Feature::SessionSend => "session_send",
             Feature::PrThreads => "pr_threads",
             Feature::PrPost => "pr_post",
             Feature::SideRail => "side_rail",
-            Feature::UsageLimits => "usage_limits",
-            Feature::Themes => "themes",
             Feature::Calls => "calls",
             Feature::Apps => "apps",
             Feature::TerminalEditor => "terminal_editor",
@@ -164,13 +164,10 @@ impl Feature {
             | Feature::WebDevtools
             | Feature::Workers
             | Feature::ChangeDots
-            | Feature::WarmTarget
             | Feature::SessionSend
             | Feature::PrThreads
             | Feature::PrPost
             | Feature::SideRail
-            | Feature::UsageLimits
-            | Feature::Themes
             | Feature::Calls
             | Feature::Apps
             | Feature::TerminalEditor
@@ -193,13 +190,10 @@ impl Feature {
             Feature::WebDevtools => "Web DevTools for agents",
             Feature::Workers => "Remote workers",
             Feature::ChangeDots => "Change dots in the city",
-            Feature::WarmTarget => "Warm Cargo target in new worktrees",
             Feature::SessionSend => "Messages between agents",
             Feature::PrThreads => "Pull request threads in diffs",
             Feature::PrPost => "Pull request reviews from diffs",
             Feature::SideRail => "Side rail on a second display",
-            Feature::UsageLimits => "Usage limits in the status bar",
-            Feature::Themes => "Colour themes",
             Feature::Calls => "Several agents on one task",
             Feature::Apps => "Apps",
             Feature::TerminalEditor => "The editor for programs in terminals",
@@ -236,9 +230,6 @@ impl Feature {
             Feature::ChangeDots => {
                 "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
             }
-            Feature::WarmTarget => {
-                "A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write, so its first build reuses the dependencies built there and stores them once. Skipped while a build runs in that checkout (design: docs/ai/warm-target.md)"
-            }
             Feature::SessionSend => {
                 "A task's agent drafts a message to another task's agent, or to a session, in any repository; it waits at the foot of its conversation, where only your Send sends it, or Copy copies it for an agent ottospace does not run (design: docs/ai/session-send.md)"
             }
@@ -249,13 +240,7 @@ impl Feature {
                 "With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md)"
             }
             Feature::SideRail => {
-                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md)"
-            }
-            Feature::UsageLimits => {
-                "The status bar shows how much of its account's plan the shown conversation has used, a bar for each window (5 hours, a week) with a tick at the time gone; amber from 85%, red from 95%. Read from its agent every 2 minutes, with no turn, and as its turns say (design: docs/ai/usage-limits/plan.md)"
-            }
-            Feature::Themes => {
-                "The `theme` setting changes the app's colours: ottospace light, Dark Modern, Dracula, GitHub Light, an installed VS Code theme or a theme's file, dark or light, switched as the settings are saved. What a colour means stays the same (design: docs/ai/theming.md)"
+                "With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md)"
             }
             Feature::Calls => {
                 "Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md)"
@@ -286,13 +271,10 @@ impl Feature {
             Feature::WebDevtools => "feature off: web_devtools",
             Feature::Workers => "feature off: workers",
             Feature::ChangeDots => "feature off: change_dots",
-            Feature::WarmTarget => "feature off: warm_target",
             Feature::SessionSend => "feature off: session_send",
             Feature::PrThreads => "feature off: pr_threads",
             Feature::PrPost => "feature off: pr_post",
             Feature::SideRail => "feature off: side_rail",
-            Feature::UsageLimits => "feature off: usage_limits",
-            Feature::Themes => "feature off: themes",
             Feature::Calls => "feature off: calls",
             Feature::Apps => "feature off: apps",
             Feature::TerminalEditor => "feature off: terminal_editor",
@@ -352,8 +334,8 @@ pub fn retired(name: &str, retired: &[&str]) -> Option<String> {
     retired.contains(&name).then(|| {
         if REMOVED.contains(&name) {
             format!("{name:?}'s feature was removed: the setting does nothing")
-        } else if SETTINGS.contains(&name) {
-            format!("{name:?} is a setting now: set summarize.{name} instead")
+        } else if let Some((_, key)) = SETTINGS.iter().find(|(flag, _)| *flag == name) {
+            format!("{name:?} is a setting now: set {key} instead")
         } else {
             format!("{name:?} is stable now and has no flag: the setting does nothing")
         }
@@ -424,13 +406,10 @@ mod tests {
             Feature::WebDevtools,
             Feature::Workers,
             Feature::ChangeDots,
-            Feature::WarmTarget,
             Feature::SessionSend,
             Feature::PrThreads,
             Feature::PrPost,
             Feature::SideRail,
-            Feature::UsageLimits,
-            Feature::Themes,
             Feature::Calls,
             Feature::Apps,
             Feature::TerminalEditor,
@@ -460,13 +439,10 @@ mod tests {
                 Feature::WebDevtools,
                 Feature::Workers,
                 Feature::ChangeDots,
-                Feature::WarmTarget,
                 Feature::SessionSend,
                 Feature::PrThreads,
                 Feature::PrPost,
                 Feature::SideRail,
-                Feature::UsageLimits,
-                Feature::Themes,
                 Feature::Calls,
                 Feature::Apps,
                 Feature::TerminalEditor,
@@ -482,20 +458,17 @@ mod tests {
                 .with(Feature::WebDevtools, true)
                 .with(Feature::Workers, true)
                 .with(Feature::ChangeDots, true)
-                .with(Feature::WarmTarget, true)
                 .with(Feature::SessionSend, true)
                 .with(Feature::PrThreads, true)
                 .with(Feature::PrPost, true)
                 .with(Feature::SideRail, true)
-                .with(Feature::UsageLimits, true)
-                .with(Feature::Themes, true)
                 .with(Feature::Calls, true)
                 .with(Feature::Apps, true)
                 .with(Feature::TerminalEditor, true)
                 .with(Feature::NetworkUsage, true),
             Features::all()
         );
-        let list = " network_usage,terminal_editor,apps,calls,themes,usage_limits,side_rail,pr_post,pr_threads,session_send,warm_target,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,session_send,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -540,13 +513,10 @@ mod tests {
                     ("web_devtools", false),
                     ("workers", false),
                     ("change_dots", false),
-                    ("warm_target", false),
                     ("session_send", false),
                     ("pr_threads", false),
                     ("pr_post", false),
                     ("side_rail", false),
-                    ("usage_limits", false),
-                    ("themes", false),
                     ("calls", false),
                     ("apps", false),
                     ("terminal_editor", false),
@@ -585,11 +555,12 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, warm_target, session_send, pr_threads, pr_post, side_rail, usage_limits, themes, calls, apps, terminal_editor, network_usage"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, session_send, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());
         assert!(retired("multi_monitor", RETIRED).unwrap().contains("was removed"));
         assert!(retired("task_names", RETIRED).unwrap().contains("a setting now: set summarize.task_names"));
+        assert!(retired("warm_target", RETIRED).unwrap().contains("a setting now: set warm_target instead"));
     }
 }

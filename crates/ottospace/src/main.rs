@@ -1106,7 +1106,7 @@ actions!(
 actions!(ottospace, [Cut, SelectAll, Undo, Redo]);
 actions!(ottospace, [CopySelection, PasteText, VisualMode, ListMode, SneakMode, NewTask, NextTask]);
 // The quick note box.
-actions!(ottospace, [QuickNote, NewIdea, NewIdeaBelow, NewIdeaWorkspace, NewProject]);
+actions!(ottospace, [QuickNote, NewIdea, NewIdeaBelow, NewIdeaWorkspace, NewProject, NewTodo]);
 // Marks: mark the focused pane or the tab on show, and the jump prefix.
 actions!(ottospace, [MarkPane, MarkTab, MarkJump]);
 // The repository of the focused pane's folder, to the Repos list.
@@ -3293,6 +3293,7 @@ impl Workspace {
                 Effect::AskDispatch { id, words, context } => self.ask_dispatch(*id, words, context, window, cx),
                 Effect::AskFile { line, ask, route } => self.ask_file(line.clone(), *ask, *route),
                 Effect::AskIdea { ask, text } => self.keep_idea(*ask, text, window, cx),
+                Effect::AskTodo { ask, note, change } => self.ask_todo(*ask, note.as_deref(), change, window, cx),
                 Effect::AskWarm => self.ask_warm(cx),
                 Effect::SaveFeature { feature, on } => self.save_feature(*feature, *on),
                 Effect::KeepAwake { .. } => self.keep_awake(),
@@ -3337,6 +3338,7 @@ impl Workspace {
                 }
                 // Attach a file, from the box's + menu: only the user's choice asks.
                 Effect::ComposeFiles => self.pick_files(window, cx),
+                Effect::RunCommand { command } => self.run_command(*command, window, cx),
                 // The user's Set it on an agent's proposal: read again at once, so the others waiting
                 // say the file's value now. Not written: they stay as they are.
                 Effect::WriteSetting { key, value } => {
@@ -3345,7 +3347,11 @@ impl Workspace {
                         .and_then(|value| config::save_value(key, &value));
                     match written {
                         Ok(()) => self.read_settings_now(true, window, cx),
-                        Err(why) => self.broke(format!("{}{why}", Self::NOT_WRITTEN)),
+                        Err(why) => {
+                            self.broke(format!("{}{why}", Self::NOT_WRITTEN));
+                            let lost = Action::SettingUnwritten { key: key.clone(), why };
+                            self.dispatch(lost, Origin::System, window, cx);
+                        }
                     }
                 }
                 Effect::SaveTheme { theme, light } => match config::save_theme(theme, *light) {
@@ -3375,6 +3381,8 @@ impl Workspace {
                 Effect::ProjectMake { area, name, title } => self.make_project(*area, name, title, window, cx),
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
                 Effect::NoteSet { note, set } => self.note_set(note, set),
+                Effect::TodoWrite { note, change } => self.todo_write(note, change, window, cx),
+                Effect::TodoSuggested { revision, change } => self.todo_suggested(*revision, change, window, cx),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
@@ -3479,7 +3487,7 @@ impl Workspace {
                     let done = self.worktrees.0.clone();
                     // Only in the folder the settings name now, whatever the core was told.
                     let root = Some(root.clone()).filter(|root| config::worktrees_dir().as_ref() == Some(root));
-                    let warm = self.model.features.on(Feature::WarmTarget);
+                    let warm = config::live().warm_target.unwrap_or(true);
                     let (repo, branch, path, from) = (repo.clone(), branch.clone(), path.clone(), from.clone());
                     worktree::start(repo, branch, path, root, *fresh, *there, *restore, from, warm, done);
                 }
@@ -5507,6 +5515,14 @@ impl Workspace {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
                     continue;
                 }
+                Request::Projects => {
+                    self.projects.told.push(reply);
+                    continue;
+                }
+                Request::Todos { suggest, why } => {
+                    let _ = reply.send(self.serve_todos(suggest, why, pass.as_ref(), window, cx));
+                    continue;
+                }
                 Request::TaskMove { machine, why } => {
                     let Caller::Task(task) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error(
@@ -7036,7 +7052,13 @@ impl Workspace {
             "scrollbars": self.bars.snapshot(),
             // Test runs only: each scroll area laid out (not a terminal), also one that fits, and which of its edges
             // fade (`top`, `bottom`; the tab row's `left`, `right`). Null outside a test run.
-            "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| self.bars.overflow()),
+            "overflow": std::env::var_os("OTTOSPACE_E2E").map(|_| {
+                let (mut all, mut rail) = (self.bars.overflow(), self.side_rail.apps_bars.overflow());
+                if let (Some(all), Some(rail)) = (all.as_object_mut(), rail.as_object_mut()) {
+                    all.append(rail);
+                }
+                all
+            }),
             // Test runs only: the parts of the title bar AppKit moves the window by. Null outside a test run.
             "drag_region": std::env::var_os("OTTOSPACE_E2E")
                 // SAFETY: GPUI's own view, on the main thread.
@@ -12337,6 +12359,7 @@ impl Workspace {
                 Some(MarkInput::Applet { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Project { set: Some(_), .. }) => ("", "↵ set · esc cancels"),
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
+                Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { .. }) => ("COMMENT", "↵ keep · ⇥ who sees it · esc cancels"),
@@ -13262,6 +13285,9 @@ impl Workspace {
             // Tasks ▸ New Project and the palette.
             .on_action(cx.listener(|this, _: &NewProject, window, cx| {
                 this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Project }, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NewTodo, window, cx| {
+                this.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Todo }, window, cx)
             }))
             // Tasks ▸ This Week's Focus… and the palette: its editor.
             .on_action(cx.listener(|this, _: &crate::week_focus::WeekFocus, window, cx| {

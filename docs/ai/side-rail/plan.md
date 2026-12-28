@@ -115,7 +115,7 @@ window, correct drift without fighting, and coexist with other window managers. 
 Each a pull request of its own.
 
 1. **The rail.** Sliver, slide, pin, far edge, drag and swap; Comment and New task.
-2. **Apps.** Up to four pinned icons, then the grid. A click opens the app, brings it to the front and fills
+2. **Apps.** Pinned icons, as many as the user pins, then the grid. A click opens the app, brings it to the front and fills
    the display's usable area.
 3. **Layouts.** Snap, unsnap, the map, for any app: ranked windows, see `layouts.md`. Not yet: the key, changing a filter, mixed
    apps.
@@ -210,7 +210,9 @@ The map is the progress: how much is read is how much of it is lit, so there is 
 
 ## Decided
 
-1. Up to four pinned icons, then the grid.
+1. Pinned icons, then the grid. Four at most until 2026-12-27 (Bryan: "maybe no limit for pinned apps? but have an overflow
+   experience and a way to drag/reorder priority"): now no limit. More than the rail has room for scroll between the Code
+   button and the grid's, fading at the edge; an icon dragged up or down takes that place, so the top ones always show.
 2. On a swap, apps the rail placed stay.
 3. A city pane can still be opened by hand.
 

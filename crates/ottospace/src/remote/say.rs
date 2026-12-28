@@ -282,6 +282,11 @@ impl Workspace {
     ) {
         // A repository cloned since the last scan is a candidate, as a device's say reads them.
         self.model.update(Action::SetRepos { repos: crate::repos::scan() }.sent_by(Origin::System));
+        // How busy this Mac is: told to the router, and what may send the task to a worker with room.
+        // With the settings it may change, as the file has them now.
+        let settings = ottospace_core::model::ask_here::known(&crate::config::settings_text().unwrap_or_default());
+        let load = Action::HereLoad { cpu: self.status_usage.cpu, memory: self.status_usage.memory, settings };
+        self.model.update(load.sent_by(Origin::System));
         let clean = |row: &str| crate::pass::hide(row).into_owned();
         let input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
         let by = self.model.dispatcher(false);

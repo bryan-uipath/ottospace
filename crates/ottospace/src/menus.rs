@@ -167,6 +167,7 @@ pub fn app_menus() -> Vec<Menu> {
                     item("New Idea Below", NewIdeaBelow),
                     item("New Idea in a Workspace", NewIdeaWorkspace),
                     item("New Project", NewProject),
+                    item("New To-Do", NewTodo),
                     item("This Week's Focus…", crate::week_focus::WeekFocus),
                     item("Capture the Pane", CapturePane),
                     item("Comment on Any Window", crate::comment::CommentAnywhere),

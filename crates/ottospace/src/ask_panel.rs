@@ -5,9 +5,12 @@
 //! proposal sends on ⌘↵ (`Model::ask_keys`); ⌘⌘ listens anew in its place. In a test run the window draws
 //! it: no panel opens on the user's screen. The words are drawn, never in the state.
 
+use std::rc::Rc;
+
 use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px};
 use ottospace_core::ax::Frame;
 use ottospace_core::dictation::{Press, Target};
+use ottospace_core::model::ask_bar::Offer;
 use ottospace_core::model::ask_bar::{Step, USER};
 use ottospace_core::tasks::TaskId;
 use ottospace_core::{Action, Origin, theme};
@@ -93,7 +96,7 @@ impl Workspace {
         let body = match step {
             Step::Listening => {
                 let on = self.model.dictation.as_ref()?;
-                let row = self.dictate_listening_row(on);
+                let row = self.dictate_listening_row(on, false);
                 div().flex().flex_col().gap_1().child(row).children(self.ask_hint().map(muted))
             }
             // What it does, for how long, the words it has.
@@ -216,10 +219,14 @@ impl Workspace {
     /// `card` telling the core when the user's pointer is over it: its time stands still.
     fn ask_hover(&self, card: impl IntoElement, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let hover = cx.listener(|this: &mut Self, over: &bool, window, cx| {
+            // Said at each move of the pointer.
+            if this.model.ask_pointed() == *over {
+                return;
+            }
             this.dispatch(Action::AskBarHover { over: *over }, this.input, window, cx);
             cx.notify();
         });
-        div().id("ask-hover").on_hover(hover).child(card)
+        div().id("ask-hover").relative().child(card).child(crate::toast::pointed(Rc::new(hover)))
     }
 
     /// A moved ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
@@ -237,11 +244,29 @@ impl Workspace {
             })
         };
         let (on_send, on_drop) = (answer(true), answer(false));
+        // Its task would go to another machine: started on this one instead. A message: a new task instead.
+        let other = match () {
+            _ if p.here => Some((Offer::Here, "ask-here", "Start here", "On this Mac, in a new worktree")),
+            _ if p.new => Some((Offer::Task, "ask-new", "New task", "Your words, in a new worktree")),
+            _ => None,
+        };
+        let other = self.model.ask_moved(task).zip(other).map(|(ask, (offer, id, label, tip))| {
+            let on_other = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                this.dispatch(Action::AskBarOffer { ask, offer }, this.input, window, cx);
+                cx.notify();
+            });
+            self.talk_button(id, label, tip).on_click(on_other)
+        });
         let proposal = p.proposal.map(|line| {
             let send = self.talk_button("ask-send", "Send", "Carry it out as yours").on_click(on_send);
             let drop = self.talk_button("ask-drop", "Drop", "Send nothing").on_click(on_drop);
             // Buttons above the line: a long one never pushes them out of reach.
-            div().flex().flex_col().gap_1().child(div().flex().gap_1().child(send).child(drop)).child(text(line))
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().flex().gap_1().child(send).children(other).child(drop))
+                .child(text(line))
         });
         let target = p.target.map(|(id, name)| {
             let open = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
@@ -271,6 +296,11 @@ impl Workspace {
         }
         let card = self.ask_panel_card(&self.marks, cx)?.children(self.ask_page_unseen());
         Some(at(48.).child(self.ask_hover(card.occlude(), cx)))
+    }
+
+    /// Ask's card is drawn, for the user to see; a test run's window draws it at once.
+    pub(crate) fn ask_seen(&self) -> bool {
+        test_run() || self.ask.panel.drawn().is_some()
     }
 
     /// The page about to paint the card just opened (`PAGE_WAIT`), laid out unseen: nothing shows yet.
