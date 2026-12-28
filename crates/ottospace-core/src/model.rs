@@ -3523,6 +3523,15 @@ pub enum Action {
         text: String,
         filed: Result<String, String>,
     },
+    /// Ask `ask`'s `change` was made in the to-do note at `written` (its real path), or why not
+    /// (`Effect::AskTodo`). Only the shell's.
+    AskTodoWritten {
+        ask: u64,
+        change: crate::todo::Change,
+        written: Result<String, String>,
+        /// What takes an added one back.
+        undo: Option<crate::todo::Change>,
+    },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
     /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
     AskTaskFiled {
@@ -3540,6 +3549,11 @@ pub enum Action {
         listed: Vec<crate::projects::Project>,
         areas: Vec<crate::projects::Project>,
         ideas: Option<crate::projects::Ideas>,
+    },
+    /// The to-do note (none: it could not be used), and its checkboxes as last read. The shell's alone.
+    SetTodos {
+        note: Option<String>,
+        listed: Vec<crate::todo::Todo>,
     },
     /// The routines folder (`dir`, as an absolute path; none: no section), and its files as last
     /// read (none until a read): those that read, and those that did not. The shell's alone.
@@ -3651,6 +3665,14 @@ pub enum Action {
     /// Unfold a project, area or resource of the Projects section (its files, its open tasks), or a folder in one; or fold it.
     ProjectUnfold {
         path: String,
+    },
+    /// The box of the to-do at this line of its note: ticked there, or unticked. Only the user's.
+    TodoTick {
+        line: usize,
+    },
+    /// Fold a heading of the to-do note in the Projects section, or unfold it. Only the user's.
+    TodoFold {
+        head: String,
     },
     /// Show `page` in a pane beside the focused one, or focus the one showing it. Only the user's (the
     /// shell's answer to their ▤, while Chromium runs).
@@ -4738,6 +4760,8 @@ impl Action {
             | Action::SkillGroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
+            | Action::TodoTick { .. }
+            | Action::TodoFold { .. }
             | Action::RoutineRuns { .. }
             | Action::RoutineView { .. }
             | Action::RoutineDiff { .. }
@@ -4956,10 +4980,12 @@ impl Action {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::AskIdeaFiled { .. }
             | Action::SettingUnwritten { .. }
             | Action::SetProjects { .. }
             | Action::SetNotesFiles { .. }
+            | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
             | Action::SetApplets { .. }
@@ -5381,6 +5407,7 @@ impl Action {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::AskIdeaFiled { .. }
             | Action::SettingUnwritten { .. }
             // Ask's task starts by it, with a worker or without.
@@ -5435,6 +5462,8 @@ impl Action {
             | Action::SkillGroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
+            | Action::TodoTick { .. }
+            | Action::TodoFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
             | Action::ProjectOpen { .. }
@@ -5854,6 +5883,7 @@ impl Action {
             | Action::TalkStart
             | Action::SetProjects { .. }
             | Action::SetNotesFiles { .. }
+            | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
@@ -6543,6 +6573,11 @@ pub enum Effect {
         note: String,
         set: crate::note_front::Set,
     },
+    /// `change` in the to-do note `note`, made if it is not there; the rest as it was.
+    TodoWrite {
+        note: String,
+        change: crate::todo::Change,
+    },
     /// Move the idea at `path` to be the note of a new project, its folder `name`: then `IdeaMoved`, and
     /// the new-task box with it picked.
     IdeaPromote {
@@ -6818,6 +6853,13 @@ pub enum Effect {
     AskIdea {
         ask: u64,
         text: String,
+    },
+    /// Ask `ask`'s to-do, added to the to-do note (`note` none: today's), or taken back out of `note`; then
+    /// `AskTodoWritten`.
+    AskTodo {
+        ask: u64,
+        note: Option<String>,
+        change: crate::todo::Change,
     },
     /// The terminal's visual-mode cursor turns on or off.
     Visual {
@@ -8987,6 +9029,8 @@ impl Model {
             // in the state, which never gives one.
             Action::ProjectOpen { .. }
             | Action::ProjectUnfold { .. }
+            | Action::TodoTick { .. }
+            | Action::TodoFold { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
             | Action::NoteArchived { .. }
@@ -9005,7 +9049,7 @@ impl Model {
             | Action::ToggleSection { .. }
             | Action::CloseSidebar
             | Action::ListSection { .. }
-                if matches!(self.mark_input, Some(MarkInput::Project { .. })) =>
+                if matches!(self.mark_input, Some(MarkInput::Project { .. } | MarkInput::Todo { .. })) =>
             {
                 Some(crate::projects::USERS_ALONE)
             }
@@ -10480,6 +10524,8 @@ impl Model {
         // A clone selects its repository only while its dialog is open; a hidden one's new repository
         // may move the Project view's rows, so the selection follows its row.
         let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
+        // A to-do's row is its line, another's once lines moved: `todos_read` finds it again.
+        let own_move = own_move || matches!(action, Action::SetTodos { .. });
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -11889,6 +11935,16 @@ impl Model {
                 }
             }
             Action::ProjectUnfold { path } => self.project_unfold(&path),
+            Action::TodoTick { line } => self.todo_tick(line, effects),
+            Action::TodoFold { head } => {
+                let selected = self.list_row();
+                self.projects.todos.fold(head.clone());
+                // On its row still, else on the heading that folded it.
+                if selected.is_some() {
+                    self.list_back(Some(ListRow::TodoHead(head)));
+                    self.list_back(selected);
+                }
+            }
             Action::ProjectGroupFold { group } => {
                 let selected = self.list_row();
                 self.projects.fold(group);
@@ -12017,6 +12073,8 @@ impl Model {
                 Some(ListRow::ProjectEntry(path)) => self.act(self.project_act(path, axis), effects),
                 Some(ListRow::ProjectLink(path, at)) => self.act(Action::ProjectLink { path, at, axis }, effects),
                 Some(ListRow::ProjectFile(path)) => self.act(Action::ProjectOpen { path, axis }, effects),
+                Some(ListRow::Todo(line)) => self.act(Action::TodoTick { line }, effects),
+                Some(ListRow::TodoHead(head)) => self.act(Action::TodoFold { head }, effects),
                 // ↵ on a routine folds its runs, as a click does; on a run opens it.
                 Some(ListRow::Routine(name)) => self.act(Action::RoutineRuns { name }, effects),
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
@@ -13349,6 +13407,7 @@ impl Model {
             | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
+            | Action::AskTodoWritten { .. }
             | Action::SettingUnwritten { .. }
             | Action::AskIdeaFiled { .. }) => self.ask_bar_act(action, effects),
             Action::SetNotesFiles { resources, files } => {
@@ -13356,6 +13415,7 @@ impl Model {
                 self.projects.set_files(resources, files);
                 self.list_back(selected);
             }
+            Action::SetTodos { note, listed } => self.todos_read(note, listed),
             Action::SetProjects { on, listed, areas, ideas } => {
                 // Open on an empty list, list mode starts past the first read's heading, as on opening.
                 let was_empty = self.sidebar() == Some(Section::Projects) && self.list_rows().is_empty();
@@ -16368,6 +16428,7 @@ impl Model {
                     | ListRow::RoutineGroup(_)
                     | ListRow::SkillGroup(_)
                     | ListRow::ProjectGroup(_)
+                    | ListRow::TodoHead(_)
             )
         };
         self.list_rows().iter().position(|row| !heading(row)).unwrap_or(0)
@@ -17644,7 +17705,7 @@ impl Model {
             Some(MarkInput::Tab { text, .. }) => return Some(("tab", text)),
             Some(MarkInput::Task { text, .. }) => return Some(("task", text)),
             Some(MarkInput::Worktree { text, .. }) => return Some(("worktree", text)),
-            Some(MarkInput::Project { text, .. }) => return Some(("project", text)),
+            Some(MarkInput::Project { text, .. } | MarkInput::Todo { text }) => return Some(("project", text)),
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
@@ -17685,7 +17746,7 @@ impl Model {
                 _ => None,
             },
             "project" => match &self.mark_input {
-                Some(MarkInput::Project { text, .. }) => Some(text),
+                Some(MarkInput::Project { text, .. } | MarkInput::Todo { text }) => Some(text),
                 _ => None,
             },
             "workbook" => match &self.mark_input {
@@ -17734,7 +17795,9 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Tab { .. })) => "tab",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Task { .. })) => "task",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Worktree { .. })) => "worktree",
-            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Project { .. })) => "project",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Project { .. } | MarkInput::Todo { .. })) => {
+                "project"
+            }
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Address { .. })) => "address",
             // The editor has its words.
             Mode::Mark if self.edits_comment() => return None,
@@ -19723,10 +19786,12 @@ mod tests {
         Action::AskBarOffer { .. },
         Action::AskTaskFiled { .. },
         Action::AskIdeaFiled { .. },
+        Action::AskTodoWritten { .. },
         Action::SettingUnwritten { .. },
         Action::TalkStart,
         Action::SetProjects { .. },
         Action::SetNotesFiles { .. },
+        Action::SetTodos { .. },
         Action::SetRoutines { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
@@ -19758,6 +19823,8 @@ mod tests {
         Action::SkillGroupFold { .. },
         Action::ProjectGroupFold { .. },
         Action::ProjectUnfold { .. },
+        Action::TodoTick { .. },
+        Action::TodoFold { .. },
         Action::RoutineRuns { .. },
         Action::RoutineView { .. },
         Action::RoutineDiff { .. },
@@ -20530,10 +20597,17 @@ mod tests {
             Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
+            Action::AskTodoWritten {
+                ask: 1,
+                change: crate::todo::Change::Add { words: text() },
+                written: Ok(text()),
+                undo: None,
+            },
             Action::SettingUnwritten { key: text(), why: text() },
             Action::TalkStart,
             Action::SetProjects { on: true, listed: Vec::new(), areas: Vec::new(), ideas: None },
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
+            Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetApplets { on: true, listed: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
@@ -20559,6 +20633,8 @@ mod tests {
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
             Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
             Action::ProjectUnfold { path: "/p/a".into() },
+            Action::TodoTick { line: 0 },
+            Action::TodoFold { head: "a".into() },
             Action::RoutineArm { name: "ci".into(), on: true },
             Action::RoutinesPause { on: true, now: 0 },
             Action::RoutineStop { name: "ci".into() },
@@ -21852,6 +21928,8 @@ mod tests {
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. }
                     | Action::ProjectUnfold { .. }
+                    | Action::TodoTick { .. }
+                    | Action::TodoFold { .. }
                     | Action::IdeaOpen { .. }
                     | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
@@ -21909,6 +21987,7 @@ mod tests {
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskTaskFiled { .. }
+                    | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
                     | Action::SettingUnwritten { .. }
                     | Action::HereLoad { .. }
@@ -33393,6 +33472,8 @@ mod tests {
                     Action::CalendarJoin { .. } | Action::CalendarDismiss { .. } => Some(calendar::USERS_ALONE),
                     Action::ProjectOpen { .. }
                     | Action::ProjectUnfold { .. }
+                    | Action::TodoTick { .. }
+                    | Action::TodoFold { .. }
                     | Action::IdeaOpen { .. }
                     | Action::ProjectLink { .. }
                     | Action::ProjectAdd { .. }
@@ -33450,6 +33531,7 @@ mod tests {
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskTaskFiled { .. }
+                    | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
                     | Action::SettingUnwritten { .. }
                     | Action::HereLoad { .. }

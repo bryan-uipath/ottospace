@@ -653,11 +653,12 @@
       f.appendChild(slipCtl(b, s, name));
     };
     const hint = (key, label) => { const h = el("span", "keyhint"); h.appendChild(el("kbd", null, key)); h.appendChild(document.createTextNode(" " + label)); f.appendChild(h); };
-    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act("Start here", "here"); act("Drop", "drop", keys.close); }
+    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act("Start here", "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
     for (const [task, name] of s.choices) act(name, "pick-" + task);
     if (s.offers.includes("open")) act("Open", "open");
+    if (s.offers.includes("undo")) act("Undo", "undo");
     if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !s.choices.length);
-    if (s.offers.includes("task")) act("Make it a task", "task");
+    if (!held && s.offers.includes("task")) act("Make it a task", "task");
     if (asking) act("Finish in background", "later");
     if (listening && keys.go) hint(keys.go, "ask");
     if (!held && keys.close) hint(keys.close, listening || asking ? "cancel" : "close");

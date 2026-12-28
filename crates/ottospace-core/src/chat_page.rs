@@ -76,9 +76,9 @@ pub struct AskSlip {
     pub about: Option<String>,
     /// The tasks its question may mean, each a button (`ask_bar::Offer::Pick`).
     pub choices: Vec<(crate::tasks::TaskId, String)>,
-    /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task), `open`.
+    /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task; a message's New task), `open`, `undo`.
     pub offers: Vec<&'static str>,
-    /// What Send does, as its button says it: `Start task`, `Send message`.
+    /// What Send does, as its button says it: `Start task`, `Send`.
     pub verb: &'static str,
     /// What it made, for its one reward: `go` (a task started), `idea`.
     pub cheer: Option<&'static str>,
@@ -113,6 +113,7 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
         "here" if slip.offers.contains(&"here") => Some(SlipAct::Offer(Offer::Here)),
         "open" if slip.offers.contains(&"open") => Some(SlipAct::Offer(Offer::Open)),
+        "undo" if slip.offers.contains(&"undo") => Some(SlipAct::Offer(Offer::Undo)),
         _ => {
             let task = act.strip_prefix("pick-")?.parse().ok()?;
             slip.choices.iter().any(|(id, _)| *id == task).then_some(SlipAct::Offer(Offer::Pick(task)))
