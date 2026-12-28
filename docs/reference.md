@@ -1592,7 +1592,8 @@ says so.
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
   its paths); in the second display's diff too, through its files. Under those are the change's commits, the newest first (merges left out, the last 200):
   a click on one, or `]k` and `[k` in the diff (the next one made, the one before), shows its files and what it alone changed, each with a box of its own;
-  All changes is the whole again. They are those of the pull request and base that show. A stacked pull request's list has its stack over it, `main › #683 › #684 › #685`, the one shown lit (a long one on one
+  All changes is the whole again. They are those of the pull request and base that show; the whole stack's are under a heading for each pull request, the
+  top one's first, each commit once, under the lowest that has it, and over them those of none (not pushed yet, say). A click on a heading folds it. A stacked pull request's list has its stack over it, `main › #683 › #684 › #685`, the one shown lit (a long one on one
   row: `main › … › #1723 › #1724 › … › #1730`, `8/14`, a `…`'s menu the rest), and so
   have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
   `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that

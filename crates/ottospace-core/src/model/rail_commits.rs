@@ -7,11 +7,36 @@ use super::rail_review::RAIL;
 use super::{Effect, Model};
 use crate::review::{Commit, Listing};
 
+/// A line of their list.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CommitLine {
+    /// The whole change.
+    All,
+    /// In the whole stack, over a pull request's: its number and title; none: over those of none. `picked`: the one
+    /// picked is folded under it.
+    Pr { number: Option<u32>, title: String, commits: usize, shut: bool, picked: bool },
+    /// Its place in `Model::rail_commits`.
+    Commit(usize),
+}
+
+/// What the shell is to read a change's commits from (`Model::rail_commits_asked`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommitsAsked {
+    pub root: String,
+    pub base: String,
+    /// The commit it ends at; none: `HEAD`.
+    pub head: Option<String>,
+    /// The whole stack's (`Base::layers`).
+    pub layers: Vec<(u32, String)>,
+    pub asking: u64,
+}
+
 /// The most kept.
 pub const MAX_COMMITS: usize = 200;
 
 impl Model {
-    /// The commits of the change there, the newest first; none read yet: none.
+    /// The commits of the change there, the newest first; the whole stack's by pull request, the top one's first.
+    /// None read yet: none.
     pub fn rail_commits(&self) -> &[Commit] {
         let read = self.city_change(At::Rail).and_then(|change| change.commits.as_ref());
         read.map_or(&[], |(commits, _)| commits)
@@ -29,15 +54,56 @@ impl Model {
         !self.side_rail.reading.commits_shut
     }
 
-    /// The change whose commits the shell is to read, while the code view is open: its checkout, its base, the
-    /// commit it ends at (none: `HEAD`) and its ask.
-    pub fn rail_commits_asked(&self) -> Option<(&str, &str, Option<&str>, u64)> {
+    /// The lines of their list: each pull request's under its heading while the whole stack shows.
+    pub fn rail_commit_lines(&self) -> Vec<CommitLine> {
+        let (commits, root) = (self.rail_commits(), self.empty_folder(At::Rail).unwrap_or_default());
+        let mut lines = vec![CommitLine::All];
+        if commits.iter().all(|commit| commit.pr.is_none()) {
+            lines.extend((0..commits.len()).map(CommitLine::Commit));
+            return lines;
+        }
+        let (open, now) = (self.checkout_open_prs(root).unwrap_or_default(), self.rail_commit().map(|now| &now.id));
+        let mut at = 0;
+        for group in commits.chunk_by(|a, b| a.pr == b.pr) {
+            let number = group[0].pr;
+            let shut = self.side_rail.reading.prs_shut.contains(&(root.to_string(), number));
+            let title =
+                open.iter().find(|pr| Some(pr.number) == number).and_then(|pr| pr.title.clone()).unwrap_or_default();
+            let picked = shut && group.iter().any(|commit| Some(&commit.id) == now);
+            lines.push(CommitLine::Pr { number, title, commits: group.len(), shut, picked });
+            if !shut {
+                lines.extend((at..at + group.len()).map(CommitLine::Commit));
+            }
+            at += group.len();
+        }
+        lines
+    }
+
+    /// The user's click on the heading over pull request `number`'s: folded, or open again.
+    pub(super) fn rail_commits_fold(&mut self, root: String, number: Option<u32>) {
+        let over = |line: &CommitLine| matches!(line, CommitLine::Pr { number: of, .. } if *of == number);
+        if self.rail_commit_lines().iter().any(over) {
+            let (shut, of) = (&mut self.side_rail.reading.prs_shut, (root, number));
+            if !shut.remove(&of) {
+                shut.insert(of);
+            }
+        }
+    }
+
+    /// The change whose commits the shell is to read, while the code view is open.
+    pub fn rail_commits_asked(&self) -> Option<CommitsAsked> {
         let root = self.empty_folder(At::Rail).filter(|_| self.code_open())?;
         let change = self.changes.get(root).filter(|change| !change.moved)?;
         let Listing::Read { base, .. } = &change.listing else { return None };
         // Its base may be another by now: the list for this ask first.
         let due = change.listed_of == Some(change.asking) && change.commits_of != Some(change.asking);
-        due.then_some((root, base, change.head.as_deref(), change.asking))
+        due.then(|| CommitsAsked {
+            root: root.into(),
+            base: base.clone(),
+            head: change.head.clone(),
+            layers: change.layers.clone(),
+            asking: change.asking,
+        })
     }
 
     /// The shell read them; none: git could not.
@@ -53,6 +119,9 @@ impl Model {
         change.commits = commits.map(|mut commits| {
             let cut = cut || commits.len() > MAX_COMMITS;
             commits.truncate(MAX_COMMITS);
+            // The top pull request's first, over them those of none; git's order in each.
+            let place = |commit: &Commit| change.layers.iter().position(|(number, _)| Some(*number) == commit.pr);
+            commits.sort_by_key(|commit| std::cmp::Reverse(place(commit).unwrap_or(usize::MAX)));
             (commits, cut)
         });
     }
@@ -65,6 +134,10 @@ impl Model {
         }
         self.rail_write_end(effects);
         self.side_rail.reading.commit = self.empty_folder(At::Rail).map(String::from).zip(id);
+        // Gone to under a folded heading: it opens.
+        if let Some(of) = self.empty_folder(At::Rail).map(String::from).zip(self.rail_commit().map(|now| now.pr)) {
+            self.side_rail.reading.prs_shut.remove(&of);
+        }
     }
 
     /// The commit to go to: the next, newer one (`forward`), or the one before; past those that changed no file.

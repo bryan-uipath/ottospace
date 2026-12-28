@@ -51,6 +51,8 @@ pub enum Step {
     Commit { id: Option<String> },
     /// The list of them open, or folded.
     Commits { on: bool },
+    /// In the whole stack, the heading over a pull request's commits, or over those of none: folded, or open.
+    CommitsPr { number: Option<u32> },
 }
 
 /// A line of the files, as drawn.
@@ -127,6 +129,8 @@ pub(super) struct Reading {
     /// The commit picked, of the change of a checkout; and their list folded.
     pub(super) commit: Option<(String, String)>,
     pub(super) commits_shut: bool,
+    /// The pull requests whose commits are folded, each with its checkout; none: those of none.
+    pub(super) prs_shut: BTreeSet<(String, Option<u32>)>,
 }
 
 impl Default for Reading {
@@ -146,6 +150,7 @@ impl Default for Reading {
             listed: false,
             commit: None,
             commits_shut: false,
+            prs_shut: BTreeSet::new(),
         }
     }
 }
@@ -693,6 +698,7 @@ impl Model {
             Step::Links { show } => self.side_rail.reading.links = show,
             Step::Commit { id } => self.rail_commit_pick(id, effects),
             Step::Commits { on } => self.side_rail.reading.commits_shut = !on,
+            Step::CommitsPr { number } => self.rail_commits_fold(root, number),
             Step::City { on } | Step::Tree { on } => {
                 let reading = &mut self.side_rail.reading;
                 let kept = if matches!(step, Step::City { .. }) { &mut reading.city } else { &mut reading.tree };
@@ -757,6 +763,7 @@ impl Model {
 mod tests {
     use super::*;
     use crate::model::diff_comments::DiffComment;
+    use crate::model::rail_commits::CommitLine;
     use crate::model::side_rail::Act;
     use crate::model::{Action, Origin};
     use crate::review::Status;
@@ -1612,12 +1619,20 @@ mod tests {
     fn commit(n: usize, files: &[&str]) -> crate::review::Commit {
         let id = |n: usize| n.to_string().repeat(40);
         let files = files.iter().map(|path| File { seen: format!("{n}"), ..file(path) }).collect();
-        crate::review::Commit { id: id(n), parent: id(n - 1), subject: format!("commit {n}"), at: 1, files, cut: false }
+        crate::review::Commit {
+            id: id(n),
+            parent: id(n - 1),
+            subject: format!("commit {n}"),
+            at: 1,
+            files,
+            cut: false,
+            pr: None,
+        }
     }
 
     fn commits(m: &mut Model, commits: Vec<crate::review::Commit>) {
-        let (root, .., asking) = m.rail_commits_asked().expect("they are asked for");
-        let act = Act::Commits { root: root.into(), asking, commits: Some(commits), cut: false };
+        let of = m.rail_commits_asked().expect("they are asked for");
+        let act = Act::Commits { root: of.root, asking: of.asking, commits: Some(commits), cut: false };
         m.update(Action::SideRail(act).sent_by(Origin::System));
         assert_eq!(m.rail_commits_asked(), None, "once");
     }
@@ -1826,6 +1841,33 @@ mod tests {
         let of = m.rail_reads().unwrap().base;
         assert_eq!((Some(of.base), of.head, layers(&m)), (oid(1), oid(2), 0));
         assert_eq!((m.viewer_prs(RAIL), m.comment_spots(RAIL, None)), (Vec::new(), Vec::new()));
+        // Each pull request's under its heading, the top one's first, over them those of none.
+        std::sync::Arc::make_mut(m.changes.get_mut(APP).unwrap()).commits_of = None;
+        assert_eq!(m.rail_commits_asked().unwrap().layers.len(), 2);
+        let of = |n: usize, pr: Option<u32>| crate::review::Commit { pr, ..commit(n, &["z.md"]) };
+        commits(&mut m, vec![of(1, Some(1)), of(4, Some(2)), of(3, Some(1)), of(5, None), of(2, Some(2))]);
+        let says = |m: &Model| -> Vec<String> {
+            let line = |line| match line {
+                CommitLine::All => "all".into(),
+                CommitLine::Pr { number, commits, shut, picked, .. } => {
+                    let marks = [if shut { "+" } else { "" }, if picked { "*" } else { "" }].concat();
+                    format!("#{} {commits}{marks}", number.unwrap_or(0))
+                }
+                CommitLine::Commit(at) => m.rail_commits()[at].subject.clone(),
+            };
+            m.rail_commit_lines().into_iter().map(line).collect()
+        };
+        let all = ["all", "#0 1", "commit 5", "#2 2", "commit 4", "commit 2", "#1 2", "commit 1", "commit 3"];
+        assert_eq!(says(&m), all);
+        // Folded, the one picked is said by its heading; gone to by key, the heading opens.
+        assert_eq!(m.rail_commit().map(|commit| commit.subject.as_str()), Some("commit 2"));
+        step(&mut m, Step::CommitsPr { number: Some(2) });
+        step(&mut m, Step::CommitsPr { number: Some(1) });
+        step(&mut m, Step::CommitsPr { number: Some(9) });
+        assert_eq!(says(&m), ["all", "#0 1", "commit 5", "#2 2+*", "#1 2+"]);
+        assert_eq!(m.rail_commit_next(false), oid(1).as_deref(), "on into the one under it");
+        step(&mut m, Step::Commit { id: oid(1) });
+        assert_eq!(says(&m), ["all", "#0 1", "commit 5", "#2 2+", "#1 2", "commit 1", "commit 3"]);
         // Back to one: its commits are others.
         m.update(Action::ChangesWhole { root: APP.into(), whole: false }.sent_by(Origin::User));
         assert!(m.rail_commit().is_none() && m.rail_commits().is_empty());
