@@ -14969,11 +14969,12 @@ impl Model {
         let read = compose::read(line, listed, pointed, known);
         let typed = read.agent.clone().filter(|_| !(captures && self.box_calls(&read)));
         let agent = typed.or_else(|| self.compose_picked.agent.clone().filter(|_| captures));
+        let runner = self.agent_runner(agent.as_deref());
         // Only those the line tags: read many times a key, hundreds of skills copied each time were most of its cost.
         let tagged = |name: &str| read.skills.iter().any(|skill| skill.eq_ignore_ascii_case(name));
-        let skills = known.names.skills.iter().filter(|skill| tagged(&skill.name)).cloned().collect();
+        let loads = |skill: &&compose::SkillName| crate::skills::loads(runner, skill.runner) && tagged(&skill.name);
+        let skills = known.names.skills.iter().filter(loads).cloned().collect();
         let names = compose::Names { agents: known.names.agents.clone(), skills };
-        let names = names.loaded(self.agent_runner(agent.as_deref()));
         compose::Known { names, paths: known.paths.clone(), entries: Vec::new() }
     }
 
