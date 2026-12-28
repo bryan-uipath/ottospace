@@ -14959,9 +14959,7 @@ impl Model {
 
     /// What the box's line would file, with its pickers' choices where the line names none.
     pub(crate) fn compose_draft(&self) -> Option<Draft> {
-        let mut draft = self.draft(self.compose_line()?);
-        self.with_picks(&mut draft);
-        Some(draft)
+        self.box_read().draft
     }
 
     /// `draft`, the box's, with its pickers' choices where its line names none.
@@ -15108,6 +15106,8 @@ impl Model {
     }
 
     fn compose_taken(&self) -> Option<&Taken> {
+        // None taken: the line is not read.
+        self.taken_named()?;
         self.box_read().compose_taken()
     }
 
@@ -15766,7 +15766,7 @@ impl Model {
     /// The path of the repository the box's line names, else its picker's: where its `./` paths
     /// and skills are read.
     pub fn compose_repo(&self) -> Option<String> {
-        self.compose_draft()?.repo.and_then(|name| self.repo_named(&name))
+        self.box_read().compose_repo()
     }
 
     /// A task's tags as one line: `#canvas · >app · @claude · 2 paths · 1 skill`.

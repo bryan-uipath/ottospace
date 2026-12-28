@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::ops::Deref;
 
 use super::call_box::BoxCall;
-use super::pickers::{Badge, Choices, HERE, Shown};
+use super::pickers::{Attached, Badge, Choices, HERE, Shown};
 use super::rounds::and;
 use super::worktrees::{NewWorktree, WorktreeChoice, paths};
 use super::*;
@@ -18,7 +18,7 @@ pub struct BoxRead<'a> {
     /// What the line alone says.
     line: Option<Draft>,
     /// With the pickers' choices: `Model::compose_draft`.
-    draft: Option<Draft>,
+    pub(super) draft: Option<Draft>,
     plan: OnceCell<Option<Plan>>,
     pickers: OnceCell<Vec<char>>,
     worktree: OnceCell<Option<NewWorktree>>,
@@ -159,7 +159,7 @@ impl<'a> BoxRead<'a> {
         Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
     }
 
-    fn compose_repo(&self) -> Option<String> {
+    pub(super) fn compose_repo(&self) -> Option<String> {
         self.draft.as_ref()?.repo.as_ref().and_then(|name| self.repo_named(name))
     }
 
@@ -206,19 +206,10 @@ impl<'a> BoxRead<'a> {
         let root = self.repo_dirs.worktrees.clone()?;
         // A routine's or agent's line is written in its folder: no worktree (`routine_draft`, `agent_draft`).
         // Nor on a worker: it runs in the folder shared there.
-        if self.compose.is_none()
-            || self.box_sends()
-            || self.compose_folder().is_some()
-            || self.compose_routine
-            || self.compose_agent.is_some()
-        {
+        if self.box_sends() || self.compose_folder().is_some() || self.compose_routine || self.compose_agent.is_some() {
             return None;
         }
         let draft = self.draft.as_ref()?;
-        // A worker's task runs in the worker's folder.
-        if self.tagged_machine(draft).is_some() {
-            return None;
-        }
         // The quick note's too: its ⌘↵ starts it.
         let starts =
             self.compose_plan().is_some_and(|plan| plan.starts || self.quick.is_some() && self.launches(&plan.agent));
@@ -350,8 +341,8 @@ impl<'a> BoxRead<'a> {
             let shown = |label: String, set: bool| Shown { mark, label, set, colour: None, badge: None, branch: None };
             Some(match mark {
                 '>' => {
-                    let (label, badge, branch) = self.place_shown(draft);
-                    Shown { badge, branch, ..shown(label, self.place_set(draft)) }
+                    let (label, badge, branch) = self.place_shown();
+                    Shown { badge, branch, ..shown(label, self.place_set()) }
                 }
                 '@' => {
                     let label = self.agent_label(&choices.agent);
@@ -373,7 +364,8 @@ impl<'a> BoxRead<'a> {
 
     /// Where the task goes, its badge and its branch: `app` (a new branch), `app` on `main`, `~/notes/`; with no worktree
     /// to choose, `app · new workspace`, `new workspace`.
-    fn place_shown(&self, draft: &compose::Draft) -> (String, Option<Badge>, Option<String>) {
+    fn place_shown(&self) -> (String, Option<Badge>, Option<String>) {
+        let draft = self.draft.as_ref();
         let choice = self.compose_worktree();
         let (dir, branch) = self.compose_plan().map_or((None, None), |plan| (plan.dir, plan.branch));
         // Both by the repository, also from a worktree of it: the branch says which checkout.
@@ -393,14 +385,23 @@ impl<'a> BoxRead<'a> {
         }
         let place = match () {
             // An agent's or routine's own folder is no choice to show.
-            _ if self.compose_agent.is_some() || self.compose_routine && draft.repo.is_none() => None,
-            _ if draft.machine.is_some() => Some(draft.repo.clone().unwrap_or_else(|| "pick a folder".into())),
+            _ if self.compose_agent.is_some()
+                || self.compose_routine && draft.is_none_or(|draft| draft.repo.is_none()) =>
+            {
+                None
+            }
+            _ if self.box_sends() => {
+                Some(draft.and_then(|draft| draft.repo.clone()).unwrap_or_else(|| "pick a folder".into()))
+            }
             // With no place, a project's task works in its notes: said here alone, never in the state's plan.
             _ => dir.or_else(|| {
-                draft.project.as_deref().and_then(|name| self.project_home(name)).map(|_| "its notes folder".into())
+                draft
+                    .and_then(|draft| draft.project.as_deref())
+                    .and_then(|name| self.project_home(name))
+                    .map(|_| "its notes folder".into())
             }),
         };
-        let folder = place.is_some() && branch.is_none() && draft.machine.is_none();
+        let folder = place.is_some() && branch.is_none() && !self.box_sends();
         let label = match (place, self.compose_where()) {
             (Some(place), Some(goes)) if choice.is_none() => format!("{place} · {goes}"),
             (Some(place), _) => place,
@@ -411,15 +412,27 @@ impl<'a> BoxRead<'a> {
     }
 
     /// Where it goes is the user's choice, not the box's default.
-    pub(super) fn place_set(&self, draft: &compose::Draft) -> bool {
+    pub(super) fn place_set(&self) -> bool {
         let stays = self.compose_where().is_some() && !self.compose_worktree;
         // One a machine fills in is not the user's.
-        let named = draft.machine.is_none() && draft.repo.is_some() || self.compose_picked.repo.is_some();
+        let named = !self.box_sends() && self.draft.as_ref().is_some_and(|draft| draft.repo.is_some())
+            || self.compose_picked.repo.is_some();
         stays || named || self.compose_picked.no_repo || self.compose_folder().is_some()
     }
 
     pub(super) fn compose_offers_project(&self) -> bool {
         self.any_project() || self.draft.as_ref().is_some_and(|draft| draft.project.is_some())
+    }
+
+    pub fn compose_attached(&self) -> Vec<Attached> {
+        if self.compose.is_none() {
+            return Vec::new();
+        }
+        let pills = self.quick_pills().unwrap_or_default().iter().map(|pill| Attached::Pill(pill.kind()));
+        let folder = self.compose_folder().map(|_| Attached::Folder);
+        let snapshots = self.capture.iter().flat_map(|draft| &draft.materials).map(|m| Attached::Snapshot(m.n));
+        let images = (0..self.compose_images().len()).map(Attached::Image);
+        pills.chain(folder).chain(snapshots).chain(images).collect()
     }
 
     pub fn compose_tip(&self) -> Option<String> {

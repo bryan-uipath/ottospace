@@ -175,7 +175,7 @@ impl Workspace {
             colour: shown.colour.map(|c| chat_page::css(ottospace_core::theme::identity(Some(c)))),
         });
         // Pasted images are `images`, each with its thumbnail.
-        let attached = m.compose_attached().into_iter().filter(|a| !matches!(a, Attached::Image(_)));
+        let attached = read.compose_attached().into_iter().filter(|a| !matches!(a, Attached::Image(_)));
         let chips = attached.map(|attached| BoxChip {
             id: attached.id(),
             text: self.attached_text(&attached),

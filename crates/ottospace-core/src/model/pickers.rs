@@ -185,7 +185,8 @@ impl Model {
     /// The box says where: a place or a machine chosen, or any `>word` in its line (a pick would remove it).
     pub(crate) fn compose_place_said(&self) -> bool {
         let tagged = self.compose_untagged('>').is_some_and(|text| self.compose_line() != Some(&text));
-        tagged || self.compose_draft().is_some_and(|draft| draft.machine.is_some() || self.box_read().place_set(&draft))
+        let read = self.box_read();
+        tagged || read.draft.is_some() && (read.box_sends() || read.place_set())
     }
 
     /// The colour Agents gives it; none for a plain runner that is not the default.
@@ -209,14 +210,7 @@ impl Model {
 
     /// What the box's task will point at, in the order drawn.
     pub fn compose_attached(&self) -> Vec<Attached> {
-        if self.compose.is_none() {
-            return Vec::new();
-        }
-        let pills = self.quick_pills().unwrap_or_default().iter().map(|pill| Attached::Pill(pill.kind()));
-        let folder = self.compose_folder().map(|_| Attached::Folder);
-        let snapshots = self.capture.iter().flat_map(|draft| &draft.materials).map(|m| Attached::Snapshot(m.n));
-        let images = (0..self.compose_images().len()).map(Attached::Image);
-        pills.chain(folder).chain(snapshots).chain(images).collect()
+        self.box_read().compose_attached()
     }
 
     /// The heading over row `at` of the open list: the user's agents, then the runners alone.
