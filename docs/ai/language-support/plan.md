@@ -137,7 +137,7 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | # | What | Proof |
 |---|---|---|
 | A0 | Done: the spike above | |
-| A1 | `ottospace-lsp`: start, sync, stop. Several folders to one server. Not wired | a fake server: late, crashed, wrong, UTF-16 |
+| A1 | `ottospace-lsp`: start, sync, stop. Several folders to one server. Not wired. Built | a fake server: late, crashed, wrong, UTF-16 |
 | A2 | **Hover, for TypeScript**: the server's path in settings, trust, the memory limit | e2e with the fake; pictures |
 | A3 | **Go to definition**, and back by the jumps vim's keys have | e2e |
 | A3b | **Rust**, on the same: one server for a repository's worktrees | memory with two worktrees |

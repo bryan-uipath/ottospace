@@ -4747,6 +4747,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ottospace-lsp"
+version = "0.1.0"
+dependencies = [
+ "ottospace-agents",
+ "serde_json",
+]
+
+[[package]]
 name = "ottospace-mac"
 version = "0.1.0"
 dependencies = [

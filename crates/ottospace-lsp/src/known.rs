@@ -1,0 +1,74 @@
+//! The servers we know how to start: a program's arguments and the files it reads. Its path is the
+//! user's to give.
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+/// How one server is started.
+pub struct Known {
+    pub name: &'static str,
+    pub args: &'static [&'static str],
+    /// A file's extension and the protocol's name for its language.
+    languages: &'static [(&'static str, &'static str)],
+    options: fn() -> Value,
+}
+
+impl Known {
+    /// Its own settings, sent as it starts.
+    pub fn options(&self) -> Value {
+        (self.options)()
+    }
+
+    /// The protocol's name for `file`'s language; none for one it does not read.
+    pub fn language(&self, file: &Path) -> Option<&'static str> {
+        let extension = file.extension()?.to_str()?;
+        self.languages.iter().find(|(of, _)| *of == extension).map(|(_, language)| *language)
+    }
+}
+
+/// TypeScript 7 or later: its compiler is its server.
+pub const TYPESCRIPT: Known = Known {
+    name: "typescript",
+    args: &["--lsp", "--stdio"],
+    languages: &[
+        ("ts", "typescript"),
+        ("mts", "typescript"),
+        ("cts", "typescript"),
+        ("tsx", "typescriptreact"),
+        ("js", "javascript"),
+        ("mjs", "javascript"),
+        ("cjs", "javascript"),
+        ("jsx", "javascriptreact"),
+    ],
+    options: || Value::Null,
+};
+
+/// Runs none of the repository's code (build scripts, proc macros) and indexes nothing ahead: a
+/// third of the memory, measured in the plan.
+pub const RUST: Known = Known {
+    name: "rust-analyzer",
+    args: &[],
+    languages: &[("rs", "rust")],
+    options: || {
+        json!({
+            "checkOnSave": false,
+            "cachePriming": { "enable": false },
+            "cargo": { "buildScripts": { "enable": false } },
+            "procMacro": { "enable": false },
+        })
+    },
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_read_by_the_server_of_its_language() {
+        assert_eq!(TYPESCRIPT.language(Path::new("/a/b.tsx")), Some("typescriptreact"));
+        assert_eq!(TYPESCRIPT.language(Path::new("/a/b.rs")), None);
+        assert_eq!(RUST.language(Path::new("/a/b.rs")), Some("rust"));
+        assert_eq!(RUST.language(Path::new("/a/Makefile")), None);
+    }
+}
