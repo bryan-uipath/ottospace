@@ -42,8 +42,20 @@ impl Workspace {
 
     /// A sneak label of the code view here: what its control's click does.
     pub(crate) fn code_click(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
-        if !self.model.code_here() {
-            return;
+        let press = match name {
+            "code" => Some(Press::Code),
+            "grid" => Some(Press::Grid),
+            "comment" => Some(Press::Comment),
+            "new-task" => Some(Press::NewTask),
+            "pin" => Some(Press::Pin),
+            _ => name.strip_prefix("app-").and_then(|at| at.parse().ok()).map(Press::App),
+        };
+        if let Some(press) = press {
+            return self.side_rail_pressed(press);
+        }
+        if let Some(part) = name.strip_prefix("stack:") {
+            let root = self.model.empty_folder(At::Rail).map(String::from);
+            return root.into_iter().for_each(|root| self.stack_click(root, At::Rail, part, window, cx));
         }
         let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
         let line = |at: usize| match self.model.rail_lines().into_iter().nth(at)? {

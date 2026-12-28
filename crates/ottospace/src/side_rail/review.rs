@@ -315,7 +315,7 @@ impl Workspace {
     }
 
     pub(super) fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
-        (test_run() || self.model.code_here()).then(|| self.controls.mark(format!("side-rail:{id}")))
+        Some(self.controls.mark(format!("side-rail:{id}")))
     }
 
     /// The files' column, far from the rail, and beside it the city; or a file's diff, the city a map over the

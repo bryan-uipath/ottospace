@@ -55,6 +55,9 @@ enum Press {
     Pin,
 }
 
+/// Its panels whose controls sneak mode labels: the rail, and the code view.
+const LABELLED: [usize; 2] = [0, 6];
+
 /// A cell's side, the room above and below the cells, the grip's height, and the gap under each.
 const CELL: f32 = side_rail::CELL as f32;
 const PAD: f32 = 8.;
@@ -648,7 +651,8 @@ impl Workspace {
         }
         let (hovered, share) = (self.side_rail.hovered, self.side_rail.share);
         let drawn = format!(
-            "{shown:?} {target:?} {} {hovered:?} {share:.2} {} {} {:?} {:?} {:?} {}",
+            "{:?} {shown:?} {target:?} {} {hovered:?} {share:.2} {} {} {:?} {:?} {:?} {}",
+            self.model.sneak.as_ref().map(|sneak| &sneak.typed),
             self.model.comment.is_some(),
             self.side_rail.held.is_some(),
             self.layout_panel_drawn(),
@@ -734,6 +738,10 @@ impl Workspace {
             let says = div().px_4().py_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(says);
             return area.child(says).into_any_element();
         }
+        if LABELLED.contains(&at) {
+            let open = LABELLED.iter().filter_map(|at| Some(self.side_rail.panels[*at].handle()?.window_id()));
+            self.controls.begin_beside(window, &open.collect::<Vec<_>>());
+        }
         let view = match at {
             2 => self.side_rail_beside(f32::from(window.viewport_size().height)),
             3 => self.side_rail_box_view(window, cx),
@@ -749,15 +757,39 @@ impl Workspace {
             9 => self.side_rail.surge.as_mut().and_then(|surge| surge.view(window)),
             _ => self.side_rail_view(f32::from(window.viewport_size().height), window, cx),
         };
+        let window_id = window.window_handle().window_id();
+        let place = self.side_rail_labelled().into_iter().find(|(of, _)| *of == window_id);
+        let labels = self.model.sneak.as_ref().zip(place).map(|(sneak, (_, at))| crate::sneak::labels(sneak, Some(at)));
         if at == 6 {
             // As the workspace's root: the diff's keys, and a comment's field, while it has the focus.
             window.focus(&self.focus);
             let keys = div().size_full().track_focus(&self.focus).text_color(rgb(theme::TEXT));
             let keys = keys.on_key_down(cx.listener(|this, event, window, cx| this.rail_diff_key(event, window, cx)));
-            return keys.children(view).into_any_element();
+            return keys.children(view).children(labels).into_any_element();
         }
         // A panel has no workspace around it to take the colour of its text from: it would be black.
-        div().size_full().text_color(rgb(theme::TEXT)).children(view).into_any_element()
+        div().size_full().text_color(rgb(theme::TEXT)).children(view).children(labels).into_any_element()
+    }
+
+    /// Its windows whose controls sneak mode labels, while the user sees them: each and its top left on the
+    /// display. The rail itself, out; the code view, no app over it.
+    pub(crate) fn side_rail_labelled(&self) -> Vec<(gpui::WindowId, [f64; 2])> {
+        let Some(rail) = self.model.side_rail() else { return Vec::new() };
+        let screen = self.model.displays()[rail.display].frame;
+        let seen = |at: usize| if at == 6 { self.model.side_rail_code_seen() } else { rail.out };
+        let place = |at: usize| {
+            let panel = &self.side_rail.panels[at];
+            let (handle, frame) = panel.handle().zip(panel.frame())?;
+            Some((handle.window_id(), [frame.x - screen.x, frame.y - screen.y]))
+        };
+        LABELLED.into_iter().filter(|at| seen(*at)).filter_map(place).collect()
+    }
+
+    /// Something in ottospace's window was chosen: it comes forward if the code view has the keyboard.
+    pub(crate) fn side_rail_left(&mut self, cx: &mut Context<Self>) {
+        if self.side_rail.diff_keys.is_some() && self.model.rail_keys() && !self.model.code_here() {
+            self.side_rail_main_forward(cx);
+        }
     }
 
     /// In a test run: the rail over the window, at its side.
@@ -1104,6 +1136,18 @@ impl Workspace {
     /// A key in the diff's window; Esc with nothing to end gives the keyboard back, at the next tick: not one
     /// held since it closed a field.
     fn rail_diff_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Its display's labels, and ottospace's window's; or a menu one of them opened here.
+        if self.sneak_spent && event.is_held {
+            return;
+        }
+        self.sneak_spent = false;
+        if self.model.sneak.is_some() {
+            return self.sneak_key(event, window, cx);
+        }
+        let menu = self.model.row_menu().is_some_and(|(menu, _)| crate::row_menu::on_rail(&menu.row));
+        if menu && !event.keystroke.modifiers.modified() && self.row_menu_key(&event.keystroke.key, window, cx) {
+            return;
+        }
         let field = self.rail_field_keys();
         if field == Some(true) {
             return self.mark_key(event, window, cx);
@@ -1120,6 +1164,10 @@ impl Workspace {
 
     /// A ⌘ key there: ⌘C, ⌘↵ and the like; no binding of ottospace's window runs there.
     fn rail_diff_typed(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::sneak::is_own(keystroke) {
+            return self.toggle_sneak(window, cx);
+        }
+        self.shortcut_leaves_sneak(keystroke, window, cx);
         let Some(field) = self.rail_field_keys() else { return };
         let alone = keystroke.modifiers == gpui::Modifiers::command();
         match keystroke.key.as_str() {
@@ -1539,8 +1587,7 @@ impl Workspace {
                     ottospace_mac::wake::post();
                 }
             }))
-            // Sneak mode labels the main window's controls: only a test run draws the rail there.
-            .children(test_run().then(|| self.controls.mark(format!("side-rail:{id}"))))
+            .child(self.controls.mark(format!("side-rail:{id}")))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, _, _| {
                 // Carried, and back where it was: no click.

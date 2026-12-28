@@ -31,6 +31,8 @@ struct View {
     at: usize,
     /// A redraw is on its way (`backdrop_told`).
     waits: bool,
+    /// Sneak mode's labels are on it.
+    sneaks: bool,
 }
 
 impl Render for View {
@@ -52,9 +54,13 @@ impl Render for Backdrop {
 }
 
 /// The workspace changed: the backdrop is drawn again, a little later while the person types in the main window,
-/// unless its city's camera moves (`]t`).
+/// unless its city's camera moves (`]t`), or sneak mode's labels come, narrow or go.
 fn backdrop_told(view: &mut View, cx: &mut Context<View>) {
     if view.ws.upgrade().is_some_and(|ws| ws.read(cx).city_easing(At::Rail)) {
+        return cx.notify();
+    }
+    let sneaks = view.ws.upgrade().is_some_and(|ws| ws.read(cx).model.sneak.is_some());
+    if std::mem::replace(&mut view.sneaks, sneaks) || sneaks {
         return cx.notify();
     }
     if view.waits {
@@ -216,7 +222,7 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
                 cx.observe(&ws, move |view, _, cx| if backdrop { backdrop_told(view, cx) } else { cx.notify() })
                     .detach();
             }
-            View { ws: view, draw, at, waits: false }
+            View { ws: view, draw, at, waits: false, sneaks: false }
         })
     };
     let handle: Option<AnyWindowHandle> = if backdrop {

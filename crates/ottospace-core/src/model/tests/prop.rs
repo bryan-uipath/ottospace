@@ -1345,6 +1345,7 @@ impl Gen<'_> {
         let n = if self.rng.one_in(40) { 400 } else { self.rng.below(7) };
         let place = |g: &mut Self| g.rng.pick(&[0., 20., 30., 150., -4., f64::NAN, f64::INFINITY]);
         let target = |g: &mut Self, i: usize| Target {
+            beside: false,
             frame: Frame { x: place(g), y: place(g), w: place(g), h: place(g) },
             source: match g.rng.below(8) {
                 0 => Source::App { pane: g.pane(), path: vec![0, i], role: "AXButton".into(), at: Frame::default() },
@@ -14701,7 +14702,7 @@ fn a_tab_opened_by_another_leaves_the_chat_typed_in() {
 #[test]
 fn a_notice_said_ends_no_sneak_mode() {
     let frame = Frame { x: 0.0, y: 0.0, w: 20.0, h: 20.0 };
-    let target = Target { frame, source: Source::Own { id: "c0".into() }, clip: None, key: None };
+    let target = Target { beside: false, frame, source: Source::Own { id: "c0".into() }, clip: None, key: None };
     let notice = crate::notice::Notice { kind: crate::notice::Kind::Told, text: "p1".into() };
     replay(&[Action::Sneak { targets: vec![target] }.into(), by(Origin::User, Action::NoticeSaid { notice, at: 1 })])
         .unwrap();
@@ -14741,6 +14742,7 @@ fn back_from_the_rail_under_the_inspector_shows_the_conversation() {
 #[test]
 fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
     let own = |id: &str, x: f64| Target {
+        beside: false,
         frame: Frame { x, y: 0., w: 20., h: 20. },
         source: Source::Own { id: id.into() },
         clip: None,
@@ -14773,6 +14775,7 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
 #[test]
 fn one_key_never_presses_in_an_app() {
     let own = Target {
+        beside: false,
         frame: Frame { x: 0., y: 0., w: 20., h: 20. },
         source: Source::Own { id: "c0".into() },
         clip: None,
@@ -16242,6 +16245,7 @@ fn seed_42928_a_pen_round_ends_with_its_tab_put_away() {
     let slack =
         Kind::App { window: 7, title: "general".into(), bundle: Some("com.slack".into()), name: "Slack".into() };
     let target = Target {
+        beside: false,
         frame: Frame { x: 0.0, y: 20.0, w: -4.0, h: 0.0 },
         source: Source::Own { id: "rail:apps".into() },
         clip: None,
@@ -17832,36 +17836,42 @@ fn seed_1136_a_refused_app_open_of_the_users_ends_no_sneak_mode() {
         Action::SneakEnter {
             targets: vec![
                 Target {
+                    beside: false,
                     frame: Frame { x: f32::INFINITY as _, y: 30.0, w: 20.0, h: f32::INFINITY as _ },
                     source: Source::Own { id: "@zǅ/src/export,".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 150.0, y: 0.0, w: 20.0, h: 150.0 },
                     source: Source::Own { id: "compose-start".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
                     source: Source::Own { id: "pane:1".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: -4.0, y: 20.0, w: 0.0, h: f32::NAN as _ },
                     source: Source::Own { id: "rail:apps".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 150.0, y: f32::NAN as _, w: f32::NAN as _, h: -4.0 },
                     source: Source::Own { id: "$s/\r\n>".into() },
                     clip: None,
                     key: Some(Shortcut::Drawn),
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
                     source: Source::Own { id: "tab:1".into() },
                     clip: None,

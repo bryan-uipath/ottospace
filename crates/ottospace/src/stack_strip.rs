@@ -1,7 +1,7 @@
 //! A stack over a review list, or over the second display's files: `main › #683 › #684`, the one that shows lit, a
 //! click on another shows it; and its base, a menu. `Model::stack_strip`. Design: `docs/ai/review/stacks.md`.
 
-use gpui::{AnyElement, Context, ElementId, MouseDownEvent, canvas, div, prelude::*, px};
+use gpui::{AnyElement, Context, ElementId, MouseDownEvent, Window, canvas, div, prelude::*, px};
 use ottospace_core::changes::{Bit, Chip, Place, fold};
 use ottospace_core::model::city::At;
 use ottospace_core::model::stack_fetch::Fetch;
@@ -48,6 +48,33 @@ impl Workspace {
         let base = (self.model.base_label(root).chars().count() as f32 * 6.).min(120.);
         let bits = fold(&widths, me, DOTS + SEP, wide + SEP - BASE - PLACE - base, PLACE);
         (chips, bits)
+    }
+
+    /// What a click on a strip's `part` does, by its label: `pr:2` (by place), `fold:1:5`, `base`, `base:0` (its
+    /// open menu's row), `fetch`.
+    pub(crate) fn stack_click(&mut self, root: String, at: At, part: &str, window: &Window, cx: &mut Context<Self>) {
+        let menu = match part.split_once(':') {
+            None if part == "base" => MenuOf::ReviewBase(at),
+            None if part == "fetch" => {
+                self.dispatch(Action::StackFetch { root }, self.input, window, cx);
+                return;
+            }
+            Some(("base", row)) => return self.row_menu_choose(row.parse().ok(), window, cx),
+            Some(("fold", run)) => {
+                let run = run.split_once(':').and_then(|(from, to)| Some((from.parse().ok()?, to.parse().ok()?)));
+                let Some((from, to)) = run else { return };
+                MenuOf::ReviewStack(at, from, to)
+            }
+            Some(("pr", n)) => {
+                let chip = n.parse().ok().and_then(|n| self.model.stack_strip(&root).into_iter().nth(n));
+                if let Some(number) = chip.and_then(|chip| chip.number) {
+                    self.dispatch(Action::ChangesPr { root, number: Some(number) }, self.input, window, cx);
+                }
+                return;
+            }
+            _ => return,
+        };
+        self.open_row_menu(menu, true, window, cx);
     }
 
     /// The strip of the checkout at `root`; none unless its pull request is stacked, or what was picked there

@@ -31515,7 +31515,14 @@ fn a_review_is_posted_from_the_second_displays_diff() {
     for (id, chip) in drawn["threads"]["chips"].as_object().unwrap() {
         assert!(chip[0].as_f64().unwrap() + chip[2].as_f64().unwrap() <= rail.into(), "{id} is under the rail: {chip}");
     }
-    otto.user_click(centre(&drawn["tray"]["submit"]));
+    // By its sneak label, as the rail's own and the city's are.
+    let label = |id: &str| otto.user_key(&letters(&sneak(&otto).1[id]));
+    label("side-rail:pin");
+    until("the rail pinned", &|s| s["side_rail"]["pinned"] == true);
+    label("side-rail:list");
+    until("the files as a list", &|s| s["rail_review"]["tree"] == false);
+    let submit = sneak(&otto).1.into_iter().find(|(id, _)| id.starts_with("tray:submit:")).expect("its label");
+    otto.user_key(&letters(&submit.1));
     until("asked first", &|s| s["state"]["confirm"]["review"] == json!({"number": 5, "comments": 1}));
     assert!(!root.join("posted.done").exists());
     otto.user_key("cmd-enter");
