@@ -839,7 +839,12 @@ review the export PR >canvas-app @codex $code-review /src/export
   Ask, and a say from a device that may not both steer and start, have no such tools: on Codex a new thread of
   `codex app-server` each, with Ask's two look-ups or nothing: no shell, file, web, MCP server, hook or
   `AGENTS.md`. A Codex too old for that (0.179 has it), signed out or missing says so on Ask's card; Claude
-  is never asked in its place. `@bob` starts that runner and model, told those instructions:
+  is never asked in its place. Before it is asked, Taloplex itself searches your tasks, done ones too, for your
+  words: the closest titles go with the ask, and when you ask something or speak of a task ("the one about the
+  token cache"), so does the brief of one or two that match well (`Found <title>` on the card). After a brief
+  whatever it would do waits for your ↵. A question starts no task: with no answer the card says so and
+  offers Make it a task; "can you fix the login?" is a request, and what may be either waits for ↵.
+  `@bob` starts that runner and model, told those instructions:
   Claude Code's system prompt (`--append-system-prompt`), Codex's developer message
   (`-c developer_instructions=…`), again when its session goes on. `$skill` offers that runner's
   skills; its `@` row says what it starts (`saved agent · codex gpt-6-astra`). The files are read

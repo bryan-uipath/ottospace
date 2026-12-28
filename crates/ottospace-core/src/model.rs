@@ -7319,6 +7319,7 @@ pub mod zones;
 
 pub mod ask_bar;
 pub mod ask_here;
+mod ask_search;
 pub mod call_box;
 pub mod crumbs;
 mod cursors;
@@ -7407,6 +7408,7 @@ pub mod pr_comments;
 pub mod pr_post;
 mod profile_rules;
 pub mod program_edit;
+mod question;
 pub mod quick;
 pub mod quick_look;
 pub mod quit;
