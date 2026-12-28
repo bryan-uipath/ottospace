@@ -2768,17 +2768,24 @@ pub enum Action {
         root: String,
         number: Option<u32>,
     },
+    /// The change of the checkout at `root` is its whole stack's, as one, or one pull request's again.
+    ChangesWhole {
+        root: String,
+        whole: bool,
+    },
     /// Fetch stack: what of the stack at `root` is not on this Mac, fetched. Only the user's.
     StackFetch {
         root: String,
     },
-    /// What of the stack at `root` is here (`Model::stack_asks`): how many commits are `missing`, and the refs of
+    /// What of the stack at `root` is here (`Model::stack_asks`): the commits `missing`, and the refs of
     /// ours. The shell's alone.
     StackSeen {
         root: String,
         stack: stack_fetch::Stack,
-        missing: usize,
+        missing: Vec<String>,
         refs: Vec<String>,
+        /// Those of `Stack::on`, by place, that lack the commit they are on.
+        behind: Vec<usize>,
     },
     /// `Effect::StackFetch` ended; `why` it failed. The shell's alone.
     StackFetched {
@@ -2793,7 +2800,7 @@ pub enum Action {
         quote: Vec<String>,
         lines: Option<[u32; 2]>,
         /// Those as a pull request's, at its commit (`pr_threads::spot`).
-        on: Option<crate::pr_threads::Lines>,
+        on: Option<pr_post::On>,
     },
     /// Where viewer `pane`'s comments are after a read (`Effect::CommentsAnchor`): found again by
     /// their quote, or outdated. The shell's alone.
@@ -5229,6 +5236,7 @@ impl Action {
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::ChangesWhole { .. }
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
@@ -5545,6 +5553,7 @@ impl Action {
             | Action::TodoFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::ChangesWhole { .. }
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
@@ -10528,7 +10537,10 @@ impl Model {
                 && matches!(
                     action,
                     Action::DiffCommentNow
-                        | Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }
+                        | Action::Thread {
+                            act: threads::ThreadAct::To(_) | threads::ThreadAct::Pr(_) | threads::ThreadAct::Tall,
+                            ..
+                        }
                 ));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
@@ -10796,6 +10808,8 @@ impl Model {
                 let filed = newest(self).filter(|id| Some(*id) > was);
                 self.comments_boxed(boxed, &line, filed);
             }
+            // Why there is no whole stack, to the user who asked alone.
+            _ if !user && matches!(action, Action::ChangesWhole { .. }) => self.act(action, &mut Vec::new()),
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -13077,8 +13091,11 @@ impl Model {
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { root, base } => self.pick_base(&root, base),
             Action::ChangesPr { root, number } => self.pick_pr(&root, number),
+            Action::ChangesWhole { root, whole } => self.pick_whole(&root, whole, effects),
             Action::StackFetch { root } => self.fetch_stack(root, effects),
-            Action::StackSeen { root, stack, missing, refs } => self.stack_seen(root, stack, missing, refs),
+            Action::StackSeen { root, stack, missing, refs, behind } => {
+                self.stack_seen(root, stack, missing, refs, behind, effects)
+            }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
@@ -19842,6 +19859,7 @@ mod tests {
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
         Action::ChangesPr { .. },
+        Action::ChangesWhole { .. },
         Action::StackFetch { .. },
         Action::StackSeen { .. },
         Action::StackFetched { .. },
@@ -20642,8 +20660,15 @@ mod tests {
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { root: text(), base: None },
             Action::ChangesPr { root: text(), number: None },
+            Action::ChangesWhole { root: text(), whole: true },
             Action::StackFetch { root: text() },
-            Action::StackSeen { root: text(), stack: Default::default(), missing: 0, refs: Vec::new() },
+            Action::StackSeen {
+                root: text(),
+                stack: Default::default(),
+                missing: Vec::new(),
+                refs: Vec::new(),
+                behind: Vec::new(),
+            },
             Action::StackFetched { root: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },

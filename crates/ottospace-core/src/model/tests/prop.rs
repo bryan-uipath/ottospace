@@ -3165,6 +3165,8 @@ const MAKERS: &[Make] = &[
             ThreadAct::To(Audience::Me),
             ThreadAct::To(Audience::Agent),
             ThreadAct::To(Audience::Pr),
+            ThreadAct::Pr(7),
+            ThreadAct::Pr(8),
             ThreadAct::Tall,
             ThreadAct::WriteUp,
         ]);
@@ -3175,6 +3177,7 @@ const MAKERS: &[Make] = &[
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
     |g| Action::ChangesPr { root: g.name(DIRS), number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
+    |g| Action::ChangesWhole { root: g.name(DIRS), whole: g.rng.coin() },
     |g| Action::StackFetch { root: g.name(DIRS) },
     |g| {
         use crate::review::ours_pr;
@@ -3184,7 +3187,10 @@ const MAKERS: &[Make] = &[
         let ours =
             stack.prs.iter().map(|(oid, branch)| ours_pr(oid, branch)).chain([ours_pr(&"9".repeat(40), &stack.root)]);
         let refs = if g.rng.coin() { ours.collect() } else { Vec::new() };
-        Action::StackSeen { root, stack, missing: g.rng.below(3) as usize, refs }
+        // One past the end too.
+        let behind = (0..=stack.on.len()).filter(|_| g.rng.coin()).collect();
+        let missing = stack.prs.iter().filter(|_| g.rng.coin()).map(|(oid, _)| oid.clone()).collect();
+        Action::StackSeen { root, stack, missing, refs, behind }
     },
     |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
     |g| {
@@ -6568,6 +6574,8 @@ fn check(m: &Model) -> Result<(), String> {
         let base = pick.base.is_none() || m.base_choices(root).iter().any(|c| c.base == pick.base);
         let pr = pick.pr.is_none() || m.shown_pr(root).map(|pr| pr.number) == pick.pr;
         ensure!(!read || (base && pr), "a pick {pick:?} that is no choice at {root}");
+        let whole = m.whole_at(root).is_some_and(|line| line.len() > 1 && pick.base.is_none());
+        ensure!(!read || !pick.whole || whole, "the whole of no stack at {root}: {pick:?}");
         ensure!(m.repo_listed(root), "a pick at {root}, which Repos does not list");
     }
     // Workbooks: each is one file, named by its id, that reads back as it was written.
@@ -8956,7 +8964,7 @@ impl Run {
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Who sees a comment being typed, and its box's height, are its own field's.
-        let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Tall, .. });
+        let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Pr(_) | ThreadAct::Tall, .. });
         let mark_own = mark_own || (typing && shows);
         // Or it is typed in the editor.
         let mark_own = mark_own || (comment_edited && action.edits_comment());

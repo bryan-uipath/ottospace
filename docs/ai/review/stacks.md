@@ -3,7 +3,7 @@
 Bryan, 2026-12-27: "jump between PRs in a stack, and control which other PR or base we're comparing with"; "an option to
 combine the entire stack into one change"; a comment there goes to "the most recent PR in the stack that changed that line".
 
-Mockup: [stacks-mockup.html](stacks-mockup.html). Step 1 is built. Builds on [plan.md](plan.md), the Changes section's menus
+Mockup: [stacks-mockup.html](stacks-mockup.html). Steps 1 to 3 are built, and of 4 all but one Submit for several. Builds on [plan.md](plan.md), the Changes section's menus
 (`changes::stack`, `changes::choices`) and `pr_post`.
 
 ## Decided (Bryan, 2026-12-27)
@@ -16,19 +16,19 @@ Mockup: [stacks-mockup.html](stacks-mockup.html). Step 1 is built. Builds on [pl
 
 ## What the user sees
 
-- **Strip**, over the files: `main › #683 › #684 › #685`, then **One PR | Whole stack**. The pull request shown is lit; in
+- **Strip**, over the files: `main › #683 › #684 › #685`, then **One | Whole**. The pull request shown is lit; in
   Whole stack all are.
 - **A long stack** stays on one row (`changes::fold`): the one shown, its neighbours, the ends while there is room, a `…`
   for each run left out, its menu them by number and title; then where it is, `8/14`.
 - **Jump:** a click on a chip, or `]s` / `[s` up and down the stack.
-- **Switch:** the toggle, or `ga` (all; proposed). Back from the whole stack returns to the pull request you came from.
+- **Switch:** the toggle, or `ga` (all). Back from the whole stack returns to the pull request you came from.
 - **Your place is kept** on both: the same file, at the same line (carried through the layers below), else its nearest
   change. A file the other view does not change: the first one not ticked. (Between two pull requests, as built: the line at
   the top is found again by its text.)
 - **Base:** the `vs … ▾` menu as today, now on the second display and in Review.
 - **Whole stack** runs from the stack's root to its top, whichever pull request is checked out. Each change has its
   pull request's number in the gutter.
-- **Ticks** are each view's own: a file read in #684 is not read in the whole stack.
+- **Ticks** are of a file's change (`File::seen`): one read in #684 is read in the whole stack only where no other changes it.
 
 A stack that forks (two pull requests on one) follows the branch of the pull request checked out; at a fork above it,
 the menu lists each top, and Whole stack waits for a pick.
@@ -42,14 +42,16 @@ A layer is one pull request's own diff: `merge-base(parent head, head)..head`. F
 | Added or edited | The first layer that adds it, at its line there |
 | Removed | The layer that removes it, on the old side |
 | Unchanged | The topmost layer with it in a hunk |
-| Several lines | The topmost owner among them, trimmed to its hunk |
+| Several lines | The topmost owner among them, trimmed to its hunk, and to one side (added or removed) |
 | None of these | No pull request: it stays for the agent, or a note |
 
 A line a layer leaves alone is carried to its number in the layer below; a rename is followed (`Patch::from`). Pure, in
 the core, on `review::Patch`. It gives a `pr_post::Spot`, which already names its pull request, commit, path and lines.
 
 The box says where before a word is typed (`→ #684`). `⇥` goes round everyone who may hear it, as today: Agent, Note, then
-each pull request with that line in a hunk, the topmost first (Bryan, 2026-12-27). It starts where it does today: the
+each pull request with that line in a hunk: those that changed it, then those that only show it, the topmost first
+(Bryan, 2026-12-27). Kept, the comment shows who it is for, `→ PR #684`: a click, or `⇥`, changes it until it is posted
+(Bryan, 2026-12-28). It starts where it does today: the
 pull request on another's stack, the agent on your own. A pull request that only re-indents a line owns it, so the pick
 matters.
 
@@ -62,7 +64,8 @@ Tried on this repository's open stacks (2026-12-27, a throwaway script):
 | #1717, #1732, #1735 (in step) | 2,955 | 2,949 | 0 |
 | #1711 to #1714 (#1712 lacks #1711's head) | 3,486 | 2,659 | 0 |
 
-The first stack's 6 are not explained yet: slice 4 starts by finding why. Blame disagreed on 3 of its lines.
+The first stack's 6 are lines no pull request changed: a `}` and an empty line git pairs otherwise in the whole diff than
+in the layer's. They go by the unchanged line's rule. Blame disagreed on 3 of its lines.
 
 ## A stack out of step
 
@@ -107,9 +110,10 @@ user's own fetch passes it.
 1. **One pick, everywhere.** Built (`model/stack.rs`). `changes::stack` walks all the way up; the pick is the
    checkout's; the strip, `]s` `[s` and the base menu on the second display and in Review.
 2. **Fetch stack.** Built.
-3. **Whole stack, read only.** The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
+3. **Whole stack, read only.** Built (`Model::stack_line`, `layers.rs`, the shell's `stack_owners.rs`). The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
    or a note.
-4. **Comments to their pull request**, and submit to several.
+4. **Comments to their pull request.** Built (`layers::places`, `Model::seen_by`); submitted one pull request at a time.
+   Then submit to several.
 5. **Threads** of every layer.
 
 Core tests: a line edited in two layers, removed, renamed, re-indented, unchanged beside a change, a range over two

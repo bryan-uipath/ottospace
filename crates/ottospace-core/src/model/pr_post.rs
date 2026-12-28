@@ -7,7 +7,7 @@ use serde::{Serialize, Serializer};
 use super::diff_comments::DiffComment;
 use super::pr_comments::Of;
 use super::spaces::Owner;
-use super::threads::Audience;
+use super::threads::{Audience, ThreadAct};
 use super::{Confirm, Effect, Model, PaneId};
 use crate::features::Feature;
 use crate::pr_threads::Lines;
@@ -25,6 +25,19 @@ pub struct Spot {
     pub path: String,
     /// At `of.head`. None: its rows are no lines of the diff there.
     pub lines: Option<Lines>,
+    /// The text of the last of them, where it may not be the comment's last row: written on a whole stack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+/// A comment's rows as GitHub has them.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum On {
+    /// In the one pull request the diff is.
+    Pr(Lines),
+    /// In each of a whole stack that shows them, the one they are for first (`layers::places`).
+    Stack(Vec<crate::layers::Place>),
 }
 
 /// The user's answer to a thread, not posted.
@@ -142,44 +155,78 @@ impl Model {
         self.features.on(Feature::PrPost) && self.features.on(Feature::PrThreads)
     }
 
-    /// The pull request comments in viewer `pane` may go to: its threads were read there.
-    fn viewer_posts(&self, pane: PaneId) -> Option<(Of, bool)> {
-        let of = self.viewer_pr(pane).filter(|_| self.posts())?;
-        self.pr_threads.iter().find(|read| read.of == of).map(|read| (read.of.clone(), read.mine))
+    /// The pull requests comments in viewer `pane` may go to, as last read: its own, or a whole stack's.
+    fn posts_to(&self, pane: PaneId) -> Vec<&super::pr_comments::Read> {
+        let all = self.viewer_prs(pane).into_iter();
+        all.filter(|_| self.posts()).filter_map(|of| self.pr_threads.iter().find(|read| read.of == of)).collect()
     }
 
-    /// Where a comment on `lines` of viewer `pane`'s diff would be posted.
-    pub fn comment_spot(&self, pane: PaneId, lines: Option<Lines>) -> Option<Spot> {
-        let (of, _) = self.viewer_posts(pane)?;
-        let path = of.within(&self.file_path(pane)?)?.to_string();
-        Some(Spot { of, path, lines })
+    /// Where a comment on viewer `pane`'s rows, on GitHub `on`, could be posted: the one it is for first.
+    pub fn comment_spots(&self, pane: PaneId, on: Option<&On>) -> Vec<Spot> {
+        if let Some(On::Stack(places)) = on {
+            let to = self.posts_to(pane);
+            // Its own not read yet: none, never another in its place.
+            if !places.first().is_some_and(|own| to.iter().any(|read| read.of.number == own.number)) {
+                return Vec::new();
+            }
+            let spot = |place: &crate::layers::Place| {
+                let of = to.iter().find(|read| read.of.number == place.number)?.of.clone();
+                let text = Some(place.text.chars().take(super::diff_comments::MAX_COMMENT - 1).collect());
+                Some(Spot { of, path: place.path.clone(), lines: Some(place.lines), text })
+            };
+            return places.iter().filter_map(spot).collect();
+        }
+        let lines = on.and_then(|on| if let On::Pr(lines) = on { Some(*lines) } else { None });
+        let spot = || {
+            let of = self.viewer_pr(pane).and(self.posts_to(pane).first())?.of.clone();
+            let path = of.within(&self.file_path(pane)?)?.to_string();
+            Some(Spot { of, path, lines, text: None })
+        };
+        spot().into_iter().collect()
     }
 
-    /// A new comment in viewer `pane` is the pull request's unless told otherwise: another's, and not
+    /// A new comment in viewer `pane` is `of`'s unless told otherwise: another's pull request, and not
     /// a review list's page, where the agent is asked first.
-    pub(super) fn posts_first(&self, pane: PaneId) -> bool {
-        self.viewer_posts(pane).is_some_and(|(_, mine)| !mine)
+    pub(super) fn posts_first(&self, pane: PaneId, of: &Of) -> bool {
+        self.posts_to(pane).iter().any(|read| read.of == *of && !read.mine)
             && self.viewers.get(&pane).is_none_or(|view| view.record.is_none())
     }
 
     /// A comment at `spot` may be posted from viewer `pane`.
-    pub(super) fn posts_on(&self, pane: PaneId, spot: &Option<Spot>) -> bool {
-        spot.as_ref().is_some_and(|spot| spot.lines.is_some()) && self.viewer_posts(pane).is_some()
+    pub(super) fn posts_on(&self, pane: PaneId, spot: &Spot) -> bool {
+        spot.lines.is_some() && self.posts_to(pane).iter().any(|read| same_pr(&read.of, &spot.of))
+    }
+
+    /// Where thread `id` of viewer `pane` could be posted, or what is typed there: written again on other rows, theirs.
+    pub(super) fn spots_of(&self, pane: PaneId, id: u32) -> &[Spot] {
+        let quote = self.comment_quote.as_ref().filter(|quote| quote.pane == pane);
+        let quoted = quote.map_or(&[][..], |quote| &quote.spots);
+        let moves = |c: &DiffComment| self.typed_on() == Some(id) && quote.is_some_and(|quote| c.moves_to(quote.rows));
+        match self.diff_comments.iter().find(|c| c.id == id) {
+            Some(c) if !moves(c) => &c.spots,
+            _ => quoted,
+        }
     }
 
     /// Who may see thread `id` of viewer `pane`, or the new comment typed there: ⇥ goes round them.
     pub fn audiences(&self, pane: PaneId, id: u32) -> Vec<Audience> {
-        let posts = match self.diff_comments.iter().find(|c| c.id == id) {
-            Some(c) => c.github.is_none() && c.said.len() < 2 && self.posts_on(pane, &c.spot),
-            None => self.comment_quote.as_ref().is_some_and(|quote| self.posts_on(pane, &quote.spot)),
-        };
+        let c = self.diff_comments.iter().find(|c| c.id == id);
+        let posts = c.is_none_or(|c| c.github.is_none() && c.said.len() < 2)
+            && self.spots_of(pane, id).iter().any(|spot| self.posts_on(pane, spot));
         let all = [Audience::Agent, Audience::Me, Audience::Pr];
         all.into_iter().filter(|to| *to != Audience::Pr || posts).collect()
     }
 
-    /// The pull request a comment typed in viewer `pane` goes to, if that is who sees it.
-    pub fn viewer_posts_to(&self, pane: PaneId) -> Option<u32> {
-        self.viewer_posts(pane).map(|(of, _)| of.number)
+    /// Each who may see it, in the order ⇥ goes round them: a pull request by its number, the one its lines are
+    /// for first.
+    pub fn seen_by(&self, pane: PaneId, id: u32) -> Vec<ThreadAct> {
+        let spots = self.spots_of(pane, id).iter();
+        let prs = || spots.clone().filter(|spot| self.posts_on(pane, spot)).map(|spot| ThreadAct::Pr(spot.of.number));
+        let each = |to: Audience| match to {
+            Audience::Pr => prs().collect(),
+            to => vec![ThreadAct::To(to)],
+        };
+        self.audiences(pane, id).into_iter().flat_map(each).collect()
     }
 
     /// The answer to a thread, in the workspace of `c`, its comment.
@@ -317,9 +364,12 @@ impl Model {
         let (mut stays, mut why) = (Vec::new(), None);
         let mut fresh = Vec::new();
         for c in drafts.fresh {
-            let spot = c.spot.as_ref().filter(|spot| !c.outdated && spot.of.head == of.head);
+            // One gone from the whole stack's diff is still on its own pull request's lines.
+            let stands = !c.outdated || c.on_stack();
+            let spot = c.spot.as_ref().filter(|spot| stands && spot.of.head == of.head);
             if let Some((spot, lines)) = spot.and_then(|spot| Some((spot, spot.lines?))) {
-                let text = c.quote.last().map(|row| row.chars().skip(1).collect()).unwrap_or_default();
+                let quoted = || c.quote.last().map(|row| row.chars().skip(1).collect());
+                let text = spot.text.clone().or_else(quoted).unwrap_or_default();
                 fresh.push(Fresh { id: c.id, path: spot.path.clone(), lines, text, words: c.said.join("\n\n") });
                 continue;
             }
@@ -384,7 +434,10 @@ impl Model {
             (Outcome::Posted(posted), _) => posted,
         };
         // Written again since: still the user's to post.
-        let gone = |c: &DiffComment| posted.fresh.iter().any(|f| f.id == c.id && f.words == c.said.join("\n\n"));
+        // Or another's now.
+        let its = |c: &DiffComment| c.spot.as_ref().is_none_or(|spot| same_pr(&spot.of, &posted.of));
+        let same = |c: &DiffComment| posted.fresh.iter().any(|f| f.id == c.id && f.words == c.said.join("\n\n"));
+        let gone = |c: &DiffComment| its(c) && same(c);
         self.diff_comments.retain(|c| !(c.for_pr() && gone(c)));
         self.pr_replies.retain(|reply| {
             !posted
@@ -423,7 +476,6 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::super::pr_comments::tests::{HEAD, keys, placed, prs, read, thread, viewer};
-    use super::super::threads::ThreadAct;
     use super::*;
     use crate::edit::Edit;
     use crate::model::Mods;
@@ -441,8 +493,8 @@ mod tests {
         (m, pane)
     }
 
-    fn on(line: u32) -> Option<Lines> {
-        Some([(Side::Right, line); 2])
+    fn on(line: u32) -> Option<On> {
+        Some(On::Pr([(Side::Right, line); 2]))
     }
 
     /// `words` typed on row `row`, the shell's quote with it.
@@ -642,7 +694,10 @@ mod tests {
         m.update(Action::QuitCancel);
         let (going, left) = submit(&mut m);
         assert_eq!((going.of.head.as_str(), going.count(), left), (HEAD, 2, None));
-        assert_eq!((going.fresh[0].path.as_str(), Some(going.fresh[0].lines)), ("src/a.rs", on(9)));
+        assert_eq!(
+            (going.fresh[0].path.as_str(), Some(going.fresh[0].lines)),
+            ("src/a.rs", Some([(Side::Right, 9); 2]))
+        );
         // On its way: no second one, and nothing of it changes.
         keys(&mut m, "x");
         m.update(Action::ReviewSubmit);
@@ -695,7 +750,7 @@ mod tests {
         let moved = vec![Anchored { id, rows: Some([11, 11]), lines: Some([11, 11]), on: on(11), quote: vec![] }];
         m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
         let (going, _) = submit(&mut m);
-        assert_eq!((going.of.head, Some(going.fresh[0].lines)), (head, on(11)));
+        assert_eq!((going.of.head, Some(going.fresh[0].lines)), (head, Some([(Side::Right, 11); 2])));
     }
 
     /// The one new comment there is.

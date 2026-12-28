@@ -252,6 +252,9 @@ pub enum MarkInput {
         reply: bool,
         /// Who will see it.
         to: crate::model::threads::Audience,
+        /// The pull request picked, where that is one's; none: the one its lines are for.
+        #[serde(skip)]
+        pr: Option<u32>,
         /// Its field is the bigger one (⌃G).
         tall: bool,
         #[serde(skip)]
@@ -1621,8 +1624,8 @@ impl Model {
                 let (pane, typed) = (*pane, text.text().to_string());
                 self.web_address_submit(pane, &typed, effects);
             }
-            Some(MarkInput::Comment { pane, comment, reply, to, text, .. }) => {
-                let (pane, comment, reply, to, words) = (*pane, *comment, *reply, *to, text.text().to_string());
+            Some(MarkInput::Comment { pane, comment, reply, to, pr, text, .. }) => {
+                let (pane, comment, reply, to, words) = (*pane, *comment, *reply, (*to, *pr), text.text().to_string());
                 self.comment_keep(pane, comment, reply, to, &words);
                 // A read while it was written: found again.
                 self.comments_anchor_all(effects);
