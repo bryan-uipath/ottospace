@@ -13619,6 +13619,10 @@ impl Render for Workspace {
                     | Mark::ProgramEdit(..)
                     | Mark::ViewerPlus(_)
                     | Mark::AgentRow(_)
+                    // Ask's next card shows nothing until its page paints.
+                    | Mark::AskPanel
+                    | Mark::AskPillClose
+                    | Mark::AskPillLater
             )
         };
         self.marks.borrow_mut().retain(|mark, _| !drawn_anew(mark));

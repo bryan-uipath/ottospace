@@ -4995,18 +4995,19 @@ esac
 fn ask_steps_through_the_kept_router_started_as_it_opens() {
     use std::os::unix::fs::PermissionsExt;
     let (root, _record, mut env) = native_setup("ask-warm", &[], &[]);
-    let (kept, starts) = (root.join("kept"), root.join("starts"));
+    let (kept, starts, slow) = (root.join("kept"), root.join("starts"), root.join("slow"));
     let script = format!(
         r#"#!/bin/sh
 echo started >> '{}'
 n=0
 while IFS= read -r line; do
   n=$((n + 1))
-  case "$line" in *slow*) sleep 2 ;; esac
+  case "$line" in *slow*) i=0; until [ -e '{}' ] || [ $i -gt 300 ]; do i=$((i + 1)); sleep 0.1; done ;; esac
   printf '{{"type":"result","is_error":false,"result":"{{\\"do\\":\\"reply\\",\\"task\\":null,\\"text\\":\\"Warm reply %s\\"}}"}}\n' "$n"
 done
 "#,
-        starts.display()
+        starts.display(),
+        slow.display()
     );
     std::fs::write(&kept, script).unwrap();
     std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -5025,18 +5026,23 @@ done
         asked["ask_bar"]["keys"],
         json!({"escape": true, "enter": false, "send": false, "dismiss": true, "hold": false})
     );
+    // The page's card, not the native one that stands in for it: the answer waits for it.
+    let width = |s: &Value, step: &str| {
+        let rects = &s["ask_rects"];
+        rects["panel"][2].as_f64().filter(|_| rects["slip"]["step"] == step)
+    };
     let asking = otto.wait_for("the card drawn", |o| {
         let s = state(o);
-        let width = s["ask_rects"]["panel"].as_array().and_then(|r| r.get(2)?.as_f64())?;
-        (s["ask_bar"]["step"]["secs"].as_u64() >= Some(1)).then_some(width)
+        width(&s, "asking").filter(|_| s["ask_bar"]["step"]["secs"].as_u64() >= Some(1))
     });
+    std::fs::write(&slow, "").unwrap();
     let answered = otto.wait_for("the reply", |o| {
         let ask = state(o)["ask_bar"].clone();
         (ask["said"] == "Warm reply 1").then_some(ask)
     });
     assert_eq!(answered["step"], json!({"name": "outcome", "here": false}), "{answered}");
-    let width = state(&otto)["ask_rects"]["panel"][2].as_f64();
-    assert_eq!(width, Some(asking), "one width at every step");
+    let outcome = otto.wait_for("the reply drawn", |o| width(&state(o), "answer"));
+    assert_eq!(outcome, asking, "one width at every step");
     // The next ask: the same process, its second turn; warmed once.
     otto.call(json!({"cmd": "ask_bar", "text": "a quick one"}));
     otto.wait_for("the second reply", |o| (state(o)["ask_bar"]["said"] == "Warm reply 2").then_some(()));
@@ -5078,16 +5084,17 @@ fn an_ask_put_in_the_background_goes_on_in_a_task_of_its_own() {
     use std::os::unix::fs::PermissionsExt;
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
     let (root, _record, mut env) = native_setup("ask-moved", &fixtures, &[]);
-    let router = root.join("router");
+    let (router, answer) = (root.join("router"), root.join("answer"));
     let script = r#"#!/bin/sh
 in=$(cat)
+held() { n=0; until [ -e 'ANSWER' ] || [ $n -gt 300 ]; do n=$((n + 1)); sleep 0.1; done; }
 case "$in" in
   *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login"}' ;;
-  *'<words>tell it to hurry</words>'*) sleep 2; t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
-  *) sleep 2; echo '{"do":"reply","task":null,"text":"Nothing waits on you."}' ;;
+  *'<words>tell it to hurry</words>'*) held; t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
+  *) held; echo '{"do":"reply","task":null,"text":"Nothing waits on you."}' ;;
 esac
 "#;
-    std::fs::write(&router, script).unwrap();
+    std::fs::write(&router, script.replace("ANSWER", answer.to_str().unwrap())).unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
     let otto = launch_env("ask-moved", &env);
@@ -5099,25 +5106,31 @@ esac
     otto.call(json!({"cmd": "ask_bar", "text": "fix the login"}));
     let login = otto.wait_for("the task filed", |o| task(o, "fix the login").or_else(|| task(o, "Fix the login")));
 
-    // Esc, then ×, while it waits: cancelled, no task of its own.
+    // Esc, then ×, while it waits: cancelled, no task of its own. On the page's card: the native one, which
+    // stands in for it, may go before the click. The page says its click a moment after.
     let press = |o: &Otto, control: &str| {
-        let drawn =
-            o.wait_for("the card drawn", |o| Some(state(o)["ask_rects"][control].clone()).filter(Value::is_array));
-        o.user_click(at(rect(&drawn), 0.5, 0.5))
+        let drawn = o.wait_for("the page's card", |o| {
+            let rects = state(o)["ask_rects"].clone();
+            Some(rects[control].clone()).filter(|at| at.is_array() && rects["slip"]["step"] == "asking")
+        });
+        o.user_click(at(rect(&drawn), 0.5, 0.5));
+        o.wait_for("the card gone", |o| state(o)["ask_bar"].is_null().then_some(()));
     };
     otto.call(json!({"cmd": "ask_bar", "text": "never mind this"}));
     let gone = otto.user_key("escape");
     assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
     otto.call(json!({"cmd": "ask_bar", "text": "nor this"}));
-    let gone = press(&otto, "close");
-    assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
+    press(&otto, "close");
 
     // Background: the card goes, the ask runs on in a task; its reply lands there, done.
-    otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}));
-    let gone = press(&otto, "later");
-    assert!(gone["ask_bar"].is_null(), "{}", gone["ask_bar"]);
+    // Until its card draws, the last one's place is not said to be its.
+    let opened = otto.call(json!({"cmd": "ask_bar", "text": "what waits on me?"}))["ask_rects"].clone();
+    let (panel, shown) = (&opened["panel"], opened["slip"]["shown"] == true);
+    assert!(shown || panel.is_null() || rect(panel)[2] < 550., "{opened}");
+    press(&otto, "later");
     let moved = otto.wait_for("the ask's task", |o| task(o, "what waits on me?"));
     assert_eq!((&moved["state"], &moved["dispatched"]), (&json!("running"), &json!(true)), "{moved}");
+    std::fs::write(&answer, "").unwrap();
     otto.wait_for("the reply landed", |o| task(o, "what waits on me?").filter(|t| t["state"] == "done"));
     otto.wait_for("its toast", |o| {
         let cards = o.drawn()["toast"]["cards"].as_array().cloned().unwrap_or_default();
@@ -5127,9 +5140,10 @@ esac
     assert!(task(&otto, "never mind this").is_none() && task(&otto, "nor this").is_none());
 
     // The router's words: a proposal; the task needs you.
+    std::fs::remove_file(&answer).unwrap();
     otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
-    let closed = press(&otto, "later");
-    assert!(closed["ask_bar"].is_null(), "{}", closed["ask_bar"]);
+    press(&otto, "later");
+    std::fs::write(&answer, "").unwrap();
     let hurry =
         otto.wait_for("the proposal waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
     // Its row opens its preamble, with Send (⌘J goes there too: a core test). A client's click sends nothing.
