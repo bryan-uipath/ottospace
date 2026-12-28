@@ -27116,6 +27116,33 @@ fn agent_permissions_writes_the_web_panes_profiles_rule() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Developer ▸ Compare Speech Engines: the user's ↵ records and stops, and each engine that can hears
+/// the clip (made up: `OTTOSPACE_SPEECH_FIXTURE`, no microphone). The state never has the words, and
+/// a client opens and drives none.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn compare_speech_engines_has_each_hear_the_users_one_recording() {
+    let said = r#"{"apple": {"text": "list all the vials", "ms": 180}, "parakeet": {"text": "List all the files.", "ms": 90}}"#;
+    let otto = Otto::launch_with("speech-compare", &[("OTTOSPACE_SPEECH_FIXTURE", said)]);
+    otto.call(json!({"cmd": "split"}));
+    let compare = |o: &Otto| o.call(json!({"cmd": "state"}))["speech_compare"].clone();
+    otto.user_key("cmd-shift-p c o m p a r e space s p e e c h");
+    otto.user_key("enter");
+    let ready = json!({"on": false, "engines": {"apple": "ready", "whisper": "missing", "parakeet": "ready"}});
+    assert_eq!(otto.wait_for("the comparison", |o| Some(compare(o)).filter(|c| !c.is_null())), ready);
+    otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
+    assert_eq!(compare(&otto), ready, "a client's ↵ records nothing");
+    assert_eq!(otto.user_key("enter")["speech_compare"]["on"], true);
+    otto.user_key("enter");
+    let heard = json!({"on": false, "engines": {"apple": "heard", "whisper": "missing", "parakeet": "heard"}});
+    otto.wait_for("both to hear it", |o| (compare(o) == heard).then_some(()));
+    assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("vials"), "the words reached the state");
+    // A test run downloads none: it says so, and the row offers it again.
+    otto.user_click(at(otto.control("speech:get:whisper"), 0.5, 0.5));
+    otto.wait_for("the download refused", |o| (compare(o)["engines"]["whisper"] == "missing").then_some(()));
+    assert!(otto.user_key("escape")["speech_compare"].is_null());
+}
+
 /// `web_profiles` in the settings: `workspace` lists the profiles agents may use, with the user's
 /// words, and a web pane's profile; a profile at `off` is named in no reply, `settings` withholds them.
 #[test]

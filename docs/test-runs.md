@@ -71,6 +71,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   the status bar's `status` and the command `card` were drawn; never the words. `dictate_card` (pane,
   stage: `ask`, `translating`, the command's risk `read`/`change`/`delete`, `confirm`, `failed`)
   never carries the words or the command. `option_key` takes `"shift": true` (⇧: as said).
+- `OTTOSPACE_SPEECH_FIXTURE=<json>` (read only under `OTTOSPACE_E2E`) is what each engine heard in Compare
+  Speech Engines: `{"apple": {"text": "made-up words", "ms": 180}}`; one it leaves out has no model. No
+  microphone opens. The state's `speech_compare` (null outside a test run) says where each engine is, never the words.
 - `OTTOSPACE_VOICE_FIXTURE=<file>` (read only under `OTTOSPACE_E2E`) is what every clip a remote
   device sends (`POST voice`) says: the file's text. With none, a clip fails with "no recogniser in
   a test run": never Apple's recogniser — unless `OTTOSPACE_VOICE_REAL=1` asks for it (a private instance

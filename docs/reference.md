@@ -567,7 +567,11 @@ Inspector](#accessibility-inspector), Copy State as JSON
 (the reply of `{"cmd":"state"}`, to the clipboard), Spin the City and Time Its Frames (the
 city on show turns once round, a step a frame, as a steady drag; a toast and
 the event log then give each frame's time, numbers only; Esc stops it; it runs under Reduce Motion
-too, as you asked for it), Time Typing in This Terminal (made-up keys into a throwaway `cat` in a
+too, as you asked for it), Compare Speech Engines (↵ records you once, up to 30 s, and ↵ stops; Apple's,
+Whisper's and Parakeet's recognisers then each hear that recording, one after another, with the
+words another did not hear marked and the time each took once loaded; Download fetches a missing
+model; Whisper's needs its `whisper` flag; the recording stays in memory until Esc, and what
+dictation uses does not change), Time Typing in This Terminal (made-up keys into a throwaway `cat` in a
 new pane beside the focused one, never your shell, each timed from the key to the frame that
 draws its echo; the pane then closes, and a toast and the event log give the times by stage and the
 display's refresh, numbers only; Esc stops it), Open the Settings File and Open the ottospace
