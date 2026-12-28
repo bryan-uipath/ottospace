@@ -3,6 +3,8 @@
 //! hidden leaves the row; nothing in it ends. Home holds no pane: what lands there goes to a
 //! workspace (`settle_home`). See `docs/ai/spaces.md`.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Confirm, Effect, Envelope, Kind, Model, Origin, PaneId, Running, Tab};
@@ -70,7 +72,7 @@ pub struct Space {
     #[serde(skip)]
     pub(crate) placed: bool,
     /// Made for a task (from Home, a session's, the user's ↵, a new worktree), never by a bind:
-    /// it closes with its last pane.
+    /// it closes with its last pane, or once its tasks are done (`spent_spaces`).
     #[serde(skip)]
     pub(crate) from_task: bool,
 }
@@ -236,41 +238,55 @@ impl Model {
         }
     }
 
-    /// After every step: a space made for a task, its tasks all done and nothing of the user's in it
-    /// (a terminal, a file, a window), closes once it is off show and Done's Undo is over: one Done
-    /// left (`done_closes`), a routine's run. The task's row in Tasks opens it again.
-    pub(crate) fn close_spent_task_spaces(&mut self, effects: &mut Vec<Effect>) {
-        let spent: Vec<Owner> =
-            self.spaces.iter().filter(|s| s.from_task && self.space_spent(&s.of)).map(|s| s.of.clone()).collect();
-        if spent.is_empty() {
-            return;
-        }
-        let panes = self.tab_panes();
-        // One opened in this step is there at its end: its space closes at the next.
-        let opened = |id: &PaneId| effects.iter().any(|e| matches!(e, Effect::Opened(pane) if pane == id));
-        let plain = |id: &PaneId| {
-            !opened(id)
-                && matches!(
-                    self.pane(*id).map(|p| &p.kind),
-                    None | Some(Kind::Empty | Kind::City | Kind::Conversation { .. })
-                )
+    /// The spaces made for a task that close by themselves (at a tick, `due`): their tasks all done and at
+    /// rest, off show, Done's Undo over, nothing of the user's in them. Those Done left (`done_closes`) and a
+    /// routine's runs. The task's row in Tasks opens one again.
+    pub(crate) fn spent_spaces(&self) -> Vec<Owner> {
+        // Asked at every turn of the loop: the tasks are looked through once.
+        let done: HashSet<TaskId> = self.tasks.list.iter().filter(|t| !t.undone()).map(|t| t.id).collect();
+        let over = |space: &&Space| {
+            let own = space.of.task().filter(|_| space.from_task && space.of != *self.space());
+            own.is_some_and(|id| done.contains(&id) && space.joined.iter().all(|id| done.contains(id)))
         };
-        let holds = |of: &Owner| self.space_tabs(of).into_iter().any(|at| !panes[at].iter().all(plain));
-        let spent: Vec<Owner> = spent.into_iter().filter(|of| !holds(of)).collect();
+        let over: Vec<&Owner> = self.spaces.iter().filter(over).map(|space| &space.of).collect();
+        over.into_iter().filter(|of| self.space_bare(of) && !self.space_kept(of)).cloned().collect()
+    }
+
+    /// `spent_spaces` closed, with their tabs.
+    pub(crate) fn close_spent_spaces(&mut self, effects: &mut Vec<Effect>) {
+        let spent = self.spent_spaces();
         while let Some(at) = self.tabs.iter().position(|tab| spent.contains(&tab.space)) {
             self.close_background_tab(at, effects);
         }
     }
 
-    /// Off show, its tasks all done and at rest, no Undo of theirs offered, no workbook bound to it.
-    fn space_spent(&self, of: &Owner) -> bool {
-        let rests = |id: &TaskId| {
-            let offered = self.finish.offer.as_ref().is_some_and(|offer| offer.task == *id);
-            self.tasks.live(*id).is_some_and(|task| !task.undone()) && !offered && !self.call_runs(*id)
-        };
+    /// Its panes are only empty ones no window is to fill, cities and its own tasks' conversations.
+    fn space_bare(&self, of: &Owner) -> bool {
         let members = self.members(of);
-        let bound = of.task().is_none_or(|id| self.workbooks.bound_to(id).is_some());
-        of != self.space() && !bound && !members.is_empty() && members.iter().all(rests)
+        let bare = |id: PaneId| match self.pane(id).map(|p| &p.kind) {
+            Some(Kind::Empty) => {
+                !self.offer_waits(id) && !self.marks.unfilled().iter().any(|waiting| waiting.pane == id)
+            }
+            Some(Kind::City) => true,
+            Some(Kind::Conversation { subject }) => subject.task().is_some_and(|id| members.contains(&id)),
+            _ => false,
+        };
+        let tabs = self.space_tabs(of).into_iter();
+        tabs.flat_map(|at| self.with_stacked(self.leaves_of(at))).all(bare)
+    }
+
+    /// Something still needs it: an agent at work or to resume, an Undo, a workbook bound to it, the
+    /// new-task box pinned to it, comments or replies not sent.
+    fn space_kept(&self, of: &Owner) -> bool {
+        let needs = |id: &TaskId| {
+            let offered = self.finish.offer.as_ref().is_some_and(|offer| offer.task == *id);
+            offered || self.run_at_work(*id) || self.resume_left.contains(id) || self.workbooks.bound_to(*id).is_some()
+        };
+        self.members(of).iter().any(needs)
+            || self.compose_space().as_ref() == Some(of)
+            || self.diff_comments.iter().any(|c| c.space == *of && c.unsent())
+            || self.pr_replies.iter().any(|reply| reply.space == *of)
+            || self.comments_discarded.iter().any(|gone| gone.space == *of)
     }
 
     /// A task of the space is still the user's to settle: listed, not done, snoozed or held.

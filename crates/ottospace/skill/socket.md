@@ -570,7 +570,8 @@ tab that holds nothing is closed); `task_undo` brings them back to its space.
   refused ("only the user marks a task done or puts it away"). Done makes the task `done` and
   stops its agent, mid-turn too; Snooze leaves its agent running and brings the task back at the
   next thing that needs the user (its turn's end, a question, its exit). Either takes it off the
-  drawer's rail and out of `spaces[].front`; Done's workspace stays on the top row. A toast
+  drawer's rail and out of `spaces[].front`; Done's workspace stays on the top row while on show or
+  something of the user's is in it, else closes. A toast
   says `Done · <task>` with `undo` for six seconds (and its card's `new_task`, the rect of its New
   task here: the user's too, yours is refused with "only the user takes New task here").
   A worktree the new-task box made for the task (`made` on the task: `repo`, `branch`, `path`,
