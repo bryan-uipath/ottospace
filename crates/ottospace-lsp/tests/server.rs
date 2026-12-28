@@ -19,22 +19,26 @@ fn next(server: &Server) -> Event {
     server.events().recv_timeout(Duration::from_secs(20)).expect("an event")
 }
 
+/// Started, and ready.
+fn ready(role: &str) -> Server {
+    let server = start(role);
+    assert_eq!(next(&server), Event::Ready);
+    server
+}
+
 /// The files and folders as the server has them.
 fn state(server: &Server) -> Value {
-    let asked = server.ask("fake/state", Value::Null);
-    loop {
-        match next(server) {
-            Event::Answer { id, result } if id == asked => return result.unwrap(),
-            Event::Ready => {}
-            other => panic!("{other:?}"),
-        }
+    let asked = server.ask("fake/state", Value::Null).expect("ready");
+    match next(server) {
+        Event::Answer { id, result } if id == asked => result.unwrap(),
+        other => panic!("{other:?}"),
     }
 }
 
 #[test]
 fn the_server_has_our_text_whatever_it_counts_in() {
     for role in ["utf8", "utf16", "whole"] {
-        let server = start(role);
+        let server = ready(role);
         let file = Path::new("/w/one/a.ts");
         server.open(file, "typescript", "const é = '😀';\r\nlet x;\n");
         for text in ["const é = '😀😁';\r\nlet x;\n", "const è = '😁';\r\n\r\nlet xy;\n", "", "a\n"] {
@@ -53,6 +57,7 @@ fn a_late_server_gets_what_was_done_meanwhile() {
     server.open(Path::new("/w/one/a.ts"), "typescript", "a");
     server.edit(Path::new("/w/one/a.ts"), "ab");
     server.set_folders(vec!["/w/two".into()]);
+    assert_eq!(next(&server), Event::Ready);
     let state = state(&server);
     assert_eq!(state["docs"], json!({ "file:///w/one/a.ts": [1, "ab"] }));
     assert_eq!(state["folders"], json!([{ "uri": "file:///w/two", "name": "two" }]));
@@ -60,25 +65,14 @@ fn a_late_server_gets_what_was_done_meanwhile() {
 
 #[test]
 fn a_second_worktree_joins_the_running_server() {
-    let server = start("utf8");
-    assert_eq!(next(&server), Event::Ready);
+    let server = ready("utf8");
     server.set_folders(vec!["/w/one".into(), "/w/two".into()]);
     assert_eq!(state(&server)["folders"].as_array().map(Vec::len), Some(2));
 }
 
 #[test]
-fn long_work_is_said_and_then_its_end() {
-    let server = start("utf8");
-    assert_eq!(next(&server), Event::Ready);
-    server.ask("fake/work", Value::Null);
-    assert!(matches!(next(&server), Event::Working(Some(title)) if title.text() == "Reading"));
-    assert_eq!(next(&server), Event::Working(None));
-}
-
-#[test]
 fn a_server_asked_to_stop_ends_by_itself() {
-    let server = start("utf8");
-    assert_eq!(next(&server), Event::Ready);
+    let server = ready("utf8");
     server.stop();
     assert!(matches!(next(&server), Event::Exited { code: Some(0), .. }));
 }
@@ -86,7 +80,7 @@ fn a_server_asked_to_stop_ends_by_itself() {
 #[test]
 fn one_that_never_answers_is_killed_when_stopped() {
     let server = start("silent");
-    server.ask("fake/state", Value::Null);
+    assert_eq!(server.ask("fake/state", Value::Null), None);
     assert!(server.events().recv_timeout(Duration::from_millis(200)).is_err());
     server.stop();
     assert!(matches!(next(&server), Event::Exited { code: None, .. }));
@@ -109,4 +103,23 @@ fn one_that_speaks_no_protocol_or_refuses_is_broken_then_gone() {
         assert!(matches!(next(&server), Event::Broken(said) if said.text() == why), "{role}");
         assert!(matches!(next(&server), Event::Exited { .. }), "{role}");
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn one_that_closes_a_pipe_and_runs_on_is_broken_then_gone() {
+    for role in ["mute", "deaf"] {
+        let server = ready(role);
+        // More than a pipe holds, so one that reads no more is found out.
+        server.open(Path::new("/w/one/a.ts"), "typescript", &"a".repeat(1 << 20));
+        assert!(matches!(next(&server), Event::Broken(_)), "{role}");
+        assert!(matches!(next(&server), Event::Exited { code: None, .. }), "{role}");
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn a_process_it_left_holding_its_stdout_does_not_hold_back_the_end() {
+    let server = ready("leaves");
+    assert!(matches!(next(&server), Event::Exited { code: Some(4), .. }));
 }

@@ -4,10 +4,9 @@
 use std::ops::Range;
 
 /// What a character counts: the server picks. UTF-16 is every server's; some offer UTF-8.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoding {
     Utf8,
-    #[default]
     Utf16,
 }
 
@@ -34,9 +33,17 @@ fn next_line(text: &str, from: usize) -> Option<usize> {
     Some(end + if bytes[end..].starts_with(b"\r\n") { 2 } else { 1 })
 }
 
-/// The place of `byte`, moved back to a character's start.
+/// `at` is inside a character or a `\r\n`, which have no place in between.
+fn within(text: &str, at: usize) -> bool {
+    !text.is_char_boundary(at) || at > 0 && text.as_bytes()[at - 1..].starts_with(b"\r\n")
+}
+
+/// The place of `byte`, moved back to a character's start, or before a `\r\n`.
 pub fn position(text: &str, byte: usize, encoding: Encoding) -> Position {
-    let byte = text.floor_char_boundary(byte);
+    let mut byte = byte.min(text.len());
+    while within(text, byte) {
+        byte -= 1;
+    }
     let (mut line, mut start) = (0, 0);
     while let Some(next) = next_line(text, start).filter(|next| *next <= byte) {
         (line, start) = (line + 1, next);
@@ -63,11 +70,8 @@ pub fn byte(text: &str, at: Position, encoding: Encoding) -> usize {
     start + line.len()
 }
 
-/// The one span of `old` that gives way, and what goes there, to make `new`. Never inside a
-/// character or a `\r\n`, which have no place in between.
+/// The one span of `old` that gives way, and what goes there, to make `new`. Never `within`.
 pub fn change<'a>(old: &str, new: &'a str) -> (Range<usize>, &'a str) {
-    let within =
-        |text: &str, at: usize| !text.is_char_boundary(at) || at > 0 && text.as_bytes()[at - 1..].starts_with(b"\r\n");
     let mut start = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
     while within(old, start) || within(new, start) {
         start -= 1;
@@ -103,6 +107,7 @@ mod tests {
         assert_eq!(at(0, 99), 2, "the line's end, before its ending");
         assert_eq!(at(1, 1), 4, "half of the emoji: its start");
         assert_eq!(at(9, 0), text.len());
+        assert_eq!(position(text, 3, Encoding::Utf16), Position { line: 0, character: 2 }, "inside its ending");
     }
 
     /// The server's side of a change: the range is put back from its two places.

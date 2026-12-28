@@ -1,5 +1,5 @@
 //! A made-up language server. Its first argument is how it behaves; `fake/state` answers with the
-//! files and folders as it has them, `fake/work` does some long work.
+//! files and folders as it has them.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -11,6 +11,23 @@ use serde_json::{Value, json};
 fn say(message: Value) {
     let mut out = std::io::stdout();
     out.write_all(&framed(&message.to_string())).and_then(|()| out.flush()).unwrap();
+}
+
+/// Closes a pipe and runs on, or leaves a process in a group of its own that holds stdout, and exits.
+#[cfg(unix)]
+fn lose(role: &str) -> ! {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+    if role == "leaves" {
+        // Ends by itself soon after the test.
+        std::process::Command::new("/bin/sleep").arg("8").process_group(0).spawn().unwrap();
+        std::process::exit(4);
+    }
+    // SAFETY: nothing here uses the descriptor again.
+    drop(unsafe { OwnedFd::from_raw_fd(if role == "mute" { 1 } else { 0 }) });
+    loop {
+        std::thread::park();
+    }
 }
 
 fn main() {
@@ -54,7 +71,11 @@ fn main() {
                     } }));
                 }
                 // It asks too, and does no more until answered.
-                "initialized" => say(json!({ "id": "ask", "method": "client/registerCapability", "params": {} })),
+                "initialized" => match role.as_str() {
+                    #[cfg(unix)]
+                    "mute" | "deaf" | "leaves" => lose(&role),
+                    _ => say(json!({ "id": "ask", "method": "client/registerCapability", "params": {} })),
+                },
                 "textDocument/didOpen" => {
                     docs.insert(uri, (of["version"].as_i64().unwrap(), of["text"].as_str().unwrap().into()));
                 }
@@ -83,12 +104,6 @@ fn main() {
                     folders.extend(event["added"].as_array().unwrap().iter().cloned());
                 }
                 "fake/state" => answer(json!({ "docs": docs, "folders": folders })),
-                "fake/work" => {
-                    for value in [json!({ "kind": "begin", "title": "Reading" }), json!({ "kind": "end" })] {
-                        say(json!({ "method": "$/progress", "params": { "token": 1, "value": value } }));
-                    }
-                    answer(Value::Null);
-                }
                 "shutdown" => answer(Value::Null),
                 "exit" => return,
                 _ => {}

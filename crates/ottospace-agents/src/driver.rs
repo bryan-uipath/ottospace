@@ -77,7 +77,8 @@ impl Tree {
         kill_group(&self.group, &self.reaped)
     }
 
-    fn reaped(&self) -> bool {
+    /// True once it has exited and nothing more can be killed.
+    pub fn reaped(&self) -> bool {
         *lock(&self.reaped)
     }
 }
@@ -239,7 +240,7 @@ fn keep_tail(mut stderr: impl Read, tail: &Mutex<Vec<u8>>) {
 }
 
 /// The next bytes read, retrying when a signal cut a read short. `None` at the end or on an error.
-fn read_some(from: &mut impl Read, buffer: &mut [u8]) -> Option<usize> {
+pub fn read_some(from: &mut impl Read, buffer: &mut [u8]) -> Option<usize> {
     loop {
         match from.read(buffer) {
             Ok(0) => return None,

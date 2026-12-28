@@ -22,8 +22,8 @@ impl Known {
 
     /// The protocol's name for `file`'s language; none for one it does not read.
     pub fn language(&self, file: &Path) -> Option<&'static str> {
-        let extension = file.extension()?.to_str()?;
-        self.languages.iter().find(|(of, _)| *of == extension).map(|(_, language)| *language)
+        let extension = file.extension()?;
+        self.languages.iter().find(|(of, _)| extension.eq_ignore_ascii_case(of)).map(|(_, language)| *language)
     }
 }
 
@@ -68,6 +68,7 @@ mod tests {
     #[test]
     fn a_file_is_read_by_the_server_of_its_language() {
         assert_eq!(TYPESCRIPT.language(Path::new("/a/b.tsx")), Some("typescriptreact"));
+        assert_eq!(TYPESCRIPT.language(Path::new("/a/B.TS")), Some("typescript"));
         assert_eq!(TYPESCRIPT.language(Path::new("/a/b.rs")), None);
         assert_eq!(RUST.language(Path::new("/a/b.rs")), Some("rust"));
         assert_eq!(RUST.language(Path::new("/a/Makefile")), None);

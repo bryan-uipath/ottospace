@@ -1,7 +1,7 @@
 //! The protocol's framing: `Content-Length: n`, a blank line, then `n` bytes of JSON. Pure.
 
 /// The longest message read. A completion list of a large project is a few MB.
-pub const MAX_BODY: usize = 64 << 20;
+const MAX_BODY: usize = 64 << 20;
 
 /// The longest header read: two short lines are usual.
 const MAX_HEADER: usize = 4096;
