@@ -252,7 +252,7 @@ impl Workspace {
         let runs = if terminal.at_shell() { Runs::Shell } else { Runs::Program };
         let config = crate::config::live();
         let dictation = config.dictation.as_ref();
-        let translate = dictation.and_then(|dictation| dictation.translate_now());
+        let translate = dictation.and_then(|dictation| dictation.translate);
         match dictation::route(words, runs, as_said, translate) {
             Route::Type => self.dictate_paste(pane, &dictation::typed_for(words, runs, as_said)),
             Route::Card => {

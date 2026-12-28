@@ -96,6 +96,8 @@ pub struct Threads {
     session: Option<String>,
     /// The requests of `close` not answered yet.
     closing: Vec<u64>,
+    /// One of them was refused.
+    refused: bool,
 }
 
 /// `codex app-server`, its asks, and the lines it is sent at once: a thread is ready when the words come.
@@ -134,6 +136,7 @@ fn opened(kind: Kind, model: &str, effort: Option<&str>) -> (crate::Argv, Thread
         running: None,
         session: None,
         closing: Vec::new(),
+        refused: false,
     };
     let mut hello = crate::codex::client_info();
     hello["capabilities"] = json!({ "experimentalApi": true });
@@ -423,17 +426,14 @@ impl Threads {
     /// itself (its file and its rows), or, `kept`, given a profile it opens with again: ours goes with this process.
     pub fn close(&mut self, kept: bool) -> Vec<String> {
         let Some(thread) = self.session.clone() else { return Vec::new() };
-        let of = |more: Value| {
-            let mut params = more;
-            params["threadId"] = thread.as_str().into();
-            params
-        };
-        let stop = self.running.take().map(|turn| ("turn/interrupt", of(json!({ "turnId": turn }))));
-        let clean = ("thread/backgroundTerminals/clean", of(json!({})));
+        // Only this close's own answers count.
+        (self.closing, self.refused) = (Vec::new(), false);
+        let stop = self.running.take().map(|turn| ("turn/interrupt", json!({ "threadId": thread, "turnId": turn })));
+        let clean = ("thread/backgroundTerminals/clean", json!({ "threadId": thread }));
         let last = match self.base.filter(|_| kept) {
             _ if !self.on_disk() => None,
-            Some(base) => Some(("thread/settings/update", of(json!({ "permissions": base })))),
-            None => Some(("thread/delete", of(json!({})))),
+            Some(base) => Some(("thread/settings/update", json!({ "threadId": thread, "permissions": base }))),
+            None => Some(("thread/delete", json!({ "threadId": thread }))),
         };
         let asked = stop.into_iter().chain([clean]).chain(last);
         let lines = asked.map(|(method, params)| {
@@ -447,15 +447,13 @@ impl Threads {
         lines.collect()
     }
 
-    /// An answer to `close`: all done, or one refused. `None`: more to come.
+    /// An answer to `close`, once each has come (a refused clean-up stops no delete): whether all were done.
     pub fn closed(&mut self, line: &str) -> Option<bool> {
         let record = serde_json::from_str::<Value>(line).ok()?;
         let at = self.closing.iter().position(|id| record["method"].is_null() && record["id"] == *id)?;
         self.closing.remove(at);
-        match record["error"].is_null() {
-            true => self.closing.is_empty().then_some(true),
-            false => Some(false),
-        }
+        self.refused |= !record["error"].is_null();
+        self.closing.is_empty().then_some(!self.refused)
     }
 
     /// Why it ended with no answer.
@@ -817,7 +815,13 @@ mod tests {
         let mut refused = working(true);
         refused.close(false);
         let error = json!({ "id": refused.id - 1, "error": { "code": -32601 } }).to_string();
-        assert_eq!(refused.closed(&error), Some(false));
+        assert_eq!(refused.closed(&error), None, "its delete is still to come");
+        assert_eq!(refused.closed(&line(refused.id, json!({}))), Some(false));
+        // Asked again, an answer to the first counts for nothing.
+        refused.close(false);
+        assert_eq!(refused.closed(&line(refused.id - 2, json!({}))), None);
+        assert_eq!(refused.closed(&line(refused.id - 1, json!({}))), None);
+        assert_eq!(refused.closed(&line(refused.id, json!({}))), Some(true));
         let goes_on = json!({ "threadId": "t1", "permissions": ":read-only" });
         assert_eq!(last(&mut working(true), true), [clean(), ("thread/settings/update".into(), goes_on)]);
         // One not kept wrote no session.

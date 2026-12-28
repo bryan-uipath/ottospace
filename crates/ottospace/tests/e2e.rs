@@ -5745,7 +5745,6 @@ const CODEX_JOB: &str = r#"    *'"method":"initialize"'*) printf '{"id":%s,"resu
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_codex_dispatcher_runs_a_devices_say_held_to_its_floor() {
     use ottospace_remote::client::Client;
-    use std::os::unix::fs::PermissionsExt;
     let (root, _record, mut env) = native_setup("codex-jobs", &[], &[]);
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let settings_file = root.join("home/settings.json");
@@ -5755,7 +5754,7 @@ fn a_codex_dispatcher_runs_a_devices_say_held_to_its_floor() {
     std::fs::write(&settings_file, settings.to_string()).unwrap();
     std::fs::create_dir_all(root.join("home/agents")).unwrap();
     std::fs::write(root.join("home/agents/dispatcher.md"), "---\nrunner: codex\n---\n").unwrap();
-    let (codex, got) = (root.join("codex"), root.join("got"));
+    let got = root.join("got");
     // `codex app-server`: "what is on main" asks to leave the sandbox, then runs a command.
     let script = r#"#!/bin/sh
 while IFS= read -r line; do
@@ -5779,13 +5778,10 @@ done
 "#;
     let script = script.replace("CODEX_JOB", CODEX_JOB).replace("ROOT", root.to_str().unwrap());
     // As Codex gives it, or looser than it was asked for.
-    let gives = |sandbox: &str| {
-        std::fs::write(&codex, script.replace("SANDBOX", sandbox)).unwrap();
-        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    };
-    gives("workspaceWrite");
+    let gives = |sandbox: &str| executable(&root, "codex", &script.replace("SANDBOX", sandbox));
+    let codex = gives("workspaceWrite");
     for name in ["OTTOSPACE_SAY", "OTTOSPACE_SAY_WARM"] {
-        env.push((name.into(), codex.to_str().unwrap().into()));
+        env.push((name.into(), codex.clone()));
     }
     let otto = launch_env("codex-jobs", &env);
     let token_file = root.join("home/remote/token");
@@ -38517,8 +38513,6 @@ done
     assert!(std::fs::read_to_string(&got).unwrap().contains("made-up words"));
     let saved: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
     assert_eq!(saved["dictation"]["translate_for"], "codex");
-    drop(otto);
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]

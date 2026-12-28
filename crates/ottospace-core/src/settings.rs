@@ -655,10 +655,12 @@ impl Settings {
         if let Some(level) = settings.default_effort.as_deref().filter(|level| !crate::agents::is_effort(level)) {
             return Err(format!("default_effort: {level:?} is not an effort level, e.g. `high`"));
         }
-        // Only a runner whose tools can be turned off translates; its model, a name.
+        // Another runner translates only through `dispatcher.md`; the model, a name.
         if let Some(dictation) = &settings.dictation {
             if dictation.translate_runner.as_deref().is_some_and(|runner| runner != "claude") {
-                return Err("dictation.translate_runner: only `claude` translates (it runs with no tools)".into());
+                return Err(
+                    "dictation.translate_runner: only `claude`; for Codex, `runner: codex` in dispatcher.md".into()
+                );
             }
             if !crate::agents::is_name(dictation.model()) {
                 return Err(not_a_model(&format!("{:?}", dictation.model())));
@@ -1053,7 +1055,7 @@ pub struct Dictation {
     #[serde(default)]
     pub translate_model: Option<String>,
     /// `translate` was said yes to with the translator under the user's permission rules (agents
-    /// step 3b). A yes from before, to "no tools", asks again (`Dictation::translate_now`).
+    /// step 3b). A yes from before, to "no tools", asks again (`Dictation::translate_for`).
     #[serde(default)]
     pub translate_tools: Option<bool>,
     /// The runner that yes was to (`claude`, `codex`): the words go to no other without asking again. Unset, a
@@ -1332,17 +1334,10 @@ impl Briefing {
 }
 
 impl Dictation {
-    /// The card's answer as it stands: a yes given before the translator had tools is none yet.
-    pub fn translate_now(&self) -> Option<bool> {
-        match self.translate {
-            Some(true) if self.translate_tools != Some(true) => None,
-            answer => answer,
-        }
-    }
-
-    /// The runner the user said yes to. A name that is none: nobody.
+    /// The runner the user said yes to. A name that is none: nobody; a yes from before the translator had
+    /// tools: nobody yet.
     pub fn translate_for(&self) -> Option<crate::runner::RunnerId> {
-        let said = self.translate_now() == Some(true);
+        let said = self.translate == Some(true) && self.translate_tools == Some(true);
         let name = self.translate_for.as_deref().unwrap_or("claude");
         crate::runner::RunnerId::named(name).filter(|_| said)
     }
@@ -2345,13 +2340,12 @@ mod tests {
 
     #[test]
     fn a_yes_to_translate_from_before_its_tools_asks_again() {
-        let now = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().translate_now();
-        assert_eq!(now(r#"{"dictation": {"translate": true}}"#), None);
-        assert_eq!(now(r#"{"dictation": {"translate": false}}"#), Some(false));
+        let to = |text: &str| Settings::read(text).0.dictation.unwrap_or_default().translate_for();
+        assert_eq!(to(r#"{"dictation": {"translate": true}}"#), None);
         let said =
             with_dictation_translate(r#"{"dictation": {"translate": true}}"#, Some(crate::runner::RunnerId::Claude))
                 .unwrap();
-        assert_eq!(now(&said), Some(true));
+        assert_eq!(to(&said), Some(crate::runner::RunnerId::Claude));
     }
 
     /// A yes is to one runner; one from before that was kept is Claude's.

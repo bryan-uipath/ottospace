@@ -141,10 +141,9 @@ impl Kept {
         Ok(Kept { router, threads, unwanted, key, says: 0, looks: 0, asked, bare, _folder: folder })
     }
 
-    /// A job's last words with Codex (`Threads::close`): done. Waits, 5 s at most: off the main thread.
+    /// A job's last words with Codex (`Threads::close`): done. Waits, `CLOSES` at most: off the main thread.
     fn close(&mut self, kept: bool) -> bool {
-        const LONGEST: Duration = Duration::from_secs(5);
-        let until = Instant::now() + LONGEST;
+        let until = Instant::now() + CLOSES;
         let Some(threads) = &mut self.threads else { return true };
         let last = threads.close(kept);
         let mut done = last.is_empty();
@@ -224,6 +223,9 @@ impl Kept {
     }
 }
 
+/// The longest a job's end is waited for.
+const CLOSES: Duration = Duration::from_secs(5);
+
 /// No look-up: a router with none, and a job, which has tools of its own.
 fn no_look(_: Option<Want>) -> Result<String, String> {
     Err(lookups::REFUSED.into())
@@ -231,7 +233,7 @@ fn no_look(_: Option<Want>) -> Result<String, String> {
 
 /// A dispatcher job on a runner that asks by threads: `by`'s app server in the job's folder, held to its
 /// floor (`thread::job`), told `system` and `input`; its answer, and its job when it called a tool. `keep`:
-/// false for words kept nowhere (a pass in them): no session is written. In a test run `stand_in` is it.
+/// false for words kept nowhere (a pass in them): no session is written. It answers by `until`, `CLOSES` later when filed. In a test run `stand_in` is it.
 pub(crate) fn thread_job(
     by: &OneShot,
     system: &str,
@@ -239,8 +241,8 @@ pub(crate) fn thread_job(
     name: &str,
     stand_in: &str,
     keep: bool,
+    until: Instant,
 ) -> Result<(String, Option<Job>), String> {
-    let until = Instant::now() + crate::dictate_card::TIMEOUT;
     let mut job = Job::new(by.runner).ok_or("no folder of its own for the job")?;
     let start = |folder: &std::path::Path| {
         // As Codex names it back (`/tmp` is `/private/tmp`).
@@ -404,7 +406,8 @@ fn route_ask(input: &str, by: Result<OneShot, String>) -> Result<String, String>
             if failed.is_some() {
                 BARE_FAILED.store(true, SeqCst);
             }
-            route(input, by, None, false, false).map(|(answer, _)| answer)
+            route(input, by, None, false, false, Instant::now() + crate::dictate_card::TIMEOUT)
+                .map(|(answer, _)| answer)
         }
     }
 }
@@ -442,13 +445,17 @@ fn route(
     mode: Option<&str>,
     tools: bool,
     keep: bool,
+    gives_up: Instant,
 ) -> Result<(String, Option<Job>), String> {
     let by = by?;
     if threaded(&by) {
-        if tools {
-            return thread_job(&by, ottospace_agents::say::SYSTEM, input, "ottospace-say", "OTTOSPACE_SAY", keep);
-        }
         let until = Instant::now() + crate::dictate_card::TIMEOUT;
+        if tools {
+            // Its end is waited for too, before the asker stops waiting.
+            let until = gives_up.checked_sub(CLOSES).map_or(until, |last| until.min(last));
+            let system = ottospace_agents::say::SYSTEM;
+            return thread_job(&by, system, input, "ottospace-say", "OTTOSPACE_SAY", keep, until);
+        }
         return Kept::start("", &by)?.ask(input, until, &mut no_look).map(|answer| (answer, None));
     }
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
@@ -643,7 +650,7 @@ impl Workspace {
                         Some(Err(_)) if Instant::now() >= gives_up => Err("the device stopped waiting".into()),
                         // A Codex that broke its limits is not asked again.
                         Some(Err(why)) if why == thread::NOT_HELD => Err(why),
-                        _ => route(&input, by, mode, tools, keep),
+                        _ => route(&input, by, mode, tools, keep, gives_up),
                     }
                 })
                 .await;

@@ -91,7 +91,8 @@ fn translate(
         // As sent too: a pass whole only once `input` took a bracket out of it.
         let keep = [words, input.as_str()].iter().all(|text| crate::pass::hide(text) == *text);
         let system = ottospace_agents::translate::SYSTEM;
-        return thread_job(by, system, &input, "ottospace-translate", "OTTOSPACE_TRANSLATE", keep);
+        let until = Instant::now() + TIMEOUT;
+        return thread_job(by, system, &input, "ottospace-translate", "OTTOSPACE_TRANSLATE", keep, until);
     }
     if std::env::var_os("OTTOSPACE_E2E").is_some() {
         let stand_in = std::env::var("OTTOSPACE_TRANSLATE").map_err(|_| "no translator in a test run")?;
