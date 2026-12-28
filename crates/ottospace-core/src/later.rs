@@ -336,10 +336,10 @@ pub struct Arms {
 pub const AT_ONCE: usize = 1;
 
 /// Why a client's request to arm or read the arms is refused.
-pub const SHELLS_ALONE: &str = "only ottospace reads later.json";
+pub const SHELLS_ALONE: &str = "only Taloplex reads later.json";
 
 /// Why a client's time zone is refused: the clock's times are the system's.
-pub const ZONE_SHELLS: &str = "only ottospace reads the time zone";
+pub const ZONE_SHELLS: &str = "only Taloplex reads the time zone";
 
 impl Arms {
     /// `task`'s arm.

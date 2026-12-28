@@ -175,7 +175,7 @@ impl Model {
         };
         match way {
             Ok(Way::Copy) => {
-                format!("Copy, and paste it there: ottospace does not run {named}, so it never writes to it")
+                format!("Copy, and paste it there: Taloplex does not run {named}, so it never writes to it")
             }
             Ok(Way::Now) => format!("Send: {named} is idle, it reads this as its next turn"),
             Ok(Way::Queue) => format!("Send: {named} is working, it will be queued"),

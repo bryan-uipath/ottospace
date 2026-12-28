@@ -24,7 +24,7 @@ use crate::vim::{self, Motion, Press};
 /// Why a client may not send, discard or bring back the user's comments.
 pub const USERS_ALONE: &str = "only the user sends or discards review comments";
 /// Why a client may not say what a viewer's rows are.
-pub const SHELLS_ALONE: &str = "only ottospace reads a viewer's rows";
+pub const SHELLS_ALONE: &str = "only Taloplex reads a viewer's rows";
 
 /// Why Send waits: the new-task box holds another draft.
 pub const BOX_OPEN: &str = "the new-task box is open: start or close it, then send the comments";

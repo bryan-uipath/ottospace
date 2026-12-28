@@ -18,7 +18,7 @@ use crate::window_layout::{self, Layout, Layouts, Plan};
 /// Why anyone but the user may not pin or move the rail.
 pub const USERS_ALONE: &str = "only the user pins or moves the side rail";
 /// Why anyone but the shell may not say where the pointer is.
-pub const SHELLS_ALONE: &str = "only ottospace reads the pointer";
+pub const SHELLS_ALONE: &str = "only Taloplex reads the pointer";
 
 /// The rail's width, and the sliver's at rest, in points.
 pub const WIDTH: f64 = 52.;

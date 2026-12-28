@@ -61,7 +61,7 @@
     },
     {
       "name": "displays",
-      "description": "Displays by the index windows give; `visible`, where windows go; ottospace's own.",
+      "description": "Displays by the index windows give; `visible`, where windows go; Taloplex's own.",
       "inputSchema": {
         "type": "object",
         "properties": {},
@@ -1408,7 +1408,7 @@
     },
     {
       "name": "guide",
-      "description": "Read a section of the ottospace guide.",
+      "description": "Read a section of the Taloplex guide.",
       "inputSchema": {
         "type": "object",
         "properties": {

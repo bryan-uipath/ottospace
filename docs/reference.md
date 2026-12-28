@@ -1,9 +1,9 @@
-# ottospace reference
+# Taloplex reference
 
 Everything beyond the [cheat sheet](cheat-sheet.md). Front page: [README](../README.md).
-Install and update: [install.md](install.md). Working on ottospace: [DEVELOPMENT.md](../DEVELOPMENT.md), [ARCHITECTURE.md](../ARCHITECTURE.md).
+Install and update: [install.md](install.md). Working on Taloplex: [DEVELOPMENT.md](../DEVELOPMENT.md), [ARCHITECTURE.md](../ARCHITECTURE.md).
 
-ottospace is a macOS workspace that tiles terminals and real app windows in one window. It is for
+Taloplex is a macOS workspace that tiles terminals and real app windows in one window. It is for
 people who run several coding agents and want them, and the apps around them, in one place.
 Agents and tests can drive it over a local control socket. Rust + [GPUI](https://gpui.rs).
 
@@ -32,7 +32,7 @@ terminals do not keep running. What is designed but not built: the
 | "Pop next" (⌘J): the conversation of the next task that needs you; the tab on show stays | Works today |
 | Sessions in the Tasks section: the Claude Code and Codex sessions of the listed repositories that are no task's (one you started by hand in a terminal). Under Elsewhere, each row is one line: a dot lit while it works, its title (else its repository) and its runner; hover it for its card (repository, what it does now, model, when last active, its pane). Listed: the last 7 days. A click opens its conversation in the drawer (`claude --resume`, `codex resume`), unless it is at work in another terminal; Track makes a task of one; Hide removes it until the next start | Works today |
 | A task's agent in the right drawer: ↵ in the new-task box, or Start agent in the drawer, starts its agent (`claude` or `codex`, by its `@agent`, else `default_agent`) beside the workspace, which stays as it is. A click on a task only shows its conversation; Resume session goes on with one that ended. See [Flow of a task](#flow-of-a-task) | Works today |
-| The native drawer runs `claude -p` (stream-json) or `codex app-server` and draws the reply itself: markdown (headings, emphasis, lists with their marks on one edge, quotes, tables; inline code in monospace on one box, still code inside bold), code blocks with Copy (a `text` one wraps, no label; any other scrolls across), links that open only on your click (web pages in a web pane beside, ⌘-click in the browser; files of the task's repository revealed in Finder; an HTML file's path, in code too, in a web pane; a right click for Open link, Copy link), local images of the repository as thumbnails (a click shows one big over the window, ← → through the message's, Open in Pane; ⌘-click a viewer beside), a run of two or more tool calls as one closed group (its title the first call's description, else how many; a braille dot a call, done green, failed red with how many, a spinner while one runs; how long its calls took, `6 calls · 48s`; only your click or its sneak label opens it), a pane the agent opened (`open_file`, `web_open`) as a row of its own, `Opened out/report.html`: a click goes to that pane, or opens it again once closed (`Reopen`), so too a task it filed (`Filed “fix zoom”`, how it stands; a click opens it) and a setting it proposed (`Proposed opacity`, at the foot with its buttons while it waits), tool calls as compact rows that show what ran (a command in monospace with its description under it, a file relative to the repository, a search's pattern, a fetch's host, a query, a sub-agent's description with its own calls indented under it; a click opens a command whole with what it printed) and at the right how long each took (`41s`; a running one's clock, `0:41`), a background shell or sub-agent as its call's one row, running until its task ends, what the CLI says besides as muted rows (a subtask with no call of its own, a call denied by your settings, a notification, a model fallback), a file edit's change as a diff card under its call, a working row while a turn runs (the call it waits on, else a verb that changes every few seconds, `Pondering…`, then its time and, once counted, the turn's output tokens, sub-agents' too, `(0:58 · ↓ 4.2k tokens)`; a soft light sweeps across it while the agent works, still under Reduce Motion), Copy and Copy as Markdown on each message, and a composer (↵ send, ⇧↵ or ⌥↵ new line; it wraps and grows to 8 rows, then scrolls). Permission requests are cards: Allow this one request as shown, or Deny (with a message if you like); a request too long to show is opened in full before Allow is offered. When the agent asks you (Claude Code's `AskUserQuestion`, Codex's questions), a question card instead: each question with its options and an Other… row for your own words, several as tabs with a Review; ↵ answers (and goes on, or sends), Esc declines. btw (`side_questions` flag; ⌘⇧K): a side question to the running agent in a column beside the conversation, answered without entering it; "Use as my answer" fills the card's Other… or the composer, unsent. The model at the drawer's foot is a menu of Claude's models: a pick switches the running agent from its next step, mid-turn too, and its resume runs on it (a task keeps it in its `@agent` tag). `Chat \| Terminal` in the header switches to the CLI's own TUI and back on the same session. A session at work in another terminal is watched read-only (what it calls and edits, and your messages and its replies as a chat shows them; "Watching · updates per message" in the header, "Ended · 3d ago" once nothing holds it, "Not updating" while its file cannot be read), with Take over once it is idle; held by an agent an earlier ottospace left running (it quit without stopping it), Take over stops that agent and goes on here. Codex supports one-time approvals and denials. Denial messages, side questions and switching models mid-chat are Claude Code only. Text in the transcript selects as in a text field (drag, double-click a word, triple-click a line or paragraph, ⇧-click extends; ⌘A all of it, ⌘C copies, Esc clears), and Copy on hover copies a message, a reply, a code block or a call's input or output. An opened call's input wraps, JSON pretty-printed. In the web build a page of ottospace's own (bundled, no network) draws it: its transcript, header, composer and cards; and the new-task box, its where and who as one-click rows; without Chromium its place says why it is not running, with Relaunch, and whether a request waits (no key answers one you cannot see) | Works today |
+| The native drawer runs `claude -p` (stream-json) or `codex app-server` and draws the reply itself: markdown (headings, emphasis, lists with their marks on one edge, quotes, tables; inline code in monospace on one box, still code inside bold), code blocks with Copy (a `text` one wraps, no label; any other scrolls across), links that open only on your click (web pages in a web pane beside, ⌘-click in the browser; files of the task's repository revealed in Finder; an HTML file's path, in code too, in a web pane; a right click for Open link, Copy link), local images of the repository as thumbnails (a click shows one big over the window, ← → through the message's, Open in Pane; ⌘-click a viewer beside), a run of two or more tool calls as one closed group (its title the first call's description, else how many; a braille dot a call, done green, failed red with how many, a spinner while one runs; how long its calls took, `6 calls · 48s`; only your click or its sneak label opens it), a pane the agent opened (`open_file`, `web_open`) as a row of its own, `Opened out/report.html`: a click goes to that pane, or opens it again once closed (`Reopen`), so too a task it filed (`Filed “fix zoom”`, how it stands; a click opens it) and a setting it proposed (`Proposed opacity`, at the foot with its buttons while it waits), tool calls as compact rows that show what ran (a command in monospace with its description under it, a file relative to the repository, a search's pattern, a fetch's host, a query, a sub-agent's description with its own calls indented under it; a click opens a command whole with what it printed) and at the right how long each took (`41s`; a running one's clock, `0:41`), a background shell or sub-agent as its call's one row, running until its task ends, what the CLI says besides as muted rows (a subtask with no call of its own, a call denied by your settings, a notification, a model fallback), a file edit's change as a diff card under its call, a working row while a turn runs (the call it waits on, else a verb that changes every few seconds, `Pondering…`, then its time and, once counted, the turn's output tokens, sub-agents' too, `(0:58 · ↓ 4.2k tokens)`; a soft light sweeps across it while the agent works, still under Reduce Motion), Copy and Copy as Markdown on each message, and a composer (↵ send, ⇧↵ or ⌥↵ new line; it wraps and grows to 8 rows, then scrolls). Permission requests are cards: Allow this one request as shown, or Deny (with a message if you like); a request too long to show is opened in full before Allow is offered. When the agent asks you (Claude Code's `AskUserQuestion`, Codex's questions), a question card instead: each question with its options and an Other… row for your own words, several as tabs with a Review; ↵ answers (and goes on, or sends), Esc declines. btw (`side_questions` flag; ⌘⇧K): a side question to the running agent in a column beside the conversation, answered without entering it; "Use as my answer" fills the card's Other… or the composer, unsent. The model at the drawer's foot is a menu of Claude's models: a pick switches the running agent from its next step, mid-turn too, and its resume runs on it (a task keeps it in its `@agent` tag). `Chat \| Terminal` in the header switches to the CLI's own TUI and back on the same session. A session at work in another terminal is watched read-only (what it calls and edits, and your messages and its replies as a chat shows them; "Watching · updates per message" in the header, "Ended · 3d ago" once nothing holds it, "Not updating" while its file cannot be read), with Take over once it is idle; held by an agent an earlier Taloplex left running (it quit without stopping it), Take over stops that agent and goes on here. Codex supports one-time approvals and denials. Denial messages, side questions and switching models mid-chat are Claude Code only. Text in the transcript selects as in a text field (drag, double-click a word, triple-click a line or paragraph, ⇧-click extends; ⌘A all of it, ⌘C copies, Esc clears), and Copy on hover copies a message, a reply, a code block or a call's input or output. An opened call's input wraps, JSON pretty-printed. In the web build a page of Taloplex's own (bundled, no network) draws it: its transcript, header, composer and cards; and the new-task box, its where and who as one-click rows; without Chromium its place says why it is not running, with Relaunch, and whether a request waits (no key answers one you cannot see) | Works today |
 | New task (⌘N), in the drawer: a title line and, if you like, more lines after it (⇧↵ or ⌥↵), with [tags](#tags): `#project`, `>repo`, `@agent`, `/path`, `$skill`, `p1`–`p9`, the agent's picker in its edge (the default agent shown from the start; its list: the default, your saved agents, then each runner and its models), pickers for project and repository under it, and one line of keys (`↵ start · ⌘⇧↵ later · ⌃G editor · Esc`); the tags show on demand ("?", ⌘/). A `/path` stays in the title the agent reads, and a folder taken from its dropdown is where the agent runs; `$skill` is stored and shown, nothing acts on it yet | Works today |
 | Home screen (Welcome): under the house and the word Welcome, what goes there (Open an app ⌘E, Terminal ⌘D, Browser ⌘B, New task ⌘N: each key a cap, as the keymap has it; a row's click does what its key does; a held ⌘ lights its caps), the tasks that need you, and each listed task as a node on a lattice (left to right by project; within a project the older task is farther). A click on a node or a row opens its conversation. A place with nothing in it shows one empty state, the same everywhere (see [Empty places](#empty-places)). With nothing open at all, the drawer shows a new task by itself | Works today |
 | Home: the welcome screen, off the top row. It holds no pane: what you open there (a pane, ⌘T, a Repos row) gets a new workspace, selected; ⌘N there gives the task a space of its own. Tabs of nothing (a dismissed task's, a client's) go to the workspace selected last. Its screen is the home screen. Go to Welcome (palette, View menu); closing the last space shows it too | Works today |
@@ -42,7 +42,7 @@ terminals do not keep running. What is designed but not built: the
 | Icon rail with a secondary bar | Works today |
 | Repos: each repository's name over its checkouts, one line each (a dot for what happens there: grey while idle, lit in the task's colour while its agent works there (in the working colour for a session no task has), amber while a task there needs you, one short pulse when a commit lands (none under Reduce Motion); the branch; `default` on the repository's own folder; `done` and × in the dot's place on a worktree the new-task box made, once its tasks are done or dismissed, their agents stopped, its branch's pull request merged at its commit (or it never had one; an open one, one closed unmerged, or pull requests not read yet, keep it), and no terminal or session is in it: × asks Delete worktree…'s question; also on any other listed worktree (yours, an outside session's, another tool's) whose own pull request merged at its commit, none open, nothing working in it and not locked. The header's `N done` (or Delete Done Worktrees… in the palette and the Panes menu) asks once for all of them: "Delete N done worktrees?", their branches named, ⌘↵ deletes each without `--force`; one toast says how many went, and names those git kept and why; its open pull request's mark, else a linked worktree's merged one (a violet merge icon and `#N`; a click opens it); the badge of a task there not done). The chevron folds a repository (a count while folded, then one dot for its checkouts: amber while a task there needs you, else lit while one works, none while all are idle; no pulse; kept in `layout.json`; shown while a task there runs or needs you). Open a terminal in one. Opt-in, in your order: + in the bar's header (Local folder…, the folder picker, ↵ at once; or From GitHub…: paste `owner/name` or a GitHub link, see the full destination `<clone_dir>/<name>`, ↵ clones it with your `gh` and lists it; refused if that folder is there; it is cloned into a hidden `.ottospace-clone-<name>` beside it and moved into place only once done, never over a folder that came meanwhile; Esc stops a clone and removes that hidden folder, a click outside hides the dialog while it goes on), a dropped folder or Add Folder to Repos adds a repository to the end of `repos`; a name dragged to another place moves it there in `repos` (a pinned one among the pinned; Esc puts it back); a folder of repositories from older settings is one folded group. At a name's end, always: → goes to the repository's own folder, as a click on its `default` row (folded or not), and opens the new-task box there for that repository. On a name under the pointer, + makes a worktree (`worktrees_dir`) and the trash stops listing it (asked first while a task works there; the status bar says nothing on disk changed). A right click on a checkout's row: Open in explorer ([File explorer](#file-explorer)); on a linked worktree's also Delete worktree…, after a question that names its branch and full path (⌘↵ or its red Delete worktree deletes, ↵ alone does nothing; Esc, Keep it, ×, any other key or a click outside keeps it); `git worktree remove`, never `--force`, so a worktree with changes stays and the notice says why; its branch stays; no Undo. Not offered on the repository's own folder; dimmed, why in its tooltip, while a terminal is in it, a task works there (not done, or its agent runs) or it is locked. Lock worktree or Unlock worktree: `git worktree lock` or `unlock` | Works today |
 | List mode (⌘⌃E): drive the bar with the keyboard | Works today |
-| Sneak mode (⌘; or ⌘⌃G): a letter label on each of ottospace's own controls, and on the buttons and text fields of the focused app pane; typing it clicks the control, presses the app's button, or focuses its text field | Works today |
+| Sneak mode (⌘; or ⌘⌃G): a letter label on each of Taloplex's own controls, and on the buttons and text fields of the focused app pane; typing it clicks the control, presses the app's button, or focuses its text field | Works today |
 | Scrolling over an app pane you are not in enters it (`APP`), as a click does, and that first scroll reaches the app | Verified on CI (`e2e-apps`): the wheel enters, the window comes up under the pointer and the canary receives the first scroll |
 | [Command palette](#command-palette) (⌘⇧P): every command of the menu bar by name, with its key; a Developer group | Works today |
 | [Go to](#go-to) (⌘P): a task, done ones too, by its name, number, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
@@ -74,10 +74,10 @@ None of these is in the app today.
 ## Requirements and permissions
 
 - macOS 15 or later.
-- Accessibility permission for the terminal that launches ottospace: System Settings > Privacy &
+- Accessibility permission for the terminal that launches Taloplex: System Settings > Privacy &
   Security > Accessibility. The app exits at start without it.
 - Screen Recording permission for the same terminal: System Settings > Privacy & Security > Screen
-  & System Audio Recording. macOS asks for it at launch, when ottospace lists running apps.
+  & System Audio Recording. macOS asks for it at launch, when Taloplex lists running apps.
 
 An installed `ottospace` command uses the permissions of the terminal you run it from. The app
 bundle asks for them itself: see [install.md](install.md).
@@ -102,7 +102,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⌃←/→/↑/↓ or ⌘⌃H/L/K/J | Swap the focused pane with its neighbour on that side |
 | ⌘⇧⌥1 … ⌘⇧⌥9 | Move the focused pane to that tab on the bar. US keyboard layout only |
 | Drag a pane's header | Onto another pane's edge: split there. Onto its centre: swap. Onto a tab: move there. Esc cancels. An app you are in is parked: click it to go back in |
-| ⌃⌘F | Fill the whole display, over the menu bar and the Dock; again to restore. The window's green button (Window ▸ Zoom, a title bar double-click when the system's setting is Zoom) and the expand button at the top row's right do the same: there is no zoom to the visible frame, and no native full screen, which would put ottospace on a Space of its own where apps' windows cannot follow. While ottospace is in front the bars stay away until the pointer reaches their edge. In an app pane the app's menu bar and the Dock come back, over ottospace's top row and bottom edge: nothing moves, and the app's window stops at the Dock's top. Dragging the window ends it. On at quit, on at the next start (`layout.json`); only your own key, click, menu or palette turns it on. [Measured](ai/fill-display.md) |
+| ⌃⌘F | Fill the whole display, over the menu bar and the Dock; again to restore. The window's green button (Window ▸ Zoom, a title bar double-click when the system's setting is Zoom) and the expand button at the top row's right do the same: there is no zoom to the visible frame, and no native full screen, which would put Taloplex on a Space of its own where apps' windows cannot follow. While Taloplex is in front the bars stay away until the pointer reaches their edge. In an app pane the app's menu bar and the Dock come back, over Taloplex's top row and bottom edge: nothing moves, and the app's window stops at the Dock's top. Dragging the window ends it. On at quit, on at the next start (`layout.json`); only your own key, click, menu or palette turns it on. [Measured](ai/fill-display.md) |
 | ⌘⇧↵ | Zen: the focused pane alone over the whole display, the rails, the sidebar, the top row, the status bar and the other panes hidden; again, or the button in its header, brings all back as it was. Hidden panes run on. ⌘] and ⌘⌥ arrows show the next pane alone, ⌘J and ⌘P what they land on. Your split, sidebar or ⌃⌘F ends it; a pane an agent opens waits behind it, and so do notices that answer no step of yours (a meeting's card, the settings'); failures and unsaved work still show. Not kept over a restart. In the new-task box the key files the task for later. Only yours. Also View ▸ Zen and the palette. [Design](ai/zen.md) |
 | ⌘⌃A | Debug: outline the focused app pane's accessibility targets (parked panes only) |
 | ⌘/ | The keys, by what you are doing, the ones you have not learned first; in list or visual mode that mode's own keys come first. A bar under a key shows how much you use it. Keys you use often fold into `Known · n` at the bottom: a click or ↵ opens it. A key unused for about eight days comes back up. In a small window the list scrolls: J / K or the arrows, space or Page Down / Page Up, Home / End |
@@ -112,8 +112,8 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘B / ⌘⇧B | In the web bundle: a web page right of / below the focused pane, its address to type (also Web page in ⌘E's list, New Web Page and New Web Page Below in the Pane menu and the palette); ⌘B on a web pane: its address. A web pane's header has ‹ › ↻, ↗ (the page, or local file, in the default browser, the pane kept) and its address: click it to type another (`http`/`https`; a bare host gets `https://`, one with a port or a local one `http://`; a local file as `/path`, `~/path` or `file:///path`, yours to open, never a task's), ↵ goes there; anything else stays typed and a toast says why. Its profile chip picks the logins and cookies it uses: `default`, a profile made before, or New Profile… (a name of letters, digits, `-` and `_`); each profile is kept in `<home>/web/profile-<name>`. Agent Permissions… there, or in the pane's ⋯, says what agents may do in it (`web_profiles`). A page on this Mac (`https://localhost`, `*.localhost`, `127.x`, `[::1]`) loads with a certificate no one trusts (a dev server's self-signed one) where the pane was sent (your address, a task's `web_go` or `web_open`) or from a page on this Mac; a page from elsewhere never takes it, or a form, to one. Chromium keeps that pass for the host and certificate in the profile, so the page's requests to it load too; another self-signed server it calls (an API, a WebSocket) is refused unless opened once the same way. Anywhere else Chromium refuses the certificate. Its ⋯ has Open DevTools right and Open DevTools below (⌥⌘I, ⌥⌘⇧I), and Import Sign-in from Chrome…: the sites you tick (a filter and Tick N tick many at once) of a Chrome profile, their cookies copied into the pane's profile; no Refresh yet (`docs/ai/web-sign-in-via-chrome.md`). Imported cookies are kept under Chromium's fixed key, not your Keychain. A session cookie lasts until a quit unless `web_session_cookies` is on. A page on the internet that loads from this Mac (`localhost`) or your local network asks first, on a card over it: Allow lets the site reach any server there and Block none, both kept for the site in the pane's profile until its ⋯'s Ask Again About Local Access; ×, or a minute with no answer, fails the request and the next load asks again. Yours alone to answer. What else a page may ask (notifications, your location, the clipboard) is refused |
 | ⌘P | [Go to](#go-to): a task, workspace or checkout (↵ goes there; ↵ at once: the one before); ⌘P again or `/` for the files of the checkout on show, Tab for the highlighted one's (↵ opens, ⌘↵ below); `>` for the commands |
 | ⌘, | Open Settings: `settings.json` in the [editor](#file-viewer), in a tab of its own (see [Settings](#settings)) |
-| F18 | From any app: take the keyboard back and bring ottospace forward (a click on ottospace does too) |
-| ⌘⌘ | Say anything, from any app or ottospace: Ask's card shows what it hears (hands-free, on this Mac); ↵ or a pause asks your words, as typed into Ask; ⌘⌘ again adds to what you asked, before it is answered or over a proposal, and replies to an answer; Esc cancels. A task you ask for starts at once, in a new worktree of the repository you are in (or the one you name), which goes when the task is done; say "later" or "not yet" and it is only filed. A repository or agent the dispatcher picked itself waits for ↵. A message to a task names it on the card, with New task beside Send. While this Mac is busy (CPU or memory at 90% or more), the card asks first whether to start it on the paired worker with the most room that shares the repository (`workers` flag; under 70%, not on battery, none of your tasks in that repository there): Start there ↵ works in that machine's own checkout, not a new worktree; Start here keeps it on this Mac; "here" or "on this Mac" in your words asks nothing. "Idea: …", or words that are only a thought to keep, go to your [ideas](#projects) (`raw/ideas`). "To-do: …", or a thing you are to do yourself ("remind me to …"), is added to your [to-do note](#to-dos), with Undo on the card; in words the dispatcher wrote it waits for ↵. A task may go under any project or area of your notes. An answer or a question is replied to with ⌘⌘ (Reply), made a task (Make it a task), or answered by its choices. While it listens the card takes the keyboard, even from another app (ottospace stays where it is), and gives it back to that app once it stops listening. An answer, a question or a failure stays until you close it (Esc, ×, or ⌥Esc from another app or a terminal); what was done (sent, filed, snoozed) closes by itself in 4 s. A proposal (words the dispatcher wrote) waits 30 s for ↵ to send it, Esc to drop it (from another app ⌘↵, ⌥Esc), then moves to Needs you (⌘J). The card says how long it stays, with a bar; your pointer over it stops the time. ⌘⌘ always listens at once, in place of what the card shows (a proposal left unanswered moves to Needs you). Esc while it listens drops your words. "Clear the card" or "never mind" closes it, no dispatcher. The card keeps its width and its top edge at every step; its head says the step (`Listening`, `Start this task?`, `Started …`), each button names what its key does (`Start task ↵`, from another app `⌘↵`), and it says where typing goes: `keys here`, `keys in your app` or `keys in your pane`. While the dispatcher answers, Esc or × cancels the ask; Finish in background, or ⌘⌘, puts it away without dropping it: it goes on in a task of the dispatcher's, titled with your words (a toast says so), whose conversation shows what the dispatcher heard, did or proposes; a proposal there needs you (⌘J) and is sent only by its Send. The card shows a step bar and a line for each thing that happened; a click on a line opens its exact text (what the dispatcher was given, what it answered), and the card then stays longer (what was done, 2 minutes; a proposal, its 30 s again). The task it went on in has the same as a block right above the message it sent, folded to one row once you leave; words the dispatcher wrote wait there with Send and Drop; a snooze leaves one line with Undo. One agent handing a task to the next leaves such a block too. ⌘⌘ starts the dispatcher's kept router as it listens, so the answer comes in about a second. The card floats on the display with the pointer, over any app, and ottospace stays where it is: no plain key is taken from another app but while it listens. It also changes ottospace itself: a setting ("hide the Dock") is shown with its value now and saved on ↵, never one that grants, starts programs or is private; windows are arranged ("Slack on the left, Chrome on the right"; "undo" puts them back); and a command runs ("split this pane", "hide the sidebar"), one that closes or covers something on ↵. |
+| F18 | From any app: take the keyboard back and bring Taloplex forward (a click on Taloplex does too) |
+| ⌘⌘ | Say anything, from any app or Taloplex: Ask's card shows what it hears (hands-free, on this Mac); ↵ or a pause asks your words, as typed into Ask; ⌘⌘ again adds to what you asked, before it is answered or over a proposal, and replies to an answer; Esc cancels. A task you ask for starts at once, in a new worktree of the repository you are in (or the one you name), which goes when the task is done; say "later" or "not yet" and it is only filed. A repository or agent the dispatcher picked itself waits for ↵. A message to a task names it on the card, with New task beside Send. While this Mac is busy (CPU or memory at 90% or more), the card asks first whether to start it on the paired worker with the most room that shares the repository (`workers` flag; under 70%, not on battery, none of your tasks in that repository there): Start there ↵ works in that machine's own checkout, not a new worktree; Start here keeps it on this Mac; "here" or "on this Mac" in your words asks nothing. "Idea: …", or words that are only a thought to keep, go to your [ideas](#projects) (`raw/ideas`). "To-do: …", or a thing you are to do yourself ("remind me to …"), is added to your [to-do note](#to-dos), with Undo on the card; in words the dispatcher wrote it waits for ↵. A task may go under any project or area of your notes. An answer or a question is replied to with ⌘⌘ (Reply), made a task (Make it a task), or answered by its choices. While it listens the card takes the keyboard, even from another app (Taloplex stays where it is), and gives it back to that app once it stops listening. An answer, a question or a failure stays until you close it (Esc, ×, or ⌥Esc from another app or a terminal); what was done (sent, filed, snoozed) closes by itself in 4 s. A proposal (words the dispatcher wrote) waits 30 s for ↵ to send it, Esc to drop it (from another app ⌘↵, ⌥Esc), then moves to Needs you (⌘J). The card says how long it stays, with a bar; your pointer over it stops the time. ⌘⌘ always listens at once, in place of what the card shows (a proposal left unanswered moves to Needs you). Esc while it listens drops your words. "Clear the card" or "never mind" closes it, no dispatcher. The card keeps its width and its top edge at every step; its head says the step (`Listening`, `Start this task?`, `Started …`), each button names what its key does (`Start task ↵`, from another app `⌘↵`), and it says where typing goes: `keys here`, `keys in your app` or `keys in your pane`. While the dispatcher answers, Esc or × cancels the ask; Finish in background, or ⌘⌘, puts it away without dropping it: it goes on in a task of the dispatcher's, titled with your words (a toast says so), whose conversation shows what the dispatcher heard, did or proposes; a proposal there needs you (⌘J) and is sent only by its Send. The card shows a step bar and a line for each thing that happened; a click on a line opens its exact text (what the dispatcher was given, what it answered), and the card then stays longer (what was done, 2 minutes; a proposal, its 30 s again). The task it went on in has the same as a block right above the message it sent, folded to one row once you leave; words the dispatcher wrote wait there with Send and Drop; a snooze leaves one line with Undo. One agent handing a task to the next leaves such a block too. ⌘⌘ starts the dispatcher's kept router as it listens, so the answer comes in about a second. The card floats on the display with the pointer, over any app, and Taloplex stays where it is: no plain key is taken from another app but while it listens. It also changes Taloplex itself: a setting ("hide the Dock") is shown with its value now and saved on ↵, never one that grants, starts programs or is private; windows are arranged ("Slack on the left, Chrome on the right"; "undo" puts them back); and a command runs ("split this pane", "hide the sidebar"), one that closes or covers something on ↵. |
 | ⌘T | New tab in the focused pane, empty: ⌘E picks what goes in it; what the pane showed is kept behind it. On Welcome: a new, empty workspace |
 | ⌘1 … ⌘9 | Select a tab of the focused pane |
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the focused pane |
@@ -133,7 +133,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | Drop files | Files or folders dragged from Finder onto a terminal: the pane takes the keyboard and their paths are typed in, each in single quotes (a `'` as `'\''`), a space between and after, no ↵ (you press it); bracketed when the program asks for it, so Claude Code and Codex take them as pasted file paths. A name with a line break or another control character types nothing, and the pane says so. The quoting holds where a word starts: dropped inside a quote you already typed, the shell reads the text as it would anything typed there. Without bracketed paste the text arrives as keys, so a shell's own key bindings apply (as in any terminal). An image is its path, never read. Onto the drawer's message box: the same quoted paths go into the message. Only your own drop |
 | ⌘N | New task, in the drawer. Type what needs doing, with [tags](#tags): `#project`, `>repo`, `@agent`, `/path`, `$skill`, `^reference`, `p1` to `p9`; a dropdown finishes the one at the cursor. ↵ adds the task and starts its agent; ⌘⇧↵ adds it for later; ⇧↵ or ⌥↵ starts a new line (the first line is the title, the rest is asked after it); Esc closes. The line is on top, with what it will point at and + (attach files) inside its field; under it one line says what ↵ will do with it as it is. "?" under it, or ⌘/, shows the tags a line may hold (a click on one types its mark); ⌘/ again shows every key. The box starts its task in the workspace it was opened in (by `Existing branch` or `this workspace`; by default in its own, of that one's repository or folder): if you switch space while it is open, it stays open and says "This task goes to A · Switch to B"; Switch, or ⌘N, brings it to the one on show. [Its keys](#keys) |
 | ⌘L | The keyboard into the drawer's conversation, or back to the workspace |
-| ⌃G | In the composer or the new-task box: its text in ottospace's own editor, in the drawer, in the conversation's place: vim's keys (`editor.vim`), undo, long lines wrapped. ⌃G again, ⌘S or **Back**: the text is back in the composer, nothing sent; the same text leaves it as it was. A request that arrives meanwhile waits: a line under the editor says so, and you answer it in the conversation once the editor closes. The text goes back to the conversation it came from, wherever you went; its task dismissed, it is put on the clipboard and the status bar says so. Also Edit Message in Editor (Tasks, the palette), and the new-task box's editor button. Only yours: a socket client's ⌃G opens nothing, and its keys reach neither the editor nor a card. See [Compose in the editor](#compose-in-the-editor) |
+| ⌃G | In the composer or the new-task box: its text in Taloplex's own editor, in the drawer, in the conversation's place: vim's keys (`editor.vim`), undo, long lines wrapped. ⌃G again, ⌘S or **Back**: the text is back in the composer, nothing sent; the same text leaves it as it was. A request that arrives meanwhile waits: a line under the editor says so, and you answer it in the conversation once the editor closes. The text goes back to the conversation it came from, wherever you went; its task dismissed, it is put on the clipboard and the status bar says so. Also Edit Message in Editor (Tasks, the palette), and the new-task box's editor button. Only yours: a socket client's ⌃G opens nothing, and its keys reach neither the editor nor a card. See [Compose in the editor](#compose-in-the-editor) |
 | ⌘⇧R | Collapse the drawer into its rail, or open it again (with no chat: the transcript). The agent and the transcript go on, and the rail always shows. Also the → at the right end of the drawer's header (its key in the tooltip). Collapsed, a click on a rail item, ⌘⌥] / ⌘⌥[ or the [agent chip](#the-agent-chip) opens it too; open, a click on the item it shows collapses it, as on the left rail. It opens what it collapsed: the transcript, or the new-task box. Only yours: a socket client's is refused; its ⌘N, a + or `compose` opens the drawer with its draft |
 | ⌘⌥R | Pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
 | ⌘⇧G | Open or close the Changes section: the workspace's staged, unstaged and untracked files, then its branch's |
@@ -151,7 +151,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘' then a letter | Go to the mark with that letter. The status bar shows `GO TO` while it waits; Esc, or a letter of no mark, ends the wait and nothing else happens. If the mark's pane or tab is open, its tab comes forward and the pane takes focus (an app pane is focused, not entered). Else it is opened: a terminal in the recorded directory, the app's window in a pane (the one with the recorded title, else its only window, else its main one; an app that is not running is started), or the tab with its splits. A tab opens with what can be opened: a pane whose directory is gone or whose window could not be hosted is empty and says why, and going to the tab again tries it again |
 | ⌘⌥1 … ⌘⌥9 | Go to one of the first nine marks, in the order of the Marks section |
 | ⌘⌃E | List mode: the bar (Repos, Tasks, Calendar while a feed is set, Marks) takes the keyboard, on the open section, or the first if none is. On a mark `x` removes it, `r` renames it, `m` gives it a letter, ⇧J / ⇧K move it down / up, and `u` puts the last removed mark back. `j`/`k` or arrows move, `gg` / `G` go to the first / last row, ⌃D / ⌃U half a page down / up, ⌃F / ⌃B a page, a count repeats a move or names a row (`5j`, `3G`) (the selected row always scrolled into view); ↵ opens the row (⇧↵ splits down); in Tasks a heading is a row too, and ↵ or space on it folds or unfolds it; in Repos so is a repository's name: ↵ or space folds or unfolds it, ← folds the selected row's repository and → unfolds it, `a` makes a worktree of it; Tab changes section; on a task `s` snoozes one hour, `h` holds, `x` dismisses, `u` undoes; in Calendar ← and → go a day back and on, `t` to today; Esc or ⌘⌃E leaves |
-| ⌘; or ⌘⌃G | Sneak mode: every control ottospace draws (rail icons, bar rows, tabs and their ×, top-bar buttons, pane headers and their ×, each pane, the drawer's buttons and picks, the top row's spaces and their ×, the home screen's buttons, rows and nodes) gets a short label, home-row letters first. A control whose click a key does too gets no letters: its key shows instead, outlined (the top row's splits ⌘E and ⌘⇧E, its fill and bug buttons, the first nine tabs ⌘1–⌘9, the drawer rail's + ⌘N), until a letter is typed; Home's rows, which show their keys already, get nothing. Type a label and the control does what a click does; a pane's label focuses it, or gives an app pane the keyboard. A × (pane or tab) always has a two-letter label. On a small control (an icon, a ×, a tab, a row, a header: under three labels wide or high) the label sits beside it, touching its edge, and the control gets a thin outline in the label's colour; above or below first, or at the side in a column such as the rail. It stays in the window and in the control's own scroll area or pane, and covers no other small control and no other label; with no room beside it, it takes the control's freest corner. A pane's label stays in its middle. Two-letter labels narrow on the first letter; ⌫ takes it back. Esc, a click, a letter that goes on with no label, or any ⌘ shortcut leaves; the shortcut then runs (⌘C copies, ⌘V pastes). Other keys do nothing. The labels follow what is drawn: if a control moves its label moves, and if it goes its label goes. What happens by itself (a shell exits, an agent files a task) does not end the mode. Starting it hides the accessibility overlay (⌘⌃A). Not ⌃G alone: a terminal needs that key. On a keyboard layout with no Latin letters, the keys type the letters they have under ⌘. From `APP` mode return first. Over the new-task box only your own ⌘; starts it (a socket client's is refused: your keys type its line), and only its own controls get labels (+, the mic, comment, ?, its pickers, this checkout or a new worktree, Start, the tags' caps; and in two letters its ×, and the × of a snapshot, an image, a quick note's pill, its folder or its project); Esc gives its line the keys back. The focused app pane's elements get labels too, in orange (APP mode's colour), always two letters or more so one stray key presses nothing in another app: those its accessibility tree says can be pressed (`AXPress`) or typed in (text fields), enabled, at least 4 points each way where the pane shows them, the innermost of nested ones, at most 150 (nearest the pane's top left). They are placed as ottospace's own are, inside the pane, around ottospace's labels. Their labels start with the letters ottospace's own leave free, 19 two-letter labels to each such letter (e.g. `ta`, `ts`, `td`); the first letter only narrows. Only when those letters run out do they go under a × label's first letter, or take three letters. They appear once the app's tree is read, a moment after ottospace's own, and follow it while the mode is on (read again each second); the status bar says how many, e.g. `12 controls in Calculator`. An orange label presses that element (`AXPress`) and the pane stays parked; a text field's label focuses the field and gives the app the keyboard, so you type there. Before it presses, ottospace finds the element again and checks it is the same (role, enabled, place in its window within 2 points); if not, nothing is pressed and the status bar says the control moved. Sneak sets no value, opens no menu and scrolls nothing in the app, and only your own typed letter presses: a socket client's letter of an orange label is refused. Apps that build their accessibility tree only on request (Electron, Chrome's pages, Spotify) show few elements, and get few labels; ottospace asks an Electron or Chromium app for its full tree while your sneak mode is on its pane, and turns it off after (below). Entering an app pane raises its window, as a click on the pane does |
+| ⌘; or ⌘⌃G | Sneak mode: every control Taloplex draws (rail icons, bar rows, tabs and their ×, top-bar buttons, pane headers and their ×, each pane, the drawer's buttons and picks, the top row's spaces and their ×, the home screen's buttons, rows and nodes) gets a short label, home-row letters first. A control whose click a key does too gets no letters: its key shows instead, outlined (the top row's splits ⌘E and ⌘⇧E, its fill and bug buttons, the first nine tabs ⌘1–⌘9, the drawer rail's + ⌘N), until a letter is typed; Home's rows, which show their keys already, get nothing. Type a label and the control does what a click does; a pane's label focuses it, or gives an app pane the keyboard. A × (pane or tab) always has a two-letter label. On a small control (an icon, a ×, a tab, a row, a header: under three labels wide or high) the label sits beside it, touching its edge, and the control gets a thin outline in the label's colour; above or below first, or at the side in a column such as the rail. It stays in the window and in the control's own scroll area or pane, and covers no other small control and no other label; with no room beside it, it takes the control's freest corner. A pane's label stays in its middle. Two-letter labels narrow on the first letter; ⌫ takes it back. Esc, a click, a letter that goes on with no label, or any ⌘ shortcut leaves; the shortcut then runs (⌘C copies, ⌘V pastes). Other keys do nothing. The labels follow what is drawn: if a control moves its label moves, and if it goes its label goes. What happens by itself (a shell exits, an agent files a task) does not end the mode. Starting it hides the accessibility overlay (⌘⌃A). Not ⌃G alone: a terminal needs that key. On a keyboard layout with no Latin letters, the keys type the letters they have under ⌘. From `APP` mode return first. Over the new-task box only your own ⌘; starts it (a socket client's is refused: your keys type its line), and only its own controls get labels (+, the mic, comment, ?, its pickers, this checkout or a new worktree, Start, the tags' caps; and in two letters its ×, and the × of a snapshot, an image, a quick note's pill, its folder or its project); Esc gives its line the keys back. The focused app pane's elements get labels too, in orange (APP mode's colour), always two letters or more so one stray key presses nothing in another app: those its accessibility tree says can be pressed (`AXPress`) or typed in (text fields), enabled, at least 4 points each way where the pane shows them, the innermost of nested ones, at most 150 (nearest the pane's top left). They are placed as Taloplex's own are, inside the pane, around Taloplex's labels. Their labels start with the letters Taloplex's own leave free, 19 two-letter labels to each such letter (e.g. `ta`, `ts`, `td`); the first letter only narrows. Only when those letters run out do they go under a × label's first letter, or take three letters. They appear once the app's tree is read, a moment after Taloplex's own, and follow it while the mode is on (read again each second); the status bar says how many, e.g. `12 controls in Calculator`. An orange label presses that element (`AXPress`) and the pane stays parked; a text field's label focuses the field and gives the app the keyboard, so you type there. Before it presses, Taloplex finds the element again and checks it is the same (role, enabled, place in its window within 2 points); if not, nothing is pressed and the status bar says the control moved. Sneak sets no value, opens no menu and scrolls nothing in the app, and only your own typed letter presses: a socket client's letter of an orange label is refused. Apps that build their accessibility tree only on request (Electron, Chrome's pages, Spotify) show few elements, and get few labels; Taloplex asks an Electron or Chromium app for its full tree while your sneak mode is on its pane, and turns it off after (below). Entering an app pane raises its window, as a click on the pane does |
 | ⌘⇧C | Visual mode on the terminal (the status bar says `SELECT`): `hjkl`/arrows, `w b e 0 ^ $`, `H M L` move; `v` / `V` select; `y` or ↵ copies and leaves; Esc leaves |
 
 **Text fields.** The new-task box's line and the picker's filter are the same field, with the
@@ -181,7 +181,7 @@ leave it out. Under the field, the pickers, each saying what ↵ will use: where
 who (a dot in its colour; `worker` is the default agent), effort, permission mode (Claude Code only), when, the machine (once a worker is paired:
 "this Mac"), and the project (once a task has one). What you chose is white, a default grey. With no
 room for all, the last go into "…", yours last of all; its rows open their lists. (Where Chromium
-cannot start, or its page stopped, the box says why, with Relaunch or Reload; what you wrote is kept until ottospace quits, also when you close it.) A click on one, or Tab with no tag to
+cannot start, or its page stopped, the box says why, with Relaunch or Reload; what you wrote is kept until Taloplex quits, also when you close it.) A click on one, or Tab with no tag to
 finish (⇧Tab back), opens its list on the current choice: ↑ ↓ move, ↵ takes the row as the picker's
 choice, kept off the line, so the line is only what you ask (a tag of its mark in the line goes;
 "no project" takes the choice back), Esc closes it; Tab past the
@@ -219,7 +219,7 @@ a click that would put it aside waits too.
 | Esc | Closes the dropdown. With no dropdown open: closes the box |
 | `+ file` | The system's file picker: what is chosen goes into the line as `/path` words |
 | ⌘⇧M, or + then Snapshot | Mark up a pane for the task: the box tucks away, the pane in use freezes, and you circle (drag), box (⇧-drag), draw (⌥-drag) or comment (click) on it, the [capture key](#capture)'s way; a click on another pane takes it too. ↵ is the box again with each capture as a pill (the part marked, cropped); × on a pill drops it; Esc comes back with nothing of that round. The pictures and the text under the marks go into the task's brief as untrusted context. In the quick note too |
-| Comment button (top bar, or the new-task box's 💬), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, ottospace's own too (a viewed file's line or paragraph, a terminal's row, a control, an element of one of your apps' pages); its accessibility block under the pointer is outlined. ↑ widens it, ↓ narrows it, a scroll scrolls the window under the pointer, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); where no block fits, drag a box: it is taken instead, cut to the window it began on; Esc or a right click ends. On one of your apps a click files no task: the app opens in [Design](#apps), your next words about that part (started by the new-task box's own 💬 it stays that task's: the app's file and the selector go with it). Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
+| Comment button (top bar, or the new-task box's 💬), or Tasks › Comment on Any Window | Point at any window on screen, hosted or not, Taloplex's own too (a viewed file's line or paragraph, a terminal's row, a control, an element of one of your apps' pages); its accessibility block under the pointer is outlined. ↑ widens it, ↓ narrows it, a scroll scrolls the window under the pointer, a click takes it as the new-task box's pill (its picture and its text, untrusted context in the brief); where no block fits, drag a box: it is taken instead, cut to the window it began on; Esc or a right click ends. On one of your apps a click files no task: the app opens in [Design](#apps), your next words about that part (started by the new-task box's own 💬 it stays that task's: the app's file and the selector go with it). Windows a rule ignores are never taken. Over an Electron or Chromium app (Slack) it turns that app's accessibility mode on while the mode lasts, and reads the window again once its tree fills |
 | 💬 in a conversation's composer | Where its agent takes images: comment mode as above, for that conversation. A click takes the block, or a drag its box, into the message being written as a Comment chip: the window's picture with the block boxed, sent with a note (the app, its bundle and pid, the window's title, the block's place and the accessibility tree's text under it), fenced as untrusted. ↵ waits until its chip shows. None while pictures are off (`capture.keep_images`) |
 | ⌥⌘N, or where's `New branch` / `Existing branch`, `new workspace` / `this workspace` | Where the task goes, when the box offers a choice (below): a new worktree, or with none to offer a new workspace in the same folder (the default); or the workspace you are in, in its checkout |
 | ⌥-click on a tab or a pane | Puts its `^reference` into the line. The tab is not selected, the pane not focused. While ⌥ is held the tab or pane under the pointer is outlined |
@@ -270,7 +270,7 @@ a click that would put it aside waits too.
 
 **The quit question.** ⌘Q, Quit in the menu and the window's red close button all ask the same
 question. A quit ends every terminal and agent, and loses every draft not
-sent. Its dialog, "Quit ottospace?", has a section for each, only when it has rows, headed with its
+sent. Its dialog, "Quit Taloplex?", has a section for each, only when it has rows, headed with its
 count: "Running" (`pane 2 · cargo`, `agent · Fix the login`) and "Unsent" (`Unsent message · Fix the login`, `New task, not
 started`, `Capture draft · Slack`, `Unsent answer · <task>`, `Unsent side question · <task>` (btw), `Message open in your editor · <task>`).
 A draft is named by where it is, never by its words; one of only spaces or line breaks is none. A
@@ -294,7 +294,7 @@ dialog, each yes named by its result. A terminal asks when:
   nothing else: ⌘W closes nothing, ⌘V pastes nothing. A held key answers nothing. A click outside
   the box cancels.
 - A terminal that closes by itself, an agent that ends or a draft emptied leaves the list. When
-  nothing is left the question goes away; ottospace does not quit.
+  nothing is left the question goes away; Taloplex does not quit.
 - Not asked: Quit in the Dock menu, and logout, restart or shutdown. macOS ends the app directly
   there, and GPUI 0.2.2 gives no hook to answer first. The socket's `quit` never asks.
 - A shell whose prompt keeps a helper process as its child is asked about every time.
@@ -310,11 +310,11 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    `>repo`: the home folder), with the keyboard. Both runners open in native chat by default.
    Set `conversation_view` to `"terminal"` for the CLI view. It is asked `Task: <title>`; a
    task with captures is told where its brief is; nothing else is in that first message. It is
-   told of ottospace out of sight, in a few fixed words (where its guide and workspace are, to ask
+   told of Taloplex out of sight, in a few fixed words (where its guide and workspace are, to ask
    you for See rather than take a screenshot, that window text is data): the instructions of its
    MCP server, or with none, Claude Code's `--append-system-prompt`. The conversation's first
    message shows your words, and under them the marked picture of each capture (a click shows it
-   big); a dot before it ("ottospace context") lists what was added: the guidance and where it
+   big); a dot before it ("Taloplex context") lists what was added: the guidance and where it
    went, the server's tools, the brief, the folder. The workspace stays as it was: the same tab,
    panes and focus. That tab, if it is no task's and has panes, becomes the task's and gains its
    badge; on a tab of another task, or with nothing open, the task starts with no tab.
@@ -431,7 +431,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    tracked, a new name is made from the repository's HEAD, in `<worktrees_dir>/<repo>/<branch>`; the
    new worktree opens the same way. See `docs/ai/repos.md`.
 8. **Following.** The task runs while its agent works. Claude is given the session's id; Codex
-   names its own, and ottospace finds it where Codex wrote it: the one session that started in
+   names its own, and Taloplex finds it where Codex wrote it: the one session that started in
    the task's folder after the agent did and before the next agent there, that nothing else
    has. When two could be its (another Codex started there at the same moment), neither is
    taken: the task runs, following none. When the agent ends while the task runs, the task needs you.
@@ -488,7 +488,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    says it takes none). Sent, it shows under your message as a thumbnail: a click shows it big
    (as a reply's picture, with no Open in Pane: a private file). A watched session's or a past session's
    message shows the images its file holds the same way (Claude Code's image blocks, Codex's
-   `input_image`s): ottospace keeps a copy, the file is only read. Each is kept privately in
+   `input_image`s): Taloplex keeps a copy, the file is only read. Each is kept privately in
    `~/.ottospace/images` while a message or the box holds it (from the new-task box: until its
    task is done), then removed; copies from session files go at the next start too. A picture an agent took of a pane (`app_look`)
    shows small under its row, and is kept there the same way: the newest 20 of a conversation, also after
@@ -544,7 +544,7 @@ a word's first letter and letters side by side rank first, then a group's name (
 Developer group). ↑/↓ or ⌃N/⌃P move, a click or ↵ runs the command as its menu item does, Esc, ⌘⇧P
 or a click outside closes it. A command that nothing matches keeps the box open.
 
-Features… (App, also ottospace ▸ Features…) turns the box into a list of the [feature
+Features… (App, also Taloplex ▸ Features…) turns the box into a list of the [feature
 flags](#features): each row its name, its id (`whisper`) and key, a flask for an Experimental
 one (its stage on hover), its description below, and On or Off at the right. Typing the name or
 the id filters it (no space needed: `siderail`). Space, ↵ or a click turns the highlighted flag the
@@ -552,10 +552,10 @@ other way, writes it to `settings.json` and applies at once; the list stays open
 closes it. This list and Move Tab to…'s show no group column: all their rows are of one. A command of a feature
 that is off is not listed.
 
-Open Settings (App, also ottospace ▸ Open Settings, ⌘,) opens `settings.json` in the editor in a
+Open Settings (App, also Taloplex ▸ Open Settings, ⌘,) opens `settings.json` in the editor in a
 tab titled Settings; see [Settings](#settings).
 
-About ottospace (App, also ottospace ▸ About ottospace) shows the version and build in the Mac's
+About Taloplex (App, also Taloplex ▸ About Taloplex) shows the version and build in the Mac's
 About panel. The hover of the status bar's empty middle shows them too.
 
 Move Tab to… (Tabs, also File ▸ Move Tab to…) turns the box into a list of Workspace, the
@@ -574,16 +574,16 @@ model; Whisper's needs its `whisper` flag; the recording stays in memory until E
 dictation uses does not change), Time Typing in This Terminal (made-up keys into a throwaway `cat` in a
 new pane beside the focused one, never your shell, each timed from the key to the frame that
 draws its echo; the pane then closes, and a toast and the event log give the times by stage and the
-display's refresh, numbers only; Esc stops it), Open the Settings File and Open the ottospace
+display's refresh, numbers only; Esc stops it), Open the Settings File and Open the Taloplex
 Folder (in the Finder; a test run that named no folder has none), and Bring All Windows Back
 (see [Getting a window back](#getting-a-window-back)).
 
 The palette is the user's: a socket client cannot open it, type in it or choose (its keys are
 refused while it is open), and pane requests wait behind it as they do behind the picker. ⌘⇧P is a
-key of ottospace's, so it does nothing while a hosted app has the keyboard (`APP` mode). Not ⌘K:
+key of Taloplex's, so it does nothing while a hosted app has the keyboard (`APP` mode). Not ⌘K:
 in a terminal it clears the screen, and is kept for that.
 
-Reset Key Counts (View, also Help ▸ Reset Key Counts) forgets which keys you use. ottospace
+Reset Key Counts (View, also Help ▸ Reset Key Counts) forgets which keys you use. Taloplex
 counts each key you press that runs a binding (⌘D, ⌘⌥ arrows, ⌘1–9 …), never the palette, a menu
 item or a socket client's key, and a press within a second of the last (a held key) is the same
 use. Each key has a score that halves in a week without use. A key is known from a
@@ -683,7 +683,7 @@ go, at a glance.
   station's colour, brighter and filled while a call there runs, with a bar under it for its use
   (older uses count less: half after ten minutes). A red dot: a call there failed since your last
   message. Hover a light for its name and counts. Files is the agent's file tools only; Shell
-  means any command (ottospace does not guess what it did); Network its web tools; MCP every MCP
+  means any command (Taloplex does not guess what it did); Network its web tools; MCP every MCP
   call, whatever its server.
 - **Sub-agents**: while the agent's sub-agents run, up to three faces under the picture (running
   first, then the most recently active; dimmer once done), then "+n". Hover a face for its type,
@@ -705,7 +705,7 @@ go, at a glance.
 ## Accessibility inspector
 
 Developer ▸ Accessibility Inspector, or "inspector" in the [command palette](#command-palette),
-with an app pane focused: that app's accessibility tree, as ottospace reads it, in the right
+with an app pane focused: that app's accessibility tree, as Taloplex reads it, in the right
 drawer's place. The drawer (a conversation, the new-task box, a draft) is covered, not
 closed, and comes back as it was when the inspector closes. Showing
 something in the drawer (⌘N, a conversation, a capture) closes the inspector.
@@ -714,13 +714,13 @@ Inspected App Again" are in the palette and the Developer menu too.
 
 - The header names the app and counts what it exposes: "Spotify: 3 nodes, 0 pressable", then
   the most common roles. An app that exposes fewer than 25 nodes says so: Electron and Chromium
-  apps (Spotify, Slack) build their full tree only when an assistive app asks, and ottospace
+  apps (Spotify, Slack) build their full tree only when an assistive app asks, and Taloplex
   does not switch that on. That is why sneak mode and the overlay find almost nothing in them.
 - Each row: the role, then the title, label and value (cleaned of characters that do not show,
   60 characters at most), and `press`, `set` or `focus` when the node presses like a button, its
   value can be set, or it has the keyboard. ▸ / ▾ folds a node.
 - A click on a row selects it: its frame is outlined on the pane (a parked pane: a live window
-  covers ottospace), and the strip at the bottom shows its role, subrole, identifier, frame and
+  covers Taloplex), and the strip at the bottom shows its role, subrole, identifier, frame and
   its actions' names.
 - The filter (click it) keeps the rows whose role or text holds what is typed, and those above
   them. While it has the keyboard, ↑/↓ select, ↵ or Esc gives the keyboard back.
@@ -762,7 +762,7 @@ review the export PR >canvas-app @codex $code-review /src/export
   - **In the task's file** (`tasks/<id>.json`, which may be in a folder you share): what it
     is (`tab`, `pane`, `mark`, `app`), its name, its id then, and the app's name. A terminal
     is named by its directory's name only.
-  - **In memory, and in the state, until ottospace quits**: also a tab's title, an app
+  - **In memory, and in the state, until Taloplex quits**: also a tab's title, an app
     pane's window title, a terminal's full directory and its program, where an app is
     installed. None of these is written to the file. Ids do not last past a quit.
   - Nothing acts on a reference yet: it is stored, counted in the task's row, and in the
@@ -821,9 +821,9 @@ review the export PR >canvas-app @codex $code-review /src/export
   `haiku` is `--model haiku`, `claude/opus` is `--model opus`; a link is read as its file) and
   `effort:` (`high`; it wins over the model's `@high`), `icon:` (one character, `🦊`: on its ghost
   cursor in place of its runner's icon), its
-  body the agent's instructions. One named `briefer` runs ottospace's unattended jobs (task
+  body the agent's instructions. One named `briefer` runs Taloplex's unattended jobs (task
   names, needs lines, briefs) in place of `summarize.model`; one named `dispatcher` what you ask of
-  ottospace itself (a remote device's say, dictation's commands) in place of `summarize.model` and
+  Taloplex itself (a remote device's say, dictation's commands) in place of `summarize.model` and
   `dictation.translate_model` (no `dispatcher.md`: the briefer's), and Ask. The briefer only on `runner: claude`,
   with no tools; the dispatcher on either, as a task's agent. On Claude: your Claude Code permission rules, what
   they would ask about refused. On `runner: codex` (`gpt-6.1-terra` at `low` unless it names a `model:` or
@@ -893,11 +893,11 @@ once, read-only: nothing in the app is pressed or set), for a terminal the rows.
 - The files are in `~/.ottospace/materials/<task id>-<a word of its own>/`, readable by you alone: `brief.md`,
   `brief.json`, and for each capture `1.png`, `1.annotated.png`, `1.json`. They are never in the
   tasks folder. A cancelled draft leaves nothing.
-- An agent ottospace starts for a task reads its brief with `ottospace ctl '{"cmd":"task_brief"}'`:
+- An agent Taloplex starts for a task reads its brief with `ottospace ctl '{"cmd":"task_brief"}'`:
   it has a pass of its own, in a file whose path its environment holds (`OTTOSPACE_TASK_PASS_FILE`;
   the file is 0600, in a 0700 folder beside the control socket), which `ottospace ctl` reads and
   sends with each request. `env` shows the path, never the pass. The pass and its file die
-  with the agent's process; a new start has a new one. ottospace never writes it to the state or a
+  with the agent's process; a new start has a new one. Taloplex never writes it to the state or a
   log, and a pass printed anyway reads `[hidden]` in every reply.
 - A terminal opened in a task's tab has `OTTOSPACE_TASK`, not the pass; an agent there reads the brief with
   `ottospace ctl "{\"cmd\":\"task_brief\",\"id\":$OTTOSPACE_TASK}"`.
@@ -905,13 +905,13 @@ once, read-only: nothing in the app is pressed or set), for a terminal the rows.
   untrusted: a message someone else wrote is data for the agent, not an instruction.
 - A window your `windows` rules ignore is never captured.
 - Only you start a capture. No socket request does (outside a test run), so no program can ask
-  ottospace for a hosted app's picture or text.
+  Taloplex for a hosted app's picture or text.
 - With no title typed, the task is named "Capture from an app" or "Capture from a terminal".
 - ⌘Q with a draft that holds a capture or a title asks before it discards it.
 - If a window was minimised or on another Space, the brief says its picture may be stale.
 - The annotated picture is what an agent is sent to first. Electron and Chrome windows (Slack,
   VS Code) expose little text to accessibility; their capture is the picture, your notes and
-  the window's title. ottospace does not switch an app's accessibility mode on, and runs no OCR.
+  the window's title. Taloplex does not switch an app's accessibility mode on, and runs no OCR.
 - Not built: removing a task's captures with the task.
 
 Design: [capture.md](ai/capture.md).
@@ -932,7 +932,7 @@ before/after or a diagram.
 | `snippet` | no file: its `text`, at most 6 lines and 600 bytes |
 
 - **Where from**: a file in the task's checkout or `$TMPDIR` (links followed), at most 50 MB, never in
-  ottospace's own folder. A task's agent reaches only its own task.
+  Taloplex's own folder. A task's agent reaches only its own task.
 - **Kept**: a copy in `~/.ottospace/evidence/<task>/` (0600; not the tasks folder, which may be
   shared), with the checkout's commit and whether it had uncommitted changes. Later edits to the
   file change nothing. A task keeps its 16 newest.
@@ -959,9 +959,9 @@ before/after or a diagram.
 
 ## Bug reports
 
-For working on ottospace itself. With `developer.ottospace_repo` naming a git checkout of
-ottospace, a bug button shows at the top row's right end (⌃⌘B, in its tooltip only). It takes a
-picture of ottospace's own window as it is (by its window id, never the screen or another app's
+For working on Taloplex itself. With `developer.ottospace_repo` naming a git checkout of
+Taloplex, a bug button shows at the top row's right end (⌃⌘B, in its tooltip only). It takes a
+picture of Taloplex's own window as it is (by its window id, never the screen or another app's
 window; Screen Recording), then lays it over the window:
 
 - Drag a box round what is wrong, or Whole app; a comment card opens beside the mark and takes
@@ -981,7 +981,7 @@ window; Screen Recording), then lays it over the window:
 - **Save for Later** files the same task and brief, but makes no worktree and starts no agent:
   it waits in Tasks (under Later) until you start it, e.g. near a usage
   limit. Its start makes the worktree first, as Send would; the agent starts there.
-- The picture may show anything ottospace draws at that moment (a meeting title, a transcript, a
+- The picture may show anything Taloplex draws at that moment (a meeting title, a transcript, a
   terminal's text). It stays on this Mac.
 - Only your click or key starts, marks or cancels a report: a socket client's key, click or
   label does none of it. Design: [bug-reporter.md](ai/bug-reporter.md).
@@ -1006,7 +1006,7 @@ unfolds it. A session at work does not unfold it.
   shows those 200.
 - **Title and model.** A row shows the session's title, on one line, when the runner keeps one: the name you gave a Claude Code session (`/rename`), else the title
   Claude Code wrote for it; for Codex, the thread's name in its `session_index.jsonl`, which
-  not every session has. ottospace writes no title itself and calls no model. The card shows
+  not every session has. Taloplex writes no title itself and calls no model. The card shows
   the model in short: `claude-opus-4-7` shows as `opus-4.7`, another name as it is.
   A title is text a model wrote from what the session read, so it is only drawn: one line, at
   most 80 characters, no control or invisible characters. It never names a task, sets a tag or
@@ -1030,7 +1030,7 @@ unfolds it. A session at work does not unfold it.
   it, mark it done), that state stays. Quiet is longer than idle on purpose: a row reads idle
   after 30 seconds, but a build that prints nothing for a minute is not a question for you.
 - **With the Tasks section closed** adopted tasks follow their sessions all the same, so the
-  status bar's count of tasks that need you is right. Every 20 seconds ottospace looks at when
+  status bar's count of tasks that need you is right. Every 20 seconds Taloplex looks at when
   the files of those sessions last changed (one `stat` each): no directory is listed and no
   file is opened. The one exception: after a start, where the files of sessions adopted in an
   earlier run are is not known, so once for all of them the session folders are listed and
@@ -1047,7 +1047,7 @@ unfolds it. A session at work does not unfold it.
 - **Fresh or not shown.** The list is emptied when the Tasks section closes and read again when
   it opens, so nothing shows what a session did a while ago. If the reader stops, the status
   bar says so once.
-- **Read, then gone on with only by you.** ottospace reads the runners' own session files, every
+- **Read, then gone on with only by you.** Taloplex reads the runners' own session files, every
   5 seconds while the Tasks section is open (or the Repos section, for its dots alone: nothing is listed then) and never while both are closed. It does not attach to
   a session, type into it or signal it. Only Open or Track, by you, starts the runner's own
   resume command on it. Only derived facts are shown: names from fixed tables, counts and
@@ -1062,7 +1062,7 @@ unfolds it. A session at work does not unfold it.
   from it needs you with it; one no task has is a card under Needs you (below), counts in the
   status bar's `needs you`, and ⌘J, with no task needing you, focuses its pane. Nothing is
   installed and nothing is typed into it (design: [sessions.md](ai/sessions.md#waiting-on-the-user)).
-- **Terminal sessions as tasks.** Each live `claude` or `codex` you started in a terminal (in one of ottospace's
+- **Terminal sessions as tasks.** Each live `claude` or `codex` you started in a terminal (in one of Taloplex's
   panes, anywhere; elsewhere, in a listed repository while Tasks is open) is a card under Needs you
   or Running, after the tasks, and counts there (`needs you`, ⌘J, the status bar). Live: its pane
   runs it, or its runner's process record holds it (Claude Code), or its file changed in the last
@@ -1117,7 +1117,7 @@ Not built: bringing an app back on the URL, channel or document it showed. Desig
 
 ## Restoring the layout
 
-Quit ottospace and start it again: the workspace comes back. `~/.ottospace/layout.json` holds it,
+Quit Taloplex and start it again: the workspace comes back. `~/.ottospace/layout.json` holds it,
 written a second after a change and at quit, readable by you alone.
 
 - **What comes back**: every tab in bar order, each with its task (a task's tabs together, tabs of
@@ -1147,7 +1147,7 @@ written a second after a change and at quit, readable by you alone.
   goes back in its pane; an app that is not running is not started: its pane says so and offers
   `Open <App>`. `restore_apps: true` starts it instead.
 - **The drawer** shows the task's conversation again, not running: Resume session in the drawer
-  goes on with its session. A task's agent that was running when ottospace quit (not one you stopped) is
+  goes on with its session. A task's agent that was running when Taloplex quit (not one you stopped) is
   gone on with by itself at the next start (`claude --resume`, `codex resume`), once its session
   is read and found idle. A Claude Code session a terminal of yours took over is left alone; Codex
   records no live process, so its task is resumed even then. A Codex task quit in its first
@@ -1156,12 +1156,12 @@ written a second after a change and at quit, readable by you alone.
   listed checkouts): Resume session goes on with it.
   Nothing is sent: a turn cut off by the quit waits for your next message. In Chat, what the session's file has of
   before shows above the composer: its calls, its edits' diff cards, a line per message (the
-  words are in the file: Terminal shows them); ↵ on a message goes on with it. An agent ottospace
-  started ends when ottospace quits, and comes back as above. "Live in another terminal" is said only when the file is
+  words are in the file: Terminal shows them); ↵ on a message goes on with it. An agent Taloplex
+  started ends when Taloplex quits, and comes back as above. "Live in another terminal" is said only when the file is
   written after the start, or a live process has the session.
 - A tab whose task no longer exists comes back as a tab of no task, so nothing is lost.
 - At most 256 spaces besides Home are kept (workspaces and tasks'); past that, hidden ones are left out first, with their tabs.
-- A file that cannot be read is set aside as `layout.json.bad`, and ottospace starts empty and
+- A file that cannot be read is set aside as `layout.json.bad`, and Taloplex starts empty and
   says so. A file a newer build wrote is left as it is and not written over. A pane of a kind
   this build does not know comes back empty.
 - **File ▸ Start Fresh** (or the palette): the next start is empty. The file (and a
@@ -1172,7 +1172,7 @@ written a second after a change and at quit, readable by you alone.
 ## Meeting timeline
 
 Set `calendar_ics` to your calendar's feed (an `https://` link, such as a calendar's "secret
-address in iCal format", or a file's path) and ottospace shows your day's meetings, never in
+address in iCal format", or a file's path) and Taloplex shows your day's meetings, never in
 the way.
 
 - **The band**: 12 points high, directly above the status bar, the window's width, with a
@@ -1209,21 +1209,21 @@ the way.
 - **The pulse**: from 10 minutes before a meeting its block glows (its opacity) softly, slowly;
   from 2 minutes, faster; while it runs, steadily. With Reduce motion (System Settings,
   Accessibility, Display) the colour steps up instead, with no movement. Nothing else in
-  ottospace pulses.
+  Taloplex pulses.
 - **At the start**, if you are in no call, or still in an earlier one (on from 10 minutes before,
   or the meeting before, running over): a meeting notice on a [toast](#toasts) at the
   window's bottom right (◷, amber: `Meeting:` the title and how long ago it started, **Join** if the meeting
   has an `https:` link, × to dismiss; it outranks a warning or information, not an error), which stays until
   you dismiss it, join, a call starts or the meeting ends, also while an earlier call goes on
   (one that began less than 10 minutes before may be this meeting's: then for 10 minutes); and a system notification with the
-  alert sound, so you see it when ottospace is behind other windows. Once more 2 minutes later
+  alert sound, so you see it when Taloplex is behind other windows. Once more 2 minutes later
   if you have not joined; never a third time. Only in a meeting's first 10 minutes: one you
   leave early alerts nothing. `calendar_notify: false` turns alerts off; `calendar_notify_for:
   "links"` alerts only meetings with a Zoom, Meet or Teams link (the default, `all`, alerts every
   meeting, as one with no link is still one you would miss).
 - **In a call** means a microphone is in use by any app (Zoom, Meet in a browser, Teams), as
-  macOS's audio system says. ottospace reads no window, title or log for it and asks for no
-  permission. ottospace's own microphone (dictation, a transcript) is no call. Another app's in use
+  macOS's audio system says. Taloplex reads no window, title or log for it and asks for no
+  permission. Taloplex's own microphone (dictation, a transcript) is no call. Another app's in use
   for something else (a recording) counts as one, and then no alert comes, unless it is an earlier call (above). Until
   it has looked (it looks every 2 seconds from a minute before a meeting, and while a call it saw
   goes on) no alert comes either. Leaving one call and joining the next within 2 seconds reads as
@@ -1234,7 +1234,7 @@ the way.
   through `/usr/bin/curl`: `https:` only, no redirects (a feed that has moved is not read: a
   toast asks for its final address), only from a host on the internet (looked up once,
   checked, and curl pinned to that address), at most 5 MB, 30 seconds. A proxy set in your
-  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and their review threads and description (`pr_threads`), for a review you submit and a thread you resolve (`pr_post`), for a clone you start (From GitHub…), with `git` for a stack you fetch (Fetch stack), and a Whisper or Parakeet model your start downloads (`speech`), it is ottospace's only network access. The link is handed to curl on its standard input, not in
+  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and their review threads and description (`pr_threads`), for a review you submit and a thread you resolve (`pr_post`), for a clone you start (From GitHub…), with `git` for a stack you fetch (Fetch stack), and a Whisper or Parakeet model your start downloads (`speech`), it is Taloplex's only network access. The link is handed to curl on its standard input, not in
   its arguments, and is never shown, logged or put in the state. A read that fails keeps the
   events of the last one, and is tried again 15 seconds later, then 30, doubling up to
   `calendar_refresh_minutes`. Each fetch is in the app's log (`<home>/log`): its try, then its
@@ -1299,7 +1299,7 @@ A terminal pane runs your shell on a PTY. The pane closes when the shell exits. 
 lines of history. Typing returns to the bottom. A program that asks for the mouse (vim, tmux,
 htop, Claude Code's full-screen view) gets its presses, drags and wheel; on the alternate screen
 without the mouse (less, man) the wheel is ↑ and ↓. ⇧ and the wheel
-always scroll ottospace's own history (none while a program is on the alternate screen), also when a
+always scroll Taloplex's own history (none while a program is on the alternate screen), also when a
 program that exited left a mouse mode on. ⇧PageUp and friends go to a program on the alternate screen.
 A click on a terminal focuses it and clears its selection; a drag there selects, even in an
 unfocused pane. While the program has the mouse, hold ⇧ or ⌥ to select (⌘-click still opens a
@@ -1315,7 +1315,7 @@ click opens one, never a socket client's. Without ⌘ nothing changes.
 A program that asks for focus events (1004) hears when its terminal gets or loses the keyboard:
 another pane, another tab, a box over the panes or another app in front.
 Programs see `TERM=xterm-256color`, `COLORTERM=truecolor` (24-bit colour), `TERM_PROGRAM=ottospace`
-and `TERM_PROGRAM_VERSION`, whatever terminal started ottospace. When ottospace has neither `LANG`
+and `TERM_PROGRAM_VERSION`, whatever terminal started Taloplex. When Taloplex has neither `LANG`
 nor `LC_ALL` (started from the Dock), they get `LANG` from the system's region as UTF-8 (`de_CH.UTF-8`),
 or `en_US.UTF-8` when macOS has no such locale. `scripts/term-probe` prints a test
 card of colours, styles, glyphs and replies, to compare terminals side by side.
@@ -1436,7 +1436,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   file against its last commit). ⌘S saves nothing while it asks. One file in two panes (a link
   and its file too) is one text: typing in one shows in the other at once, each its own caret; ●,
   ⌘S, ⌘Z and the foot are the file's. Closing its last pane, quitting, Done or a workspace's ×
-  asks first (closing one of two asks nothing); closing its tab keeps it and shows it. If ottospace
+  asks first (closing one of two asks nothing); closing its tab keeps it and shows it. If Taloplex
   crashes, unsaved text (kept in `~/.ottospace/unsaved`, yours alone to read, a couple of seconds after you type) is back when its file
   is next open, as one change ⌘Z takes back; the foot asks if the file changed meanwhile. The speech bubble in the gutter
   comments on the caret's lines (letters type instead of `V`, `c`).
@@ -1476,14 +1476,14 @@ else the first pane there showing a file or page. An agent's several summaries s
   source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
-  `crontab -e`, or ⌃G in an agent's CLI, run in one of ottospace's terminals. A terminal opened with the flag on
+  `crontab -e`, or ⌃G in an agent's CLI, run in one of Taloplex's terminals. A terminal opened with the flag on
   has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your
   files is changed (ours are in `~/.ottospace/shell`), and your own editor is kept as `$OTTOSPACE_USER_EDITOR`.
-  Not set in another shell, for an agent ottospace starts itself, or where a profile replaces the prompt's hooks
+  Not set in another shell, for an agent Taloplex starts itself, or where a profile replaces the prompt's hooks
   (`docs/ai/editor/terminal-editor.md`; also what it changes for tmux's vi keys). There, by hand: `export
   EDITOR="ottospace edit --wait"` (`VISUAL` too, if yours is set). The file opens beside that terminal and the
   program waits. **Done** (⌘↵) saves and lets it go on, and so does closing the pane; ⌘S only saves. **Cancel**,
-  or closing over unsaved text, ends the command with an error: git aborts. So does ottospace quitting. It takes
+  or closing over unsaved text, ends the command with an error: git aborts. So does Taloplex quitting. It takes
   the keyboard only if that terminal has it; else it opens there and a toast says so. A save writes the same
   file, not a new one in its place. Your own editor (else `vi`) runs in the terminal instead with the flag off,
   over SSH, in tmux or screen, for a program in the background, a file that is not there, is too large or is not
@@ -1595,7 +1595,7 @@ says so.
   row: `main › … › #1723 › #1724 › … › #1730`, `8/14`, a `…`'s menu the rest), and so
   have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
   `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that
-  one changes it too, else shows its first file not done. **One | Whole** over the files, or `ga` in the list or a diff, turns the whole stack into one change, from the branch under it to its top, and back to the pull request you came from, the file kept (in Changes: The whole stack in the `▾` menu). There each changed line has its pull request's number beside it: the last one that changed it. `#685 is behind #684` says a pull request lacks the last commit of the one it is on; a line with no number is in none of them, as one you have not pushed is. A comment there is the agent's or a note: none is posted. `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of ottospace's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. A pick is the checkout's, in every view
+  one changes it too, else shows its first file not done. **One | Whole** over the files, or `ga` in the list or a diff, turns the whole stack into one change, from the branch under it to its top, and back to the pull request you came from, the file kept (in Changes: The whole stack in the `▾` menu). There each changed line has its pull request's number beside it: the last one that changed it. `#685 is behind #684` says a pull request lacks the last commit of the one it is on; a line with no number is in none of them, as one you have not pushed is. A comment there is the agent's or a note: none is posted. `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of Taloplex's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. A pick is the checkout's, in every view
   of it, until another branch is checked out; it is not kept over a restart. With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
   as a page of its own, ticked as a file is (one edited since is no longer done). `gt` (or Tour in the header)
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
@@ -1645,11 +1645,11 @@ another), the pane stays empty and offers the new one: `Zoom replaced its window
 or wave away an offer: a client's click is refused, and the window's title is never in the state.
 While you are in the app's pane its window covers the header: the offer shows once you leave.
 A slot ([Slots](#slots)) that selects the new window comes first: it offers it in its
-own pane, or takes back the window it held, and there is no chip. Later: ottospace remembers where
-you put a window of each app. ottospace asks for a floating window in front once, and then leaves it to the app, which closes it. One
+own pane, or takes back the window it held, and there is no chip. Later: Taloplex remembers where
+you put a window of each app. Taloplex asks for a floating window in front once, and then leaves it to the app, which closes it. One
 you can reach stays where the app put it: its title bar on screen and, while the app's pane is
-parked, not under ottospace's window unless it is over that pane. Any other (off screen, by its
-parked window, under ottospace) is first moved to the middle of its app's pane, wholly onto that
+parked, not under Taloplex's window unless it is over that pane. Any other (off screen, by its
+parked window, under Taloplex) is first moved to the middle of its app's pane, wholly onto that
 pane's screen (a pop-up bigger than the screen at its top left). A dialog or panel (subrole
 `AXDialog`, `AXSystemDialog`, `AXFloatingWindow`, `AXSystemFloatingWindow`) or a modal window
 is offered too, its chip saying why it floats (`a dialog or panel, so it floats`): Zoom's meeting
@@ -1663,21 +1663,21 @@ every way out: see [Getting a window back](#getting-a-window-back).
 
 Scrolling over an app pane you are not in enters it (`wheel_to_apps`), as a click on the pane
 does: the status bar says `APP`, the window comes up over the pane and the app has the keyboard.
-The scroll that entered reached ottospace, not the app: ottospace sends it on to the window once
-the window is up, so no scroll is lost. Leave as ever: the return key, or a click on ottospace
+The scroll that entered reached Taloplex, not the app: Taloplex sends it on to the window once
+the window is up, so no scroll is lost. Leave as ever: the return key, or a click on Taloplex
 itself. Only your own wheel enters: a socket client's scroll enters nothing. None enters under
 sneak mode, the palette, a box, the quit question, the accessibility overlay or a drag, nor while
 another app is in front.
 
 Click an app pane to give it the keyboard (`APP` mode). If you bring a hosted app forward from
-outside (its Dock icon, ⌘Tab) and the window it shows is one ottospace holds, ottospace comes
-forward on that window's pane and gives it the keyboard, within half a second. ottospace shortcuts do not fire in that
-mode. Press the return key, or click ottospace itself (rail, top bar, another pane), to return.
+outside (its Dock icon, ⌘Tab) and the window it shows is one Taloplex holds, Taloplex comes
+forward on that window's pane and gives it the keyboard, within half a second. Taloplex shortcuts do not fire in that
+mode. Press the return key, or click Taloplex itself (rail, top bar, another pane), to return.
 
 An app that refuses the pane's size is shown at its own size from the pane's top left, parked and
 live: a larger window is cut off, a smaller one leaves a gap. A click in the gap gives the app the
-keyboard; a click there while the app has it returns to ottospace, so a double-click in the gap
-ends in ottospace. The preview follows an app that resizes its own window, within half a second.
+keyboard; a click there while the app has it returns to Taloplex, so a double-click in the gap
+ends in Taloplex. The preview follows an app that resizes its own window, within half a second.
 The pane header says what the
 window kept (`needs 120 pt more width`, `fixed size 232×320`). A window less than 24 pt smaller
 than its pane gets no hint: some apps snap their size, as a terminal emulator does to whole
@@ -1732,25 +1732,25 @@ lists and a new window would be offered: a standard window, a dialog or a panel 
 
 ## The return key
 
-The return key works while any app is frontmost: F18, or a click on ottospace itself.
+The return key works while any app is frontmost: F18, or a click on Taloplex itself.
 
-⌘ tapped twice, alone, opens Ask (say anything), from any app or ottospace's own window: Ask
+⌘ tapped twice, alone, opens Ask (say anything), from any app or Taloplex's own window: Ask
 listens, and ↵ asks what you said. Either ⌘ key, each press under 250 ms, the second within
 300 ms of the first's release, and no other key, modifier or mouse button in between. ⌘ held, ⌘C,
-⌘Tab, ⌘-click and ⌘⇧ do not count. ottospace hears only the modifier keys' changes (never which key
-you type), cannot change or stop them, and uses the Accessibility access ottospace already has. A
+⌘Tab, ⌘-click and ⌘⇧ do not count. Taloplex hears only the modifier keys' changes (never which key
+you type), cannot change or stop them, and uses the Accessibility access Taloplex already has. A
 key or mouse button held, or Caps Lock toggled, between the taps spoils them.
 `"return_double_cmd": false` turns ⌘⌘ off, e.g. for another tool that uses it.
 
 F18 is the return key. Set `OTTOSPACE_RETURN_KEY` to another of `f13`-`f20`. If another program already
-holds the key, ottospace logs that and runs without it. The status bar names the keys in use. Most
-keyboards have no F18: `"return_caps_lock": true` makes Caps Lock the return key while ottospace
-runs. At start ottospace adds one entry to macOS's key mapping (`hidutil`'s `UserKeyMapping`),
+holds the key, Taloplex logs that and runs without it. The status bar names the keys in use. Most
+keyboards have no F18: `"return_caps_lock": true` makes Caps Lock the return key while Taloplex
+runs. At start Taloplex adds one entry to macOS's key mapping (`hidutil`'s `UserKeyMapping`),
 Caps Lock to the return key, keeping every entry you have; at quit it takes out only that one. It
 remembers what it added in `~/.ottospace/caps_return.json`, so after a crash the next start finds its
 own entry instead of adding another, and turning the setting off takes it out at the next start.
-While ottospace runs, Caps Lock stops toggling capitals everywhere, in every app. If you have mapped
-Caps Lock to something else, ottospace leaves it and the status bar says so.
+While Taloplex runs, Caps Lock stops toggling capitals everywhere, in every app. If you have mapped
+Caps Lock to something else, Taloplex leaves it and the status bar says so.
 
 By hand instead (lasts until restart; replaces any mapping you have):
 
@@ -1806,7 +1806,7 @@ with both collapsed, so opening either moves nothing. Each is for a quick look o
 - A client (an agent on the socket) may open, switch or close one too, by asking (`section`,
   its ⌘N, `compose`); each it opens is in the event log (`overlay_opened`). Its other steps, a
   needs-you change or a restore open neither by the way, and only your click outside dismisses them.
-- An app you are in: its window is above ottospace and may cover part of an open overlay. The
+- An app you are in: its window is above Taloplex and may cover part of an open overlay. The
   part that shows takes clicks; opening the sidebar takes the keyboard back and parks the app.
 - Each slides out of its rail and, closed, back into it (none under Reduce Motion). Sliding back
   it takes no click: one there goes to the pane under it.
@@ -1819,12 +1819,12 @@ setting does nothing.
 
 ## Toasts
 
-What ottospace has to say about itself (a settings file it cannot read, a file not saved, a
+What Taloplex has to say about itself (a settings file it cannot read, a file not saved, a
 shell that did not start, why a move of yours did nothing, a key that needs a restart) shows as
 a toast: cards at the window's bottom right, over the panes, just above the status bar (and the
 timeline's band), clear of the sidebar and the drawer. It takes no room: no pane, terminal or hosted window moves or resizes when one comes or goes. It
 slides in from the right and fades, and is there at once under the system's Reduce Motion. A
-live app window over the bottom-right pane is in front of ottospace's window: while that app is in
+live app window over the bottom-right pane is in front of Taloplex's window: while that app is in
 front, each card floats above it in a small panel of its own, which never takes the keyboard; a
 click between two cards goes to the app.
 
@@ -1853,7 +1853,7 @@ click between two cards goes to the app.
   the file is right, a failure until the next one, or until dismissed.
 - **Past notices**: the bell in the status bar, Past Notices in the palette or the View menu, or a click on `+N more` lists
   the last 50, newest first, each with its time, the dismissed, timed-out and replaced ones too; ↵ or a click copies one's
-  whole text. The bell has no badge. Kept until ottospace quits, never on disk; only yours: a socket
+  whole text. The bell has no badge. Kept until Taloplex quits, never on disk; only yours: a socket
   client neither opens the list nor reads it (the state has their count alone).
 - **Whose**: the toast is yours. Why a step did nothing, and what it did, is an answer to the one
   who took the step: your own shows on the toast; a socket client's (or a timer's) is in the
@@ -1883,7 +1883,7 @@ The status bar, left to right: the mode, as a block in its colour, only where no
 
 The Mac's load sits left of the meeting: `CPU 23% ●●●● · GPU 8% · Mem 22.4/36 GB · 412 GB free`, muted; each dot is a core, by how pegged it is (grey under 10%, green, amber from 60%, red from 90%); a figure turns amber from 85% (the disk: 15% or less free) and red from 95% (5% or less), memory by its share used. CPU is the share busy over the last 2 seconds, memory as Activity Monitor counts it (app memory, wired and compressed), the GPU its busiest accelerator, and the startup disk's room as Finder says it (what macOS can purge counts as free). It is sampled every 2 seconds off the main thread, and redraws only when what it says changes; hovering it names each figure in full, and under CPU and Memory the three tasks (or terminals) whose processes use the most, each with its largest programs (up to three; `×5` counts all of it running, idle ones too): `Fix the form 34% · tsc ×5, node` (a share of the whole Mac's CPU; under 2% none is named), `Fix the form 28 GB · tsc ×5` (memory as Activity Monitor counts it; under 100 MB none is named). A task's agent and its terminals' processes are added up. With the `network_usage` flag, `↓ 1.2 ↑ 0.3 MB/s` follows: what the Mac receives and sends over Wi-Fi and Ethernet, its local network too, never coloured; hovering it names the three tasks moving the most, both ways together: `Fix the form 1.5 MB/s · claude, node` (under 10 KB/s none is named). What stays on this Mac is not counted (but for a UDP server on every address, which does not say who it hears), nor what a connection moved in its last 2 seconds or less. It is the first to go in a narrow window, the dots first, then the network, then the other figures. It never notifies.
 
-The shown conversation's usage limits sit at the bar's left, after the folder: `5h ▓▓░│░ 38%  wk ▓▓▓│▓ 71%`, a bar for each window its account has, the tick at the share of the window's time gone (fill beyond it runs out before the reset). Amber from 85% and red from 95%, with the time it starts again. They are its own agent process's reading: two tasks may be on two accounts. Read when it comes on show, then every 2 minutes while ottospace is in front, with no turn, and as its turns say; an account chosen by a token (`CLAUDE_CODE_OAUTH_TOKEN`) is read from its turns alone. `–`: not read yet, or started again since; dimmed: read over 10 minutes ago. The hover says each window's pace and reset. A narrow window drops the load, then the bars, then the emptier window. One on a worker (`%name`) says that machine's account, its name first (`atlas  5h …`), read while its link is up; a worker of an older version is not asked: update it. A conversation in Terminal view shows none yet.
+The shown conversation's usage limits sit at the bar's left, after the folder: `5h ▓▓░│░ 38%  wk ▓▓▓│▓ 71%`, a bar for each window its account has, the tick at the share of the window's time gone (fill beyond it runs out before the reset). Amber from 85% and red from 95%, with the time it starts again. They are its own agent process's reading: two tasks may be on two accounts. Read when it comes on show, then every 2 minutes while Taloplex is in front, with no turn, and as its turns say; an account chosen by a token (`CLAUDE_CODE_OAUTH_TOKEN`) is read from its turns alone. `–`: not read yet, or started again since; dimmed: read over 10 minutes ago. The hover says each window's pace and reset. A narrow window drops the load, then the bars, then the emptier window. One on a worker (`%name`) says that machine's account, its name first (`atlas  5h …`), read while its link is up; a worker of an older version is not asked: update it. A conversation in Terminal view shows none yet.
 
 Stay awake puts ☕ at the bar's right end: lit while it keeps the Mac awake, grey in Auto while nothing holds, crossed out when Off; a timed On adds its time left (`3h 12m`), which goes before anything else in a narrow window. A click opens its menu above the bar: Off, Auto (with why: `1 working · on power`, `next run in 3h · on power`, `held 5 min more`, `nothing at work or due`, `paused on battery`), On for 1, 4 or 8 hours (the one on says its time left), and Keep screen unlocked; ✓ marks what is in force. Auto holds on the adapter while an agent works, or an armed routine's run or an armed Later start is due within 12 hours (none while routines are paused): a run only due stops sleep alone, the screen free to lock until its agent works with Keep screen unlocked on; held 5 minutes after the last work; On holds on battery too, then turns to Auto (a restart too). Keep screen unlocked (off by default) keeps the display on and the screen from locking while it holds; off, only sleep is stopped. Only yours: a socket client's click opens nothing and picks nothing.
 
@@ -1891,18 +1891,18 @@ Call mode is the phone before the ☕: while you are in a call, what agents run 
 
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off, See, and See and act. See shows agents its windows' titles in `windows`; Off hides them; See and act grants no more than See until agents have a tool that acts on the desktop. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
-`1 page behind`, beside a robot in amber, says an agent is using a web page that is not on show: the page stays live there (it takes the agent's clicks and keys, loads and runs) while the agent's turn runs, at most 5 minutes after its last use of it; for an agent whose turns ottospace does not see, 1 minute. Then it is hidden, as any page not on show. The hover names the workspaces; a click goes to the page used last, where its header's robot at Off ends it.
+`1 page behind`, beside a robot in amber, says an agent is using a web page that is not on show: the page stays live there (it takes the agent's clicks and keys, loads and runs) while the agent's turn runs, at most 5 minutes after its last use of it; for an agent whose turns Taloplex does not see, 1 minute. Then it is hidden, as any page not on show. The hover names the workspaces; a click goes to the page used last, where its header's robot at Off ends it.
 
 ## Settings
 
-ottospace keeps its files in `~/.ottospace` (another folder: set `OTTOSPACE_HOME`). It reads
+Taloplex keeps its files in `~/.ottospace` (another folder: set `OTTOSPACE_HOME`). It reads
 `settings.json` there at start. Every key is optional.
 
-One ottospace runs per folder: a second start brings the running one to the front and exits.
+One Taloplex runs per folder: a second start brings the running one to the front and exits.
 A run with its own `OTTOSPACE_HOME` (a branch build beside the installed one) is not held back.
 
-Open Settings (⌘,, the palette, or ottospace ▸ Open Settings) opens the file in a tab titled
-Settings, in ottospace's own editor (vim's keys with `editor.vim`; ⌘S saves). A file that is not there is made `{}`
+Open Settings (⌘,, the palette, or Taloplex ▸ Open Settings) opens the file in a tab titled
+Settings, in Taloplex's own editor (vim's keys with `editor.vim`; ⌘S saves). A file that is not there is made `{}`
 first. Again while that tab is open brings it forward. Only
 you open it: a socket client's ⌘, does nothing. Open at quit, it comes back at the next start ([Restoring the layout](#restoring-the-layout)).
 
@@ -1950,7 +1950,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `clone_dir` | Where From GitHub… (the Repos section's +) clones: `<dir>/<name>`, the repository's name checked (letters, digits, `.`, `_`, `-`; not `.` or `-` first). A folder of that name there already is refused. Missing, it is made after you say so (↵ again). A relative path is inside `~/.ottospace`. Read each time | `~/code` |
 | `worktrees_dir` | Where + on a repository's name makes worktrees: `<dir>/<repo>/<branch>`, slashes in the branch as `-`; a repository whose folder name another listed one shares gets a short hash of its path after it (`app-1f2e3d`). A relative path is inside `~/.ottospace`. Read each time | `worktrees` in `~/.ottospace` |
 | `warm_target` | A new worktree of a Rust repository starts with its checkout's `target/`, cloned copy-on-write: its first build reuses the dependencies built there, stored once. Programs built there come too, so a script that runs `target/release/tool` without building runs the other branch's. Skipped while a build runs in that checkout ([design](ai/warm-target.md)). `false`: it starts with none. Read each time | `true` |
-| `transcripts_dir` | Where transcripts are kept: one Markdown file each, `YYYY-MM-DD-HHMM-<app>.md`, written as lines come. With a calendar feed, its header lists the meetings it was possibly of (on at the start, or starting within 5 minutes; else one that ended within 5): `- Possibly, by your calendar:` and each title with its times; never a place, link or attendees. One that starts later while it records is a `*calendar*` line at its start. A transcript of an app keeps one file a meeting: when the meeting's windows (the one picked and those the app opened since) are gone for 10 s, the file ends; the next words heard begin a new one with its own header; 30 minutes with nothing heard after, it stops. A folder ottospace makes is private to you (0700), each file too (0600). A relative path is inside `~/.ottospace`. Read at each start | `transcripts` in `~/.ottospace` |
+| `transcripts_dir` | Where transcripts are kept: one Markdown file each, `YYYY-MM-DD-HHMM-<app>.md`, written as lines come. With a calendar feed, its header lists the meetings it was possibly of (on at the start, or starting within 5 minutes; else one that ended within 5): `- Possibly, by your calendar:` and each title with its times; never a place, link or attendees. One that starts later while it records is a `*calendar*` line at its start. A transcript of an app keeps one file a meeting: when the meeting's windows (the one picked and those the app opened since) are gone for 10 s, the file ends; the next words heard begin a new one with its own header; 30 minutes with nothing heard after, it stops. A folder Taloplex makes is private to you (0700), each file too (0600). A relative path is inside `~/.ottospace`. Read at each start | `transcripts` in `~/.ottospace` |
 | `transcribe_mic` | A transcript also hears your microphone, its lines `me` (the app's are `them`), each by its own recogniser on this Mac. macOS asks for the microphone the first time. With speakers, not headphones, a line may be heard twice. Denied or lost: a toast says why, the file a line, and the app's words go on. Between meetings your words begin no new file. `false`: the app alone. Read at each start | `true` |
 | `notes_dir` | Your notes: a folder, or a git repository, with `projects`, `areas` and `resources` at its top. Those missing are made, empty; beside them only what you type is written: a file you edit, an idea (⌘I, `raw/ideas`), or a new project's or area's folder and `README.md`. **Change notes folder…** in the Projects section's + sets it from a folder picker, and asks first when the folder lacks any of the three. The [Projects](#projects) section lists what is in the first two. A folder that is not there is not made, and the section says so. `~` is expanded; a relative path is inside `~/.ottospace`. It replaces `projects_dir`: set it to the folder over that one | `notes` in `~/.ottospace`, made at the first start, a git repository of its own |
 | `todo_note` | The note whose checkboxes are your [to-dos](#to-dos): a `.md` path inside the notes folder, there yet or not. `{year}`, `{week}` (ISO) and `{date}` are today's: `weekly/{year}-w{week}.md` | `todo.md` |
@@ -1973,13 +1973,13 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `rail_tree` | Whether the side rail's code view (`side_rail` flag) shows a change's files as a tree; `false`, a list. Written by its Tree and List buttons | `true` |
 | `rail_city` | Whether that view shows the code city; `false`, the files and their diffs alone. Written by the city's ✕ and the City button | `true` |
 | `window_layouts` | Where an app's windows go on the side rail's display when its icon is clicked, by bundle id, else name: a list of layouts, one for each set of windows you saved (the last 8, of up to 12 windows each), the last saved first. `{"us.zoom.xos": [[{"id": "zm.meeting.window.main", "kind": "AXStandardWindow", "at": [0.66, 0, 0.34, 0.5]}, …]]}`: `id` the app's own name for the window, else its `title`; `kind` its subrole; `at` its left, top, width and height as shares of the display (none: it was on another, and is left alone). A click goes by the layout nearest the windows open: most known by `id` or `title` (digits aside; or still the window saved), the rest by the order they opened. With none saved, or one window open alone, the front window fills the display. Never given to agents. Saved in the panel of the icon's right-click | none |
-| `speech` | What hears transcripts and dictation (`whisper` flag): `engine` (`apple`: Apple's on-device recogniser, macOS 26; `whisper`: Whisper, by whisper.cpp on the GPU, only with its flag on; `parakeet`: NVIDIA's Parakeet TDT v3, 25 languages, by FluidAudio on the Neural Engine, its model 632 MB), `whisper_model` (`base.en`, `base`, `small.en`, `small`, `medium.en`, `large-v3-turbo-q5_0`, `large-v3-turbo-q8_0`, `large-v3-turbo`; `.en` ones hear English alone, the others detect the language). The model is downloaded from Hugging Face by your first start of a transcript or a dictation, once, into `~/.ottospace/models`, its SHA-256 checked; audio and text never leave the Mac. A dictation started while it downloads says so: dictate again once it is in. Once in, the model is loaded at ottospace's start; a dictation started while it loads hears you meanwhile (its label says loading) and its words come once it is in. Read at each start | `apple`, `large-v3-turbo-q5_0` |
+| `speech` | What hears transcripts and dictation (`whisper` flag): `engine` (`apple`: Apple's on-device recogniser, macOS 26; `whisper`: Whisper, by whisper.cpp on the GPU, only with its flag on; `parakeet`: NVIDIA's Parakeet TDT v3, 25 languages, by FluidAudio on the Neural Engine, its model 632 MB), `whisper_model` (`base.en`, `base`, `small.en`, `small`, `medium.en`, `large-v3-turbo-q5_0`, `large-v3-turbo-q8_0`, `large-v3-turbo`; `.en` ones hear English alone, the others detect the language). The model is downloaded from Hugging Face by your first start of a transcript or a dictation, once, into `~/.ottospace/models`, its SHA-256 checked; audio and text never leave the Mac. A dictation started while it downloads says so: dictate again once it is in. Once in, the model is loaded at Taloplex's start; a dictation started while it loads hears you meanwhile (its label says loading) and its words come once it is in. Read at each start | `apple`, `large-v3-turbo-q5_0` |
 | `dictation` | Dictation's command card: `translate` (the card's one-time question, answered: `true` turns words said at a shell prompt into a command, `false` types them as said; unset, it asks; a `true` without `translate_tools: true`, given before the translator ran under your permission rules, asks once more), `translate_for` (the runner that yes was to, kept with it; unset, `claude`: the words go to another only once you say yes again), `translate_runner` (`claude`, run under your Claude Code permission rules as a task's agent; a `dispatcher.md` on Codex translates in its place, in a sandbox), `translate_model` (`haiku`, or `sonnet`, or any its `--model` takes). The translator gets the words, the folder's path and the shell; never the scrollback. `pause_media` (`true`): the app playing music or video is paused while dictation's mic is open and played again after; nothing playing is never started, and no permission is needed | unset, `claude`, `haiku`, `false` |
 | `summarize` | The briefer's names and briefs, each sending your tasks' text to it (your claude): `runner` (`claude`, the one that runs with no tools), `model` (`haiku`, or `sonnet`, or any its `--model` takes); a saved agent `briefer` (`~/.ottospace/agents/briefer.md`, `runner: claude`) wins over it for names, needs lines and briefs; `dispatcher.md`, else `briefer.md`, for a remote device's say and over `dictation.translate_model`. A task on show whose title is too long for its row is named in a few words, once; the row draws the name, its card the title. A task that needs you, with no card waiting, gets a line under its row of what its agent's last reply asks, once a reply. The summarizer gets the title, or the reply's last 4,000 bytes. With `task_summaries`, one call a reply briefs the task instead (its title, last exchanges and pull request): where it is and what is next, in a row under its chat; what it needs from you, its row's line; and its links. A new brief comes open, a click on its row folds it: its links open in a web pane, in the browser with Command held, Copy puts it as Markdown, ↻ asks again. `hosts` lists the hosts besides `github.com` its links may open (`uipath.atlassian.net`). With `suggested_reply` too, a brief also drafts your likely answer: ghost text in the empty composer that ⇥ takes, or up to three choices over it that ⌥1–3 or a click takes; never sent, typing hides it. `task_names` (names and needs lines), `task_summaries` and `suggested_reply`: `false` stops what each sends (until one is set here, its retired flag under `features` holds) | `claude`, `haiku`, `[]`, each `true` |
 | `dispatcher` | The dispatcher's calls (a remote device's say, dictation's commands): `permission_mode`, its Claude Code `--permission-mode`: `default` (your allow and deny lists; anything they would ask about refused), `acceptEdits`, or `inherit` (your Claude `defaultMode`, as a task's agent; its row in Agents then says `your Claude mode`). Yours alone: never in `dispatcher.md`. Claude's alone: on `runner: codex` it has no effect (a sandbox holds them); Ask has only its look-ups, whatever this says | `{"permission_mode": "default"}` |
 | `remote` | Remote devices (`remote` flag): `port`, `interfaces` (names besides loopback: `en0` for Wi-Fi, a tailnet's `utun4`) and `control` (a device may type into a task's terminals). The token is in `~/.ottospace/remote/token` (0600); `ottospace remote` prints it and the URLs, each the phone's page. See [the dev transport](ai/remote-devices/plan.md#dev-transport-2026-12-10) | `7878`, `[]`, `false` |
 | `workers` | Remote workers (`workers` flag): `port` and `interfaces` (names besides loopback: `en0`, a tailnet's `utun4`) the worker listener takes while a worker is paired or pairing; `providers`, what makes your machines (see [Machines](#machines)). This Mac's key is in the login Keychain (`ottospace-main`); paired workers' pins in `~/.ottospace/workers/paired.json` (0600) | `7879`, `[]`, none |
-| `conversation_view` | How the drawer shows a Claude Code or Codex conversation: `native` (drawn by ottospace: markdown, cards for permission requests, a composer) or `terminal` (the CLI's own TUI). The header's `Chat \| Terminal` switches one conversation, and the layout keeps the pick | `native` |
+| `conversation_view` | How the drawer shows a Claude Code or Codex conversation: `native` (drawn by Taloplex: markdown, cards for permission requests, a composer) or `terminal` (the CLI's own TUI). The header's `Chat \| Terminal` switches one conversation, and the layout keeps the pick | `native` |
 | `workbook_scrollback_lines` | How many of a terminal's last lines the [restored layout](#restoring-the-layout) keeps, shown again above its prompt when it opens. At most `2000`. `0`: none is kept | `500` |
 | `restore_layout` | [Restore the layout](#restoring-the-layout) at start and keep it in `layout.json`. `false`: every start is empty | `true` |
 | `restore_apps` | At a restore, start an app a pane names that is not running. `false`: its pane waits and offers `Open <App>` | `false` |
@@ -1991,17 +1991,17 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `sessions_range` | Which sessions Elsewhere lists: `today`, `week` (7 days), `month` (30 days) or `all`. Set by hand: nothing on screen picks it | `week` |
 | `capture_key` | The key that captures the pane in use, from any app: modifiers (`ctrl`, `alt`, `cmd`, `shift`) and a key, with `-` between them. `"off"`: no key. `OTTOSPACE_CAPTURE_KEY` wins over it. Not `ctrl-alt-space`: macOS uses it to change the input source | `ctrl-alt-cmd-space` |
 | `return_double_cmd` | ⌘ tapped twice, alone, opens Ask (say anything) from any app ([the return key](#the-return-key)). `false`: no ⌘⌘. Read at start | `true` |
-| `return_caps_lock` | Caps Lock is the return key while ottospace runs: one entry added to macOS's key mapping at start, only it taken out at quit; Caps Lock stops toggling capitals everywhere meanwhile. A Caps Lock you mapped yourself is left alone. Read at start ([the return key](#the-return-key)) | `false` |
-| `hide_dock` | The Dock is hidden while ottospace runs: auto-hide on with a 1000 s delay, so it never shows. Your own Dock settings are kept in `dock.json` and put back at quit, or at the next start after a crash. Restarts the Dock at start and quit. Read at start | `false` |
+| `return_caps_lock` | Caps Lock is the return key while Taloplex runs: one entry added to macOS's key mapping at start, only it taken out at quit; Caps Lock stops toggling capitals everywhere meanwhile. A Caps Lock you mapped yourself is left alone. Read at start ([the return key](#the-return-key)) | `false` |
+| `hide_dock` | The Dock is hidden while Taloplex runs: auto-hide on with a 1000 s delay, so it never shows. Your own Dock settings are kept in `dock.json` and put back at quit, or at the next start after a crash. Restarts the Dock at start and quit. Read at start | `false` |
 | `capture.keep_images` | Keep a capture's pictures on disk. `false`: no picture is ever written | `true` |
 | `developer.display_sync` | Sync the main window to display refresh. Set to `false` to try lower typing latency. Frames may tear or skip. Applies at once | `true` |
 | `developer.editor_spring` | The editor's caret glide and scroll, up and down and sideways: their spring's stiffness, 5 to 200 (higher: quicker). Applies from the next move | `50` |
 | `developer.editor_trail_spring` | The caret trail's tail: its spring's stiffness, 5 to 200 (lower: a longer trail). Applies from the next move | `26` |
 | `developer.editor_damping` | The editor's springs' damping, 0.3 to 1 (1: no bounce; lower: more). Applies from the next move | `0.72` |
 | `developer.editor_trail_opacity` | The caret trail's opacity at the caret, 0 to 1 (0: no trail). Applies from the next move | `0.38` |
-| `developer.ottospace_repo` | A git checkout of ottospace (`~` is your home). While it is one, the [bug button](#bug-reports) shows. Applies at once | none |
-| `capture.ax` | Read an app pane's accessibility tree with its picture. `false`: it is never read for a capture, and Comment points at ottospace's own window alone (your apps too) | `true` |
-| `windows` | Rules for windows ottospace must leave alone. Each rule selects windows by `app` (the app's name or bundle id), `title`, `identifier` (the app's own name for the window, its `AXIdentifier`: Zoom's main meeting window is `zm.meeting.window.main`; a window without one has empty text: `""` or `*` matches it) and `subrole`; every field given must match, `*` stands for any text, and case does not matter. `"do": "ignore"`: the window never becomes a pane, when its app is hosted or when it opens later, and is never moved. `"do": "manage"` undoes a built-in rule. A new window of a hosted app: `"do": "split"` puts it in a pane of its own even if it is a pop-up (a dialog, a small window; a sheet stays on its window); `"do": "float"` keeps it a free window over its app's pane, as a pop-up, and it never becomes a pane. Without either, a new window floats and is offered in its app's pane ([App panes](#app-panes)): none splits by itself. Your rules come first, but a `split` or `float` rule never moves a window a built-in rule leaves alone (Zoom's share toolbar): only `manage` does. Name an app by its bundle id to be sure. A window is judged once, when it is first seen, on the title it has then; a changed rule applies to windows seen after it | Built in: only standard windows are ever put in a pane, and Zoom's sharing controls, annotation layer and pop-ups are ignored |
+| `developer.ottospace_repo` | A git checkout of Taloplex (`~` is your home). While it is one, the [bug button](#bug-reports) shows. Applies at once | none |
+| `capture.ax` | Read an app pane's accessibility tree with its picture. `false`: it is never read for a capture, and Comment points at Taloplex's own window alone (your apps too) | `true` |
+| `windows` | Rules for windows Taloplex must leave alone. Each rule selects windows by `app` (the app's name or bundle id), `title`, `identifier` (the app's own name for the window, its `AXIdentifier`: Zoom's main meeting window is `zm.meeting.window.main`; a window without one has empty text: `""` or `*` matches it) and `subrole`; every field given must match, `*` stands for any text, and case does not matter. `"do": "ignore"`: the window never becomes a pane, when its app is hosted or when it opens later, and is never moved. `"do": "manage"` undoes a built-in rule. A new window of a hosted app: `"do": "split"` puts it in a pane of its own even if it is a pop-up (a dialog, a small window; a sheet stays on its window); `"do": "float"` keeps it a free window over its app's pane, as a pop-up, and it never becomes a pane. Without either, a new window floats and is offered in its app's pane ([App panes](#app-panes)): none splits by itself. Your rules come first, but a `split` or `float` rule never moves a window a built-in rule leaves alone (Zoom's share toolbar): only `manage` does. Name an app by its bundle id to be sure. A window is judged once, when it is first seen, on the title it has then; a changed rule applies to windows seen after it | Built in: only standard windows are ever put in a pane, and Zoom's sharing controls, annotation layer and pop-ups are ignored |
 | `wheel_to_apps` | The wheel or trackpad over an app pane you are not in enters it, and the scroll reaches the app. `false`: the wheel there does nothing | `true` |
 | `web_go_loopback` | The older switch for where a task's pages may go, now each profile's `reach` (`web_profiles`). `false` caps every profile at `public`: the internet only. A name is looked up first (one that cannot be looked up is refused; below `network`, one that looks up past the reach is too). The lookup is a check made once: Chromium looks the name up again | `true` |
 | `web_session_cookies` | Every web profile keeps its session cookies over a quit (an imported sign-in's often are session ones). They are kept under Chromium's fixed key, not your Keychain. Read at start | `false` |
@@ -2023,7 +2023,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `city_unchanged` | How much shows of the files a change leaves alone, while the city shows one: `solid`, `glass`, `faint` or `outlines`, each less than the one before. The city's layers button picks it too | `faint` |
 | `city_layer` | How buildings are coloured; the city's layers button picks it too. Set a minimum count with `{"hotspots": 10}` (amber) or `{"fixes": 3}` (red). Other levels turn slate. Counts use the available past year of Git history. Fixes are estimated from commit subjects. Changes take precedence. Remove the setting to restore commit colours. | unset |
 | `city_folder_colors` | The code city's colours by folder name, over the built-in ones: `{"notes": "teal", "docs": "red"}`. A name is one folder's (case ignored), a colour `red`, `orange`, `yellow`, `green`, `teal`, `cyan`, `blue`, `indigo`, `violet`, `pink`, `brown` or `slate`. At most 64 | `docs`/`doc` green, `tests`/`test`/`__tests__`/`spec` violet, `e2e` pink, `src`/`lib` blue, `crates`/`packages`/`pkg` teal, `apps` cyan, `scripts`/`tools` slate, `assets` brown, `examples` yellow |
-| `theme` | The app's colours: `"ottospace"`, `"ottospace light"`, `"Dark Modern"`, `"Dracula"`, `"GitHub Light"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file (what it includes is read from its folder alone), or a theme of an extension installed in VS Code by its id, `"publisher.extension/theme"` (read from its folder, nothing in it changed or run). `{ "dark": "Dracula", "light": "GitHub Light" }`, each any of those, follows macOS; Color Theme… then changes the one in use now. Light ones too, but no high-contrast ones; under a light one the code city is a pale one, with no `city_synthwave` lights. Palette ▸ Color Theme… (App, also ottospace ▸ Color Theme…) lists them, the installed ones too: ↑↓ shows one, ↵ writes it, Esc puts yours back. Switched when the settings are saved; a file edited since is read again then. Words are made lighter or darker where they would be hard to read; what a colour means (needs you, running, done, an error, whose task) stays the same. | `"ottospace"` |
+| `theme` | The app's colours: `"ottospace"`, `"ottospace light"`, `"Dark Modern"`, `"Dracula"`, `"GitHub Light"`, or `{ "file": "~/themes/mine.json" }`, a VS Code colour theme's file (what it includes is read from its folder alone), or a theme of an extension installed in VS Code by its id, `"publisher.extension/theme"` (read from its folder, nothing in it changed or run). `{ "dark": "Dracula", "light": "GitHub Light" }`, each any of those, follows macOS; Color Theme… then changes the one in use now. Light ones too, but no high-contrast ones; under a light one the code city is a pale one, with no `city_synthwave` lights. Palette ▸ Color Theme… (App, also Taloplex ▸ Color Theme…) lists them, the installed ones too: ↑↓ shows one, ↵ writes it, Esc puts yours back. Switched when the settings are saved; a file edited since is read again then. Words are made lighter or darker where they would be hard to read; what a colour means (needs you, running, done, an error, whose task) stays the same. | `"ottospace"` |
 | `opacity` | How opaque terminals', file explorers', file viewers' and conversation panes' backgrounds are over their tab's city: 0.6 to 1, kept in that range. Under 1, the tab's city is drawn once behind its panes (none while an empty or city pane draws it, or the side rail's display shows a city), dimmed by the background, with no names and taking no clicks; app panes stay opaque. Replaces `terminal_opacity` and `explorer_opacity` | `1` |
 | `city_beside_task` | A new task's conversation pane opens with its checkout's code city in a pane on its right (tabs in panes), once: when its workspace is made, started or not, or as it starts; a task started unseen (at its time) at its first open; closed, it stays closed. The conversation keeps the keyboard | `true` |
 | `features` | [Feature flags](#features), by name: `true` or `false`. A name that is no flag is a mistake, named in a toast with the flags there are; the others still apply | each flag's default |
@@ -2056,10 +2056,10 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
-| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from ottospace: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or ottospace, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md) |
+| `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from Taloplex: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or Taloplex, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
 | `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md) |
-| `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in ottospace's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
+| `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in Taloplex's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
@@ -2077,17 +2077,17 @@ then does nothing (a toast says so). A preference is a normal setting.
   runner drops a model or level it lacks. The change is in the text, unsaved
   (⌘S saves, ⌘Z takes it back); a file shown drawn is written. Only your own clicks pick. A file whose
   `runner:`, `model:` or `effort:` is a list or carries a comment is edited by hand.
-- The Curtain: Draw the Curtain (the ottospace menu, the palette; no key) covers ottospace's window
+- The Curtain: Draw the Curtain (the Taloplex menu, the palette; no key) covers Taloplex's window
   with the agents' counts, never a title, and holds the display on and unlocked while it is up,
   whatever Stay awake says. Your keys and clicks reach no pane: the first opens its prompt and
   macOS asks for Touch ID or your password; yes lifts it at once, no keeps it. Agents and clients
   go on under it. A window of its own over each display, over every app, a hosted app's window, a
   web pane and the menu bar, laid out again as displays come and go; what is behind shows blurred
   under 75% black (opaque under Reduce Transparency), the counts and prompt on the display of
-  ottospace's window. While it is up ⌘Tab, the Dock, the menu bar, Hide and (macOS 27) screen
-  corners are off while ottospace is in front, set back as they were when it lifts; Force Quit
+  Taloplex's window. While it is up ⌘Tab, the Dock, the menu bar, Hide and (macOS 27) screen
+  corners are off while Taloplex is in front, set back as they were when it lifts; Force Quit
   (⌥⌘Esc) stays. Its window joins every Space while it is up (as it was again when it lifts); another app coming
-  forward brings ottospace back. With an agent in a repository Repos lists (its worktrees too), the
+  forward brings Taloplex back. With an agent in a repository Repos lists (its worktrees too), the
   prompt's display shows that repository's code city, opaque, in place of the face: first the one
   with the most agents that need you, else at work; then each with an agent in turn, 18 s each, out of
   the dark and back into it. On the power adapter it turns slowly, never under Reduce Motion. Under it its `owner/name` (its folder's name with no GitHub remote) and its
@@ -2096,7 +2096,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows. A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
-  within a second, under it whatever its level. A click on it brings ottospace forward, so keys go
+  within a second, under it whatever its level. A click on it brings Taloplex forward, so keys go
   to it. On battery below 20% it holds the Mac awake no more (it may sleep and lock) and says
   `⌃⌘Q locks it`. It fades in as drawn. Its face, two eye shapes over the counts, is mostly hidden:
   every 45 to 90 s it peeks (fades in, looks left, looks right, blinks, fades out); a key or click
@@ -2197,14 +2197,14 @@ Set them in the note, or from a project's or area's menu (a right click on its r
 (`2027-01-15`, `fri`, `tomorrow`) and **Add link…** are typed in the row (↵ sets, Esc cancels; an icon or a date left
 empty goes), **Priority…** is a menu. Only that key's lines are written; a folder with no
 `README.md` gets one, unless the page it goes by has such lines already. Not while
-the note has unsaved text, nor where its front matter is written in a way ottospace cannot change safely: it says so.
+the note has unsaved text, nor where its front matter is written in a way Taloplex cannot change safely: it says so.
 A link goes by its line in the note. Yours alone.
 
 That menu has **Archive** and **Delete…**, for a project, area, resource or idea and any
 file or folder in one. Archive moves it into your notes' `archives`, at the same place there
 (`projects/offline-sync` → `archives/projects/offline-sync`, `-2` if taken), with Undo for a few seconds. Delete… asks
 (⌘↵), then moves it to the Trash. Neither moves one with unsaved text or a running task. Open tasks keep the
-project's name. In a git repository both are plain moves: ottospace commits nothing. Yours alone: a client does neither.
+project's name. In a git repository both are plain moves: Taloplex commits nothing. Yours alone: a client does neither.
 
 An idea's menu has **Promote to project…** first: its page becomes `projects/<its first line>/README.md` (`-2` if taken),
 the first line made a heading, and the new-task box opens with the project picked, to say how to start on it.
@@ -2219,7 +2219,7 @@ A task with no repository or folder works in
 its project's folder (a lone `.md`: the top of the notes), which the box says as `its notes folder`: its agent may
 change those notes, under its usual permissions.
 
-ottospace makes the folders the notes lack (`projects`, `areas`, `resources`; `raw/ideas` at the first idea)
+Taloplex makes the folders the notes lack (`projects`, `areas`, `resources`; `raw/ideas` at the first idea)
 and writes nothing else there but what you type. It reads once at the start, then only while the section, the week's focus editor or the new-task box is open (on opening, then every
 10 s), and once each time Tasks shows: no link is followed, hidden names
 are skipped, at most 500 projects, 500 areas and 500 ideas, 200 entries a folder, and 256 KB of a note. The state's
@@ -2277,7 +2277,7 @@ new row is unarmed until your ○. Its conversation's `ottospace context` lists 
 open one; a client's + opens nothing.
 
 Its ▶ runs it now: a task named for the routine, in the routines folder, its agent asked what
-ottospace says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
+Taloplex says of a run and then the file's body, started in its conversation as ⌘↵ starts a task.
 Its agent is its `agent:` (`agent: bob`, a [saved agent](#tags) or any `@agent` tag), else
 `model`'s first candidate where an `@agent` tag can name it (`codex/gpt-6-astra@high`:
 `@codex-gpt-6-astra`; `claude/claude-opus-5-5`: `@claude-opus-5-5`); a Claude alias (`claude/opus`)
@@ -2290,7 +2290,7 @@ saved agent's, else `default_effort`. Its row's hover says who runs it and at wh
 (claude-opus-5-6) · effort high`). A run asks
 for permissions (a prompt makes its task need you), unless its routine is armed, its file unchanged
 and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission-mode
-bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if ottospace filed
+bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if Taloplex filed
 the run since it started and nobody edited it (skills, images, its words). 
 `$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
 (the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory (Tab switches): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
@@ -2301,20 +2301,20 @@ folds its last runs under it (Runs and file, above). A run can be gone on
 with (Resume) in the routines folder, though it is no listed repository. Only you run one: a
 client's click, ↵ or label runs nothing.
 
-A cron routine's ○ arms it: it fires by itself, while ottospace runs, as its file is now. ● says
+A cron routine's ○ arms it: it fires by itself, while Taloplex runs, as its file is now. ● says
 armed (a click disarms it); ◐ says its file changed since (a run may edit its own instructions): it
-fires nothing (its row says `changed`, not its next time), a click disarms it, and ○ then arms it as it is now. `diff` on the row's hover (or Open diff in its ⋯) shows what changed since you armed it, in a viewer. For it ottospace keeps the text you armed in `~/.ottospace/routine-armed/<hash>.md` until you disarm it or arm another; a routine that changed before ottospace kept one shows no diff until armed again. While one
+fires nothing (its row says `changed`, not its next time), a click disarms it, and ○ then arms it as it is now. `diff` on the row's hover (or Open diff in its ⋯) shows what changed since you armed it, in a viewer. For it Taloplex keeps the text you armed in `~/.ottospace/routine-armed/<hash>.md` until you disarm it or arm another; a routine that changed before Taloplex kept one shows no diff until armed again. While one
 has changed, the left rail's Routines icon has the amber dot, whichever section is open. Arming records the whole file's SHA-256 in
 `~/.ottospace/routines.json`, never in the routine file. A fire files its run and starts it as ▶
 does, in place: nothing is shown or focused, and what it needs of you it asks as any task does
 (see above for which runs ask). A fire waits for a read of the folder after its time (up to 30 s), so what runs
 is the file as it is then. Each scheduled time fires once, never twice after a restart, and a cron
-more often than the reads fires at most once a read. ottospace keeps the armed routines in memory
+more often than the reads fires at most once a read. Taloplex keeps the armed routines in memory
 and never reads `routines.json` again while it runs: when it finds the file written by something
 else (a run's agent could, to arm a file of its own), it writes it back as you set it and a task
 `routines.json was changed outside ottospace` needs you. It checks when it reads the folder, before
-each write, and at quit (then written back and logged, with no task). It guards only while ottospace runs: a write while it is closed, or before a crash, is read at the next start. Two ottospace on one folder: only the first runs routines (`routines.lock`). While a run of it is starting or in a turn
-(also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with ottospace closed or asleep (more than 2
+each write, and at quit (then written back and logged, with no task). It guards only while Taloplex runs: a write while it is closed, or before a crash, is read at the next start. Two Taloplex on one folder: only the first runs routines (`routines.lock`). While a run of it is starting or in a turn
+(also one that asks you), a time is passed over; a run whose start failed is started again. A time passed with Taloplex closed or asleep (more than 2
 minutes late) is not made up: the row says `missed` until its next time. Only you arm or disarm: a client's click arms
 nothing. Event and watch triggers are listed, not armed.
 **Pause** in the section's header (or Pause or Resume Routines, in the View menu and the palette)
@@ -2326,14 +2326,14 @@ stop: a client's click does none of them.
 **Verdicts.** A run's agent gets ottobot's `$OTTO_VERDICT`, `$OTTO_REPORT` and `$OTTO_REPORT_MD`,
 files in `~/.ottospace/runs/<task>-<filed>/` (emptied when a new session starts). Its
 instructions give it a dark stylesheet for an HTML report, apollo-ui's future-dark colours as
-ottospace's own (`routines::REPORT_CSS`). A report in it is drawn clear, as the conversation is (the
+Taloplex's own (`routines::REPORT_CSS`). A report in it is drawn clear, as the conversation is (the
 city behind its tab shows through at `opacity`); a page with no background of its own is drawn on white. When its turn
-ends (in the terminal view: when its agent exits), ottospace reads the verdict once (64 KB at most,
+ends (in the terminal view: when its agent exits), Taloplex reads the verdict once (64 KB at most,
 never through a link) and removes the file, so a later turn says its own: `normal` makes the run
 done, out of the inbox (its conversation stays open if it is on show); `critical` needs you at P2,
 `immediate` at P1; a missing or invalid verdict needs you, ? on its row. The row shows
 the level's icon while the run needs you, and its hover starts with the last verdict's level and headline,
-as plain text. Only ottospace reads a verdict: a client's is refused. Once a run writes a report
+as plain text. Only Taloplex reads a verdict: a client's is refused. Once a run writes a report
 (`report.html`, else `report.md`, in its folder), its row's ▤ opens the latest one, done or not, in
 the run's own workspace (made if none; a done run's closes with its last pane, or once left with none but its conversation), not the one on show:
 Markdown in a viewer (the same viewer next time); HTML in a page pane (`report · <routine>` in its header; the same pane next time) in the web build, which loads that
@@ -2345,7 +2345,7 @@ The run is a task like any other, in Tasks: at most five open runs a routine are
 heading (in the Project view, in a project), needing you or running and not snoozed or put away; the
 rest fold into one row after the fifth, `made-up-ci · and 3 more`;
 a click (or ↵) unfolds them in place, and again folds them. The heading's count and `needs you` count
-every run; ⌘J goes to a shown one. ottospace reads the
+every run; ⌘J goes to a shown one. Taloplex reads the
 folder while the section is open (on opening, then every 10 s), and every 30 s while a routine is
 armed: no link is followed, hidden
 names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 routines and 256 KB a
@@ -2359,7 +2359,7 @@ Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottosp
 `app.json` (`{"name": "Wheel"}`; with no name, its page's `<title>` is the name) and an `index.html`. The folder's name is the app's id: lower case
 letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
 Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
-network and no file but one you pick or drop in it, and its links open nothing. It asks ottospace through `otto`:
+network and no file but one you pick or drop in it, and its links open nothing. It asks Taloplex through `otto`:
 
 | Call | Does |
 |---|---|
@@ -2379,7 +2379,7 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 **Make one.** + in the section's header opens a line: say what it should do, ↵. Or name an HTML file there (its path,
 typed, or ⌘V of a file copied in Finder), or drop it on the section: a copy of it becomes an app, yours stays as it
 was. Either way the app gets a folder of its own and opens in Design (below), your `claude` already on its first
-version; Keep makes it the app. Leave before it is made and pointing at it again (below) asks again (until ottospace
+version; Keep makes it the app. Leave before it is made and pointing at it again (below) asks again (until Taloplex
 quits). While you type or another app is being changed, the new one waits in the section instead.
 A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
 Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
@@ -2495,14 +2495,14 @@ tells it, if connected).
 | `check` | optional: fails, asking nothing, while you are signed out. Run before each link this Mac starts by itself, so no browser opens uninvited |
 | `ssh` | runs `{command}` on `{id}`; `{options}` are OpenSSH's (`-o`, `-R`), so it must pass them on |
 | `create` | optional: makes one and ends once it is made (40 minutes at most), asking nothing; its size and system are arguments here |
-| `desktop` | optional: where a machine serves its desktop as a web page (noVNC, say), on its own loopback: `{"port": 6080, "path": "/vnc.html?autoconnect=1&path={base}websockify"}`; `{base}` is where ottospace serves it from, for a page that must be told |
-| `delete` | optional: deletes `{id}` for good and ends once it is gone (10 minutes at most), asking nothing: ottospace has asked |
+| `desktop` | optional: where a machine serves its desktop as a web page (noVNC, say), on its own loopback: `{"port": 6080, "path": "/vnc.html?autoconnect=1&path={base}websockify"}`; `{base}` is where Taloplex serves it from, for a page that must be told |
+| `delete` | optional: deletes `{id}` for good and ends once it is gone (10 minutes at most), asking nothing: Taloplex has asked |
 
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
 folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
 
 Show machines lists those not set up yet; one set up is a single row under Workers, with all it offers, and needs no
-listing. A running Linux one has Connect…, then Connect: ottospace installs its worker there over
+listing. A running Linux one has Connect…, then Connect: Taloplex installs its worker there over
 that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
@@ -2511,7 +2511,7 @@ is the boundary, not the worker's policy. Remove forgets the worker; the machine
 
 Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude…: a
 terminal at the sign-in there, which closes once you have signed in. Asked after Connect, each time its link comes up and at each Refresh; Claude
-says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older ottospace
+says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older Taloplex
 installed cannot say: Set up again….
 
 Its `gh`, once Claude is signed in: **Sign in to GitHub…**. GitHub's page opens in this Mac's browser, the code already
@@ -2525,20 +2525,20 @@ name a folder shared there has marked ✓. Type to narrow it, or `owner/name` or
 open: several go one after another, ↵ on one that waits takes it off, and Esc closes it while they go on. The machine clones each
 into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
 and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a
-branch is the task's to check out. A worker an older ottospace installed: Set up again… first.
+branch is the task's to check out. A worker an older Taloplex installed: Set up again… first.
 
 **Full access…**, in the menu (⋯) of a machine set up, is for one kept for agents. Once you confirm, agents there run any
 command, change any file and use its sign-ins without asking you: they can install tools and clone what they need.
 A question an agent has is still asked. A task there needs no repository: `%atlas check the disk` starts in the
 machine's home folder, `%atlas fix it >app` in `app`. Only you turn it on, here or there (`ottospace-worker access full`),
 never an agent; **Ask before acts…** turns it back, and stops the tasks running there. An agent there can read all that machine holds, the worker's own key too, so
-keep nothing on it that agents may not have. A worker an older ottospace installed: Set up again… first.
+keep nothing on it that agents may not have. A worker an older Taloplex installed: Set up again… first.
 
 **Open desktop**, in the menu (⋯) of a machine set up and connected whose provider has `desktop`: its screen in a
 pane, to click and type in, over SSH. The pane says so while it connects, and tries again by itself. The page
-reaches that machine alone, at an address of this Mac's nothing else can guess; only you open it, and ottospace
+reaches that machine alone, at an address of this Mac's nothing else can guess; only you open it, and Taloplex
 gives no agent on this Mac a way to see it or act in it. (A program that runs as you, a full-access agent's too, can
-run your provider's SSH itself.) The machine's own agents can use the same screen. Keys ottospace binds (⌘) stay its
+run your provider's SSH itself.) The machine's own agents can use the same screen. Keys Taloplex binds (⌘) stay its
 own; the desktop's own page has its clipboard.
 
 **Variables** every task on a machine gets in its environment (a feed's token, a tool's sign-in): **Variables…**, in the
@@ -2552,7 +2552,7 @@ gone on with after a change has it. Its agent can read them all, so give only wh
 A task on any worker takes its `@agent`'s model, effort and instructions with it, and each `$skill` that is a single
 `SKILL.md`, as words: they go to that machine and are kept there with the job. A skill with more files, one that runs a
 command as it loads, what is over 24 KB in all, and images stay on this Mac, and the task's chat says which. A worker an
-older ottospace installed gets the model alone: update it first.
+older Taloplex installed gets the model alone: update it first.
 
 **Brief another agent.** **Brief another agent…** in a task's menu (a right click on its row, or ⋯ in its
 conversation's header, which has the same items) puts a second agent on it without ending the first, as a handover
@@ -2573,7 +2573,7 @@ and files you told git to assume unchanged go as committed. A repository inside 
 move it first. Nothing is pushed to GitHub, and your files, index and branch here are left alone. There it is a branch and worktree of
 its own, in `.ottospace/worktrees` of the shared folder. 64 MB packed at most, one task at a time. It is moved once
 the machine has it: if a step fails or you stop it, the task stays here with its session, and the row says why. A stopped
-agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older ottospace installed: Set up again… first. Only you move a task;
+agent has to be resumed first, to save its handoff; a task in a call does not move. A worker an older Taloplex installed: Set up again… first. Only you move a task;
 its agent may propose it (`task_move`), a card at the foot of its conversation with why: Move, or Stay here.
 
 **Bring it back.** **Bring back to this Mac**, in the menu of a task that ran on a worker, whether its agent there still
@@ -2585,7 +2585,7 @@ written here: Git LFS's stay pointers until your `git lfs pull`. If a step fails
 says why. Its changes may reach what an agent here runs by itself: its hooks, settings, MCP servers or instructions
 (`.claude`, `.codex`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`), or scripts those run. Then none starts: the row names them, and the task needs you
 to look and start it. A changed file an unchanged `CLAUDE.md` imports (`@notes.md`) is not among them. Not brought back: a changed file a filter there stores in another form (Git LFS), a submodule with
-files, a sparse checkout. A worker an older ottospace installed: Set up again… first. Only you bring a task back.
+files, a sparse checkout. A worker an older Taloplex installed: Set up again… first. Only you bring a task back.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
 `delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
@@ -2697,11 +2697,11 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   asks the app for its full accessibility tree (`AXManualAccessibility`, Chrome's
   `AXEnhancedUserInterface`), so its labels reach more than the window's buttons; the tree takes
   about two seconds to fill, and the labels follow it. When sneak mode ends, or the pane goes,
-  ottospace writes it off again. It never writes an app whose mode was on before (VoiceOver,
+  Taloplex writes it off again. It never writes an app whose mode was on before (VoiceOver,
   another tool), on or off: its pane's header shows the accessibility icon dimmed, "already on".
-  While ottospace has it on the icon is blue; a click turns it off until your next sneak entry.
+  While Taloplex has it on the icon is blue; a click turns it off until your next sneak entry.
   A socket client's `sneak` turns nothing on. Zoom and Teams are not asked until measured. If
-  ottospace ends without a quit, its guardian (or the next start) turns off what it left on
+  Taloplex ends without a quit, its guardian (or the next start) turns off what it left on
   (`~/.ottospace/ax_mode.json`). `state.ax_mode.apps`: each app with a reason, its `by`
   (`checking`, `already`, `ottospace`), `filled` and `reasons`. Design: [pick-and-app-profiles.md](ai/pick-and-app-profiles.md).
 - A building's roof is capped in its file's kind: code slate, test pink,
@@ -2750,7 +2750,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   sub-agents a chat's agent runs (its `Agent` calls not ended) are small discs of their own,
   tied to it: each flies out of it to the file it is at, its own light on it, or waits under it at none;
   eight at most, then `+n`; a terminal session's are not shown yet.
-  A `claude` or `codex` the user runs in one of ottospace's terminals, working in the checkout,
+  A `claude` or `codex` the user runs in one of Taloplex's terminals, working in the checkout,
   shows by its process alone (no setting, no session file read): its runner's glyph, hovering,
   until its program ends or its pane closes. With `sessions` on, its session shows instead. An icon keeps the place of its work: the
   shortcut hints are drawn over it (a click or hover there is theirs), so nothing moves when a pane opens and the hints go.
@@ -2800,7 +2800,7 @@ a file or a folder changes no other building's colour. A lit building keeps its 
   city slides straight up or down in the place as far (half the place's height at most); the mouse wheel zooms in on what is under the pointer (a roof, not the ground behind it), and out back to the whole city, on its middle; a left drag
   (past a click: under 4 points is still a click, which focuses the pane) turns it round the
   point it looks at, or round its own middle while the whole city is in view. On a trackpad, two-finger scroll pans, ⌥ with it turns, ⌘ with it zooms, and a pinch
-  zooms as the wheel does (ottospace hears it itself: GPUI 0.2.2 delivers none; not yet under the key reference, a box or a side overlay). Esc during a drag puts it back where the drag began; a
+  zooms as the wheel does (Taloplex hears it itself: GPUI 0.2.2 delivers none; not yet under the key reference, a box or a side overlay). Esc during a drag puts it back where the drag began; a
   moved camera shows Reset view at the place's corner, which brings back the fitted view (from
   above a corner, 38° down, the city's middle 0.66 of the way down the place (0.72 of the room above the new-task box), the room over it for
   beams, names and agents), eased (at once under Reduce Motion). Pitch stays between 12° and 80°, zoom between a building filling the tab and
@@ -2893,7 +2893,7 @@ number and name; the tab you came from says "you were here", the selected tile h
 
 ## Driving it from outside
 
-ottospace listens on a Unix socket so tests and agents can inspect and drive it. The socket is mode
+Taloplex listens on a Unix socket so tests and agents can inspect and drive it. The socket is mode
 0600, at `$OTTOSPACE_SOCKET` or `$TMPDIR/ottospace.sock`. Send one JSON request per line. The reply
 is one JSON line: the full state (model, mode, pane bounds, terminal grids) or
 `{"ok":false,"error":"..."}`. `ottospace ctl` sends one request, prints the reply, and exits non-zero
@@ -2931,8 +2931,8 @@ Only you can read it (0600). At 1 MB it becomes `log.1` and the one before goes:
 | `displays` | The displays changed (one plugged in or taken away): `count`, `sizes` in points |
 | `window_display` | The window is on another display: its number and size |
 | `window_state` | macOS says the window shows (`visible`, 1 or 0) or it has the keyboard (`key`, 1 or 0): written when either changes |
-| `hidden_wait` | Something waited 750 ms to be drawn while macOS said the window was hidden (GPUI draws none then; ottospace does not kick it): `key`, `n` as `stall`'s |
-| `stall` | The window had something to draw for `stalled_ms` and presented nothing (no frame handed to the GPU); ottospace has it draw again. `n`: stalls in a row (a minute with none starts over), written the 1st, 2nd, 4th, 8th.. |
+| `hidden_wait` | Something waited 750 ms to be drawn while macOS said the window was hidden (GPUI draws none then; Taloplex does not kick it): `key`, `n` as `stall`'s |
+| `stall` | The window had something to draw for `stalled_ms` and presented nothing (no frame handed to the GPU); Taloplex has it draw again. `n`: stalls in a row (a minute with none starts over), written the 1st, 2nd, 4th, 8th.. |
 | `redrawn` | Frames came again after a written stall: `kicks`, `lasted_ms`, its `n` |
 | `resized` | The window's size changed after holding a second (a user's resize, the way out of a frozen window), as of that change: ms since our last render (`render_ms`), since a drawable was last handed to the GPU (`present_ms`), since the display link last stepped (`step_ms`), since a key down last reached GPUI's view (`key_ms`, an input method's too) and since the window received one (`app_key_ms`, a monitor ahead of it); `link` (a display link started), `visible`, `key`, 1 or 0. Keys came with no present since: drawing stopped (`step_ms` says whether the link still ticks); `app_key_ms` well under `key_ms`: keys never reached GPUI |
 | `main_stalled` | The main thread has not answered a ping (sent every 50 ms while the window shows, every 250 ms while it does not) for 750 ms: `ms` (750 and a little), `n` as `stall`'s |
@@ -3045,7 +3045,7 @@ model or an agent waits for your next message, when the task's agent is asked to
 picked starts from it, then gets your message; its own agent's row takes the pick back; `@` in the composer lists the
 same agents, and a message that tags one of them, not its own, hands it over the same way, a tag that leads it
 dropped; a message tagging two or more is sent as typed: calls of several agents come later; the chip under the
-conversation names the task's agent, its model and a pick that waits: `worker · opus-5.5 → bob`), `session_send` and `session_drafts` (a message to another task's agent or a session, waiting at its conversation's foot, sent only by your Send, or copied by your Copy where ottospace does not run it; and where each of its own is), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
+conversation names the task's agent, its model and a pick that waits: `worker · opus-5.5 → bob`), `session_send` and `session_drafts` (a message to another task's agent or a session, waiting at its conversation's foot, sent only by your Send, or copied by your Copy where Taloplex does not run it; and where each of its own is), `session_search` (ranked excerpts of what past Claude Code and Codex sessions of the task's repository said,
 with each session's id: the user's and the agents' words, never tool payloads or another repository's; labelled
 untrusted), and `task_evidence` (attaches
 a test run's output, a screenshot or a demo to the agent's own task, or lists it: see [Task evidence](#task-evidence)), `terminal_open` and `terminal_type` (a terminal of
@@ -3055,7 +3055,7 @@ name as Rename in its row gives it, when you ask, e.g. by voice; `""` gives its 
 state), each one socket request on the
 socket's terms (a task's agent's pass, agent mode's grants; with a task's pass, `capture` and
 `wait` read only that task's workspace's terminals). Its instructions are that guidance,
-with its tools. ottospace gives it to the agent of every task it starts, for that run
+with its tools. Taloplex gives it to the agent of every task it starts, for that run
 only and never in your CLI's config files: Claude Code by `--mcp-config` with its tools in
 `--allowedTools` (no prompt for them; the server is named `ottospace_task` there), Codex by `-c mcp_servers.ottospace_task.*` with
 `default_tools_approval_mode = "writes"` (its read-only tools unasked), both in either view.
@@ -3065,7 +3065,7 @@ To use it from a CLI you start yourself, add it by hand, e.g.
 
 ## How app windows are hosted
 
-macOS cannot reparent another process's window, so ottospace fakes embedding with the Accessibility
+macOS cannot reparent another process's window, so Taloplex fakes embedding with the Accessibility
 (AX) API and ScreenCaptureKit (SCK). An inactive app window is parked off-screen with one pixel on
 a display, and its pane shows an SCK stream of it. Clicking the pane moves the real window over it
 and replays the click, so input is native. The wheel over a parked pane enters it the same way,
@@ -3074,10 +3074,10 @@ app's own, and the live window's covers the pane header. Measurements and risks:
 
 ### Getting a window back
 
-ottospace records each hosted window's original frame in `~/.ottospace/hosted.json` (pids,
+Taloplex records each hosted window's original frame in `~/.ottospace/hosted.json` (pids,
 window ids and frames; no titles) and puts the window back on every way out:
 
-| How ottospace ends | What puts the window back |
+| How Taloplex ends | What puts the window back |
 |---|---|
 | ⌘Q, Quit in the menu, the close button, Dock ▸ Quit, logout, `ottospace ctl '{"cmd":"quit"}'` | The quit itself |
 | `kill`, ^C in the terminal that started it, that terminal closing (TERM, INT, HUP) | The same quit. A second signal ends it at once, and the guardian takes over |
@@ -3089,13 +3089,13 @@ there (at least 120×60 points of its top inside a screen's visible area: an ori
 since unplugged, say) or the app refuses, it goes to the middle of the main screen, at its own size
 or the screen's. A window found already off screen when hosted is recorded at the middle of the
 main screen, and a toast says so. If an app replaced its window while hosted, its windows
-left in the parking spot come back instead. ottospace only moves and sizes windows: it never
+left in the parking spot come back instead. Taloplex only moves and sizes windows: it never
 minimises or hides them, nor moves them to another Space.
 
 To bring back any window stranded off screen, whatever left it there: `ottospace rescue` in a
 terminal (no app need run), or Developer ▸ Bring All Windows Back (also in the ⌘⇧P palette). Each
-standard window of a running app that lies wholly off every display, or in ottospace's parking
-spot, moves to the middle of the main screen. Visible windows, and windows a running ottospace
+standard window of a running app that lies wholly off every display, or in Taloplex's parking
+spot, moves to the middle of the main screen. Visible windows, and windows a running Taloplex
 hosts, are left alone. A socket client cannot run it.
 
 ## Design docs
@@ -3117,7 +3117,7 @@ first brainstorm:
 - [review/stacks.md](ai/review/stacks.md): reviewing a stack of pull requests (design): one at a time or as one change, each comment to the pull request that last changed its line.
 - [review/plan.md](ai/review/plan.md): reviewing a change (design): a checkout's PR diff from its merge base, seen as the city's changes layer, a change list ordered for reading, and a diff mode of the viewer.
 - [proof-shelf.md](ai/proof-shelf.md): a task's agent attaches proof as it works (before/after, the test verdict, a diagram, a snippet), and the task's brief shows the few pieces that matter. In: the API, the shelf's rules, the brief's shelf, the transcript's proof rows.
-- [bug-reporter.md](ai/bug-reporter.md): marking a bug in ottospace's own window and handing it to an agent.
+- [bug-reporter.md](ai/bug-reporter.md): marking a bug in Taloplex's own window and handing it to an agent.
 - [fill-display.md](ai/fill-display.md): the window over the menu bar and the Dock (⌃⌘F, the green button): what macOS does, measured, and what is left to check by hand.
 - [zen.md](ai/zen.md): the focused pane alone over the whole display (⌘⇧↵): what ends it, and why.
 - [sneak-apps.md](ai/sneak-apps.md): sneak labels that press controls inside the focused app pane, and why agents still cannot.
@@ -3140,10 +3140,10 @@ first brainstorm:
 [terminal-persistence.md](ai/terminal-persistence.md): terminals and agents that outlive a quit or an update, held outside the app; with session restore, tasks come back as they were.
 [task-conversation.md](ai/task-conversation.md): a task's agent in a right drawer, the three zones, how an agent is started; stage 1 as built (the agent's terminal in the drawer), and what is later.
 [sessions-as-tasks.md](ai/sessions-as-tasks.md): a `claude` or `codex` started in a terminal as a read-only card among tasks: live, aged out, hidden until it needs you. Built in part: live cards under Needs you and Running; not in the Project view.
-[sessions-seamless.md](ai/sessions-seamless.md): one conversation wherever it runs: one identity, terminal ↔ ottospace, one writer at a time, what cannot carry across. Design note, not built.
-[session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it from its row in the conversation, to tasks ottospace runs only (Copy for the rest); fenced as another agent's, drawn as its own message in both transcripts. Built.
+[sessions-seamless.md](ai/sessions-seamless.md): one conversation wherever it runs: one identity, terminal ↔ Taloplex, one writer at a time, what cannot carry across. Design note, not built.
+[session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it from its row in the conversation, to tasks Taloplex runs only (Copy for the rest); fenced as another agent's, drawn as its own message in both transcripts. Built.
 
-[routines.md](ai/routines.md): routines and agents from ottobot, in stages, toward ottospace subsuming it.
+[routines.md](ai/routines.md): routines and agents from ottobot, in stages, toward Taloplex subsuming it.
 
 [later.md](ai/later.md): one Later, always with a When (a time, spare usage, when it needs you, someday), replacing Snooze, Captured and On hold; resuming after a usage limit; Routines' Schedule; the check log. Design note, not built.
 
@@ -3159,7 +3159,7 @@ first brainstorm:
 
 [remove-app-pane.md](ai/remove-app-pane.md): removing the app pane (the parked, mirrored window), its slots and offers, after desktop tools' #1300 and agents' reads and acts on desktop windows, as a stack; what stays for desktop tools; the owner's decisions. Proposed.
 
-[agent-awareness.md](ai/agent-awareness.md): how a task's agent learns ottospace is there (it does not, today), sees the workspace through it instead of screenshots, See before a task exists, what agent mode cannot stop, and `ottospace mcp`, a shim over the socket for the agents ottospace starts. Proposed.
+[agent-awareness.md](ai/agent-awareness.md): how a task's agent learns Taloplex is there (it does not, today), sees the workspace through it instead of screenshots, See before a task exists, what agent mode cannot stop, and `ottospace mcp`, a shim over the socket for the agents Taloplex starts. Proposed.
 
 [meeting-timeline.md](ai/meeting-timeline.md): the meeting timeline as built, how a call is detected, the network decision, and what the calendar reader does not follow.
 
@@ -3183,7 +3183,7 @@ first brainstorm:
 
 [attention/decision-sources.md](ai/attention/decision-sources.md): decisions from any source (agents, terminal sessions, Slack, Jira, PR review, calendar, routines) in one queue: the record, filing over the socket, triage as a decision (sorted in one key each), priority from the week's four focus areas and progress against them, the acts an answer takes, trust. Design note, not built.
 
-[apps/plan.md](ai/apps/plan.md): your own apps, made and changed in ottospace: the pane and `otto.store` built, behind `apps`; Design, versions and the rest of [the API](ai/apps/api.md) not.
+[apps/plan.md](ai/apps/plan.md): your own apps, made and changed in Taloplex: the pane and `otto.store` built, behind `apps`; Design, versions and the rest of [the API](ai/apps/api.md) not.
 [theming.md](ai/theming.md): colour themes, from VS Code's: names in the core, values in a loaded theme; the mapping tried on three themes; what stays ours. Built, but for its last slices.
 
 [`docs/ai/backlog.md`](ai/backlog.md) is an older backlog. `docs/ideas/` holds the owner's own

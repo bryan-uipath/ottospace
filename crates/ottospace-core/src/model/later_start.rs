@@ -1262,7 +1262,7 @@ mod tests {
     fn an_instance_that_does_not_keep_later_json_offers_no_clock() {
         let mut m = Model::default();
         m.update(Action::OpenCompose { text: "tidy".into() });
-        assert!(!m.compose_pickers().contains(&'~'), "another ottospace keeps the times");
+        assert!(!m.compose_pickers().contains(&'~'), "another Taloplex keeps the times");
     }
 
     #[test]

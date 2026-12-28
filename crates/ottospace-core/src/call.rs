@@ -188,7 +188,7 @@ impl Call {
         match self.phase {
             // Answered, a later turn of its agent's cut by the quit.
             Phase::Answer if self.answered => self.end(Phase::Over, "stopped", self.began),
-            Phase::Apart | Phase::Closing | Phase::Answer => self.end(Phase::Paused, "ottospace quit", self.began),
+            Phase::Apart | Phase::Closing | Phase::Answer => self.end(Phase::Paused, "Taloplex quit", self.began),
             Phase::Over => self.end(Phase::Over, "stopped", self.began),
             Phase::Paused => self.end(Phase::Paused, "stopped", self.began),
             // Not begun: only who it calls counts.

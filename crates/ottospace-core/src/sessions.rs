@@ -61,7 +61,7 @@ pub struct Stray {
 }
 
 /// Only the user's Take over stops an earlier ottospace's agent.
-pub const STRAY_USERS: &str = "only the user stops an agent an earlier ottospace left running";
+pub const STRAY_USERS: &str = "only the user stops an agent an earlier Taloplex left running";
 
 /// A process may read as started this long after its record was written and still be its
 /// writer: the clock may have been set back in between. Wrongly held is the safe mistake.

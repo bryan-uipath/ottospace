@@ -315,7 +315,7 @@ impl Jobs {
                 if older && (j.record.effort.is_some() || j.record.told.is_some()) {
                     if connected {
                         let text =
-                            "Waiting: the worker now runs an older ottospace than this task was sent to. Update it.";
+                            "Waiting: the worker now runs an older Taloplex than this task was sent to. Update it.";
                         drop(j.tx.send(Event::Note { text: note(text) }));
                     }
                     continue;
@@ -571,7 +571,7 @@ fn pending_now(j: &mut Job, job: &JobId, pending: Vec<msg::Pending>) -> Vec<ToWo
         let mut ask = Ask { n, ticket: p.ticket, digest: p.digest, answer: None };
         // Not shown: denied at once (the worker takes no Allow for a request with questions).
         if let Event::AutoDenied { reason, .. } = &event {
-            let message = Some(format!("ottospace denied this: {reason}."));
+            let message = Some(format!("Taloplex denied this: {reason}."));
             let answer = msg::Answer {
                 job: job.clone(),
                 ticket: p.ticket,

@@ -102,7 +102,7 @@ pub fn settings_path() -> Option<PathBuf> {
 /// that named no folder, or the file could not be made.
 pub fn settings_file() -> Result<PathBuf, String> {
     let (Some(home), Some(file)) = (settings_dir(), settings_path()) else {
-        return Err("no ottospace folder in this run".into());
+        return Err("no Taloplex folder in this run".into());
     };
     // A link, even to nowhere, is the user's: the editor follows it.
     if fs::symlink_metadata(&file).is_err() {

@@ -61,7 +61,7 @@ const TOOLS: [Tool; 53] = [
     },
     Tool {
         name: "displays",
-        about: "Displays by the index windows give; `visible`, where windows go; ottospace's own.",
+        about: "Displays by the index windows give; `visible`, where windows go; Taloplex's own.",
         cmd: Some("displays"),
         args: &[],
     },
@@ -444,7 +444,7 @@ const TOOLS: [Tool; 53] = [
     },
     Tool {
         name: "guide",
-        about: "Read a section of the ottospace guide.",
+        about: "Read a section of the Taloplex guide.",
         cmd: None,
         args: &[("topic", "string", "rules, tools, recipes or settings", true)],
     },
@@ -591,14 +591,14 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
     let Some(line) = line else { return said(guide_part(args["topic"].as_str().unwrap_or_default()), false) };
     let reply = match control::send(socket, &control::with_pass(&line, pass().as_deref())) {
         Ok(reply) => reply,
-        Err(err) => return said(format!("no ottospace at {}: {err}", socket.display()), true),
+        Err(err) => return said(format!("no Taloplex at {}: {err}", socket.display()), true),
     };
     // Not JSON (ottospace ended mid-reply): never pass on a part, it may hold what a tool cuts.
     let Ok(parsed) = serde_json::from_str::<Value>(&reply) else {
-        return said("ottospace's reply was cut short: ask again".into(), true);
+        return said("Taloplex's reply was cut short: ask again".into(), true);
     };
     if parsed["ok"] != true {
-        return said(parsed["error"].as_str().unwrap_or("ottospace said no, without why").to_string(), true);
+        return said(parsed["error"].as_str().unwrap_or("Taloplex said no, without why").to_string(), true);
     }
     if tool.name == "tasks" {
         return said(json!({ "ok": true, "inbox": brief_rows(&parsed["inbox"]) }).to_string(), false);
