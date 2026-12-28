@@ -15,16 +15,12 @@ chrome --user-data-dir="$W/a" --dump-dom "file://$W/p.html" > "$W/dom"
 python3 - "$W/dom" <<'P'
 import base64, json, re, sys
 o = json.loads(base64.b64decode(re.search(r'<title>SVGS ([^<]+)', open(sys.argv[1]).read())[1]))
-for k, f in (('main', 'taloplex'), ('small', 'taloplex-small'), ('night', 'taloplex-night'), ('mono', 'mono')): open(f + '.svg', 'w').write(o[k])
+# The app's two get ids of their own: a page can hold them beside another drawing.
+def app(svg):
+    svg = re.sub(r'\bid="', 'id="tp-', svg).replace('url(#', 'url(#tp-').replace('href="#', 'href="#tp-')
+    return svg.replace('fill="none">', 'fill="none"><!-- Drawn by docs/ai/taloplex-logo/rebuild.sh. -->', 1)
+A = '../../../crates/ottospace/assets/'
+for f, svg in ((A + 'icon', app(o['main'])), (A + 'icon-small', app(o['small'])), ('taloplex-night', o['night']), ('mono', o['mono'])): open(f + '.svg', 'w').write(svg)
 P
 python3 word.py
-# 16 and 32 pixels use the small drawing.
-mkdir "$W/t.iconset"
-for f in taloplex taloplex-small; do chrome --user-data-dir="$W/$f" --default-background-color=00000000 --window-size=1024,1024 --screenshot="$W/$f.png" "file://$PWD/$f.svg" & done; wait
-for f in taloplex taloplex-small; do [ -s "$W/$f.png" ] || { echo "no picture of $f" >&2; exit 1; }; done
-for z in 16 32 128 256 512; do for x in 1 2; do
-  p=$((z * x)); f=taloplex; [ $p -le 32 ] && f=taloplex-small
-  n=icon_${z}x${z}; [ $x = 2 ] && n=$n@2x
-  sips -z $p $p "$W/$f.png" --out "$W/t.iconset/$n.png" >/dev/null
-done; done
-iconutil -c icns "$W/t.iconset" -o taloplex.icns
+../../../scripts/icon.sh

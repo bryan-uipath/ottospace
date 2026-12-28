@@ -45,5 +45,5 @@ DARK, LIGHT = ('#ffcf8a', '#ff4f98'), ('#b8641a', '#d81f74')  # talo, plex: on a
 if __name__ == '__main__':
     (OUT/'word.svg').write_text(svg(SPEC, DARK)); (OUT/'word-light.svg').write_text(svg(SPEC, LIGHT))
     w, body = word(**SPEC)
-    icon = (OUT/'taloplex.svg').read_text().replace('<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"', '<svg x="20" y="20" width="360" height="360" viewBox="100 100 824 824"')
+    icon = (OUT/'../../../crates/ottospace/assets/icon.svg').read_text().replace('<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"', '<svg x="20" y="20" width="360" height="360" viewBox="100 100 824 824"')
     (OUT/'lockup.svg').write_text(f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {440+w*1.7+60:.0f} 400" fill="none"><rect width="100%" height="100%" fill="#07050f"/>{icon}<g transform="translate(430 98) scale(1.7)">{body.replace("@0", DARK[0]).replace("@1", DARK[1])}</g></svg>''')

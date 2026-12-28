@@ -220,6 +220,11 @@ check "current names channel, version and commit" says "Taloplex main  0.1.0  co
 echo "# update"
 run "$osi" update
 check "nothing newer: says up to date" says "Up to date"
+rm "$bin/taloplex"
+run "$osi" update --check
+check "update --check writes no taloplex" [ ! -e "$bin/taloplex" ]
+run "$osi" update
+check "up to date after osi 9's install: taloplex is added" "$bin/taloplex"
 make_build "$main_dir" B "$(commit b)"
 run "$osi" update --check
 check "update --check reports the newer build" says "main is at bbbbbbbbbbbb; installed is aaaaaaaaaaaa"
@@ -387,6 +392,30 @@ run "$osi" install main
 check "a changed BUILD file fails" [ "$status" != 0 ]
 check "the old binary is still installed" installed_is B
 make_build "$main_dir" B "$(commit b)"
+
+echo "# a taloplex that is not osi's"
+mv "$bin/taloplex" "$work/other"
+ln -s "$work/other" "$bin/taloplex"
+run "$osi" install main --force
+check "a link to another's is left alone" [ -L "$bin/taloplex" ]
+check "and says to run ottospace" says "osi did not install it: left as it is"
+rm "$bin/taloplex"
+run "$osi" install main --force
+check "with it gone, taloplex is back" "$bin/taloplex"
+chflags uchg "$bin/taloplex"
+make_build "$main_dir" B2 "$(commit c)"
+run "$osi" update
+check "a locked taloplex does not stop the install" [ "$status" = 0 ]
+check "which is recorded" state_has "commit=$(commit c)"
+chflags nouchg "$bin/taloplex"
+make_build "$main_dir" B "$(commit b)"
+run "$osi" install main --force
+
+echo "# pull request from this repository, renamed"
+make_pr 30 "$(commit e)" bryan-uipath/taloplex false bryan-uipath
+publish_pr "$(commit e)" PR30
+run "$osi" install pr 30
+check "the new repository name is no fork" installed_is PR30
 
 echo "# pull request from this repository"
 make_pr 30 "$(commit e)" bryan-uipath/ottospace false bryan-uipath

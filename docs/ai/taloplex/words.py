@@ -8,7 +8,7 @@ CMD = r'(?: (?:ctl|skill|mcp|edit|remote|rescue|freeze|sessions|city-replay|spee
 WORD = re.compile(r"""(?<![/.\-:=@$"~])(?:(?<!\w)|(?<=\\n))(?<!build: )(?<!name: )ottospace(?![\w/\-@"]|\.\w|::|://|\\"|""" + CMD + ')')
 def prose(t):
     if t.strip() == 'ottospace': return t
-    return ''.join(p if i % 2 else re.sub(r'\b([Aa])n Taloplex', r'\1 Taloplex', WORD.sub('Taloplex', p)) for i, p in enumerate(re.split(r'(`[^`]*`)', t)))
+    return ''.join(p if i % 2 else re.sub(r'\b([Aa])n Taloplex', r'\1 Taloplex', WORD.sub('Taloplex', p)) for i, p in enumerate(re.split(r'(``.+?``|`[^`]*`)', t, flags=re.S)))
 def lit(m):
     k = 'raw' if m['raw'] is not None else 's'
     if m[k] is None: return m[0]
@@ -25,6 +25,6 @@ for f in files('crates/*.rs'):
     if f.endswith(HELP): t = re.sub(r'^ *///.*', lambda m: prose(m[0]), t, flags=re.M)
     if t != s: n += 1; open(f, 'w').write(t)
 for f in files('crates/ottospace/skill/*.md', 'docs/reference.md', 'docs/cheat-sheet.md', 'docs/ai/agent-runners.md'):
-    s = open(f).read(); t = ''.join(p if i % 2 else prose(p) for i, p in enumerate(re.split(r'(```.*?```)', s, flags=re.S)))
+    s = open(f).read(); t = ''.join(p if i % 2 else prose(p) for i, p in enumerate(re.split(r'(```.*?```|\n\s*\n)', s, flags=re.S)))
     if t != s: n += 1; open(f, 'w').write(t)
 print(n, 'files')

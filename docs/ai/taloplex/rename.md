@@ -1,7 +1,5 @@
 # Renaming ottospace to Taloplex
 
-Status: 2026-12-28, on this branch, not pushed. This repository is public: a push shows the name.
-
 **Scope:** an internal tool, so only the names people see change. Folders, variables and identifiers
 stay, so nothing migrates. Registering the name is on hold.
 
