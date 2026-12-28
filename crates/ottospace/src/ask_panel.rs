@@ -95,7 +95,7 @@ impl Workspace {
         let body = match step {
             Step::Listening => {
                 let on = self.model.dictation.as_ref()?;
-                let row = self.dictate_listening_row(on);
+                let row = self.dictate_listening_row(on, false);
                 div().flex().flex_col().gap_1().child(row).children(self.ask_hint().map(muted))
             }
             // What it does, for how long, the words it has.
@@ -292,6 +292,11 @@ impl Workspace {
         }
         let card = self.ask_panel_card(&self.marks, cx)?.children(self.ask_page_unseen());
         Some(at(48.).child(self.ask_hover(card.occlude(), cx)))
+    }
+
+    /// Ask's card is drawn, for the user to see; a test run's window draws it at once.
+    pub(crate) fn ask_seen(&self) -> bool {
+        test_run() || self.ask.panel.drawn().is_some()
     }
 
     /// The page about to paint the card just opened (`PAGE_WAIT`), laid out unseen: nothing shows yet.

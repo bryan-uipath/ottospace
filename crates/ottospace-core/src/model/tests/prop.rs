@@ -4155,7 +4155,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::DictateKey { down: g.rng.coin(), id: g.name(DICTATE_IDS), at: g.time(), shift: g.rng.coin() },
     |g| Action::DictateToggle { id: g.name(DICTATE_IDS), at: g.time() },
-    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time() },
+    |g| Action::SayToggle { id: g.name(DICTATE_IDS), at: g.time(), unseen: g.rng.coin() },
     |_| Action::DictateCancel,
     |g| Action::DictateHeard { id: g.dictate_id(), settled: g.text(), volatile: g.text() },
     |g| {
@@ -12267,6 +12267,27 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// Right Option opened the mic for a conversation whose draft was in the editor, and closed it at once.
+#[test]
+fn right_option_leaves_a_draft_in_the_editor_alone() {
+    replay(&[
+        Action::TaskAdd {
+            title: "ana".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign { agent: None, effort: None, paths: vec![], resolved: vec![], skills: vec![] },
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::EditorOpen.sent_by(Origin::User),
+        Action::IdeaOpen { path: "/raw/ideas/2.md".into(), stamp: Some([1, 0, 1]), axis: Axis::Down, workspace: None }
+            .sent_by(Origin::User),
+        Action::DictateKey { down: true, id: "d".into(), at: 0, shift: false }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// A diff's first read went to its first change, past how far the empty view had been drawn to go.
 #[test]
 fn a_diff_first_read_is_not_held_to_the_empty_views_end() {
@@ -12518,7 +12539,7 @@ fn an_asks_filed_task_leaves_the_users_box() {
     replay(&[
         Action::OpenCompose { text: "fix zoom >ap".into() }.sent_by(Origin::User),
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "x".into(), at: 0 }.sent_by(Origin::User),
+        Action::SayToggle { id: "x".into(), at: 0, unseen: false }.sent_by(Origin::User),
         Action::SpaceOpen { space: Owner::Task { id: 1 } }.sent_by(Origin::User),
         Action::AskTaskFiled { ask: 1, task: 1 }.sent_by(Origin::System),
     ])
@@ -17503,7 +17524,7 @@ fn a_users_pr_click_may_open_a_web_pane() {
 fn seed_791_a_routed_failure_is_told() {
     replay(&[
         Action::AskBarSubmit { text: "tile slack and zoom".into() }.sent_by(Origin::User),
-        Action::SayToggle { id: "d".into(), at: 60000 }.sent_by(Origin::User),
+        Action::SayToggle { id: "d".into(), at: 60000, unseen: false }.sent_by(Origin::User),
         Action::AskBarRouted { id: 1, answer: Err("it took too long".into()), given: Default::default() }
             .sent_by(Origin::User),
     ])
