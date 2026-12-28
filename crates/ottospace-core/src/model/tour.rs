@@ -86,19 +86,27 @@ impl Tour {
     }
 }
 
+/// A base in words an agent can ask git for: one of ours by its branch and commit.
+fn said_base(base: &str) -> String {
+    match crate::review::ours_of(base) {
+        Some((oid, branch)) => format!("{branch} (at commit {oid})"),
+        None => base.to_string(),
+    }
+}
+
 /// What the agent is asked of the checkout at `root`, `base` what its change is from, `head` another pull
 /// request's commit it ends at (not checked out).
 fn ask(root: &str, base: &str, head: Option<&str>) -> String {
     let diff = match head {
         Some(head) => {
             // In words, never a command: a branch's name may hold `$(…)` or `;`.
-            let base = crate::review::moved_base(base, head);
+            let base = said_base(&crate::review::moved_base(base, head));
             format!(
                 "commit {head}'s diff vs {base}, from where they meet: another pull request's, not checked out, so \
                  read its files at that commit"
             )
         }
-        None => format!("its diff vs {base}"),
+        None => format!("its diff vs {}", said_base(base)),
     };
     format!(
         "Give me a tour of the change in the checkout {root} ({diff}): the few places that matter most, in \

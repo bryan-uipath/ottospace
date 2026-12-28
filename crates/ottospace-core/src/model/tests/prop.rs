@@ -3144,15 +3144,16 @@ const MAKERS: &[Make] = &[
     |g| Action::ChangesPr { root: g.name(DIRS), number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
     |g| Action::StackFetch { root: g.name(DIRS) },
     |g| {
-        use crate::review::{ours_pr, ours_root};
+        use crate::review::ours_pr;
         // One asked for, with our refs or none; or one of a checkout not asked.
-        let asks = g.m.stack_asks();
+        let asks = g.m.stack_asks(true);
         let (root, stack) = asks.into_iter().next().unwrap_or_else(|| (g.name(DIRS), Default::default()));
-        let ours = stack.prs.iter().map(|(oid, branch)| ours_pr(oid, branch)).chain([ours_root(&stack.root)]);
+        let ours =
+            stack.prs.iter().map(|(oid, branch)| ours_pr(oid, branch)).chain([ours_pr(&"9".repeat(40), &stack.root)]);
         let refs = if g.rng.coin() { ours.collect() } else { Vec::new() };
         Action::StackSeen { root, stack, missing: g.rng.below(3) as usize, refs }
     },
-    |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then(|| "no".to_string()) },
+    |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -6571,7 +6572,7 @@ fn check_reviews(m: &Model) -> Result<(), String> {
     for (root, change) in &m.changes {
         ensure!(m.repo_listed(root), "the change of {root:?}, not listed");
         // Asked only from bases git takes as names, or the last commit.
-        let named = |base: &String| crate::review::ref_name(base) || base == crate::review::LAST_COMMIT;
+        let named = |base: &String| crate::review::base_ref(base) || base == crate::review::LAST_COMMIT;
         ensure!(change.asked.iter().all(named), "{root:?} asked {:?}", change.asked);
         if let crate::review::Listing::Read { files, base, .. } = &change.listing {
             ensure!(change.asked.contains(base), "{root:?} read from {base:?}, asked {:?}", change.asked);
@@ -10452,13 +10453,9 @@ impl Run {
                             &action,
                             Action::DesignSaid { news: super::super::design::DesignNews::Shut { .. }, .. }
                         );
-                    // Or why the user's save or Fetch stack failed (seed 805).
+                    // Or why the user's save failed (seed 805).
                     let failed = origin != Origin::Socket
-                        && matches!(
-                            &action,
-                            Action::ViewerSaved { saved: crate::caret::Saved::Failed { .. }, .. }
-                                | Action::StackFetched { why: Some(_), .. }
-                        );
+                        && matches!(&action, Action::ViewerSaved { saved: crate::caret::Saved::Failed { .. }, .. });
                     ensure!((user || answered || shut || failed) && !text.is_empty(), "{origin:?} is told {text:?}")
                 }
                 // Only a window that did not come in time, by a tick.
@@ -10470,8 +10467,11 @@ impl Run {
                     // The shell found the transcript's mic stopped, while it heard the mic.
                     let mic_lost = origin == Origin::System
                         && matches!(&action, Action::ListenMicLost { id, .. } if mic_before.as_ref() == Some(id));
+                    // The user's Fetch stack failed.
+                    let fetched =
+                        origin != Origin::Socket && matches!(&action, Action::StackFetched { why: Some(_), .. });
                     ensure!(
-                        mic_lost || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
+                        mic_lost || fetched || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
                         "{action:?} said {text:?}"
                     )
                 }

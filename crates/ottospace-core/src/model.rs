@@ -2759,7 +2759,7 @@ pub enum Action {
     /// `Effect::StackFetch` ended; `why` it failed. The shell's alone.
     StackFetched {
         root: String,
-        why: Option<String>,
+        why: Option<stack_fetch::Why>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
@@ -6485,12 +6485,12 @@ pub enum Effect {
     CommentsAnchor {
         pane: PaneId,
     },
-    /// Fetch `stack` in the checkout at `root` into refs of ours, and drop ours of commits not in `keep`:
+    /// Fetch `stack` in the checkout at `root` into refs of ours, and drop ours of commits not in `keep` (none: drop none):
     /// `Action::StackFetched`.
     StackFetch {
         root: String,
         stack: stack_fetch::Stack,
-        keep: Vec<String>,
+        keep: Option<Vec<String>>,
     },
     /// Post `submission` to GitHub as one review under the user's account: `Action::ReviewPosted`.
     /// `left`: ours GitHub may hold from before, settled first.

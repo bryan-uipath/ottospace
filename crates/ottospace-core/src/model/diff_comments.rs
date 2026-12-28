@@ -257,7 +257,11 @@ impl DiffComment {
 
     /// On the rows `view` of `path` shows, in `space`.
     fn of(&self, space: &Owner, path: &str, view: &Viewer) -> bool {
-        self.space == *space && self.path == path && self.diff == view.diff && self.base == base(view)
+        self.space == *space && self.path == path && self.diff == view.diff && {
+            // One branch, whichever copy of it the diff was read from: `origin/x`, `x`, or ours of `x`.
+            let of = |base: &Option<String>| base.as_ref().map(|b| b.trim_start_matches("origin/").to_string());
+            of(&self.base) == of(&base(view))
+        }
     }
 }
 
@@ -1135,6 +1139,15 @@ mod tests {
         let [c] = m.viewer_comments(pane)[..] else { panic!("one comment") };
         assert_eq!(c.base.as_deref(), Some("main at 0123456, not checked out"));
         assert!(message(&[c], true).contains("(diff vs main at 0123456, not checked out)"));
+        // Read from another copy of the branch since (Fetch stack): still on its rows; from another branch, not.
+        for (base, there) in
+            [("origin/main".into(), 1), (crate::review::ours_pr(&"9".repeat(40), "main"), 1), ("x".into(), 0)]
+        {
+            if let Some(from) = m.viewers.get_mut(&pane).and_then(|view| view.base.as_mut()) {
+                from.base = base;
+            }
+            assert_eq!(m.viewer_comments(pane).len(), there);
+        }
     }
 
     #[test]

@@ -515,14 +515,25 @@ pub fn ours_pr(oid: &str, branch: &str) -> String {
     format!("{OURS}{oid}/{branch}")
 }
 
-/// The branch under a stack, as a ref of ours.
+/// Where the branch under a stack was when last fetched. Its change is read from `ours_pr` of that commit: a base's
+/// name is another once its commit is.
 pub fn ours_root(branch: &str) -> String {
     format!("{OURS}root/{branch}")
 }
 
+/// The commit and branch of a ref of ours (`ours_pr`).
+pub(crate) fn ours_of(base: &str) -> Option<(&str, &str)> {
+    base.strip_prefix(OURS)?.split_once('/').filter(|(oid, _)| commit_id(oid))
+}
+
 /// The branch a ref of ours is of.
 pub(crate) fn ours_branch(base: &str) -> Option<&str> {
-    Some(base.strip_prefix(OURS)?.split_once('/')?.1)
+    ours_of(base).map(|(_, branch)| branch)
+}
+
+/// Whether git may be asked for `base` by that name: a branch, or a ref of ours of one (longer than a branch may be).
+pub fn base_ref(base: &str) -> bool {
+    ref_name(base_name(base))
 }
 
 /// A base as it is said: one of ours by its branch.
@@ -583,7 +594,7 @@ impl Base {
 
     /// A checkout's change from a branch or the last commit: not a local file's, a brief, or a pinned pair of commits.
     pub(crate) fn is_change(&self) -> bool {
-        self.base == LAST_COMMIT || (ref_name(&self.base) && !commit_id(&self.base))
+        self.base == LAST_COMMIT || (base_ref(&self.base) && !commit_id(&self.base))
     }
 }
 
@@ -735,11 +746,6 @@ pub struct Review {
 impl Review {
     pub fn files(&self) -> &[File] {
         self.change.files()
-    }
-
-    /// Whether the change was read from its pull request's base, not the default branch's.
-    pub fn from_pr(&self) -> bool {
-        self.change.from_pr()
     }
 
     /// The rows, in reading order (`order`).

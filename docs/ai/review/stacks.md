@@ -89,13 +89,15 @@ Built (`model/stack_fetch.rs`, the shell's `stack_fetch.rs`). Offered where a pu
 never a timer, an agent or a client.
 
 - `git fetch origin`, a fixed argv: each pull request's commit into
-  `refs/ottospace/stack/<commit>/<branch>`, the root branch into `refs/ottospace/stack/root/<branch>`.
+  `refs/ottospace/stack/<commit>/<branch>`, the root branch into `refs/ottospace/stack/root/<branch>`
+  and, by the commit it is at, `refs/ottospace/stack/<commit>/<branch>`: a base's name changes when its commit does.
 - **Never `origin/*`.** Moving those under the user would let their bare `git push --force-with-lease` overwrite work
   they have not seen. Naming our refs is not enough: git also updates tracking refs by the remote's own refspec, so
   `--refmap=` is passed empty.
-- Also `--no-tags --no-write-fetch-head --no-recurse-submodules --no-auto-maintenance`, hooks off, no prompt, a time limit.
+- Also `--no-tags --no-write-fetch-head --no-recurse-submodules --no-auto-maintenance`, hooks off (in files and in the config), no bundle, no
+  remote helper but ssh and https, no prompt, a time limit. What failed is said in words of ours: git's may name a path.
 - The next fetch removes the refs of commits no open pull request is at, so git can drop their objects.
-- It uses the user's git sign-in. CLAUDE.md's network list and `docs/reference.md` gain this one use.
+- It uses the user's git sign-in.
 
 A diff's base is then ours while it is here, before `origin/<branch>`, so it is GitHub's; the root's only until the
 user's own fetch passes it.

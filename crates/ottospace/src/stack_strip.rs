@@ -268,10 +268,9 @@ impl Workspace {
             Some(Fetch::Missing(n)) => n,
             _ => 0,
         };
-        let fetching = self.model.stack_fetch(root) == Some(Fetch::Fetching);
         serde_json::json!({
             "chips": chips, "folds": folds, "base": { "picked": picked, "button": bounds("base") },
-            "missing": missing, "fetching": fetching, "fetch": bounds("fetch"),
+            "missing": missing, "fetch": bounds("fetch"),
         })
     }
 }

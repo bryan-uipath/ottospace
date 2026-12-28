@@ -40963,7 +40963,11 @@ fn fetch_stack_brings_the_commits_that_are_not_here_and_moves_nothing_else() {
     assert_eq!((&read["stack"]["missing"], &read["stack"]["fetch"]), (&json!(0), &Value::Null));
     let now = git_says(&app, &["for-each-ref"]);
     let (ours, theirs): (Vec<&str>, Vec<&str>) = now.lines().partition(|line| line.contains("refs/ottospace/stack/"));
-    assert_eq!((ours.len(), theirs.join("\n")), (4, refs), "refs of ours alone");
+    assert_eq!(
+        (ours.len(), theirs.join("\n")),
+        (5, refs),
+        "refs of ours alone: three commits', main's, and where main was"
+    );
 }
 
 /// Fourteen pull requests on one row: the ends, the one that shows, and a `…` whose menu picks one it stands for.

@@ -160,15 +160,12 @@ impl Model {
 
     /// Why the change at `root` has no files: git failed, or the pull request picked is not on this Mac.
     pub fn unread_why(&self, root: &str) -> String {
-        let here = !matches!(self.stack_fetch(root), Some(super::stack_fetch::Fetch::Missing(_)));
+        let missing = matches!(self.stack_fetch(root), Some(super::stack_fetch::Fetch::Missing(_)));
+        let then = if missing { "Fetch stack gets them" } else { "Fetch them, then pick it again" };
         match self.picked_pr(root) {
-            Some(pr) if !here => {
-                format!("#{} could not be read: its commits may not be on this Mac. Fetch stack gets them", pr.number)
+            Some(pr) => {
+                format!("#{} could not be read: its commits may not be on this Mac. {then}", pr.number)
             }
-            Some(pr) => format!(
-                "#{} could not be read: its commits may not be on this Mac. Fetch them, then pick it again",
-                pr.number
-            ),
             None => "git could not read the change".into(),
         }
     }
@@ -310,15 +307,14 @@ impl Model {
     pub(super) fn change_from(&self, root: &str) -> (Vec<String>, bool, Option<String>) {
         let head = self.picked_pr(root).and_then(|pr| pr.head_ref_oid.clone());
         let own = self.shown_pr(root).and_then(|pr| pr.base_ref_name.as_deref());
-        match self.picks.get(root).and_then(|pick| pick.base.as_deref()) {
-            Some(base) => (self.with_ours(root, base, pick_bases(base)), false, head),
+        let picked = self.picks.get(root).and_then(|pick| pick.base.as_deref());
+        let (bases, pr, head) = match picked {
+            Some(base) => (pick_bases(base), false, head),
             // Another pull request's from its own base alone.
-            None if head.is_some() => {
-                let own = own.filter(|b| ref_name(b));
-                (own.map(|own| self.with_ours(root, own, pick_bases(own))).unwrap_or_default(), true, head)
-            }
-            None => (self.with_ours(root, own.unwrap_or_default(), bases(own)), own.is_some_and(ref_name), None),
-        }
+            None if head.is_some() => (own.filter(|b| ref_name(b)).map(pick_bases).unwrap_or_default(), true, head),
+            None => (bases(own), own.is_some_and(ref_name), None),
+        };
+        (self.with_ours(root, picked.or(own).unwrap_or_default(), bases), pr, head)
     }
 
     /// The changes just picked that are read: each open diff of the checkout's change is of the new one, the
