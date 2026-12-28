@@ -7761,14 +7761,15 @@ impl Workspace {
         }
         // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
         // never reaches the box or the shell under them.
-        // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).
+        // A ↵ or Esc the card took, held: its repeats reach nothing (a red one's second ↵, then the
+        // shell; what Ask went back to).
         if self.dictate_card_spent && event.is_held {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
-        // Ask's panel first: its Esc and ↵ while it has something to answer; a ↵ held reaches nothing.
+        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing.
         if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
-            self.dictate_card_spent = key.key == "enter";
+            self.dictate_card_spent = true;
             return cx.stop_propagation();
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
@@ -13705,6 +13706,7 @@ impl Render for Workspace {
         let normal = drawer;
         let pulled = self.model.talk_pulled();
         let window_width = f32::from(window.viewport_size().width);
+        let window_size = (window_width, f32::from(window.viewport_size().height));
         let shown_left = left + if self.model.sidebar().is_some() { self.slides.sidebar } else { 0. };
         let to = if pulled {
             ottospace_core::model::overlay::pulled_width(window_width, shown_left, drawer)
@@ -13909,8 +13911,8 @@ impl Render for Workspace {
             .children(self.render_bug(window, cx))
             .children(self.model.confirm.as_ref().map(|confirm| self.render_confirm(confirm, cx)))
             // Over everything: nothing under it takes a click.
-            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, cx)))
-            .children(self.render_curtain_lift(cx))
+            .children(self.model.curtain.as_ref().map(|curtain| self.render_curtain(curtain, window_size, cx)))
+            .children(self.render_curtain_lift(window_size, cx))
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
             .child(self.hold_bar())

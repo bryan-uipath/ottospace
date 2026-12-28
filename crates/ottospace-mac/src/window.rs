@@ -546,6 +546,19 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
     }
 }
 
+/// A `float_panel` with nothing of macOS's round it: no shadow (it outlines the room round Ask's card), no
+/// fade as it goes out and back (`give_keys`).
+///
+/// # Safety
+/// As `float_panel`.
+pub unsafe fn bare_panel(ns_view: *mut c_void) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setHasShadow(false);
+        window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::None);
+    }
+}
+
 /// Makes the view's window the side rail's: over other apps, on every Space of its display, a full
 /// screen app's too. Click-through until `click_through` says otherwise.
 ///

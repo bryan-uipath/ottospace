@@ -169,6 +169,7 @@ fn from(base: Option<&str>) -> String {
         Some(crate::review::STAGED) => "staged diff".into(),
         Some(crate::review::UNSTAGED) => "unstaged diff".into(),
         Some(crate::review::CONFLICTED) => "conflicted diff".into(),
+        Some(crate::review::UNCOMMITTED) => "uncommitted diff".into(),
         Some(crate::review::ARMED) => "diff since armed".into(),
         Some(base) => format!("diff vs {base}"),
     }

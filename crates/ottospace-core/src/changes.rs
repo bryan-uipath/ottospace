@@ -11,13 +11,15 @@ use crate::review::Status;
 /// The most local files kept: past them the rest is not listed.
 pub const MAX_LOCAL: usize = 2000;
 
-/// Where a row's change is: in the index, in the working tree, untracked, or committed on the branch.
+/// Where a row's change is: in the index, in the working tree, untracked, any of these since the last commit
+/// (the code view's, `rail_review`), or committed on the branch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Area {
     Staged,
     Unstaged,
     Untracked,
+    Uncommitted,
     Branch,
 }
 
@@ -27,6 +29,7 @@ impl Area {
             Area::Staged => "Staged",
             Area::Unstaged => "Unstaged",
             Area::Untracked => "Untracked",
+            Area::Uncommitted => "Uncommitted",
             Area::Branch => "Branch",
         }
     }

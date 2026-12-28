@@ -127,5 +127,7 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
    listed repository, its city fills the prompt's display, opaque, with no eyes. Its `owner/name` shows,
    in the terminal's type with the blue cursor; files, folders, tasks and what agents ask stay hidden.
    One repository at a time: those with an agent in turn, faded through dark, each name typed and taken
-   back. On the power adapter each turns slowly. Next, its own change: another repository on each
-   display.
+   back. On the power adapter each turns slowly.
+10. **The other displays list them** (2026-12-28). Beside a city, each other display shows every repository
+   with an agent and its counts, in a terminal's type: `agents --all`, then the rows. One cursor: the
+   command's while it types, then the row's whose city shows.
