@@ -274,6 +274,11 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
                     },
                     _ => unsafe { ottospace_mac::window::float_panel(view) },
                 }
+                // Ask's: its card draws its own edge.
+                if keys.is_some() {
+                    // SAFETY: as above.
+                    unsafe { ottospace_mac::window::bare_panel(view) };
+                }
                 if let Some(level) = level {
                     // SAFETY: as above.
                     unsafe { ottospace_mac::window::curtain_level(view, level) };
