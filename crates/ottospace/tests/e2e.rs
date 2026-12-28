@@ -15478,8 +15478,11 @@ fn call_mode_slows_what_agents_run_and_puts_it_back() {
     std::fs::write(&agent, "sleep 611 & echo agent-command=$!; wait\n").unwrap();
     let otto = Otto::launch("call-mode");
     otto.call(json!({"cmd": "split"}));
-    let line = format!("(exec -a claude /bin/bash '{}') & sleep 612 & echo users-command=$!; wait\r", agent.display());
-    otto.call(json!({"cmd": "type", "text": line}));
+    // A script: typed, `$!` is the shell's history.
+    let both = home.join("both.sh");
+    let line = format!("(exec -a claude /bin/bash '{}') & sleep 612 & echo users-command=$!; wait\n", agent.display());
+    std::fs::write(&both, line).unwrap();
+    otto.call(json!({"cmd": "type", "text": format!("/bin/bash '{}'\r", both.display())}));
     let pid = |name: &str| {
         otto.wait_for(name, |o| {
             let text = o.call(json!({"cmd": "capture", "pane": 1}))["text"].as_str()?.to_string();
