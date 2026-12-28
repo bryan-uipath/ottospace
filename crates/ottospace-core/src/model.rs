@@ -2796,7 +2796,7 @@ pub enum Action {
         quote: Vec<String>,
         lines: Option<[u32; 2]>,
         /// Those as a pull request's, at its commit (`pr_threads::spot`).
-        on: Option<crate::pr_threads::Lines>,
+        on: Option<pr_post::On>,
     },
     /// Where viewer `pane`'s comments are after a read (`Effect::CommentsAnchor`): found again by
     /// their quote, or outdated. The shell's alone.
@@ -10528,7 +10528,10 @@ impl Model {
                 && matches!(
                     action,
                     Action::DiffCommentNow
-                        | Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }
+                        | Action::Thread {
+                            act: threads::ThreadAct::To(_) | threads::ThreadAct::Pr(_) | threads::ThreadAct::Tall,
+                            ..
+                        }
                 ));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
@@ -13082,7 +13085,7 @@ impl Model {
             Action::ChangesWhole { root, whole } => self.pick_whole(&root, whole, effects),
             Action::StackFetch { root } => self.fetch_stack(root, effects),
             Action::StackSeen { root, stack, missing, refs, behind } => {
-                self.stack_seen(root, stack, missing, refs, behind)
+                self.stack_seen(root, stack, missing, refs, behind, effects)
             }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {

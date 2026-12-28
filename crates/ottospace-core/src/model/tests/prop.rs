@@ -3161,6 +3161,8 @@ const MAKERS: &[Make] = &[
             ThreadAct::To(Audience::Me),
             ThreadAct::To(Audience::Agent),
             ThreadAct::To(Audience::Pr),
+            ThreadAct::Pr(7),
+            ThreadAct::Pr(8),
             ThreadAct::Tall,
             ThreadAct::WriteUp,
         ]);
@@ -8970,7 +8972,7 @@ impl Run {
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Who sees a comment being typed, and its box's height, are its own field's.
-        let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Tall, .. });
+        let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Pr(_) | ThreadAct::Tall, .. });
         let mark_own = mark_own || (typing && shows);
         // Or it is typed in the editor.
         let mark_own = mark_own || (comment_edited && action.edits_comment());

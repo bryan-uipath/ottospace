@@ -190,6 +190,7 @@ impl Model {
                 outdated: c.outdated,
                 tour: false,
                 github: None,
+                spots: c.spot.iter().cloned().collect(),
                 spot: c.spot,
             });
         }

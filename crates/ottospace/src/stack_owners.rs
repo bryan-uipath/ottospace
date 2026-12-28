@@ -89,9 +89,15 @@ fn each(top: &Path, steps: &[Step], args: &[&str], paths: &[String]) -> Option<V
     (at == steps.len().checked_sub(1)).then_some(parts)
 }
 
-/// Each row of `patch`'s pull request: the diff of the file at `rel` in checkout `top` from `base` to `head`. None: git
+/// Each row of `patch`'s pull request, and the file's change in each step: the diff of the file at `rel` in checkout `top` from `base` to `head`. None: git
 /// could not say.
-pub(crate) fn of(top: &str, base: &Base, head: &str, rel: &str, patch: &Patch) -> Option<Vec<Option<u32>>> {
+pub(crate) fn of(
+    top: &str,
+    base: &Base,
+    head: &str,
+    rel: &str,
+    patch: &Patch,
+) -> Option<(Vec<Option<u32>>, Vec<Layer>)> {
     // One not here (`Model::layers_here`).
     if !base.layers.iter().all(|(_, oid)| commit_id(oid)) {
         return None;
@@ -129,7 +135,7 @@ pub(crate) fn of(top: &str, base: &Base, head: &str, rel: &str, patch: &Patch) -
         }
     }
     let mut layers = Vec::new();
-    for (at, (number, _)) in steps.iter().enumerate() {
+    for (at, (number, [_, to])) in steps.iter().enumerate() {
         // As bytes in one of them: no line can be carried through.
         if said[at].contains("\nBinary files ") {
             return None;
@@ -139,9 +145,12 @@ pub(crate) fn of(top: &str, base: &Base, head: &str, rel: &str, patch: &Patch) -
         if patch.cut {
             return None;
         }
-        layers.push(Layer { number: *number, patch });
+        // Less than its pull request's: another left it before its last commit.
+        let whole = base.layers.iter().any(|(of, oid)| Some(*of) == *number && oid == to);
+        let head = whole.then(|| to.clone());
+        layers.push(Layer { number: *number, patch, path: names[at].clone(), head });
     }
-    Some(owners(&patch.rows, &layers))
+    Some((owners(&patch.rows, &layers), layers))
 }
 
 #[cfg(test)]
@@ -182,11 +191,26 @@ mod tests {
         let three = commit("new.rs", lines(&[(1, "one"), (9, "two"), (15, "three")]));
         let mine = commit("new.rs", lines(&[(1, "one"), (9, "two"), (15, "three"), (18, "mine")]));
         let top = dir.to_str().unwrap();
+        // Each changed line, where its pull request has it: the same text, in that one's file.
+        let here = |patch: &Patch, owners: &[Option<u32>], layers: &[Layer]| {
+            for (at, owner) in owners.iter().enumerate() {
+                let places = ottospace_core::layers::places(&patch.rows, [at as u32; 2], layers);
+                let whole = layers.iter().any(|layer| layer.number == *owner && layer.head.is_some());
+                let Some(number) = owner.filter(|_| whole) else { continue };
+                let on = &places[0];
+                assert_eq!(on.number, number);
+                if on.lines[1].0 == ottospace_core::pr_threads::Side::Right {
+                    let file = run(&["show", &format!("{}:{}", ["one", "two", "three"][number as usize - 1], on.path)]);
+                    assert_eq!(file.lines().nth(on.lines[1].1 as usize - 1), Some(on.text.as_str()));
+                }
+            }
+        };
         let said = |layers: Vec<(u32, String)>, head: &str, rel: &str| {
             let whole = run(&["diff", "-M", "main", head, "--", "old.rs", "new.rs"]);
             let patch = ottospace_core::review::parse(&whole);
             let base = Base { root: top.into(), base: "main".into(), layers, ..Default::default() };
-            let owners = of(top, &base, head, rel, &patch).unwrap_or_default();
+            let (owners, layers) = of(top, &base, head, rel, &patch).unwrap_or_default();
+            here(&patch, &owners, &layers);
             let mut said = Vec::new();
             for (row, owner) in patch.rows.iter().zip(owners) {
                 if let ottospace_core::review::Row::Line { text, .. } = row
