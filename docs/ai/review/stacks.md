@@ -85,7 +85,7 @@ Built (`Model::review_drafts`, `submissions`, `posting`).
 - One question: `6 comments to 3 pull requests`, each listed under its own.
 - One review each, bottom first, each all or nothing as today. One that fails keeps its comments, says so, and the
   rest still go.
-- `Model::posting` becomes a queue. Each review checks its pull request's head just before, as today.
+- Each review checks its pull request's head just before, as today.
 - Comments only: ottospace does not approve today, and this does not add it.
 
 ## Fetch stack

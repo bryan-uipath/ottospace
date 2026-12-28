@@ -2963,14 +2963,14 @@ impl Workspace {
 
     /// The tray's part for a pull request (`pr_post`): how many wait for it and Submit review, or
     /// that they are on their way.
-    fn review_tray(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn review_tray(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let row = || div().flex().flex_none().items_center().gap_2().text_color(rgb(theme::TEXT));
         if let [going, rest @ ..] = &self.model.posting[..] {
             let then = rest.iter().map(|next| format!("#{}", next.of.number)).collect::<Vec<_>>().join(", ");
             let then = if then.is_empty() { then } else { format!(" then {then}") };
             return Some(row().child(format!("Posting {} to PR #{}…{then}", going.counted(), going.of.number)));
         }
-        let (said, submit) = match &self.model.review_drafts()[..] {
+        let (said, submit) = match &self.model.review_drafts_in(Some(id))[..] {
             [] => return None,
             [one] => (format!("{} for PR #{}", one.count(), one.of.number), "Submit review…"),
             all => {
@@ -3397,7 +3397,7 @@ impl Workspace {
             div().text_color(rgb(theme::MUTED)).child(keys).into_any_element()
         } else if picked.is_some() {
             div().text_color(rgb(theme::MUTED)).child("c comments on the selection · esc ends it").into_any_element()
-        } else if let Some(review) = self.review_tray(cx) {
+        } else if let Some(review) = self.review_tray(id, cx) {
             let agents = (!self.model.space_comments().is_empty()).then(|| self.comment_tray(cx));
             let gap = agents.is_none().then(|| div().flex_1());
             let row = div().flex().flex_1().min_w_0().gap_2().children(agents).child(review);

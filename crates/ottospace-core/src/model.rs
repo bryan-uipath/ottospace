@@ -286,6 +286,11 @@ fn left_section<S: serde::Serializer>(left: &Option<Left>, serializer: S) -> Res
 }
 
 impl Confirm {
+    /// The reviews yes posts: those with a comment that can go.
+    pub fn reviews(&self) -> Vec<&pr_post::Submission> {
+        self.review.iter().filter(|one| one.count() > 0).collect()
+    }
+
     /// What a key does to the question. The user's: ↵, Q or ⌘Q quits; every other key or
     /// shortcut cancels, and does nothing else, e.g. ⌘W cancels and closes nothing. A socket
     /// client's: ↵ or Q quits and Esc cancels, so a test can answer; `None` for any other key,
@@ -328,7 +333,7 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
-            _ if self.review.len() > 1 => ("Cancel", "Submit reviews"),
+            _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
         };
@@ -372,17 +377,12 @@ impl Confirm {
         if self.note.is_some() {
             return "Delete it from your notes?".into();
         }
-        match &self.review[..] {
+        match &self.reviews()[..] {
             [] => {}
             [one] => return format!("Submit review to PR #{}?", one.of.number),
             all => {
-                let n: usize = all.iter().map(pr_post::Submission::count).sum();
-                let prs = all.iter().filter(|one| one.count() > 0).count();
-                return format!(
-                    "Submit {} to {prs} pull request{}?",
-                    pr_post::counted(n),
-                    if prs == 1 { "" } else { "s" }
-                );
+                let n = all.iter().map(|one| one.count()).sum();
+                return format!("Submit {} to {} pull requests?", pr_post::counted(n), all.len());
             }
         }
         "Quit Taloplex?".into()
@@ -2829,10 +2829,10 @@ pub enum Action {
         pane: PaneId,
         placed: Vec<pr_comments::Placed>,
     },
-    /// The tray's Submit review (`pr_post`): asks, then posts what the user wrote for a pull request
-    /// as one review. Only the user's.
+    /// The tray's Submit review (`pr_post`): asks, then posts what the user wrote as one review
+    /// for each pull request it shows. Only the user's.
     ReviewSubmit,
-    /// The tray's × for a pull request: what was written for it discarded, Undo offered. Only the user's.
+    /// The tray's Discard: what was written for each pull request it shows, Undo offered. Only the user's.
     ReviewDiscard,
     /// What came of `Effect::ThreadResolve`: whether the user may turn it back, or why it is not. The shell's alone.
     ThreadResolved {
@@ -8305,7 +8305,7 @@ pub struct Model {
     pub posting: Vec<pr_post::Submission>,
     /// What went of them so far: each pull request and how many comments, told together at the end.
     #[serde(skip)]
-    pub(crate) posted: Vec<(u32, usize)>,
+    pub(crate) posted: Vec<(u32, Result<usize, String>)>,
     /// GitHub's ids of the threads on their way to resolved, or reopened.
     #[serde(skip)]
     pub(crate) resolving: Vec<String>,
@@ -10903,8 +10903,7 @@ impl Model {
         let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
         // "Submit review?" goes once it would post anything else than it shows.
-        let review = self.confirm.as_ref().map(|c| &c.review).filter(|review| !review.is_empty());
-        let review_stands = review.is_some_and(|on| self.submissions().is_some_and(|now| now.as_ref() == Ok(on)));
+        let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));

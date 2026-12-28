@@ -195,26 +195,21 @@ impl Workspace {
             let says = "It moves to the Trash, with all it holds: put it back from there to restore it.";
             (format!("Delete {name}?"), says, Some(body))
         } else if !confirm.review.is_empty() {
-            // "Submit review to PR #7?": each comment's place and first line, at most 8 of each pull request's, those of
-            // several under its number.
+            // "Submit review to PR #7?": each comment's place and first line, those of several pull requests
+            // under each one's number.
             let line = |at: String, words: &str| {
                 let words = words.lines().next().unwrap_or_default().to_string();
                 div().flex().gap_2().child(div().flex_none().child(at)).child(crate::cut_text(words))
             };
             let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
-            let several = confirm.review.len() > 1;
-            let each = confirm.review.iter().filter(|review| review.count() > 0).map(|review| {
+            let going = confirm.reviews();
+            let several = going.len() > 1;
+            let each = going.into_iter().map(|review| {
                 let fresh = review.fresh.iter().map(|c| line(format!("{}:{}", name(&c.path), c.lines[1].1), &c.words));
                 let replies = review.replies.iter().map(|r| line(format!("Reply · {}", name(&r.path)), &r.words));
-                let more = review.count().saturating_sub(8);
                 let head = format!("PR #{} · {}", review.of.number, review.counted());
                 let head = div().pt(px(theme::SPACE_1)).text_color(rgb(theme::TEXT)).child(head);
-                div()
-                    .flex()
-                    .flex_col()
-                    .children(several.then_some(head))
-                    .children(fresh.chain(replies).take(8))
-                    .children((more > 0).then(|| div().child(format!("and {more} more"))))
+                div().flex().flex_col().children(several.then_some(head)).children(fresh.chain(replies))
             });
             // A long list scrolls; the buttons stay in reach under it.
             let list = div().id("review-sections").flex().flex_col().max_h(px(320.)).overflow_y_scroll().children(each);
@@ -314,7 +309,7 @@ impl Workspace {
                 let count = all.iter().map(|review| review.count()).sum();
                 let (what, them) = if count == 1 { ("goes", "it") } else { ("go", "them") };
                 let (n, slug) = (counted(count), &first.of.slug);
-                let how = match all.iter().filter(|review| review.count() > 0).count() {
+                let how = match confirm.reviews().len() {
                     1 => "one review".to_string(),
                     n => format!("{n} reviews"),
                 };

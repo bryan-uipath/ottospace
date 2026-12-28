@@ -32133,6 +32133,11 @@ fn a_review_is_posted_from_a_pull_requests_diff() {
             .then_some(())
     });
     assert_eq!((said(&otto), root.join("posted.done").exists()), (7, false));
+    // And said, though a timer's step found it; closed, as it is over the tray.
+    otto.wait_for("why not", |o| {
+        o.drawn()["notice"].as_str().is_some_and(|n| n.starts_with("PR #5: ") && n.ends_with("are kept")).then_some(())
+    });
+    otto.user_click(at(otto.control("toast:0:close"), 0.5, 0.5));
     // Again: posted, and read back as GitHub's.
     std::fs::remove_file(root.join("refuse")).unwrap();
     std::fs::remove_file(root.join("posted")).unwrap();
