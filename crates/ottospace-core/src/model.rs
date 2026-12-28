@@ -445,6 +445,13 @@ struct KeptDraft {
     under: Option<Box<KeptDraft>>,
 }
 
+impl KeptDraft {
+    /// A routine's, an agent's or a quick note's: a task's line put aside over it keeps it under.
+    fn own(&self) -> bool {
+        self.routine || self.agent.is_some() || self.quick.is_some()
+    }
+}
+
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
 /// A tag typed in the line wins over its picker's choice; none chosen, the default (`compose_plan`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1804,6 +1811,10 @@ pub enum Action {
     HostSignIn {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
+    },
+    /// A machine's New task…: the new-task box, that machine picked in it. Only the user's.
+    MachineNewTask {
+        worker: crate::workers::WorkerId,
     },
     /// The user's Add repo…: the clone dialog, for that machine.
     HostClone {
@@ -4984,6 +4995,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -5394,6 +5406,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -10079,10 +10092,13 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
+        // The open box takes the machine itself.
+        let held = held && !(matches!(action, Action::MachineNewTask { .. }) && self.composing());
         if matches!(
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
+                | Action::MachineNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
         ) && held
@@ -13814,6 +13830,7 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -14958,7 +14975,7 @@ impl Model {
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
-            let was = self.compose_kept.take().filter(|kept| brief.is_some() && !kept.theirs);
+            let was = self.compose_kept.take().filter(|kept| (brief.is_some() || kept.own()) && !kept.theirs);
             let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
             self.compose_kept = Some(KeptDraft {
                 line,
@@ -19270,7 +19287,7 @@ mod tests {
 
     fn control(id: &str, x: f64) -> Target {
         let frame = crate::ax::Frame { x, y: 0., w: 20., h: 20. };
-        Target { frame, source: crate::ax::Source::Own { id: id.into() }, clip: None, key: None }
+        Target { beside: false, frame, source: crate::ax::Source::Own { id: id.into() }, clip: None, key: None }
     }
 
     /// `n` controls in a row: `c0`, `c1`, ...
@@ -20053,6 +20070,7 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::MachineNewTask { .. },
         Action::HostVars { .. },
         Action::HostVarsClose,
         Action::HostVarsSaid { .. },
@@ -20894,6 +20912,7 @@ mod tests {
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
             Action::HostClone { host: host.clone() },
+            Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
@@ -22083,6 +22102,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
@@ -33658,6 +33678,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
                     | Action::HostSignHelp { .. }

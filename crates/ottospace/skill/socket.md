@@ -1297,6 +1297,9 @@ key does too has no letters: its pill shows the key (`key`: `top:split_right` `â
 draw their keys, get no pill. The key is shown for the user: while the mode is on a client's key
 is refused, so send `escape`, then the key.
 
+A client's `sneak` labels the window alone. The user's âŒ˜; labels the side rail's display too: those targets
+have `beside: true`, their frames from that display's top left.
+
 The labels are those of a frame painted after the request came. `sneak` fails with "the window
 has not been drawn" if no frame is painted (a hidden or minimised window), and unless `mode` is
 `normal`, `list` or `talk`: send `leave` or close the box first. Over the new-task box only the
