@@ -3033,7 +3033,7 @@ impl Workspace {
         let editor = self.model.edits_comment();
         let seen = match typed.to {
             Audience::Agent if editor => "⌘↵ then sends it",
-            Audience::Agent if self.model.comments_have_agent() => "⌘↵ sends it now",
+            Audience::Agent if self.model.typed_reaches_agent(id) => "⌘↵ sends it now",
             Audience::Agent => "⌘↵ starts a task with it",
             Audience::Me => "only you see it",
             Audience::Pr => "Submit review posts it",
