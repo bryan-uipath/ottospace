@@ -31,7 +31,7 @@ const MAKE: Duration = Duration::from_secs(40 * 60);
 const DELETE: Duration = Duration::from_secs(10 * 60);
 /// A clone: its worker gives up at 30 minutes, and says so.
 const CLONES: Duration = Duration::from_secs(31 * 60);
-/// How often a clone's progress is taken; its worker says it half as often.
+/// How often a clone's progress is taken; its worker says it less often, and again while it stays: one missed is made up for.
 const TOLD_EVERY: Duration = Duration::from_millis(200);
 /// A forward down is tried again after this, doubling to `RETRY_MOST`; one that held `HELD`, from the
 /// start again.

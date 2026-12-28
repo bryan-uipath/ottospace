@@ -52,6 +52,11 @@ impl Remote {
         self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
     }
 
+    /// A number for its control's id: stable as a queue moves, and no name in it.
+    pub fn key(&self) -> u32 {
+        self.slug().to_lowercase().bytes().fold(0x811c_9dc5, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+    }
+
     /// `owner/name`.
     pub fn slug(&self) -> String {
         format!("{}/{}", self.owner, self.name)
@@ -180,8 +185,7 @@ impl Failure {
                 {
                     "Could not reach GitHub: check the network".into()
                 } else {
-                    let line = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("it failed");
-                    format!("gh: {}", one_line(line))
+                    format!("gh: {}", one_line(last_line(said).unwrap_or("it failed")))
                 }
             }
         }
@@ -302,6 +306,9 @@ mod tests {
         let last = last_line(said).unwrap();
         assert_eq!((last, percent(last)), ("Receiving objects:  45% (5/11), 2 MiB", Some(45)));
         assert_eq!(last_line(" \r\n"), None);
+        // Why it failed, not the progress before it.
+        let failed = Failure::Said(format!("{said}fatal: oops\n"));
+        assert_eq!(failed.explain(&Remote::new("octo", "x").unwrap(), ""), "gh: fatal: oops");
         for (line, is) in [("done: 100%", Some(100)), ("Cloning into 'x'...", None), ("%", None), ("é 999%", None)] {
             assert_eq!(percent(line), is, "{line}");
         }

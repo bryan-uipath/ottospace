@@ -568,13 +568,4 @@ mod tests {
         std::fs::create_dir_all(staging.join(".git")).unwrap();
         assert!(crate::repos::found_in(&code).is_empty());
     }
-
-    #[test]
-    fn the_last_line_is_gits_progress_or_its_last_message() {
-        assert_eq!(
-            last_line("Cloning into 'x'...\nReceiving objects:  10%\rReceiving objects:  42%\r").unwrap(),
-            "Receiving objects:  42%"
-        );
-        assert_eq!(last_line("\n\r \n"), None);
-    }
 }

@@ -175,9 +175,7 @@ impl Model {
                 // The first is on its way: only one waiting is taken off.
                 let first = self.hosts.clones.first().is_some_and(|r| r.is(&remote));
                 if !first && self.hosts.cloning.as_ref() == Some(&host) {
-                    let at = self.clone_at();
                     self.hosts.clones.retain(|r| !r.is(&remote));
-                    self.clone_keep(at);
                 }
             }
             Action::HostCloneSaid { host, remote, line } => {
@@ -907,7 +905,6 @@ impl Model {
             _ if self.host_clones(&host) => {
                 self.hosts.begin(&host);
                 self.hosts.unclonable = None;
-                self.hosts.clone_said = Default::default();
                 (self.hosts.cloning, self.hosts.clones) = (Some(host.clone()), vec![remote.clone()]);
                 effects.push(Effect::HostClone { host, remote });
             }
@@ -2342,6 +2339,12 @@ pub(super) mod tests {
         assert_eq!(says(&mut m, "hello", "at: \u{1b}[1mReceiving objects:  45%"), at);
         assert_eq!(says(&mut m, "other", "at: late"), at);
         assert_eq!(says(&mut m, "hello", "cloned"), at);
+        // The feature off and on: the command is said once, so it is kept with its clone.
+        let mut off = m.clone();
+        for on in [false, true] {
+            shell(&mut off, Action::SetFeatures { features: Features::all().with(Feature::Workers, on) });
+        }
+        assert_eq!((&off.hosts.cloning, &off.hosts.clone_said), (&m.hosts.cloning, &m.hosts.clone_said));
         // The one on its way is not taken off, one waiting is, by the user alone.
         let other = crate::clone::Remote::new("octo", "other").unwrap();
         m.hosts.clones.push(other.clone());

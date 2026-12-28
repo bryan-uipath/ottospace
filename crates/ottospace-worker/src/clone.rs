@@ -160,7 +160,7 @@ fn fetch(remote: &Remote, to: &Path, gone: &AtomicBool, say: &dyn Fn(String)) ->
     Err(Failure::Said(said).explain(remote, ""))
 }
 
-/// `command` to its end, its last line said as it changes: `Ok(Err(..))` the end of its error output, failed;
+/// `command` to its end, its last line said every `LINE_EVERY`, changed or not (the main may have missed one): `Ok(Err(..))` the end of its error output, failed;
 /// `Err`: ended here, all it started with it.
 fn finish(
     mut command: Command,
@@ -190,7 +190,7 @@ fn finish(
         });
     }
     let text = || said.lock().map(|said| String::from_utf8_lossy(&said).into_owned()).unwrap_or_default();
-    let (start, mut shown, mut last) = (Instant::now(), Instant::now(), String::new());
+    let (start, mut shown) = (Instant::now(), Instant::now());
     loop {
         if gone.load(Ordering::Relaxed) || start.elapsed() > within {
             ottospace_moves::git::end(&mut child);
@@ -207,10 +207,8 @@ fn finish(
         }
         if shown.elapsed() >= LINE_EVERY {
             shown = Instant::now();
-            let text = text();
-            if let Some(line) = clone::last_line(&text).filter(|line| *line != last) {
-                last = line.to_string();
-                say(format!("{}{last}", clone::AT));
+            if let Some(line) = clone::last_line(&text()) {
+                say(format!("{}{line}", clone::AT));
             }
         }
     }
@@ -241,15 +239,15 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_clones_last_line_is_said_as_it_changes() {
+    fn a_clones_last_line_is_said_again_and_again() {
         let mut c = Command::new("/bin/sh");
         c.args(["-c", r"printf 'Receiving:  10%%\rReceiving:  45%%\r' >&2; sleep 2; echo 'fatal: oops' >&2; exit 1"]);
         let said = std::cell::RefCell::new(Vec::new());
         let say = |line| said.borrow_mut().push(line);
         let failed = finish(c, &AtomicBool::new(false), Duration::from_secs(60), &say).unwrap().unwrap_err();
         assert!(failed.ends_with("fatal: oops\n"), "{failed}");
-        assert_eq!(said.borrow()[0], "at: Receiving:  45%", "once: {said:?}");
-        assert!(said.borrow().iter().filter(|l| l.contains("45%")).count() == 1, "{said:?}");
+        assert_eq!(said.borrow()[0], "at: Receiving:  45%", "{said:?}");
+        assert!(said.borrow().iter().filter(|l| l.contains("45%")).count() > 1, "{said:?}");
     }
 
     #[cfg(unix)]

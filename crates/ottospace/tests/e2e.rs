@@ -40594,10 +40594,11 @@ echo $! > "$D/run"
         assert_eq!(hosts(&otto)["clones"], json!(["missing/x", "octo/hello"]));
     };
     queue();
-    let off = otto.control("host-unclone:1");
+    let off_id = format!("host-unclone:{}", ottospace_core::clone::parse("octo/hello").unwrap().key());
+    let off = otto.control(&off_id);
     otto.click(at(off, 0.5, 0.5), 1);
     assert_eq!(hosts(&otto)["clones"], json!(["missing/x", "octo/hello"]), "a client's click takes none off");
-    press("host-unclone:1");
+    press(&off_id);
     assert_eq!(hosts(&otto)["clones"], json!(["missing/x"]));
     queue();
     std::fs::remove_file(vm.0.join("gh-hold")).unwrap();

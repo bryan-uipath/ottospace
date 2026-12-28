@@ -81,7 +81,7 @@ pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     }
 }
 
-/// What it is, then its load while up (`Windows PC · x86_64 · memory 6.4/16 GB · 120 GB free`), or how long its jobs
+/// What it is, then its load while up (`Windows PC · x86_64 · 8 cores · memory 6.4/16 GB · 120 GB free`), or how long its jobs
 /// go on without this Mac.
 fn detail_line(worker: &Worker, now: u64) -> String {
     let os = format!("{} · {}", machine_kind(worker.os), worker.arch);
@@ -105,9 +105,12 @@ fn detail_line(worker: &Worker, now: u64) -> String {
             let battery = if v.on_battery { " · on battery" } else { "" };
             let disk = v.disk.map(|(free, _)| format!(" · {} free", bytes_text(free))).unwrap_or_default();
             // An older worker says neither its cores nor its memory's size: its CPU has no line of its own.
-            let cpu = if v.cores.is_empty() { format!(" · CPU {}%", v.cpu) } else { String::new() };
+            let cpu = match v.cores.len() {
+                0 => format!("CPU {}%", v.cpu),
+                n => cores_text(n),
+            };
             let memory = v.ram.map_or_else(|| format!("{}%", v.memory), ram_text);
-            format!("{os}{cpu} · memory {memory}{disk}{battery}")
+            format!("{os} · {cpu} · memory {memory}{disk}{battery}")
         }
         None => os,
     }
@@ -775,7 +778,7 @@ impl Workspace {
             let name = cut_text(remote.slug()).flex_1();
             if n > 0 {
                 let off = Action::HostUnclone { host: id.clone(), remote: remote.clone() };
-                let off = self.machine_act("host-unclone", n, ghost_label("×"), off, cx);
+                let off = self.machine_act("host-unclone", remote.key() as usize, ghost_label("×"), off, cx);
                 let row = line().text_color(rgb(theme::MUTED)).child(name).child(row_meta("waiting"));
                 rows.push(row.child(off).into_any_element());
                 continue;
@@ -909,7 +912,7 @@ impl Workspace {
             // Each core a dot, by how pegged it is, on one line with the figure they are of.
             let up = worker.link == ottospace_core::workers::Link::Up && worker.folders > 0;
             if let Some(v) = worker.vitals.as_ref().filter(|v| up && !v.cores.is_empty()) {
-                let cpu = format!("CPU {}% of {}", v.cpu, cores_text(v.cores.len()));
+                let cpu = format!("CPU {}%", v.cpu);
                 let line = div().flex().items_center().gap_2().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED));
                 let dots = crate::status_bar::core_dots(&v.cores, CORES_WIDE);
                 rows.push(line.child(div().flex_none().child(cpu)).child(dots).into_any_element());
