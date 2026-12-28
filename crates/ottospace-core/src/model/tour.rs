@@ -91,9 +91,11 @@ impl Tour {
 fn ask(root: &str, base: &str, head: Option<&str>) -> String {
     let diff = match head {
         Some(head) => {
+            // In words, never a command: a branch's name may hold `$(…)` or `;`.
             let base = crate::review::moved_base(base, head);
             format!(
-                "`git diff {base}...{head}`, another pull request's, not checked out: read its files at that commit"
+                "commit {head}'s diff vs {base}, from where they meet: another pull request's, not checked out, so \
+                 read its files at that commit"
             )
         }
         None => format!("its diff vs {base}"),
@@ -401,6 +403,19 @@ mod tests {
 
     fn stop(file: &str, line: u32, title: &str) -> Stop {
         Stop { file: file.into(), line, title: title.into(), text: "why it matters".into() }
+    }
+
+    /// Another pull request's tour names its commit; a branch's name is never in a command to paste.
+    #[test]
+    fn a_tour_of_another_pull_request_names_its_commit() {
+        let head = "e".repeat(40);
+        let said = ask(ROOT, "origin/x;$(id)", Some(&head));
+        assert!(
+            said.contains(&format!("commit {head}'s diff vs origin/x;$(id),")) && !said.contains("git diff"),
+            "{said}"
+        );
+        assert!(ask(ROOT, crate::review::LAST_COMMIT, Some(&head)).contains(&format!("vs {head}~1,")));
+        assert!(ask(ROOT, "main", None).contains("(its diff vs main)"));
     }
 
     /// The review of a listed checkout in the workspace of a task whose agent waits; the first file's
