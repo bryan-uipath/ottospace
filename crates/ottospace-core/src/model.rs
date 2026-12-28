@@ -15492,7 +15492,7 @@ impl Model {
         projects.sort_by_key(|(count, name)| (std::cmp::Reverse(*count), name.to_lowercase()));
         // Then the notes' own with no task yet, in the section's order: not for a line a client wrote,
         // which would find their names by typing.
-        let notes = !(self.compose.is_some() && (self.compose_theirs || self.compose_picked.theirs));
+        let notes = self.names_notes();
         // An idea or a resource is no project.
         let headings = self.project_headings().into_iter().filter(|(group, _)| notes && group.holds_tasks());
         for project in headings.flat_map(|(_, rows)| rows) {
@@ -15507,6 +15507,17 @@ impl Model {
         };
         let of = |(count, name): (usize, &str)| Candidate { name: name.into(), kind: "project", detail: detail(count) };
         projects.into_iter().map(of).collect()
+    }
+
+    /// `project_names` may list the notes' own: not for a line a client wrote.
+    fn names_notes(&self) -> bool {
+        !(self.compose.is_some() && (self.compose_theirs || self.compose_picked.theirs))
+    }
+
+    /// `project_names` has a row, without listing them: the box asks several times a frame.
+    pub(crate) fn any_project(&self) -> bool {
+        let noted = !self.projects.listed.is_empty() || !self.projects.areas.is_empty();
+        self.tasks.list.iter().any(|task| task.project.is_some()) || noted && self.names_notes()
     }
 
     /// The names a tag other than a path may take, the likelier first. Only names that read back

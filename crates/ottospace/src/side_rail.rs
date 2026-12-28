@@ -342,6 +342,11 @@ impl Workspace {
             || !test_run() && self.model.side_rail().is_some_and(|rail| rail.code) && self.side_rail.front.is_none()
     }
 
+    /// The code backdrop, drawn again at once, typing or not.
+    pub(crate) fn redraw_backdrop(&self, cx: &mut Context<Self>) {
+        self.side_rail.panels[6].redraw(cx);
+    }
+
     /// Each tick: what was pressed, where the pointer is, then the panels.
     pub(crate) fn side_rail_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         // With no rail (the Curtain, a display gone) what was pressed or slid is over.
