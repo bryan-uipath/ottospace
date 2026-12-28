@@ -4896,6 +4896,7 @@ in=$(cat)
 case "$in" in
   *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login","repo":"app"}' ;;
   *'<words>tell it to hurry</words>'*) t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1); echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}" ;;
+  *'<words>the city could have weather</words>'*) echo '{"do":"idea","text":"weather"}' ;;
   *'<words>what is next?</words>'*) echo '{"do":"reply","task":null,"text":"The login waits on you."}' ;;
   *) echo 'I would file that.' ;;
 esac
@@ -4903,6 +4904,20 @@ esac
     std::fs::write(&router, script).unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
+    // A repository git knows, and notes to keep ideas in.
+    let (app, notes) = (root.join("repos/app"), root.join("notes"));
+    std::fs::remove_dir_all(app.join(".git")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(
+        &app,
+        &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "one"],
+    );
+    std::fs::create_dir_all(notes.join("projects")).unwrap();
+    let settings = root.join("home/settings.json");
+    let mut set: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    set["notes_dir"] = json!(notes);
+    set["worktrees_dir"] = json!(root.join("trees"));
+    std::fs::write(&settings, set.to_string()).unwrap();
     let otto = launch_env("ask-dispatch", &env);
     let ask = |o: &Otto, request: Value| o.call(request)["ask_bar"].clone();
     let state_ask = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_bar"].clone();
@@ -4914,11 +4929,24 @@ esac
     };
     let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
 
-    // The user's own words: filed in the repository the dispatcher chose.
+    // The user's own words: a task started with no click, in a new worktree of the repository.
     ask(&otto, json!({"cmd": "ask_bar", "text": "fix the login"}));
-    said(&otto, "the task filing", "Filing Fix the login…");
-    let filed = otto.wait_for("the task filed", |o| tasks(o).into_iter().find(|t| t["title"] == "Fix the login"));
-    assert!(filed["repo"].as_str().is_some_and(|r| r.ends_with("/app")), "{filed}");
+    said(&otto, "the task started", "Started Fix the login");
+    // As git says it: `/private/var` for `/var`.
+    let trees = root.canonicalize().unwrap().join("trees");
+    let started = otto.wait_for("it runs in a worktree of its own", |o| {
+        let task = tasks(o).into_iter().find(|t| t["title"] == "Fix the login")?;
+        let there = task["repo"].as_str().is_some_and(|r| Path::new(r).starts_with(&trees));
+        (there && task["state"] != "triaged").then_some(task)
+    });
+    println!("dispatched: {started}");
+
+    // A thought to keep: an idea's page in the notes, the user's words, no task.
+    ask(&otto, json!({"cmd": "ask_bar", "text": "the city could have weather"}));
+    said(&otto, "the idea kept", "Idea kept");
+    let ideas: Vec<PathBuf> = std::fs::read_dir(notes.join("raw/ideas")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(std::fs::read_to_string(&ideas[0]).unwrap(), "the city could have weather\n");
+    assert_eq!((ideas.len(), tasks(&otto).len()), (1, 1));
 
     // Words the dispatcher wrote: proposed, sent on ↵.
     ask(&otto, json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
@@ -29685,7 +29713,7 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     let client = otto.call(json!({"cmd": "key", "keys": "enter"}));
     assert!(!client["ask_bar"]["proposal"].is_null(), "{}", client["ask_bar"]);
     let sent = otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
-    assert_eq!(sent["ask_bar"]["said"], "Filing Repair sign-in…", "{}", sent["ask_bar"]);
+    assert_eq!(sent["ask_bar"]["said"], "Starting Repair sign-in…", "{}", sent["ask_bar"]);
     let tasks = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["tasks"]["list"].as_array().cloned().unwrap();
     otto.wait_for("the task filed", |o| tasks(o).into_iter().find(|t| t["title"] == "Repair sign-in"));
     otto.wait_for("the receipt to close", |o| ask(o).is_null().then_some(()));

@@ -594,6 +594,7 @@
     head.appendChild(more);
     card.appendChild(head);
     if (s.steps.length) card.appendChild(rounds(s.steps));
+    if (s.replies) card.appendChild(slipPart(el("div", "replies", s.replies), "replies"));
     // Its newest words in view while it listens (the line scrolls past its cap).
     let heard = null;
     if (listening) {
@@ -604,6 +605,16 @@
     if (held) {
       const acts = card.appendChild(sendOrDrop((e, act) => slipCtl(e, s, act), a.keys || ""));
       acts.appendChild(slipLife(s)[0]);
+    } else if (s.choices.length || s.offers.length) {
+      const acts = el("div", "c8-acts");
+      const offer = (label, act, prim) => acts.appendChild(slipCtl(el("button", "c8-btn" + (prim ? " prim" : " deny"), label), s, act));
+      for (const [task, name] of s.choices) offer(name, "pick-" + task);
+      if (s.offers.includes("open")) offer("Open", "open");
+      if (s.offers.includes("reply")) offer("Reply ⌘⌘", "reply", !s.choices.length);
+      if (s.offers.includes("task")) offer("Make it a task", "task");
+      acts.appendChild(el("span", "hint", a.keys || ""));
+      acts.appendChild(slipLife(s)[0]);
+      card.appendChild(acts);
     } else if (a.keys || !listening) {
       const f = el("div", "c8-foot");
       f.appendChild(el("span", "hint", a.keys || ""));
