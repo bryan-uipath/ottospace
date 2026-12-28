@@ -779,6 +779,7 @@ impl Settings {
         // Each key by itself, through the same checks as a whole file. The position in the
         // message is in the one-key copy, not the user's file: leave it out.
         let mut wrong = Vec::new();
+        let kept_cold = keys.get("features").and_then(|flags| flags.get("warm_target")) == Some(&false.into());
         keys.retain(|key, _| !ORPHANED.contains(&key.as_str()));
         // A model that is not a name goes by itself: the runner's other models stay.
         let runners = keys.get_mut("agent_models").and_then(serde_json::Value::as_object_mut);
@@ -821,10 +822,6 @@ impl Settings {
                 None => {}
             }
         }
-        // An opt-out by the retired flag holds until the setting is there.
-        if keys.get("features").and_then(|flags| flags.get("warm_target")) == Some(&false.into()) {
-            keys.entry("warm_target").or_insert(false.into());
-        }
         // So does a flag that is wrong: the other flags stay. A retired one is dropped, and only
         // warned of (`retired_flags`): it is no mistake.
         if let Some(flags) = keys.get_mut("features").and_then(serde_json::Value::as_object_mut) {
@@ -847,6 +844,10 @@ impl Settings {
             wrong.push(format!("{key}: {message}"));
             false
         });
+        // An opt-out by the retired flag holds until the setting is true or false.
+        if kept_cold && !keys.get("warm_target").is_some_and(serde_json::Value::is_boolean) {
+            keys.insert("warm_target".into(), false.into());
+        }
         // What is left is right key by key, so this reads it whole, with no list of keys to keep
         // in step with the struct.
         match Self::parse(&serde_json::Value::Object(keys).to_string()) {
@@ -1349,11 +1350,10 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         tasks,
         // Read each time they are used.
         windows: _,
+        warm_target: _,
         // Told to the core again on each good read.
         theme: _,
         worktrees_dir: _,
-        // Read each time a worktree is made.
-        warm_target: _,
         clone_dir: _,
         transcripts_dir: _,
         // Read at each start.
@@ -2436,6 +2436,9 @@ mod tests {
         assert_eq!(read(r#"{"features": {"warm_target": true}}"#), None);
         assert_eq!(read(r#"{"features": {"warm_target": false}}"#), Some(false));
         assert_eq!(read(r#"{"warm_target": true, "features": {"warm_target": false}}"#), Some(true));
+        assert_eq!(read(r#"{"warm_target": null, "features": {"warm_target": false}}"#), Some(false));
+        let (settings, wrong) = Settings::read(r#"{"warm_target": "no", "features": {"warm_target": false}}"#);
+        assert_eq!((settings.warm_target, wrong.len()), (Some(false), 1), "{wrong:?}");
     }
 
     #[test]

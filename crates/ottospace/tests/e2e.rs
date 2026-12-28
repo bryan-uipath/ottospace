@@ -3067,11 +3067,13 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     let listed = reply["state"]["repos"][0]["worktrees"].as_array().unwrap().clone();
     assert!(listed.iter().any(|w| w["branch"] == "feat/map"), "{listed:?}");
     assert_eq!(built("feat-map"), None, "a branch with no Cargo.toml has a target/");
-    // `warm_target` off: a new one starts cold. (The list, one shorter, says the file was read.)
-    let settings = json!({"repos": [&app], "restore_layout": false, "warm_target": false}).to_string();
-    std::fs::write(home.join("settings.json"), settings).unwrap();
+    // `warm_target` off: a new one starts cold. (`tasks_view` says the file was read.)
+    let mut settings: Value = serde_json::from_str(&settings).unwrap();
+    settings["warm_target"] = json!(false);
+    settings["tasks_view"] = json!("project");
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     otto.wait_for("the settings read", |o| {
-        Some(o.drawn()).filter(|s| s["repos_bar"].as_array().is_some_and(|bar| bar.len() == 1))
+        Some(o.call(json!({"cmd": "state"}))).filter(|s| s["state"]["tasks_view"] == "project")
     });
     open_field();
     otto.user_key("c o l d enter");
