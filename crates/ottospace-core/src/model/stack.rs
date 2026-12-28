@@ -16,7 +16,7 @@ impl Model {
     }
 
     /// The branch checked out at `root` now, as Repos lists it.
-    fn checkout_branch_name(&self, root: &str) -> Option<String> {
+    pub(super) fn checkout_branch_name(&self, root: &str) -> Option<String> {
         self.repos.iter().flat_map(crate::model::Repo::checkouts).find(|c| c.path == root).map(|c| c.branch)
     }
 
@@ -136,7 +136,7 @@ impl Model {
         }
         let pr = self.shown_pr(root)?.base_ref_name.clone()?;
         let fell = match self.changes.get(root).map(|c| &c.listing) {
-            Some(Listing::Read { base, .. }) => !pick_bases(&pr).contains(base),
+            Some(Listing::Read { base, .. }) => !crate::changes::reads_from(base, &pr),
             _ => false,
         };
         (!fell).then_some(pr)
@@ -152,7 +152,7 @@ impl Model {
             (_, Some(Chip { number: Some(n), .. })) => format!("vs #{n}"),
             (_, Some(root)) => format!("vs {}", root.name),
             _ => match self.changes.get(root).map(|c| &c.listing) {
-                Some(Listing::Read { base, .. }) => format!("vs {base}"),
+                Some(Listing::Read { base, .. }) => format!("vs {}", crate::review::base_name(base)),
                 _ => base.map_or("vs the default branch".into(), |base| format!("vs {base}")),
             },
         }
@@ -160,11 +160,12 @@ impl Model {
 
     /// Why the change at `root` has no files: git failed, or the pull request picked is not on this Mac.
     pub fn unread_why(&self, root: &str) -> String {
+        let missing = matches!(self.stack_fetch(root), Some(super::stack_fetch::Fetch::Missing(_)));
+        let then = if missing { "Fetch stack gets them" } else { "Fetch them, then pick it again" };
         match self.picked_pr(root) {
-            Some(pr) => format!(
-                "#{} could not be read: its commits may not be on this Mac. Fetch them, then pick it again",
-                pr.number
-            ),
+            Some(pr) => {
+                format!("#{} could not be read: its commits may not be on this Mac. {then}", pr.number)
+            }
             None => "git could not read the change".into(),
         }
     }
@@ -207,7 +208,7 @@ impl Model {
     }
 
     /// The change at `root` is read again.
-    fn change_again(&mut self, root: &str) {
+    pub(super) fn change_again(&mut self, root: &str) {
         if let Some(change) = self.changes.get_mut(root) {
             let change = std::sync::Arc::make_mut(change);
             change.asked.clear();
@@ -306,12 +307,14 @@ impl Model {
     pub(super) fn change_from(&self, root: &str) -> (Vec<String>, bool, Option<String>) {
         let head = self.picked_pr(root).and_then(|pr| pr.head_ref_oid.clone());
         let own = self.shown_pr(root).and_then(|pr| pr.base_ref_name.as_deref());
-        match self.picks.get(root).and_then(|pick| pick.base.as_deref()) {
+        let picked = self.picks.get(root).and_then(|pick| pick.base.as_deref());
+        let (bases, pr, head) = match picked {
             Some(base) => (pick_bases(base), false, head),
             // Another pull request's from its own base alone.
             None if head.is_some() => (own.filter(|b| ref_name(b)).map(pick_bases).unwrap_or_default(), true, head),
             None => (bases(own), own.is_some_and(ref_name), None),
-        }
+        };
+        (self.with_ours(root, picked.or(own).unwrap_or_default(), bases), pr, head)
     }
 
     /// The changes just picked that are read: each open diff of the checkout's change is of the new one, the

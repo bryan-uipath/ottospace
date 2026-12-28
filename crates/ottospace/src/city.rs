@@ -2169,6 +2169,8 @@ impl Workspace {
         let read = self.city.take();
         self.refresh_roofs(&floors, &read, cx);
         let mut redraw = !read.is_empty();
+        // The rail's own picture changed or went: its panel does not wait for the typing to pause.
+        let mut rail = false;
         // The commits behind each city on show, once its files are: they never hold it up.
         ranged.retain(|dir| self.city.held.contains_key(dir));
         self.city.commits.ask(ranged, &read, roots.as_deref().unwrap_or_default());
@@ -2179,6 +2181,7 @@ impl Workspace {
         for ((floor, key, ..), picture) in made {
             drawn.sent.remove(&key);
             redraw = true;
+            rail |= floor == Floor::Rail;
             // Skipped: a newer picture of that place was asked for.
             let Some(picture) = picture else { continue };
             if let (Ok(_), Some(place)) = (&picture, drawn.places.get_mut(&floor)) {
@@ -2242,6 +2245,7 @@ impl Workspace {
         let Drawn { live_views, presented, live_shown, unshown, leaving, .. } = &mut *drawn;
         let gone: Vec<Floor> = live_views.keys().filter(|floor| !floors.contains(floor)).copied().collect();
         redraw |= !gone.is_empty();
+        rail |= gone.contains(&Floor::Rail);
         leaving
             .extend(gone.into_iter().filter_map(|floor| live_views.remove(&floor)).map(|(l, ..)| (l, Instant::now())));
         leaving.retain(|(_, since)| since.elapsed() < UNCOVER);
@@ -2298,6 +2302,9 @@ impl Workspace {
         }
         if redraw {
             cx.notify();
+        }
+        if rail {
+            self.redraw_backdrop(cx);
         }
     }
 
@@ -2955,7 +2962,7 @@ impl Workspace {
     }
 
     /// Whether `at`'s camera is on its way to the model's.
-    fn city_easing(&self, at: At) -> bool {
+    pub(crate) fn city_easing(&self, at: At) -> bool {
         self.city_ease.borrow().as_ref().is_some_and(|on| on.at == at)
     }
 

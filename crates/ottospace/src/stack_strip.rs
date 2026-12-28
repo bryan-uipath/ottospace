@@ -4,6 +4,7 @@
 use gpui::{AnyElement, Context, ElementId, MouseDownEvent, canvas, div, prelude::*, px};
 use ottospace_core::changes::{Bit, Chip, Place, fold};
 use ottospace_core::model::city::At;
+use ottospace_core::model::stack_fetch::Fetch;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, theme};
 
@@ -145,6 +146,7 @@ impl Workspace {
                 this.open_row_menu(MenuOf::ReviewBase(at), false, window, cx);
             }));
         let gone = gone.then(|| div().w_full().child(crate::changes::PICK_GONE));
+        let fetch = self.fetch_row(root, control(at, "fetch"), cx);
         let strip = div().relative().flex_none().w_full().px_2().py_1();
         let strip = strip.border_b_1().border_color(rgb(theme::BORDER)).text_xs().text_color(rgb(theme::MUTED));
         // Its width as laid out: another, and what fits is told again.
@@ -164,7 +166,43 @@ impl Workspace {
         let bits = div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap_1().children(bits);
         let place = place.map(|place| div().flex_none().child(place));
         let row = div().flex().items_center().gap_1().child(bits).children(place).child(base);
-        Some(strip.child(laid.absolute().inset_0()).child(row).children(gone).children(self.rail_stack_menu(at, cx)))
+        Some(
+            strip
+                .child(laid.absolute().inset_0())
+                .child(row)
+                .children(gone)
+                .children(fetch)
+                .children(self.rail_stack_menu(at, cx)),
+        )
+    }
+
+    /// Under a strip whose commits are not all on this Mac: how many, and the button that fetches them.
+    pub(crate) fn fetch_row(&self, root: &str, id: String, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let row = div().w_full().pt_1().flex().items_center().gap_2();
+        let missing = match self.model.stack_fetch(root)? {
+            Fetch::Fetching => return Some(row.child("Fetching the stack…")),
+            Fetch::Missing(1) => "1 pull request is not on this Mac".to_string(),
+            Fetch::Missing(n) => format!("{n} pull requests are not on this Mac"),
+        };
+        let root = root.to_string();
+        let button = div()
+            .id(ElementId::Name(id.clone().into()))
+            .relative()
+            .flex_none()
+            .px_1()
+            .rounded_sm()
+            .border_1()
+            .border_color(rgb(theme::PRIMARY))
+            .text_color(rgb(theme::PRIMARY))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(theme::SELECTED)))
+            .child("Fetch stack")
+            .child(self.controls.mark(id))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::StackFetch { root: root.clone() }, this.input, window, cx);
+                cx.notify();
+            }));
+        Some(row.child(div().flex_none().child(missing)).child(button))
     }
 
     /// The second display's menu of bases, or of the pull requests folded, under its strip: its window is not where the others are drawn.
@@ -226,6 +264,13 @@ impl Workspace {
                 _ => None,
             })
             .collect();
-        serde_json::json!({ "chips": chips, "folds": folds, "base": { "picked": picked, "button": bounds("base") } })
+        let missing = match self.model.stack_fetch(root) {
+            Some(Fetch::Missing(n)) => n,
+            _ => 0,
+        };
+        serde_json::json!({
+            "chips": chips, "folds": folds, "base": { "picked": picked, "button": bounds("base") },
+            "missing": missing, "fetch": bounds("fetch"),
+        })
     }
 }

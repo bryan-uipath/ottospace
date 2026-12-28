@@ -387,6 +387,7 @@ impl Workspace {
             ("city-card", "open") => return self.city_card_talk(window, cx),
             ("city-card", "close") => Some(Action::CityCard { step: CardStep::Close }),
             ("done-undo", _) => number.map(|pane| Action::DoneBack { pane }),
+            ("changes", "fetch") => self.model.changes_root().map(|root| Action::StackFetch { root: root.to_string() }),
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
@@ -406,6 +407,10 @@ impl Workspace {
                 if part == "base" {
                     let menu = ottospace_core::row_menu::MenuOf::ReviewBase(ottospace_core::model::city::At::Pane(id));
                     return self.open_row_menu(menu, true, window, cx);
+                }
+                if part == "fetch" {
+                    self.dispatch(Action::StackFetch { root }, self.input, window, cx);
+                    return;
                 }
                 if let Some((from, to)) = part.strip_prefix("fold:").and_then(|run| run.split_once(':')) {
                     let (Ok(from), Ok(to)) = (from.parse(), to.parse()) else { return };

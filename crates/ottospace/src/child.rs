@@ -188,6 +188,22 @@ pub fn git_read(dir: &std::path::Path) -> Command {
     command
 }
 
+/// The hooks `dir`'s config names (`hook.<name>`), for `hooks_off`: `core.hooksPath` does not stop them.
+pub fn config_hooks(dir: &std::path::Path, within: Duration) -> Result<Vec<String>, String> {
+    let mut hooks = ottospace_moves::git::programs(dir, within)?;
+    hooks.retain(|name| name.starts_with("hook."));
+    Ok(hooks)
+}
+
+/// `hooks` do not run. By the environment: a hook's name may hold a `=`.
+pub fn hooks_off(git: &mut Command, hooks: &[String]) {
+    git.env("GIT_CONFIG_COUNT", hooks.len().to_string());
+    for (n, hook) in hooks.iter().enumerate() {
+        git.env(format!("GIT_CONFIG_KEY_{n}"), format!("{hook}.enabled"));
+        git.env(format!("GIT_CONFIG_VALUE_{n}"), "false");
+    }
+}
+
 /// A `git_read` that reads `dir`'s files with no filter the repository's own config names
 /// (`filter.<name>.clean`, picked by its `.gitattributes`). The user's own, e.g. LFS, still run. None
 /// where not every name is known for sure.
