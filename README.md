@@ -1,6 +1,6 @@
 <img src="crates/ottospace/assets/icon.svg" width="80" alt="">
 
-<h1><picture><source media="(prefers-color-scheme: dark)" srcset="site/word.svg"><img src="site/word-light.svg" width="300" alt="Taloplex"></picture></h1>
+<h1><picture><source media="(prefers-color-scheme: dark)" srcset="docs/ai/taloplex-logo/word.svg"><img src="docs/ai/taloplex-logo/word-light.svg" width="300" alt="Taloplex"></picture></h1>
 
 **The command center for your software factory**
 
