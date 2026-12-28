@@ -381,7 +381,8 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     // No +: a new workspace would be out of sight. ⌘T on Welcome makes one.
     assert!(!otto.controls().iter().any(|(id, _)| id == "top:new_workspace"), "no +");
     for _ in 0..3 {
-        new_workspace_from_home(&otto);
+        // A terminal in each: an empty one closes once left.
+        plus_terminal(&otto);
     }
     assert!(!otto.controls().iter().any(|(id, _)| id == "top:new_workspace"), "no + on a workspace");
     // Drawn: the selected workspace alone; the others are reached with ⌘P and Tasks.
@@ -411,7 +412,9 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
 fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
     let otto = Otto::launch("go-back");
     for _ in 0..2 {
+        // A terminal in it: an empty one closes once left.
         plus(&otto);
+        otto.user_key("cmd-d");
     }
     otto.call(json!({"cmd": "split", "axis": "right"}));
     let selected =
@@ -464,7 +467,7 @@ fn the_back_button_goes_back_and_lists_the_spaces_back() {
     // Nothing back: a click stays.
     let before = selected(&otto.drawn());
     assert_eq!(selected(&otto.user_click(back())), before);
-    let made: Vec<Option<usize>> = (0..3).map(|_| selected(&plus(&otto))).collect();
+    let made: Vec<Option<usize>> = (0..3).map(|_| selected(&plus_terminal(&otto))).collect();
     let (first, second, third) = (made[0], made[1], made[2]);
     assert_ne!(first, second);
     assert!(first.is_some() && second.is_some() && third.is_some(), "{made:?}");
@@ -11903,6 +11906,8 @@ fn plus_makes_a_new_empty_workspace_each_time_back_after_a_restart_while_open() 
             (vec![1, 2], &json!({"leaf": 2}), &Value::Null)
         );
         assert_eq!(made["workbooks"][0]["open"], true);
+        // A terminal in it: an empty one closes once left.
+        otto.user_key("cmd-d");
         // Again: another, named apart. Nothing is "updated".
         let second = plus(&otto);
         assert_eq!(
@@ -11910,6 +11915,7 @@ fn plus_makes_a_new_empty_workspace_each_time_back_after_a_restart_while_open() 
             (vec!["Workspace 2".to_string(), "Workspace 3".to_string()], &Value::Null)
         );
         assert_eq!(row(&second).len(), 3, "{second}");
+        otto.user_key("cmd-d");
         // A third: nor does it save the tab on show.
         let third = plus(&otto);
         assert_eq!(
@@ -11972,6 +11978,11 @@ fn plus_makes_a_new_empty_workspace_each_time_back_after_a_restart_while_open() 
     );
     let made = plus(&otto);
     assert_eq!(names(&made), ["Workspace 2", "Workspace 3", "Workspace 4"]);
+    // Empty, it closes by itself once left; those with a terminal stay.
+    go_home(&otto);
+    otto.wait_for("the empty workspace gone", |o| {
+        (names(&o.call(json!({"cmd": "state"}))) == ["Workspace 2", "Workspace 4"]).then_some(())
+    });
 }
 
 /// The owner: "being able to re-order repos in the left pane". A repository's name drags to
@@ -13104,7 +13115,7 @@ fn a_click_shows_a_task_and_its_start_runs_the_agent_in_the_drawer_and_the_works
     let home = user_folder("talk", &settings.to_string());
     let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("talk", &env);
-    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "task_new", "line": "try codex @codex-gpt-6-astra"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -13275,6 +13286,8 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
     let tab = opened["state"]["tabs"][0].clone();
     assert_eq!((&tab["space"], &tab["title"], &opened["state"]["active"]), (&book(2), &json!("app"), &json!(0)));
     assert_eq!(opened["workbooks"][0]["name"], "app", "{}", opened["workbooks"]);
+    // A terminal in it: an empty one closes once left.
+    let tab = otto.user_key("cmd-d")["state"]["tabs"][0].clone();
     // A task started from Home, for that folder: a space of its own. The workspace keeps its tab.
     go_home(&otto);
     otto.call(json!({"cmd": "compose", "text": "second >app"}));
@@ -24021,7 +24034,11 @@ fn done_closes_its_workspaces_terminal_asking_first_while_it_runs_something() {
         let gone = state["state"]["panes"].as_array().is_some_and(|p| !p.iter().any(|p| p["id"] == pane));
         (gone && !Path::new(&made).exists()).then_some(())
     });
-    // The repository's workspace on show: a task in its checkout (⌥⌘N) keeps it after Done.
+    // The repository's workspace, opened again (left empty, it closed): a task in its checkout
+    // (⌥⌘N) keeps it after Done.
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
+    otto.user_key("escape");
     otto.user_key("cmd-n");
     otto.user_key("w r i t e space d o c s");
     assert_eq!(otto.user_key("cmd-alt-n")["compose_worktree"]["new"], false);
@@ -28939,6 +28956,12 @@ fn go_home(otto: &Otto) -> Value {
 fn plus(otto: &Otto) -> Value {
     go_home(otto);
     otto.user_key("cmd-t")
+}
+
+/// `plus` with a terminal in it: an empty workspace closes once left.
+fn plus_terminal(otto: &Otto) -> Value {
+    plus(otto);
+    otto.user_key("cmd-d")
 }
 
 /// The user's ⌘T on Welcome, a new workspace.

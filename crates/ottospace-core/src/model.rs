@@ -8573,7 +8573,7 @@ impl Default for Model {
             reorder: None,
             next_id: 0,
             // Born settled: Home's tab is its last, as `settle_spaces` leaves it after any step.
-            spaces: vec![Space { last: Some(HOME_TAB), placed: true, ..Space::new(Owner::Home) }],
+            spaces: vec![Space { last: Some(HOME_TAB), placed: true, seen: true, ..Space::new(Owner::Home) }],
             drawer_open: false,
             folded: None,
             unlinked: Vec::new(),
@@ -16488,7 +16488,7 @@ impl Model {
         let recorded = self.record_ends();
         let local = self.local_ends();
         let page_use = self.page_use_ends();
-        // A name wanted, a done task's space to close: due now.
+        // A name wanted, a spent space to close: due now.
         let wanted = self.names_wanted().next().is_some() || self.needs_wanted().next().is_some();
         let names = (wanted || !self.spent_spaces().is_empty()).then_some(0);
         let snoozed = self.finish.snoozed.iter().filter_map(|snooze| snooze.until).min();
