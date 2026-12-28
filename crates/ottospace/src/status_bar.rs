@@ -120,7 +120,7 @@ pub struct UsageReader {
     roots: std::sync::Arc<std::sync::Mutex<Vec<Root>>>,
     /// Whether the network is read (`network_usage`): set from the main thread.
     network: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// Whether agents' commands give way to a call (`call_mode`): set from the main thread.
+    /// Whether what a closed terminal or agent left running stays slowed (a call is on): set from the main thread.
     slow: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Whether a call is on, sent on a change; none in a test run.
     pub(crate) call: Receiver<bool>,

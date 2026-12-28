@@ -5,8 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{Context, Window};
 use ottospace_core::call_mode::{CallMode, Mode};
-use ottospace_core::full_speed;
-use ottospace_core::model::spaces::Owner;
+use ottospace_core::full_speed::{Heard, Load};
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Settings;
 use ottospace_core::status_bar::Root;
@@ -65,18 +64,16 @@ impl GivesWay {
     }
 }
 
-/// What the agents under each root run, as millionths of the Mac's CPU, for `full_speed::Watch`: `trees`
-/// and `cpu` are the roots', one each. A tree at rest is not looked through.
-pub fn loads(roots: &[Root], trees: &[Vec<process::Proc>], cpu: &[Vec<(String, u64)>]) -> Vec<(Owner, u64)> {
+/// What the agents under each root run uses, for `full_speed::Watch`: `trees` and `cpu` are the roots',
+/// one each. A tree at rest is not looked through.
+pub fn loads(roots: &[Root], trees: &[Vec<process::Proc>], cpu: &[Vec<(String, u64)>]) -> Vec<Load> {
     let load = |((root, tree), cpu): ((&Root, &Vec<process::Proc>), &Vec<(String, u64)>)| {
-        if cpu.iter().map(|(_, share)| share).sum::<u64>() < full_speed::LIGHT {
-            return None;
-        }
-        let run: HashSet<i32> = commands(root.pid).into_iter().collect();
+        let rests = cpu.iter().all(|(_, share)| *share == 0);
+        let run: HashSet<i32> = if rests { HashSet::new() } else { commands(root.pid).into_iter().collect() };
         let shares = tree.iter().zip(cpu).filter(|(p, _)| run.contains(&p.pid)).map(|(_, (_, share))| share);
-        Some((root.work.clone(), shares.sum()))
+        Load { pid: root.pid, of: root.work.clone(), slow: root.slow, cpu: shares.sum() }
     };
-    roots.iter().zip(trees).zip(cpu).filter_map(load).collect()
+    roots.iter().zip(trees).zip(cpu).map(load).collect()
 }
 
 /// The most processes looked through for agents.
@@ -106,7 +103,7 @@ impl Workspace {
             drop(self.dispatch(Action::CallHeard { in_call }, Origin::System, window, cx));
         }
         let heard = self.usage_reader.as_ref().and_then(|reader| reader.work.try_iter().last());
-        if let Some(full_speed::Heard { heavy, busy }) = heard {
+        if let Some(Heard { heavy, busy }) = heard {
             drop(self.dispatch(Action::WorkHeard { heavy, busy }, Origin::System, window, cx));
         }
     }

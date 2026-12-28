@@ -2271,7 +2271,7 @@ const MAKERS: &[Make] = &[
     |g| Action::CallMode { mode: g.rng.pick(&crate::call_mode::PICKS) },
     |g| Action::CallHeard { in_call: g.rng.coin() },
     |g| {
-        let heavy = (0..g.rng.below(5)).map(|_| g.owner()).collect();
+        let heavy = (0..g.rng.below(5)).map(|n| (n as u32, g.owner())).collect();
         Action::WorkHeard { heavy, busy: g.rng.coin() }
     },
     |g| Action::WorkPush { work: g.rng.below(6) as u32 },

@@ -6,7 +6,9 @@ use serde::Serialize;
 use crate::features::Feature;
 use crate::model::Model;
 use crate::model::spaces::Owner;
+use crate::row_menu::MENU_TITLE;
 use crate::status_bar::Holder;
+use crate::talk::Subject;
 use crate::tasks::{Task, TaskId};
 
 /// How many have full speed while the user works and the Mac is busy.
@@ -15,6 +17,8 @@ pub const FULL: usize = 2;
 /// far apart, as slowed work uses less.
 pub const HEAVY: u64 = 100_000;
 pub const LIGHT: u64 = 10_000;
+/// Work already slowed, in a call, is heavy from 2%: the efficiency cores are all it has.
+const HEAVY_SLOWED: u64 = 20_000;
 const LOOKS: u8 = 3;
 /// The Mac's CPU, in percent, that makes it busy when seen twice, and the one that ends it after
 /// `CALM_LOOKS`.
@@ -27,11 +31,24 @@ const NO_TASK: u8 = 3;
 /// What a client's made-up load answers.
 pub const LOAD_SHELLS: &str = "only Taloplex measures what agents run";
 
+/// One root's load: what its agents' commands use, for whose work, and whether they run slower now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Load {
+    pub pid: i32,
+    pub of: Owner,
+    pub slow: bool,
+    pub cpu: u64,
+}
+
 /// The sampler's memory between two looks, so that only a change is told to the model.
 #[derive(Debug, Default)]
 pub struct Watch {
-    /// Heavy work, the first to be so first, each with its looks under `LIGHT` in a row.
-    heavy: Vec<(Owner, u8)>,
+    /// Heavy work, the first to be so first: its number, whose, and its looks under `LIGHT` in a row.
+    heavy: Vec<(u32, Owner, u8)>,
+    /// The last number given.
+    last: u32,
+    /// Whose each root was at the last look.
+    roots: Vec<(i32, Owner)>,
     busy: bool,
     /// The looks in a row that say `busy` is over, or begins.
     turning: u8,
@@ -40,21 +57,36 @@ pub struct Watch {
 /// What a look found.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Heard {
-    pub heavy: Vec<Owner>,
+    /// Each one's number, never given again, and whose it is.
+    pub heavy: Vec<(u32, Owner)>,
     pub busy: bool,
 }
 
 impl Watch {
-    /// One look, every 2 s: what each one's agents' commands use, and the Mac's CPU (`None`: not read).
-    pub fn look(&mut self, loads: &[(Owner, u64)], cpu: Option<u8>) -> Heard {
-        let load = |of: &Owner| loads.iter().filter(|(o, _)| o == of).map(|(_, n)| n).sum::<u64>();
-        for (of, light) in &mut self.heavy {
+    /// One look, every 2 s: each root's load, and the Mac's CPU (`None`: not read).
+    pub fn look(&mut self, loads: &[Load], cpu: Option<u8>) -> Heard {
+        // A terminal's work goes on for another task (its own done, its workspace joined): the same work.
+        for (pid, was) in std::mem::take(&mut self.roots) {
+            let now = loads.iter().find(|l| l.pid == pid).map(|l| &l.of).filter(|now| **now != was);
+            if let Some(now) = now
+                && !loads.iter().any(|l| l.of == was)
+                && !self.heavy.iter().any(|(_, of, _)| of == now)
+                && let Some(work) = self.heavy.iter_mut().find(|(_, of, _)| *of == was)
+            {
+                work.1 = now.clone();
+            }
+        }
+        self.roots = loads.iter().map(|l| (l.pid, l.of.clone())).collect();
+        let load = |of: &Owner| loads.iter().filter(|l| l.of == *of).map(|l| l.cpu).sum::<u64>();
+        for (_, of, light) in &mut self.heavy {
             *light = if load(of) < LIGHT { *light + 1 } else { 0 };
         }
-        self.heavy.retain(|(_, light)| *light < LOOKS);
-        for (of, _) in loads {
-            if load(of) >= HEAVY && !self.heavy.iter().any(|(o, _)| o == of) {
-                self.heavy.push((of.clone(), 0));
+        self.heavy.retain(|(_, _, light)| *light < LOOKS);
+        for l in loads {
+            let least = if l.slow { HEAVY_SLOWED } else { HEAVY };
+            if load(&l.of) >= least && !self.heavy.iter().any(|(_, of, _)| *of == l.of) {
+                self.last += 1;
+                self.heavy.push((self.last, l.of.clone(), 0));
             }
         }
         if let Some(cpu) = cpu {
@@ -64,14 +96,14 @@ impl Watch {
                 (self.busy, self.turning) = (!self.busy, 0);
             }
         }
-        Heard { heavy: self.heavy.iter().map(|(of, _)| of.clone()).collect(), busy: self.busy }
+        Heard { heavy: self.heavy.iter().map(|(id, of, _)| (*id, of.clone())).collect(), busy: self.busy }
     }
 }
 
 /// Heavy work: one task's, or one session's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Work {
-    /// Its number, never used again: a menu's item stands for it.
+    /// Its number (`Heard::heavy`): a menu's item stands for it.
     pub id: u32,
     pub of: Owner,
     /// The user gave it full speed, over every rule, until it is over.
@@ -83,7 +115,8 @@ pub struct FullSpeed {
     /// The first to be heavy first.
     pub works: Vec<Work>,
     pub busy: bool,
-    last: u32,
+    /// The work the open menu lists, as it opened: a look must not close it under the pointer.
+    pub(crate) listed: Vec<u32>,
 }
 
 /// What a row says of heavy work that a rule touches.
@@ -109,13 +142,9 @@ impl Model {
     pub(crate) fn work_heard(&mut self, heard: Heard) {
         let held = std::mem::take(&mut self.full_speed.works);
         self.full_speed.busy = heard.busy;
-        for of in heard.heavy {
-            let work = held.iter().find(|work| work.of == of).cloned().unwrap_or_else(|| {
-                self.full_speed.last += 1;
-                Work { id: self.full_speed.last, of, pushed: false }
-            });
-            self.full_speed.works.push(work);
-        }
+        let pushed = |id| held.iter().any(|work| work.id == id && work.pushed);
+        let works = heard.heavy.into_iter().map(|(id, of)| Work { id, of, pushed: pushed(id) });
+        self.full_speed.works = works.collect();
     }
 
     /// The user's push of slowed work to full speed, or its end.
@@ -158,42 +187,40 @@ impl Model {
 
     /// A task's heavy work, when slowed or pushed.
     pub fn task_pace(&self, id: TaskId) -> Option<(u32, Pace)> {
-        let work = self.full_speed.works.iter().find(|work| self.work_task(&work.of) == Some(id))?;
+        let work = self.full_speed.works.iter().find(|work| work.of.task() == Some(id))?;
         Some((work.id, self.pace(work.id)?))
     }
 
     /// Its menu item: `Run at full speed: Fix the form`; pushed, checked.
     pub(crate) fn pace_label(&self, id: u32, named: bool) -> String {
-        let (Some(pace), Some(work)) = (self.pace(id), self.full_speed.works.iter().find(|work| work.id == id)) else {
-            return "Full speed".into();
+        let words = match self.pace(id) {
+            Some(Pace::Slowed) => "Run at full speed",
+            Some(Pace::Pushed) => "✓ Full speed",
+            // Since the menu opened.
+            None => "No longer slowed",
         };
-        let words = if pace == Pace::Pushed { "✓ Full speed" } else { "Run at full speed" };
-        if !named {
+        let Some(work) = self.full_speed.works.iter().find(|work| work.id == id).filter(|_| named) else {
             return words.into();
-        }
-        let task = self.work_task(&work.of).and_then(|id| self.tasks.get(id));
+        };
+        let task = work.of.task().and_then(|id| self.tasks.get(id));
         let title =
             task.map_or_else(|| self.space_title(&work.of), |t| t.shown_name(self.briefing().names).to_string());
-        format!("{words}: {}", crate::ax::truncate(&title, 48))
+        format!("{words}: {}", crate::ax::truncate(&title, MENU_TITLE))
     }
 
-    /// Whose work a tree of processes is: a conversation's agent's its own task's, though several
-    /// share a workspace; a pane's its workspace's.
-    pub fn holder_work(&self, holder: &Holder, space: &Owner) -> Owner {
-        match holder {
-            Holder::Agent(crate::talk::Subject::Task(id)) => Owner::Task { id: self.tasks.host(*id) },
-            _ => space.clone(),
-        }
-    }
-
-    /// The task heavy work is for: its own, else (done, in a workspace that goes on) its workspace's.
-    fn work_task(&self, of: &Owner) -> Option<TaskId> {
-        let own = of.task().filter(|id| self.tasks.get(*id).is_some_and(Task::undone));
-        own.or_else(|| self.space_task(of))
+    /// Whose work a tree of processes is: its conversation's task's while not done, else the task in
+    /// front in its workspace; a session's or a workspace's of no task.
+    pub(crate) fn holder_work(&self, holder: &Holder, space: &Owner) -> Owner {
+        let own = match holder {
+            Holder::Agent(Subject::Task(id)) => Some(self.tasks.host(*id)),
+            _ => None,
+        };
+        let own = own.filter(|id| self.tasks.get(*id).is_some_and(Task::undone));
+        own.or_else(|| self.space_task(space)).map_or_else(|| space.clone(), |id| Owner::Task { id })
     }
 
     fn work_priority(&self, of: &Owner) -> u8 {
-        self.work_task(of).and_then(|id| self.tasks.get(id)).map_or(NO_TASK, |task| task.priority)
+        of.task().and_then(|id| self.tasks.get(id)).map_or(NO_TASK, |task| task.priority)
     }
 }
 
@@ -223,7 +250,7 @@ mod tests {
     }
 
     fn hear(m: &mut Model, ids: &[TaskId], busy: bool) {
-        let heavy = ids.iter().map(|id| of(*id)).collect();
+        let heavy = ids.iter().map(|id| (*id as u32, of(*id))).collect();
         m.update(Action::WorkHeard { heavy, busy }.sent_by(Origin::System));
     }
 
@@ -231,16 +258,54 @@ mod tests {
         ids.iter().map(|id| m.gives_way(&of(*id))).collect()
     }
 
+    fn load(pid: i32, id: TaskId, cpu: u64) -> Load {
+        Load { pid, of: of(id), slow: false, cpu }
+    }
+
     #[test]
     fn work_is_heavy_from_a_tenth_and_until_it_rests() {
         let mut w = Watch::default();
-        let mut heavy = |load| w.look(&[(of(1), load)], None).heavy.len();
+        let mut heavy = |cpu| w.look(&[load(1, 1, cpu)], None).heavy.len();
         assert_eq!([heavy(HEAVY - 1), heavy(HEAVY), heavy(LIGHT)], [0, 1, 1], "slowed, it uses less");
         assert_eq!([heavy(0), heavy(0), heavy(LIGHT)], [1, 1, 1], "a pause between two builds");
         assert_eq!([heavy(0), heavy(0), heavy(0)], [1, 1, 0]);
-        // A task's agent and its terminal add up; one gone is over too.
-        assert_eq!(w.look(&[(of(2), HEAVY / 2), (of(2), HEAVY / 2)], None).heavy, [of(2)]);
+        // A task's agent and its terminal add up; one gone is over too, and its next has a new number.
+        let two = [load(1, 2, HEAVY / 2), load(2, 2, HEAVY / 2)];
+        assert_eq!(w.look(&two, None).heavy, [(2, of(2))]);
+        let light = [load(1, 2, LIGHT / 2), load(2, 2, LIGHT / 2)];
+        assert!((0..4).all(|_| w.look(&light, None).heavy.len() == 1), "together, not at rest");
         assert_eq!((0..3).map(|_| w.look(&[], None).heavy.len()).collect::<Vec<_>>(), [1, 1, 0]);
+        assert_eq!(w.look(&two, None).heavy, [(3, of(2))]);
+        // Begun in a call: it has a share of four cores.
+        let slow = Load { slow: true, ..load(3, 4, HEAVY_SLOWED) };
+        assert_eq!(w.look(&[slow], None).heavy.last(), Some(&(4, of(4))));
+    }
+
+    #[test]
+    fn work_that_changes_task_is_the_same_work() {
+        let mut w = Watch::default();
+        w.look(&[load(1, 1, HEAVY)], None);
+        assert_eq!(w.look(&[load(1, 2, HEAVY)], None).heavy, [(1, of(2))], "its task done, the next in front");
+        // Task 1's other terminal still its own: another work.
+        w.look(&[load(1, 1, HEAVY), load(2, 1, HEAVY)], None);
+        let heavy = w.look(&[load(1, 1, HEAVY), load(2, 3, HEAVY)], None).heavy;
+        assert_eq!(heavy.iter().map(|(_, of)| of.clone()).collect::<Vec<_>>(), [of(1), of(3)]);
+    }
+
+    #[test]
+    fn a_done_tasks_terminal_works_for_the_one_left_in_its_workspace() {
+        let (mut m, ids) = busy(&[3, 1]);
+        m.update(Action::TaskGo { id: Some(ids[0]) }.sent_by(Origin::User));
+        m.update(Action::Split { axis: crate::Axis::Right, kind: crate::Kind::Terminal }.sent_by(Origin::User));
+        let space = m.spaces.iter_mut().find(|space| space.of == of(ids[0])).expect("its space");
+        space.joined.push(ids[1]);
+        let agent = |id| Holder::Agent(Subject::Task(id));
+        assert_eq!(m.holder_work(&agent(ids[1]), &of(ids[0])), of(ids[1]), "each its own");
+        assert_eq!(m.holder_work(&Holder::Pane(1), &of(ids[0])), of(ids[0]));
+        m.tasks.set_state(ids[0], crate::tasks::State::Done);
+        for holder in [agent(ids[0]), agent(ids[1]), Holder::Pane(1)] {
+            assert_eq!(m.holder_work(&holder, &of(ids[0])), of(ids[1]), "one task, one place: {holder:?}");
+        }
     }
 
     #[test]
@@ -299,7 +364,10 @@ mod tests {
         assert_eq!(slowed(&m, &ids), [true; 3], "undone");
         m.push_work(last.0);
         hear(&mut m, &ids[..2], true);
-        hear(&mut m, &ids, true);
+        // The end missed (two looks taken as one): the next work has another number.
+        let next = [(1, of(ids[0])), (2, of(ids[1])), (9, of(ids[2]))];
+        m.push_work(last.0);
+        m.update(Action::WorkHeard { heavy: next.into(), busy: true }.sent_by(Origin::System));
         assert_eq!(slowed(&m, &ids), [true; 3], "its next work is not pushed");
     }
 
@@ -321,6 +389,12 @@ mod tests {
             m.update(choose.sent_by(Origin::User));
             assert_eq!(m.task_pace(ids[2]), Some((work, Pace::Pushed)), "{row:?}");
             m.push_work(work);
+            // A look while it is open leaves it, its items in place.
+            m.update(Action::RowMenu { row: row.clone(), dots: None, keys: false }.sent_by(Origin::User));
+            hear(&mut m, &[], false);
+            assert_eq!(m.menu_label(m.row_menu().expect("still open").1[at]), "No longer slowed");
+            m.update(Action::RowMenuClose.sent_by(Origin::User));
+            hear(&mut m, &ids, true);
         }
     }
 }

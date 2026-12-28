@@ -23,7 +23,7 @@ Heavy work is a task whose agent's commands use 10% of the Mac or more. Each is 
 
 ## Rules that keep it from flapping (`full_speed::Watch`, a look every 2 s)
 
-- Heavy from 10%, over only after 3 looks under 1%: slowed work uses less.
+- Heavy from 10% (from 2% once slowed: in a call, all builds share 4 cores), over only after 3 looks under 1%: slowed work uses less.
 - Busy from 2 looks at 90% of the Mac's CPU, over after 5 looks at 50% or less.
 
 These numbers and the 2 are first guesses.
@@ -33,6 +33,8 @@ These numbers and the 2 are first guesses.
 - Work whose slowed builds leave the Mac under 50% goes back to full speed, and may be slowed again 4 s on.
 - Several agents in one workspace's terminals count as one, that workspace's task.
 - Light work is never slowed outside a call, nor listed in one.
+- Work listed at 2% in a call may take one of the 2 places after it, until it rests.
+- What an agent left running when it closed is no task's: slowed in a call, else at full speed, never listed.
 
 ## Next
 

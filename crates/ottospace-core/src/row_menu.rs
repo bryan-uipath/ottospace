@@ -400,9 +400,7 @@ impl Item {
 }
 
 /// How much of a pull request's title its menu row draws.
-const MENU_TITLE: usize = 48;
-/// The most slowed work the phone's menu lists, the most urgent first.
-const PACED: usize = 8;
+pub(crate) const MENU_TITLE: usize = 48;
 
 /// Whose menu it is: a row of the bar's, a workspace's item on the top row, …
 #[derive(Clone, Debug, PartialEq)]
@@ -598,7 +596,7 @@ impl Model {
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
                 return std::iter::once(Item::Rename)
                     .chain(self.briefable(*id).then_some(Item::Brief))
-                    .chain(self.task_pace(*id).map(|(work, _)| Item::FullSpeed(work)))
+                    .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
                     .chain(project)
                     .chain(levels)
                     .chain(self.move_items(*id))
@@ -673,7 +671,7 @@ impl Model {
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
             MenuOf::CallMode => {
-                let works = self.paced().into_iter().take(PACED).map(|(id, _)| Item::FullSpeed(id));
+                let works = self.full_speed.listed.iter().map(|id| Item::FullSpeed(*id));
                 return crate::call_mode::PICKS.into_iter().map(Item::CallMode).chain(works).collect();
             }
             MenuOf::CityLayers(_) => return self.city_layers.picks().map(Item::CityLayer).collect(),
@@ -1011,6 +1009,13 @@ impl Model {
         if row == MenuOf::Notices {
             self.notice_log.list();
         }
+        self.full_speed.listed = match &row {
+            MenuOf::CallMode => self.paced().into_iter().map(|(id, _)| id).collect(),
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) => {
+                self.task_pace(*id).map(|(work, _)| work).into_iter().collect()
+            }
+            _ => Vec::new(),
+        };
         let listed = self.menu_there(&row);
         let selected = match row {
             // On the breadcrumb itself, a click's too: the list says where you are.
@@ -1066,11 +1071,6 @@ impl Model {
             return false;
         }
         matches!(item, Item::Pr(number) if !self.changes_root().is_some_and(|root| self.pr_task(root, number)))
-    }
-
-    /// Whether the open menu's pick (`index`, else the selected item) pushes work to full speed.
-    pub(crate) fn menu_pushes(&self, index: Option<usize>) -> bool {
-        matches!(self.row_menu_action(index), Some(Action::WorkPush { .. }))
     }
 
     /// Why the item at `index` of the open menu does nothing now: drawn dimmed, with this.

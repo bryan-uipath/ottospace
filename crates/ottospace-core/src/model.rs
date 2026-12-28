@@ -1681,7 +1681,7 @@ pub enum Action {
     /// Whose agents' commands load the Mac, and whether it is busy, on each change (`full_speed`). The
     /// shell's alone.
     WorkHeard {
-        heavy: Vec<spaces::Owner>,
+        heavy: Vec<(u32, spaces::Owner)>,
         busy: bool,
     },
     /// The user's push of slowed work to full speed, or its end (`full_speed::Work::id`).
@@ -9380,7 +9380,11 @@ impl Model {
                 Some(crate::call_mode::USERS_ALONE)
             }
             // A task's menu pushes its work, as `WorkPush`: the user's alone.
-            Action::RowMenuChoose { index } if self.menu_pushes(*index) => Some(crate::call_mode::USERS_ALONE),
+            Action::RowMenuChoose { index }
+                if matches!(self.row_menu_action(*index), Some(Action::WorkPush { .. })) =>
+            {
+                Some(crate::call_mode::USERS_ALONE)
+            }
             // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
                 Some(crate::city_layers::USERS_ALONE)
@@ -13723,10 +13727,7 @@ impl Model {
             Action::CallMode { mode } => self.set_call_mode(mode, effects),
             Action::CallHeard { in_call } if !self.by_user => self.call_mode.in_call = in_call,
             Action::CallHeard { .. } => {}
-            Action::WorkHeard { heavy, busy } if !self.by_user => {
-                self.work_heard(crate::full_speed::Heard { heavy, busy })
-            }
-            Action::WorkHeard { .. } => {}
+            Action::WorkHeard { heavy, busy } => self.work_heard(crate::full_speed::Heard { heavy, busy }),
             Action::WorkPush { work } => self.push_work(work),
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
