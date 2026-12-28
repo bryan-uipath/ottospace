@@ -407,6 +407,13 @@ impl Workspace {
                     let menu = ottospace_core::row_menu::MenuOf::ReviewBase(ottospace_core::model::city::At::Pane(id));
                     return self.open_row_menu(menu, true, window, cx);
                 }
+                if let Some(from) = part.strip_prefix("fold:").and_then(|from| from.parse().ok()) {
+                    let at = ottospace_core::model::city::At::Pane(id);
+                    if let Some(menu) = self.stack_fold(&root, at, from) {
+                        self.open_row_menu(menu, true, window, cx);
+                    }
+                    return;
+                }
                 let at = part.strip_prefix("pr:").and_then(|at| at.parse::<usize>().ok());
                 let chip = at.and_then(|at| self.model.stack_strip(&root).into_iter().nth(at));
                 chip.and_then(|chip| chip.number).map(|number| Action::ChangesPr { root, number: Some(number) })

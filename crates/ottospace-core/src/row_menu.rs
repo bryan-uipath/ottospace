@@ -423,6 +423,8 @@ pub enum MenuOf {
     ChangesBase,
     /// The base button of a review list, or of the second display's files.
     ReviewBase(At),
+    /// A `…` of the stack's strip there: the pull requests from one place to another (`changes::fold`).
+    ReviewStack(At, u8, u8),
     /// The pull request button of the Changes section's branch group: the task's and its stack's.
     ChangesPr,
     /// A file pane's title (a viewer's, or a page an agent opened): a click on it.
@@ -637,6 +639,11 @@ impl Model {
                 let count = self.base_choices(root).len().min(u8::MAX.into());
                 return (0..count as u8).map(Item::Base).collect();
             }
+            MenuOf::ReviewStack(_, from, to) => {
+                let chips = self.menu_checkout(of).map(|root| self.stack_strip(root)).unwrap_or_default();
+                let folded = chips.iter().take(usize::from(*to) + 1).skip(usize::from(*from));
+                return folded.filter_map(|chip| chip.number).map(Item::Pr).collect();
+            }
             MenuOf::ChangesPr => {
                 let prs = self.changes_root().map(|root| self.stack_prs(root)).unwrap_or_default();
                 return prs.iter().map(|pr| Item::Pr(pr.number)).collect();
@@ -807,7 +814,7 @@ impl Model {
                 None => item.label().into(),
             },
             Item::Pr(number) => {
-                let Some(root) = self.changes_root() else { return String::new() };
+                let Some(root) = self.menu_checkout(&menu.row) else { return String::new() };
                 let Some(pr) = self.stack_prs(root).into_iter().find(|pr| pr.number == number) else {
                     return String::new();
                 };
@@ -951,9 +958,11 @@ impl Model {
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 self.sidebar() == Some(Section::Changes) && self.changes_root().is_some()
             }
-            MenuOf::ReviewBase(At::Rail) => matches!(self.rail_page(), Some(_)),
-            MenuOf::ReviewBase(At::Pane(id)) => self.shown_panes().contains(id) && self.review(*id).is_some(),
-            MenuOf::ReviewBase(At::Tab(_)) => false,
+            MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..) => self.rail_page().is_some(),
+            MenuOf::ReviewBase(At::Pane(id)) | MenuOf::ReviewStack(At::Pane(id), ..) => {
+                self.shown_panes().contains(id) && self.review(*id).is_some()
+            }
+            MenuOf::ReviewBase(At::Tab(_)) | MenuOf::ReviewStack(At::Tab(_), ..) => false,
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show; a file pane's title on show.
@@ -1019,17 +1028,20 @@ impl Model {
     /// The checkout whose change a menu of bases is of.
     fn menu_checkout(&self, row: &MenuOf) -> Option<&str> {
         match row {
-            MenuOf::ReviewBase(At::Pane(id)) => match &self.pane(*id)?.kind {
+            MenuOf::ReviewBase(At::Pane(id)) | MenuOf::ReviewStack(At::Pane(id), ..) => match &self.pane(*id)?.kind {
                 Kind::Review { root } => Some(root),
                 _ => None,
             },
-            MenuOf::ReviewBase(at) => self.empty_folder(*at),
+            MenuOf::ReviewBase(at) | MenuOf::ReviewStack(at, ..) => self.empty_folder(*at),
             _ => self.changes_root(),
         }
     }
 
-    /// Whether `item` is drawn faded: a stacked pull request that is not the task's.
+    /// Whether `item` is drawn faded: in Changes, a stacked pull request that is not the task's.
     pub fn menu_faded(&self, item: Item) -> bool {
+        if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::ReviewStack(..))) {
+            return false;
+        }
         matches!(item, Item::Pr(number) if !self.changes_root().is_some_and(|root| self.pr_task(root, number)))
     }
 
@@ -1128,8 +1140,8 @@ impl Model {
             (MenuOf::RowSnooze(id), Item::Snooze(how)) => {
                 return Some(Action::RowSnooze { id: *id, until: self.snooze_at(*how)? });
             }
-            (MenuOf::ChangesPr, Item::Pr(number)) => {
-                let root = self.changes_root()?.to_string();
+            (row @ (MenuOf::ChangesPr | MenuOf::ReviewStack(..)), Item::Pr(number)) => {
+                let root = self.menu_checkout(row)?.to_string();
                 return Some(Action::ChangesPr { root, number: Some(*number) });
             }
             (MenuOf::Notices, Item::Notice(n)) => {

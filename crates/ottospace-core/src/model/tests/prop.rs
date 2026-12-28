@@ -506,6 +506,14 @@ impl Gen<'_> {
             5 if self.rng.one_in(3) => MenuOf::Front(self.pane(), crate::front::Field::Model),
             5 if self.rng.coin() => MenuOf::Title(self.pane()),
             5 if self.rng.coin() => MenuOf::Crumb(self.file_pane(), self.rng.below(4) as u16),
+            5 if self.rng.coin() => {
+                let at = crate::model::city::At::Pane(self.pane());
+                if self.rng.coin() {
+                    MenuOf::ReviewBase(at)
+                } else {
+                    MenuOf::ReviewStack(at, 0, self.rng.below(4) as u8)
+                }
+            }
             5 => MenuOf::Pane(self.pane()),
             3 => {
                 let names: Vec<String> = self.m.routines.listed.iter().map(|r| r.name.clone()).collect();
@@ -6375,11 +6383,13 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
-            MenuOf::ReviewBase(crate::model::city::At::Rail) => m.rail_page().is_some(),
-            MenuOf::ReviewBase(crate::model::city::At::Pane(id)) => {
+            MenuOf::ReviewBase(crate::model::city::At::Rail)
+            | MenuOf::ReviewStack(crate::model::city::At::Rail, ..) => m.rail_page().is_some(),
+            MenuOf::ReviewBase(crate::model::city::At::Pane(id))
+            | MenuOf::ReviewStack(crate::model::city::At::Pane(id), ..) => {
                 m.shown_panes().contains(id) && m.review(*id).is_some()
             }
-            MenuOf::ReviewBase(_) => false,
+            MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) => false,
             MenuOf::Awake => true,
             MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
