@@ -455,11 +455,9 @@ impl Model {
         }
     }
 
-    /// The rail's comment `c` is on a diff it can turn to: its file is of the change there, from the same base.
-    pub(super) fn rail_turns(&self, c: &super::diff_comments::DiffComment, base: &Option<String>) -> bool {
-        let Some((root, files)) = self.rail_change() else { return false };
-        let on = |file: &File| c.path == joined(root, &file.path);
-        c.diff && (c.base == *base || c.for_pr()) && files.iter().any(on)
+    /// File `path` is of the change listed there.
+    pub(super) fn rail_lists(&self, path: &str) -> bool {
+        self.rail_change().is_some_and(|(root, files)| files.iter().any(|file| path == joined(root, &file.path)))
     }
 
     /// The diff of file `file` of the checkout there, between the same commits as the open one's.
@@ -1114,10 +1112,10 @@ mod tests {
         m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("one".into()) }.sent_by(Origin::User));
         m.update(Action::MarkSubmit.sent_by(Origin::User));
         let mut next = m.diff_comments[0].clone();
-        (next.id, next.path) = (5, format!("{APP}/z.md"));
+        (next.id, next.path, next.shown) = (5, format!("{APP}/z.md"), "z.md".into());
         // On a file the change has not: not opened there.
         let mut gone = next.clone();
-        (gone.id, gone.path) = (6, format!("{APP}/crates/x.rs"));
+        (gone.id, gone.path, gone.shown) = (6, format!("{APP}/crates/x.rs"), "crates/x.rs".into());
         m.diff_comments.extend([next, gone]);
         let panes = (m.panes.clone(), m.focused);
         key(&mut m, "]");

@@ -4161,9 +4161,11 @@ impl Label {
         let pr = c.github.as_ref().map(|on| on.of.number).or(c.spot.as_ref().map(|spot| spot.of.number));
         let to = named(c.to, pr);
         // Which of the user's it is, over every file: `]n` goes through them.
-        let nth = model.comment_place_of(c).map(|(at, of)| format!("{at}/{of}"));
-        let state = [state.to_string(), nth.unwrap_or_default()].into_iter().filter(|word| !word.is_empty());
-        Label { to, state: state.collect::<Vec<_>>().join(" ").into() }
+        let state = match model.comment_place_of(c) {
+            Some((at, of)) => format!("{state} {at}/{of}").trim_start().to_string().into(),
+            None => state.into(),
+        };
+        Label { to, state }
     }
 
     /// Its width, each word's by `of`.

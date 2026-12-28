@@ -14,10 +14,11 @@ use crate::edit::Field;
 use crate::insets::Insets;
 use crate::marks::MarkInput;
 use crate::pr_threads::Lines;
+use crate::review::Base;
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 use crate::transcript::clean;
-use crate::viewer::{CONTEXT, Viewer};
+use crate::viewer::{CONTEXT, Landing, Viewer};
 use crate::vim::{self, Motion, Press};
 
 /// Why a client may not send, discard or bring back the user's comments.
@@ -227,11 +228,9 @@ impl DiffComment {
         (&self.path, self.diff, self.base.as_deref())
     }
 
-    /// Its diff's base, to open that again: none for one since the last commit, of another's commit, or of no checkout.
-    fn review_base(&self) -> Option<crate::review::Base> {
-        let base = self.base.clone().filter(|base| self.diff && !base.ends_with(NOT_CHECKED_OUT))?;
-        let root = self.path.strip_suffix(&self.shown)?.strip_suffix('/').filter(|root| !root.is_empty())?;
-        Some(crate::review::Base { root: root.into(), base, from: None, head: None })
+    /// Its checkout's top, if it is in one.
+    fn root(&self) -> Option<&str> {
+        self.path.strip_suffix(&self.shown)?.strip_suffix('/').filter(|root| !root.is_empty())
     }
 
     /// Whether it is on its checkout's own files, whose pull request is `pr`: not on another's diff, read
@@ -765,6 +764,45 @@ impl Model {
         (own.len() > 1).then_some((at + 1, own.len()))
     }
 
+    /// Viewer `id` shows a diff as comment `c`'s, of this file or another: from the same base of the same checkout,
+    /// or of its pull request.
+    fn same_change(&self, id: PaneId, c: &DiffComment) -> bool {
+        let Some(view) = self.viewers.get(&id).filter(|view| view.diff && c.diff) else { return false };
+        match c.spot.as_ref().filter(|_| c.for_pr()) {
+            Some(spot) => self.viewer_pr(id).is_some_and(|of| super::pr_post::same_pr(&spot.of, &of)),
+            None => {
+                let root = view.base.as_ref().map(|base| base.root.trim_end_matches('/'));
+                c.base == base(view) && (root.is_none() || root == c.root())
+            }
+        }
+    }
+
+    /// The base of comment `c`'s diff, to open that again; `None`: it cannot be (another's commit, a routine's file).
+    fn comment_base(&self, c: &DiffComment) -> Option<Option<Base>> {
+        let Some(base) = c.base.as_deref() else { return Some(None) };
+        let root = c.root().filter(|_| !base.ends_with(NOT_CHECKED_OUT))?;
+        Some(Some(Base { root: root.into(), base: base.into(), from: self.renamed_from(c), head: None }))
+    }
+
+    /// The old path of comment `c`'s file, as its change lists it.
+    fn renamed_from(&self, c: &DiffComment) -> Option<String> {
+        use crate::changes::{Area, Locals};
+        let (root, base) = (c.root()?, c.base.as_deref()?);
+        let area = match base {
+            crate::review::STAGED => Some(Area::Staged),
+            crate::review::UNSTAGED => Some(Area::Unstaged),
+            _ => None,
+        };
+        if let Some(area) = area {
+            let bar = &self.changes_bar;
+            let Locals::Read(files) = &bar.locals else { return None };
+            let on = |file: &&crate::changes::Local| file.area == area && file.path == c.shown;
+            return files.iter().filter(|_| bar.root.as_deref() == Some(root)).find(on)?.from.clone();
+        }
+        let crate::review::Listing::Read { files, .. } = &self.changes.get(root)?.listing else { return None };
+        files.iter().find(|file| file.path == c.shown)?.from.clone()
+    }
+
     /// The user's nearest comment in a file after viewer `id`'s (or before): in the viewer on show that has
     /// it, else that file or diff in this one's place, or beside it.
     fn comment_across(&mut self, id: PaneId, forward: bool, effects: &mut Vec<Effect>) {
@@ -772,64 +810,86 @@ impl Model {
         else {
             return;
         };
-        let (diff, base) = (view.diff, base(view));
-        let here = (path.as_str(), diff, base.as_deref());
-        let shown: Vec<u32> = self.viewer_comments(id).iter().map(|c| c.id).collect();
-        let mut others = self.own_comments(space);
-        others.retain(|c| {
-            let past = if forward { c.place() > here } else { c.place() < here };
-            past && !shown.contains(&c.id) && self.comment_opens(id, c, &base)
-        });
-        let Some(to) = (if forward { others.first() } else { others.last() }) else { return };
-        let (comment, to_diff, same, file) =
-            (to.id, to.diff, diff && (to.base == base || to.for_pr()), to.path.clone());
-        let from_base = to.review_base();
-        let has = |pane: &PaneId| self.drawn_comments(*pane).iter().any(|c| c.id == comment);
-        let there = self.shown_panes().into_iter().find(has).filter(|_| id != super::rail_review::RAIL);
-        if let Some(pane) = there {
+        let rail = id == super::rail_review::RAIL;
+        let base = base(view);
+        let own = self.own_comments(space);
+        let next = |at: usize| if forward { own.get(at + 1) } else { own.get(at.checked_sub(1)?) };
+        // Still on its way to one: on from that, in the same file or not.
+        let coming = view.landing.filter(|landing| landing.at.is_none());
+        let coming = coming.and_then(|on| own.iter().position(|c| c.id == on.comment));
+        if let Some((to, at)) = coming.and_then(|at| Some((next(at)?, own[at])))
+            && to.place() == at.place()
+        {
+            let landing = Landing { comment: to.id, asked: true, at: None };
+            self.viewers.entry(id).and_modify(|view| view.landing = Some(landing));
+            return;
+        }
+        let here = coming.map_or((path.as_str(), view.diff, base.as_deref()), |at| own[at].place());
+        let here_all: Vec<u32> = self.viewer_comments(id).iter().map(|c| c.id).collect();
+        let shown = |c: &DiffComment| {
+            let has = |pane: &PaneId| {
+                self.viewer(*pane).is_some_and(Viewer::selectable)
+                    && self.drawn_comments(*pane).iter().any(|on| on.id == c.id)
+            };
+            self.shown_panes().into_iter().filter(|_| !rail).find(has)
+        };
+        let opens = |c: &DiffComment| match rail {
+            true => self.same_change(id, c) && self.rail_lists(&c.path),
+            false => !c.diff || self.same_change(id, c) || self.comment_base(c).is_some() || shown(c).is_some(),
+        };
+        let past = |c: &DiffComment| if forward { c.place() > here } else { c.place() < here };
+        let mut others = own.iter().filter(|c| past(c) && !here_all.contains(&c.id) && opens(c));
+        let Some(to) = (if forward { others.next() } else { others.next_back() }) else { return };
+        let (comment, file) = (to.id, to.path.clone());
+        if let Some(pane) = shown(to) {
             self.focus(pane, effects);
             effects.extend(self.comment_show(pane, comment));
             return;
         }
-        let on = if id == super::rail_review::RAIL {
+        // From the viewer that opened this one, if any: the two take turns, no pane is added for each.
+        let from = view.opener.filter(|by| self.viewers.contains_key(by) && self.tab_of(*by) == self.tab_of(id));
+        let from = from.unwrap_or(id);
+        let turns = [id, from].into_iter().find(|on| self.same_change(*on, to));
+        let on = if rail {
             self.rail_turn(&file, None).then_some(id)
-        } else if to_diff && same {
-            self.diff_turn(id, file, None, effects)
-        } else if to_diff {
-            self.open_diff(file, Some(id), from_base, effects);
+        } else if let Some(on) = turns {
+            let from = self.renamed_from(to);
+            self.diff_turn(on, file, from, effects)
+        } else if to.diff {
+            let base = self.comment_base(to).flatten();
+            self.open_diff(file, Some(from), base, effects);
             self.focused
         } else {
-            self.open_file(file.clone(), crate::Axis::Right, Some(id), true, None, false, effects);
-            let on = self.viewer_of(&file, id);
-            on.inspect(|on| self.focus(*on, effects))
+            // At its lines: a page drawn from markdown shows its source.
+            let at = crate::viewer::Lines::new(to.rows[0] + 1, to.rows[1] + 1);
+            self.open_file(file.clone(), crate::Axis::Right, Some(from), true, at, false, effects);
+            self.viewer_of(&file, from)
         };
-        if let Some(view) = on.and_then(|on| self.viewers.get_mut(&on)) {
-            view.start_comment = Some((comment, None));
+        let Some(on) = on else { return };
+        if self.focused != Some(on) && !rail {
+            self.focus(on, effects);
         }
-    }
-
-    /// `]n` in viewer `id`, of base `base`, can open what `c` is on.
-    fn comment_opens(&self, id: PaneId, c: &DiffComment, base: &Option<String>) -> bool {
-        if id == super::rail_review::RAIL {
-            return self.rail_turns(c, base);
+        if let Some(view) = self.viewers.get_mut(&on) {
+            (view.landing, view.marked) = (Some(Landing { comment, asked: true, at: None }), None);
         }
-        let same = self.viewers.get(&id).is_some_and(|view| view.diff) && (c.base == *base || c.for_pr());
-        !c.diff || same || c.base.is_none() || c.review_base().is_some()
     }
 
     /// After every step: the comment `]n` opened a file for in focus, once that is read, and again as its
     /// lines are found or its text comes; the user's next act ends that.
-    pub(super) fn settle_comment_across(&mut self, by_user: bool, effects: &mut Vec<Effect>) {
-        let going = self.viewers.iter().filter_map(|(id, view)| Some((*id, view.start_comment?)));
-        for (id, (comment, was)) in going.collect::<Vec<_>>() {
-            let rows = self.drawn_comments(id).iter().find(|c| c.id == comment).map(|c| c.rows);
+    pub(super) fn settle_landing(&mut self, by_user: bool, effects: &mut Vec<Effect>) {
+        let going = self.viewers.iter().filter_map(|(id, view)| Some((*id, view.landing?)));
+        for (id, landing) in going.collect::<Vec<_>>() {
+            let on = |c: &&&DiffComment| c.id == landing.comment;
+            let rows = self.drawn_comments(id).iter().find(on).map(|c| c.rows);
             let now = rows.map(|rows| (rows, self.viewer_buffer(id).is_some()));
-            let ends = by_user && was.is_some();
-            if !ends && now.is_some() && now != was {
-                effects.extend(self.comment_show(id, comment));
+            // Half of another `]n` is not an act yet.
+            let typing = self.viewers.get(&id).is_some_and(|view| view.bracket.is_some() || view.vim_waits());
+            let ends = by_user && !landing.asked && !typing;
+            if !ends && now.is_some() && now != landing.at {
+                effects.extend(self.comment_show(id, landing.comment));
             }
             if let Some(view) = self.viewers.get_mut(&id) {
-                view.start_comment = (!ends).then_some((comment, now.or(was)));
+                view.landing = (!ends).then_some(Landing { asked: false, at: now.or(landing.at), ..landing });
             }
         }
     }
@@ -1175,6 +1235,7 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
+    use super::super::diff_comments::{Base, DiffComment, NOT_CHECKED_OUT, PaneId};
     use super::{Anchored, anchor, message};
     use crate::edit::Edit;
     use crate::model::{Action, Effect, Model, Origin};
@@ -1182,11 +1243,8 @@ mod tests {
     use crate::viewer::Read;
 
     /// A diff of 40 rows on show, 10 a page, focused.
-    fn diff() -> (Model, u32) {
-        let mut m = Model::default();
-        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
-        let pane = m.focused.unwrap_or_default();
-        let read = Read::Diff {
+    fn rows_40() -> Read {
+        Read::Diff {
             rows: 40,
             hunks: vec![0],
             ends: vec![],
@@ -1196,8 +1254,34 @@ mod tests {
             gone: false,
             folds: vec![],
             moved: vec![],
+        }
+    }
+
+    fn read(m: &mut Model, pane: PaneId, path: &str, read: Read) {
+        assert_eq!(m.file_path(pane).as_deref(), Some(path));
+        m.update(Action::ViewerRead { pane, path: path.into(), read }.sent_by(Origin::System));
+    }
+
+    /// The user's comment `id`, on rows `rows` of `path` in `/r`, its diff or the file itself.
+    fn kept(m: &mut Model, id: u32, path: &str, diff: bool, rows: [u32; 2]) {
+        let c = DiffComment {
+            id,
+            rows,
+            diff,
+            path: format!("/r/{path}"),
+            shown: path.into(),
+            said: vec!["x".into()],
+            ..m.comment_place(m.focused.unwrap()).unwrap()
         };
-        m.update(Action::ViewerRead { pane, path: "/r/a.rs".into(), read }.sent_by(Origin::System));
+        m.diff_comments.push(c);
+        m.next_comment = m.next_comment.max(id);
+    }
+
+    fn diff() -> (Model, u32) {
+        let mut m = Model::default();
+        m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
+        let pane = m.focused.unwrap_or_default();
+        read(&mut m, pane, "/r/a.rs", rows_40());
         m.update(Action::ViewerScrolled { pane, top: 0, most: 30, page: 10 }.sent_by(Origin::System));
         (m, pane)
     }
@@ -1624,24 +1708,6 @@ mod tests {
     fn comments_are_gone_through_across_files() {
         use crate::model::threads::{Audience, ThreadAct};
         let (mut m, pane) = diff();
-        let read = |m: &mut Model, path: &str| {
-            let Read::Diff { .. } = m.viewer(pane).unwrap().read else {
-                let read = Read::Diff {
-                    rows: 40,
-                    hunks: vec![0],
-                    ends: vec![],
-                    added: 3,
-                    removed: 1,
-                    cut: false,
-                    gone: false,
-                    folds: vec![],
-                    moved: vec![],
-                };
-                m.update(Action::ViewerRead { pane, path: path.into(), read }.sent_by(Origin::System));
-                return;
-            };
-            panic!("{path} is not read anew");
-        };
         comment(&mut m, pane, [3, 3], "one");
         comment(&mut m, pane, [9, 9], "two");
         // A note in another file's diff, and one on a file itself.
@@ -1655,7 +1721,6 @@ mod tests {
         (other.id, other.path, other.space) =
             (9, "/r/a2.rs".into(), crate::model::Owner::Session { runner: "claude".into(), id: "x".into() });
         m.diff_comments.extend([note, plain, other]);
-        m.next_comment = 9;
         let at = |m: &Model, pane| (m.file_path(pane).unwrap(), m.focused_thread(pane).map(|c| c.id));
         let place = |m: &Model, id| m.comment_place_of(m.diff_comments.iter().find(|c| c.id == id).unwrap());
         assert_eq!((place(&m, 1), place(&m, 7), place(&m, 9)), (Some((1, 4)), Some((3, 4)), None));
@@ -1663,7 +1728,7 @@ mod tests {
         keys(&mut m, &["]", "n"]);
         // Its diff in the same pane; gone to once read, and again as its lines are found elsewhere.
         assert_eq!((at(&m, pane), m.focused), (("/r/b.rs".into(), None), Some(pane)));
-        read(&mut m, "/r/b.rs");
+        read(&mut m, pane, "/r/b.rs", rows_40());
         assert_eq!(at(&m, pane).1, Some(7));
         let moved = vec![Anchored { id: 7, rows: Some([20, 20]), lines: None, on: None, quote: vec!["x".into()] }];
         m.update(Action::DiffCommentsAnchored { pane, moved: moved.clone() }.sent_by(Origin::System));
@@ -1676,16 +1741,15 @@ mod tests {
         // Back, to the last of the file before.
         m.update(Action::Thread { pane, thread: 7, act: ThreadAct::Focus });
         keys(&mut m, &["[", "n"]);
-        read(&mut m, "/r/a.rs");
+        read(&mut m, pane, "/r/a.rs", rows_40());
         assert_eq!(at(&m, pane), ("/r/a.rs".into(), Some(2)));
         // The file itself: beside the diff, which stays; then back to the diff on show.
         keys(&mut m, &["]", "n"]);
-        read(&mut m, "/r/b.rs");
+        read(&mut m, pane, "/r/b.rs", rows_40());
         keys(&mut m, &["]", "n"]);
         let file = m.focused.unwrap();
         assert!(file != pane && at(&m, pane).0 == "/r/b.rs");
-        let lines = Read::Shown { lines: 60 };
-        m.update(Action::ViewerRead { pane: file, path: "/r/c.rs".into(), read: lines }.sent_by(Origin::System));
+        read(&mut m, file, "/r/c.rs", Read::Shown { lines: 60 });
         assert_eq!(at(&m, file), ("/r/c.rs".into(), Some(8)));
         // Past the last: nothing.
         let panes = m.panes.len();
@@ -1693,6 +1757,83 @@ mod tests {
         assert_eq!((at(&m, file).1, m.focused, m.panes.len()), (Some(8), Some(file), panes));
         keys(&mut m, &["[", "n"]);
         assert_eq!((m.focused, at(&m, pane).1, m.panes.len()), (Some(pane), Some(7), panes));
+    }
+
+    /// What a step opens is what the comment is on, and it never gets stuck there.
+    #[test]
+    fn a_step_opens_what_the_comment_is_on() {
+        let on = |m: &Model, pane| m.focused_thread(pane).map(|c| c.id);
+        let step = |m: &mut Model, bracket: &str| keys(m, &[bracket, "n"]);
+        // Committed since: no change to show, and the key goes on from there.
+        let (mut m, pane) = diff();
+        kept(&mut m, 1, "b.rs", true, [80, 80]);
+        kept(&mut m, 2, "c.rs", true, [4, 4]);
+        kept(&mut m, 3, "c.rs", true, [6, 6]);
+        step(&mut m, "]");
+        read(&mut m, pane, "/r/b.rs", Read::NoChange);
+        keys(&mut m, &["]"]);
+        assert!(m.viewer_takes("n"));
+        keys(&mut m, &["n"]);
+        // Again before it is read: the file's next one.
+        step(&mut m, "]");
+        read(&mut m, pane, "/r/c.rs", rows_40());
+        assert_eq!(on(&m, pane), Some(3));
+        // Scrolled, then read again with it elsewhere: the view stays.
+        m.update(Action::ViewerScrolled { pane, top: 25, most: 30, page: 10 }.sent_by(Origin::System));
+        read(&mut m, pane, "/r/c.rs", rows_40());
+        let moved = vec![Anchored { id: 3, rows: Some([7, 7]), lines: None, on: None, quote: vec!["x".into()] }];
+        m.update(Action::DiffCommentsAnchored { pane, moved }.sent_by(Origin::System));
+        assert_eq!(m.viewer(pane).unwrap().top, 25);
+        // Another act before it is read ends it.
+        step(&mut m, "[");
+        step(&mut m, "[");
+        keys(&mut m, &["escape"]);
+        read(&mut m, pane, "/r/b.rs", rows_40());
+        assert_eq!(m.viewer(pane).unwrap().landing, None);
+
+        // A markdown file's lines, not its drawn page; files and diffs by turns, in two panes.
+        let (mut m, pane) = diff();
+        kept(&mut m, 1, "b.md", false, [4, 4]);
+        kept(&mut m, 2, "c.rs", true, [4, 4]);
+        kept(&mut m, 3, "d.rs", false, [4, 4]);
+        kept(&mut m, 4, "e.rs", true, [4, 4]);
+        step(&mut m, "]");
+        let file = m.focused.unwrap();
+        assert!(file != pane && m.viewer(file).unwrap().shows == crate::viewer::Shows::Code);
+        read(&mut m, file, "/r/b.md", Read::Shown { lines: 60 });
+        assert_eq!((on(&m, file), m.viewer(file).unwrap().marked), (Some(1), None));
+        let panes = m.panes.len();
+        for (id, at, path) in [(2, pane, "/r/c.rs"), (3, file, "/r/d.rs"), (4, pane, "/r/e.rs")] {
+            step(&mut m, "]");
+            read(&mut m, at, path, if at == pane { rows_40() } else { Read::Shown { lines: 60 } });
+            assert_eq!((m.focused, on(&m, at), m.panes.len()), (Some(at), Some(id), panes), "{path}");
+        }
+
+        // From another base, or of another checkout from the same: its own diff, a rename's old path with it.
+        let (mut m, pane) = diff();
+        kept(&mut m, 1, "b.rs", true, [4, 4]);
+        m.diff_comments[0].base = Some(crate::review::STAGED.into());
+        m.changes_bar.root = Some("/r".into());
+        m.changes_bar.locals = crate::changes::Locals::Read(vec![crate::changes::Local {
+            area: crate::changes::Area::Staged,
+            path: "b.rs".into(),
+            status: crate::review::Status::Renamed,
+            from: Some("old.rs".into()),
+            conflict: false,
+            seen: String::new(),
+        }]);
+        step(&mut m, "]");
+        let base = |m: &Model| m.viewer(m.focused.unwrap()).unwrap().base.clone();
+        let staged =
+            Base { root: "/r".into(), base: crate::review::STAGED.into(), from: Some("old.rs".into()), head: None };
+        assert_eq!((base(&m), m.focused == Some(pane)), (Some(staged), false));
+        // A commit not checked out is not opened, but gone to where it shows.
+        let (mut m, _) = diff();
+        kept(&mut m, 1, "b.rs", true, [4, 4]);
+        m.diff_comments[0].base = Some(format!("main at 1a2b3c4{NOT_CHECKED_OUT}"));
+        let was = (m.panes.clone(), m.focused);
+        step(&mut m, "]");
+        assert_eq!((m.panes.clone(), m.focused), was);
     }
 
     /// ⌘↵ while one is typed: it alone goes, those kept before wait.

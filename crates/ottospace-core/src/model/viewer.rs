@@ -86,7 +86,7 @@ impl Model {
                 // `gw`: its changes of white space; `gb`: its other side; `gs`: its breadcrumbs; `go`:
                 // where its moved code came from, or went.
                 || (view.diff && matches!(key, "w" | "b" | "s" | "o") && view.pending.after_g())
-                || (view.is_page() && (matches!(key, "]" | "[") || (key == "f" && view.bracket.is_some())))
+                || (view.is_page() && (matches!(key, "]" | "[") || (matches!(key, "f" | "n") && view.bracket.is_some())))
                 || (view.diff && key == "c" && view.bracket.is_some())
                 // Comments': `V`, a selection's keys, `]n`, `[n`.
                 || Self::viewer_comment_takes(view, key)
@@ -1018,6 +1018,8 @@ impl Model {
             if view.read != read {
                 (view.zoom, view.pan) = (None, [0., 0.]);
             }
+            // Read again, the user may have scrolled on.
+            view.landing.take_if(|landing| landing.at.is_some());
             // A diff's rows become the file's lines (no line changed now), or back: from the top.
             let (was, fresh) = view.take_read(read);
             // Of a diff read again they stay until the shell breaks its rows anew, in this update: what is at
