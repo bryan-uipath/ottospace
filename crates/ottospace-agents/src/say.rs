@@ -17,7 +17,10 @@ workers, each with its load and the folders it shares), whether ideas can be kep
 and ottospace's own settings and commands. ottospace is the program you are part of. Answer with one line of JSON and nothing else, one of: \
 {\"do\": \"message\", \"task\": <an open task's id>, \"text\": what to tell its agent: the user's \
 words as said when they are the message, else the message they asked you to pass on} when the words \
-go on with that task (the one looked at, most likely); {\"do\": \"new_task\", \"title\": a short \
+go on with that task's own work (the one looked at, most likely): an answer to its agent, a correction, a next step \
+of what its title asks. The task looked at is only where they happen to be, and a message interrupts its agent: \
+\"another thing\", \"I'd also like to explore\" or a wish about another part of the program is new_task, though \
+its conversation mentions that part too; {\"do\": \"new_task\", \"title\": a short \
 title of the user's own words, \"text\": what the agent is asked, in the user's words, \"repo\": a listed repository or \
 null, \"agent\": a listed agent or null, \"priority\": 1 to 9 or null, \"project\": a listed project or null, \
 \"machine\": a listed machine the user asked it to run on, else null (ottospace itself offers a free one when \
