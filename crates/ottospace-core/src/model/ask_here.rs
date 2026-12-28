@@ -241,7 +241,7 @@ impl Model {
                 none("no such window or app here".into())
             }
             // Asked of what had the focus as they spoke: never of what has it since.
-            Decision::Command { command, at } if at != self.focused && closes(command) => {
+            Decision::Command { command, at, .. } if at != self.focused && closes(command) => {
                 none("something else has the focus now: say it again".into())
             }
             Decision::Command { command, .. } if self.ends_agent(command) => {
@@ -300,9 +300,10 @@ impl Model {
     /// After the user's yes: the focus goes back to the pane `decision` was asked of, if it is of one.
     /// E.g. they came by ⌘J, from another tab.
     pub(super) fn ask_here_back(&mut self, decision: &Decision, effects: &mut Vec<Effect>) {
-        if let Decision::Command { command, at: Some(at) } = *decision
+        if let Decision::Command { command, at: Some(at), .. } = *decision
             && of_pane(command)
             && self.focused != Some(at)
+            && self.pane(at).is_some()
         {
             self.focus(at, effects);
         }
@@ -341,7 +342,7 @@ impl Model {
                 let (now, then) = (said_value(was), said_value(Some(value)));
                 (format!("{key}: {now} → {then}"), format!("{}{start}", brief(key)))
             }
-            Decision::Command { command, at } => {
+            Decision::Command { command, at, .. } => {
                 // Which one: the folder it is in, under what it does.
                 let pane = at.filter(|_| *command == Command::ClosePane).and_then(|id| self.pane(id));
                 let folder = pane.and_then(|pane| pane.cwd.as_deref()).map(|cwd| format!("\nIt is in {cwd}"));
@@ -506,7 +507,7 @@ mod tests {
     #[test]
     fn a_close_is_of_the_pane_asked_about_and_never_ends_an_agent() {
         let mut m = with("{}");
-        let close = |at| Decision::Command { command: Command::ClosePane, at };
+        let close = |at| Decision::Command { command: Command::ClosePane, at, changes: None };
         let (here, elsewhere) = (m.focused, Some(999));
         assert_eq!(m.ask_here_check(close(here)), close(here));
         assert!(matches!(m.ask_here_check(close(elsewhere)), Decision::Nothing { .. }), "the focus moved");
@@ -519,7 +520,7 @@ mod tests {
         let at = crate::sessions::InPane { pane, ..at };
         m.in_panes.push(at);
         for command in [Command::ClosePane, Command::CloseTab] {
-            let ends = m.ask_here_check(Decision::Command { command, at: Some(pane) });
+            let ends = m.ask_here_check(Decision::Command { command, at: Some(pane), changes: None });
             assert!(matches!(ends, Decision::Nothing { .. }), "{ends:?}");
         }
     }
@@ -563,7 +564,7 @@ mod tests {
             assert!(matches!(asked(&m, "x", &run(never)).0, Decision::Nothing { .. }), "{never}");
         }
         let mut effects = Vec::new();
-        m.ask_here_carry(Decision::Command { command: Command::SidebarToggle, at: None }, &mut effects);
+        m.ask_here_carry(Decision::Command { command: Command::SidebarToggle, at: None, changes: None }, &mut effects);
         assert_eq!(effects, [Effect::RunCommand { command: Command::SidebarToggle }]);
     }
 

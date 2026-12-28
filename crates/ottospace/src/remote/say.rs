@@ -435,6 +435,7 @@ impl Workspace {
             task: context.task,
             pane: context.pane,
             repo: context.repo,
+            changes: None,
             note: context.note,
             machines: false,
             before: None,
