@@ -259,7 +259,7 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
         let head =
             picked.or_else(|| head(&top, Instant::now() + TIMEOUT, &|| false)).filter(|s| review::commit_id(s))?;
         let name = review::moved_base(&base.base, &head);
-        if !review::ref_name(&name) && base.base != review::LAST_COMMIT {
+        if !review::base_ref(&name) && base.base != review::LAST_COMMIT {
             return None;
         }
         let mut git = crate::child::git_read(&top);

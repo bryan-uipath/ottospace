@@ -2744,6 +2744,23 @@ pub enum Action {
         root: String,
         number: Option<u32>,
     },
+    /// Fetch stack: what of the stack at `root` is not on this Mac, fetched. Only the user's.
+    StackFetch {
+        root: String,
+    },
+    /// What of the stack at `root` is here (`Model::stack_asks`): how many commits are `missing`, and the refs of
+    /// ours. The shell's alone.
+    StackSeen {
+        root: String,
+        stack: stack_fetch::Stack,
+        missing: usize,
+        refs: Vec<String>,
+    },
+    /// `Effect::StackFetch` ended; `why` it failed. The shell's alone.
+    StackFetched {
+        root: String,
+        why: Option<stack_fetch::Why>,
+    },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
     DiffCommentQuote {
@@ -5181,6 +5198,9 @@ impl Action {
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::StackFetch { .. }
+            | Action::StackSeen { .. }
+            | Action::StackFetched { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
@@ -5490,6 +5510,9 @@ impl Action {
             | Action::TodoFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::StackFetch { .. }
+            | Action::StackSeen { .. }
+            | Action::StackFetched { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
@@ -6462,6 +6485,13 @@ pub enum Effect {
     CommentsAnchor {
         pane: PaneId,
     },
+    /// Fetch `stack` in the checkout at `root` into refs of ours, and drop ours of commits not in `keep` (none: drop none):
+    /// `Action::StackFetched`.
+    StackFetch {
+        root: String,
+        stack: stack_fetch::Stack,
+        keep: Option<Vec<String>>,
+    },
     /// Post `submission` to GitHub as one review under the user's account: `Action::ReviewPosted`.
     /// `left`: ours GitHub may hold from before, settled first.
     ReviewPost {
@@ -7239,6 +7269,7 @@ pub mod side_rail;
 mod space_history;
 pub mod spaces;
 pub mod stack;
+pub mod stack_fetch;
 pub mod stacks;
 pub mod start_picks;
 mod tab_name;
@@ -8095,6 +8126,11 @@ pub struct Model {
     /// What the user picked to see of each checkout's change, by its path. Not in the state, as its paths.
     #[serde(skip)]
     pub(crate) picks: std::collections::BTreeMap<String, crate::changes::Pick>,
+    /// What of each checkout's stack is on this Mac, and the checkouts it is being fetched for. Not in the state, as its paths.
+    #[serde(skip)]
+    pub(crate) stacks_held: std::collections::BTreeMap<String, stack_fetch::Held>,
+    #[serde(skip)]
+    pub(crate) stacks_fetching: std::collections::BTreeSet<String>,
     /// The changed files the user ticked, in review lists and the Changes section.
     #[serde(skip)]
     pub done: std::collections::BTreeSet<crate::changes::Done>,
@@ -8564,6 +8600,8 @@ impl Default for Model {
             history: crate::history::History::default(),
             changes_bar: crate::changes::Changes::default(),
             picks: Default::default(),
+            stacks_held: Default::default(),
+            stacks_fetching: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
@@ -9455,6 +9493,10 @@ impl Model {
                 Some(pr_post::SHELLS_ALONE)
             }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
+            Action::StackFetch { .. } if origin != Origin::User => Some(stack_fetch::USERS_ALONE),
+            Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
+                Some(stack_fetch::SHELLS_ALONE)
+            }
             Action::DiffCommentNow
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
@@ -12924,6 +12966,9 @@ impl Model {
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { root, base } => self.pick_base(&root, base),
             Action::ChangesPr { root, number } => self.pick_pr(&root, number),
+            Action::StackFetch { root } => self.fetch_stack(root, effects),
+            Action::StackSeen { root, stack, missing, refs } => self.stack_seen(root, stack, missing, refs),
+            Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -19776,6 +19821,9 @@ mod tests {
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
         Action::ChangesPr { .. },
+        Action::StackFetch { .. },
+        Action::StackSeen { .. },
+        Action::StackFetched { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
         Action::SetPrThreads { .. },
@@ -20567,6 +20615,9 @@ mod tests {
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { root: text(), base: None },
             Action::ChangesPr { root: text(), number: None },
+            Action::StackFetch { root: text() },
+            Action::StackSeen { root: text(), stack: Default::default(), missing: 0, refs: Vec::new() },
+            Action::StackFetched { root: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -22286,6 +22337,10 @@ mod tests {
                         Some(pr_post::SHELLS_ALONE)
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
+                    Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
                     Action::DiffCommentsSend
                     | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard
@@ -33832,6 +33887,10 @@ mod tests {
                         Some(pr_post::SHELLS_ALONE)
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
+                    Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
                     Action::DiffCommentsSend
                     | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard

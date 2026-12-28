@@ -169,7 +169,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?zen\.rs$                                                            ^zen_|display
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place|the_cup_in_the_status_bar
 /src/(.*/)?(web|web_scheme|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane|in_chromium|the_page_stops|the_page_says_it_crashed
-/src/(.*/)?(explorer|explorer_pane|review|review_pane|stack|stack_strip|tour)(\.rs|/)                        explorer|worktree|review|changes_section
+/src/(.*/)?(explorer|explorer_pane|review|review_pane|stack|stack_fetch|stack_strip|tour)(\.rs|/)                        explorer|worktree|review|changes_section
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?task_name(\.rs|/)                                                renamed_in_its_row
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty

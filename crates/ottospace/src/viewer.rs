@@ -808,7 +808,7 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
         review::STAGED => Some(&["-M", "--cached", "HEAD"]),
         review::UNSTAGED => Some(&["-M"]),
         review::CONFLICTED => Some(&["-M", "HEAD"]),
-        name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
+        name if review::base_ref(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
     };
     // `HEAD` as the commit it is now: what the rows are of (`Patch::head`), whatever is committed meanwhile.

@@ -281,7 +281,11 @@ impl DiffComment {
 
     /// On the rows `view` of `path` shows, in `space`.
     fn of(&self, space: &Owner, path: &str, view: &Viewer) -> bool {
-        self.space == *space && self.path == path && self.diff == view.diff && self.base == base(view)
+        self.space == *space && self.path == path && self.diff == view.diff && {
+            // One branch, whichever copy of it the diff was read from: `origin/x`, `x`, or ours of `x`.
+            let of = |base: &Option<String>| base.as_ref().map(|b| b.strip_prefix("origin/").unwrap_or(b).to_string());
+            of(&self.base) == of(&base(view))
+        }
     }
 }
 
@@ -291,9 +295,10 @@ const NOT_CHECKED_OUT: &str = ", not checked out";
 /// A diff's base as kept and said; another pull request's commit with it (`main at 1a2b3c4, not
 /// checked out`): its rows are that commit's, not the checkout's.
 fn base(view: &Viewer) -> Option<String> {
+    use crate::review::base_name;
     view.base.as_ref().map(|base| match base.head.as_deref() {
-        Some(head) => format!("{} at {}{NOT_CHECKED_OUT}", base.base, &head[..head.len().min(7)]),
-        None => base.base.clone(),
+        Some(head) => format!("{} at {}{NOT_CHECKED_OUT}", base_name(&base.base), &head[..head.len().min(7)]),
+        None => base_name(&base.base).to_string(),
     })
 }
 
@@ -1316,6 +1321,15 @@ mod tests {
         let [c] = m.viewer_comments(pane)[..] else { panic!("one comment") };
         assert_eq!(c.base.as_deref(), Some("main at 0123456, not checked out"));
         assert!(message(&[c], true).contains("(diff vs main at 0123456, not checked out)"));
+        // Read from another copy of the branch since (Fetch stack): still on its rows; from another branch, not.
+        for (base, there) in
+            [("origin/main".into(), 1), (crate::review::ours_pr(&"9".repeat(40), "main"), 1), ("x".into(), 0)]
+        {
+            if let Some(from) = m.viewers.get_mut(&pane).and_then(|view| view.base.as_mut()) {
+                from.base = base;
+            }
+            assert_eq!(m.viewer_comments(pane).len(), there);
+        }
     }
 
     #[test]
