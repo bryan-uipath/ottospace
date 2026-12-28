@@ -1072,13 +1072,14 @@ its setting and the control socket still say `workbook`.)
   number no listed workspace has): its space goes after the selected one on the top row, with one empty tab,
   selected, ready for ⌘E or ⌘D. It never takes the tab on show. A Repos click, a task started on
   Home and what you open on Home make one too.
+- **Empty**: one with nothing in it closes by itself once you leave it, named or not.
 - **Close**: × on its space (⌘⌃W), or its last tab closed or moved away, closes it: it leaves the
   list at once, and `Workspace closed` shows on a [toast](#toasts) for six seconds with Undo, which
   brings it back on the row as it was; its terminals and apps run until then, and close when its
   time is up (× on the toast ends it at once). If a terminal in it runs a program, ×, ⌘⌃W and
   closing its last tab (⌘⇧W, the tab's ×) ask first, as ⌘Q does ("Close this workspace?": ↵
   closes it, with its Undo; Esc keeps it). A workspace bound to a task is the task's space: × hides
-  it. Only your own acts close one: a client's `hide_space` or `close_tab` leaves it listed, and no
+  it. But for an empty one, only your own acts close one: a client's `hide_space` or `close_tab` leaves it listed, and no
   client's step brings a closing one back or changes what its Undo keeps (its `select_tab`, a pane
   moved into or out of it, a close of its tab or pane: refused).
 - **Restart**: a workspace open when you quit comes back with the

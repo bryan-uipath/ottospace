@@ -65,8 +65,17 @@ const KEPT: &str = " Each message is one request: earlier ones are context, neve
 /// a login or provider set in the user's settings), a line of JSON in for each
 /// say and lines of JSON out, so one process answers many. `None`: `model` is no model name.
 pub fn kept(model: &str, as_bare: bool) -> Option<crate::Argv> {
-    let system = format!("{SYSTEM}{KEPT}");
+    kept_told(model, as_bare, "")
+}
+
+fn kept_told(model: &str, as_bare: bool, more: &str) -> Option<crate::Argv> {
+    let system = format!("{SYSTEM}{KEPT}{more}");
     lined(if as_bare { crate::translate::bare(model, &system)? } else { crate::translate::no_tools(model, &system)? })
+}
+
+/// `kept`, for Ask alone: with the dispatcher's two look-ups (`lookups`), and no other tool.
+pub fn asked(model: &str, as_bare: bool) -> Option<crate::Argv> {
+    kept_told(model, as_bare, crate::lookups::TOLD).map(crate::lookups::allow)
 }
 
 /// `argv` (a `translate` one) kept between turns: a line of JSON in for each, lines of JSON out.
@@ -105,6 +114,30 @@ mod tests {
         assert!(!argv.args.iter().any(|arg| arg == "--tools" || arg.contains("bypass")), "{:?}", argv.args);
         assert!(argv.args.ends_with(&["--system-prompt".to_string(), SYSTEM.to_string()]));
         assert!(as_a_task("haiku; rm -rf ~", SYSTEM, Some("default")).is_none());
+    }
+
+    /// With the user's settings read too: no built-in tool, no server of theirs, two allowed.
+    #[test]
+    fn asks_router_is_started_with_its_two_look_ups_alone() {
+        for bare in [true, false] {
+            let argv = asked("haiku", bare).unwrap();
+            let all = |flag: &str| {
+                let at = argv.args.iter().enumerate().filter(|(_, arg)| *arg == flag);
+                at.map(|(at, _)| argv.args[at + 1].as_str()).collect::<Vec<_>>()
+            };
+            assert_eq!(all("--tools"), [""]);
+            assert_eq!(all("--allowedTools"), ["mcp__ottospace__tasks,mcp__ottospace__brief"]);
+            let config: Vec<serde_json::Value> =
+                all("--mcp-config").iter().map(|config| serde_json::from_str(config).unwrap()).collect();
+            let server = serde_json::json!({ "ottospace": { "type": "sdk", "name": "ottospace" } });
+            assert_eq!(config, [serde_json::json!({ "mcpServers": server })]);
+            assert!(argv.args.iter().any(|arg| arg == "--strict-mcp-config"));
+            assert!(!argv.args.iter().any(|arg| arg.contains("permission") || arg.contains("add-dir")));
+            assert!(all("--system-prompt")[0].contains("most requests need none"));
+            // A device's has none, and is told of none.
+            let device = kept("haiku", bare).unwrap();
+            assert!(!device.args.iter().any(|arg| arg.contains("mcp__") || arg.contains("look-ups")));
+        }
     }
 
     #[test]

@@ -126,7 +126,7 @@ mod tests {
         ("changes.rs", 1),
         ("city.rs", 3),
         ("city_gpu.rs", 22),
-        ("curtain.rs", 6),
+        ("curtain.rs", 4),
         ("field.rs", 1),
         ("home.rs", 1),
         ("main.rs", 1),

@@ -37,6 +37,8 @@ use crate::{Workspace, float_panel, now_ms};
 /// How dark a window over a display is, over the blur of what is behind it: shapes show, no text
 /// reads. Opaque under Reduce Transparency (no blur).
 const OVER_BLUR: u32 = 0x0b0c0e_bf;
+/// The same with no blur behind it.
+const GROUND: u32 = 0x0b0c0e;
 /// A city's repository's name, its agents' counts, and the room to the display's edges, in points.
 const NAME: f32 = 56.;
 const COUNTS: f32 = 20.;
@@ -376,7 +378,7 @@ impl Workspace {
             true => WindowBackgroundAppearance::Blurred,
             false => WindowBackgroundAppearance::Opaque,
         });
-        let bg = if blur { rgba(OVER_BLUR) } else { rgba(0x0b0c0e_ff) };
+        let bg = if blur { rgba(OVER_BLUR) } else { rgb(GROUND) };
         let base = base.bg(bg);
         let base = if cover.prompt { self.curtain_words(base, &curtain) } else { base };
         base.into_any_element()
@@ -399,7 +401,7 @@ impl Workspace {
         if let Some((curtain, _)) = self.curtain_lifting_city().filter(|_| cover.prompt) {
             return self.cover_with_city(div().size_full(), curtain, window, cx);
         }
-        let bg = if blurred() { rgba(OVER_BLUR) } else { rgba(0x0b0c0e_ff) };
+        let bg = if blurred() { rgba(OVER_BLUR) } else { rgb(GROUND) };
         let base = div().size_full().bg(bg);
         let base = if cover.prompt { self.words(base, face, shows, 0.) } else { base };
         base.into_any_element()
@@ -778,7 +780,7 @@ impl Workspace {
         } else {
             let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
             let all = div().size_full();
-            base.bg(rgb(0x0b0c0e)).opacity(veil).child(match self.model.curtain_dir() {
+            base.bg(rgb(GROUND)).opacity(veil).child(match self.model.curtain_dir() {
                 Some(_) => self.curtain_city(all.bg(crate::look::rgb(theme::BACKGROUND)), curtain, cx),
                 None => self.curtain_words(all, curtain),
             })
@@ -791,7 +793,7 @@ impl Workspace {
     /// stops at it, the workspace under it already takes them.
     pub(crate) fn render_curtain_lift(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (veil, face, shows) = self.lift_now().filter(|_| !self.covered())?;
-        let base = div().absolute().inset_0().bg(rgb(0x0b0c0e)).opacity(veil);
+        let base = div().absolute().inset_0().bg(rgb(GROUND)).opacity(veil);
         let lifted = match self.curtain_lifting_city() {
             Some((curtain, _)) => {
                 let all = div().size_full().bg(crate::look::rgb(theme::BACKGROUND));
