@@ -1158,6 +1158,27 @@ fn top_line(core: &ottospace_core::viewer::Viewer, body: &Body) -> Option<u32> {
     (row..=row.saturating_add(core.page.max(1))).find_map(|row| page_line(body, row, core.before))
 }
 
+/// What a diff says at line `line` of its page's side.
+fn line_text(body: &Body, line: u32, before: bool) -> Option<&str> {
+    let Body::Diff(patch, _) = body else { return None };
+    let row = row_of_line(body, line, before)?;
+    match patch.rows.get(row as usize)? {
+        review::Row::Line { text, .. } => Some(text),
+        review::Row::Hunk { .. } => None,
+    }
+}
+
+/// The line that says `text`, the nearest to `line`: another pull request's has it elsewhere. Else `line`.
+fn line_like(body: &Body, line: u32, text: &str, before: bool) -> u32 {
+    let Body::Diff(patch, _) = body else { return line };
+    let says = |(at, row): (usize, &review::Row)| match row {
+        review::Row::Line { text: said, .. } if said == text => page_line(body, at as u32, before),
+        _ => None,
+    };
+    let near = patch.rows.iter().enumerate().filter_map(says).min_by_key(|at| at.abs_diff(line));
+    near.filter(|_| !text.trim().is_empty()).unwrap_or(line)
+}
+
 /// Viewer `pane` with line `line` of its file at the top.
 fn held_at(model: &ottospace_core::model::Model, pane: PaneId, body: &Body, line: u32) -> Option<Action> {
     let core = model.viewer(pane)?;
@@ -1530,8 +1551,10 @@ impl Workspace {
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 actions.extend(diff_rows_text(*id, path, &view.body));
                 // Read again by `gw`: the line that was at the top is there still.
-                let held_line = self.diffs_held.remove(id).filter(|(of, _)| of == path);
-                self.lines_held.extend(held_line.map(|(_, line)| line).or(line).map(|line| (*id, line)));
+                let held_line = self.diffs_held.remove(id).filter(|(of, ..)| of == path);
+                let before = self.model.viewer(*id).is_some_and(|core| core.before);
+                let held_line = held_line.map(|(_, line, text)| line_like(&view.body, line, &text, before));
+                self.lines_held.extend(held_line.or(line).map(|line| (*id, line)));
                 if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
                     // A text read anew may be a new buffer, its versions counted from 0 again.
@@ -2815,6 +2838,15 @@ impl Workspace {
         cx.notify();
     }
 
+    /// ⌘↵: the comment being typed alone, else all not sent. Held, once: the rest would follow the one.
+    pub(crate) fn comments_go(&mut self, by: Origin, window: &Window, cx: &mut Context<Self>) -> bool {
+        let Some(action) = self.model.comments_go() else { return false };
+        if !ottospace_mac::window::key_repeating() {
+            self.dispatch(action, by, window, cx);
+        }
+        true
+    }
+
     /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.
     fn comment_tray(&self, cx: &mut Context<Self>) -> gpui::Div {
         let comments = self.model.space_comments();
@@ -3021,12 +3053,14 @@ impl Workspace {
             button(3 + to as u8, word.when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD)))
                 .on_click(act(ThreadAct::To(to)))
         });
+        let editor = self.model.edits_comment();
         let seen = match typed.to {
-            Audience::Agent => "⌘↵ sends it once kept",
+            Audience::Agent if editor => "⌘↵ then sends it",
+            Audience::Agent if self.model.typed_reaches_agent(id) => "⌘↵ sends it now",
+            Audience::Agent => "⌘↵ starts a task with it",
             Audience::Me => "only you see it",
             Audience::Pr => "Submit review posts it",
         };
-        let editor = self.model.edits_comment();
         let says = match (editor, typed.tall) {
             (true, _) => "⌃G back, then ↵ keeps",
             (false, true) => "↵ keeps · ⌃G smaller",
@@ -4930,11 +4964,11 @@ impl Workspace {
 
     /// `Effect::DiffAgain`: diff `id` read again, the line at its top held.
     pub(crate) fn diff_again(&mut self, id: PaneId) {
-        let line = self
-            .viewers
-            .get(&id)
-            .zip(self.model.viewer(id))
-            .and_then(|(view, core)| Some((view.path.clone(), top_line(core, &view.body)?)));
+        let line = self.viewers.get(&id).zip(self.model.viewer(id)).and_then(|(view, core)| {
+            let line = top_line(core, &view.body)?;
+            let text = line_text(&view.body, line, core.before).unwrap_or_default().to_string();
+            Some((view.path.clone(), line, text))
+        });
         self.forget_viewer(id);
         // Still being read since the last one: what that held stays.
         self.diffs_held.extend(line.map(|line| (id, line)));

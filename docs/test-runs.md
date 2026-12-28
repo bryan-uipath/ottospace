@@ -73,6 +73,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   device sends (`POST voice`) says: the file's text. With none, a clip fails with "no recogniser in
   a test run": never Apple's recogniser — unless `OTTOSPACE_VOICE_REAL=1` asks for it (a private instance
   a person talks to from a headset).
+- `OTTOSPACE_MEDIA=<program>` (read only under `OTTOSPACE_E2E`) stands for what pauses the user's player
+  (`dictation.pause_media`): run once dictation's mic is open 300 ms, its stdin closed when the mic closes. A
+  test run that names none pauses nothing.
 - `OTTOSPACE_TRANSLATE=<program>` (read only under `OTTOSPACE_E2E`) stands for dictation's translator:
   given `<words>…</words>`, the folder and the shell on its stdin, it prints one JSON line
   (`{"command","why","risk"}`). A test run that names none translates nothing: never the user's
@@ -216,6 +219,8 @@ By one gate (`control::test_refusal`).
   `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
   window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `frame`) is null outside a
   test run and with no rail. Outside a test run only the user's own hand calls or moves it.
+- The state's `code_button`: the top row's Code button (`on`, `here`: the code view is in the panes' place,
+  `added`: the change's lines). Null outside a test run and with no button.
 - `app_activated`: another app came to the front, as the shell would see it: under the Curtain
   ottospace is brought back, but not while macOS asks; a test run brings nothing forward, the
   state's `counts.curtain_fronts` counts it. Outside a test run only macOS says which app is in front.
@@ -319,7 +324,8 @@ By one gate (`control::test_refusal`).
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `open` (the
   diff's file), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
-  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`). Controls: `side-rail:places` (the
+  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `stack` (as a review list's). Controls: `side-rail:stack:pr:<n>` (by place),
+  `side-rail:stack:base`, `side-rail:stack:base:<i>` (a row of either menu), `side-rail:stack:fold:<n>:<m>` (a `…`, by its first and last place), `side-rail:places` (the
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,
   `function` (the line that names the caret's function, once it is in one), `function-close`, `links-both`, `links-callers`, `links-uses`. Null outside a test run: a path is the user's data.

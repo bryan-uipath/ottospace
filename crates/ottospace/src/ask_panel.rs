@@ -128,8 +128,16 @@ impl Workspace {
             Step::Proposal { words, decision } => {
                 let shown = self.model.remote_say_shown(decision, USER);
                 let (what, action) = self.model.ask_proposal_what(decision);
-                let what = if matches!(action, "message" | "new_task" | "snooze") { format!("{what}?") } else { what };
+                let what = if matches!(action, "message" | "new_task" | "snooze" | "here") {
+                    format!("{what}?")
+                } else {
+                    what
+                };
                 let keys = self.ask_hint().unwrap_or_default();
+                let why = match self.model.ask_after_brief() {
+                    true => "it read a brief, so it asks first",
+                    false => "the dispatcher's words",
+                };
                 // A long one scrolls: the card stays on the display.
                 let quoted = div()
                     .id("ask-quoted")
@@ -149,7 +157,7 @@ impl Workspace {
                     .children(you_said(words))
                     .child(text(what))
                     .child(quoted)
-                    .child(muted(format!("{keys} · the dispatcher's words")))
+                    .child(muted(format!("{keys} · {why}")))
                     .children(self.ask_life_line().map(muted))
             }
             Step::Outcome { words, said, here } => {

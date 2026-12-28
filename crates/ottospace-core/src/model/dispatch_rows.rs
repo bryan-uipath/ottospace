@@ -121,16 +121,19 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
     }
     // Why it waits, though a plain ask might not (`Model::ask_decide`).
     let asks = if matches!(ask.did, Did::Held { .. }) { "so it asks first" } else { "" };
+    if ask.read && !ask.looks.read_brief() && !asks.is_empty() {
+        lines.push(line("read", "The answer you replied to read a brief".into(), asks, 0));
+    }
     for look in &ask.looks.list {
         let (icon, text, quiet) = match &look.sought {
             Sought::Tasks { found, left: 0 } => ("robot", "Listed the tasks".to_string(), format!("{found} found")),
             Sought::Tasks { found, left } => {
                 ("robot", "Listed the tasks".into(), format!("{found} of {} given", found.saturating_add(*left)))
             }
-            Sought::Brief { task, name } if name.is_empty() => {
-                ("read", format!("Read the brief of task {task}"), asks.into())
+            Sought::Brief { task, name } => {
+                let of = if name.is_empty() { format!("task {task}") } else { clean(name) };
+                ("read", format!("Read the brief of {of}"), asks.into())
             }
-            Sought::Brief { name, .. } => ("read", format!("Read the brief of {}", clean(name)), asks.into()),
             Sought::Refused { why } => ("robot", "Asked for something it was not given".into(), clean(why)),
         };
         let mut l = line(icon, text, &quiet, look.at);
@@ -527,6 +530,7 @@ mod tests {
             given: Some(Exact::new("all it was given", 100)),
             earlier: 0,
             looks: Default::default(),
+            read: false,
             answer: Some(Exact::new("{}", 100)),
             took: 1_800,
             done: 1_900,

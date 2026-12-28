@@ -3,6 +3,7 @@
 //! sliver until the pointer calls it: nothing is resized as it slides. In a test run the window
 //! draws it: no panel opens on the user's screen, and ottospace's window is never moved.
 
+mod here;
 pub(crate) mod links;
 mod panel;
 mod places;
@@ -312,6 +313,8 @@ pub(crate) struct SideRail {
     dragged: bool,
     /// Where it was let go: the pointer may be elsewhere by the next tick.
     released: Option<[f64; 2]>,
+    /// The top row's Code button has room for its words.
+    button_whole: std::cell::Cell<bool>,
     /// The pointer's moves are heard.
     listens: bool,
     drawn: String,
@@ -811,13 +814,15 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let rail = self.model.side_rail().filter(|rail| rail.code)?;
+        let side = self.model.code_side()?;
         self.side_rail.code_bars.begin();
         let muted = |says: String| div().text_xs().text_color(rgb(theme::MUTED)).child(says);
         let panel = div().id("side-rail-code").relative().size_full().overflow_hidden();
         // Open where its city is on a live layer, under this window's content.
         let panel = match self.rail_background(window) {
             Some(around) => panel.child(around),
+            // The main window's background is round its layers already.
+            None if self.model.code_here() => panel,
             None => panel.bg(rgb(theme::BACKGROUND)),
         };
         // As the workspace's root: the city's hover and drags follow the pointer.
@@ -847,10 +852,10 @@ impl Workspace {
             });
             return Some(panel.children(list).children(none).into_any_element());
         };
-        let page = self.rail_page_view(rail.side, room.size, &dir, files, window, cx);
+        let page = self.rail_page_view(side, room.size, &dir, files, window, cx);
         let at = div().absolute().left(room.origin.x).top(room.origin.y).w(room.size.width).h(room.size.height);
         // The files are between a city and a rail on its left.
-        let beside = if rail.side == Side::Left { review::COLUMN } else { 0. };
+        let beside = if side == Side::Left { review::COLUMN } else { 0. };
         let layers = self.rail_layers_view(beside + self.rail_tools_off(), cx);
         Some(panel.child(at.child(page).children(layers)).into_any_element())
     }
@@ -1016,16 +1021,21 @@ impl Workspace {
 
     /// The rail's diff or a file of it was clicked: it has the keyboard, without bringing ottospace forward.
     pub(super) fn rail_take(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if test_run() {
+        let here = self.model.code_here();
+        if test_run() || here {
             self.dispatch(Action::SideRail(Act::Review(Step::Keys { on: true })), Origin::System, window, cx);
         }
-        self.side_rail.diff_take = !test_run();
+        self.side_rail.diff_take = !test_run() && !here;
         ottospace_mac::wake::post();
     }
 
     /// Each tick: the diff's window takes the keyboard as it is clicked, and gives it back at Esc; the core is told
     /// whether it has it, however it went (another window clicked).
     fn rail_diff_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // In ottospace's window its keys are the core's to say (`code_flip`).
+        if self.model.code_here() {
+            return;
+        }
         let handle = self.side_rail.panels[6].handle();
         let view = handle.and_then(|handle| handle.update(cx, |_, w, _| ns_view(w)).ok()).flatten();
         // SAFETY: GPUI's own view of a live window, on the main thread.
@@ -1114,10 +1124,11 @@ impl Workspace {
             }
             "x" if alone && !field => drop(self.viewer_cut(window, cx)),
             "a" if alone && !field => drop(self.viewer_select_all(window, cx)),
-            "enter" if alone && self.model.comments_send_takes() => {
-                self.dispatch(Action::DiffCommentsSend, Origin::User, window, cx);
-                // With no agent to hear them, the new-task box is open in ottospace's window.
-                if self.model.compose.is_some() {
+            "enter" if alone && self.model.comments_go().is_some() => {
+                let open = self.model.compose.is_some();
+                self.comments_go(Origin::User, window, cx);
+                // With no agent to hear them, the new-task box opened in ottospace's window.
+                if !open && self.model.compose.is_some() {
                     self.side_rail_main_forward(cx);
                 }
             }

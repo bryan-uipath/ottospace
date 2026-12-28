@@ -1494,7 +1494,7 @@ impl Model {
 
     /// A mark may take the keyboard from normal and list mode only, as sneak mode does.
     pub(crate) fn mark_input_may_start(&self) -> bool {
-        matches!(self.mode(), Mode::Normal | Mode::List | Mode::Mark) && !self.keys
+        matches!(self.mode(), Mode::Normal | Mode::List | Mode::Mark | Mode::Code) && !self.keys
     }
 
     /// The jump prefix: waits for a mark's letter. Pressed again, it stops waiting.
