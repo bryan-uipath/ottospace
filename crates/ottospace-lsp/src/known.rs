@@ -44,8 +44,9 @@ pub const TYPESCRIPT: Known = Known {
     options: || Value::Null,
 };
 
-/// Runs none of the repository's code (build scripts, proc macros) and indexes nothing ahead: a
-/// third of the memory, measured in the plan.
+/// Build scripts and proc macros off, nothing indexed ahead: a third of the memory (the plan's A0).
+/// Not a sandbox: the repository's `.cargo/config.toml` or `rust-analyzer.toml` can still name
+/// programs to run. Start it only in a repository the user trusts.
 pub const RUST: Known = Known {
     name: "rust-analyzer",
     args: &[],

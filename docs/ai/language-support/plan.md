@@ -128,6 +128,10 @@ off by default here; `cargo` still reads the repository's own config, which can 
 server starts only in a repository you turned it on for, asked once, never by an agent. A pull request's checkout of
 someone else's asks again.
 
+A2 is not done without it: the core starts no server, and gives it no folder, that the user did not turn on (a test
+for each `Origin`). The settings we send are no guard: a repository's `.cargo/config.toml` or `rust-analyzer.toml` can
+name programs to run whatever they say.
+
 ## Roadmap
 
 Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
