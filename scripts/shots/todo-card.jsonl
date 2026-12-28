@@ -1,0 +1,22 @@
+# A to-do suggested by a task's agent (`todos`): the foot of its conversation asks. The note has it only
+# after the user's Add to-do. Made-up words.
+{"env":{"FAKE_SAY_PASS":"1"}}
+{"write":"repos/app/README.md","text":"# App\n"}
+{"commit":"repos/app"}
+{"write":"home/notes/todo.md","text":"# Week\n- [ ] Write the conflict rules\n"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"Fix the login loop >app"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":2}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"settle":500}
+{"cmd":"todos","pass":"{PASS}","suggest":"Ask about the retry limit","why":"The spec leaves it open, and only its owner can say."}
+{"settle":800}
+{"shot":"asked"}
+{"click":"chat-todo:1:1:add"}
+{"settle":800}
+{"cmd":"section","section":"projects","as":"user"}
+{"settle":1200}
+{"shot":"added"}

@@ -3381,6 +3381,7 @@ impl Workspace {
                 Effect::NoteArchive { path } => self.note_archive(path, window, cx),
                 Effect::NoteSet { note, set } => self.note_set(note, set),
                 Effect::TodoWrite { note, change } => self.todo_write(note, change, window, cx),
+                Effect::TodoSuggested { revision, change } => self.todo_suggested(*revision, change, window, cx),
                 Effect::NoteBack { from, to } => self.note_back(from, to),
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
@@ -5511,6 +5512,14 @@ impl Workspace {
                 }
                 Request::Calendar { day, days } => {
                     let _ = reply.send(self.calendar_reply(day.as_deref(), days));
+                    continue;
+                }
+                Request::Projects => {
+                    self.projects.told.push(reply);
+                    continue;
+                }
+                Request::Todos { suggest, why } => {
+                    let _ = reply.send(self.serve_todos(suggest, why, pass.as_ref(), window, cx));
                     continue;
                 }
                 Request::TaskMove { machine, why } => {

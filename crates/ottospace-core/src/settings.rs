@@ -143,6 +143,9 @@ pub struct Settings {
     /// stand for today's, e.g. `weekly/{year}-w{week}.md`. Made at the first item. Default: `todo.md`.
     #[serde(default)]
     pub todo_note: Option<String>,
+    /// Agents may read your open to-dos and suggest one (`todos`); only you add or tick. Default: false.
+    #[serde(default)]
+    pub agents_todos: Option<bool>,
     /// Retired: `notes_dir` names the folder over it. Still read, so a file that has it is not
     /// refused; a toast says what to set.
     #[serde(default)]
@@ -1364,6 +1367,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         transcribe_mic: _,
         notes_dir: _,
         todo_note: _,
+        agents_todos: _,
         projects_dir: _,
         repos_prs: _,
         wheel_to_apps: _,

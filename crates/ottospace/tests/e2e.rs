@@ -26498,6 +26498,62 @@ fn the_mcp_server_answers_a_tasks_agent_on_the_sockets_terms() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `projects` and `todos` for a task's agent: names and dates always, the to-dos only with `agents_todos`.
+/// One it suggests is in the note only after the user's click on its card.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_reads_the_to_dos_it_may_and_suggests_one_the_user_adds() {
+    let (root, record, env) = native_setup("agent-todos", &[], &[("FAKE_SAY_PASS", "1")]);
+    let home = root.join("home");
+    let (note, file) = (home.join("notes/todo.md"), home.join("settings.json"));
+    let project = home.join("notes/projects/night-shift");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("README.md"), "---\npriority: 1\n---\n# Night shift\n").unwrap();
+    std::fs::write(&note, "# Week\n- [ ] Write the rules\n- [x] Read the spec\n").unwrap();
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    // The user's own choice of `agents_todos`, off then on.
+    let run = |on: bool, settings: &mut Value| {
+        settings["agents_todos"] = json!(on);
+        std::fs::write(&file, settings.to_string()).unwrap();
+        launch_env("agent-todos", &env)
+    };
+    let otto = run(false, &mut settings);
+    let refused = otto.raw(&json!({"cmd": "todos"}).to_string());
+    let why = refused["error"].as_str().unwrap_or_default();
+    assert!(why.contains("agents_todos") && refused["todos"].is_null(), "{refused}");
+    drop(otto);
+    let otto = run(true, &mut settings);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
+    });
+    let ask = |request: Value| otto.raw(&request.to_string());
+    let told = otto.wait_for("the projects", |_| {
+        let told = ask(json!({"cmd": "projects"}));
+        told["projects"].as_array().is_some_and(|all| !all.is_empty()).then_some(told)
+    });
+    assert_eq!((&told["projects"][0]["name"], &told["projects"][0]["priority"]), (&json!("night-shift"), &json!(1)));
+    let open = ask(json!({"cmd": "todos"}));
+    assert_eq!(open["todos"], json!([{"text": "Write the rules", "under": "Week"}]), "{open}");
+    let mut suggest = json!({"cmd": "todos", "suggest": "Ask about the limit", "why": "the spec leaves it open"});
+    assert_eq!(ask(suggest.clone())["ok"], false, "no pass, no conversation to ask in");
+    suggest["pass"] = json!(pass);
+    let asked = ask(suggest);
+    assert_eq!(asked["status"], "pending", "{asked}");
+    let was = std::fs::read_to_string(&note).unwrap();
+    assert!(!was.contains("limit"), "only asked: {was}");
+    let add = format!("chat-todo:1:{}:add", asked["revision"]);
+    otto.user_click(at(otto.control(&add), 0.5, 0.5));
+    otto.wait_for("the to-do in the note", |_| {
+        std::fs::read_to_string(&note).unwrap().contains("- [ ] Ask about the limit").then_some(())
+    });
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Agent Permissions… (a web pane's ⋯): the user's keys and click change its profile's rule, ↵
 /// writes it to `web_profiles`, and Esc or a client's key writes nothing.
 #[test]
