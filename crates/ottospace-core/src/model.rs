@@ -8751,7 +8751,12 @@ pub(crate) fn short_title(title: &str) -> String {
 
 impl Model {
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.iter().chain(&self.side_rail.reading.pane).find(|p| p.id == id)
+        self.all_panes().find(|p| p.id == id)
+    }
+
+    /// Every pane there is, the side rail's too.
+    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
+        self.panes.iter().chain(&self.side_rail.reading.pane)
     }
 
     /// What the right drawer shows, and whether it has the keyboard.
@@ -10175,7 +10180,7 @@ impl Model {
         let zen = self.zen_before();
         let code = self.code_before();
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
-        let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
+        let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front_in(space)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
         let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
@@ -17050,7 +17055,7 @@ impl Model {
         self.settle_left();
         // The front task is one of the space's.
         for at in 0..self.spaces.len() {
-            let members = self.members(&self.spaces[at].of.clone());
+            let members = self.members_in(&self.spaces[at]);
             self.spaces[at].front = self.spaces[at].front.filter(|id| members.contains(id));
         }
         let done = |m: &Model, id: TaskId| m.tasks.get(id).is_some_and(|task| task.state == State::Done);
@@ -18294,7 +18299,11 @@ impl Model {
 
     /// Keeps each space's tabs side by side, in row order. The tab on show stays on show.
     pub(crate) fn regroup(&mut self) {
-        let ranks: Vec<usize> = self.tabs.iter().map(|tab| self.space_rank(&tab.space)).collect();
+        // `space_rank` of each, the row looked through once.
+        let places: std::collections::HashMap<&Owner, usize> =
+            self.spaces.iter().enumerate().map(|(at, s)| (&s.of, at)).collect();
+        let rank = |tab: &Tab| spaces::rank_at(&tab.space, places.get(&tab.space).copied());
+        let ranks: Vec<usize> = self.tabs.iter().map(rank).collect();
         if ranks.is_sorted() {
             return;
         }
