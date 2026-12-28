@@ -25,6 +25,12 @@
 {"shot": "menu"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"settle": 300}
+{"click": "machine-task:0"}
+{"settle": 600}
+{"shot": "new-task"}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"section": "machines"}
+{"settle": 300}
 {"click": "host-clone:0"}
 {"settle": 600}
 {"shot": "add-repo"}

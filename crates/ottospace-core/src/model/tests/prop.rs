@@ -2311,6 +2311,7 @@ const MAKERS: &[Make] = &[
         login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
     },
     |g| Action::HostClone { host: g.host_id() },
+    |g| Action::MachineNewTask { worker: g.worker_id() },
     |g| Action::HostOffers {
         remotes: (0..g.rng.below(4))
             .filter_map(|_| crate::clone::Remote::new("octo", g.rng.pick(&["app", "api", "App"])))
@@ -4695,6 +4696,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
             | Action::ProjectNewTask { .. }
+            | Action::MachineNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
@@ -8136,6 +8138,7 @@ impl Run {
                     | Action::RepoClick { .. }
                     | Action::RepoNewTask { .. }
                     | Action::ProjectNewTask { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::MarkGo { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }

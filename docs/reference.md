@@ -2471,7 +2471,8 @@ worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline, and under it its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
-row shows its tasks not done; again hides them. ⋯ or a right click opens its menu: Remove… asks (Remove or Keep), then forgets its key (and
+row shows its tasks not done; again hides them. **+ New task** on it, also New task… in its menu, opens the new-task
+box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
 tells it, if connected).
 
 **Machine providers.** Whatever makes your machines (a cloud's CLI, a script) gets a section of its own once
