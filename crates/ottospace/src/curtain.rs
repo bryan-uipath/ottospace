@@ -9,7 +9,7 @@
 //! nothing forward: the state's `curtain_guard` and `counts.curtain_fronts` say what it would.
 //! Its face (`rules::face`): where it is at a moment is the core's; this draws it on the prompt's
 //! display and asks for a frame only when the core says (`face::wake`), on a timer, at most 30 a
-//! second (`counts.curtain_frames`). With an agent in a listed repository it shows that repository's
+//! second (`counts.curtain_frames`; a city's slow turn has its own, `counts.curtain_steps`). With an agent in a listed repository it shows that repository's
 //! code city instead (`Model::curtain_shown`), named, on the prompt's display. A lift's
 //! wink, or its city, fades over the workspace, letting input through.
 
@@ -77,6 +77,8 @@ pub struct Answers {
     names: HashMap<String, String>,
     /// How far its city has turned: in the turn begun when, by how many degrees, as last drawn when.
     spun: Cell<(u64, f32, Option<Instant>)>,
+    /// Its steps drawn (`counts.curtain_steps`).
+    pub steps: Cell<u64>,
     /// Its next step is on a timer.
     spinning: Cell<bool>,
     /// Asks made (`counts.auth_asks`).
@@ -121,6 +123,7 @@ impl Default for Answers {
             take,
             names: HashMap::new(),
             spun: Cell::default(),
+            steps: Cell::new(0),
             spinning: Cell::new(false),
             asks: 0,
             covers: Vec::new(),
@@ -686,17 +689,22 @@ impl Workspace {
         base.relative().child(picture).child(dark).child(words).children((prompt > 0.).then_some(asks))
     }
 
-    /// How far its city has turned by this frame, in degrees; held as it was while it may not turn
-    /// (`Model::curtain_spins`), or fades.
+    /// How far its city has turned by this frame, in degrees: a step each `face::FRAME_MS`, however often
+    /// it is drawn; held as it was while it may not turn (`Model::curtain_spins`), or fades.
     pub(crate) fn curtain_yaw(&self) -> f32 {
         let (of, yaw, last) = self.curtain.spun.get();
         let Some(curtain) = self.model.curtain else { return yaw };
-        let yaw = if of == curtain.turn.since { yaw } else { 0. };
+        let (yaw, last) = if of == curtain.turn.since { (yaw, last) } else { (0., None) };
         let spins = self.model.curtain_spins(crate::dial::calm());
+        let since = last.filter(|_| spins).map(|last| last.elapsed());
+        if since.is_some_and(|since| since < Duration::from_millis(face::FRAME_MS)) {
+            return yaw;
+        }
         // A late frame turns it no further than a short one: never a jump.
-        let step = last.filter(|_| spins).map_or(0., |last| last.elapsed().as_secs_f32().min(0.1));
+        let step = since.map_or(0., |since| since.as_secs_f32().min(0.1));
         let yaw = (yaw + step * rules::turn::SPIN) % 360.;
         self.curtain.spun.set((curtain.turn.since, yaw, spins.then(Instant::now)));
+        self.curtain.steps.set(self.curtain.steps.get() + u64::from(since.is_some()));
         yaw
     }
 
@@ -709,6 +717,10 @@ impl Workspace {
             cx.background_executor().timer(Duration::from_millis(face::FRAME_MS)).await;
             let _ = this.update(cx, |this, cx| {
                 this.curtain.spinning.set(false);
+                // Unplugged, or lifted, since.
+                if !this.model.curtain_spins(crate::dial::calm()) {
+                    return;
+                }
                 let at = this.model.curtain_covers().iter().position(|cover| cover.prompt);
                 match at.and_then(|at| this.curtain.covers.get(at)).and_then(float_panel::Panel::handle) {
                     Some(handle) => cx.defer(move |cx| drop(handle.update(cx, |_, window, _| window.refresh()))),

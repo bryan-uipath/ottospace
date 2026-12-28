@@ -2184,9 +2184,13 @@ impl Workspace {
         let hints = self.home.clone();
         let mut drawn = self.city_drawn.borrow_mut();
         let made: Vec<(PaintJob, Option<Result<Made, String>>)> = self.city_painter.made.try_iter().collect();
+        let spins = self.model.curtain_spins(crate::dial::calm());
         for ((floor, key, ..), picture) in made {
             drawn.sent.remove(&key);
-            redraw = true;
+            // A step of the Curtain's turn is on its layer already: drawing it again here would ask for the
+            // next at once, and draw the main window too.
+            let step = spins && floor == Floor::Curtain && key.live && key.rise == 1000;
+            redraw |= !(step && drawn.presented.get(&floor).is_some_and(|last| last.dir == key.dir));
             // Skipped: a newer picture of that place was asked for.
             let Some(picture) = picture else { continue };
             if let (Ok(_), Some(place)) = (&picture, drawn.places.get_mut(&floor)) {
@@ -2323,10 +2327,8 @@ impl Workspace {
         // behind would show over a live layer of its own.
         let over_behind = matches!(at, At::Pane(pane) if behind_tab.is_some() && self.model.tab_of(pane) == behind_tab);
         self.city_glide_start(floor, at);
-        let mut view = self.eased_view(at, city.view);
-        if at == At::Curtain {
-            view.yaw += self.curtain_yaw();
-        }
+        let view = self.eased_view(at, city.view);
+        let view = if at == At::Curtain { view.orbited(self.curtain_yaw(), 0.) } else { view };
         let easing = self.city_easing(at);
         // Its camera moving: the user's drag of it that has moved, a reset easing back, or a
         // wheel or trackpad step under `WHEELING` ago (`city_wheel` draws again after it).
