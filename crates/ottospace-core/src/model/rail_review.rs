@@ -1047,6 +1047,19 @@ mod tests {
         m.update(Action::MarkSubmit.sent_by(Origin::User));
         let id = m.diff_comments[0].id;
         assert!(m.comments_send_takes());
+        // ⌘↵ is a field's only here: one left half typed in ottospace's window is not sent from this one.
+        key(&mut m, "j");
+        key(&mut m, "c");
+        assert_eq!(m.comments_go(), Some(Action::DiffCommentNow));
+        let mut there = m.mark_input.clone();
+        if let Some(MarkInput::Comment { pane, .. }) = &mut there {
+            *pane = 1;
+        }
+        let here = std::mem::replace(&mut m.mark_input, there);
+        assert_eq!(m.comments_go(), Some(Action::DiffCommentsSend));
+        assert!(m.update(Action::DiffCommentNow.sent_by(Origin::User)).is_empty() && m.compose.is_none());
+        m.mark_input = here;
+        m.update(Action::MarkCancel.sent_by(Origin::User));
         keys(&mut m, false);
         m.update(Action::Thread { pane: RAIL, thread: id, act: ThreadAct::Fold }.sent_by(Origin::User));
         assert_eq!(m.focused, panes.1);

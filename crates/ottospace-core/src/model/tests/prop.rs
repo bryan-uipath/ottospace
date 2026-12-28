@@ -3114,6 +3114,7 @@ const MAKERS: &[Make] = &[
         Action::ReviewPosted { outcome: posted.unwrap_or(failed) }
     },
     |_| Action::DiffCommentsSend,
+    |_| Action::DiffCommentNow,
     |_| Action::DiffCommentsDiscard,
     |_| Action::DiffCommentsUndo,
     |g| {

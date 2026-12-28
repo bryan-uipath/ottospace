@@ -2791,6 +2791,9 @@ pub enum Action {
     /// ⌘↵ in a viewer, or the tray's Send: the workspace's comments in one message to its agent
     /// (queued while it works), else the new-task box with them. Only the user's.
     DiffCommentsSend,
+    /// ⌘↵ in a comment's field: kept as ↵ does, and if the agent's it alone is sent (`DiffCommentsSend`), the
+    /// others left unsent. Only the user's.
+    DiffCommentNow,
     /// The tray's ×: the workspace's comments discarded, Undo offered a while. Only the user's.
     DiffCommentsDiscard,
     /// The tray's Undo: the discarded comments back. Only the user's.
@@ -4592,6 +4595,7 @@ impl Action {
             | Action::ProfileRulesPick { .. }
             | Action::ProfileRulesSave
             | Action::ProfileRulesClose
+            | Action::DiffCommentNow
             | Action::DiffCommentsSend => true,
             | Action::TaskTalk { .. }
             | Action::TaskCard { .. }
@@ -5391,6 +5395,7 @@ impl Action {
             | Action::PrThreadsPlaced { .. }
             | Action::ReviewPosted { .. }
             | Action::ThreadResolved { .. }
+            | Action::DiffCommentNow
             | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
@@ -9443,7 +9448,8 @@ impl Model {
                 Some(pr_post::SHELLS_ALONE)
             }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
-            Action::DiffCommentsSend
+            Action::DiffCommentNow
+            | Action::DiffCommentsSend
             | Action::DiffCommentsDiscard
             | Action::DiffCommentsUndo
             | Action::Thread { .. }
@@ -10358,7 +10364,11 @@ impl Model {
         // And who sees the comment being typed.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
-                && matches!(action, Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }));
+                && matches!(
+                    action,
+                    Action::DiffCommentNow
+                        | Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }
+                ));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.
@@ -12918,6 +12928,7 @@ impl Model {
             }
             Action::PrThreadsPlaced { pane, placed } => self.pr_threads_placed(pane, placed),
             Action::DiffCommentsSend => self.comments_send(effects),
+            Action::DiffCommentNow => self.comment_now(effects),
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
@@ -19748,6 +19759,7 @@ mod tests {
         Action::ReviewPosted { .. },
         Action::ThreadResolved { .. },
         Action::DiffCommentsSend,
+        Action::DiffCommentNow,
         Action::DiffCommentsDiscard,
         Action::DiffCommentsUndo,
         Action::Thread { .. },
@@ -20548,6 +20560,7 @@ mod tests {
             },
             Action::ReviewPosted { outcome: pr_post::Outcome::Failed { why: "no".into(), left: None } },
             Action::DiffCommentsSend,
+            Action::DiffCommentNow,
             Action::DiffCommentsDiscard,
             Action::DiffCommentsUndo,
             Action::Thread { pane: 1, thread: 1, act: threads::ThreadAct::Fold },
@@ -22248,6 +22261,7 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
+                    | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo
                     | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
@@ -33793,6 +33807,7 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::DiffCommentsSend
+                    | Action::DiffCommentNow
                     | Action::DiffCommentsDiscard
                     | Action::DiffCommentsUndo
                     | Action::Thread { .. } => Some(diff_comments::USERS_ALONE),
