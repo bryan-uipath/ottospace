@@ -1,15 +1,19 @@
-# An empty workspace closes once left: two made, one with a terminal, then Welcome.
+# An empty workspace closes once left: one with a terminal, then an empty one, then back to the first.
 {"env":{"OTTOSPACE_E2E_WINDOW":"1100x740"}}
 {"tree":"repos/app","files":40}
 {"cmd":"repo_add","path":"{ROOT}/repos/app"}
 {"until":"repos_bar.0"}
 {"cmd":"key","keys":"cmd-t","as":"user"}
+{"cmd":"key","keys":"escape","as":"user"}
 {"cmd":"key","keys":"cmd-d","as":"user"}
 {"sleep_ms":600}
-{"click":"rail:repos"}
-{"sleep_ms":400}
+{"cmd":"open_space","space":{"kind":"home"}}
+{"cmd":"key","keys":"cmd-t","as":"user"}
 {"cmd":"key","keys":"escape","as":"user"}
-{"cmd":"open_repo","path":"{ROOT}/repos/app"}
-{"sleep_ms":600}
-{"print":"spaces"}
+{"sleep_ms":1500}
+{"print":"workbooks"}
+{"shot":"empty"}
+{"cmd":"select_space","index":0}
+{"sleep_ms":2500}
+{"print":"workbooks"}
 {"shot":"left"}

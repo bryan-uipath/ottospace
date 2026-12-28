@@ -829,8 +829,26 @@ mod tests {
         let of = Owner::Workbook { id: book };
         m.spaces.push(crate::model::Space::new(of.clone()));
         assert_eq!(m.spent_spaces(), []);
-        m.spaces.iter_mut().filter(|space| space.of == of).for_each(|space| space.last = Some(1));
-        assert_eq!(m.spent_spaces(), [of]);
+        m.spaces.iter_mut().filter(|space| space.of == of).for_each(|space| space.seen = true);
+        assert_eq!(m.spent_spaces(), [of.clone()]);
+        // A window on its way there, and a question on show: it waits.
+        let (axis, tab_of) = (Right, Some(of.clone()));
+        m.new_window =
+            Some(crate::model::NewWindowWait { app: "Notes".into(), since: 0, axis, tab_of, tab: 0, beside: None });
+        assert_eq!(m.spent_spaces(), []);
+        m.new_window = None;
+        m.confirm = Some(crate::model::Confirm::default());
+        assert_eq!(m.spent_spaces(), []);
+        m.confirm = None;
+        // Bound to a task: with it, once done.
+        let task = m.tasks.add("plan".into(), 3, crate::tasks::State::NeedsYou);
+        m.workbooks.bind(book, Some(task));
+        m.spaces.iter_mut().filter(|space| space.of == of).for_each(|space| space.of = Owner::Task { id: task });
+        assert_eq!(m.spent_spaces(), []);
+        m.tasks.set_state(task, crate::tasks::State::Done);
+        assert_eq!(m.spent_spaces(), [Owner::Task { id: task }]);
+        m.close_spent_spaces(&mut Vec::new());
+        assert_eq!(m.workbooks.bound_to(task), None);
     }
 
     fn names(m: &Model) -> Vec<&str> {

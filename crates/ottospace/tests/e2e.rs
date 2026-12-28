@@ -411,7 +411,9 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
 fn ctrl_minus_goes_back_to_the_workspace_visited_before() {
     let otto = Otto::launch("go-back");
     for _ in 0..2 {
+        // A terminal in it: an empty one closes once left.
         plus(&otto);
+        otto.user_key("cmd-d");
     }
     otto.call(json!({"cmd": "split", "axis": "right"}));
     let selected =
@@ -464,7 +466,7 @@ fn the_back_button_goes_back_and_lists_the_spaces_back() {
     // Nothing back: a click stays.
     let before = selected(&otto.drawn());
     assert_eq!(selected(&otto.user_click(back())), before);
-    let made: Vec<Option<usize>> = (0..3).map(|_| selected(&plus(&otto))).collect();
+    let made: Vec<Option<usize>> = (0..3).map(|_| selected(&plus_terminal(&otto))).collect();
     let (first, second, third) = (made[0], made[1], made[2]);
     assert_ne!(first, second);
     assert!(first.is_some() && second.is_some() && third.is_some(), "{made:?}");
@@ -11903,6 +11905,8 @@ fn plus_makes_a_new_empty_workspace_each_time_back_after_a_restart_while_open() 
             (vec![1, 2], &json!({"leaf": 2}), &Value::Null)
         );
         assert_eq!(made["workbooks"][0]["open"], true);
+        // A terminal in it: an empty one closes once left.
+        otto.user_key("cmd-d");
         // Again: another, named apart. Nothing is "updated".
         let second = plus(&otto);
         assert_eq!(
@@ -11910,6 +11914,7 @@ fn plus_makes_a_new_empty_workspace_each_time_back_after_a_restart_while_open() 
             (vec!["Workspace 2".to_string(), "Workspace 3".to_string()], &Value::Null)
         );
         assert_eq!(row(&second).len(), 3, "{second}");
+        otto.user_key("cmd-d");
         // A third: nor does it save the tab on show.
         let third = plus(&otto);
         assert_eq!(
@@ -11972,6 +11977,11 @@ fn plus_makes_a_new_empty_workspace_each_time_back_after_a_restart_while_open() 
     );
     let made = plus(&otto);
     assert_eq!(names(&made), ["Workspace 2", "Workspace 3", "Workspace 4"]);
+    // Empty, it closes by itself once left; those with a terminal stay.
+    go_home(&otto);
+    otto.wait_for("the empty workspace gone", |o| {
+        (names(&o.call(json!({"cmd": "state"}))) == ["Workspace 2", "Workspace 4"]).then_some(())
+    });
 }
 
 /// The owner: "being able to re-order repos in the left pane". A repository's name drags to
@@ -28841,6 +28851,12 @@ fn go_home(otto: &Otto) -> Value {
 fn plus(otto: &Otto) -> Value {
     go_home(otto);
     otto.user_key("cmd-t")
+}
+
+/// `plus` with a terminal in it: an empty workspace closes once left.
+fn plus_terminal(otto: &Otto) -> Value {
+    plus(otto);
+    otto.user_key("cmd-d")
 }
 
 /// The user's ⌘T on Welcome, a new workspace.

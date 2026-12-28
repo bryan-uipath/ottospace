@@ -1079,7 +1079,7 @@ its setting and the control socket still say `workbook`.)
   time is up (× on the toast ends it at once). If a terminal in it runs a program, ×, ⌘⌃W and
   closing its last tab (⌘⇧W, the tab's ×) ask first, as ⌘Q does ("Close this workspace?": ↵
   closes it, with its Undo; Esc keeps it). A workspace bound to a task is the task's space: × hides
-  it. Only your own acts close one: a client's `hide_space` or `close_tab` leaves it listed, and no
+  it. But for an empty one, only your own acts close one: a client's `hide_space` or `close_tab` leaves it listed, and no
   client's step brings a closing one back or changes what its Undo keeps (its `select_tab`, a pane
   moved into or out of it, a close of its tab or pane: refused).
 - **Restart**: a workspace open when you quit comes back with the

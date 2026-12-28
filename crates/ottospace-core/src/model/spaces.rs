@@ -76,12 +76,15 @@ pub struct Space {
     /// it closes with its last pane, or once its tasks are done (`spent_spaces`).
     #[serde(skip)]
     pub(crate) from_task: bool,
+    /// It was on show once: an empty one never yet shown (a client's) does not close (`spent_spaces`).
+    #[serde(skip)]
+    pub(crate) seen: bool,
 }
 
 impl Space {
     pub(crate) fn new(of: Owner) -> Self {
         let from_task = matches!(of, Owner::Task { .. });
-        Space { of, hidden: false, last: None, joined: Vec::new(), front: None, placed: false, from_task }
+        Space { of, hidden: false, last: None, joined: Vec::new(), front: None, placed: false, from_task, seen: false }
     }
 }
 
@@ -244,6 +247,10 @@ impl Model {
     /// run: its row in Tasks opens it again); and an empty workspace, named or not, once it was on show (one
     /// a client makes waits for what it opens there).
     pub(crate) fn spent_spaces(&self) -> Vec<Owner> {
+        // A question on show may name a pane of one.
+        if self.confirm.is_some() {
+            return Vec::new();
+        }
         // Asked at every turn of the loop: the tasks and the tabs are looked through once.
         let done: HashSet<TaskId> = self.tasks.list.iter().filter(|t| !t.undone()).map(|t| t.id).collect();
         let over = |space: &&Space| {
@@ -253,7 +260,7 @@ impl Model {
                         && done.contains(id)
                         && space.joined.iter().all(|id| done.contains(id))
                 }
-                Owner::Workbook { id } => space.last.is_some() && !self.workbooks.closing(*id),
+                Owner::Workbook { id } => space.seen && !self.workbooks.closing(*id),
                 _ => false,
             };
             ended && space.of != *self.space()
@@ -279,8 +286,9 @@ impl Model {
                 self.workbooks.take(book);
             }
         }
-        // As `settle_selected` leaves it: none of them is one selected last.
-        self.last_spaces.retain(|of| !spent.contains(of));
+        // A done task is live still: `settle_selected` alone would keep its space as one selected last.
+        let last = std::mem::take(&mut self.last_spaces);
+        self.last_spaces = last.into_iter().filter(|of| !spent.contains(of) && self.owner_valid(of)).collect();
     }
 
     /// Nothing of the user's: an empty pane no window is to fill, a city, a conversation of the space's own tasks.
@@ -297,18 +305,24 @@ impl Model {
         }
     }
 
-    /// Something still needs it: an agent at work or to resume, an Undo, its name being typed, the
+    /// Something still needs it: an agent at work or to resume, an Undo, its name being typed, a window on its way, the
     /// new-task box pinned to it, comments or replies not sent.
     fn space_kept(&self, of: &Owner) -> bool {
         let needs = |id: &TaskId| {
             let offered = self.finish.offer.as_ref().is_some_and(|offer| offer.task == *id);
             offered || self.run_at_work(*id) || self.resume_left.contains(id)
         };
-        let named = match &self.mark_input {
-            Some(MarkInput::Workbook { workbook, .. }) => self.space_book(of).is_some_and(|book| book.id == *workbook),
-            _ => false,
-        };
+        let named = matches!(&self.mark_input, Some(MarkInput::Workbook { workbook, .. })
+            if self.space_book(of).is_some_and(|book| book.id == *workbook));
+        // A new window on its way there, or a dismissed task's tabs, its Undo offered.
+        let window = self.new_window.as_ref().is_some_and(|wait| match &wait.tab_of {
+            Some(to) => to == of,
+            None => self.tabs.iter().any(|tab| tab.id == wait.tab && tab.space == *of),
+        });
+        let dismissed = self.undo_offer.is_some() && self.unlinked.iter().any(|(.., home)| home == of);
         named
+            || window
+            || dismissed
             || self.members(of).iter().any(needs)
             || self.compose_space().as_ref() == Some(of)
             || self.diff_comments.iter().any(|c| c.space == *of && c.unsent())
@@ -843,7 +857,7 @@ impl Model {
         for space in &mut self.spaces {
             if space.of == of {
                 shown_again |= space.hidden;
-                (space.hidden, space.last) = (false, Some(id));
+                (space.hidden, space.last, space.seen) = (false, Some(id), true);
             }
             space.last = space.last.filter(|last| tabs.contains(&(space.of.clone(), *last)));
         }

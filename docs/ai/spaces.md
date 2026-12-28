@@ -78,7 +78,7 @@ need to persist by default. maybe we need a way to differentiate persisted vs no
   shows under the others in the section (`Workbooks::closing_rows`, state `workbooks_closing`),
   italic, `Closing` and Undo (`WorkbookReopen`, the user's alone; by click or label, the clock
   moved first as for the bar's), whatever the bar says since.
-- **Who.** Only the user's step closes one or keeps one: a client's `hide_space` or `close_tab`
+- **Who.** But for an empty one (below), only the user's step closes one or keeps one: a client's `hide_space` or `close_tab`
   leaves it listed (hidden, it comes back after a restart as an open one does; with no tab left
   it goes at quit, having no file), and its `WorkbookKeep` is refused (`USERS_ALONE`).
 - **Empty.** (the owner, 2026-12-28: empty ones "should close on their own too, since we don't have a way to
