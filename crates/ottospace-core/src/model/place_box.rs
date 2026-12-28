@@ -39,7 +39,10 @@ impl Model {
         // The user's own box, not in the editor: with tabs in panes a client's and ⌃G's are centred too, never placed.
         let own = self.compose_centred && !self.edits_compose();
         let here = || self.empty_place();
-        own && self.compose_centred() && self.compose_to.as_ref().is_some_and(|(tab, _)| here() == Some(*tab))
+        // Under the code view the place is not drawn: the box is centred over it.
+        own && !self.code_here()
+            && self.compose_centred()
+            && self.compose_to.as_ref().is_some_and(|(tab, _)| here() == Some(*tab))
     }
 
     /// The user's `action` takes the place or the view from the box at its foot (`beside_box`).

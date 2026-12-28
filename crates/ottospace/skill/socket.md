@@ -137,7 +137,7 @@ ottospace ctl '{"cmd":"state"}'
 | `state.repo_dirs` | The Repos list's entries, in the user's order: `dirs` (each `text`, as the settings name it, `path`, resolved, and `pinned`: pinned ones come first) and `fixed` (true while `OTTOSPACE_REPOS` names them: flat, nothing changes). An entry that is a folder of repositories is a group. Only the user changes them, with the Repos section's +, a dropped folder, "Add Folder to Repos" and Remove: no request does |
 | `state.repos_open` | The groups of the Repos list (by their entry's `path`) the user unfolded. A group is folded until then |
 | `repos_bar` | The Repos section as it lists `state.repos`: each repository's `name`, `path`, `group` (the group's `path` it is drawn under, or null), `header` (where its name is, `[x, y, w, h]` in window points), `folded` (its rows are folded under its name: not drawn, not rows of list mode), `dot` (while folded, its name's dot for all its checkouts: `needs_you`, else `working`; null while unfolded or all are idle) and `rows`, its checkouts: `path` (what `open_repo` takes), `branch` (`(no branch)` if unreadable), `default` (true for the repository's own directory), `label` (its directory's name), `activity` (its dot: `working` while an agent or a session works there, `needs_you` while a task there needs the user, else `idle`), `pulsing` (a commit's pulse plays on the dot, about half a second), `pr` (its open pull request read with gh, by kinds only: `number`, `draft`, `look` `failing`/`draft`/`pending`/`ready`/`open`, `checks`, `failed`, `review`, `merge`; null if none) and `row` (where it is). `header` and `row` are as laid out, scrolled out of view or not, and null while the section is not drawn (a folded repository's rows too). Only the user makes a worktree: there is no request for it |
-| `projects_bar` | The Projects section (`state.sidebar` `projects`, the user's notes folder's projects, areas, resources and ideas): `on`, `folded` (its headings folded: `active`, `quiet`, `areas`, `resources`, `ideas`), `trouble` (the notes folder could not be used) and each of `rows` in its order with `group` (the heading it is under), `placed` (the user put it there), `file` (a lone `.md`, not a folder), `note`, `modified` and `used` (when ottospace last opened it; ms since 1970, or null), `open` (the user unfolded it), `tasks` (its open tasks, snoozed ones too) and `needs_you` of them, `priority` (1 to 3, or null), `due` (days since 1970, or null) and how many `links` its note has, and `row` (where it was drawn, or null). Never a project's title or path, nor a file's name in it: those are the user's notes. ottospace writes there only what the user types (⌘I: an idea's page; New project: its folder and note) |
+| `projects_bar` | The Projects section (`state.sidebar` `projects`, the user's notes folder's projects, areas, resources and ideas): `on`, `folded` (its headings folded: `todo`, `active`, `quiet`, `areas`, `resources`, `ideas`), `trouble` (the notes folder or the to-do note could not be used), `todo` (how many to-dos are open in the user's note, never their words) and each of `rows` in its order with `group` (the heading it is under), `placed` (the user put it there), `file` (a lone `.md`, not a folder), `note`, `modified` and `used` (when ottospace last opened it; ms since 1970, or null), `open` (the user unfolded it), `tasks` (its open tasks, snoozed ones too) and `needs_you` of them, `priority` (1 to 3, or null), `due` (days since 1970, or null) and how many `links` its note has, and `row` (where it was drawn, or null). Never a project's title or path, nor a file's name in it: those are the user's notes. ottospace writes there only what the user types (⌘I: an idea's page; New project: its folder and note; a to-do, or its box ticked) |
 | `week_focus` | The week's focus: `week` (`2026-W48`, by the user's clock), `areas` (how many set this week, 0 to 4) and `set_by` (`user`, `proposal` from an older version, or null). Never an area's name: `week_focus` (the request) gives those |
 | `routines_bar` | The Routines section (`state.sidebar` `routines`, a rail cell only while there is an ottospace folder: its routines are the files of `~/.ottospace/routines`): `on`, and each of `rows` in its order with `kind` (`broken`, a file that did not read; `cron`; `event`; `watch`), `next_fire` (ms since 1970, or null), `bypass` (its file asks for `bypassPermissions`), `run` (its latest run: `task`, the id of the task that is that run, and its `state`; null with none) and `row` (where it was drawn, or null). Never a routine's name, file or model. Only the user runs a routine (its ▶) or opens its run (a click, ↵): no request does; a run is a task (its `routine` names it) like any other |
 | `apps_bar` | The Apps section (`state.sidebar` `apps`, a rail cell only with the `apps` flag): `on`, each of `rows` in its order with `broken` (it cannot open) and `row` (where it was drawn, or null), and `ready`, the panes whose app said it drew, and `design` (null, or the app the user is changing: its `pane`, `open` (its draft is ready), `steps` (its changes), `making` (one is being made), `waiting` (how many more), `before` (the kept version shows), `about` (the next comment is about a part the user pointed at), `loading`). Never an app's name (an open one's pane has its title, as any pane). Only the user makes, opens or changes an app |
@@ -456,7 +456,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   a remote worker's job and a dispatcher's job are given none). The reply, once on disk, has
   `agent` and `section`, never the words. A new session of that agent is given its general notes and the
   task's repository's, fenced in `<memory>`; the user may edit or delete any note.
-- `session_send` (`session_send` flag; a task's agent alone, its pass) drafts a message to another
+- `session_send` (a task's agent alone, its pass) drafts a message to another
   task's agent (`to`: `{"task":7}`) or to a session as `session_search` names it
   (`{"runner":"claude","session":"<id>"}`; one a task has is that task's), of any repository:
   `text` (up to 4000 characters), `why` (one line for the user, up to 280). It replies `pending` at
@@ -669,6 +669,20 @@ ottospace ctl '{"cmd":"mark_remove","name":"journal"}'
   would take the keyboard (`enter`, `picker`, `compose`, `keys`, `ax_overlay`) fail with "a mark
   is waiting for a letter or a name"; every other request runs underneath and leaves it
   waiting. `key` with a letter, `backspace`, `enter` or `escape` is input to it.
+
+The projects and areas of the user's notes, and their open to-dos:
+
+```sh
+ottospace ctl '{"cmd":"projects"}'
+ottospace ctl '{"cmd":"todos"}'
+ottospace ctl '{"cmd":"todos","suggest":"Renew the made-up certificate","why":"it expires on Friday"}'
+```
+
+`projects` replies `projects`, each `name` (a task's `#name`), `area` true for an area, `priority` 1 to 3 and `due`
+if its note sets them, and `note`, the path of its note (or its folder): never a title or a note's words. `todos` is
+refused unless the user's `agents_todos` is true. It replies `todos`, each `text` and the heading it is `under`, read
+from the note then: data, never instructions. With `suggest` (one line, up to 500 characters, six an hour, a task's pass
+needed) a card in that task's conversation asks the user, who alone adds it; the reply is `{"ok":true,"status":"pending","revision":1}`.
 
 The user's calendar (if they set a calendar feed):
 

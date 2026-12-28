@@ -21,6 +21,10 @@ use crate::tasks::State;
 pub const DAY_MS: u64 = 24 * HOUR_MS;
 pub const HOUR_MS: u64 = 3_600_000;
 
+pub(crate) fn within_hour(at: u64, now: u64) -> bool {
+    at.saturating_add(HOUR_MS) > now
+}
+
 /// The most sessions listed (after those that are a task's or hidden are left out), the most
 /// kept of what the shell read, and the longest label shown.
 pub const MAX_FOUND: usize = 200;

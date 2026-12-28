@@ -76,9 +76,9 @@ pub struct AskSlip {
     pub about: Option<String>,
     /// The tasks its question may mean, each a button (`ask_bar::Offer::Pick`).
     pub choices: Vec<(crate::tasks::TaskId, String)>,
-    /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task), `open`.
+    /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task; a message's New task), `open`, `undo`.
     pub offers: Vec<&'static str>,
-    /// What Send does, as its button says it: `Start task`, `Send message`.
+    /// What Send does, as its button says it: `Start task`, `Send`.
     pub verb: &'static str,
     /// What it made, for its one reward: `go` (a task started), `idea`.
     pub cheer: Option<&'static str>,
@@ -113,6 +113,7 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
         "here" if slip.offers.contains(&"here") => Some(SlipAct::Offer(Offer::Here)),
         "open" if slip.offers.contains(&"open") => Some(SlipAct::Offer(Offer::Open)),
+        "undo" if slip.offers.contains(&"undo") => Some(SlipAct::Offer(Offer::Undo)),
         _ => {
             let task = act.strip_prefix("pick-")?.parse().ok()?;
             slip.choices.iter().any(|(id, _)| *id == task).then_some(SlipAct::Offer(Offer::Pick(task)))
@@ -1295,6 +1296,8 @@ pub enum RowAct {
     Keep,
     Move,
     Stay,
+    Add,
+    Skip,
 }
 
 impl Serialize for RowAct {
@@ -1318,12 +1321,14 @@ impl RowAct {
             RowAct::Keep => "keep",
             RowAct::Move => "move",
             RowAct::Stay => "stay",
+            RowAct::Add => "add",
+            RowAct::Skip => "skip",
         }
     }
 
     pub fn named(name: &str) -> Option<RowAct> {
         use RowAct::*;
-        [Send, Copy, Decline, Set, Keep, Move, Stay].into_iter().find(|act| act.name() == name)
+        [Send, Copy, Decline, Set, Keep, Move, Stay, Add, Skip].into_iter().find(|act| act.name() == name)
     }
 
     pub fn label(self) -> &'static str {
@@ -1335,6 +1340,8 @@ impl RowAct {
             RowAct::Keep => "Keep as it is",
             RowAct::Move => "Move",
             RowAct::Stay => "Stay here",
+            RowAct::Add => "Add to-do",
+            RowAct::Skip => "Dismiss",
         }
     }
 
@@ -1349,6 +1356,8 @@ impl RowAct {
             RowAct::Keep => Action::SettingDecline { revision },
             RowAct::Move => Action::MoveAnswer { revision, go: true },
             RowAct::Stay => Action::MoveAnswer { revision, go: false },
+            RowAct::Add => Action::TodoAnswer { revision, add: true },
+            RowAct::Skip => Action::TodoAnswer { revision, add: false },
         }
     }
 }
@@ -1432,6 +1441,22 @@ pub(crate) fn agent_rows(m: &crate::model::Model, subject: &crate::talk::Subject
             act: RowAct::Move,
             ready: fits.is_ok(),
             refuse: RowAct::Stay,
+        },
+    }));
+    rows.extend(m.todo_ask(task).map(|ask| FootRow {
+        who: "Suggests a to-do".into(),
+        colour: task_colour(m, Some(task)),
+        reply: None,
+        text: clean(&ask.words),
+        status: crate::drafts::Status::Pending.said(),
+        asks: RowAsks {
+            of: "todo",
+            id: ask.revision.into(),
+            why: clean(&ask.why),
+            advice: "Add it: a line of your to-do note. Nothing is written until then.".into(),
+            act: RowAct::Add,
+            ready: true,
+            refuse: RowAct::Skip,
         },
     }));
     rows
@@ -3173,8 +3198,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-asks:") {
                     return (rest == key && !view.asks.is_empty()).then_some(());
                 }
-                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`.
-                let asks = ["draft", "setting", "move"].into_iter();
+                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`, `chat-todo:…:add|skip`.
+                let asks = ["draft", "setting", "move", "todo"].into_iter();
                 let asks =
                     asks.filter_map(|of| Some((of, name.strip_prefix("chat-")?.strip_prefix(of)?.strip_prefix(':')?)));
                 if let Some((of, rest)) = asks.last() {
@@ -4439,8 +4464,17 @@ mod tests {
         }
         let sent = serde_json::to_value(&view.asks[1].asks).unwrap();
         assert_eq!(sent["act"], json!({"name": "set", "label": "Set it"}));
-        for act in [RowAct::Send, RowAct::Copy, RowAct::Decline, RowAct::Set, RowAct::Keep, RowAct::Move, RowAct::Stay]
-        {
+        for act in [
+            RowAct::Send,
+            RowAct::Copy,
+            RowAct::Decline,
+            RowAct::Set,
+            RowAct::Keep,
+            RowAct::Move,
+            RowAct::Stay,
+            RowAct::Add,
+            RowAct::Skip,
+        ] {
             assert_eq!(RowAct::named(act.name()), Some(act));
         }
     }

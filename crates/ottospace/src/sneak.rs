@@ -557,6 +557,7 @@ impl Workspace {
                 let add = match what {
                     "project" => Add::Project,
                     "idea" => Add::Idea,
+                    "todo" => Add::Todo,
                     _ => Add::Folder,
                 };
                 self.row_menu_act(Action::ProjectAdd { add }, window, cx);
@@ -704,15 +705,27 @@ impl Workspace {
                     _ => None,
                 }
             }
-            // A file, folder or link under one, by its row in the list.
-            ("project-file" | "project-link", _) => {
+            // A file, folder or link under one, or a heading of the to-dos, by its row in the list.
+            ("project-file" | "project-link" | "todo-head", _) => {
                 let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
                 match row {
                     Some(ListRow::ProjectEntry(path)) => Some(Action::ProjectUnfold { path }),
                     Some(ListRow::ProjectFile(path)) => Some(Action::ProjectOpen { path, axis: Axis::Right }),
                     Some(ListRow::ProjectLink(path, at)) => Some(Action::ProjectLink { path, at, axis: Axis::Right }),
+                    Some(ListRow::TodoHead(head)) => Some(Action::TodoFold { head }),
                     _ => None,
                 }
+            }
+            // A to-do by its line.
+            ("todo", _) => name.parse().ok().map(|line| Action::TodoTick { line }),
+            // The to-do heading's words: its note, and a new item.
+            ("todo-note", _) => {
+                let path = self.model.projects.todos.note.clone();
+                path.map(|path| Action::ProjectOpen { path, axis: Axis::Right })
+            }
+            ("todo-new", _) => {
+                self.row_menu_act(Action::ProjectAdd { add: ottospace_core::projects::Add::Todo }, window, cx);
+                None
             }
             // Its ⋯, by the same: its menu, the keys on Archive.
             ("projects-menu" | "applet-menu", _) => {
@@ -799,6 +812,14 @@ impl Workspace {
             // The bug button's label: a report starts as by its click (the core refuses one not the user's).
             ("top", "bug") => {
                 self.error = self.bug_start(self.input, window, cx).err();
+                None
+            }
+            ("top", "code") => {
+                self.code_press(window, cx);
+                None
+            }
+            ("side-rail", _) => {
+                self.code_click(name, window, cx);
                 None
             }
             ("top", _) => {
