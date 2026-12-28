@@ -18,53 +18,53 @@ const MORE: [&str; 7] =
 const MAX_ABOUT: usize = 260;
 
 /// Commands run at once: each shows or arranges something, and its key takes it back.
-const QUICK: &[Command] = &[
-    Command::SplitRight,
-    Command::SplitDown,
-    Command::NewWebPage,
-    Command::Equalize,
-    Command::SwapLeft,
-    Command::SwapRight,
-    Command::SwapUp,
-    Command::SwapDown,
-    Command::NewTab,
-    Command::NextTab,
-    Command::PrevTab,
-    Command::FileExplorer,
-    Command::CodeCity,
-    Command::ReviewChanges,
-    Command::ShowChanges,
-    Command::ZoomOut,
-    Command::NextNeedsYou,
-    Command::GoHome,
-    Command::GoBack,
-    Command::GoForward,
-    Command::DrawerToggle,
-    Command::DrawerWide,
-    Command::DialToggle,
-    Command::SidebarToggle,
-    Command::SidebarPin,
-    Command::FillDisplay,
-    Command::ShowKeys,
-    Command::ShowNotices,
-    Command::EditSettings,
-    Command::Features,
-    Command::ColorTheme,
+const QUICK: &[(Command, &str)] = &[
+    (Command::SplitRight, "Split the pane right"),
+    (Command::SplitDown, "Split the pane down"),
+    (Command::NewWebPage, "Open a browser pane beside this one"),
+    (Command::Equalize, "Even out the splits"),
+    (Command::SwapLeft, "Swap with the pane on the left"),
+    (Command::SwapRight, "Swap with the pane on the right"),
+    (Command::SwapUp, "Swap with the pane above"),
+    (Command::SwapDown, "Swap with the pane below"),
+    (Command::NewTab, "Open a new tab"),
+    (Command::NextTab, "Go to the next tab"),
+    (Command::PrevTab, "Go to the tab before"),
+    (Command::FileExplorer, "Open the file explorer"),
+    (Command::CodeCity, "Open the code city"),
+    (Command::ReviewChanges, "Open the review of these changes"),
+    (Command::ShowChanges, "Show or hide the changed files"),
+    (Command::ZoomOut, "Zoom out, or back in"),
+    (Command::NextNeedsYou, "Go to the next task that needs you"),
+    (Command::GoHome, "Go to Welcome"),
+    (Command::GoBack, "Go back"),
+    (Command::GoForward, "Go forward"),
+    (Command::DrawerToggle, "Open or fold the conversation"),
+    (Command::DrawerWide, "Widen the conversation, or put it back"),
+    (Command::DialToggle, "Show or hide the agent dial"),
+    (Command::SidebarToggle, "Open or fold the sidebar"),
+    (Command::SidebarPin, "Pin or float the sidebar"),
+    (Command::FillDisplay, "Fill the whole display, or restore the window"),
+    (Command::ShowKeys, "Show the keys"),
+    (Command::ShowNotices, "Show past notices"),
+    (Command::EditSettings, "Open the settings"),
+    (Command::Features, "Open Features"),
+    (Command::ColorTheme, "Open the color themes"),
 ];
 
 /// Commands that wait for the user's yes: each closes, stops or covers something.
-const ASKED: &[Command] = &[
-    Command::ClosePane,
-    Command::CloseTab,
-    Command::HideSpace,
-    Command::PauseRoutines,
-    Command::DrawCurtain,
-    Command::BringBack,
+const ASKED: &[(Command, &str)] = &[
+    (Command::ClosePane, "Close this pane"),
+    (Command::CloseTab, "Close this tab"),
+    (Command::HideSpace, "Hide this task or workspace"),
+    (Command::PauseRoutines, "Pause or resume routines"),
+    (Command::DrawCurtain, "Draw the curtain"),
+    (Command::BringBack, "Bring all windows back"),
 ];
 
 /// Whether `command` runs with no yes first.
 pub(super) fn quick(command: Command) -> bool {
-    QUICK.contains(&command)
+    QUICK.iter().any(|(quick, _)| *quick == command)
 }
 
 /// Whether `command` closes what has the focus.
@@ -77,9 +77,15 @@ fn id(command: Command) -> String {
     serde_json::to_value(command).ok().and_then(|id| id.as_str().map(str::to_string)).unwrap_or_default()
 }
 
+/// What `command` does, for the card to ask: `Split the pane right`.
+fn plain(command: Command) -> &'static str {
+    let said = QUICK.iter().chain(ASKED).find(|(known, _)| *known == command);
+    said.map_or(command.name(), |(_, said)| said)
+}
+
 /// The command `name` names, if Ask runs it.
 pub(super) fn command(name: &str) -> Option<Command> {
-    QUICK.iter().chain(ASKED).copied().find(|command| id(*command) == name)
+    QUICK.iter().chain(ASKED).map(|(command, _)| *command).find(|command| id(*command) == name)
 }
 
 pub(super) fn settable() -> impl Iterator<Item = &'static str> {
@@ -177,7 +183,7 @@ impl Model {
             said.push_str(&format!("{key} = {now}: {}\n", about(key)));
         }
         said.push_str("commands:\n");
-        for command in QUICK.iter().chain(ASKED) {
+        for (command, _) in QUICK.iter().chain(ASKED) {
             // A toggle says how it stands, so "hide the sidebar" never opens it.
             let now = match command {
                 Command::SidebarToggle if self.sidebar().is_some() => " Open now.",
@@ -321,12 +327,18 @@ impl Model {
                 // Which one: the folder it is in, under what it does.
                 let pane = at.filter(|_| *command == Command::ClosePane).and_then(|id| self.pane(id));
                 let folder = pane.and_then(|pane| pane.cwd.as_deref()).map(|cwd| format!("\nIt is in {cwd}"));
-                (command.name().into(), format!("{}{}", command.description(), folder.unwrap_or_default()))
+                (plain(*command).into(), format!("{}{}", command.description(), folder.unwrap_or_default()))
             }
             Decision::Windows(intent) => {
+                let on = |region: Option<Region>| match region {
+                    Some(Region::Left) => " to the left",
+                    Some(Region::Right) => " to the right",
+                    Some(Region::Full) => " to the full screen",
+                    _ => "",
+                };
                 let what = match intent {
-                    Intent::Open { app, .. } => format!("Open {app}"),
-                    Intent::Place { app, .. } => format!("Move {app}"),
+                    Intent::Open { app, region } => format!("Open {app}{}", on(*region)),
+                    Intent::Place { app, region } => format!("Move {app}{}", on(Some(*region))),
                     Intent::Tile { apps } => format!("Tile {}", apps.join(" and ")),
                     Intent::Undo => "Undo the last move".into(),
                 };
