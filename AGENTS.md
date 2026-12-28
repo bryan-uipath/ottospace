@@ -146,7 +146,7 @@ Design note: `docs/ai/attention/plan.md`.
   `DEVELOPMENT.md`.
 - **Growth test**, part of `cargo test` (`crates/ottospace-core/tests/growth.rs`): one key and one draw of
   the new-task box, with each of the user's lists (workspaces, tasks, worktrees, skills, tabs) four times as long:
-  a cost that grows as its square fails. A new list of the user's that a key or every step walks joins `lists`.
+  a cost that grows as its square fails, workspaces and tasks together too. A new list of the user's that a key or every step walks joins `lists`.
 - **Outer loop:** `scripts/web-bundle && cargo e2e`. Launches the web bundle's app (one older than the
   build fails the test) and drives it over the control socket
   (`crates/ottospace/tests/e2e.rs`). Use it for anything the core cannot prove: drawing, layout

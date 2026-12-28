@@ -24,8 +24,10 @@ use ottospace_core::caret::{Caret, Pointer};
 use ottospace_core::diff::Sign;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
+use ottospace_core::layers::Layer;
 use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::editor::DRAFT;
+use ottospace_core::model::pr_post::On;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::rail_review::{RAIL, Reads};
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
@@ -844,12 +846,16 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whol
             match found {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
-                    let owners = head
+                    let (owners, layers) = head
                         .as_deref()
                         .filter(|_| !base.layers.is_empty())
-                        .and_then(|head| crate::stack_owners::of(&top, base, head, rel, &patch))
+                        .map(|head| {
+                            // Git could not say: a step of no one's, so no line is taken for a pull request's.
+                            let of = crate::stack_owners::of(&top, base, head, rel, &patch);
+                            of.unwrap_or_else(|| (Vec::new(), vec![Layer::default()]))
+                        })
                         .unwrap_or_default();
-                    (read, Some(Loaded::Diff(review::Patch { head, owners, ..patch }, marks)))
+                    (read, Some(Loaded::Diff(review::Patch { head, owners, layers, ..patch }, marks)))
                 }
                 read => read,
             }
@@ -1104,7 +1110,9 @@ fn comment_at(c: &DiffComment, texts: &[String], patch: Option<&review::Patch>) 
     let rows = kept.iter().map(|at| patch.rows[*at].clone()).collect();
     let fewer: Vec<String> = kept.iter().filter_map(|at| texts.get(*at).cloned()).collect();
     let was = c.rows.map(|row| kept.partition_point(|at| *at < row as usize) as u32);
-    let at = comment_on(c, was, &fewer, Some(&review::Patch { rows, head: patch.head.clone(), ..Default::default() }));
+    let (head, layers) = (patch.head.clone(), patch.layers.clone());
+    let few = review::Patch { rows, head, layers, ..Default::default() };
+    let at = comment_on(c, was, &fewer, Some(&few));
     // One on such a line alone.
     at.map(|at| at.map(|n| kept[n as usize] as u32)).or_else(|| comment_on(c, c.rows, texts, Some(patch)))
 }
@@ -1122,9 +1130,19 @@ fn comment_on(c: &DiffComment, was: [u32; 2], texts: &[String], patch: Option<&r
         let same = patch.zip(c.lines).and_then(|(patch, lines)| quoted_at(&c.quote, lines, patch, texts));
         return same.or_else(|| anchor(&c.quote, texts, was));
     }
-    let there = c.spot.as_ref().zip(patch).filter(|(spot, patch)| patch.head.as_ref() == Some(&spot.of.head));
-    match there.and_then(|(spot, patch)| Some((spot.lines?, patch))) {
-        Some((lines, patch)) => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
+    // Its lines are its own pull request's: a whole stack's are other ones.
+    let there = c.spot.as_ref().zip(patch).and_then(|(spot, patch)| {
+        let (lines, head) = (spot.lines?, Some(&spot.of.head));
+        if patch.layers.is_empty() {
+            let its = patch.head.as_ref() == head;
+            return its.then(|| ottospace_core::pr_threads::rows_of(lines, &patch.rows));
+        }
+        let its = |layer: &Layer| (layer.number, layer.head.as_ref()) == (Some(spot.of.number), head);
+        let at = patch.layers.iter().position(|layer| its(layer) && layer.path == spot.path)?;
+        Some(ottospace_core::layers::rows_of(&patch.rows, &patch.layers, at, lines))
+    });
+    match there {
+        Some(at) => at,
         // Alone among the lines of its hunks: the whole file has many a `}`.
         None => {
             let held = |(at, text): (usize, &String)| match patch {
@@ -2640,12 +2658,7 @@ impl Workspace {
                         open: core.map(open_folds).unwrap_or_default(),
                         turn: act(|pane, at| Action::DiffFold { pane, at: Some(at) }),
                         go: act(|pane, at| Action::DiffMoved { pane, at }),
-                        // In a window of its own: no label of sneak mode there.
-                        controls: if id == RAIL && !crate::ask_panel::test_run() {
-                            Default::default()
-                        } else {
-                            self.controls.clone()
-                        },
+                        controls: self.controls.clone(),
                     };
                     diff_rows(
                         id,
@@ -2895,7 +2908,7 @@ impl Workspace {
 
     /// Comments on their way. From the second display's diff, what asks more first (the new-task box, "Submit
     /// review?") is in ottospace's window: it comes forward.
-    fn tray_go(&mut self, action: Action, by: Origin, window: &Window, cx: &mut Context<Self>) {
+    pub(crate) fn tray_go(&mut self, action: Action, by: Origin, window: &Window, cx: &mut Context<Self>) {
         let (review, composing) = (action == Action::ReviewSubmit, self.model.compose.is_some());
         self.dispatch(action, by, window, cx);
         let asks = if review { self.model.confirm.is_some() } else { !composing && self.model.compose.is_some() };
@@ -2905,7 +2918,7 @@ impl Workspace {
     }
 
     /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.
-    fn comment_tray(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn comment_tray(&self, id: PaneId, cx: &mut Context<Self>) -> gpui::Div {
         let comments = self.model.space_comments();
         let n = comments.len();
         let mut files: Vec<&str> = Vec::new();
@@ -2917,9 +2930,11 @@ impl Workspace {
         }
         let said = format!("{} · {}", counted(n), files.join(" · "));
         let go = if self.model.comments_reach_agent() { "Send to agent ⌘↵" } else { "New task with them ⌘↵" };
-        let send = tray_button(go, true, &self.marks, crate::Mark::CommentTray(0)).on_click(
-            cx.listener(|this, _, window, cx| this.tray_go(Action::DiffCommentsSend, this.input, window, cx)),
-        );
+        let send = tray_button(go, true, &self.marks, crate::Mark::CommentTray(0))
+            .child(self.controls.mark(format!("tray:send:{id}")))
+            .on_click(
+                cx.listener(|this, _, window, cx| this.tray_go(Action::DiffCommentsSend, this.input, window, cx)),
+            );
         let discard = tray_button("×", false, &self.marks, crate::Mark::CommentTray(1)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsDiscard, this.input, window, cx))),
         );
@@ -2945,14 +2960,23 @@ impl Workspace {
 
     /// The tray's part for a pull request (`pr_post`): how many wait for it and Submit review, or
     /// that they are on their way.
-    fn review_tray(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn review_tray(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let row = || div().flex().flex_none().items_center().gap_2().text_color(rgb(theme::TEXT));
-        if let Some(going) = &self.model.posting {
-            return Some(row().child(format!("Posting {} to PR #{}…", going.counted(), going.of.number)));
+        if let [going, rest @ ..] = &self.model.posting[..] {
+            let then = rest.iter().map(|next| format!("#{}", next.of.number)).collect::<Vec<_>>().join(", ");
+            let then = if then.is_empty() { then } else { format!(" then {then}") };
+            return Some(row().child(format!("Posting {} to PR #{}…{then}", going.counted(), going.of.number)));
         }
-        let drafts = self.model.review_drafts()?;
-        let said = format!("{} for PR #{}", drafts.count(), drafts.of.number);
-        let submit = tray_button("Submit review…", true, &self.marks, crate::Mark::CommentTray(3))
+        let (said, submit) = match &self.model.review_drafts_in(Some(id))[..] {
+            [] => return None,
+            [one] => (format!("{} for PR #{}", one.count(), one.of.number), "Submit review…"),
+            all => {
+                let n: usize = all.iter().map(|one| one.count()).sum();
+                (format!("{n} for {} PRs", all.len()), "Submit reviews…")
+            }
+        };
+        let submit = tray_button(submit, true, &self.marks, crate::Mark::CommentTray(3))
+            .child(self.controls.mark(format!("tray:submit:{id}")))
             .on_click(cx.listener(|this, _, window, cx| this.tray_go(Action::ReviewSubmit, this.input, window, cx)));
         let discard = tray_button("Discard", false, &self.marks, crate::Mark::CommentTray(4)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ReviewDiscard, this.input, window, cx))),
@@ -3083,16 +3107,32 @@ impl Workspace {
             let resolve = on.filter(|c| self.model.resolves(c)).and_then(|c| c.github.as_ref());
             let resolve = resolve.map(|on| if on.resolved { "Reopen" } else { "Resolve" });
             let write = on.is_some_and(|c| self.model.written_up(id, c).is_some());
+            // Who it is for, until it is sent: a click on it, as ⇥, is the next.
+            let to = on.filter(|c| !c.shared() && self.model.seen_by(id, c.id).len() > 1).map(|c| {
+                let pr = c.spot.as_ref().map(|spot| spot.of.number);
+                let next = self.model.seen_next(id, c.id, c.to, pr);
+                let word = div().flex().flex_none().gap(px(5.)).text_color(rgb(colour(c.to)));
+                let word = word.child(format!("→ {}", named(c.to, pr)));
+                button(TO, word.when(keys && room >= KEYS_ROOM, |d| d.child(key("⇥")))).on_click(act(next))
+            });
             let row = || div().flex().items_center().gap(gap).whitespace_nowrap();
             let reply = button(0, reply).on_click(act(ThreadAct::Reply));
+            // Little room: beside the box, or the last action is cut off.
+            let (beside, first) = if narrow { (to, None) } else { (None, to) };
             let actions = row()
+                .children(first)
                 .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
                 .children(close.map(|word| button(2, hint(word, "x")).on_click(act(ThreadAct::Close))))
                 .children(write.then(|| button(7, hint("Write up", "gp")).on_click(act(ThreadAct::WriteUp))))
                 .children(resolve.map(|word| button(6, hint(word, "R")).on_click(act(ThreadAct::Resolve))))
                 .children(more.map(|more| div().text_color(rgb(theme::MUTED)).child(more)));
             return match narrow {
-                true => div().flex().flex_col().gap(px(2.)).child(reply.flex_none()).child(actions.overflow_hidden()),
+                true => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(row().flex_none().child(reply).children(beside))
+                    .child(actions.overflow_hidden()),
                 false => row().child(reply).child(actions.flex_none()),
             };
         };
@@ -3101,13 +3141,15 @@ impl Workspace {
         } else {
             "Comment"
         };
-        let all = if typed.shared { vec![typed.to] } else { self.model.audiences(id, thread) };
-        let pr = self.model.viewer_posts_to(id);
-        let each = all.into_iter().map(|to| {
-            let on = to == typed.to;
-            let word = div().text_color(rgb(if on { colour(to) } else { theme::MUTED })).child(named(to, pr));
-            button(3 + to as u8, word.when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD)))
-                .on_click(act(ThreadAct::To(to)))
+        let now = ThreadAct::shows(typed.to, typed.pr);
+        let all = if typed.shared { vec![now] } else { self.model.seen_by(id, thread) };
+        let each = all.into_iter().enumerate().map(|(at, on)| {
+            let (to, pr) = on.shown().unwrap_or_default();
+            let lit = on == now;
+            let word = div().text_color(rgb(if lit { colour(to) } else { theme::MUTED })).child(named(to, pr));
+            let word = word.when(lit, |d| d.font_weight(gpui::FontWeight::SEMIBOLD));
+            // The first pull request is the third: 5; the others after every other button.
+            button(if at < 3 { 3 + at as u8 } else { 7 + at as u8 }, word).on_click(act(on))
         });
         let editor = self.model.edits_comment();
         let seen = match typed.to {
@@ -3240,11 +3282,15 @@ impl Workspace {
         Some(Action::DiffCommentQuote { pane, rows, quote, lines, on })
     }
 
-    /// `rows` as lines of the pull request viewer `pane`'s diff is, where it ends at its commit.
-    fn rows_on(&self, pane: PaneId, rows: [u32; 2]) -> Option<ottospace_core::pr_threads::Lines> {
-        let of = self.model.viewer_pr(pane)?;
+    /// `rows` as lines of the pull request viewer `pane`'s diff is, where it ends at its commit; on a whole stack,
+    /// of each that has them.
+    fn rows_on(&self, pane: PaneId, rows: [u32; 2]) -> Option<On> {
         let Body::Diff(patch, _) = &self.viewers.get(&pane)?.body else { return None };
-        (patch.head.as_ref() == Some(&of.head)).then(|| ottospace_core::pr_threads::spot(&patch.rows, rows))?
+        if !patch.layers.is_empty() {
+            return Some(On::Stack(ottospace_core::layers::places(&patch.rows, rows, &patch.layers)));
+        }
+        self.model.viewer_pr(pane).filter(|of| patch.head.as_ref() == Some(&of.head))?;
+        ottospace_core::pr_threads::spot(&patch.rows, rows).map(On::Pr)
     }
 
     /// `Effect::CommentsAnchor`: where viewer `pane`'s comments, and its pull request's threads, are
@@ -3326,9 +3372,9 @@ impl Workspace {
             .filter(|to| {
                 let was = self.model.diff_comments.iter().find(|c| c.id == to.id);
                 was.is_some_and(|c| {
-                    let spot = self.model.comment_spot(pane, to.on);
+                    let spots = self.model.comment_spots(pane, to.on.as_ref());
                     let moved = to.rows != Some(c.rows) || c.outdated || to.lines != c.lines;
-                    moved || (c.spot != spot && (!c.for_pr() || to.on.is_some()))
+                    moved || c.found_at(spots) != (c.spot.clone(), c.spots.clone())
                 })
             })
             .collect();
@@ -3349,13 +3395,13 @@ impl Workspace {
             div().text_color(rgb(theme::MUTED)).child(keys).into_any_element()
         } else if picked.is_some() {
             div().text_color(rgb(theme::MUTED)).child("c comments on the selection · esc ends it").into_any_element()
-        } else if let Some(review) = self.review_tray(cx) {
-            let agents = (!self.model.space_comments().is_empty()).then(|| self.comment_tray(cx));
+        } else if let Some(review) = self.review_tray(id, cx) {
+            let agents = (!self.model.space_comments().is_empty()).then(|| self.comment_tray(id, cx));
             let gap = agents.is_none().then(|| div().flex_1());
             let row = div().flex().flex_1().min_w_0().gap_2().children(agents).child(review);
             row.children(self.comments_back(cx)).children(gap).into_any_element()
         } else if !self.model.space_comments().is_empty() {
-            self.comment_tray(cx).children(self.comments_back(cx)).into_any_element()
+            self.comment_tray(id, cx).children(self.comments_back(cx)).into_any_element()
         } else if let Some(gone) = self.model.space_discarded() {
             let said = format!("{} closed", counted(gone.count));
             div()
@@ -3519,7 +3565,7 @@ impl Workspace {
                 .filter_map(|id| Some((id.to_string(), serde_json::json!(at(crate::Mark::ThreadChip(id))?))))
                 .collect();
             Some(serde_json::json!({
-                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "write_up": foot(7), "agent": foot(3), "note": foot(4), "pr": foot(5), "chips": chips,
+                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "write_up": foot(7), "agent": foot(3), "note": foot(4), "pr": foot(5), "pr_next": foot(10), "to": foot(TO), "chips": chips,
             }))
         };
         let all: serde_json::Map<String, serde_json::Value> = self
@@ -4268,6 +4314,9 @@ impl Label {
             .when(!self.state.is_empty(), |d| d.child(div().text_color(rgb(theme::MUTED)).child(self.state.clone())))
     }
 }
+
+/// The button of who a comment not sent is for.
+const TO: u8 = 32;
 
 /// The agent, as a thread names it.
 const AGENT: &str = "Agent";
@@ -5611,13 +5660,9 @@ mod tests {
     }
 
     /// A comment over an edited moved line quotes the file's own lines: found with the move said or not.
-    #[test]
-    fn a_comment_over_an_edited_moved_line_stays_on_it() {
-        let plain = review::parse("@@ -0,0 +1,3 @@\n+/// Made up.\n+pub fn a() {\n+}\n").whole();
-        let mut said = plain.clone();
-        let was = review::Row::Line { sign: Sign::Removed, old: None, new: None, text: "fn a() {".into() };
-        said.rows.insert(1, was);
-        let mut c = DiffComment {
+    /// A comment kept on the first two lines of a made-up diff.
+    fn written() -> DiffComment {
+        DiffComment {
             id: 1,
             space: ottospace_core::model::spaces::Owner::Home,
             path: "/w/a.rs".into(),
@@ -5638,12 +5683,56 @@ mod tests {
             tour: false,
             github: None,
             spot: None,
-        };
+            spots: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_comment_over_an_edited_moved_line_stays_on_it() {
+        let plain = review::parse("@@ -0,0 +1,3 @@\n+/// Made up.\n+pub fn a() {\n+}\n").whole();
+        let mut said = plain.clone();
+        let was = review::Row::Line { sign: Sign::Removed, old: None, new: None, text: "fn a() {".into() };
+        said.rows.insert(1, was);
+        let mut c = written();
         let at = |c: &DiffComment, patch: &review::Patch| comment_at(c, &diff_texts(&patch.rows), Some(patch));
         assert_eq!((at(&c, &said), at(&c, &plain)), (Some([0, 2]), Some([0, 1])));
         // On what the line was, alone: there while it is.
         (c.quote, c.rows, c.lines) = (vec!["-fn a() {".into()], [1, 1], None);
         assert_eq!((at(&c, &said), at(&c, &plain)), (Some([1, 1]), None));
+    }
+
+    /// On a whole stack a pull request's comment is on its own line of it, never one that has its number or reads the same.
+    #[test]
+    fn a_pull_requests_comment_is_on_its_own_line_of_the_whole_stack() {
+        let layer = |number: u32, patch: &str| Layer {
+            number: Some(number),
+            patch: review::parse(patch),
+            path: "a.rs".into(),
+            head: Some(number.to_string()),
+        };
+        // a } b c › x a } y } b c › x a } y b c: #2 takes the second brace, and `c`.
+        let layers = vec![
+            layer(1, "@@ -0,0 +1 @@\n+x\n@@ -2,0 +4,2 @@\n+y\n+}\n"),
+            layer(2, "@@ -5 +4,0 @@\n-}\n@@ -7 +5,0 @@\n-c\n"),
+        ];
+        let whole = review::parse("@@ -1,4 +1,5 @@\n+x\n a\n }\n+y\n b\n-c\n");
+        let whole = review::Patch { head: Some("2".into()), layers, ..whole };
+        let at = |number: u32, head: &str, line: (Side, u32), quote: &str| {
+            let of = ottospace_core::model::pr_comments::Of {
+                root: "/w".into(),
+                slug: "o/app".into(),
+                number,
+                head: head.into(),
+            };
+            let lines = Some([line; 2]);
+            let spot = ottospace_core::model::pr_post::Spot { of, path: "a.rs".into(), lines, text: None };
+            let c = DiffComment { to: Audience::Pr, quote: vec![quote.into()], spot: Some(spot), ..written() };
+            comment_at(&c, &diff_texts(&whole.rows), Some(&whole))
+        };
+        assert_eq!(at(2, "2", (Side::Left, 7), "-c"), Some([6, 6]));
+        assert_eq!(at(1, "1", (Side::Right, 3), " }"), Some([3, 3]));
+        assert_eq!(at(1, "1", (Side::Right, 5), " }"), None, "gone from the whole, though another reads the same");
+        assert_eq!(at(1, "0", (Side::Right, 9), "+y"), Some([4, 4]), "pushed to since: by what it quotes");
     }
 
     #[test]

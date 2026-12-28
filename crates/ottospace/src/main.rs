@@ -6217,7 +6217,7 @@ impl Workspace {
         if let Some(confirm) = &self.model.confirm {
             let why = match () {
                 _ if confirm.destroys() => ottospace_core::repos::DELETE_USERS,
-                _ if confirm.review.is_some() => ottospace_core::model::pr_post::USERS_ALONE,
+                _ if !confirm.review.is_empty() => ottospace_core::model::pr_post::USERS_ALONE,
                 _ => CONFIRM_UP,
             };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
@@ -8907,6 +8907,23 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         self.tell_compose_context(cx);
         self.dispatch(Action::ProjectNewTask { path }, self.input, window, cx);
+    }
+
+    /// The box is about to open: the repositories as they are now, for `>name`; what is open, for `^name`.
+    pub(crate) fn read_for_box(&mut self, cx: &mut Context<Self>) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+    }
+
+    /// A machine's + New task: the box with it picked (`Action::MachineNewTask`), as ⌘N reads the repositories first.
+    pub(crate) fn machine_new_task(
+        &mut self,
+        worker: ottospace_core::workers::WorkerId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.read_for_box(cx);
+        self.dispatch(Action::MachineNewTask { worker }, self.input, window, cx);
     }
 
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
@@ -13921,7 +13938,7 @@ impl Render for Workspace {
             .children(self.render_slot_dialog(cx))
             .children(self.render_pairing_dialog(cx))
             .children(self.render_week_focus(cx))
-            .children(self.model.sneak.as_ref().map(sneak::labels))
+            .children(self.model.sneak.as_ref().map(|sneak| sneak::labels(sneak, None)))
             .children(self.model.picker.as_ref().map(|picker| self.render_picker(picker, cx)))
             .children(self.model.palette.as_ref().map(|palette| self.render_palette(palette, cx)))
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))

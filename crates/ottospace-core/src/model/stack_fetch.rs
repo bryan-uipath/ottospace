@@ -98,6 +98,7 @@ impl Model {
         missing: Vec<String>,
         refs: Vec<String>,
         behind: Vec<usize>,
+        effects: &mut Vec<Effect>,
     ) {
         if self.pr_stack(&root).as_ref() != Some(&stack) {
             return;
@@ -114,15 +115,23 @@ impl Model {
             self.picks.entry(root.clone()).or_insert_with(|| Pick { branch, ..Default::default() });
             self.change_again(&root);
         }
+        // Its comments may be a pull request's now.
+        let whole =
+            |view: &crate::viewer::Viewer| view.base.as_ref().is_some_and(|b| b.root == root && !b.layers.is_empty());
+        let on: Vec<_> = self.viewers.iter().filter(|(_, view)| whole(view)).map(|(pane, _)| *pane).collect();
+        on.into_iter().for_each(|pane| self.comments_find(pane, effects));
     }
 
     /// The whole stack's pull requests that lack their parent's last commit, each with it: `#1712 is behind #1711`.
     pub fn prs_behind(&self, root: &str) -> Vec<(u32, u32)> {
-        let (Some(held), Some(line)) = (self.stacks_held.get(root), self.whole_at(root)) else { return Vec::new() };
-        if self.pr_stack(root).as_ref() != Some(&held.stack) {
-            return Vec::new();
-        }
-        held.behind.iter().filter_map(|at| Some((line.get(at + 1)?.0, line.get(*at)?.0))).collect()
+        self.behind(root).unwrap_or_default()
+    }
+
+    /// The same; none: the stack as it is now is not checked yet.
+    pub(super) fn behind(&self, root: &str) -> Option<Vec<(u32, u32)>> {
+        let (held, line) = (self.stacks_held.get(root)?, self.whole_at(root)?);
+        let now = self.pr_stack(root).as_ref() == Some(&held.stack);
+        now.then(|| held.behind.iter().filter_map(|at| Some((line.get(at + 1)?.0, line.get(*at)?.0))).collect())
     }
 
     /// The whole stack's `line` as its diffs hold it: a commit not here is empty, so they are read again once it is.

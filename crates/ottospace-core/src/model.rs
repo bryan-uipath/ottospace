@@ -267,8 +267,8 @@ pub struct Confirm {
     /// Not the quit question: "Close <task>'s workspace?" for this task's Done, whose workspace's
     /// terminals in `running` end with it.
     pub done: Option<TaskId>,
-    /// Not the quit question: "Submit review to PR #7?" (`pr_post`): yes posts it.
-    pub review: Option<pr_post::Submission>,
+    /// Not the quit question: "Submit review to PR #7?" (`pr_post`): yes posts it; a stack's, each its own. None: empty.
+    pub review: Vec<pr_post::Submission>,
     /// The quit question's agents quitting stops, by their conversation's name (`quit_agents`).
     pub agents: Vec<String>,
     /// The quit question's drafts quitting loses (`Model::unsent`).
@@ -286,6 +286,11 @@ fn left_section<S: serde::Serializer>(left: &Option<Left>, serializer: S) -> Res
 }
 
 impl Confirm {
+    /// The reviews yes posts: those with a comment that can go.
+    pub fn reviews(&self) -> Vec<&pr_post::Submission> {
+        self.review.iter().filter(|one| one.count() > 0).collect()
+    }
+
     /// What a key does to the question. The user's: ↵, Q or ⌘Q quits; every other key or
     /// shortcut cancels, and does nothing else, e.g. ⌘W cancels and closes nothing. A socket
     /// client's: ↵ or Q quits and Esc cancels, so a test can answer; `None` for any other key,
@@ -328,7 +333,8 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
-            _ if self.review.is_some() => ("Cancel", "Submit review"),
+            _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
+            _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
         };
         let (look, keys): (Look, &'static [&'static str]) = match self.destroys() {
@@ -371,8 +377,13 @@ impl Confirm {
         if self.note.is_some() {
             return "Delete it from your notes?".into();
         }
-        if let Some(review) = &self.review {
-            return format!("Submit review to PR #{}?", review.of.number);
+        match &self.reviews()[..] {
+            [] => {}
+            [one] => return format!("Submit review to PR #{}?", one.of.number),
+            all => {
+                let n = all.iter().map(|one| one.count()).sum();
+                return format!("Submit {} to {} pull requests?", pr_post::counted(n), all.len());
+            }
         }
         "Quit Taloplex?".into()
     }
@@ -388,7 +399,7 @@ impl Confirm {
 
     /// Its yes cannot be taken back, or others see it at once: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || self.review.is_some()
+        self.destroys() || !self.review.is_empty()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -432,6 +443,13 @@ struct KeptDraft {
     brief: Option<new_brief::NewBrief>,
     /// A brief put aside takes no line of the user's: theirs, back in this place after it.
     under: Option<Box<KeptDraft>>,
+}
+
+impl KeptDraft {
+    /// A routine's, an agent's or a quick note's: a task's line put aside over it keeps it under.
+    fn own(&self) -> bool {
+        self.routine || self.agent.is_some() || self.quick.is_some()
+    }
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -1790,6 +1808,10 @@ pub enum Action {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
+    /// A machine's New task…: the new-task box, that machine picked in it. Only the user's.
+    MachineNewTask {
+        worker: crate::workers::WorkerId,
+    },
     /// The user's Add repo…: the clone dialog, for that machine.
     HostClone {
         host: crate::hosts::HostId,
@@ -2796,7 +2818,7 @@ pub enum Action {
         quote: Vec<String>,
         lines: Option<[u32; 2]>,
         /// Those as a pull request's, at its commit (`pr_threads::spot`).
-        on: Option<crate::pr_threads::Lines>,
+        on: Option<pr_post::On>,
     },
     /// Where viewer `pane`'s comments are after a read (`Effect::CommentsAnchor`): found again by
     /// their quote, or outdated. The shell's alone.
@@ -2818,10 +2840,10 @@ pub enum Action {
         pane: PaneId,
         placed: Vec<pr_comments::Placed>,
     },
-    /// The tray's Submit review (`pr_post`): asks, then posts what the user wrote for a pull request
-    /// as one review. Only the user's.
+    /// The tray's Submit review (`pr_post`): asks, then posts what the user wrote as one review
+    /// for each pull request it shows. Only the user's.
     ReviewSubmit,
-    /// The tray's × for a pull request: what was written for it discarded, Undo offered. Only the user's.
+    /// The tray's Discard: what was written for each pull request it shows, Undo offered. Only the user's.
     ReviewDiscard,
     /// What came of `Effect::ThreadResolve`: whether the user may turn it back, or why it is not. The shell's alone.
     ThreadResolved {
@@ -4968,6 +4990,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -5378,6 +5401,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -8290,8 +8314,11 @@ pub struct Model {
     /// The user's answers to them, not posted.
     #[serde(skip)]
     pub(crate) pr_replies: Vec<pr_post::Reply>,
-    /// The review on its way to GitHub.
-    pub posting: Option<pr_post::Submission>,
+    /// The review on its way to GitHub, then those that go after it.
+    pub posting: Vec<pr_post::Submission>,
+    /// What went of them so far: each pull request and how many comments, told together at the end.
+    #[serde(skip)]
+    pub(crate) posted: Vec<(u32, Result<usize, String>)>,
     /// GitHub's ids of the threads on their way to resolved, or reopened.
     #[serde(skip)]
     pub(crate) resolving: Vec<String>,
@@ -8701,7 +8728,8 @@ impl Default for Model {
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
             pr_replies: Vec::new(),
-            posting: None,
+            posting: Vec::new(),
+            posted: Vec::new(),
             resolving: Vec::new(),
             review_left: Vec::new(),
             next_comment: 0,
@@ -9711,7 +9739,7 @@ impl Model {
             {
                 Some(agents::USERS_ALONE)
             }
-            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| c.review.is_some()) => {
+            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 Some(pr_post::USERS_ALONE)
             }
             // "Done, and close its workspace?" too: Done is theirs.
@@ -10049,10 +10077,13 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
+        // The open box takes the machine itself.
+        let held = held && !(matches!(action, Action::MachineNewTask { .. }) && self.composing());
         if matches!(
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
+                | Action::MachineNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
         ) && held
@@ -10526,7 +10557,10 @@ impl Model {
                 && matches!(
                     action,
                     Action::DiffCommentNow
-                        | Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }
+                        | Action::Thread {
+                            act: threads::ThreadAct::To(_) | threads::ThreadAct::Pr(_) | threads::ThreadAct::Tall,
+                            ..
+                        }
                 ));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
@@ -10885,8 +10919,7 @@ impl Model {
         let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
         // "Submit review?" goes once it would post anything else than it shows.
-        let review = self.confirm.as_ref().and_then(|c| c.review.as_ref());
-        let review_stands = review.is_some_and(|on| self.submission() == Some(Ok(on.clone())));
+        let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -10909,7 +10942,7 @@ impl Model {
                 None if confirm.routine.is_some() => routine_listed,
                 // "Delete it?" goes once it is not listed.
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
-                None if confirm.review.is_some() => review_stands,
+                None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
                     !confirm.running.is_empty() && self.tasks.live(id).is_some_and(|t| t.state != State::Done)
@@ -12887,9 +12920,9 @@ impl Model {
                 self.note_trash(path, effects);
             }
             // Yes to "Submit review?".
-            Action::QuitConfirm if let Some(review) = self.confirm.as_ref().and_then(|c| c.review.clone()) => {
-                self.confirm = None;
-                self.review_post(review, effects);
+            Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
+                let reviews = self.confirm.take().map(|c| c.review).unwrap_or_default();
+                self.review_post(reviews, effects);
             }
             // Yes to "Delete N done worktrees?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.delete_all.is_empty()) => {
@@ -13080,7 +13113,7 @@ impl Model {
             Action::ChangesWhole { root, whole } => self.pick_whole(&root, whole, effects),
             Action::StackFetch { root } => self.fetch_stack(root, effects),
             Action::StackSeen { root, stack, missing, refs, behind } => {
-                self.stack_seen(root, stack, missing, refs, behind)
+                self.stack_seen(root, stack, missing, refs, behind, effects)
             }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
@@ -13781,6 +13814,7 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -14924,7 +14958,7 @@ impl Model {
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
-            let was = self.compose_kept.take().filter(|kept| brief.is_some() && !kept.theirs);
+            let was = self.compose_kept.take().filter(|kept| (brief.is_some() || kept.own()) && !kept.theirs);
             let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
             self.compose_kept = Some(KeptDraft {
                 line,
@@ -19228,7 +19262,7 @@ mod tests {
 
     fn control(id: &str, x: f64) -> Target {
         let frame = crate::ax::Frame { x, y: 0., w: 20., h: 20. };
-        Target { frame, source: crate::ax::Source::Own { id: id.into() }, clip: None, key: None }
+        Target { beside: false, frame, source: crate::ax::Source::Own { id: id.into() }, clip: None, key: None }
     }
 
     /// `n` controls in a row: `c0`, `c1`, ...
@@ -20010,6 +20044,7 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::MachineNewTask { .. },
         Action::HostVars { .. },
         Action::HostVarsClose,
         Action::HostVarsSaid { .. },
@@ -20850,6 +20885,7 @@ mod tests {
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
             Action::HostClone { host: host.clone() },
+            Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
@@ -22039,6 +22075,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
@@ -33613,6 +33650,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
                     | Action::HostSignHelp { .. }

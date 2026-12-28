@@ -369,10 +369,7 @@ impl Workspace {
             && !ottospace_mac::window::return_down()
             && let Some(pid) = self.ask.held.take()
         {
-            // Under the Curtain no other app is brought forward.
-            let pid = pid.filter(|_| self.model.curtain.is_none());
-            // SAFETY: as above.
-            unsafe { ottospace_mac::window::give_keys(view, pid) };
+            self.keys_back(view, pid);
         }
         let keys = self.model.ask_keys();
         let want = (keys.send || keys.hold) && self.ask.away;
