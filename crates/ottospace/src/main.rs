@@ -86,6 +86,7 @@ mod ax_mode;
 mod btw;
 mod bug;
 mod calendar;
+mod call_mode;
 mod caps_return;
 mod changes;
 mod chat_page;
@@ -701,6 +702,8 @@ impl AssetSource for Assets {
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/bell.svg" => Some(include_bytes!("../assets/icons/bell.svg")),
             "icons/coffee.svg" => Some(include_bytes!("../assets/icons/coffee.svg")),
+            "icons/phone.svg" => Some(include_bytes!("../assets/icons/phone.svg")),
+            "icons/phone-off.svg" => Some(include_bytes!("../assets/icons/phone-off.svg")),
             "icons/coffee-off.svg" => Some(include_bytes!("../assets/icons/coffee-off.svg")),
             "icons/folder.svg" => Some(include_bytes!("../assets/icons/folder.svg")),
             "icons/waveform.svg" => Some(include_bytes!("../assets/icons/waveform.svg")),
@@ -2123,6 +2126,7 @@ impl Workspace {
                     }
                     this.with_origin(Origin::System, |this| {
                         this.read_power(window, cx);
+                        this.read_call(window, cx);
                         // About every 2 s: slots' looks and Away's clock.
                         if ticks.every(120, 0) {
                             this.look_at_slots(window, cx);
@@ -2318,6 +2322,9 @@ impl Workspace {
         let (power, battery) = awake::launch_power();
         model.update(Action::SetPower { power, battery }.sent_by(Origin::System));
         for action in awake::from_settings(&config::get().settings, &model.awake) {
+            model.update(action.sent_by(Origin::System));
+        }
+        if let Some(action) = call_mode::from_settings(&config::get().settings, &model.call_mode) {
             model.update(action.sent_by(Origin::System));
         }
         let layers = ottospace_core::city_layers::Layers::from_settings(&config::get().settings);
@@ -3311,6 +3318,7 @@ impl Workspace {
                 Effect::CurtainFront => self.curtain_front(window, cx),
                 Effect::CurtainLift { curtain, city } => self.curtain_lift(*curtain, city.clone(), cx),
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
+                Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::SaveDesktopGrant { app, level } => {
                     if let Err(why) = config::save_desktop_grant(app, *level) {
@@ -3707,6 +3715,7 @@ impl Workspace {
                     apply_display_sync(window, settings.developer.display_sync());
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
+                    agents.extend(call_mode::from_settings(settings, &self.model.call_mode));
                     let layers = ottospace_core::city_layers::Layers::from_settings(settings);
                     agents.push(Action::CityLayers { layers });
                     config::set_live(settings.as_ref().clone())
@@ -12496,6 +12505,7 @@ impl Workspace {
             .child(div().flex_none().w(px(1.)).h(px(14.)).bg(rgb(theme::BORDER)))
             .child(segments.agents)
             .child(segments.notices)
+            .child(segments.call)
             .child(segments.awake)
             .child(segments.apps)
             // Over the words too.

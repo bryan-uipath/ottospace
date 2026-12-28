@@ -123,6 +123,8 @@ pub enum Item {
     LocalForget,
     /// A row of the ☕ menu: a mode, or Keep screen unlocked.
     Awake(crate::awake::Pick),
+    /// A row of the call menu.
+    CallMode(crate::call_mode::Mode),
     /// A row of a city's layers menu.
     CityLayer(crate::city_layers::Pick),
     /// A notice said before, by its number (`notice::Log`): ↵ copies its words.
@@ -274,6 +276,7 @@ impl Item {
             Item::ProfileRules => "profile_rules",
             Item::LocalForget => "local_forget",
             Item::Awake(_) => "awake",
+            Item::CallMode(_) => "call_mode",
             Item::CityLayer(_) => "city_layer",
             Item::Notice(_) => "notice",
             Item::Task(_) => "task",
@@ -367,6 +370,7 @@ impl Item {
             Item::ProfileRules => "Agent Permissions…",
             Item::LocalForget => "Ask Again About Local Access",
             Item::Awake(_) => "Stay awake",
+            Item::CallMode(_) => "Call mode",
             Item::CityLayer(_) => "Layer",
             Item::Notice(_) => "Notice",
             Item::Task(_) => "Task",
@@ -451,6 +455,8 @@ pub enum MenuOf {
     ProjectPriority(String),
     /// The status bar's ☕.
     Awake,
+    /// The status bar's call mode.
+    CallMode,
     /// The layers button of the city an empty place draws.
     CityLayers(crate::model::city::At),
     /// The status bar's bell: the notices said before (`notice::Log`).
@@ -664,6 +670,7 @@ impl Model {
             }
             MenuOf::RowSnooze(_) => &[],
             MenuOf::Awake => return crate::awake::PICKS.map(Item::Awake).to_vec(),
+            MenuOf::CallMode => return crate::call_mode::PICKS.map(Item::CallMode).to_vec(),
             MenuOf::CityLayers(_) => return self.city_layers.picks().map(Item::CityLayer).collect(),
             MenuOf::Notices => return self.notice_log.listed().map(Item::Notice).collect(),
             MenuOf::DesktopApps => return (0..self.desktop.listed.len() as u16).map(Item::DesktopApp).collect(),
@@ -838,6 +845,7 @@ impl Model {
                 format!("{check}#{number} {title}").trim_end().to_string()
             }
             Item::Awake(pick) => self.awake.label(pick, self.now, self.agents().working, self.awake_due()),
+            Item::CallMode(pick) => self.call_mode.label(pick),
             Item::CityLayer(pick) => self.city_layers.label(pick),
             Item::Notice(n) => self.notice_log.get(n).map(|past| past.line(&self.zone)).unwrap_or_default(),
             // Its name and level: `Slack · See`.
@@ -953,7 +961,8 @@ impl Model {
             | MenuOf::Permission(_)
             | MenuOf::Snooze(_)
             | MenuOf::Back
-            | MenuOf::Awake => true,
+            | MenuOf::Awake
+            | MenuOf::CallMode => true,
             // Not over the side rail's map.
             MenuOf::CityLayers(At::Rail) => self.rail_page() == Some(Page::City),
             MenuOf::CityLayers(at) => self.empty_places().contains(at) && self.city_at(*at).is_some(),
@@ -1166,6 +1175,7 @@ impl Model {
                 return Some(Action::CopyPath { path: self.notice_log.get(*n)?.notice.text.clone() });
             }
             (MenuOf::Awake, Item::Awake(pick)) => return Some(self.awake.action(*pick, at)),
+            (MenuOf::CallMode, Item::CallMode(mode)) => return Some(Action::CallMode { mode: *mode }),
             (MenuOf::CityLayers(_), Item::CityLayer(pick)) => {
                 return Some(Action::CityLayers { layers: self.city_layers.picked(*pick) });
             }
@@ -1457,9 +1467,10 @@ impl Model {
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             action @ Action::ProfileRulesOpen { .. } => self.profile_rules_act(action, effects),
             Action::LocalForget { pane } => self.local_forget(pane, effects),
-            action @ (Action::Awake { .. } | Action::AwakeUnlocked { .. } | Action::CityLayers { .. }) => {
-                self.act(action, effects)
-            }
+            action @ (Action::Awake { .. }
+            | Action::AwakeUnlocked { .. }
+            | Action::CallMode { .. }
+            | Action::CityLayers { .. }) => self.act(action, effects),
             Action::RowMenu { row, dots, keys } => self.row_menu_open(row, dots, keys),
             // The menu is the user's alone (`Model::refusal`).
             action @ Action::DesktopGrant { .. } => self.desktop_act(action, crate::model::Origin::User, effects),

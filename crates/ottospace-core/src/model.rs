@@ -1670,6 +1670,14 @@ pub enum Action {
     AwakeUnlocked {
         on: bool,
     },
+    /// The call menu's pick (the user's), or the settings' `call_mode` (the shell's).
+    CallMode {
+        mode: crate::call_mode::Mode,
+    },
+    /// Whether another app uses a microphone, on each change. The shell's alone.
+    CallHeard {
+        in_call: bool,
+    },
     /// Draw the Curtain over ottospace: the user's palette command or menu item.
     CurtainDraw {
         now: u64,
@@ -4925,6 +4933,8 @@ impl Action {
             | Action::CityLayers { .. }
             | Action::Awake { .. }
             | Action::AwakeUnlocked { .. }
+            | Action::CallMode { .. }
+            | Action::CallHeard { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
@@ -5335,6 +5345,7 @@ impl Action {
             | Action::AppletDiscuss { .. }
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
+            Action::CallMode { .. } | Action::CallHeard { .. } => None,
             Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -6348,6 +6359,10 @@ pub enum Effect {
     SaveAwake {
         mode: crate::awake::Saved,
         unlocked: bool,
+    },
+    /// The user's pick of the call menu: write `call_mode` in the settings file.
+    SaveCallMode {
+        mode: crate::call_mode::Mode,
     },
     /// The user's check of a network in Machines: `workers.interfaces` written as these, the rest
     /// of the file as it is now (a port set by hand stays).
@@ -8127,6 +8142,9 @@ pub struct Model {
     /// Stay awake: the ☕ menu's pick, the power source, the hold (`awake`).
     #[serde(skip)]
     pub awake: crate::awake::Awake,
+    /// Whether agents' commands give way to a call (`call_mode`).
+    #[serde(skip)]
+    pub call_mode: crate::call_mode::CallMode,
     /// What the code city shows (`city_layers`).
     #[serde(skip)]
     pub city_layers: crate::city_layers::Layers,
@@ -8622,6 +8640,7 @@ impl Default for Model {
             zone: crate::later::Zone::default(),
             city_layers: Default::default(),
             awake: crate::awake::Awake::default(),
+            call_mode: crate::call_mode::CallMode::default(),
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
@@ -9193,6 +9212,8 @@ impl Model {
                 Some(crate::awake::USERS_ALONE)
             }
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
+            Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+            Action::CallHeard { .. } if origin != Origin::System => Some(crate::call_mode::CALL_SHELLS),
             Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
             Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -9339,6 +9360,13 @@ impl Model {
                 if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::Awake) =>
             {
                 Some(crate::awake::USERS_ALONE)
+            }
+            // The call menu slows agents' own work, as `CallMode`: the user's alone.
+            Action::RowMenu { row: crate::row_menu::MenuOf::CallMode, .. } => Some(crate::call_mode::USERS_ALONE),
+            Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
+                if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::CallMode) =>
+            {
+                Some(crate::call_mode::USERS_ALONE)
             }
             // A city's layers menu writes the settings, as `CityLayers`: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::CityLayers(_), .. } => {
@@ -13684,6 +13712,9 @@ impl Model {
                 self.awake.unlocked = on;
                 self.save_awake(effects);
             }
+            Action::CallMode { mode } => self.set_call_mode(mode, effects),
+            Action::CallHeard { in_call } if !self.by_user => self.call_mode.in_call = in_call,
+            Action::CallHeard { .. } => {}
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             Action::CurtainPoint { now, dx, dy } => self.curtain_point(now, dx, dy),
@@ -20024,6 +20055,8 @@ mod tests {
         Action::CityLayers { .. },
         Action::Awake { .. },
         Action::AwakeUnlocked { .. },
+        Action::CallMode { .. },
+        Action::CallHeard { .. },
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
         Action::CurtainPoint { .. },
@@ -20843,6 +20876,8 @@ mod tests {
             Action::CityLayers { layers: Default::default() },
             Action::Awake { mode: crate::awake::Mode::On { until: 60_000, hours: 1 } },
             Action::AwakeUnlocked { on: false },
+            Action::CallMode { mode: crate::call_mode::Mode::On },
+            Action::CallHeard { in_call: true },
             Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
@@ -22273,6 +22308,8 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+                    Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -33826,6 +33863,8 @@ mod tests {
                         Some(crate::awake::USERS_ALONE)
                     }
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
+                    Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
+                    Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
