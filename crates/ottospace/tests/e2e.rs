@@ -381,7 +381,8 @@ fn with_tabs_in_panes_the_top_row_is_the_selected_workspaces_header() {
     // No +: a new workspace would be out of sight. ⌘T on Welcome makes one.
     assert!(!otto.controls().iter().any(|(id, _)| id == "top:new_workspace"), "no +");
     for _ in 0..3 {
-        new_workspace_from_home(&otto);
+        // A terminal in each: an empty one closes once left.
+        plus_terminal(&otto);
     }
     assert!(!otto.controls().iter().any(|(id, _)| id == "top:new_workspace"), "no + on a workspace");
     // Drawn: the selected workspace alone; the others are reached with ⌘P and Tasks.
@@ -13114,7 +13115,7 @@ fn a_click_shows_a_task_and_its_start_runs_the_agent_in_the_drawer_and_the_works
     let home = user_folder("talk", &settings.to_string());
     let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap()), ("OTTOSPACE_HOME", home.to_str().unwrap())];
     let otto = Otto::launch_with("talk", &env);
-    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "split"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "task_new", "line": "try codex @codex-gpt-6-astra"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -13285,6 +13286,8 @@ fn a_new_task_from_home_opens_its_space_and_takes_no_tab_of_a_workspace() {
     let tab = opened["state"]["tabs"][0].clone();
     assert_eq!((&tab["space"], &tab["title"], &opened["state"]["active"]), (&book(2), &json!("app"), &json!(0)));
     assert_eq!(opened["workbooks"][0]["name"], "app", "{}", opened["workbooks"]);
+    // A terminal in it: an empty one closes once left.
+    let tab = otto.user_key("cmd-d")["state"]["tabs"][0].clone();
     // A task started from Home, for that folder: a space of its own. The workspace keeps its tab.
     go_home(&otto);
     otto.call(json!({"cmd": "compose", "text": "second >app"}));
@@ -23944,7 +23947,11 @@ fn done_closes_its_workspaces_terminal_asking_first_while_it_runs_something() {
         let gone = state["state"]["panes"].as_array().is_some_and(|p| !p.iter().any(|p| p["id"] == pane));
         (gone && !Path::new(&made).exists()).then_some(())
     });
-    // The repository's workspace on show: a task in its checkout (⌥⌘N) keeps it after Done.
+    // The repository's workspace, opened again (left empty, it closed): a task in its checkout
+    // (⌥⌘N) keeps it after Done.
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    otto.user_click(at(otto.control(&format!("repo:{app}")), 0.5, 0.5));
+    otto.user_key("escape");
     otto.user_key("cmd-n");
     otto.user_key("w r i t e space d o c s");
     assert_eq!(otto.user_key("cmd-alt-n")["compose_worktree"]["new"], false);
