@@ -909,6 +909,26 @@ impl Gen<'_> {
         self.rng.pick(&[1, -1, 1, -1, 2, -3, 0, i32::MAX, i32::MIN])
     }
 
+    /// A step of Compare Speech Engines, its clip often the one on.
+    fn speech_act(&mut self) -> crate::speech_compare::Act {
+        use crate::speech::Engine;
+        use crate::speech_compare::{Act, Row, Stage};
+        let engine = self.rng.pick(&[Engine::Apple, Engine::Whisper, Engine::Parakeet]);
+        let (id, why) = (self.name(&["a", "b"]), self.rng.one_in(3).then(|| self.text()));
+        match self.rng.pick(&[0, 1, 1, 2, 3, 4, 5, 6]) {
+            0 => {
+                let stage = self.rng.pick(&[Stage::Ready, Stage::Missing { megabytes: 574 }, Stage::Off("off".into())]);
+                Act::Open { rows: vec![Row { engine, model: self.text(), used: false, stage }] }
+            }
+            1 => Act::Talk { id },
+            2 => Act::Recorded { id, why },
+            3 => Act::Heard { id, engine, said: why.map_or(Ok((self.text(), 200)), Err) },
+            4 => Act::Fetch { engine },
+            5 => Act::Fetched { engine, why },
+            _ => Act::Close,
+        }
+    }
+
     fn time(&mut self) -> u64 {
         let now = self.m.now;
         let later = [1, tasks::NOTICE_MS, 60_000, 200_000_000].map(|ms| now.saturating_add(ms));
@@ -1913,6 +1933,7 @@ const MAKERS: &[Make] = &[
     |g| Action::ProfileRulesPick { row: g.rng.pick(&crate::profile_rules::Row::ALL), option: g.index(3) },
     |_| Action::ProfileRulesSave,
     |_| Action::ProfileRulesClose,
+    |g| Action::SpeechCompare(g.speech_act()),
     |g| Action::WebNew { axis: g.axis() },
     |g| Action::WebTools { axis: g.axis() },
     |g| Action::WebAddressEdit { pane: g.pane() },
@@ -3571,7 +3592,6 @@ const MAKERS: &[Make] = &[
     |g| g.displays(),
     |g| {
         use crate::model::side_rail::Act;
-        use crate::window_layout::Change;
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
@@ -3669,14 +3689,6 @@ const MAKERS: &[Make] = &[
             }
             15 => g.rng.pick(&[Act::Covered, Act::Kept]),
             17 => Act::Seen { look: g.look() },
-            16 => {
-                let (app, bundle) = g.rng.pick(&[("zoom.us", None), ("Notes", None), ("x", Some("com.google.Chrome"))]);
-                let change = match g.rng.below(2) {
-                    0 => Change::Big(g.rng.pick(&[0., 0.5, 9e9])),
-                    _ => Change::Rank { role: g.rng.pick(&["chat", "main", "x"]).into(), to: g.rng.below(9) },
-                };
-                Act::Shape { app: app.into(), bundle: bundle.map(str::to_string), change, done: g.rng.coin() }
-            }
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
@@ -3938,6 +3950,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::DispatcherJob {
+        runner: g.rng.pick(&crate::runner::RunnerId::ALL),
         title: g.text(),
         session: g.rng.pick(&["0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "", "../x"]).into(),
         folder: g.rng.pick(&["/home/dispatcher/j", "rel"]).into(),
@@ -4238,7 +4251,11 @@ const MAKERS: &[Make] = &[
         Action::DictateEnded { id: g.dictate_id(), why }
     },
     |g| Action::DictateClosed { id: g.dictate_id() },
-    |g| Action::DictateCard { pane: g.pane(), words: g.text(), ask: g.rng.coin() },
+    |g| Action::DictateCard {
+        pane: g.pane(),
+        words: g.text(),
+        yes: g.rng.coin().then_some(g.rng.pick(&RunnerId::ALL)),
+    },
     |g| Action::DictateCardKey { enter: g.rng.coin() },
     |_| Action::DictateCardDrop,
     |g| {
@@ -4504,6 +4521,7 @@ const WAYS_OUT: &[Action] = &[
     Action::CloneClose { cancel: false },
     Action::CookieImportClose,
     Action::ProfileRulesClose,
+    Action::SpeechCompare(crate::speech_compare::Act::Close),
     Action::InspectorFilter { on: false },
     Action::CloseKeys,
     Action::QuickLookClose,
@@ -9351,10 +9369,15 @@ impl Run {
                     );
                 }
                 // Words go to the translator only while a card translates them.
-                Effect::Translate { .. } => {
+                Effect::Translate { by, .. } => {
                     let translating =
                         m.dictate_card.as_ref().is_some_and(|card| card.stage == crate::dictation::Stage::Translating);
                     ensure!(translating, "{action:?} translated with no card translating");
+                    // By the dispatcher as it is, and a yes given to it alone.
+                    ensure!(m.dispatcher(true).as_ref() == Ok(by), "{action:?} translated by {by:?}");
+                    if let Action::DictateCard { yes, .. } = &action {
+                        ensure!(*yes == Some(by.runner), "{action:?} translated by {by:?} unasked");
+                    }
                 }
                 Effect::ListenClose { id } => {
                     ensure!(listen_before.as_ref() == Some(id), "{action:?} closed {id:?}, not on");
@@ -10314,6 +10337,12 @@ impl Run {
                     let saved = user && matches!(action, Action::ProfileRulesSave) && shown;
                     ensure!(saved, "{origin:?}'s {action:?} wrote a profile's rule {change:?}");
                 }
+                // The microphone opens at the user's own ↵ alone, never beside dictation's.
+                Effect::SpeechCompare(crate::speech_compare::Do::Record { .. }) => {
+                    let asked = matches!(action, Action::SpeechCompare(crate::speech_compare::Act::Talk { .. }));
+                    ensure!(user && asked && m.dictation.is_none(), "{origin:?}'s {action:?} opened the microphone");
+                }
+                Effect::SpeechCompare(_) => {}
                 Effect::CookieWrite { pane, .. } => {
                     let rows = origin != Origin::Socket && matches!(action, Action::CookieImportRows { .. });
                     ensure!(rows, "{origin:?}'s {action:?} wrote cookies");
@@ -10676,7 +10705,7 @@ impl Run {
                 ),
                 Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
                 Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
-                Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
+                Effect::SaveWindowLayouts { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"
@@ -11597,6 +11626,7 @@ fn code(sent: &Envelope) -> String {
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
         ("undo", "crate::todo::Change"),
+        ("engine", "crate::speech::Engine"),
         ("add", "projects::Add"),
         ("offer", "crate::model::ask_bar::Offer"),
         ("place", "To"),
@@ -11642,6 +11672,7 @@ fn code(sent: &Envelope) -> String {
         ("range", "sessions::Range"),
         ("waits_for", "WaitsFor"),
         ("runner", "RunnerId"),
+        ("yes", "RunnerId"),
         ("models", "RunnerId"),
         ("marks", "crate::explorer::Mark"),
         // A conversation's: `TaskStop { id: Task(1) }`.
@@ -11888,7 +11919,7 @@ fn code(sent: &Envelope) -> String {
     }
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
-        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
+        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Seen { .. })
             || matches!(act, Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Linked { .. })
         {
             let act = serde_json::to_string(act).unwrap_or_default();
