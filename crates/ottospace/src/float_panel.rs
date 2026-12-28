@@ -234,7 +234,6 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
     } else {
         cx.open_window(options, |_, cx| content(cx)).ok().map(Into::into)
     };
-    let bare = keys.is_some();
     let intercept = handle.zip(keys).map(|(handle, keys)| {
         let ws = ws.clone();
         cx.intercept_keystrokes(move |event, window, cx| {
@@ -276,7 +275,7 @@ fn open(ws: WeakEntity<Workspace>, frame: Frame, at: usize, draw: Draw, slot: Sl
                     _ => unsafe { ottospace_mac::window::float_panel(view) },
                 }
                 // Ask's: its card draws its own edge.
-                if bare {
+                if keys.is_some() {
                     // SAFETY: as above.
                     unsafe { ottospace_mac::window::bare_panel(view) };
                 }

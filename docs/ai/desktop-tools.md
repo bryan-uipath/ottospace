@@ -203,7 +203,7 @@ come first.
    through the tags reader (`Effect::AskFile`, the panel saying `Filing …`), the router's own words
    kept as a proposal for ↵ (`AskBarConfirm`), dropped by Esc or ×. Words spoken with ⌘⌘ are its
    next door in: `Action::SayToggle` opens Ask listening (dictation's `Target::Ask`, hands-free),
-   ⌘⌘ again or a pause stops, and the words heard go through `AskBarSubmit`'s path. ⌘⌘ no longer
+   ↵ or a pause stops, and the words heard go through `AskBarSubmit`'s path. ⌘⌘ no longer
    returns (F18 or a click does); it is heard in ottospace's window too (`right_option`'s local
    monitor hands its changes to `modifiers`), and never brings the window forward. Its panel
    (`ask_panel.rs`): a float panel on the display with the pointer, its card listening (the words
@@ -215,9 +215,9 @@ come first.
    listening (asked, cancelled, failed, the Curtain drawn, other dictation taking the keys) the
    keyboard goes back to the app in front before ⌘⌘, if it still is (`give_keys`; under the
    Curtain none is brought forward). Through a wait or a proposal no plain key is taken (that app
-   may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then, and ⌘⌘
-   always listens at once, in place of what the card shows (a proposal kept in Needs you, a notice
-   saying so). A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
+   may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then (⌘↵ while it
+   listens too), and ⌘⌘ always listens at once: over an ask waiting or a proposal, for more of it, both
+   asked as one on ↵, Esc going back to it. A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
    one unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying so. Ask takes no key while other
    dictation or its command card has them. A receipt (sent, filed, snoozed) closes by
    itself in 4 s (`RECEIPT_MS`, timed by the first tick that sees it); an answer, a question or a
@@ -291,8 +291,7 @@ come first.
    need the owner's signed-in CLI.
 
    **In the background, it goes on in a task.** Esc, ⌥Esc or × while it asks cancels it:
-   a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`), or ⌘⌘ to say something
-   else, never drops the ask: `Model::ask_bar_park` files a task of
+   a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`) never drops the ask: `Model::ask_bar_park` files a task of
    the dispatcher's (`dispatched`, Running) titled with the words, a notice saying so, and its
    answer lands there (`ask_bar::Dispatch`, kept while the app runs; never in the state). The
    task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`):

@@ -7761,14 +7761,15 @@ impl Workspace {
         }
         // While dictating, Esc drops the words and goes no further; hands-free, ↵ keeps them, and
         // never reaches the box or the shell under them.
-        // A ↵ the card took, held: its repeats reach nothing (a red one's second ↵, then the shell).
+        // A ↵ or Esc the card took, held: its repeats reach nothing (a red one's second ↵, then the
+        // shell; what Ask went back to).
         if self.dictate_card_spent && event.is_held {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
-        // Ask's panel first: its Esc and ↵ while it has something to answer; a ↵ held reaches nothing.
+        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing.
         if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
-            self.dictate_card_spent = key.key == "enter";
+            self.dictate_card_spent = true;
             return cx.stop_propagation();
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.

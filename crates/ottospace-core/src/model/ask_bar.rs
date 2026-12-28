@@ -9,7 +9,7 @@ use super::remote::Grants;
 use super::remote_say::{self, Context, Decision};
 use super::{Action, Effect, Model, Origin};
 use crate::ax::truncate;
-use crate::dictation::{Press, Target};
+use crate::dictation::{Press, Target, joined};
 use crate::dispatch::{self, ANSWER_MOST, Did, Exact, GIVEN_MOST, Given, What};
 use crate::talk::Subject;
 use crate::tasks::{State, TaskId};
@@ -659,8 +659,13 @@ impl Model {
         let listening = self.ask_listening();
         let armed = listening.is_none() && bar.proposal.is_some() && bar.armed(self.now);
         // Waiting, or a line shown: Esc closes it, unless a terminal, an app or a mode has the keys
-        // (vim's Esc, a palette's); ⌥Esc does there.
-        let free = self.mode() == super::Mode::Normal && self.keyboard_terminal().is_none();
+        // (vim's Esc, a palette's); ⌥Esc does there. Over a conversation it is the card's: there it
+        // would stop the agent's turn.
+        let free = match self.mode() {
+            super::Mode::Talk => self.agent.menu.is_none(),
+            super::Mode::Normal => self.keys_to_pane() && self.keyboard_terminal().is_none(),
+            _ => false,
+        };
         AskKeys {
             escape: listening.is_some() || bar.proposal.is_some() || (!bar.empty() && free),
             enter: listening == Some(Press::HandsFree) || armed,
@@ -1563,8 +1568,8 @@ impl Model {
             Step::Listening => {
                 let on = self.dictation.as_ref()?;
                 let status = if on.press == Press::Closing { "Finishing" } else { "Listening" };
-                let more = self.ask_more().map(|(words, _)| format!("{words} {}", on.settled()));
-                let mut s = slip("listening", status, Some(more.as_deref().unwrap_or(on.settled()).trim_end()));
+                let more = self.ask_more().map(|(words, _)| joined(words.chars().last(), on.settled(), words));
+                let mut s = slip("listening", status, Some(more.as_deref().unwrap_or(on.settled())));
                 s.guess = on.volatile().into();
                 s.replies = bar.back.as_ref().and_then(|back| back.said.clone());
                 let context = self.ask_more().map_or_else(|| self.ask_context(), |(_, context)| context.clone());
@@ -1577,8 +1582,9 @@ impl Model {
                 s.time = if secs > 0 { format!("{secs} s") } else { String::new() };
                 s.line = Some(said.unwrap_or("Asking the dispatcher…").into());
                 // As it listened: the card keeps its height.
-                let context = bar.asked.as_ref().map(|asked| &asked.context).filter(|c| c.before.is_none());
-                s.about = context.and_then(|context| self.ask_about(context));
+                let context = bar.asked.as_ref().map(|asked| &asked.context);
+                s.replies = context.and_then(|context| context.before.as_ref()).map(|(_, said)| said.clone());
+                s.about = context.filter(|_| s.replies.is_none()).and_then(|context| self.ask_about(context));
                 s.steps = vec![S::new("Heard", StepState::Done), S::new("Decides", StepState::On)];
                 s
             }
@@ -2740,7 +2746,7 @@ mod tests {
         assert!(!hold(&m));
     }
 
-    /// A terminal is the focused pane, but the user types in a conversation: Esc is the card's.
+    /// Esc is a terminal's, and what covers the panes keeps it; a conversation typed in gives it up.
     #[test]
     fn esc_closes_the_card_unless_a_terminal_has_the_keyboard() {
         let mut m = with_task();
@@ -2750,7 +2756,10 @@ mod tests {
         submit(&mut m, "what is next?");
         assert!(m.keyboard_terminal().is_some() && !m.ask_keys().escape);
         m.keys = true;
-        assert!(m.ask_keys().escape);
+        assert!(!m.ask_keys().escape, "the key reference closes first");
+        m.keys = false;
+        m.talk = Some(crate::talk::Talk { task: crate::talk::Subject::Task(1), open: true, keys: true });
+        assert!(m.mode() == super::super::Mode::Talk && m.ask_keys().escape);
         key(&mut m, false);
         assert_eq!(m.ask_bar, None);
     }
@@ -2947,7 +2956,7 @@ mod tests {
                 for (id, words, answer) in
                     [(2, "what for?", asks), (3, "yes", r#"{"do":"command","id":"split_right"}"#)]
                 {
-                    m.ask_bar_listen(&mut Vec::new());
+                    m.ask_bar_listen();
                     submit(&mut m, words);
                     if behind && id == 3 {
                         m.update(Action::AskBarLater.sent_by(Origin::User));
@@ -3228,6 +3237,18 @@ mod tests {
         toggle(&mut m);
         submit(&mut m, "no, leave it");
         assert_eq!(routed(&mut m, 2, r#"{"do":"message","task":1,"text":"tell the rebase to hurry"}"#), []);
+        for (first, more, answer) in [
+            ("fix the login", "no, leave it", r#"{"do":"new_task","title":"Fix the login","text":"fix the login"}"#),
+            ("fix the login", "actually don't", r#"{"do":"new_task","title":"Fix the login","text":"fix the login"}"#),
+            ("close this pane", "never mind", r#"{"do":"command","command":"close_pane"}"#),
+        ] {
+            let mut m = with_task();
+            m.ask_dispatch(first.into(), m.ask_context(), true, &mut Vec::new());
+            toggle(&mut m);
+            m.dictation = None;
+            submit(&mut m, more);
+            assert_eq!(routed(&mut m, 2, answer), [], "{more}");
+        }
         // Nothing heard: the empty panel goes with the mic.
         let mut m = listening("");
         key(&mut m, true);

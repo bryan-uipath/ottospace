@@ -649,8 +649,7 @@
     head.appendChild(el("span", "slip-what" + (asking || s.step === "sent" ? " shimmer" : ""), asking ? s.line : s.status));
     if (a.loading) head.appendChild(el("span", "slip-side", "loading " + a.loading));
     const more = el("span", "slip-side end");
-    if (listening && a.meter != null) { more.appendChild(slipMeter(a)); more.appendChild(el("span", "slip-time", a.clock)); }
-    if (asking) more.appendChild(el("span", "slip-time", s.time));
+    if (listening || asking) more.append(...slipMoves(a));
     if (keys.at) more.appendChild(el("span", "keys-at " + keys.at, AT[keys.at]));
     more.appendChild(slipCtl(el("span", "ib", "×"), s, "close"));
     head.appendChild(more);

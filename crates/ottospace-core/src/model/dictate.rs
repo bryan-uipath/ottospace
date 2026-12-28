@@ -126,7 +126,7 @@ impl Model {
                 Some(_) => self.dictate_stop(true, effects),
             },
             Action::DictateCancel => {
-                // Esc on say anything closes Ask too, or goes back to the answer replied to.
+                // Esc on say anything closes Ask too, or goes back to what it was said over.
                 if self.dictation.as_ref().is_some_and(|on| on.target == Target::Ask) {
                     self.ask_bar_unsaid(effects);
                 }

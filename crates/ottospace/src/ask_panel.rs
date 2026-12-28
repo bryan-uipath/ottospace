@@ -185,7 +185,7 @@ impl Workspace {
         let go = match step {
             Step::Listening => {
                 let closing = self.model.dictation.as_ref().is_some_and(|on| on.press == Press::Closing);
-                (!closing).then_some(if away { "⌘↵" } else { "↵" })
+                if away { self.ask.send.then_some("⌘↵") } else { (!closing).then_some("↵") }
             }
             Step::Proposal { .. } if self.ask.away => self.ask.send.then_some("⌘↵"),
             Step::Proposal { .. } => Some("↵"),
@@ -374,9 +374,8 @@ impl Workspace {
             // SAFETY: as above.
             unsafe { ottospace_mac::window::give_keys(view, pid) };
         }
-        // While it listens, only once the keyboard it held is another app's.
         let keys = self.model.ask_keys();
-        let want = (keys.send || (keys.hold && self.ask.held.is_none())) && self.ask.away;
+        let want = (keys.send || keys.hold) && self.ask.away;
         // Not held (another app's): tried again next tick.
         if want != self.ask.send && hotkey::ask_send(want) {
             self.ask.send = want;
@@ -471,6 +470,8 @@ impl Workspace {
         let Some(enter) = self.ask_taken(key) else { return false };
         // The first wins: an Esc then a ↵ before the next tick still cancels.
         self.ask.pressed.get_or_insert(enter);
+        // Held on as the keyboard goes back to ottospace's window: it reaches nothing there.
+        self.dictate_card_spent = true;
         ottospace_mac::wake::post();
         true
     }
