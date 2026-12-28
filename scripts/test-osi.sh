@@ -197,23 +197,34 @@ check "the main build is installed" installed_is A
 check "state records the channel" state_has "channel=main"
 check "state records the commit" state_has "commit=$(commit a)"
 check "says it uses the terminal's permissions" says "terminal's Accessibility and Screen Recording"
-check "names the build in one line" says "Installed ottospace 0.1.0 (aaaaaaa) from main"
+check "names the build in one line" says "Installed Taloplex 0.1.0 (aaaaaaa) from main"
 check "a first install has no commits to list" says "first install of main"
 not_says() { ! says "$1"; }
 check "no download URL" not_says "file://"
 check "no command path when the bin directory is on PATH" eval "! PATH='$bin:$PATH' '$bin/osi' install main --force 2>&1 | grep -q '$bin'"
 check "the command runs the app's binary in place" "$bin/ottospace"
+check "taloplex runs it too" "$bin/taloplex"
+check "taloplex names osi in this bin" grep -qF "exec '$bin/osi'" "$bin/taloplex"
+printf '#!/bin/sh\necho "osi got $*"\n' >"$work/osi-stand-in"
+chmod 755 "$work/osi-stand-in"
+sed "s|exec '$bin/osi'|exec '$work/osi-stand-in'|" "$bin/taloplex" >"$work/taloplex"
+check "taloplex update is osi's" [ "$(sh "$work/taloplex" update --check)" = "osi got update --check" ]
 check "recorded as web" state_has "kind=web"
 # From here on, the installed copy.
 osi="$bin/osi"
 
 echo "# current"
 run "$osi" current
-check "current names channel, version and commit" says "ottospace main  0.1.0  commit aaaaaaaaaaaa  2026-11-12T08:09:00Z"
+check "current names channel, version and commit" says "Taloplex main  0.1.0  commit aaaaaaaaaaaa  2026-11-12T08:09:00Z"
 
 echo "# update"
 run "$osi" update
 check "nothing newer: says up to date" says "Up to date"
+rm "$bin/taloplex"
+run "$osi" update --check
+check "update --check writes no taloplex" [ ! -e "$bin/taloplex" ]
+run "$osi" update
+check "up to date after osi 9's install: taloplex is added" "$bin/taloplex"
 make_build "$main_dir" B "$(commit b)"
 run "$osi" update --check
 check "update --check reports the newer build" says "main is at bbbbbbbbbbbb; installed is aaaaaaaaaaaa"
@@ -316,7 +327,7 @@ cur="$(sed -n 's/^OSI_VERSION=//p' "$root/scripts/osi")"
 chmod 750 "$bin/osi"
 run "$osi" --version
 check "osi --version names osi's version and the build" says "osi $cur"
-check "and the build installed" says "ottospace main  0.1.0  commit"
+check "and the build installed" says "Taloplex main  0.1.0  commit"
 make_build "$main_dir" O1 "$(commit 1)" $((cur + 1))
 run "$osi" install main
 check "a newer osi in the build replaces the installed one" osi_is $((cur + 1))
@@ -381,6 +392,30 @@ run "$osi" install main
 check "a changed BUILD file fails" [ "$status" != 0 ]
 check "the old binary is still installed" installed_is B
 make_build "$main_dir" B "$(commit b)"
+
+echo "# a taloplex that is not osi's"
+mv "$bin/taloplex" "$work/other"
+ln -s "$work/other" "$bin/taloplex"
+run "$osi" install main --force
+check "a link to another's is left alone" [ -L "$bin/taloplex" ]
+check "and says to run ottospace" says "osi did not install it: left as it is"
+rm "$bin/taloplex"
+run "$osi" install main --force
+check "with it gone, taloplex is back" "$bin/taloplex"
+chflags uchg "$bin/taloplex"
+make_build "$main_dir" B2 "$(commit c)"
+run "$osi" update
+check "a locked taloplex does not stop the install" [ "$status" = 0 ]
+check "which is recorded" state_has "commit=$(commit c)"
+chflags nouchg "$bin/taloplex"
+make_build "$main_dir" B "$(commit b)"
+run "$osi" install main --force
+
+echo "# pull request from this repository, renamed"
+make_pr 30 "$(commit e)" bryan-uipath/taloplex false bryan-uipath
+publish_pr "$(commit e)" PR30
+run "$osi" install pr 30
+check "the new repository name is no fork" installed_is PR30
 
 echo "# pull request from this repository"
 make_pr 30 "$(commit e)" bryan-uipath/ottospace false bryan-uipath
@@ -541,7 +576,7 @@ printf '#!/bin/sh\necho %s\n' "$lite_program" >"$work/ps-lite"
 chmod 755 "$work/ps-lite"
 printf '%s\n%s\n' "$alive" "$lite_program" >"$HOME/.ottospace/running"
 run env OSI_PS="$work/ps-lite" "$osi" update
-check "the lite command running: says to start it again" says "ottospace is running the old build"
+check "the lite command running: says to start it again" says "Taloplex is running the old build"
 kill "$alive"
 wait "$alive" 2>/dev/null || true
 rm "$HOME/.ottospace/running"
@@ -577,7 +612,7 @@ run "$osi" update
 check "osi 4's web app is removed" [ ! -e "$web_app" ]
 check "and its command" [ ! -e "$bin/ottospace-web" ]
 check "and its record" [ ! -e "$state/web" ]
-check "and says so" says "the web build is now ottospace"
+check "and says so" says "the web build is now Taloplex"
 
 echo "# where a pull request's build comes from"
 make_pr 77 "$(commit 7)" bryan-uipath/ottospace false bryan-uipath
@@ -595,6 +630,7 @@ echo '{}' >"$HOME/.ottospace/settings.json"
 mkdir -p "$HOME/.ottospace/tasks"
 run "$osi" uninstall
 check "removes the command" [ ! -e "$bin/ottospace" ]
+check "and taloplex" [ ! -e "$bin/taloplex" ]
 check "removes osi" [ ! -e "$bin/osi" ]
 check "removes the app" [ ! -e "$app" ]
 check "removes its state" [ ! -e "$state" ]
@@ -754,7 +790,7 @@ ours="$(cd -P "$HOME/Applications" && pwd)/ottospace.app/Contents/MacOS/ottospac
 printf '#!/bin/sh\necho %s\n' "$ours" >"$work/ps-ours"
 printf '#!/bin/sh\necho /bin/sleep\n' >"$work/ps-other"
 chmod 755 "$work/ps-ours" "$work/ps-other"
-running_line="ottospace is running the old build: quit it and start it again."
+running_line="Taloplex is running the old build: quit it and start it again."
 rm -f "$HOME/.ottospace/running"
 run env OSI_PS="$work/ps-ours" "$osi" install main --force
 check "no file (nothing running, or only \`ottospace ctl\`): not said" not_says "is running"
@@ -790,11 +826,11 @@ echo "# macOS version"
 make_build "$main_dir" M "$(commit f)"
 run env OSI_MACOS_VERSION=14.6.1 "$osi" install main --force
 check "macOS 14: install refused" [ "$status" != 0 ]
-check "and says found and required" says "ottospace needs macOS 15 or later; this Mac has 14.6.1."
+check "and says found and required" says "Taloplex needs macOS 15 or later; this Mac has 14.6.1."
 check "and keeps the installed build" installed_is P
 run env OSI_MACOS_VERSION=14.6.1 "$osi" update
 check "macOS 14: update refused" [ "$status" != 0 ]
-check "and says why" says "ottospace needs macOS 15 or later; this Mac has 14.6.1."
+check "and says why" says "Taloplex needs macOS 15 or later; this Mac has 14.6.1."
 check "and keeps the installed build" installed_is P
 run env OSI_MACOS_VERSION=14.6.1 "$osi" update --check
 check "macOS 14: update --check still reports" says "Run: osi update"

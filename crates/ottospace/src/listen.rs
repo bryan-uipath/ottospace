@@ -826,7 +826,7 @@ impl Workspace {
         }
         // Pause or Resume as it fits, none while it starts.
         let pause = self.model.listen_pause_action(0).map(|action| matches!(action, Action::ListenResume { .. }));
-        ottospace_mac::status_item::set(self.model.listen.on.as_ref().map(|_| "ottospace is transcribing"), pause);
+        ottospace_mac::status_item::set(self.model.listen.on.as_ref().map(|_| "Taloplex is transcribing"), pause);
         let at = now_ms();
         // Only the user's own mouse reaches a status item's menu.
         match ottospace_mac::status_item::take() {

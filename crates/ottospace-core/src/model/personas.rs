@@ -557,7 +557,7 @@ mod tests {
         let (target, told) = file(&mut m, None, "a reviewer that reads PRs in depth");
         assert_eq!(target.as_deref(), Some(""));
         assert!(
-            told.contains("a new ottospace saved agent") && told.contains("/a/<name>.md") && told.contains("bob"),
+            told.contains("a new Taloplex saved agent") && told.contains("/a/<name>.md") && told.contains("bob"),
             "{told}"
         );
         // ✎ on Bob: his own file, changed only as asked.

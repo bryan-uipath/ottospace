@@ -1125,7 +1125,7 @@ pub fn markdown_in(brief: &Brief, dir: Option<&str>) -> String {
         out.push('\n');
     }
     let open = &brief.open_windows.content;
-    out.push_str("## Open in ottospace when the task was added\n\n");
+    out.push_str("## Open in Taloplex when the task was added\n\n");
     let mut lines = vec![format!("tabs: {}", open.tabs.join(", "))];
     lines.extend(open.panes.iter().map(|pane| format!("pane: {}", source_lines(pane).join("; "))));
     out.push_str(&quoted(&fence, &lines));

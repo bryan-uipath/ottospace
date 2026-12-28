@@ -8,7 +8,7 @@ use crate::model::{Effect, Model};
 /// What a socket request to change it answers: a client's work is what it slows.
 pub const USERS_ALONE: &str = "only you change call mode";
 /// What a client's made-up call answers.
-pub const CALL_SHELLS: &str = "only ottospace looks whether a call is on";
+pub const CALL_SHELLS: &str = "only Taloplex looks whether a call is on";
 
 /// What the status bar's menu picked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

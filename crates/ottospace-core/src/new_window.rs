@@ -13,7 +13,7 @@ pub const USERS_ALONE: &str = "only the user closes a window with unsaved change
 pub const PICK_USERS: &str = "only the user asks an app for a new window";
 
 /// Why a client's word on a window is refused.
-pub const SHELLS_ALONE: &str = "only ottospace says what a window did";
+pub const SHELLS_ALONE: &str = "only Taloplex says what a window did";
 
 /// How long the picker waits for the new window before a toast says none came.
 pub const WAIT_MS: u64 = 3_000;

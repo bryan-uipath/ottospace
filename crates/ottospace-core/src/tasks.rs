@@ -670,7 +670,7 @@ pub struct Task {
 pub(crate) const RENAMES_USERS: &str = "only the user renames a task";
 
 /// Why a client's `TaskNamed` is refused.
-pub(crate) const NAMES_SHELLS: &str = "only ottospace names a task";
+pub(crate) const NAMES_SHELLS: &str = "only Taloplex names a task";
 
 /// The longest title a row shows whole (`Task::needs_name`): a longer one is named.
 pub const NAME_FITS: usize = 26;
@@ -1027,7 +1027,7 @@ impl TryFrom<RawPasted> for Pasted {
     type Error = &'static str;
 
     fn try_from(raw: RawPasted) -> Result<Self, Self::Error> {
-        let pasted = Pasted::new(&raw.id, &raw.kind).ok_or("not an image name ottospace makes")?;
+        let pasted = Pasted::new(&raw.id, &raw.kind).ok_or("not an image name Taloplex makes")?;
         Ok(Pasted { comment: raw.comment, ..pasted })
     }
 }

@@ -3881,7 +3881,7 @@ impl Workspace {
                     let names = known.names.loaded(self.model.agent_runner(agent.as_deref()));
                     match compose::unknown(&names, assign.agent.as_deref(), &assign.skills) {
                         Some(name) => format!(
-                            "`{name}` is not an agent or a skill this ottospace knows; `agent` and `skills` take the names `task_new` completes"
+                            "`{name}` is not an agent or a skill this Taloplex knows; `agent` and `skills` take the names `task_new` completes"
                         ),
                         None => {
                             // As they are spelled where they were read, as `task_new` keeps them.
@@ -6115,7 +6115,7 @@ impl Workspace {
         if stopped && !self.sessions_stopped {
             self.sessions_stopped = true;
             self.error =
-                Some("sessions: the reader stopped; sessions are not listed until ottospace starts again".into());
+                Some("sessions: the reader stopped; sessions are not listed until Taloplex starts again".into());
             cx.notify();
         }
     }
@@ -6159,7 +6159,7 @@ impl Workspace {
                     let caller = this.caller(pass.as_ref());
                     this.model.pane_reads(id, caller).map(|()| this.terminals.get(&id).map(|t| t.text(true)))
                 });
-                let Ok(text) = text else { break control::error("ottospace is closing") };
+                let Ok(text) = text else { break control::error("Taloplex is closing") };
                 let text = match text {
                     Ok(text) => text,
                     Err(why) => break control::error(&why),
@@ -12157,7 +12157,7 @@ impl Workspace {
                 }));
         // Report a bug in ottospace: only while the settings name a checkout of it.
         let report = self.model.bug_icon().then(|| {
-            let tip = "Report a bug in ottospace  ⌃⌘B";
+            let tip = "Report a bug in Taloplex  ⌃⌘B";
             button("report-bug".into(), BUG_ICON, "bug".into(), tip, key(&ReportBug), false).on_click(cx.listener(
                 |this, _, window, cx| {
                     this.error = this.bug_start(this.input, window, cx).err();
@@ -13972,7 +13972,7 @@ fn ctl(args: &[String]) -> ! {
     // An agent ottospace started for a task carries its pass: the reply knows whose it is.
     let request = control::with_pass(request, pass::from_env().as_deref());
     let reply = control::send(&control::path(), &request).unwrap_or_else(|err| {
-        eprintln!("no ottospace at {}: {err}", control::path().display());
+        eprintln!("no Taloplex at {}: {err}", control::path().display());
         std::process::exit(1);
     });
     println!("{reply}");
@@ -14165,7 +14165,7 @@ fn main() {
         let shown = pid.and_then(|pid| i32::try_from(pid).ok()).is_some_and(ottospace_mac::ax::activate);
         let pid = pid.map_or(String::new(), |pid| format!(" (pid {pid})"));
         let hint = if shown { "" } else { ", not brought to the front" };
-        eprintln!("ottospace is already running{pid}{hint}; another folder: set OTTOSPACE_HOME");
+        eprintln!("Taloplex is already running{pid}{hint}; another folder: set OTTOSPACE_HOME");
         std::process::exit(0);
     }
     // E2E runs get no window hosting, so tests cannot move or strand the user's real windows.
@@ -14234,7 +14234,7 @@ fn main() {
         }
         // Draw under the title bar; the top bar leaves room for the traffic lights.
         let titlebar = TitlebarOptions {
-            title: Some("ottospace".into()),
+            title: Some("Taloplex".into()),
             appears_transparent: true,
             traffic_light_position: Some(point(px(10.), px(13.))),
         };

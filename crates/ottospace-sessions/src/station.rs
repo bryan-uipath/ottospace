@@ -766,6 +766,7 @@ const PROGRAMS: &[Program] = &[
     plain("claude"),
     plain("codex"),
     plain("ottospace"),
+    plain("taloplex"),
     plain("osi"),
     plain("rtk"),
     plain("defaults"),

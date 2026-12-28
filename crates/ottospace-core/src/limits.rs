@@ -17,7 +17,7 @@ pub const STALE_MS: u64 = 10 * 60_000;
 /// The most windows kept of an account: a worker may name any.
 pub const MAX_WINDOWS: usize = 4;
 /// Only ottospace's own clock asks an agent for its limits.
-pub const CLOCKS: &str = "only ottospace reads an agent's limits";
+pub const CLOCKS: &str = "only Taloplex reads an agent's limits";
 
 /// One window of the plan, e.g. 5 hours (`mins` 300), 38% used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

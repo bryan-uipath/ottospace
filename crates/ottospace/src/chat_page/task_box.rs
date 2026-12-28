@@ -577,7 +577,7 @@ impl Workspace {
         let kept = self.model.compose_line().is_some_and(|line| !line.trim().is_empty());
         // A Relaunch quits: the line is in memory alone.
         let kept = kept.then(|| match self.web.off() {
-            Some(_) => "What you wrote is kept until ottospace quits.".to_string(),
+            Some(_) => "What you wrote is kept until Taloplex quits.".to_string(),
             None => "What you wrote is kept.".to_string(),
         });
         let summary = [Some(says.to_string()), kept, self.model.compose_asks()];

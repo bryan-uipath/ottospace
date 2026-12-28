@@ -19,7 +19,7 @@ pub const USERS_ALONE: &str = "only you draw the Curtain or open its prompt";
 /// What anyone's made-up answer answers: only the system's lifts it.
 pub const SYSTEMS_ALONE: &str = "only the system's answer lifts the Curtain";
 /// What anyone's made-up "another app came forward" answers.
-pub const FRONT_SHELLS: &str = "only ottospace sees another app come to the front";
+pub const FRONT_SHELLS: &str = "only Taloplex sees another app come to the front";
 /// How long the prompt shows after a key or click (each one more keeps it).
 pub const PROMPT_MS: u64 = 5_000;
 /// The covers' window level while nothing asks: over every app, the Dock (20) and the menu bar

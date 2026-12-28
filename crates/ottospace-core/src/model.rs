@@ -204,7 +204,7 @@ pub const DIVIDER_USERS: &str = "only the user drags a divider: resize moves one
 /// Why a client's Open Settings is refused.
 pub const SETTINGS_USERS: &str = "only the user opens the settings";
 /// Why a client's `ModelsRead` is refused.
-pub const MODELS_SHELLS: &str = "only ottospace reads the models a CLI offers";
+pub const MODELS_SHELLS: &str = "only Taloplex reads the models a CLI offers";
 
 /// A question's answer, as its button: its words, what it does, its look, its keys.
 #[derive(Clone, Debug, PartialEq)]
@@ -374,7 +374,7 @@ impl Confirm {
         if let Some(review) = &self.review {
             return format!("Submit review to PR #{}?", review.of.number);
         }
-        "Quit ottospace?".into()
+        "Quit Taloplex?".into()
     }
 
     /// Its yes loses work for good (a worktree's folder, its changes): ⌘↵ answers it (`answer_delete`).
@@ -9263,7 +9263,7 @@ impl Model {
             | Action::SetFeatures { .. }
                 if origin == Origin::Socket =>
             {
-                Some("only ottospace reads settings.json")
+                Some("only Taloplex reads settings.json")
             }
             // A file pane's title menu copies, reveals and opens outside the sandbox: the user's alone.
             Action::RowMenu { row: crate::row_menu::MenuOf::Title(_), .. } => Some(crate::row_menu::TITLE_USERS),
@@ -9536,7 +9536,7 @@ impl Model {
             {
                 Some(design::USERS_ALONE)
             }
-            Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
+            Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
             Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                 Some(pr_comments::SHELLS_ALONE)
             }
@@ -9560,10 +9560,10 @@ impl Model {
             {
                 Some(diff_comments::USERS_ALONE)
             }
-            Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
-            Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
-            Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
-            Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only ottospace reads its files"),
+            Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
+            Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
+            Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+            Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only Taloplex reads its files"),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
             | Action::MarkType { .. }
@@ -9833,7 +9833,7 @@ impl Model {
             | Action::BugApps { .. }
             | Action::BugCancel
             | Action::BugSend { .. } => Some(crate::bug::USERS_ALONE),
-            Action::BugRepo { .. } if origin == Origin::Socket => Some("only ottospace reads settings.json"),
+            Action::BugRepo { .. } if origin == Origin::Socket => Some("only Taloplex reads settings.json"),
             Action::FieldEdit { .. } if self.field().is_some_and(|(of, _)| of == "bug") => {
                 Some(crate::bug::USERS_ALONE)
             }
@@ -13772,8 +13772,11 @@ impl Model {
             Action::RoutineArmsChanged => {
                 effects.push(self.save_routines());
                 // One question at a time: the same one still open says it again.
-                let why = Some(crate::routines::CHANGED_WHY);
-                let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && t.body.as_deref() == why);
+                // One filed before the app's new name says `ottospace`.
+                let name = |body: &str| body.replace("ottospace", "Taloplex");
+                let why = name(crate::routines::CHANGED_WHY);
+                let same = |t: &Task| t.body.as_deref().is_some_and(|body| name(body) == why);
+                let open = self.tasks.list.iter().any(|t| t.state == State::NeedsYou && same(t));
                 if !open {
                     let id = self.file(crate::routines::CHANGED.into(), 1, State::NeedsYou);
                     self.tasks.set_body(id, Some(crate::routines::CHANGED_WHY.into()));
@@ -14256,8 +14259,8 @@ impl Model {
         }
         let why = self.session_of(subject).and_then(|(runner, id)| self.resume_refusal(&runner, &id));
         Some(why.unwrap_or_else(|| match subject {
-            Subject::Task(_) => "Read-only here: this task's session can't be continued from ottospace".into(),
-            Subject::Session { .. } => "Read-only here: this session can't be continued from ottospace".into(),
+            Subject::Task(_) => "Read-only here: this task's session can't be continued from Taloplex".into(),
+            Subject::Session { .. } => "Read-only here: this session can't be continued from Taloplex".into(),
         }))
     }
 
@@ -14265,7 +14268,7 @@ impl Model {
     /// each. `None`: none of these. A name, never a path.
     fn resume_refusal(&self, runner: &str, id: &str) -> Option<String> {
         let Some(named) = RunnerId::named(runner) else {
-            return Some(format!("{runner} is not a runner ottospace knows"));
+            return Some(format!("{runner} is not a runner Taloplex knows"));
         };
         let spec = named.spec();
         if spec.attach.take_over_when_idle != Support::Yes {
@@ -22272,10 +22275,10 @@ mod tests {
                     | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
-                        Some("only ottospace reads settings.json")
+                        Some("only Taloplex reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
-                        Some("only ottospace reads its files")
+                        Some("only Taloplex reads its files")
                     }
                     Action::SetRoutineArms { .. }
                     | Action::SetRoutineNotes { .. }
@@ -22380,10 +22383,10 @@ mod tests {
                     }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
-                    Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
-                    Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
-                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
+                    Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
+                    Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
+                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
+                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>
@@ -22471,7 +22474,7 @@ mod tests {
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }
-                    Action::BugRepo { .. } if origin == Origin::Socket => Some("only ottospace reads settings.json"),
+                    Action::BugRepo { .. } if origin == Origin::Socket => Some("only Taloplex reads settings.json"),
                     Action::BugRepo { .. } | Action::BugStart { .. } => {
                         action.takes_keyboard().then_some("sneak mode is on")
                     }
@@ -23202,7 +23205,7 @@ mod tests {
         // A client never reads it for the app.
         let right = r#"{"tasks_view": "project", "default_agent": "codex", "session_quiet_minutes": 1}"#;
         let read = Action::SettingsRead { text: right.into(), written: false };
-        assert_eq!(m.refusal(&read, Origin::Socket), Some("only ottospace reads settings.json"));
+        assert_eq!(m.refusal(&read, Origin::Socket), Some("only Taloplex reads settings.json"));
         assert_eq!(m.update(read.clone().sent_by(Origin::Socket)), []);
         // Right again: what applies as the app runs applies now, and the status bar clears.
         let effects = m.update(read.sent_by(Origin::System));
@@ -23346,7 +23349,7 @@ mod tests {
         assert_eq!(m.refusal(&used, Origin::Socket), Some(SHELLS_ALONE));
         m.update(used.clone().sent_by(Origin::Socket));
         m.update(used.clone().sent_by(Origin::User));
-        assert_eq!(read(&m, slack, Caller::Task(task), 5_100), Ok(task), "only ottospace's record counts");
+        assert_eq!(read(&m, slack, Caller::Task(task), 5_100), Ok(task), "only Taloplex's record counts");
         m.update(used.sent_by(Origin::System));
         assert!(read(&m, slack, Caller::Task(task), 5_100).is_err_and(|why| why.contains("less than a second")));
         assert_eq!(read(&m, slack, Caller::Task(task), 6_000), Ok(task));
@@ -26290,7 +26293,7 @@ mod tests {
         // A client says nothing of where an agent works.
         let theirs = progress::Work { runner: "claude".into(), session: "x".into(), ..Default::default() };
         let action = Action::SessionWork { work: theirs, cwd: Some("/code/app".into()) };
-        assert_eq!(m.refusal(&action, Origin::Socket), Some("only ottospace reads sessions"));
+        assert_eq!(m.refusal(&action, Origin::Socket), Some("only Taloplex reads sessions"));
     }
 
     /// The owner: "how come pr 1129 doesn't show up ... as clickable for this task?". A task of no
@@ -32223,7 +32226,7 @@ mod tests {
         };
         let branches = vec![branch("/code/app", "main"), branch("/code/app-2", "fix/zoom")];
         let set = Action::SetPrs { repo: "/code/app".into(), prs, branches };
-        assert_eq!(m.refusal(&set, Origin::Socket), Some("only ottospace reads pull requests"));
+        assert_eq!(m.refusal(&set, Origin::Socket), Some("only Taloplex reads pull requests"));
         m.update(set.sent_by(Origin::System));
         assert_eq!(m.checkout_pr("/code/app-2").map(|pr| pr.number), Some(7));
         assert_eq!(m.checkout_pr("/code/elsewhere"), None);
@@ -33844,10 +33847,10 @@ mod tests {
                     | Action::SetFeatures { .. }
                         if origin == Origin::Socket =>
                     {
-                        Some("only ottospace reads settings.json")
+                        Some("only Taloplex reads settings.json")
                     }
                     Action::SetHiddenSessions { .. } if origin == Origin::Socket => {
-                        Some("only ottospace reads its files")
+                        Some("only Taloplex reads its files")
                     }
                     Action::SetRoutineArms { .. }
                     | Action::SetRoutineNotes { .. }
@@ -33952,10 +33955,10 @@ mod tests {
                     }
                     Action::CityCamera { .. } => Some(city::USERS_ALONE),
                     Action::CityOpen { .. } | Action::CityDiff { .. } => Some(city::OPEN_USERS),
-                    Action::SetPrs { .. } if origin == Origin::Socket => Some("only ottospace reads pull requests"),
-                    Action::SetHeads { .. } if origin == Origin::Socket => Some("only ottospace reads the checkouts"),
-                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only ottospace measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only ottospace reads sessions"),
+                    Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
+                    Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
+                    Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
+                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>
@@ -34043,7 +34046,7 @@ mod tests {
                     Action::TalkKeys { on: true } if m.talk.as_ref().is_some_and(|t| !t.open) => {
                         Some(rail::DRAWER_USERS)
                     }
-                    Action::BugRepo { .. } if origin == Origin::Socket => Some("only ottospace reads settings.json"),
+                    Action::BugRepo { .. } if origin == Origin::Socket => Some("only Taloplex reads settings.json"),
                     Action::BugRepo { .. } | Action::BugStart { .. } => action.takes_keyboard().then_some(CONFIRM_UP),
                     action if action.bugs() => Some(crate::bug::USERS_ALONE),
                     _ => action.takes_keyboard().then_some(CONFIRM_UP),
@@ -34123,7 +34126,7 @@ mod tests {
     fn the_quit_question_lists_five_terminals_then_counts_the_rest() {
         let one =
             Confirm { running: vec![Running { pane: 4, program: None, background: false }], ..Confirm::default() };
-        assert_eq!((one.title().as_str(), one.lines()), ("Quit ottospace?", vec!["pane 4".to_string()]));
+        assert_eq!((one.title().as_str(), one.lines()), ("Quit Taloplex?", vec!["pane 4".to_string()]));
         let job = Confirm {
             running: vec![Running { pane: 2, program: Some("sleep".into()), background: true }],
             ..Confirm::default()

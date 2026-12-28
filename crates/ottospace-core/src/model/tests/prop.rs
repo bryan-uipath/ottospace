@@ -5378,7 +5378,7 @@ fn check(m: &Model) -> Result<(), String> {
     }
     // The side rail is never on ottospace's display, and pinned it is out.
     if let Some(rail) = m.side_rail() {
-        ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
+        ensure!(Some(rail.display) != m.main_display(), "the side rail is on Taloplex's display");
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
         let read = m.rail_lines().iter().filter(|l| matches!(l, rail_review::Line::File { done: true, .. })).count();
         ensure!(read <= m.rail_done(), "more files drawn read than are");
@@ -8966,7 +8966,7 @@ impl Run {
             );
         }
         if matches!(action, Action::SneakApp { .. }) && m.sneak.is_some() {
-            ensure!(own_labels(m) == own_before, "an app's tree changed ottospace's own labels");
+            ensure!(own_labels(m) == own_before, "an app's tree changed Taloplex's own labels");
         }
         if sneak.is_some() && !sneak_own {
             let now = m.sneak.as_ref().map(|sneak| sneak.typed.clone());
@@ -9810,7 +9810,7 @@ impl Run {
                 Effect::MoveMain { .. } => ensure!(
                     origin == Origin::User
                         && matches!(action, Action::SideRail(crate::model::side_rail::Act::Drop { .. })),
-                    "{origin:?}'s {action:?} moved ottospace"
+                    "{origin:?}'s {action:?} moved Taloplex"
                 ),
                 // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
                 Effect::MoveWindows { moves, by_user } => {
@@ -10236,7 +10236,7 @@ impl Run {
                 }
                 Effect::AxModeWrite { pid, on: false, .. } => {
                     let was = ax_before.iter().find(|app| app.pid == *pid);
-                    ensure!(was.is_some_and(|app| app.ours()), "{action:?} wrote {pid} off, not ottospace's: {was:?}");
+                    ensure!(was.is_some_and(|app| app.ours()), "{action:?} wrote {pid} off, not Taloplex's: {was:?}");
                     ensure!(m.ax_mode.app(*pid).is_none(), "{action:?} wrote {pid} off and kept it");
                 }
                 Effect::PressApp { pane, path, role, at, .. } => {
@@ -10765,7 +10765,7 @@ impl Run {
                     origin == Origin::System
                         && matches!(action, Action::CurtainFrontLost | Action::CurtainAnswer { ok: false, .. })
                         && m.curtain.is_some_and(|c| !c.asking),
-                    "{origin:?}'s {action:?} brought ottospace in front"
+                    "{origin:?}'s {action:?} brought Taloplex in front"
                 ),
                 // A hold is the model's judgement, said once at its change.
                 Effect::KeepAwake { hold } => ensure!(m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}"),

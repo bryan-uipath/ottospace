@@ -11,7 +11,7 @@ pub const USERS_ALONE: &str = "only the user clones a repository";
 /// Why what is behind the dialog waits.
 pub const OPEN: &str = "the clone dialog is open";
 /// Why a client says nothing of a clone's progress or end.
-pub const SHELLS_ALONE: &str = "only ottospace says how a clone went";
+pub const SHELLS_ALONE: &str = "only Taloplex says how a clone went";
 /// Why ↵ starts no second clone.
 pub const ONE_AT_A_TIME: &str = "A clone is running: wait for it, or Esc to cancel it";
 /// Why ↵ clones nothing: no `clone_dir`, as in a test run with no folder of its own.

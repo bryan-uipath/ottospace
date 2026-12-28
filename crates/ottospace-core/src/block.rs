@@ -385,8 +385,8 @@ mod tests {
         ];
         assert_eq!(front_at(&windows, [60., 10.], 99, Some(5), &[]).map(|w| w.id), Some(3));
         assert_eq!(front_at(&windows, [120., 10.], 99, Some(5), &[]).map(|w| w.id), Some(4));
-        assert_eq!(front_at(&windows, [250., 10.], 99, Some(5), &[]).map(|w| w.id), Some(5), "ottospace's own");
-        assert_eq!(front_at(&windows, [250., 10.], 99, None, &[]), None, "never the mail window behind ottospace's");
+        assert_eq!(front_at(&windows, [250., 10.], 99, Some(5), &[]).map(|w| w.id), Some(5), "Taloplex's own");
+        assert_eq!(front_at(&windows, [250., 10.], 99, None, &[]), None, "never the mail window behind Taloplex's");
         assert_eq!(front_at(&windows, [450., 10.], 99, Some(5), &[]), None, "never the note behind its other window");
         assert_eq!(front_at(&windows, [600., 10.], 99, Some(5), &[]), None);
     }
@@ -409,7 +409,7 @@ mod tests {
         let usable = [Frame::new(0., 25., 1920., 1055.)];
         let picked = |x| front_at(&windows, [x, 50.], 99, None, &usable).map(|w| w.id);
         assert_eq!((picked(50.), picked(250.), picked(600.)), (Some(2), Some(4), Some(5)));
-        assert_eq!(picked(450.), None, "never the browser behind ottospace's own card");
+        assert_eq!(picked(450.), None, "never the browser behind Taloplex's own card");
     }
 
     #[test]

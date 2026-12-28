@@ -12,7 +12,7 @@ use crate::vim::{self, Press};
 use crate::wraps::Wrap;
 
 /// Why a client's report of what was read or drawn of a file is refused.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what it read and drew of a file";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what it read and drew of a file";
 /// Keys that scroll an editable viewer as they scroll a read-only one: ⌃ moves and pages.
 fn scrolls(key: &str) -> bool {
     key.starts_with("ctrl-") || matches!(key, "pageup" | "pagedown")
