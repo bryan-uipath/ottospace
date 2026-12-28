@@ -2980,12 +2980,7 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     // New worktrees go in `<home>/worktrees/<repo>/<branch>`; git reads none of the user's settings.
     let otto = Otto::launch_with(
         "worktrees",
-        &[
-            ("OTTOSPACE_HOME", home.to_str().unwrap()),
-            ("OTTOSPACE_FEATURES", "warm_target"),
-            ("GIT_CONFIG_GLOBAL", "/dev/null"),
-            ("GIT_CONFIG_NOSYSTEM", "1"),
-        ],
+        &[("OTTOSPACE_HOME", home.to_str().unwrap()), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")],
     );
     let worktree =
         |name: &str| home.canonicalize().unwrap().join("worktrees/app").join(name).to_string_lossy().into_owned();
@@ -3072,6 +3067,18 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
     let listed = reply["state"]["repos"][0]["worktrees"].as_array().unwrap().clone();
     assert!(listed.iter().any(|w| w["branch"] == "feat/map"), "{listed:?}");
     assert_eq!(built("feat-map"), None, "a branch with no Cargo.toml has a target/");
+    // `warm_target` off: a new one starts cold. (`tasks_view` says the file was read.)
+    let mut settings: Value = serde_json::from_str(&settings).unwrap();
+    settings["warm_target"] = json!(false);
+    settings["tasks_view"] = json!("project");
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    otto.wait_for("the settings read", |o| {
+        Some(o.call(json!({"cmd": "state"}))).filter(|s| s["state"]["tasks_view"] == "project")
+    });
+    open_field();
+    otto.user_key("c o l d enter");
+    otto.wait_for("the cold worktree", made(worktree("cold")));
+    assert_eq!(built("cold"), None, "`warm_target` is off, and it has a target/");
 
     // A name git does not take is said, and the field stays to fix it.
     open_field();
@@ -3088,7 +3095,7 @@ fn a_repository_folds_and_the_users_plus_makes_a_worktree_there() {
         s["notice"].as_str().is_some_and(|n| n.ends_with("is there already")).then_some(s)
     };
     let reply = otto.wait_for("the refusal", said);
-    assert_eq!(reply["state"]["repos"][0]["worktrees"].as_array().map(Vec::len), Some(2));
+    assert_eq!(reply["state"]["repos"][0]["worktrees"].as_array().map(Vec::len), Some(3));
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&home);
 }
@@ -21025,6 +21032,11 @@ fn dictating_into_the_page_composer_keeps_the_words_in_its_draft() {
     assert!(!on["dictate_rects"]["ring"].is_null(), "{}", on["dictate_rects"]);
     assert_eq!(page_foot(&otto)["mic"], true);
     assert!(!on.to_string().contains("made-up"), "the words reached the state while heard");
+    // Drawn in the field after its text, in the draft only once kept.
+    let heard = otto.wait_for("the words in the field", |o| o.control_opt("talk:heard"));
+    let field = otto.control("talk:field");
+    assert!(heard[0] > field[0] && heard[1] >= field[1] - 1. && heard[1] + heard[3] <= field[1] + field[3] + 1.);
+    assert_eq!(chat(&otto)["draft_chars"], "fix".len());
     otto.user_click(centre(&on["dictate_rects"]["keep"]));
     otto.wait_for("the kept words", |o| o.drawn()["state"]["dictation"].is_null().then_some(()));
     assert_eq!(chat(&otto)["draft_chars"], "fix made-up words".len());
@@ -25245,6 +25257,70 @@ fn a_pinned_app_on_the_side_rail_fills_the_rails_display() {
         let settings: Value = serde_json::from_str(&text).ok()?;
         (settings["rail_apps"] == json!([])).then_some(())
     });
+}
+
+/// More pinned apps than the side rail has room for scroll between its buttons; one dragged takes another's
+/// place, in the settings too, and opens nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn many_pinned_apps_scroll_on_the_side_rail_and_a_drag_reorders_them() {
+    let root = support::temp("side-rail-many");
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let file = root.join("home/settings.json");
+    let names: Vec<String> = (0..30).map(|n| format!("Made Up {n}")).collect();
+    std::fs::write(&file, json!({"rail_apps": names}).to_string()).unwrap();
+    let otto = Otto::launch_with(
+        "side-rail-many",
+        &[
+            ("OTTOSPACE_FEATURES", "side_rail"),
+            ("OTTOSPACE_REDUCE_MOTION", "1"),
+            ("OTTOSPACE_HOME", root.join("home").to_str().unwrap()),
+        ],
+    );
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let middle = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        [x + w / 2., y + h / 2.]
+    };
+    let fades = |top: bool, bottom: bool| {
+        otto.wait_for("the apps' edges", |o| {
+            let edges = o.call(json!({"cmd": "state"}))["overflow"]["side-rail-apps"].clone();
+            (edges == json!({"top": top, "bottom": bottom})).then_some(())
+        })
+    };
+    let saved =
+        || serde_json::from_str::<Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()["rail_apps"].clone();
+    fades(false, true);
+    assert!(middle("side-rail:grid")[1] < middle("side-rail:pin")[1], "the buttons stay on the rail");
+    // A client's drag moves nothing; the user's third goes first.
+    let (from, to) = (middle("side-rail:app-2"), middle("side-rail:app-0"));
+    otto.call(json!({"cmd": "drag", "from": from, "to": to}));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(saved(), json!(names));
+    // Nor does its release end the user's: that drops the third first.
+    let mouse = |action: &str, [x, y]: [f64; 2]| json!({"cmd": "mouse", "action": action, "x": x, "y": y});
+    let user = |mut request: Value| {
+        request["as"] = json!("user");
+        otto.call(request)
+    };
+    user(mouse("down", from));
+    user(mouse("move", to));
+    otto.call(mouse("up", to));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(saved(), json!(names));
+    user(mouse("up", to));
+    let mut moved = names.clone();
+    moved[..3].rotate_right(1);
+    otto.wait_for("the third first", |_| (saved() == json!(moved)).then_some(()));
+    let [x, y] = to;
+    otto.call(json!({"cmd": "mouse", "action": "wheel", "x": x, "y": y, "dy": -500, "as": "user"}));
+    fades(true, false);
+    assert!(middle("side-rail:app-29")[1] < middle("side-rail:grid")[1], "the last is above the grid's button");
 }
 
 /// An app's windows arranged on the rail's display are saved from its icon's menu (the settings file too);
@@ -29672,7 +29748,7 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
     assert_eq!((&dictation["target"], &dictation["press"]), (&json!("ask"), &json!("hands_free")), "{dictation}");
     assert_eq!(
         on["ask_bar"]["keys"],
-        json!({"escape": true, "enter": true, "send": false, "dismiss": false, "hold": true}),
+        json!({"escape": true, "enter": true, "send": false, "dismiss": true, "hold": true}),
         "{}",
         on["ask_bar"]
     );
@@ -29732,6 +29808,8 @@ fn a_double_tap_of_cmd_says_anything_into_ask() {
 
     // ⌘⌘ on a proposal listens at once in its place: the proposal waits in Needs you.
     double(30_000);
+    // Heard first: pressed again with nothing heard, it goes on listening.
+    std::thread::sleep(Duration::from_millis(300));
     double(32_000);
     otto.wait_for("another proposal", |o| Some(ask(o)).filter(|a| !a["proposal"].is_null()));
     let listening = double(40_000);
