@@ -1,0 +1,111 @@
+# Reviewing a stack (design)
+
+Bryan, 2026-12-27: "jump between PRs in a stack, and control which other PR or base we're comparing with"; "an option to
+combine the entire stack into one change"; a comment there goes to "the most recent PR in the stack that changed that line".
+
+Mockup: [stacks-mockup.html](stacks-mockup.html). Not built. Builds on [plan.md](plan.md), the Changes section's menus
+(`changes::stack`, `changes::choices`) and `pr_post`.
+
+## Decided (Bryan, 2026-12-27)
+
+1. **One pick per checkout** drives Changes, the second display, Review lists and the city. This replaces the base picker's
+   "the Changes section's own".
+2. **ottospace may fetch a stack**, when the user presses Fetch stack.
+3. **Switching is one key**, both ways, and keeps your place. No setting: a checkout starts on its own pull request, and
+   stays as you left it while its branch is checked out.
+
+## What the user sees
+
+- **Strip**, over the files: `main › #683 › #684 › #685`, then **One PR | Whole stack**. The pull request shown is lit; in
+  Whole stack all are.
+- **Jump:** a click on a chip, or `]s` / `[s` (proposed) up and down the stack.
+- **Switch:** the toggle, or `ga` (all; proposed). Back from the whole stack returns to the pull request you came from.
+- **Your place is kept** on both: the same file, at the same line (carried through the layers below), else its nearest
+  change. A file the other view does not change: the first one not ticked.
+- **Base:** the `vs … ▾` menu as today, now on the second display and in Review.
+- **Whole stack** runs from the stack's root to its top, whichever pull request is checked out. Each change has its
+  pull request's number in the gutter.
+- **Ticks** are each view's own: a file read in #684 is not read in the whole stack.
+
+A stack that forks (two pull requests on one) follows the branch of the pull request checked out; at a fork above it,
+the menu lists each top, and Whole stack waits for a pick.
+
+## Where a comment goes
+
+A layer is one pull request's own diff: `merge-base(parent head, head)..head`. From the top layer down:
+
+| Line | Goes to |
+|---|---|
+| Added or edited | The first layer that adds it, at its line there |
+| Removed | The layer that removes it, on the old side |
+| Unchanged | The topmost layer with it in a hunk |
+| Several lines | The topmost owner among them, trimmed to its hunk |
+| None of these | No pull request: it stays for the agent, or a note |
+
+A line a layer leaves alone is carried to its number in the layer below; a rename is followed (`Patch::from`). Pure, in
+the core, on `review::Patch`. It gives a `pr_post::Spot`, which already names its pull request, commit, path and lines.
+
+The box says where before a word is typed (`→ #684`). `⇥` goes round everyone who may hear it, as today: Agent, Note, then
+each pull request with that line in a hunk, the topmost first (Bryan, 2026-12-27). It starts where it does today: the
+pull request on another's stack, the agent on your own. A pull request that only re-indents a line owns it, so the pick
+matters.
+
+**Not `git blame`:** it names a commit, so the pull request and its line are still to find.
+
+Tried on this repository's open stacks (2026-12-27, a throwaway script):
+
+| Stack | Added lines, combined | With an owner | Text differs there |
+|---|---|---|---|
+| #1717, #1732, #1735 (in step) | 2,955 | 2,949 | 0 |
+| #1711 to #1714 (#1712 lacks #1711's head) | 3,486 | 2,659 | 0 |
+
+The first stack's 6 are not explained yet: slice 4 starts by finding why. Blame disagreed on 3 of its lines.
+
+## A stack out of step
+
+Each head must contain its parent's. If not, the combined diff also shows what is in no layer. It says
+`#1712 is behind #1711`, still reads, and posts nothing to GitHub; the agent and notes still work. One PR is unaffected.
+
+## Threads
+
+- Every layer's threads show in the whole stack, each with its number, carried up by the same steps in reverse.
+- One whose line a later pull request changed is listed under its file: `changed since in #685`. Never dropped.
+- `r` and `R` act on the thread's own pull request.
+
+## Submit
+
+- One question: `6 comments to 3 pull requests`, each listed under its own.
+- One review each, bottom first, each all or nothing as today. One that fails keeps its comments, says so, and the
+  rest still go.
+- `Model::posting` becomes a queue. Each review checks its pull request's head just before, as today.
+- Comments only: ottospace does not approve today, and this does not add it.
+
+## Fetch stack
+
+Offered where a head of the stack is not on this Mac, or GitHub's is newer. Pressed by the user alone (`Origin::User`);
+never a timer, an agent or a client.
+
+- `git fetch origin`, a fixed argv: each pull request's `refs/pull/<n>/head` and the root branch, into
+  `refs/ottospace/stack/…`.
+- **Never `origin/*`.** Moving those under the user would let their bare `git push --force-with-lease` overwrite work
+  they have not seen. Naming our refs is not enough: git also updates tracking refs by the remote's own refspec, so
+  `--refmap=` is passed empty.
+- Also `--no-tags --no-write-fetch-head --no-recurse-submodules --no-auto-maintenance`, hooks off, no prompt, a time limit.
+- The refs are removed when the stack is closed or merged, so git can drop their objects.
+- It uses the user's git sign-in. CLAUDE.md's network list and `docs/reference.md` gain this one use.
+
+The diffs then read commit ids, not branch names, so what is on show does not move until the next fetch.
+
+## Pull requests, each shippable
+
+1. **One pick, everywhere.** `changes::stack` walks all the way up (today: direct children only); the pick moves from
+   Changes to the checkout; the strip, `]s` `[s` and the base menu on the second display and in Review.
+2. **Fetch stack.**
+3. **Whole stack, read only.** The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
+   or a note.
+4. **Comments to their pull request**, and submit to several.
+5. **Threads** of every layer.
+
+Core tests: a line edited in two layers, removed, renamed, re-indented, unchanged beside a change, a range over two
+owners, a merge commit in a layer, a stack out of step, a fork. A property test: each owned line's text at its target
+is the text on show. E2E: a three-layer fixture repository with a stand-in `gh`.
