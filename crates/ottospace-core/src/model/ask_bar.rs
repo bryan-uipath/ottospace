@@ -86,8 +86,8 @@ pub struct AskBar {
     /// The pointer is over it: its time stands still, `left` ms of it to go.
     pub(crate) over: bool,
     pub(crate) left: Option<u64>,
-    /// When its proposal first showed, set by the first tick that sees it: ↵ and ⌘↵ send it
-    /// `ARM_MS` on.
+    /// When its proposal or answer first showed, set by the first tick that sees it: ↵ takes it (⌘↵ a
+    /// proposal too) `ARM_MS` on.
     pub(crate) shown: Option<u64>,
     /// The ask its proposal or outcome answers (`Asked::id`): the slip's Send and Drop name it.
     pub(crate) id: u64,
@@ -186,7 +186,7 @@ impl AskBar {
         words && self.asked.is_none() && self.proposal.is_none() && self.went.is_none() && self.heard.is_some()
     }
 
-    /// Its proposal has shown long enough to be answered (`ARM_MS`).
+    /// Its proposal or answer has shown long enough to be answered (`ARM_MS`).
     fn armed(&self, now: u64) -> bool {
         self.shown.is_some_and(|at| at.saturating_add(ARM_MS) <= now)
     }
@@ -647,7 +647,8 @@ impl Model {
     }
 
     /// The keys Ask's panel takes: Esc while it listens or proposes; ↵ to ask the words heard
-    /// hands-free; ↵ or ⌘↵ to send a proposal shown `ARM_MS`. A line or a wait takes none. Under
+    /// hands-free; ↵ or ⌘↵ to send a proposal shown `ARM_MS`; ↵ to make an answered ask a task
+    /// (`ask_enter_makes`). A line or a wait takes none. Under
     /// the curtain, or while other dictation or its command card has the keys, none. It holds the
     /// keyboard only while it listens: never through a wait or a proposal (⌘↵ there, and while it listens
     /// with the keyboard lost to another app).
@@ -668,10 +669,35 @@ impl Model {
         };
         AskKeys {
             escape: listening.is_some() || bar.proposal.is_some() || (!bar.empty() && free),
-            enter: listening == Some(Press::HandsFree) || armed,
+            enter: listening == Some(Press::HandsFree) || armed || (self.ask_enter_makes() && bar.armed(self.now)),
             send: armed,
             dismiss: listening.is_some() || !bar.empty(),
             hold: listening == Some(Press::HandsFree),
+        }
+    }
+
+    /// ↵ is the answer's Make it a task (once `ARM_MS` on): only where it would do nothing else, as an
+    /// answer stays until closed. Not over a draft, an agent's question, a terminal, a file or a page.
+    pub fn ask_enter_makes(&self) -> bool {
+        if self.ask_listening().is_some() || !self.ask_bar.as_ref().is_some_and(AskBar::answers) {
+            return false;
+        }
+        match self.mode() {
+            super::Mode::Talk => {
+                let blank = |chat: &super::chat::Chat| {
+                    chat.transcript.cards.is_empty()
+                        && !chat.deny
+                        && chat.draft.text().trim().is_empty()
+                        && chat.images.is_empty()
+                };
+                self.agent.menu.is_none() && self.talk_typing() && self.shown_draft_chat().is_some_and(blank)
+            }
+            super::Mode::Normal => {
+                use super::Kind::{City, Conversation, Empty};
+                let idle = |pane: &super::Pane| matches!(pane.kind, Empty | City | Conversation { .. });
+                self.keys_to_pane() && self.focused.and_then(|id| self.pane(id)).is_none_or(idle)
+            }
+            _ => false,
         }
     }
 
@@ -692,7 +718,10 @@ impl Model {
             (Some(_), true) => self.dictate_stop(true, effects),
             // Its words dropped, and Ask with them.
             (Some(_), false) => self.act(Action::DictateCancel, effects),
-            (None, true) => self.ask_bar_confirm(effects),
+            (None, true) => match self.ask_bar.as_ref().filter(|bar| bar.answers()).map(|bar| bar.id) {
+                Some(ask) => self.ask_bar_offer(ask, Offer::Task, effects),
+                None => self.ask_bar_confirm(effects),
+            },
             (None, false) => self.ask_bar = None,
         }
     }
@@ -856,14 +885,14 @@ impl Model {
         self.ask_bar.as_ref().is_some_and(|bar| bar.over)
     }
 
-    /// Each tick: a proposal's time to arm starts (`ARM_MS`); a card whose time is up (`life_ms`)
+    /// Each tick: a proposal's or an answer's time to arm starts (`ARM_MS`); a card whose time is up (`life_ms`)
     /// closes, a proposal kept in a task that needs you. Not while it listens again, nor under
     /// the pointer.
     pub(super) fn ask_bar_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
         self.ask_tasks_tick();
         let listening = self.ask_listening().is_some();
         let Some(bar) = self.ask_bar.as_mut().filter(|_| !listening) else { return };
-        if bar.proposal.is_some() {
+        if bar.proposal.is_some() || bar.answers() {
             bar.shown.get_or_insert(now);
         }
         let Some(life) = bar.life_ms().filter(|_| !bar.over) else { return };
@@ -915,9 +944,9 @@ impl Model {
         if let Some(asked) = bar.asked.as_ref() {
             return Some(self.next_second(asked.since));
         }
-        let arms = match (&bar.proposal, bar.shown) {
-            (Some(_), None) => Some(0),
-            (Some(_), Some(shown)) => Some(shown.saturating_add(ARM_MS)).filter(|at| *at > self.now),
+        let arms = match (bar.proposal.is_some() || bar.answers(), bar.shown) {
+            (true, None) => Some(0),
+            (true, Some(shown)) => Some(shown.saturating_add(ARM_MS)).filter(|at| *at > self.now),
             _ => None,
         };
         // The next whole second of its time left, which it says.
@@ -2696,6 +2725,44 @@ mod tests {
     }
 
     #[test]
+    fn enter_makes_an_answered_ask_a_task_only_where_it_does_nothing_else() {
+        let answered = |m: &mut Model| {
+            submit(m, "could it pause music");
+            routed(m, 1, r#"{"do":"none","why":"Out of reach."}"#);
+        };
+        let mut m = with_task();
+        answered(&mut m);
+        // One typed just as the answer lands makes nothing.
+        assert_eq!(key(&mut m, true), []);
+        assert_eq!(m.ask_bar_due(), Some(0));
+        tick(&mut m, 1_000);
+        assert_eq!((m.ask_bar_due(), keys(&m)), (Some(1_000 + ARM_MS), (true, false)));
+        tick(&mut m, 1_000 + ARM_MS);
+        assert_eq!((m.ask_bar_due(), keys(&m)), (None, (true, true)));
+        assert!(!m.ask_keys().send, "an answer stays: ⌘↵ is never kept from other apps");
+        let filed = key(&mut m, true);
+        assert!(matches!(&filed[..], [Effect::AskFile { line, .. }] if line == "could it pause music"), "{filed:?}");
+        assert_eq!(key(&mut m, true), [], "once");
+        // A terminal's ↵ is its own.
+        let mut m = with_task();
+        let split = Action::Split { axis: super::super::Axis::Right, kind: super::super::Kind::Terminal };
+        m.update(split.sent_by(Origin::User));
+        answered(&mut m);
+        tick(&mut m, 1_000);
+        tick(&mut m, 1_000 + ARM_MS);
+        assert!(!m.ask_keys().enter && key(&mut m, true).is_empty());
+        // A conversation's, while its box has words; empty, ↵ is the card's.
+        let mut m = super::super::chat::tests::two_live();
+        answered(&mut m);
+        tick(&mut m, 1_000);
+        tick(&mut m, 1_000 + ARM_MS);
+        assert!(m.mode() == super::super::Mode::Talk && m.ask_keys().enter);
+        let typed = crate::edit::Edit::Replace { range: None, text: "hi".into() };
+        m.update(Action::FieldEdit { edit: typed }.sent_by(Origin::User));
+        assert!(!m.ask_keys().enter, "it sends the message");
+    }
+
+    #[test]
     fn the_panel_holds_the_keyboard_only_while_say_anything_listens() {
         let hold = |m: &Model| m.ask_keys().hold;
         let toggle = |m: &mut Model, at| {
@@ -2826,6 +2893,8 @@ mod tests {
                 Action::AskBarRouted { id: 2 + n as u64, answer, given: Given::default() }.sent_by(Origin::System),
             );
             tick(&mut m, 1_000_000 * (n as u64 + 1));
+            // ↵ makes it a task `ARM_MS` on; no other time runs.
+            tick(&mut m, 1_000_000 * (n as u64 + 1) + ARM_MS);
             assert!(said(&m).is_some());
             assert_eq!((m.ask_life(), m.ask_bar_due()), (None, None));
             m.update(Action::AskBarClose.sent_by(Origin::User));

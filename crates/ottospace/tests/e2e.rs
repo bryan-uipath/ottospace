@@ -5613,6 +5613,19 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     otto.user_click(at(rect(&slip(&otto)["undo"]), 0.5, 0.5));
     otto.wait_for("the to-do taken back", |o| (state_said(o) == "To-do removed").then_some(()));
     assert_eq!(noted(), "# To do\n\n- [ ] made-up bread\n");
+    // An answer: ↵ makes it a task, once shown; a client's ↵ does not.
+    std::fs::write(&router, "#!/bin/sh\ncat >/dev/null\necho '{\"do\":\"none\",\"why\":\"Out of reach.\"}'\n").unwrap();
+    otto.call(json!({"cmd": "ask_bar", "text": "could it pause made-up music"}));
+    let answer = at_step(&otto, "answer");
+    assert!(answer["task"].is_array() && answer["reply"].is_array(), "{answer}");
+    otto.wait_for("↵ armed", |o| (o.call(json!({"cmd": "state"}))["ask_bar"]["keys"]["enter"] == true).then_some(()));
+    otto.call(json!({"cmd": "key", "keys": "enter"}));
+    assert_eq!(slip(&otto)["step"], "answer");
+    otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
+    otto.wait_for("its task", |o| {
+        let tasks = o.call(json!({"cmd": "state"}))["tasks"].to_string();
+        tasks.contains("could it pause made-up music").then_some(())
+    });
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

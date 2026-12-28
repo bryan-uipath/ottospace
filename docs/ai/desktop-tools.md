@@ -221,7 +221,8 @@ come first.
    one unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying so. Ask takes no key while other
    dictation or its command card has them. A receipt (sent, filed, snoozed) closes by
    itself in 4 s (`RECEIPT_MS`, timed by the first tick that sees it); an answer, a question or a
-   failure stays until closed. The card says which (`Model::ask_life`: its words, and a bar), and the
+   failure stays until closed, ↵ making it a task only where that key does nothing else
+   (`Model::ask_enter_makes`: an empty reply box, no terminal, file or page). The card says which (`Model::ask_life`: its words, and a bar), and the
    user's pointer over it stops the time (`Action::AskBarHover`). In a test run the window draws the
    card instead: no panel opens on the user's screen.
 

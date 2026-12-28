@@ -189,7 +189,9 @@ impl Workspace {
             }
             Step::Proposal { .. } if self.ask.away => self.ask.send.then_some("⌘↵"),
             Step::Proposal { .. } => Some("↵"),
-            Step::Asking { .. } | Step::Outcome { .. } => None,
+            // Make it a task.
+            Step::Outcome { .. } => (!away && self.model.ask_enter_makes()).then_some("↵"),
+            Step::Asking { .. } => None,
         };
         Some(Keys { at, go, close: self.ask_close_key() })
     }
@@ -202,7 +204,7 @@ impl Workspace {
             Step::Listening => ("ask".to_string(), "cancel"),
             Step::Asking { .. } => (String::new(), "cancel"),
             Step::Proposal { .. } => (verb, "drop"),
-            Step::Outcome { .. } => (String::new(), "close"),
+            Step::Outcome { .. } => ("make it a task".into(), "close"),
         };
         let said = [keys.go.map(|key| format!("{key} {go}")), keys.close.map(|key| format!("{key} {close}"))];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(" · ");
