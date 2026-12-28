@@ -76,6 +76,10 @@ pub struct Reader {
     dir: Option<PathBuf>,
     /// Why the last read found no notes, for the section to say.
     trouble: Option<String>,
+    /// `projects` requests, answered by the next read.
+    pub(crate) told: Vec<Sender<String>>,
+    /// How many of `told` a read was asked for: one more asks for another.
+    asked_at: usize,
 }
 
 impl Reader {
@@ -104,7 +108,18 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, last: None, open: false, folders: Vec::new(), tasks: false, dir: None, trouble: None }
+        Self {
+            asks,
+            reads,
+            last: None,
+            open: false,
+            folders: Vec::new(),
+            tasks: false,
+            dir: None,
+            trouble: None,
+            told: Vec::new(),
+            asked_at: 0,
+        }
     }
 }
 
@@ -124,6 +139,7 @@ impl Workspace {
             (self.projects.last, self.projects.dir, self.projects.trouble) = (None, dir.clone(), None);
         }
         // The week's focus editor and the new-task box list the projects too.
+        let asked = !self.projects.told.is_empty();
         let open = self.model.sidebar() == Some(Section::Projects)
             || self.model.focus_edit.is_some()
             || self.model.compose_line().is_some();
@@ -133,9 +149,14 @@ impl Workspace {
         let unfolded = folders.iter().any(|dir| !self.projects.folders.contains(dir));
         let opened = changed || (open && (!self.projects.open || unfolded)) || (tasks && !self.projects.tasks);
         (self.projects.open, self.projects.tasks) = (open, tasks);
+        if asked && dir.is_none() {
+            self.tell_projects();
+        }
         let now = now_ms();
+        let opened = opened || asked && self.projects.asked_at != self.projects.told.len();
         if let Some((dir, own)) = notes.filter(|_| projects::due(open || opened, opened, self.projects.last, now)) {
             self.projects.last = Some(now);
+            self.projects.asked_at = self.projects.told.len();
             let todo = config::todo_note(crate::local_days(now));
             let _ = self.projects.asks.send(Ask { dir, own, open: folders.clone(), todo });
             self.projects.folders = folders;
@@ -157,8 +178,16 @@ impl Workspace {
             let (note, listed) = todos.unzip();
             let set = Action::SetTodos { note, listed: listed.unwrap_or_default() };
             self.dispatch(set, Origin::System, window, cx);
+            self.tell_projects();
             cx.notify();
         }
+    }
+
+    /// The `projects` requests waiting, answered with the notes as just read.
+    fn tell_projects(&mut self) {
+        let told = serde_json::json!({ "ok": true, "projects": self.model.projects_told() }).to_string();
+        self.projects.told.drain(..).for_each(|reply| drop(reply.send(told.clone())));
+        self.projects.asked_at = 0;
     }
 
     /// ⌘I, ⌘⇧I: an empty file made in the notes for an idea, and its page `axis` of the focused pane, or (⌘⌃I) in
@@ -259,10 +288,7 @@ impl Workspace {
             // No path in the toast: its words reach socket replies.
             && todo_written(note, change).map_err(|why| self.broke(format!("Not in your to-do note: {why}"))).is_ok();
         if !written {
-            // Typed, its field is still open; a suggestion's was never typed.
-            if let todo::Change::Add { words } = change
-                && matches!(self.model.mark_input, Some(MarkInput::Todo { .. }))
-            {
+            if let todo::Change::Add { words } = change {
                 let edit = ottospace_core::edit::Edit::Insert(words.clone());
                 self.dispatch(Action::FieldEdit { edit }, self.input, window, cx);
             }
@@ -302,15 +328,42 @@ impl Workspace {
             );
         };
         let now = now_ms();
-        let refused = self.model.todo_refusal(task, &words, now);
+        let asked = self.model.todo_suggestable(task, &words, now);
         // Refused too: it counts in the hour's.
         self.dispatch(Action::TodoSuggest { task, words, why, now }, Origin::Socket, window, cx);
-        match (refused, self.model.todo_ask(task)) {
-            (None, Some(ask)) => {
-                serde_json::json!({ "ok": true, "status": "pending", "revision": ask.revision }).to_string()
-            }
-            (why, _) => crate::control::error(&why.unwrap_or_else(|| "not suggested".into())),
+        if let Err(why) = asked {
+            return crate::control::error(&why);
         }
+        let revision = self.model.todo_ask(task).map(|ask| ask.revision);
+        serde_json::json!({ "ok": true, "status": "pending", "revision": revision }).to_string()
+    }
+
+    /// An agent's suggestion the user added: `change` made in today's note, by the date now, and its card taken
+    /// away. Not written, the card stays.
+    pub(crate) fn todo_suggested(
+        &mut self,
+        revision: u32,
+        change: &todo::Change,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        match self.todo_put(None, change) {
+            Ok(_) => drop(self.dispatch(Action::TodoAnswer { revision, add: false }, self.input, window, cx)),
+            Err(why) => self.broke(format!("Not in your to-do note: {why}")),
+        }
+        self.projects.last = None;
+        cx.notify();
+    }
+
+    /// `change` made in `note`, else today's to-do note, with no unsaved words in it: which, and what takes it back.
+    fn todo_put(&self, note: Option<&str>, change: &todo::Change) -> Result<(String, Option<todo::Change>), String> {
+        let note = match note {
+            Some(note) => note.to_string(),
+            None => todos_today()?.0,
+        };
+        self.model.note_unsaved(&note).map_or(Ok(()), |why| Err(why.to_string()))?;
+        let undo = todo_written(&note, change)?;
+        Ok((note, undo))
     }
 
     /// A to-do said to Ask: `change` made in `note`, or in today's to-do note, and the core told.
@@ -322,12 +375,8 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let written = note.map_or_else(|| Ok(todos_today()?.0), |note| Ok(note.to_string())).and_then(|note| {
-            self.model.note_unsaved(&note).map_or(Ok(()), |why| Err(why.to_string()))?;
-            Ok((todo_written(&note, change)?, note))
-        });
-        let (undo, written) = match written {
-            Ok((undo, note)) => (undo, Ok(note)),
+        let (undo, written) = match self.todo_put(note, change) {
+            Ok((note, undo)) => (undo, Ok(note)),
             Err(why) => (None, Err(why)),
         };
         self.projects.last = None;

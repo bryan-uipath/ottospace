@@ -3198,8 +3198,8 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 if let Some(rest) = name.strip_prefix("chat-asks:") {
                     return (rest == key && !view.asks.is_empty()).then_some(());
                 }
-                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`.
-                let asks = ["draft", "setting", "move"].into_iter();
+                // A waiting row's buttons: `chat-draft:<key>:<draft>:send|copy|decline`, `chat-setting:…:set|keep`, `chat-move:…:move|stay`, `chat-todo:…:add|skip`.
+                let asks = ["draft", "setting", "move", "todo"].into_iter();
                 let asks =
                     asks.filter_map(|of| Some((of, name.strip_prefix("chat-")?.strip_prefix(of)?.strip_prefix(':')?)));
                 if let Some((of, rest)) = asks.last() {

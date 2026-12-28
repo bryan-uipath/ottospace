@@ -6574,6 +6574,12 @@ pub enum Effect {
     IdeaNew,
     /// The user's choice of another notes folder: the system's picker, then `notes_dir`.
     PickNotesFolder,
+    /// The user's Add on an agent's suggestion: `change` made in today's to-do note, then `TodoAnswer` takes card
+    /// `revision` away.
+    TodoSuggested {
+        revision: u32,
+        change: crate::todo::Change,
+    },
     /// The user named a project (an `area`): make its folder `name` and its note, then `ProjectMade`.
     ProjectMake {
         area: bool,

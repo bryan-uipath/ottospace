@@ -9522,15 +9522,14 @@ impl Run {
                 }
                 // So is the to-do note.
                 Effect::TodoWrite { note, .. } => {
-                    let theirs = matches!(
-                        action,
-                        Action::TodoTick { .. }
-                            | Action::ListChoose { .. }
-                            | Action::MarkSubmit
-                            | Action::TodoAnswer { add: true, .. }
-                    );
+                    let theirs =
+                        matches!(action, Action::TodoTick { .. } | Action::ListChoose { .. } | Action::MarkSubmit);
                     ensure!(user && theirs, "{origin:?}'s {action:?} writes the to-do note");
                     ensure!(m.note_unsaved(note).is_none(), "a to-do note with unsaved words is written");
+                }
+                Effect::TodoSuggested { .. } => {
+                    let theirs = matches!(action, Action::TodoAnswer { add: true, .. });
+                    ensure!(user && theirs, "{origin:?}'s {action:?} adds a suggested to-do");
                 }
                 Effect::IdeaPromote { name, .. } => {
                     ensure!(user && matches!(action, Action::RowMenuChoose { .. }), "{origin:?}'s {action:?} promotes");

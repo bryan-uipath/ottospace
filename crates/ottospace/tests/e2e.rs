@@ -26537,9 +26537,8 @@ fn an_agent_reads_the_to_dos_it_may_and_suggests_one_the_user_adds() {
     assert_eq!((&told["projects"][0]["name"], &told["projects"][0]["priority"]), (&json!("night-shift"), &json!(1)));
     let open = ask(json!({"cmd": "todos"}));
     assert_eq!(open["todos"], json!([{"text": "Write the rules", "under": "Week"}]), "{open}");
-    let suggest = json!({"cmd": "todos", "suggest": "Ask about the limit", "why": "the spec leaves it open"});
+    let mut suggest = json!({"cmd": "todos", "suggest": "Ask about the limit", "why": "the spec leaves it open"});
     assert_eq!(ask(suggest.clone())["ok"], false, "no pass, no conversation to ask in");
-    let mut suggest = suggest;
     suggest["pass"] = json!(pass);
     let asked = ask(suggest);
     assert_eq!(asked["status"], "pending", "{asked}");
