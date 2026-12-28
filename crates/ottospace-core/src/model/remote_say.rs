@@ -1080,7 +1080,7 @@ fn stands_alone(words: &str) -> bool {
 /// Over an answer the words are a new request, or question, of their own: nothing in them points back.
 pub(super) fn alone(words: &str) -> bool {
     let back = ["it", "its", "that", "this", "them", "those", "these", "one", "they"];
-    stands_alone(words) && !lower_words(words).iter().any(|w| back.contains(&w.as_str()))
+    (stands_alone(words) || question::orders(words)) && !lower_words(words).iter().any(|w| back.contains(&w.as_str()))
 }
 
 /// The words are about what was said before: "save that as an idea", "make a note of that".

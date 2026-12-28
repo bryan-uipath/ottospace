@@ -16,7 +16,7 @@ const FILLERS: [&str; 16] = [
     "question",
 ];
 const WH: [&str; 8] = ["what", "when", "where", "who", "whose", "which", "why", "how"];
-const BE: [&str; 4] = ["is", "are", "was", "were"];
+const BE: [&str; 5] = ["is", "are", "was", "were", "am"];
 const DOES: [&str; 4] = ["does", "did", "has", "had"];
 const MODALS: [&str; 6] = ["can", "could", "would", "will", "should", "shall"];
 /// Who a question or a wish is about.
@@ -111,7 +111,7 @@ fn sentences(words: &str) -> Vec<(&str, bool)> {
 fn one(said: &str, asks: bool) -> Option<Form> {
     use Form::{Question, Request, Unsure};
     let all = spoken(said);
-    let words: Vec<&str> = all.iter().map(String::as_str).skip_while(|w| FILLERS.contains(w)).collect();
+    let words: Vec<&str> = all.iter().map(|w| whole(w)).skip_while(|w| FILLERS.contains(w)).collect();
     let first = *words.first().filter(|w| !["thanks", "thank"].contains(w))?;
     let at = |n: usize| words.get(n).copied().unwrap_or_default();
     let next = at(1);
@@ -127,24 +127,38 @@ fn one(said: &str, asks: bool) -> Option<Form> {
     let orders = words.contains(&"please")
         || wishes
         || pair(&["and", "then", "so", "but"], &VERBS)
-        || words.windows(3).any(done_to);
+        || words.windows(3).any(done_to)
+        // "And speed it up", whatever is done to it.
+        || words.windows(3).any(|w| {
+            let to = ["it", "that", "this", "them"].contains(&w[2]);
+            ["and", "then", "so"].contains(&w[0]) && to && !verb(w[1]) && !WH.contains(&w[1])
+        });
     // What is said after a comma may be an order in any words: "when a build is red, play a sound".
     let only_fillers = |part: &&str| spoken(part).iter().all(|w| FILLERS.contains(&w.as_str()));
-    let goes_on = said.split(',').skip_while(only_fillers).skip(1).any(|part| !spoken(part).is_empty());
+    let goes_on =
+        said.split([',', ';', ':', '—', '–']).skip_while(only_fillers).skip(1).any(|part| !spoken(part).is_empty());
     let question = if orders || goes_on { Unsure } else { Question };
     let wh = first.split('\'').next().unwrap_or_default();
     Some(if WH.contains(&wh) {
-        let about = matches!((first, next), ("what" | "how", "about") | ("what", "if") | ("why", "not"));
+        let about = matches!((first, next), ("what" | "how", "about") | ("why", "not"));
+        // "What the site needs is", "what would be great is", "what's missing is".
+        let cleft = !asks
+            && wh == "what"
+            && (first == "what" && next == "the"
+                || (first == "what's" || verb(next)) && words.iter().skip(2).any(|w| BE.contains(w)));
         // "Why don't we", not "why can't it".
         let why_not = first == "why" && ["don't", "dont"].contains(&next) && ["we", "you"].contains(&at(2));
         // "What time does it", "how many are": the verb before whom it is about.
         let turned = words.iter().skip(1).take(4).take_while(|w| !of(w)).find(|w| verb(w));
         match turned {
             _ if about || why_not => Request,
+            _ if cleft || (first, next) == ("what", "if") => Unsure,
             _ if first != wh => question,
             // "When is it out", not "when a build is red" or "why CI is red".
             _ if ["when", "where", "why"].contains(&first) => match verb(next) {
                 true => question,
+                // "When exactly does it", "where in the app is it".
+                false if turned.is_some() && ["exactly", "else", "in", "on", "again"].contains(&next) => Unsure,
                 false if first == "why" || asks && !wishes => Unsure,
                 false => Request,
             },
@@ -165,25 +179,58 @@ fn one(said: &str, asks: bool) -> Option<Form> {
         let time = ["time", "minute", "moment", "chance"].iter().any(|w| words.contains(w));
         match next {
             _ if tells || time || ["think", "want", "mind"].contains(&at(2)) => Unsure,
-            next if of(next) => question,
-            // "Do the release notes", "do any remaining fixes", "have codex fix it".
+            // "Do it", "have it start at login".
+            next if of(next) && next != "it" => question,
             _ if asks => Unsure,
+            // "Have the tests passed", "do the backups run every night"; not "have codex fix it", "do the release
+            // notes", "do the notes for the next release".
+            _ if first == "have" && ["the", "any", "all", "my", "our"].contains(&next) => Unsure,
+            _ if first == "do" && !["it", "that", "this", "not"].contains(&next) => {
+                let of = ["for", "in", "on", "of", "with", "to", "about", "from"];
+                let short = words.len() < 5 || next == "any" || words.iter().any(|w| of.contains(w));
+                if short { Request } else { Unsure }
+            }
             _ => Request,
         }
     } else if MODALS.contains(&first) {
         match (first, next) {
-            _ if tells => Unsure,
+            _ if tells || ["say", "recommend"].contains(&at(2)) => Unsure,
             ("can" | "could" | "would" | "will", "you" | "we" | "u") | ("could", "it") => Request,
             _ => Unsure,
         }
     } else if tells && words.iter().any(|w| WH.contains(w) || ["if", "whether"].contains(w))
         || (first, next) == ("i", "wonder") && WH.contains(&at(2))
         || asks && !wishes
+        // "Any idea why", "for the backups how long do we".
+        || first == "any"
+        || pair(&["how", "what"], &["long", "many", "much", "often", "time"])
     {
         Unsure
     } else {
         Request
     })
+}
+
+/// Said fast, or heard without its mark: `whats`.
+fn whole(word: &str) -> &str {
+    match word {
+        "whats" => "what's",
+        "wheres" => "where's",
+        "whens" => "when's",
+        "whos" => "who's",
+        "hows" => "how's",
+        "isnt" => "isn't",
+        "arent" => "aren't",
+        "wasnt" => "wasn't",
+        "doesnt" => "doesn't",
+        "hasnt" => "hasn't",
+        word => word,
+    }
+}
+
+/// Said first, it asks for work: "open slack".
+pub(super) fn orders(words: &str) -> bool {
+    spoken(words).first().is_some_and(|w| VERBS.contains(&w.as_str()))
 }
 
 /// `isn't` is asked as `is` is, `can't` as `can`.
@@ -238,6 +285,9 @@ mod tests {
             "why didn't the backup run",
             "how do I run it",
             "when is the release",
+            "whats the backup schedule",
+            "doesnt it run at 2",
+            "am I on the latest build",
         ] {
             assert_eq!(form(words), Form::Question, "{words}");
         }
@@ -267,6 +317,12 @@ mod tests {
             "when a build is red, play a sound",
             "do any remaining lint fixes",
             "where the other tests are",
+            "do it",
+            "do not deploy production, fix staging",
+            "do dark mode",
+            "do the notes for the next release",
+            "have it start at login",
+            "Have it retry failed webhooks",
             "",
         ] {
             assert_eq!(form(words), Form::Request, "{words}");
@@ -277,6 +333,20 @@ mod tests {
             "is the login broken, can you fix it?",
             "can the backup run twice?",
             "Will it delete my files?",
+            "What if the database backup fails?",
+            "Do database backups run overnight",
+            "do the backups run every night",
+            "have the tests passed",
+            "what the site needs is a dark favicon",
+            "what would be great is a retry button",
+            "what's missing is a search box",
+            "why is the login slow and speed it up",
+            "why is CI red; get it green",
+            "when exactly does the backup run",
+            "where in the repo is the config",
+            "any idea why the backup fails",
+            "for the backup job how long do we keep files",
+            "would you say the release is ready?",
             "would it be nicer in blue?",
             "why is CI red, investigate",
             "why is the login slow look into it",

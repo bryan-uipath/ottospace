@@ -197,10 +197,11 @@ impl Model {
             told.clear();
         }
         // Only for what the brief will show: not a hidden password, nor what its cut leaves out.
-        let shows = |task: &Task, most: usize| {
+        let shown = |task: &Task, most: usize| {
             let shown = parts(task).into_iter().map(|(name, text)| (name, safe(&text, clean))).collect::<Vec<_>>();
-            sought.strong(&sought.within(&shown, most))
+            sought.within(&shown, most)
         };
+        let shows = |task: &Task, most: usize| sought.strong(&shown(task, most));
         let mut told: Vec<&Task> = told.into_iter().take(ALIKE).map(|(_, task, _)| *task).collect();
         told.retain(|task| shows(task, READ));
         told.truncate(BRIEFS);
@@ -208,6 +209,7 @@ impl Model {
             told.truncate(1);
         }
         let rows = close.iter().map(|(_, task, _)| *task).filter(|task| !told.iter().any(|t| t.id == task.id));
+        let rows = rows.take(4 * TITLES).filter(|task| sought.close(&shown(task, READ)));
         let rows: Vec<&Task> = rows.take(TITLES).collect();
         for task in &told {
             let said = self.lookup_brief(task, fence, clean, GIVES / told.len());
@@ -347,7 +349,7 @@ mod tests {
         let m = model();
         let before = Some(("what time does the database backup run".to_string(), "At 02:30.".to_string()));
         let context = Context { before, ..Context::default() };
-        for words in ["fix the login", "add a dark mode to the site"] {
+        for words in ["fix the login", "open slack", "add a dark mode to the site"] {
             assert!(briefs(&m.ask_search(words, &context, "f1", &|t| t.into())).is_empty(), "{words}");
         }
         assert_eq!(briefs(&m.ask_search("how many days does it keep?", &context, "f1", &|t| t.into())), [7]);
@@ -360,7 +362,7 @@ mod tests {
         let words = "what time does the database backup run";
         let id = m.tasks.add("Rotate credentials".into(), 3, State::Triaged);
         m.tasks.get_mut(id).unwrap().body = Some("password=database-backup".into());
-        assert!(briefs(&found(&m, words)).is_empty());
+        assert_eq!(found(&m, words).text, "");
         // Two share the bytes: what only the second's longer brief would show leaves the first alone, whole.
         let (first, late) = (m.tasks.add("Database backup".into(), 3, State::Triaged), "x ".repeat(700));
         let second = m.tasks.add("Nightly jobs".into(), 3, State::Triaged);
