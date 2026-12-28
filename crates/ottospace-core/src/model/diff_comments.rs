@@ -284,7 +284,7 @@ impl DiffComment {
     fn of(&self, space: &Owner, path: &str, view: &Viewer) -> bool {
         self.space == *space && self.path == path && self.diff == view.diff && {
             // One branch, whichever copy of it the diff was read from: `origin/x`, `x`, or ours of `x`.
-            let of = |base: &Option<String>| base.as_ref().map(|b| b.strip_prefix("origin/").unwrap_or(b).to_string());
+            let of = |base: &Option<String>| rows_of(base).map(|b| b.strip_prefix("origin/").unwrap_or(b).to_string());
             of(&self.base) == of(&base(view))
         }
     }
@@ -304,6 +304,11 @@ fn base(view: &Viewer) -> Option<String> {
         Some(head) => format!("{} at {}{NOT_CHECKED_OUT}", base_name(&base.base), short(head)),
         None => base_name(&base.base).to_string(),
     })
+}
+
+/// The base alone: whether it is checked out does not change its rows.
+fn rows_of(base: &Option<String>) -> Option<&str> {
+    base.as_deref().map(|base| base.strip_suffix(NOT_CHECKED_OUT).unwrap_or(base))
 }
 
 pub(super) fn overlaps(rows: [u32; 2], with: [u32; 2]) -> bool {
@@ -717,13 +722,20 @@ impl Model {
         let file = std::path::Path::new(&path);
         let repo = || self.repos.iter().map(|repo| repo.path.clone()).find(|repo| file.starts_with(repo));
         let root = view.base.as_ref().map(|base| base.root.clone()).or_else(repo);
+        // One of the branch's own commits is in the checkout.
+        let own = view.base.as_ref().is_some_and(|base| {
+            let change = self.changes.get(&base.root).filter(|change| change.head.is_none());
+            let commits = change.and_then(|change| change.commits.as_ref()).map_or(&[][..], |(commits, _)| commits);
+            commits.iter().any(|commit| base.head.as_ref() == Some(&commit.id) && base.base == commit.parent)
+        });
+        let base = base(view);
         Some(DiffComment {
             id: 0,
             space: self.pane_space(pane)?.clone(),
             shown: crate::diff::shown_path(&path, root.as_deref()),
             path,
             diff: view.diff,
-            base: base(view),
+            base: if own { rows_of(&base).map(String::from) } else { base },
             compared: view.base.clone(),
             rows: [0, 0],
             said: Vec::new(),
@@ -802,7 +814,7 @@ impl Model {
         // With commits not pushed, the diff is no pull request's: by its base then.
         match c.spot.as_ref().filter(|_| c.for_pr()).zip(self.viewer_pr(id)) {
             Some((spot, of)) => super::pr_post::same_pr(&spot.of, &of),
-            None => c.base == base(view),
+            None => rows_of(&c.base) == rows_of(&base(view)),
         }
     }
 

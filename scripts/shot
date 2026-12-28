@@ -249,7 +249,7 @@ def made_up_tree(at, count):
     deep, unevenly; sizes as a repository's, most small (5 lines) and a few large (about 1,250);
     a history of 25 commits, most files in one, a few in all (each adds a line to what it touches)."""
     os.makedirs(at, exist_ok=True)
-    subprocess.run(["git", "init", "-q", at], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", at], check=True)
     paths = []
     for i in range(count):
         deep = ["", "core/", "core/model/", "ui/", "ui/views/panes/"][(i // 7) % 5]

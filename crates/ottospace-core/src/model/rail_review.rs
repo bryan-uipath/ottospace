@@ -564,6 +564,11 @@ impl Model {
     pub(super) fn rail_file(&mut self, area: Area, id: &str, hunk: Option<Hunk>) {
         let Some(base) = self.rail_base(area, id) else { return };
         let root = base.root.clone();
+        // A strip drawn before the commit was picked is of others.
+        let hunk = hunk.filter(|hunk| {
+            let of = |commit: &crate::review::Commit| (&hunk.base, &hunk.head) == (&commit.parent, &commit.id);
+            self.rail_commit().is_none_or(of)
+        });
         let mut view = Viewer::diff(id, None, Some(base));
         let pinned = hunk.is_some_and(|hunk| view.pin(hunk)).then(|| self.rail_seen(area, id));
         let commit = self.rail_commit().map(|commit| commit.id.clone());
@@ -1607,7 +1612,7 @@ mod tests {
     fn commit(n: usize, files: &[&str]) -> crate::review::Commit {
         let id = |n: usize| n.to_string().repeat(40);
         let files = files.iter().map(|path| File { seen: format!("{n}"), ..file(path) }).collect();
-        crate::review::Commit { id: id(n), parent: id(n - 1), subject: format!("commit {n}"), at: 1, files }
+        crate::review::Commit { id: id(n), parent: id(n - 1), subject: format!("commit {n}"), at: 1, files, cut: false }
     }
 
     fn commits(m: &mut Model, commits: Vec<crate::review::Commit>) {
@@ -1694,6 +1699,54 @@ mod tests {
         assert_eq!((m.rail_reads(), m.rail_diff().map(|(path, _)| path)), (None, None));
     }
 
+    /// Another base wanted: the commits wait for the files read from it, not from the one before.
+    #[test]
+    fn commits_are_read_from_the_base_the_files_are() {
+        let mut m = reading();
+        listed(&mut m, vec![file("a.rs")]);
+        local(&mut m, "1", vec![]);
+        commits(&mut m, vec![commit(1, &["a.rs"])]);
+        let was = m.changes[APP].asking;
+        std::sync::Arc::make_mut(m.changes.get_mut(APP).unwrap()).asked = vec!["other".into()];
+        m.update(Action::SetRepos { repos: m.repos.clone() }.sent_by(Origin::System));
+        assert!(m.changes[APP].asking > was);
+        assert_eq!((m.rail_commits_asked(), m.rail_commits().len()), (None, 1));
+        listed(&mut m, vec![file("a.rs")]);
+        assert!(m.rail_commits_asked().is_some());
+    }
+
+    /// One with no file is gone past; a strip of another diff opens the picked commit's all the same; and a
+    /// comment on a commit of the branch's own is on what is checked out.
+    #[test]
+    fn a_commit_with_no_file_an_old_strip_and_a_comment() {
+        let mut m = reading();
+        listed(&mut m, vec![file("a.rs"), file("c.rs")]);
+        local(&mut m, "1", vec![]);
+        commits(&mut m, vec![commit(4, &[]), commit(3, &["c.rs"]), commit(2, &[]), commit(1, &["a.rs"])]);
+        let id = |n: usize| Some(n.to_string().repeat(40));
+        assert_eq!((m.rail_commit_next(true), m.rail_commit_next(false)), (id(1).as_deref(), id(3).as_deref()));
+        step(&mut m, Step::Commit { id: id(1) });
+        assert_eq!((m.rail_commit_next(true), m.rail_commit_next(false)), (id(3).as_deref(), None));
+        step(&mut m, Step::Commit { id: id(3) });
+        assert_eq!((m.rail_commit_next(true), m.rail_commit_next(false)), (None, id(1).as_deref()));
+
+        let strip = |base: usize, head: usize| crate::model::city::Hunk {
+            row: 0,
+            base: base.to_string().repeat(40),
+            head: head.to_string().repeat(40),
+        };
+        m.rail_file(Area::Branch, "c.rs", Some(strip(7, 8)));
+        assert_eq!((m.rail_reads().unwrap().base.head, m.rail_open().unwrap().pinned.is_some()), (id(3), false));
+        m.rail_file(Area::Branch, "c.rs", Some(strip(2, 3)));
+        assert!(m.rail_open().unwrap().pinned.is_some());
+
+        let said = |m: &Model| m.comment_place(RAIL).unwrap();
+        assert_eq!(said(&m).base.as_deref(), Some("2222222 at 3333333"));
+        assert!(said(&m).on_checkout(None));
+        std::sync::Arc::make_mut(m.changes.get_mut(APP).unwrap()).commits = None;
+        assert!(!said(&m).on_checkout(None), "not one of its own");
+    }
+
     /// What is not committed is on what is checked out: another pull request of the stack has none of it.
     #[test]
     fn another_pull_request_picked_has_nothing_uncommitted() {
@@ -1760,6 +1813,21 @@ mod tests {
         answer(&mut m, vec![file("z.md")]);
         assert_eq!(lines(&m), ["uncommitted 1 3", "0 a.rs", "committed 1 3", "0 z.md"]);
         assert_eq!((m.rail_is_local(), m.rail_reads().unwrap().base.base.as_str()), (true, UNCOMMITTED));
+        // Pushed to: the commit picked stays while it is read again.
+        m.update(Action::ChangesPr { root: APP.into(), number: Some(1) }.sent_by(Origin::User));
+        answer(&mut m, vec![file("a.rs")]);
+        commits(&mut m, vec![commit(1, &["a.rs"])]);
+        step(&mut m, Step::Commit { id: Some("1".repeat(40)) });
+        let (path, name, slug) = (APP.into(), "top".into(), Some("o/app".into()));
+        let branches = vec![crate::prs::Branch { path, name, slug, tracked: false, oid: None, prs: None }];
+        let prs = vec![crate::prs::Pr { head_ref_oid: oid(5), ..pr(1, "low", "main") }, pr(2, "top", "low")];
+        m.update(Action::SetPrs { repo: APP.into(), branches, prs }.sent_by(Origin::System));
+        assert_eq!((m.changes[APP].head.clone(), m.rail_commits_asked()), (oid(5), None));
+        assert!(m.rail_commit().is_some());
+        answer(&mut m, vec![file("a.rs"), file("b.rs")]);
+        assert!(m.rail_commit().is_some());
+        commits(&mut m, vec![commit(5, &["b.rs"]), commit(1, &["a.rs"])]);
+        assert_eq!(m.rail_commit().map(|commit| commit.subject.as_str()), Some("commit 1"));
     }
 
     /// `]f` goes from what is not committed on to what is.

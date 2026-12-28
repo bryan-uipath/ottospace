@@ -3614,7 +3614,14 @@ const MAKERS: &[Make] = &[
                         binary: false,
                     };
                     let files = paths[..g.rng.below(4)].iter().map(|path| file(path)).collect();
-                    Commit { id: id.clone(), parent: "0".repeat(40), subject: "made up".into(), at: 1, files }
+                    Commit {
+                        id: id.clone(),
+                        parent: "0".repeat(40),
+                        subject: "made up".into(),
+                        at: 1,
+                        files,
+                        cut: false,
+                    }
                 };
                 let commits = (0..g.rng.below(4)).map(|n| commit(n + 1, g)).collect();
                 Act::Commits { root, asking, commits: (!g.rng.one_in(4)).then_some(commits), cut: g.rng.coin() }

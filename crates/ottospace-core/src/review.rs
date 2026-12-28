@@ -406,31 +406,44 @@ pub struct Commit {
     pub at: u64,
     /// Each one's `seen` names the commit: a tick is of its change there alone.
     pub files: Vec<File>,
+    /// It has more than are kept.
+    pub cut: bool,
 }
 
 /// How `git log` is to say a change's commits for `parse_commits`, with `--raw --numstat -z`.
 pub const COMMITS_FORMAT: &str = "--format=%x01%H%x00%P%x00%ct%x00%s";
 
-/// Those commits, as git orders them. One with no parent, or a merge's two, is left out.
-pub fn parse_commits(out: &str) -> Vec<Commit> {
-    let one = |said: &str| {
-        let mut parts = said.splitn(5, '\0');
-        let (id, parent, at, subject) = (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
-        // One that changed no file ends at its subject.
-        let files = parts.next().unwrap_or_default();
-        let (mut files, _) = parse_change(files.trim_start_matches('\n'));
+/// Those commits, as git orders them; `true`: some of it is not what git says so, and they are not all. One with
+/// no parent, or a merge's two, is left out. Read field by field: a subject or a path may hold any mark of ours.
+pub fn parse_commits(out: &str) -> (Vec<Commit>, bool) {
+    let parts: Vec<&str> = out.split('\0').collect();
+    let (mut commits, mut at) = (Vec::new(), 0);
+    while at < parts.len() && !(at + 1 == parts.len() && parts[at].is_empty()) {
+        let [id, parent, time, subject] = parts[at..].first_chunk().copied().unwrap_or_default();
+        let Some(id) = id.strip_prefix('\x01').filter(|id| commit_id(id)) else { return (commits, true) };
+        let from = at + 4;
+        at = from;
+        // Each file's record and its paths, then each one's counts: a rename's has two paths.
+        while let Some(part) = parts.get(at) {
+            let raw = part.trim_start_matches('\n').strip_prefix(':').and_then(|raw| raw.rsplit(' ').next());
+            at += match raw {
+                Some(status) if status.starts_with(['R', 'C']) => 3,
+                Some(_) => 2,
+                None if part.starts_with('\x01') || !part.contains('\t') => break,
+                None if part.ends_with('\t') => 3,
+                None => 1,
+            };
+        }
+        let files = parts[from..at.min(parts.len())].join("\0");
+        let (mut files, cut) = parse_change(files.trim_start_matches('\n'));
         files.iter_mut().for_each(|file| file.seen = format!("{id} {}", file.seen));
         let subject = subject.chars().filter(|c| !c.is_control()).take(200).collect();
-        let at = at.parse::<u64>().ok()?.saturating_mul(1000);
-        (commit_id(id) && commit_id(parent)).then(|| Commit {
-            id: id.into(),
-            parent: parent.into(),
-            subject,
-            at,
-            files,
-        })
-    };
-    format!("\0{out}").split("\0\x01").skip(1).filter_map(one).collect()
+        if commit_id(parent) {
+            let at = time.parse::<u64>().unwrap_or(0).saturating_mul(1000);
+            commits.push(Commit { id: id.into(), parent: parent.into(), subject, at, files, cut });
+        }
+    }
+    (commits, false)
 }
 
 /// Lock files, snapshots and other files a tool writes: last in the list, folded.
@@ -694,6 +707,8 @@ pub struct Change {
     pub(crate) local_head: Option<String>,
     /// Another commit is checked out since `listing` was read: it is being read again.
     pub(crate) moved: bool,
+    /// The ask (`asking`) `listing` answers.
+    pub(crate) listed_of: Option<u64>,
     /// Its commits, the newest first, once read for the code view; `true`: more than are kept.
     pub commits: Option<(Vec<Commit>, bool)>,
     /// The ask (`asking`) they were read for: another, and they are read again.
@@ -713,6 +728,7 @@ impl Default for Change {
             local: None,
             local_head: None,
             moved: false,
+            listed_of: None,
             commits: None,
             commits_of: None,
             lit: Vec::new(),
@@ -1158,5 +1174,28 @@ index 1111111..2222222 100644
             assert!(others.iter().all(|o| apart(ours, *o)), "{ours:06x}");
         }
         assert_eq!(Status::Renamed.colour(), Status::Modified.colour());
+    }
+
+    /// No subject and no path passes for a commit, or hides one.
+    #[test]
+    fn commits_are_read_field_by_field() {
+        let id = |c: &str| c.repeat(40);
+        let head = |c: &str, parent: &str, says: &str| format!("\x01{}\0{}\05\0{says}\0", id(c), id(parent));
+        let raw = |status: &str, path: &str| format!(":100644 100644 {} {} {status}\0{path}\0", id("1"), id("2"));
+        let fake = format!("\x01{}", id("9"));
+        let out = [
+            head("a", "b", &fake),
+            head("b", "c", "Move\u{7}"),
+            format!("\n{}{}", raw("R100", "old\0new"), raw("M", "\x01x")),
+            "3\t1\t\0old\0new\00\t0\t\x01x\0".to_string(),
+            head("c", "d", "Last"),
+        ];
+        let (commits, short) = parse_commits(&out.concat());
+        let says: Vec<_> = commits.iter().map(|c| (c.id.clone(), c.subject.as_str(), c.files.len())).collect();
+        assert_eq!(says, [(id("a"), &fake[1..], 0), (id("b"), "Move", 1), (id("c"), "Last", 0)]);
+        assert_eq!((commits[1].files[0].added, commits[1].at, short), (3, 5000, false));
+        assert_eq!(parse_commits(""), (Vec::new(), false));
+        let (commits, short) = parse_commits(&(head("a", "b", "One") + "what is this\0"));
+        assert!(commits.len() == 1 && short);
     }
 }

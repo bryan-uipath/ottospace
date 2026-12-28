@@ -499,7 +499,7 @@ impl Workspace {
         let listing = change.map(|change| &change.listing);
         let cut = matches!(listing, Some(Listing::Read { cut: true, .. }))
             || change.is_some_and(|change| change.head.is_none() && matches!(change.local, Some((_, true))));
-        let cut = cut && self.model.rail_commit().is_none();
+        let cut = self.model.rail_commit().map_or(cut, |commit| commit.cut);
         let says = match listing {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
             Some(Listing::Unread) => self.model.unread_why(dir),

@@ -35,14 +35,17 @@ impl Model {
         let root = self.empty_folder(At::Rail).filter(|_| self.code_open())?;
         let change = self.changes.get(root).filter(|change| !change.moved)?;
         let Listing::Read { base, .. } = &change.listing else { return None };
-        let due = change.commits_of != Some(change.asking);
+        // Its base may be another by now: the list for this ask first.
+        let due = change.listed_of == Some(change.asking) && change.commits_of != Some(change.asking);
         due.then_some((root, base, change.head.as_deref(), change.asking))
     }
 
     /// The shell read them; none: git could not.
     pub(super) fn rail_commits_read(&mut self, root: &str, asking: u64, commits: Option<Vec<Commit>>, cut: bool) {
         let read = |change: &&mut std::sync::Arc<crate::review::Change>| {
-            change.asking == asking && matches!(change.listing, Listing::Read { .. })
+            change.asking == asking
+                && change.listed_of == Some(asking)
+                && matches!(change.listing, Listing::Read { .. })
         };
         let Some(change) = self.changes.get_mut(root).filter(read) else { return };
         let change = std::sync::Arc::make_mut(change);
@@ -64,18 +67,15 @@ impl Model {
         self.side_rail.reading.commit = self.empty_folder(At::Rail).map(String::from).zip(id);
     }
 
-    /// Whether there is a commit to go to: the next, newer one (`forward`), or the one before.
+    /// The commit to go to: the next, newer one (`forward`), or the one before; past those that changed no file.
     pub fn rail_commit_next(&self, forward: bool) -> Option<&str> {
         let commits = self.rail_commits();
         let at = self.rail_commit().and_then(|now| commits.iter().position(|commit| commit.id == now.id));
-        let to = match at {
-            Some(at) if forward => at.checked_sub(1)?,
-            Some(at) => at + 1,
-            // From the whole change: its first commit, or its last.
-            None if forward => commits.len().checked_sub(1)?,
-            None => 0,
-        };
-        commits.get(to).map(|commit| commit.id.as_str())
+        // From the whole change: its first commit, or its last.
+        let (newer, older) = at.map_or((commits, commits), |at| (&commits[..at], &commits[at + 1..]));
+        let has = |commit: &&Commit| !commit.files.is_empty();
+        let to = if forward { newer.iter().rev().find(has) } else { older.iter().find(has) };
+        to.map(|commit| commit.id.as_str())
     }
 
     /// `]k` or `[k`: the commit after the one on show, or before it, in the order they were made.
@@ -106,13 +106,11 @@ impl Model {
             return;
         }
         let files = self.rail_change().map(|(_, files)| files).unwrap_or_default();
-        let none = files.is_empty();
         // Its committed change before what is not.
         let of = files.iter().rev().find(|(_, file)| file.path == path).map(|(area, _)| *area);
         match of {
             Some(area) => self.rail_file(area, &path, None),
-            None if none => self.side_rail.reading.open = None,
-            None => self.rail_file_first(),
+            None => self.rail_follow(&root),
         }
     }
 }

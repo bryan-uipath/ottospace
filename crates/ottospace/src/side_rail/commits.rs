@@ -1,8 +1,6 @@
 //! The commits of the code view's change (`ottospace_core::model::rail_commits`): read off the main thread,
 //! once for each time the change is, and listed under its files.
 
-use std::path::Path;
-use std::rc::Rc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
@@ -28,9 +26,8 @@ type Found = Option<(Vec<Commit>, bool)>;
 
 #[derive(Default)]
 pub(super) struct Commits {
-    /// The checkout and the ask on its way, or read last.
-    of: Option<(String, u64)>,
-    read: Option<Receiver<Found>>,
+    /// On its way: for which checkout and ask.
+    read: Option<(String, u64, Receiver<Found>)>,
     list: UniformListScrollHandle,
     /// The commit its list last scrolled to.
     at: Option<String>,
@@ -45,27 +42,23 @@ fn read(root: &str, base: &str, head: Option<&str>, roots: &[String]) -> Found {
         return None;
     }
     let from = head.map_or(base.to_string(), |head| review::moved_base(base, head));
-    log(&top, &format!("{from}..{}", head.unwrap_or("HEAD")))
-}
-
-fn log(top: &Path, range: &str) -> Found {
-    let mut git = child::git_read(top);
+    let mut git = child::git_read(&top);
     git.env("GIT_NO_LAZY_FETCH", "1");
     git.args(["log", "--no-show-signature", "--no-color", "--no-ext-diff", "--no-textconv", "--no-merges"]);
     git.args(["-M", "--raw", "--no-abbrev", "--numstat", "-z", COMMITS_FORMAT]);
     // One more than are kept: there are more.
-    git.arg(format!("--max-count={}", MAX_COMMITS + 1)).args([range, "--"]);
+    git.arg(format!("--max-count={}", MAX_COMMITS + 1)).arg(format!("{from}..{}", head.unwrap_or("HEAD"))).arg("--");
     let said = child::run(git, TIME, MOST).ok()?;
     let long = said.out.len() as u64 >= MOST;
     if !said.ok && !long {
         return None;
     }
-    let mut commits = parse_commits(&said.out);
+    let (mut commits, short) = parse_commits(&said.out);
     if long {
         // Cut short: the last one's files may not be all.
         commits.pop();
     }
-    Some((commits, long))
+    Some((commits, long || short))
 }
 
 impl Workspace {
@@ -75,19 +68,18 @@ impl Workspace {
         let asked =
             asked.map(|(root, base, head, ask)| (root.to_string(), base.to_string(), head.map(String::from), ask));
         let Some((root, base, head, asking)) = asked else { return };
-        let of = Some((root.clone(), asking));
         let reader = &mut self.side_rail.commits;
-        if reader.of != of {
+        if !reader.read.as_ref().is_some_and(|(of, ask, _)| (of, *ask) == (&root, asking)) {
             let (send, read_there) = channel();
             let (at, roots) = (root.clone(), self.model.checkout_roots());
-            (reader.of, reader.read) = (of, Some(read_there));
+            reader.read = Some((root.clone(), asking, read_there));
             std::thread::spawn(move || {
                 let _ = send.send(read(&at, &base, head.as_deref(), &roots));
                 ottospace_mac::wake::post();
             });
         }
-        let Some(Ok(found)) = reader.read.as_ref().map(Receiver::try_recv) else { return };
-        (reader.read, reader.of) = (None, None);
+        let Some(Ok(found)) = reader.read.as_ref().map(|(.., read)| read.try_recv()) else { return };
+        reader.read = None;
         let (commits, cut) = found.map_or((None, false), |(commits, cut)| (Some(commits), cut));
         self.dispatch(Action::SideRail(Act::Commits { root, asking, commits, cut }), Origin::System, window, cx);
         cx.notify();
@@ -95,8 +87,8 @@ impl Workspace {
 
     /// Under the files: the whole change, then its commits, the newest first. None while there is none.
     pub(super) fn rail_commits_view(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let commits: Rc<[Commit]> = self.model.rail_commits().into();
-        if commits.is_empty() {
+        let count = self.model.rail_commits().len();
+        if count == 0 {
             return None;
         }
         let picked = self.model.rail_commit().map(|commit| commit.id.clone());
@@ -119,7 +111,7 @@ impl Workspace {
                     }
                 }))
         };
-        let count = format!("{}{}", commits.len(), if cut { "+" } else { "" });
+        let says = format!("{count}{}", if cut { "+" } else { "" });
         let head = div().id("side-rail-commits").flex_none().h(px(ROW + 4.)).px_3().flex().items_center().gap_2();
         let head = head
             .text_xs()
@@ -127,23 +119,27 @@ impl Workspace {
             .cursor_pointer()
             .child(ui::fold_mark(open).text_color(rgb(theme::MUTED)))
             .child("Commits")
-            .child(div().flex_1().child(count))
+            .child(div().flex_1().child(says))
             .children(self.rail_mark("commits".into()))
             .child(step("commit-before", "icons/go-back.svg", "The commit before ([k)", false))
             .child(step("commit-after", "icons/go-forward.svg", "The commit after (]k)", true))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::Commits { on: !open }, window, cx)));
-        let rows = commits.len() + 1;
+        let rows = count + 1;
         let list = open.then(|| {
             let mine = &mut self.side_rail.commits;
             if mine.at != picked {
-                let at = commits.iter().position(|commit| Some(&commit.id) == picked.as_ref()).map_or(0, |at| at + 1);
+                let at = self
+                    .model
+                    .rail_commits()
+                    .iter()
+                    .position(|commit| Some(&commit.id) == picked.as_ref())
+                    .map_or(0, |at| at + 1);
                 mine.list.scroll_to_item(at, gpui::ScrollStrategy::Center);
-                mine.at = picked.clone();
+                mine.at = picked;
             }
             let handle = mine.list.clone();
             let row = cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
-                let row = |at: usize| this.rail_commit_row(at, &commits, picked.as_deref(), cx).into_any_element();
-                range.map(row).collect()
+                range.map(|at| this.rail_commit_row(at, cx).into_any_element()).collect()
             });
             let list = uniform_list("side-rail-commits-list", rows, row).track_scroll(handle.clone()).size_full();
             let handle = handle.0.borrow().base_handle.clone();
@@ -155,16 +151,10 @@ impl Workspace {
     }
 
     /// The whole change's (0), or a commit's.
-    fn rail_commit_row(
-        &self,
-        at: usize,
-        commits: &[Commit],
-        picked: Option<&str>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let commit = at.checked_sub(1).and_then(|at| commits.get(at));
+    fn rail_commit_row(&self, at: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let commit = at.checked_sub(1).and_then(|at| self.model.rail_commits().get(at));
         let id = commit.map(|commit| commit.id.clone());
-        let shown = id.as_deref() == picked;
+        let shown = id.as_ref() == self.model.rail_commit().map(|commit| &commit.id);
         let row = div().id(("side-rail-commit", at)).h(px(ROW)).w_full().px_3().flex().items_center().gap_2().text_sm();
         let row = row
             .cursor_pointer()
