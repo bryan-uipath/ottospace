@@ -6,7 +6,7 @@ use ottospace_core::hosts::{Ask, HostId, Login, Vars, VarsDo};
 use ottospace_core::load::{cores_text, ram_text};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::bytes_text;
-use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
+use ottospace_core::workers::{Os, Pairing, Peer, State, Worker, WorkerId};
 use ottospace_core::{Action, PaneId, progress, theme};
 use ottospace_worker_core::policy::folds;
 
@@ -709,7 +709,7 @@ impl Workspace {
             (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
         });
         rows.extend(signs.into_iter().chain(said).map(hint));
-        let mut acts = Vec::new();
+        let mut acts: Vec<_> = worker.map(|w| self.new_task_button(w.id, cx)).into_iter().collect();
         if signing.is_some_and(|s| s.code.is_some()) {
             acts.push(button("host-code", ghost_label("Copy code"), Action::HostSignHelp { copy: true }, cx));
             acts.push(button("host-page", ghost_label("Open GitHub"), Action::HostSignHelp { copy: false }, cx));
@@ -795,6 +795,18 @@ impl Workspace {
         acts.push(self.machine_act("host-var-done", at, ghost_label("Done"), Action::HostVarsClose, cx));
         rows.push(div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element());
         rows
+    }
+
+    /// A paired machine's + New task: the box with it picked, the repositories read first as ⌘N does.
+    fn new_task_button(&self, worker: WorkerId, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let id = format!("machine-task:{}", worker.0);
+        ui::button(SharedString::from(id.clone()), ghost_label("+ New task"), ui::State::Rest)
+            .child(self.controls.mark(id))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.machine_new_task(worker, window, cx);
+            }))
+            .into_any_element()
     }
 
     /// A machine row's button: its act alone, never the row's click too.
@@ -892,6 +904,11 @@ impl Workspace {
             // Listed as down: its provider's word for it.
             let status = down.and_then(|h| self.model.hosts.find(h)).filter(|h| !h.ready);
             rows.extend(status.map(|h| hint(format!("Its provider says: {}.", h.status))));
+            // A provider's has it among its own buttons.
+            if host.is_none() && !removing {
+                let act = self.new_task_button(id, cx);
+                rows.push(div().flex().justify_end().px_2().pb_1().child(act).into_any_element());
+            }
             rows.extend(under);
             if self.model.machines_open.contains(&id) {
                 let tasks = self.model.worker_tasks(id);

@@ -8908,6 +8908,18 @@ impl Workspace {
         self.dispatch(Action::ProjectNewTask { path }, self.input, window, cx);
     }
 
+    /// A machine's + New task: the box with it picked (`Action::MachineNewTask`), as ⌘N reads the repositories first.
+    pub(crate) fn machine_new_task(
+        &mut self,
+        worker: ottospace_core::workers::WorkerId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+        self.dispatch(Action::MachineNewTask { worker }, self.input, window, cx);
+    }
+
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
     fn new_task_here(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));

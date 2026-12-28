@@ -40327,8 +40327,8 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     sneak_to(&otto, "machine-more:0");
     assert_eq!(otto.drawn()["row_menu"], Value::Null, "a client's sneak opens no menu");
     otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
-    assert_eq!(otto.drawn()["row_menu"]["items"][0]["item"], "remove_machine");
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    assert_eq!(otto.drawn()["row_menu"]["items"][1]["item"], "remove_machine");
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     // A right click on the row as it asks opens nothing.
     let p = at(otto.control("machine:0"), 0.2, 0.5);
     for action in ["down", "up"] {
@@ -40338,7 +40338,7 @@ fn the_machines_pane_pairs_a_real_worker_by_its_code_then_it_connects_and_is_rem
     otto.user_click(at(otto.control("machine-keep:0"), 0.5, 0.5));
     assert_eq!(otto.control_opt("machine-remove:0"), None, "kept");
     otto.user_click(at(otto.control("machine-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| {
         let m = o.drawn()["machines"].clone();
@@ -40572,9 +40572,18 @@ echo $! > "$D/run"
     let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
     otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
+    // + New task on its row: the box, that machine picked. A client's click opens none.
+    let add = format!("machine-task:{}", otto.call(json!({"cmd": "machines"}))["machines"][1]["id"]);
+    otto.click(at(otto.control(&add), 0.5, 0.5), 1);
+    assert!(otto.call(json!({"cmd": "state"}))["compose_choices"].is_null(), "a client's click opens no box");
+    otto.user_click(at(otto.control(&add), 0.5, 0.5));
+    let picked = |o: &Otto| (o.call(json!({"cmd": "state"}))["compose_choices"]["machine"] == "atlas").then_some(());
+    otto.wait_for("the box, on that machine", picked);
+    otto.user_key("escape");
+    machines();
     // One named, one picked from this Mac's while it goes: one after another, the list open.
     press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
     otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
     otto.user_key("m i s s i n g / x");
@@ -40595,7 +40604,7 @@ echo $! > "$D/run"
     assert!(vm.0.join("vm/workspace/hello/.git").is_dir());
     // Its desktop: a pane of its own, its secret in no state.
     press("host-more:0");
-    let desktop = otto.control("row-menu:0");
+    let desktop = otto.control("row-menu:1");
     otto.click(at(desktop, 0.5, 0.5), 1);
     assert_eq!(hosts(&otto)["desktops"], json!([]), "a client's click opens none");
     otto.user_click(at(desktop, 0.5, 0.5));

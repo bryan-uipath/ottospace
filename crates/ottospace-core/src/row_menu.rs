@@ -166,6 +166,8 @@ pub enum Item {
     SetUpAgain,
     /// A provider's machine's ⋯: it is deleted, after a question.
     DeleteMachine,
+    /// The new-task box, that machine picked.
+    MachineTask,
     /// This Mac's GitHub repositories, or another, cloned there.
     AddRepo,
     /// What every task on a machine gets in its environment.
@@ -218,6 +220,7 @@ impl Item {
             Item::RemoveMachine => "remove_machine",
             Item::SetUpAgain => "set_up_again",
             Item::DeleteMachine => "delete_machine",
+            Item::MachineTask => "machine_task",
             Item::AddRepo => "add_repo",
             Item::Variables => "variables",
             Item::Desktop => "desktop",
@@ -312,6 +315,7 @@ impl Item {
             Item::RemoveMachine => "Remove…",
             Item::SetUpAgain => "Set up again…",
             Item::DeleteMachine => "Delete…",
+            Item::MachineTask => "New task…",
             Item::AddRepo => "Add repo…",
             Item::Variables => "Variables…",
             Item::Desktop => "Open desktop",
@@ -621,7 +625,9 @@ impl Model {
                 return [Add::Project, Add::Area, Add::Idea, Add::Todo, Add::Folder].map(Item::ProjectsAdd).to_vec();
             }
             // None over a question its row asks: its ⋯ is not drawn then.
-            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
+            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => {
+                &[Item::MachineTask, Item::RemoveMachine]
+            }
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
                 let worker = self.host_worker(id).map(|w| w.id);
                 if worker.is_some_and(|w| self.hosts.asked == Some(Ask::Remove(w))) {
@@ -636,6 +642,7 @@ impl Model {
                 ];
                 let acts = acts.into_iter().flatten().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
                 let first = [
+                    worker.filter(|w| !self.leaving(*w)).map(|_| Item::MachineTask),
                     self.host_desktop(id).then_some(Item::Desktop),
                     self.host_adds(id).then_some(Item::AddRepo),
                     self.host_varies(id).then_some(Item::Variables),
@@ -1196,6 +1203,10 @@ impl Model {
             }
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
+            (MenuOf::Machine(id), Item::MachineTask) => return Some(Action::MachineNewTask { worker: *id }),
+            (MenuOf::Host(id), Item::MachineTask) => {
+                return Some(Action::MachineNewTask { worker: self.host_worker(id)?.id });
+            }
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::Desktop) => {
                 return Some(Action::PageOpen { page: crate::model::web::Page::Desktop { host: id.clone() } });
@@ -1483,9 +1494,10 @@ impl Model {
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::TaskBack { task } => self.task_back(task, effects),
-            action @ (Action::HostAsk { .. } | Action::HostClone { .. } | Action::HostVars { .. }) => {
-                self.worker_act(action, effects)
-            }
+            action @ (Action::HostAsk { .. }
+            | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::MachineNewTask { .. }) => self.worker_act(action, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             // A past notice's words, whole.
             Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),

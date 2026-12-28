@@ -1790,6 +1790,10 @@ pub enum Action {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
+    /// A machine's New task…: the new-task box, that machine picked in it. Only the user's.
+    MachineNewTask {
+        worker: crate::workers::WorkerId,
+    },
     /// The user's Add repo…: the clone dialog, for that machine.
     HostClone {
         host: crate::hosts::HostId,
@@ -4961,6 +4965,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -5370,6 +5375,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -10044,6 +10050,7 @@ impl Model {
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
+                | Action::MachineNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
         ) && held
@@ -13767,6 +13774,7 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -19995,6 +20003,7 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::MachineNewTask { .. },
         Action::HostVars { .. },
         Action::HostVarsClose,
         Action::HostVarsSaid { .. },
@@ -20828,6 +20837,7 @@ mod tests {
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
             Action::HostClone { host: host.clone() },
+            Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
@@ -22017,6 +22027,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
@@ -33591,6 +33602,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
