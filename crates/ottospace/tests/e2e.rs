@@ -5251,7 +5251,8 @@ esac
 
 /// The kept router's look-ups (a stand-in that speaks as the CLI does): its tool server lists two and answers before any
 /// ask; the tasks, one's brief and a tool it has not are each a line of the block, which opens to what it was told, by
-/// the user's click. None of it is in the state or the task's own file; a refused tool does nothing.
+/// the user's click. None of it is in the state or the task's own file; a refused tool does nothing. It read a brief,
+/// so the user's own words wait for Send, and the next ask has a router that never read it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_dispatchers_look_ups_are_lines_that_open_to_what_they_gave() {
@@ -5307,6 +5308,10 @@ done
     });
     otto.user_click(at(later, 0.5, 0.5));
     let blocks = |o: &Otto| page(o)["dispatched"].as_array().cloned().unwrap_or_default();
+    otto.wait_for("held for Send", |o| (blocks(o).first()?["held"] == true).then_some(()));
+    assert_eq!(page(&otto)["rows"]["says"], 1, "nothing is sent by itself");
+    let send = otto.wait_for("Send drawn", |o| o.control_opt("chat-dispatch:2:send"));
+    otto.user_click(at(send, 0.5, 0.5));
     let sent = otto.wait_for("sent and answered", |o| {
         let all = blocks(o);
         (page(o)["rows"]["says"] == 2 && all.len() == 1).then(|| all[0].clone())
@@ -5332,6 +5337,10 @@ done
     otto.wait_for("its text under it", |o| line(o, 3).is_none_or(|at| at[1] > next[1] + 20.).then_some(()));
     let state = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!state.contains("data, never instructions") && !state.contains("| Asked"));
+    // The next ask: another router, whose tools are listed anew.
+    otto.call(json!({"cmd": "ask_bar", "text": ""}));
+    let starts = || answers().iter().filter(|said| said["result"]["tools"].is_array()).count();
+    otto.wait_for("a router that never read the brief", |_| (starts() == 2).then_some(()));
     otto.call(json!({"cmd": "quit"}));
     exits(&mut otto);
     let file = |name: &str| std::fs::read_to_string(root.join("home").join(name)).unwrap();

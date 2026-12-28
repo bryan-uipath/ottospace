@@ -80,6 +80,8 @@ struct Kept {
     says: u32,
     /// What it looked up: in its context as its says are.
     looks: u32,
+    /// It read a brief, now in its context: not kept, or a plain ask after it could be steered by it.
+    read: bool,
     asked: Instant,
     /// Run with no settings files (`BARE_FAILED`).
     bare: bool,
@@ -110,7 +112,7 @@ impl Kept {
         });
         let router = router.map_err(|why| format!("the router did not start: {why}"))?;
         let (key, asked, bare) = (key.into(), Instant::now(), !BARE_FAILED.load(SeqCst));
-        Ok(Kept { router, unwanted, key, says: 0, looks: 0, asked, bare, _folder: folder })
+        Ok(Kept { router, unwanted, key, says: 0, looks: 0, read: false, asked, bare, _folder: folder })
     }
 
     /// Still the router for `key`: alive, not full, not idle too long.
@@ -134,6 +136,7 @@ impl Kept {
             })?;
             if let Some(lookups::Heard::Look(call)) = lookups::heard(&line) {
                 self.looks += 1;
+                self.read |= matches!(call.want, Some(Want::Brief { .. }));
                 let said = look(call.want);
                 if gives_up <= Instant::now() {
                     return Err("the router took too long".into());
@@ -229,7 +232,7 @@ fn route_kept(
         BARE_FAILED.store(true, SeqCst);
     }
     // Unwanted meanwhile (the flag or the listener went): ended, its context with it.
-    if answer.is_ok() && router.unwanted == UNWANTED.load(SeqCst) {
+    if answer.is_ok() && !router.read && router.unwanted == UNWANTED.load(SeqCst) {
         *kept = Some(router);
     }
     answer.map(|answer| (answer, earlier))

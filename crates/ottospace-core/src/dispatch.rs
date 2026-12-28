@@ -120,6 +120,11 @@ impl Looks {
         full.then(|| format!("no more look-ups for this request: {LOOKS_MOST} at most. Answer from what you have"))
     }
 
+    /// It read a task's brief.
+    pub fn read_brief(&self) -> bool {
+        self.list.iter().any(|look| matches!(look.sought, Sought::Brief { .. }))
+    }
+
     pub fn add(&mut self, sought: Sought, at: u64, said: &str) {
         self.list.push(Look { sought, at, said: Some(Exact::told(said, LOOK_MOST)) });
     }
