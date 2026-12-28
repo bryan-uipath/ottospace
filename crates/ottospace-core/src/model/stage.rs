@@ -263,6 +263,15 @@ mod tests {
     #[test]
     fn another_tab_zen_beside_it_or_its_display_unplugged_sends_it_home() {
         let (mut m, left, right) = two();
+        // Two terminals in one place: the other shown there does not take the display.
+        user(&mut m, Action::PaneTabNew);
+        let tab = m.focused.unwrap();
+        user(&mut m, Action::Fill { pane: tab, kind: Kind::Terminal });
+        assert!(m.shown_of(right) == tab && tab != right);
+        moves(&mut m, Some(tab));
+        assert_eq!(m.stage(), Some(tab));
+        user(&mut m, Action::PaneTabStep { delta: 1 });
+        assert_eq!((m.stage(), m.focused, m.drawn_panes()), (None, Some(right), vec![left, right]));
         // Zen of the pane beside it.
         moves(&mut m, Some(right));
         user(&mut m, Action::Focus { pane: left });
