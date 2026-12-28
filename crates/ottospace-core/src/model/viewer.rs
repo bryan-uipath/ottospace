@@ -1088,6 +1088,20 @@ impl Model {
         if pane == super::rail_review::RAIL {
             return self.rail_moved(&path, half.from, to);
         }
+        let id = self.diff_turn(pane, path, half.from, effects);
+        if let Some(view) = id.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
+            view.start_move = Some(to);
+        }
+    }
+
+    /// The diff of file `path` (`from`: its own rename's old path) from the same base as diff `pane`'s, in its place.
+    pub(super) fn diff_turn(
+        &mut self,
+        pane: PaneId,
+        path: String,
+        from: Option<String>,
+        effects: &mut Vec<Effect>,
+    ) -> Option<PaneId> {
         // Of a review's list: as picked there, its cursor on the file.
         let list = self.review_shown(pane).map(|(list, _)| list);
         let listed = list.and_then(|list| {
@@ -1095,15 +1109,15 @@ impl Model {
             let rel = path.strip_prefix(root)?.strip_prefix('/')?;
             self.reviews.get(&list)?.files().iter().any(|file| file.path == rel).then(|| (list, rel.to_string()))
         });
-        let id = match listed {
+        match listed {
             Some((list, rel)) => {
                 self.review_pick(list, &rel, effects);
                 self.focused
             }
             None => {
-                let Some(view) = self.viewers.get_mut(&pane) else { return };
+                let view = self.viewers.get_mut(&pane)?;
                 // The other file's own rename, never this one's.
-                let base = view.base.clone().map(|base| crate::review::Base { from: half.from, ..base });
+                let base = view.base.clone().map(|base| crate::review::Base { from, ..base });
                 *view = Viewer::diff(&path, view.opener, base);
                 self.marks.forget_pane(pane);
                 if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
@@ -1112,9 +1126,6 @@ impl Model {
                 effects.push(Effect::ViewFile { pane });
                 Some(pane)
             }
-        };
-        if let Some(view) = id.and_then(|id| self.viewers.get_mut(&id)).filter(|view| view.diff) {
-            view.start_move = Some(to);
         }
     }
 

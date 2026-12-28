@@ -358,6 +358,10 @@ pub struct Viewer {
     /// The half of a move it opens at (`go` from the other): its line, and whether it left there.
     #[serde(skip)]
     pub(crate) start_move: Option<(u32, bool)>,
+    /// The comment `]n` came from another file for, and its rows and whether its text was there when last gone
+    /// to: again as either changes, until the user's next act.
+    #[serde(skip)]
+    pub(crate) start_comment: Option<(u32, Option<([u32; 2], bool)>)>,
     /// The row that stays where it is as they fold or open, if not `here`.
     #[serde(skip)]
     pub(crate) hold: Option<u32>,

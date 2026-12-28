@@ -30202,6 +30202,7 @@ fn v_selects_a_diffs_lines_c_comments_on_them_and_bracket_n_goes_between() {
     let file = dir.join("lib.rs");
     let lines: Vec<String> = (1..=80).map(|n| format!("made-up line {n}")).collect();
     std::fs::write(&file, "made up\n").unwrap();
+    std::fs::write(dir.join("more.rs"), "more\n").unwrap();
     git(&dir, &["init", "-q", "-b", "main"]);
     git(&dir, &["add", "."]);
     git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
@@ -30248,6 +30249,30 @@ fn v_selects_a_diffs_lines_c_comments_on_them_and_bracket_n_goes_between() {
     let reply = otto.user_key("d c");
     assert_eq!(reply["state"]["diff_comments"], kept);
     assert!(!otto.call(json!({"cmd": "state"})).to_string().contains("SECRET"), "a comment's words in the state");
+    // Another file's comment: `[n` goes back to the first file's, its diff in this one's place, and `]n` on again.
+    std::fs::write(dir.join("more.rs"), "more made up\n").unwrap();
+    otto.wait_for("both marked", |o| (o.call(json!({"cmd": "state"}))["explorers"]["2"]["marked"] == 2).then_some(()));
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    otto.user_key("j shift-d");
+    let on = |name: &str| {
+        otto.wait_for(name, |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let panes = s["state"]["panes"].as_array()?;
+            let at = panes.iter().find(|p| p["id"] == pane)?["kind"]["path"].as_str()?.ends_with(name);
+            let v = view(&s, pane);
+            (at && v["read"]["status"] == "diff" && v["most"].is_u64()).then_some(s)
+        })
+    };
+    on("more.rs");
+    let there = otto.user_key("g g c o k enter")["state"]["viewers"][pane.to_string()]["select"].clone();
+    assert!(there.is_array(), "{there}");
+    for (keys, name, rows) in [("[ n", "lib.rs", json!([2, 5])), ("] n", "more.rs", there)] {
+        otto.user_key(keys);
+        on(name);
+        otto.wait_for("its comment in focus", |o| {
+            (view(&o.call(json!({"cmd": "state"})), pane)["select"] == rows).then_some(())
+        });
+    }
 }
 
 /// A diff's caret: it starts at the first change, vim's keys move it with `editor.vim` off, a drag and `v`

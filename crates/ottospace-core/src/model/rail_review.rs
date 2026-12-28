@@ -448,16 +448,34 @@ impl Model {
     /// `go` to the half of a move `to` in file `file` of the checkout (`from`: its own rename, never this one's):
     /// that file's diff, between the same commits.
     pub(super) fn rail_moved(&mut self, file: &str, from: Option<String>, to: (u32, bool)) {
+        if self.rail_turn(file, from)
+            && let Some(view) = self.viewers.get_mut(&RAIL)
+        {
+            view.start_move = Some(to);
+        }
+    }
+
+    /// The rail's comment `c` is on a diff it can turn to: its file is of the change there, from the same base.
+    pub(super) fn rail_turns(&self, c: &super::diff_comments::DiffComment, base: &Option<String>) -> bool {
+        let Some((root, files)) = self.rail_change() else { return false };
+        let on = |file: &File| c.path == joined(root, &file.path);
+        c.diff && (c.base == *base || c.for_pr()) && files.iter().any(on)
+    }
+
+    /// The diff of file `file` of the checkout there, between the same commits as the open one's.
+    pub(super) fn rail_turn(&mut self, file: &str, from: Option<String>) -> bool {
         let Some((root, pinned)) = self.rail_open().map(|open| (open.root.clone(), open.pinned.is_some())) else {
-            return;
+            return false;
         };
         let rel = file.strip_prefix(root.trim_end_matches('/'));
         let rel = rel.and_then(|rel| rel.strip_prefix('/')).map(String::from);
-        let Some((path, base)) = rel.zip(self.viewer(RAIL).and_then(|view| view.base.clone())) else { return };
-        let mut view = Viewer::diff(&path, None, Some(Base { from, ..base }));
-        view.start_move = Some(to);
+        let Some((path, base)) = rel.zip(self.viewer(RAIL).and_then(|view| view.base.clone())) else { return false };
+        let listed = self.rail_change().and_then(|(_, files)| files.iter().find(|file| file.path == path));
+        let from = from.or_else(|| listed.and_then(|file| file.from.clone()));
+        let view = Viewer::diff(&path, None, Some(Base { from, ..base }));
         let pinned = pinned.then(|| self.rail_seen(&path));
         self.rail_set(Open { root, path, pinned, seen: None, outlined: false, anew: false }, view);
+        true
     }
 
     pub(super) fn rail_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -1078,6 +1096,40 @@ mod tests {
         let one = crate::model::displays::Display { uid: "b".into(), frame, scale: 2., visible: None };
         m.update(Action::SetDisplays { displays: vec![one], main: Some("b".into()) }.sent_by(Origin::System));
         assert!(m.mark_input.is_none() && m.keyboard_viewer() != Some(RAIL));
+    }
+
+    /// `]n` there goes on to the user's comment on another file of the change, in the same display.
+    #[test]
+    fn comments_there_are_gone_through_across_files() {
+        let mut m = reading();
+        open(&mut m, "crates/app/src/a.rs");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of.clone(), diff(90));
+        let text = vec!["fn a() {"; 90].join("\n").into();
+        let text = Action::ViewerText { pane: RAIL, path: of.path.clone(), file: of.path, text, stamp: None };
+        m.update(text.sent_by(Origin::System));
+        m.update(Action::SideRail(Act::Review(Step::Keys { on: true })).sent_by(Origin::System));
+        let key = |m: &mut Model, key: &str| m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User));
+        key(&mut m, "c");
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("one".into()) }.sent_by(Origin::User));
+        m.update(Action::MarkSubmit.sent_by(Origin::User));
+        let mut next = m.diff_comments[0].clone();
+        (next.id, next.path) = (5, format!("{APP}/z.md"));
+        // On a file the change has not: not opened there.
+        let mut gone = next.clone();
+        (gone.id, gone.path) = (6, format!("{APP}/crates/x.rs"));
+        m.diff_comments.extend([next, gone]);
+        let panes = (m.panes.clone(), m.focused);
+        key(&mut m, "]");
+        key(&mut m, "n");
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("z.md"));
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        assert_eq!(m.focused_thread(RAIL).map(|c| c.id), Some(5));
+        assert!(m.rail_keys() && (&m.panes, m.focused) == (&panes.0, panes.1));
+        key(&mut m, "[");
+        key(&mut m, "n");
+        assert_eq!(m.rail_diff().map(|(path, _)| path), Some("crates/app/src/a.rs"));
     }
 
     /// Another checkout picked there: a comment on its diff is its own workspace's, whatever is on show.
