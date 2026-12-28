@@ -195,7 +195,7 @@ diff beside them, in one column as ottospace's own diffs.
 - **Its commits** are under the files (`model/rail_commits.rs`): All changes, then each from the base that shows, merges
   left out, the newest first, 200 at most. One picked, the files, diffs, ticks and lit buildings are what it alone changed
   (its parent to it); the button still counts the whole. Another pull request picked has its own, all of them; one amended
-  away, the whole change shows. `]k` `[k` go in the order they were made, `‹ ›` too. One `git log` reads them all, once
+  away, the whole change shows. `]k` `[k` go up and down their list, `‹ ›` too. One `git log` reads them all, once
   each time the change is read, only while the code view is open. The whole stack's are
   under their pull requests' headings, the top one first: a commit is of the lowest that has it (`review::commit_prs`, by
   a `git rev-list --parents` to each one's commit), and over them those of none. A heading folds; `]k` into it opens it.

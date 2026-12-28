@@ -3613,7 +3613,7 @@ const MAKERS: &[Make] = &[
                 use crate::review::{Commit, File, Status};
                 let reading: Vec<String> = g.m.changes.keys().cloned().collect();
                 let root = g.one_of(&reading, |g| g.checkout());
-                let asking = g.m.rail_commits_asked().map_or(1, |of| of.asking);
+                let asking = g.m.rail_commits_asked().map_or(1, |(_, asking)| asking);
                 let commit = |n: usize, g: &mut Gen| {
                     let id = n.to_string().repeat(40);
                     let paths = ["src/a.rs", "src/main.rs", "../x"];
@@ -3639,7 +3639,13 @@ const MAKERS: &[Make] = &[
                     }
                 };
                 let commits = (0..g.rng.below(4)).map(|n| commit(n + 1, g)).collect();
-                Act::Commits { root, asking, commits: (!g.rng.one_in(4)).then_some(commits), cut: g.rng.coin() }
+                Act::Commits {
+                    root,
+                    asking,
+                    commits: (!g.rng.one_in(4)).then_some(commits),
+                    cut: g.rng.coin(),
+                    by_pr: g.rng.coin(),
+                }
             }
             28 => {
                 use crate::review::{File, Status};

@@ -1631,8 +1631,9 @@ mod tests {
     }
 
     fn commits(m: &mut Model, commits: Vec<crate::review::Commit>) {
-        let of = m.rail_commits_asked().expect("they are asked for");
-        let act = Act::Commits { root: of.root, asking: of.asking, commits: Some(commits), cut: false };
+        let (of, asking) = m.rail_commits_asked().expect("they are asked for");
+        let by_pr = !of.layers.is_empty();
+        let act = Act::Commits { root: of.root, asking, commits: Some(commits), cut: false, by_pr };
         m.update(Action::SideRail(act).sent_by(Origin::System));
         assert_eq!(m.rail_commits_asked(), None, "once");
     }
@@ -1843,7 +1844,7 @@ mod tests {
         assert_eq!((m.viewer_prs(RAIL), m.comment_spots(RAIL, None)), (Vec::new(), Vec::new()));
         // Each pull request's under its heading, the top one's first, over them those of none.
         std::sync::Arc::make_mut(m.changes.get_mut(APP).unwrap()).commits_of = None;
-        assert_eq!(m.rail_commits_asked().unwrap().layers.len(), 2);
+        assert_eq!(m.rail_commits_asked().unwrap().0.layers.len(), 2);
         let of = |n: usize, pr: Option<u32>| crate::review::Commit { pr, ..commit(n, &["z.md"]) };
         commits(&mut m, vec![of(1, Some(1)), of(4, Some(2)), of(3, Some(1)), of(5, None), of(2, Some(2))]);
         let says = |m: &Model| -> Vec<String> {
@@ -1868,6 +1869,10 @@ mod tests {
         assert_eq!(m.rail_commit_next(false), oid(1).as_deref(), "on into the one under it");
         step(&mut m, Step::Commit { id: oid(1) });
         assert_eq!(says(&m), ["all", "#0 1", "commit 5", "#2 2+", "#1 2", "commit 1", "commit 3"]);
+        // All made again since, not pushed: of none of them, and said so.
+        std::sync::Arc::make_mut(m.changes.get_mut(APP).unwrap()).commits_of = None;
+        commits(&mut m, vec![of(4, None), of(3, None)]);
+        assert_eq!(says(&m), ["all", "#0 2", "commit 4", "commit 3"]);
         // Back to one: its commits are others.
         m.update(Action::ChangesWhole { root: APP.into(), whole: false }.sent_by(Origin::User));
         assert!(m.rail_commit().is_none() && m.rail_commits().is_empty());

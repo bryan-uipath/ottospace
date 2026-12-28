@@ -1,14 +1,9 @@
-# The whole stack's commits by pull request, in the code view (`side_rail` flag): all of them, one heading folded, then
-# one commit by `[k`; and one not pushed, of none of them. Made-up content.
+# The whole stack's commits by pull request, in the code view (`side_rail` flag); then with one not pushed, of none of
+# them. Made-up content.
 {"env":{"OTTOSPACE_GH":"{ROOT}/gh","OTTOSPACE_FEATURES":"side_rail,review,changes","OTTOSPACE_E2E_WINDOW":"1512x900"}}
+{"tree":"repos/notes","files":40}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
-{"write": "repos/notes/src/search/mod.rs", "text": "//! Made up.\npub fn search() {}\npub fn search() {}\npub fn search() {}\npub fn search() {}\npub fn search() {}\npub fn search() {}\npub fn search() {}\npub fn search() {}\npub fn search() {}\npub fn search() {}\npub fn search() {}\npub fn search() {}\n"}
-{"write": "repos/notes/src/tags/mod.rs", "text": "//! Made up.\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\npub fn tags() {}\n"}
-{"write": "repos/notes/src/list/mod.rs", "text": "//! Made up.\npub fn list() {}\npub fn list() {}\npub fn list() {}\npub fn list() {}\npub fn list() {}\npub fn list() {}\npub fn list() {}\npub fn list() {}\npub fn list() {}\npub fn list() {}\npub fn list() {}\npub fn list() {}\n"}
-{"write": "repos/notes/src/sync/mod.rs", "text": "//! Made up.\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\npub fn sync() {}\n"}
-{"write": "repos/notes/src/print/mod.rs", "text": "//! Made up.\npub fn print() {}\npub fn print() {}\npub fn print() {}\npub fn print() {}\npub fn print() {}\npub fn print() {}\npub fn print() {}\npub fn print() {}\npub fn print() {}\npub fn print() {}\npub fn print() {}\npub fn print() {}\n"}
-{"write": "repos/notes/src/theme/mod.rs", "text": "//! Made up.\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\npub fn theme() {}\n"}
 {"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    next: u32,\n}\n"}
 {"commit": "repos/notes", "branch": "store", "message": "Add the store"}
@@ -36,24 +31,9 @@
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"settle": 4000}
 {"shot": "whole"}
-{"click":"side-rail:commits-pr-684"}
-{"until":"rail_review.commit_prs.1.shut","is":true}
-{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
-{"settle":800}
-{"shot":"folded"}
-{"click":"side-rail:commit-1"}
-{"until":"rail_review.commit","is":"Take the next number"}
-{"click":"side-rail:file-1"}
-{"until":"rail_review.drawn","is":true}
-{"cmd":"key","keys":"[ k","as":"user"}
-{"until":"rail_review.commit","is":"Test that it starts at one"}
-{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
-{"settle":2500}
-{"shot":"next"}
 {"write":"repos/notes/src/draft.rs","text":"//! Made up, not pushed.\n"}
 {"commit":"repos/notes","message":"Try a draft"}
 {"until":"rail_review.commits","is":6}
-{"click":"side-rail:commit-0"}
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"settle":2500}
 {"shot":"unpushed"}

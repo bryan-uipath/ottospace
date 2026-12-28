@@ -455,8 +455,8 @@ pub fn parse_commits(out: &str) -> (Vec<Commit>, bool) {
 /// Each commit's pull request in a stack of `layers` (`Base::layers`): the lowest that has it, as each one over it
 /// has it too. `parents`: `git rev-list --parents` of all of theirs, merges with them.
 pub fn commit_prs<'a>(parents: &'a str, layers: &'a [(u32, String)]) -> std::collections::HashMap<&'a str, u32> {
-    let commits = parents.lines().filter_map(|line| line.split_once(' ').or(Some((line, ""))));
-    let commits: std::collections::HashMap<&str, &str> = commits.collect();
+    let commits: std::collections::HashMap<&str, &str> =
+        parents.lines().filter_map(|line| line.split_once(' ')).collect();
     let mut prs = std::collections::HashMap::new();
     for (number, head) in layers {
         let mut next = vec![head.as_str()];
@@ -740,6 +740,8 @@ pub struct Change {
     pub(crate) listed_of: Option<u64>,
     /// Its commits, the newest first, once read for the code view; `true`: more than are kept.
     pub commits: Option<(Vec<Commit>, bool)>,
+    /// Each one's pull request is known (`Commit::pr`): of the whole stack, all of it on this Mac.
+    pub(crate) commits_by_pr: bool,
     /// The ask (`asking`) they were read for: another, and they are read again.
     pub(crate) commits_of: Option<u64>,
     /// What the code view's city lights: `files`, and `local` with them.
@@ -760,6 +762,7 @@ impl Default for Change {
             moved: false,
             listed_of: None,
             commits: None,
+            commits_by_pr: false,
             commits_of: None,
             lit: Vec::new(),
         }

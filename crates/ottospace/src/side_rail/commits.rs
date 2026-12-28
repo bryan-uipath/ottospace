@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use gpui::{Context, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
-use ottospace_core::model::rail_commits::{CommitLine, CommitsAsked, MAX_COMMITS};
+use ottospace_core::model::rail_commits::{CommitLine, MAX_COMMITS};
 use ottospace_core::model::rail_review::Step;
 use ottospace_core::model::side_rail::Act;
 use ottospace_core::review::{self, COMMITS_FORMAT, Commit, commit_prs, parse_commits};
@@ -21,8 +21,8 @@ const MOST: u64 = 4 << 20;
 /// The rows on show at once.
 const ROWS: usize = 6;
 
-/// None: git could not say. `true`: more than are kept.
-type Found = Option<(Vec<Commit>, bool)>;
+/// None: git could not say. `true`: more than are kept; and each one's pull request is known.
+type Found = Option<(Vec<Commit>, bool, bool)>;
 
 #[derive(Default)]
 pub(super) struct Commits {
@@ -35,7 +35,7 @@ pub(super) struct Commits {
 
 /// The commits from its base to where it ends, merges left out, each with its files, and in the whole stack its
 /// pull request: only where Repos lists the checkout, local objects only.
-fn read(of: &CommitsAsked, roots: &[String]) -> Found {
+fn read(of: &review::Base, roots: &[String]) -> Found {
     let (root, base, head) = (of.root.as_str(), of.base.as_str(), of.head.as_deref());
     let top = crate::explorer_pane::listed_top(root, roots)?;
     let sound = (review::base_ref(base) || base == review::LAST_COMMIT) && head.is_none_or(review::commit_id);
@@ -59,22 +59,22 @@ fn read(of: &CommitsAsked, roots: &[String]) -> Found {
         // Cut short: the last one's files may not be all.
         commits.pop();
     }
-    if let Some(parents) = parents(&top, &from, head, &of.layers) {
-        let prs = commit_prs(&parents, &of.layers);
+    let parents = parents(&top, &from, &of.layers);
+    if let Some(parents) = &parents {
+        let prs = commit_prs(parents, &of.layers);
         commits.iter_mut().for_each(|commit| commit.pr = prs.get(commit.id.as_str()).copied());
     }
-    Some((commits, long || short))
+    Some((commits, long || short, parents.is_some()))
 }
 
-/// Each commit from `from` to `head` and to each of `layers`, with its parents (`commit_prs`). None: one alone, or
+/// Each commit from `from` to each of `layers`, with its parents (`commit_prs`). None: one alone, or
 /// one of the stack is not here, and whose a commit is cannot be said.
-fn parents(top: &std::path::Path, from: &str, head: Option<&str>, layers: &[(u32, String)]) -> Option<String> {
+fn parents(top: &std::path::Path, from: &str, layers: &[(u32, String)]) -> Option<String> {
     if layers.is_empty() || !layers.iter().all(|(_, id)| review::commit_id(id)) {
         return None;
     }
-    let mut git = child::git_read(top);
-    git.env("GIT_NO_LAZY_FETCH", "1").args(["rev-list", "--parents", head.unwrap_or("HEAD")]);
-    git.args(layers.iter().map(|(_, id)| id)).arg(format!("^{from}")).arg("--");
+    let mut git = crate::stack_fetch::read(top);
+    git.args(["rev-list", "--parents"]).args(layers.iter().map(|(_, id)| id)).arg(format!("^{from}")).arg("--");
     let said = child::run(git, TIME, MOST).ok()?;
     (said.ok && (said.out.len() as u64) < MOST).then_some(said.out)
 }
@@ -82,8 +82,8 @@ fn parents(top: &std::path::Path, from: &str, head: Option<&str>, layers: &[(u32
 impl Workspace {
     /// Each tick: the commits read when the change was, and what was read since, to the core.
     pub(super) fn rail_commits_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(asked) = self.model.rail_commits_asked() else { return };
-        let (root, asking) = (asked.root.clone(), asked.asking);
+        let Some((asked, asking)) = self.model.rail_commits_asked() else { return };
+        let root = asked.root.clone();
         let reader = &mut self.side_rail.commits;
         if !reader.read.as_ref().is_some_and(|(of, ask, _)| (of, *ask) == (&root, asking)) {
             let (send, read_there) = channel();
@@ -96,8 +96,9 @@ impl Workspace {
         }
         let Some(Ok(found)) = reader.read.as_ref().map(|(.., read)| read.try_recv()) else { return };
         reader.read = None;
-        let (commits, cut) = found.map_or((None, false), |(commits, cut)| (Some(commits), cut));
-        self.dispatch(Action::SideRail(Act::Commits { root, asking, commits, cut }), Origin::System, window, cx);
+        let (commits, cut, by_pr) =
+            found.map_or((None, false, false), |(commits, cut, by_pr)| (Some(commits), cut, by_pr));
+        self.dispatch(Action::SideRail(Act::Commits { root, asking, commits, cut, by_pr }), Origin::System, window, cx);
         cx.notify();
     }
 
@@ -262,12 +263,12 @@ mod tests {
         let root = top.to_string_lossy().into_owned();
         let read = |base: &str, head: Option<&str>, layers: &[(u32, String)], roots: &[String]| {
             let (root, base, head) = (root.clone(), base.into(), head.map(String::from));
-            read(&CommitsAsked { root, base, head, layers: layers.to_vec(), asking: 1 }, roots)
+            read(&review::Base { root, base, from: None, head, layers: layers.to_vec() }, roots)
         };
         assert_eq!(read("main", None, &[], &[]), None, "Repos does not list it");
         let roots = std::slice::from_ref(&root);
         assert_eq!(read("--output=x", None, &[], roots), None);
-        let (commits, cut) = read("main", None, &[], roots).expect("read");
+        let (commits, cut, _) = read("main", None, &[], roots).expect("read");
         let says = |commit: &Commit| {
             let files = commit.files.iter().map(|f| (f.path.clone(), f.from.clone(), f.added)).collect::<Vec<_>>();
             (commit.subject.clone(), files)
@@ -280,12 +281,18 @@ mod tests {
         // To another commit than the one checked out.
         assert_eq!(read("main", Some(&commits[2].id), &[], roots).expect("read").0.len(), 1);
         // The whole stack: each of the lowest pull request that has it. One not here, none is said.
-        let prs = |layers: &[(u32, String)]| -> Vec<Option<u32>> {
-            read("main", None, layers, roots).expect("read").0.iter().map(|commit| commit.pr).collect()
+        let prs = |layers: &[(u32, String)]| {
+            let (commits, _, by_pr) = read("main", None, layers, roots).expect("read");
+            (commits.iter().map(|commit| commit.pr).collect::<Vec<_>>(), by_pr)
         };
         let (low, high) = ((1, commits[2].id.clone()), (2, commits[1].id.clone()));
-        assert_eq!(prs(&[low.clone(), high.clone()]), [None, Some(2), Some(1)]);
-        assert_eq!(prs(&[(1, String::new()), high.clone()]), [None; 3]);
-        assert_eq!(prs(&[(1, "9".repeat(40)), high]), [None; 3]);
+        assert_eq!(prs(&[low.clone(), high.clone()]), (vec![None, Some(2), Some(1)], true));
+        assert_eq!(prs(&[(1, String::new()), high.clone()]), (vec![None; 3], false));
+        assert_eq!(prs(&[(1, "9".repeat(40)), high]), (vec![None; 3], false));
+        // All of it made again since: known, and of none.
+        git(&["checkout", "-q", "-B", "feature", "main"]);
+        write("d.rs", "one\n");
+        commit("Again");
+        assert_eq!(prs(&[low]), (vec![None], true));
     }
 }
