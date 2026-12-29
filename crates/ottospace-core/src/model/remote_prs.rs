@@ -71,7 +71,11 @@ impl Model {
             // Each checkout's open one, picked once: a feed's every look builds this.
             let picked: Vec<(u32, &Branch)> =
                 now.iter().filter_map(|b| prs::pick(open, b).map(|pr| (pr.number, *b))).collect();
-            let of_open = |pr: &Pr| picked.iter().find(|(number, _)| *number == pr.number).map(|(_, b)| *b);
+            // Of two at it, the one of its name: the other may be made from it.
+            let of_open = |pr: &Pr| {
+                let mut of = picked.iter().filter(|(number, _)| *number == pr.number).map(|(_, b)| *b);
+                of.clone().find(|b| prs::ours(pr, b)).or_else(|| of.next())
+            };
             let mut rows: Vec<PrRow> = open.iter().map(|pr| self.remote_pr(pr, of_open(pr))).collect();
             // A branch's read gives states alone: an open one it finds past the open list (over
             // gh's 100) is left out, its draft and checks unread.

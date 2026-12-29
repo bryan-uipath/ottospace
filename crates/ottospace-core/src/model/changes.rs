@@ -503,6 +503,7 @@ pub(super) mod tests {
             name: branch.into(),
             slug: Some("o/app".into()),
             tracked: false,
+            upstream: None,
             oid: None,
             prs: None,
         };

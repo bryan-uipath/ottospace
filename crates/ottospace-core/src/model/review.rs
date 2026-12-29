@@ -723,6 +723,7 @@ mod tests {
             name: "feature".into(),
             slug: Some("o/app".into()),
             tracked: false,
+            upstream: None,
             oid: None,
             prs: None,
         };

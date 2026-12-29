@@ -3605,10 +3605,15 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
     git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
-    let branches = ["draft", "ready", "failing", "conflict", "forked"];
+    let branches = ["draft", "ready", "failing", "conflict", "forked", "robin"];
     for branch in branches {
         git(&app, &["worktree", "add", "-q", "-b", branch, root.join(format!("repos/app-{branch}")).to_str().unwrap()]);
     }
+    // `robin` is pushed as `me/fix`.
+    git(&app, &["config", "branch.robin.remote", "origin"]);
+    git(&app, &["config", "branch.robin.merge", "refs/heads/me/fix"]);
+    let head = Command::new("git").current_dir(&app).args(["rev-parse", "HEAD"]).output().unwrap().stdout;
+    let head = String::from_utf8(head).unwrap().trim().to_string();
     let root = root.canonicalize().unwrap();
     let dir = |name: &str| root.join("repos").join(name).to_string_lossy().into_owned();
     // gh's answer: one pull request per branch; `forked` is a fork's, of the same branch name.
@@ -3627,7 +3632,7 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
             "baseRefName": "main", "mergeable": mergeable, "mergeStateStatus": state, "reviewDecision": review,
             "statusCheckRollup": checks, "url": format!("https://github.com/o/app/pull/{n}")})
     };
-    let answer = json!([
+    let mut answer = json!([
         pr(11, "draft", true, json!([]), "", "MERGEABLE", "DRAFT", "o"),
         pr(12, "ready", false, json!([check("SUCCESS")]), "APPROVED", "MERGEABLE", "CLEAN", "o"),
         pr(
@@ -3642,7 +3647,9 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
         ),
         pr(14, "conflict", false, json!([check("SUCCESS")]), "APPROVED", "CONFLICTING", "DIRTY", "o"),
         pr(15, "forked", false, json!([check("SUCCESS")]), "APPROVED", "MERGEABLE", "CLEAN", "mallory"),
+        pr(16, "me/fix", false, json!([check("SUCCESS")]), "APPROVED", "MERGEABLE", "CLEAN", "o"),
     ]);
+    answer[5]["headRefOid"] = json!(head);
     // The stand-in for gh: logged in, and lists that; it writes how it was called.
     std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
     let gh = root.join("gh");
@@ -3715,6 +3722,7 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
         (&json!("failing"), &json!(2), &json!("required"))
     );
     assert_eq!(row("app-conflict")["pr"]["merge"], "conflicts");
+    assert_eq!(row("app-robin")["pr"]["number"], 16, "by the name it is pushed under");
     // A fork's pull request of the same branch name is not this worktree's; main has none.
     assert!(row("app-forked")["pr"].is_null() && row("app")["pr"].is_null(), "{}", state["repos_bar"]);
     // Other people's text is never in the state.
