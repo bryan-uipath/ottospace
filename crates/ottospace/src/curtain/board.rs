@@ -94,8 +94,8 @@ impl Workspace {
             // Hollow: there, not at work.
             let hollow = || size().border(of(0.15)).border_color(rgb(theme::Token::SkylineGrew));
             let shade = |n: usize| if calm { 1. } else { SHADES[(look.beat as usize + at * 3 + n * 2) % 4] };
-            let count = |n: usize, words: &str, color: theme::Token| {
-                let said = div().flex_none().w(of(12.2)).flex().justify_end().text_color(rgb(color));
+            let count = |wide: f32, n: usize, words: &str, color: theme::Token| {
+                let said = div().flex_none().w(of(wide)).flex().justify_end().text_color(rgb(color));
                 said.opacity(if n == 0 { 0.35 } else { 1. }).child(format!("{n} {words}"))
             };
             let asks = if row.count.needs_you == 0 { theme::MUTED } else { theme::WARNING };
@@ -123,9 +123,10 @@ impl Workspace {
                         .children((0..blocks.waiting).map(|_| hollow()))
                         .children((0..blocks.needs_you).map(|_| block(theme::WARNING))),
                 )
-                .child(count(row.count.working, "working", theme::MUTED))
-                .child(count(row.count.waiting, "waiting", theme::MUTED))
+                .child(count(11.2, row.count.working, "working", theme::MUTED))
+                .child(count(11.7, row.count.waiting, "waiting", theme::MUTED))
                 .child(count(
+                    13.7,
                     row.count.needs_you,
                     if row.count.needs_you == 1 { "needs you" } else { "need you" },
                     asks,

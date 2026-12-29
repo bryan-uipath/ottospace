@@ -58,6 +58,8 @@
 {"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
 {"settle": 1200}
 {"sleep_ms": 2500}
+{"cmd": "key", "keys": "escape", "as": "user"}
+{"sleep_ms": 300}
 {"cmd": "key", "keys": "cmd-shift-p", "as": "user"}
 {"sleep_ms": 500}
 {"keys_typed": "Draw the Curtain"}
