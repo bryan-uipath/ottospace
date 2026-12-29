@@ -2401,7 +2401,7 @@ Read while the section is open (on opening, then every 10 s): no link is followe
 ### Apps
 
 Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottospace/apps` with an
-`app.json` (`{"name": "Wheel"}`; with no name, its page's `<title>` is the name) and an `index.html`. The folder's name is the app's id: lower case
+`app.json` (`{"name": "Wheel"}`; with no name, its page's `<title>` is the name; `model`, the Claude model that changes it, `sonnet` with none) and an `index.html`. The folder's name is the app's id: lower case
 letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
 Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
 network and no file but one you pick or drop in it, and its links open nothing. It asks Taloplex through `otto`:
@@ -2421,7 +2421,15 @@ it to see a change made elsewhere. An app's pane is not restored after a restart
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
 pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
-**Make one.** + in the section's header opens the New app dialog: say what it should do, ↵ (Esc leaves). Or name an HTML file there (its path,
+**Make one.** + in the section's header opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
+
+| Picker | |
+|---|---|
+| name | The app's name. With none, its page's title is |
+| `>` | Where it lives: just you (`~/.ottospace/apps`), or a repository's checkout (its `.ottospace/apps`; you commit it) |
+| `@` | The model that builds it and makes its later changes: Claude's alone, `sonnet` unless you pick |
+
+Or name an HTML file there (its path,
 typed, or ⌘V of a file copied in Finder), or drop it there or on the section: a copy of it becomes an app, yours stays as it
 was. Either way the app gets a folder of its own and opens in Design (below), your `claude` already on its first
 version; Keep makes it the app. Leave before it is made and pointing at it again (below) asks again (until Taloplex

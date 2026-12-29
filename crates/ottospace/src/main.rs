@@ -3526,7 +3526,7 @@ impl Workspace {
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
                 Effect::PageReload { pane } => self.page_reload(*pane),
-                Effect::AppletMake { start } => self.applet_make(start.clone(), window, cx),
+                Effect::AppletMake { make } => self.applet_make(make.clone(), window, cx),
                 Effect::Design { id, job } => self.design_job(*id, job, window, cx),
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
                 Effect::WorkerPairCancel => self.pair_cancel(),
@@ -6751,6 +6751,8 @@ impl Workspace {
             // The box's line is a new routine's (the Routines section's +).
             "compose_routine": self.model.compose_routine,
             "compose_agent": self.model.compose_agent,
+            // Whether, never the name typed.
+            "compose_applet": self.model.compose_applet.is_some(),
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
             "quick_pills": self.model.quick_pills().map(|pills| pills.iter().map(|pill| pill.kind()).collect::<Vec<_>>()),
@@ -7000,6 +7002,7 @@ impl Workspace {
                     "compose-start",
                     "compose-there",
                     "compose-call",
+                    "picker:=",
                     "picker:#",
                     "picker:>",
                     "picker:%",
@@ -12519,9 +12522,7 @@ impl Workspace {
                     MarkInput::Rename { .. }
                     | MarkInput::Workbook { .. }
                     | MarkInput::Tab { .. }
-                    | MarkInput::Task { .. }
-                    // Its dialog's button says its key.
-                    | MarkInput::Applet { .. },
+                    | MarkInput::Task { .. },
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
@@ -12529,6 +12530,7 @@ impl Workspace {
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(MarkInput::Applet { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")
@@ -14051,7 +14053,6 @@ impl Render for Workspace {
             )
             .children(self.render_inspector_outline())
             // Under the toast: why a file made no app is read, and dismissed, with the dialog open.
-            .children(self.render_new_app(cx))
             // The toast, over the panes at the bottom right, clear of the overlays: it takes no room.
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))

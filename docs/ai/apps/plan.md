@@ -107,7 +107,7 @@ while Welcome shows. No badge, no sound. A click opens it whole.
 ## How it is built
 
 ```
-~/.ottospace/apps/<id>/        git: app.json (name, uses), index.html, its files
+~/.ottospace/apps/<id>/        git: app.json (name, model, uses), index.html, its files
 ~/.ottospace/app-data/<id>/    what it stored, and copies of it
 ~/.ottospace/apps.json         approved sources: ottospace's record
 ```
@@ -240,7 +240,7 @@ What differs from the above, 2026-12-24:
 
 **Made in ottospace**, 2026-12-25:
 
-- + opens a New app dialog (a line in the section until 2026-12-29), not the new-task box, and what it makes opens in Design: one place to make and to
+- + opens the new-task box, for an app (its name, where it lives, its builder's model; a line in the section, then a dialog, until 2026-12-29), and what it makes opens in Design: one place to make and to
   change an app, no conversation beside it. The first change is asked for you.
 - A file only, not a folder, nor "like `~/code/ff-matrix`" in the line. What the box refused is not listed: the
   builder reads the page and says what no longer works.

@@ -120,8 +120,21 @@ fn place_key(row: &Row) -> String {
     format!("\n{}", row.name)
 }
 
-const PICKER_NAMES: [(char, &str); 7] =
-    [('>', "Where"), ('@', "Agent"), ('!', "Effort"), ('?', "Mode"), ('~', "When"), ('%', "Machine"), ('#', "Project")];
+/// A new app's box: its name's mark, a field and no list; where an app of the user's own is; and its default builder.
+pub const NAME: char = '=';
+pub(super) const YOURS: &str = "just you";
+pub(super) const BUILDS: &str = "sonnet";
+
+const PICKER_NAMES: [(char, &str); 8] = [
+    (NAME, "Name"),
+    ('>', "Where"),
+    ('@', "Agent"),
+    ('!', "Effort"),
+    ('?', "Mode"),
+    ('~', "When"),
+    ('%', "Machine"),
+    ('#', "Project"),
+];
 
 fn picker_name(mark: char) -> &'static str {
     PICKER_NAMES.iter().find(|(m, _)| *m == mark).map_or("", |(_, name)| name)
@@ -215,7 +228,7 @@ impl Model {
 
     /// The heading over row `at` of the open list: the user's agents, then the runners alone.
     pub fn picker_heading(&self, menu: &Dropdown, at: usize) -> Option<String> {
-        let row = menu.rows.get(at)?;
+        let row = menu.rows.get(at).filter(|_| self.compose_applet.is_none())?;
         let before = at.checked_sub(1).and_then(|at| menu.rows.get(at));
         match menu.mark {
             '@' => {
@@ -350,6 +363,7 @@ impl Model {
             '%' => draft.and_then(|draft| draft.machine.clone()),
             // None picked or typed is the none row.
             '!' => draft.and_then(|draft| draft.effort.clone()),
+            '@' if self.compose_applet.is_some() => draft.and_then(|draft| draft.agent.clone()),
             '?' => self.compose_picked.permission.map(|mode| mode.label().into()),
             ADD_MENU | ATTACHED_MENU | MORE_MENU => None,
             // Now is the none row.
@@ -382,6 +396,11 @@ impl Model {
             // On a worker: its folders alone, always one.
             '>' if self.compose_draft().is_some_and(|draft| self.box_machine(&draft).is_some()) => {
                 named("repo").collect()
+            }
+            '>' if self.compose_applet.is_some() => {
+                let yours = row(NONE, YOURS.into(), "in any workspace".into());
+                let repos = self.repos.iter().map(|r| row("repo", r.name.clone(), super::short(home, &r.path)));
+                std::iter::once(yours).chain(repos).collect()
             }
             '>' if self.where_tab().is_some() => self.tab_rows().into_iter().map(|(_, row)| row).collect(),
             // With no branch to choose: its own workspace or this one, the one it is marked (⌥⌘N goes to the
@@ -423,6 +442,11 @@ impl Model {
                 let times = CLOCKS.into_iter().filter_map(|clock| Some(row("time", clock.name().into(), at(clock)?)));
                 std::iter::once(none(Clock::Now.name())).chain(times).collect()
             }
+            '@' if self.compose_applet.is_some() => {
+                let names = agents::names(&self.models, Vec::new()).into_iter().filter(|name| self.builds_apps(name));
+                let names = names.map(|name| row("agent", name, String::new()));
+                std::iter::once(row(NONE, BUILDS.into(), "default".into())).chain(names).collect()
+            }
             '@' => {
                 let mut names = self.compose_picks().whos;
                 // The saved agents, and a model typed that no list has: still the one chosen.
@@ -448,7 +472,10 @@ impl Model {
             }
             ADD_MENU => {
                 let keys = ["", "⌘⇧M", "⌃G"];
-                ADD.into_iter().zip(keys).map(|(name, key)| row("add", name.into(), key.into())).collect()
+                // A picture does not go to a new app.
+                let rows =
+                    ADD.into_iter().zip(keys).filter(|(name, _)| self.compose_applet.is_none() || *name != ADD[1]);
+                rows.map(|(name, key)| row("add", name.into(), key.into())).collect()
             }
             ATTACHED_MENU => self.compose_attached().iter().map(|a| row("attached", a.id(), String::new())).collect(),
             // Each picker with no room, by name, and what it says now.
@@ -469,6 +496,12 @@ impl Model {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// Whether agent `name` can build an app: a model of `BUILDER`'s (`applets::Make::model`).
+    pub(super) fn builds_apps(&self, name: &str) -> bool {
+        let agent = agents::read(name, &self.models);
+        agent.runner == Some(crate::applets::BUILDER) && agent.model.is_some()
     }
 
     /// The open picker's list: its rows, the one highlighted (that ↑ ↓ went to, else the line's
@@ -530,6 +563,10 @@ impl Model {
     pub(super) fn picker_toggle(&mut self, mark: Option<char>) {
         let open = self.compose_picker.as_ref().map(|(open, _)| *open);
         self.compose_repos = false;
+        if mark == Some(NAME) {
+            self.compose_picker = None;
+            return self.applet_name();
+        }
         self.compose_picker = match mark {
             Some(mark) if self.composing() && self.picker_offered(mark) && open != Some(mark) => Some((mark, None)),
             _ => None,
@@ -549,6 +586,9 @@ impl Model {
         let from = at.map_or(len - 1, |at| at as i32);
         let to = (from + delta.signum()).rem_euclid(len) as usize;
         (self.compose_picker, self.compose_repos) = (order.get(to).map(|mark| (*mark, None)), false);
+        if order.get(to) == Some(&NAME) {
+            self.picker_toggle(Some(NAME));
+        }
     }
 
     /// ↑ or ↓ in the open list.
@@ -588,10 +628,10 @@ impl Model {
             (ADD_MENU, _) => {
                 self.compose_picker = None;
                 // Each is the user's alone, as its key is: a file panel, a capture, an editor.
-                match index {
+                match ADD.iter().position(|name| *name == row.name) {
                     _ if !self.by_user => {}
-                    0 => effects.push(Effect::ComposeFiles),
-                    1 => self.act(Action::ComposePen, effects),
+                    Some(0) => effects.push(Effect::ComposeFiles),
+                    Some(1) => self.act(Action::ComposePen, effects),
                     _ => self.act(Action::EditorOpen, effects),
                 }
             }
@@ -603,6 +643,9 @@ impl Model {
             (MORE_MENU, _) => {
                 let mark = menu.rows.get(index).and_then(|row| picker_mark(&row.name));
                 self.compose_picker = mark.map(|mark| (mark, None));
+                if mark == Some(NAME) {
+                    self.picker_toggle(mark);
+                }
             }
             (mark, kind) => self.compose_pick(mark, (kind != NONE).then(|| row.name.clone())),
         }
@@ -633,7 +676,7 @@ impl Model {
     /// Whether ⌥↵ would make the agent highlighted in the open list the default: a runner, or a
     /// runner and a model (a saved agent is never `default_agent`). Its name.
     pub fn picker_default(&self) -> Option<String> {
-        let menu = self.picker_menu().filter(|menu| menu.mark == '@')?;
+        let menu = self.picker_menu().filter(|menu| menu.mark == '@' && self.compose_applet.is_none())?;
         let name = &menu.rows.get(menu.selected?)?.name;
         // A saved agent too, once its file names a runner: a default must start something.
         let built_in = RunnerId::named(name).is_some() || agents::typed(name).is_some();

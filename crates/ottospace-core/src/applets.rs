@@ -40,9 +40,36 @@ pub enum Start {
     File { path: String },
 }
 
+/// A new app as the box says it: what from, and where and how it is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Make {
+    pub start: Start,
+    /// The user's name for it. None: its page's title, whatever that becomes.
+    pub name: Option<String>,
+    /// The Claude model that builds it, now and later. None: the shell's own.
+    pub model: Option<String>,
+    /// The checkout it is kept in (`IN_REPO`) and its repository's name. None: the user's own.
+    pub repo: Option<(String, String)>,
+}
+
+impl From<Start> for Make {
+    fn from(start: Start) -> Self {
+        Self { start, name: None, model: None, repo: None }
+    }
+}
+
+/// Whose models build apps: the builder's tools are this CLI's (`ottospace_agents::build`).
+pub(crate) const BUILDER: crate::runner::RunnerId = crate::runner::RunnerId::Claude;
+
+/// The longest name typed for an app, in characters.
+pub const MAX_NAME: usize = 80;
+
 impl Start {
-    /// What the + line says: an HTML file by its path alone (`~/wheel.html`, `/tmp/a wheel.htm`), else words.
+    /// What the box's line says: an HTML file by its path alone (`~/wheel.html`, `/tmp/a wheel.htm`, or as a file
+    /// attached is written, `/tmp/a\ wheel.htm`), else words.
     pub(crate) fn said(text: String) -> Self {
+        let one = crate::compose::path_shaped(&text) && crate::compose::spaced(&text).len() == 1;
+        let text = if one { crate::compose::unescape(&text) } else { text };
         let path = text.starts_with('/') || text.starts_with("~/");
         // A second one in it: a sentence. e.g. `~/a.html but like ~/b.html`.
         let (path, end) = (path && !text.contains(" /") && !text.contains(" ~/"), text.to_ascii_lowercase());
@@ -113,6 +140,8 @@ pub struct About {
     pub draft: bool,
     /// The repository whose folder it is in, by name (`IN_REPO`); none: the user's own.
     pub repo: Option<String>,
+    /// `app.json`'s `model`: the Claude model that builds it.
+    pub model: Option<String>,
 }
 
 /// A repository's own apps, inside it: `<checkout>/.ottospace/apps/<folder>`.
@@ -167,7 +196,7 @@ pub struct Apps {
     /// The name of each app listed so far: one open in another workspace is not on this one's list.
     names: BTreeMap<String, String>,
     /// What new apps were made from, by id, until their first change is in the draft.
-    pub(crate) first: BTreeMap<String, Start>,
+    pub(crate) first: BTreeMap<String, Make>,
 }
 
 impl Apps {
@@ -585,6 +614,8 @@ mod tests {
         for words in ["a tea timer", "/tmp/wheel.txt", "~/a.html but like ~/b.html", "wheel.html"] {
             assert_eq!(Start::said(words.into()), Start::Words { words: words.into() });
         }
+        // As a file attached is written in the line.
+        assert_eq!(Start::said("~/a\\ wheel.html".into()), Start::File { path: "~/a wheel.html".into() });
     }
 
     #[test]
@@ -647,10 +678,10 @@ mod tests {
         let many = (0..=MAX_APPS).map(|n| of(&repo_id(&format!("b{n}"), "1a2b3c4d5e"), "Bench"));
         m.update(set(many.chain([app("a", "A")]).collect()));
         assert_eq!((m.applets.listed.len(), m.applets.listed[MAX_APPS].id.as_str()), (MAX_APPS + 1, "a"));
-        let start = Start::Words { words: "a tea timer".into() };
+        let make = Make::from(Start::Words { words: "a tea timer".into() });
         let mut effects = Vec::new();
-        m.applet_make(start.clone(), &mut effects);
-        assert_eq!(effects, [crate::Effect::AppletMake { start }]);
+        m.applet_make(make.clone(), &mut effects);
+        assert_eq!(effects, [crate::Effect::AppletMake { make }]);
     }
 
     #[test]
