@@ -3628,7 +3628,7 @@ const MAKERS: &[Make] = &[
                 use crate::review::{Commit, File, Status};
                 let reading: Vec<String> = g.m.changes.keys().cloned().collect();
                 let root = g.one_of(&reading, |g| g.checkout());
-                let asking = g.m.rail_commits_asked().map_or(1, |(.., asking)| asking);
+                let asking = g.m.rail_commits_asked().map_or(1, |(_, asking)| asking);
                 let commit = |n: usize, g: &mut Gen| {
                     let id = n.to_string().repeat(40);
                     let paths = ["src/a.rs", "src/main.rs", "../x"];
@@ -3650,10 +3650,17 @@ const MAKERS: &[Make] = &[
                         at: 1,
                         files,
                         cut: false,
+                        pr: g.rng.pick(&[None, Some(1), Some(2)]),
                     }
                 };
                 let commits = (0..g.rng.below(4)).map(|n| commit(n + 1, g)).collect();
-                Act::Commits { root, asking, commits: (!g.rng.one_in(4)).then_some(commits), cut: g.rng.coin() }
+                Act::Commits {
+                    root,
+                    asking,
+                    commits: (!g.rng.one_in(4)).then_some(commits),
+                    cut: g.rng.coin(),
+                    by_pr: g.rng.coin(),
+                }
             }
             28 => {
                 use crate::review::{File, Status};
@@ -3719,11 +3726,12 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(13) {
+                Act::Review(match g.rng.below(14) {
                     10 | 11 => Step::Commit {
                         id: g.rng.pick(&[None, Some(1), Some(2), Some(9)]).map(|n: u32| n.to_string().repeat(40)),
                     },
                     12 => Step::Commits { on: g.rng.coin() },
+                    13 => Step::CommitsPr { number: g.rng.pick(&[None, Some(1), Some(2)]) },
                     8 => Step::Callers { on: g.rng.coin() },
                     9 => Step::Links { show: g.rng.pick(&[Links::Both, Links::Callers, Links::Uses]) },
                     0 => Step::City { on: g.rng.coin() },

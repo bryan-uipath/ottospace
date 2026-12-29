@@ -11,6 +11,7 @@ use gpui::{
 };
 use ottospace_core::changes::Area;
 use ottospace_core::model::city::At;
+use ottospace_core::model::rail_commits::CommitLine;
 use ottospace_core::model::rail_review::{Line, Page, RAIL, Reads, Step};
 use ottospace_core::model::side_rail::{Act, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
@@ -298,6 +299,12 @@ impl Workspace {
             "uncommitted": self.model.city_change(At::Rail).map(|change| change.local_files().len()),
             "commits": self.model.rail_commits().len(),
             "commit": self.model.rail_commit().map(|commit| &commit.subject),
+            "commit_prs": self.model.rail_commit_lines().iter().filter_map(|line| match line {
+                CommitLine::Pr { number, commits, shut, .. } => {
+                    Some(serde_json::json!({ "number": number, "commits": commits, "shut": shut }))
+                }
+                _ => None,
+            }).collect::<Vec<_>>(),
             "last": self.model.rail_is_last(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
