@@ -283,7 +283,7 @@ mod tests {
         let of = Of { root: "/r".into(), number: 7, slug: "o/r".into(), head: "abc".into() };
         let lines = [(Side::Left, 3), (Side::Right, 4)];
         let fresh = vec![Fresh { id: 1, path: "a.rs".into(), lines, text: "x".into(), words: WORDS.into() }];
-        Submission { of, fresh, replies: Vec::new(), stays: Vec::new() }
+        Submission::new(of, fresh, Vec::new())
     }
 
     /// Posts against a gh that answers each request with the next of `answers`: what came of it, and

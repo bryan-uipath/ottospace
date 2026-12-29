@@ -41,8 +41,6 @@ pub struct View {
     pub card: Option<CardView>,
     /// The model chip's menu while open (mockup §8.4), over the transcript.
     pub menu: Option<MenuView>,
-    /// A dispatcher's ask that only arranged this task, a line under the conversation (`Model::dispatch_note`).
-    pub dispatch_note: Option<DispatchNote>,
     /// Ask's card, the page's whole view in its slip mode (`Model::ask_slip`).
     pub slip: Option<AskSlip>,
 }
@@ -78,6 +76,8 @@ pub struct AskSlip {
     pub choices: Vec<(crate::tasks::TaskId, String)>,
     /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task; a message's New task), `open`, `undo`.
     pub offers: Vec<&'static str>,
+    /// The words of `here`'s button.
+    pub stay: &'static str,
     /// What Send does, as its button says it: `Start task`, `Send`.
     pub verb: &'static str,
     /// What it made, for its one reward: `go` (a task started), `idea`.
@@ -85,15 +85,14 @@ pub struct AskSlip {
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
-/// waits); × closes it, a wait cancelled (`AskBarClose`); Later finishes a wait in the background
-/// (`AskBarLater`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
+/// waits); × closes it, a wait cancelled (`AskBarClose`); Esc, on Close or Cancel, is the key's (`AskBarKey`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlipAct {
     Send,
     Drop,
     Read,
     Close,
-    Later,
+    Esc,
     Reply,
     Offer(crate::model::ask_bar::Offer),
 }
@@ -108,7 +107,7 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "drop" if slip.held => Some(SlipAct::Drop),
         "read" if !slip.lines.is_empty() => Some(SlipAct::Read),
         "close" => Some(SlipAct::Close),
-        "later" if slip.step == "asking" => Some(SlipAct::Later),
+        "esc" if !slip.held => Some(SlipAct::Esc),
         "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
         "here" if slip.offers.contains(&"here") => Some(SlipAct::Offer(Offer::Here)),
@@ -121,11 +120,18 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
     }
 }
 
+/// A line drawn of `lines`: `2`, or its exact text's head, `2:raw`.
+fn line_part(lines: &[crate::board::Line], name: &str) -> bool {
+    let (n, raw) = name.strip_suffix(":raw").map_or((name, false), |n| (n, true));
+    let line = n.parse::<usize>().ok().and_then(|n| lines.get(n));
+    line.is_some_and(|line| !raw || line.raw.is_some())
+}
+
 /// The slip's parts it reports, never controls: its card (`ask-slip`, the panel's height), the words
 /// heard while it listens, and each line drawn (`ask-slip:line:0`).
 fn slip_part(slip: &AskSlip, part: &str) -> bool {
     match part.strip_prefix("line:") {
-        Some(n) => n.parse::<usize>().is_ok_and(|n| n < slip.lines.len()),
+        Some(n) => line_part(&slip.lines, n),
         None => match part {
             "heard" => slip.step == "listening",
             "life" => slip.life.is_some(),
@@ -137,23 +143,11 @@ fn slip_part(slip: &AskSlip, part: &str) -> bool {
     }
 }
 
-/// What a click on a dispatcher's ask does: Send or Drop its held words; Undo or Redo what it
-/// arranged.
+/// What a click on a dispatcher's ask does: Send or Drop its held words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DispatchAct {
     Send,
     Drop,
-    Undo,
-    Redo,
-}
-
-/// The line a dispatcher's ask that only arranged a task (a snooze) leaves under its conversation.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct DispatchNote {
-    pub id: u64,
-    pub text: String,
-    /// `Undo` or `Redo` while it may act.
-    pub undo: Option<&'static str>,
 }
 
 /// The ask whose words the view's block holds for Send.
@@ -165,17 +159,12 @@ pub fn held(view: &View) -> Option<crate::board::Held> {
 }
 
 /// What control `act` of a dispatcher's ask does while drawn; none: it is not. `ask`: a click's
-/// id, which must be the one drawn (none: a rect's). Undo and Redo apart: a second click meant for
-/// Undo never redoes.
+/// id, which must be the one drawn (none: a rect's).
 fn dispatch_act(view: &View, ask: Option<u64>, act: &str) -> Option<DispatchAct> {
     let held = held(view).is_some_and(|held| ask.is_none_or(|ask| held.ask == ask));
-    let note = view.dispatch_note.as_ref().filter(|note| ask.is_none_or(|ask| note.id == ask));
-    let undo = note.and_then(|note| note.undo);
     match act {
         "send" if held => Some(DispatchAct::Send),
         "drop" if held => Some(DispatchAct::Drop),
-        "undo" if undo == Some("Undo") => Some(DispatchAct::Undo),
-        "redo" if undo == Some("Redo") => Some(DispatchAct::Redo),
         _ => None,
     }
 }
@@ -597,7 +586,6 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         card: None,
         ask: None,
         menu: None,
-        dispatch_note: None,
         slip: None,
     }
 }
@@ -642,7 +630,10 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
             }
         }
         Entry::Note { note, text } => {
-            let text = note_words(text.text());
+            let mut text = note_words(text.text());
+            if let NoteKind::Unknown { times } = note {
+                text = times_words(&text, *times);
+            }
             Row::Note { id, lead: note_lead(*note, text.is_empty()), text }
         }
         Entry::AutoDenied { tool, label, reason, .. } => {
@@ -1143,6 +1134,16 @@ pub fn denied_line(reason: &str, tool: &str, label: &str) -> String {
     format!("Denied without asking ({reason}): {}", tool_line(tool, label))
 }
 
+/// A line no rule reads, by its kind: `made_up_kind`, or `made_up_kind × 3`.
+fn times_words(kind: &str, times: usize) -> String {
+    if times > 1 { format!("{kind} × {times}") } else { kind.into() }
+}
+
+/// As a phone's one line says it: `(unknown output) made_up_kind × 3`.
+pub(crate) fn unknown_line(kind: &str, times: usize) -> String {
+    format!("{} {}", note_lead(NoteKind::Unknown { times }, false), times_words(kind, times))
+}
+
 /// The fixed words before a note's own, e.g. "Subtask done:".
 pub fn note_lead(note: NoteKind, empty: bool) -> String {
     match note {
@@ -1154,6 +1155,7 @@ pub fn note_lead(note: NoteKind, empty: bool) -> String {
         NoteKind::Notification => "Claude Code:".into(),
         NoteKind::Answered { answered, of } if empty => format!("You answered {answered} of {of}."),
         NoteKind::Answered { answered, of } => format!("You answered {answered} of {of} ·"),
+        NoteKind::Unknown { .. } => "(unknown output)".into(),
     }
 }
 
@@ -1717,10 +1719,6 @@ pub struct Foot {
     pub start: Option<String>,
     /// Under the last reply: a usage limit's way on.
     pub offer: Option<Offer>,
-    /// Lines from the agent no rule reads: how many, and their kinds for the hover.
-    pub unread: Option<(usize, String)>,
-    /// Their kinds shown under it: the user's click opened them.
-    pub unread_open: bool,
     /// The new-task box's own parts (its page, `docs/ai/web-new-task.md`); none in a conversation.
     pub task: Option<TaskBox>,
     /// The `@` dropdown over the composer (`Model::mention_menu`), while it shows.
@@ -1784,6 +1782,8 @@ pub struct TaskBox {
     pub tags: Vec<(usize, usize, char)>,
     /// The call its line makes (`calls` flag): its steps under the field, its cost under the row.
     pub call: Option<crate::model::call_box::BoxCall>,
+    /// No room here: ↵ puts it in line, ⌃↵ starts it on the machine named.
+    pub waits: Option<crate::model::box_waits::Waits>,
 }
 
 /// A dropdown: its picker's mark and what ↵ will use; a click opens its list.
@@ -2547,8 +2547,6 @@ pub enum Ask {
         n: usize,
         cmd: bool,
     },
-    /// The unread count's click: its kinds shown or hidden.
-    Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
     /// A button of a waiting draft's, setting's or move's row, as drawn (`MessageRow::asks`).
@@ -2556,7 +2554,7 @@ pub enum Ask {
         id: u64,
         act: RowAct,
     },
-    /// A control of dispatcher's ask `ask` as drawn (`held`, `View::dispatch_note`).
+    /// A control of dispatcher's ask `ask` as drawn (`held`).
     Dispatch {
         ask: u64,
         act: DispatchAct,
@@ -2607,6 +2605,8 @@ pub enum Ask {
     Tag(char),
     /// The Switch of a box that goes to another workspace.
     Switch,
+    /// Its *Start on* a machine, while it would wait here.
+    There,
     /// A chip's ×, by its id.
     Chip(String),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
@@ -2747,7 +2747,6 @@ impl Ask {
             | Ask::Offer(_)
             | Ask::Keys
             | Ask::ImageRemove(_)
-            | Ask::Unread
             | Ask::Head(_)
             | Ask::RowAsk { .. }
             | Ask::Dispatch { .. }
@@ -2763,6 +2762,7 @@ impl Ask {
             | Ask::Sheet
             | Ask::Tag(_)
             | Ask::Switch
+            | Ask::There
             | Ask::Chip(_) => Reach::Act,
         }
     }
@@ -2940,7 +2940,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "comment" | "model" | "effort" | "mode" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "effort" | "mode" | "start" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
@@ -2949,7 +2949,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "effort" => foot.effort.is_some(),
                 "mode" => foot.mode_switch,
                 "start" => foot.start.is_some(),
-                "unread" => foot.unread.is_some(),
                 _ => foot.draft.is_some(),
             };
             if !shown {
@@ -2962,7 +2961,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "effort" => Ask::Effort,
                 "mode" => Ask::Mode,
                 "start" => Ask::Start,
-                "unread" => Ask::Unread,
                 _ => Ask::Keys,
             })
         }
@@ -2970,7 +2968,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let shown = view.foot.as_ref().is_some_and(|foot| foot.picks.iter().any(|chip| chip.id == kind));
             if shown { Ok(Ask::StartPick(pick)) } else { Err(format!("no {kind} on show")) }
         }
-        Some(kind @ ("open" | "more" | "over" | "sheet" | "tag" | "switch" | "chip")) => {
+        Some(kind @ ("open" | "more" | "over" | "sheet" | "tag" | "switch" | "there" | "chip")) => {
             let foot = view.foot.as_ref().ok_or("no new-task box")?;
             box_ask(kind, &value, foot, foot.task.as_ref().ok_or("no new-task box")?)
         }
@@ -3144,6 +3142,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let foot = view.foot.as_ref();
             let head = view.head.as_ref();
             let known = |name: &str| {
+                // The open menu's box, or the @ list's: a native part it reaches makes room.
+                if name == "talk:menu" {
+                    return (view.menu.is_some() || foot.is_some_and(|foot| foot.mention.is_some())).then_some(());
+                }
                 if let Some(talk) = name.strip_prefix("talk:") {
                     let wakes = talk == "offer-wake" && view.working.as_ref().is_some_and(|w| w.wakes.is_some());
                     let footed = wakes || foot.is_some_and(|foot| foot_control(foot, talk));
@@ -3208,19 +3210,19 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let (id, act) = act?;
                     return row_act(view, of, id.parse().ok()?, act).map(|_| ());
                 }
-                // A dispatcher's ask's controls: `chat-dispatch:<key>:send|drop|undo|redo`, as it draws them.
+                // A dispatcher's ask's controls: `chat-dispatch:<key>:send|drop`, as it draws them.
                 if let Some(rest) = name.strip_prefix("chat-dispatch:") {
                     let act = rest.strip_prefix(key)?.strip_prefix(':')?;
                     return dispatch_act(view, None, act).map(|_| ());
                 }
-                // A block's line: `chat-line:<key>:<id>:<n>`.
+                // A block's line: `chat-line:<key>:<id>:<n>`, `:raw` its exact text.
                 if let Some(rest) = name.strip_prefix("chat-line:") {
                     let (id, n) = place(rest)?;
                     let lines = view.rows.iter().find_map(|row| match row {
-                        Row::Board { id: of, board, .. } if *of == id => Some(board.lines.len()),
+                        Row::Board { id: of, board, .. } if *of == id => Some(&board.lines),
                         _ => None,
                     });
-                    return (n.parse::<usize>().ok()? < lines?).then_some(());
+                    return line_part(lines?, &n).then_some(());
                 }
                 if let Some(rest) = name.strip_prefix("chat-io-copy:") {
                     let (id, part) = place(rest)?;
@@ -3334,6 +3336,14 @@ fn box_ask(kind: &str, value: &Value, foot: &Foot, task: &TaskBox) -> Result<Ask
             key.chars().next().filter(|_| on).map(Ask::Tag).ok_or_else(|| "no such tag".into())
         }
         "switch" if task.goes.is_some() => Ok(Ask::Switch),
+        // The machine the user saw: another offered since is not it.
+        "there"
+            if value["on"]
+                .as_str()
+                .is_some_and(|on| task.waits.as_ref().is_some_and(|w| w.on.as_deref() == Some(on))) =>
+        {
+            Ok(Ask::There)
+        }
         "chip" => {
             let id = value["id"].as_str().ok_or("no chip")?;
             let on = task.chips.iter().any(|chip| chip.id == id);
@@ -3365,6 +3375,7 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
         "compose-attach" | "compose-sheet" | "compose-tags" => !task.idle,
         "compose-comment" => foot.comment,
         "compose-switch" => task.goes.is_some(),
+        "compose-there" => task.waits.as_ref().is_some_and(|waits| waits.on.is_some()),
         _ => task.chips.iter().any(|chip| chip.id == name),
     }
 }
@@ -3382,7 +3393,6 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "offer-resume" => foot.offer.is_some_and(|o| o.resume.is_some()),
         "offer-resume-cancel" => foot.offer.is_some_and(|o| o.resuming.is_some()),
-        "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
         "brief" => brief.is_some(),
         "handoff-toggle" => foot.handoff.is_some(),
@@ -3889,15 +3899,6 @@ mod tests {
         assert!(asked(&view, 8, "send").is_err(), "another ask's");
         assert!(fold(&view, 60).is_err(), "held words stay open");
         assert!(rects(&view, "chat-dispatch:1:send") && !rects(&view, "chat-group:1:60"));
-        let note = |undo| DispatchNote { id: 9, text: String::new(), undo: Some(undo) };
-        let view = View { dispatch_note: Some(note("Undo")), ..View::default() };
-        assert_eq!(asked(&view, 9, "undo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Undo }));
-        let view = View { dispatch_note: Some(note("Redo")), ..View::default() };
-        assert_eq!(asked(&view, 9, "redo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Redo }));
-        // A second click meant for Undo, sent before the page drew Redo, does nothing.
-        assert!(asked(&view, 9, "undo").is_err());
-        assert!(rects(&view, "chat-dispatch:1:redo") && !rects(&view, "chat-dispatch:1:undo"));
-        assert!(!rects(&view, "chat-dispatch:2:redo"));
     }
 
     #[test]
@@ -3918,6 +3919,7 @@ mod tests {
             about: None,
             choices: vec![],
             offers: vec![],
+            stay: "Start here",
             verb: "",
             cheer: None,
         };
@@ -3929,9 +3931,14 @@ mod tests {
         assert_eq!(asked(&view, 4, "drop"), Ok(Ask::Slip { ask: 4, act: SlipAct::Drop }));
         assert_eq!(asked(&view, 4, "read"), Ok(Ask::Slip { ask: 4, act: SlipAct::Read }));
         assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
-        assert!(asked(&view, 4, "later").is_err(), "only a wait finishes in the background");
-        let waits = View { slip: Some(AskSlip { step: "asking", ..slip(false) }), ..View::default() };
-        assert_eq!(asked(&waits, 4, "later"), Ok(Ask::Slip { ask: 4, act: SlipAct::Later }));
+        assert!(asked(&view, 4, "esc").is_err(), "held, it is Drop");
+        assert!(asked(&view, 4, "task").is_err() && asked(&view, 4, "reply").is_err(), "not offered");
+        let waits = AskSlip { step: "asking", offers: vec!["reply", "task"], ..slip(false) };
+        let waits = View { slip: Some(waits), ..View::default() };
+        let task = SlipAct::Offer(crate::model::ask_bar::Offer::Task);
+        assert_eq!(asked(&waits, 4, "task"), Ok(Ask::Slip { ask: 4, act: task }));
+        assert_eq!(asked(&waits, 4, "reply"), Ok(Ask::Slip { ask: 4, act: SlipAct::Reply }));
+        assert_eq!(asked(&waits, 4, "esc"), Ok(Ask::Slip { ask: 4, act: SlipAct::Esc }));
         // Another ask's, an unknown act, or Send with no words held: refused.
         assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());
         let done = View { slip: Some(slip(false)), ..View::default() };
@@ -3945,6 +3952,13 @@ mod tests {
             assert_eq!(rects(&view, id), !id.ends_with("1") && !id.ends_with("heard"), "{id}");
         }
         assert!(!rects(&done, "ask-slip:send") && !rects(&View::default(), "ask-slip"));
+        // A look-up told in plain words has its exact text too.
+        let told = crate::board::Line { raw: Some("| a".into()), ..Default::default() };
+        let looked = AskSlip { step: "asking", lines: vec![told, Default::default()], ..slip(false) };
+        let looked = View { slip: Some(looked), ..View::default() };
+        for (part, on) in [("0", true), ("1", true), ("2", false), ("0:raw", true), ("1:raw", false), ("raw", false)] {
+            assert_eq!(rects(&looked, &format!("ask-slip:line:{part}")), on, "{part}");
+        }
         // Listening before a word: its Heard line is drawn, empty.
         let quiet = AskSlip { step: "listening", heard: String::new(), lines: Vec::new(), ..slip(false) };
         let quiet = View { slip: Some(quiet), ..View::default() };
@@ -4133,6 +4147,16 @@ mod tests {
         assert_eq!(asked(json!({"t": "tag", "mark": "#"})), Ok(Ask::Tag('#')));
         assert!(asked(json!({"t": "tag", "mark": "p1"})).is_err(), "typed, not a mark");
         assert!(asked(json!({"t": "switch"})).is_err(), "it goes to the workspace on show");
+        assert!(asked(json!({"t": "there"})).is_err(), "there is room here");
+        for on in [None, Some("atlas".to_string())] {
+            let mut view = view.clone();
+            let offers = on.is_some();
+            let waits = Some(crate::model::box_waits::Waits { line: "1 running here".into(), on });
+            view.foot.as_mut().and_then(|foot| foot.task.as_mut()).unwrap().waits = waits;
+            let there =
+                |name: &str| ask(&json!({"t": "there", "on": name, "key": "box"}).to_string(), &view, "box").ok();
+            assert_eq!((there("atlas"), there("birch")), (offers.then_some(Ask::There), None));
+        }
         let chip = asked(json!({"t": "chip", "id": "compose-folder-clear"}));
         assert_eq!(chip, Ok(Ask::Chip("compose-folder-clear".into())));
         assert!(asked(json!({"t": "open"})).is_err(), "open already");
@@ -4158,6 +4182,7 @@ mod tests {
             "picker:&",
             "compose-pen",
             "compose-switch",
+            "compose-there",
             "place-box",
             "talk-done",
             "talk-image:1",
@@ -4220,7 +4245,6 @@ mod tests {
         let picked = |t: &str| ask(&json!({"t": t, "key": "1"}).to_string(), &waits, "1");
         assert_eq!(picked("start-agent"), Ok(Ask::StartPick(StartPick::Agent)));
         assert!(picked("start-repo").is_err(), "not offered");
-        assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");
         // A copy in parts: each in range, at most `MAX_COPY_PARTS`; `of` 0 says too much.
         let copied =
             |part: u64, of: u64| asked(json!({"t": "copied", "serial": 3, "part": part, "of": of, "text": "b"}));
@@ -5043,6 +5067,8 @@ mod tests {
         let mut shown = view(&Transcript::default(), &look(&none, &none));
         let pick = |shown: &View, n: u64| ask(&json!({"t": "menu", "key": "1", "n": n}).to_string(), shown, "1");
         assert!(pick(&shown, 0).is_err(), "no menu");
+        let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(ask(&rects("talk:menu"), &shown, "1").is_err(), "no menu's box");
         let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false, colour: None, handover: false };
         shown.menu = Some(MenuView {
             head: "Model",
@@ -5053,7 +5079,7 @@ mod tests {
         assert!(matches!(pick(&shown, 1), Ok(Ask::Menu(1))));
         assert!(pick(&shown, 1).is_ok_and(|ask| ask.reach() == Reach::Act));
         assert!(pick(&shown, 2).is_err(), "no such row");
-        let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(ask(&rects("talk:menu"), &shown, "1").is_ok());
         assert!(ask(&rects("row-menu:1"), &shown, "1").is_ok());
         assert!(ask(&rects("row-menu:2"), &shown, "1").is_err());
     }

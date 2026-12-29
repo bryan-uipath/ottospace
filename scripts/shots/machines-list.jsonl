@@ -9,6 +9,6 @@
 {"click": "machine-more:0"}
 {"settle": 300}
 {"shot": "menu"}
-{"click": "row-menu:0"}
+{"click": "row-menu:1"}
 {"settle": 300}
 {"shot": "remove-confirm"}

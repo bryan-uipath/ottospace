@@ -434,6 +434,9 @@ impl Model {
     /// checkout" joins it). Git makes the worktree (`Effect::AddWorktree`), the workspace's default
     /// follows, and its agent starts there (`worktree_made`). A saved agent: as without.
     pub(crate) fn start_in_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+        if self.hold_for_room(id, true, Some(new.clone().fresh()), effects) {
+            return;
+        }
         // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
         if let Some(task) = self.tasks.get_mut(id) {
             task.fresh = Some(new.clone().fresh());
@@ -595,6 +598,10 @@ impl Model {
     /// checkout (one `open_repo` gave it or a new tab carried), else the default worktree of its
     /// tab's space, as listed now.
     pub(crate) fn start_in_default(&mut self, pane: u32) {
+        // On a machine: in no folder of this Mac's.
+        if self.shell_host(pane).is_some() {
+            return;
+        }
         let tab = self.tab_of(pane).and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
         let own = tab.and_then(|tab| tab.folder.as_deref()).filter(|path| self.repo_listed(path));
         let default = own.or_else(|| tab.and_then(|tab| self.space_worktree(&tab.space))).map(String::from);

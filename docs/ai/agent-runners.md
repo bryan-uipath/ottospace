@@ -498,8 +498,10 @@ each held by code named here:
   API key's `authentication_failed`); a `result` subtype or a record no table has still gives
   its kind, and a record that looks like an error (`is_error`, an `error` field, "error" in its
   kind) is an error. Every other line no rule reads, but for the known quiet ones
-  (`ottospace_agents::QUIET`: hooks, status, rate limits), is counted: "3 lines from the agent
-  not understood", its kinds on a click; the state has the count alone (`not_understood`).
+  (`ottospace_agents::QUIET`: hooks, status, a call's 30 s heartbeat), is a row where it first
+  came: "(unknown output) <kind>", its kind again before the user's next message counted on it (`× 3`). The state has
+  the count alone (`not_understood`); the event log its kind (`unknown_output`, a `WARN`, at its 1st, 2nd,
+  4th, 8th.. time).
 - **Not built:** images attached from the composer (the runner takes them; no picker
   yet), syntax colouring, drag selection, other rich tool results, the
   radial activity view (2c), mailto links, bare paths as links.
@@ -624,6 +626,7 @@ Lines no rule reads (`Unknown`), and what becomes of them:
 | Claude | `system.status` | stay `Unknown` (turn events say the same) |
 | Claude | `rate_limit_event` | `Limit`: when the refusing window resets (Resume after a limit) |
 | Claude | `command_lifecycle` with a `wakeup_source` | `WakeOver`: a wake the agent set fired; its time is `Wakes`, from the `tool_use_result` of `ScheduleWakeup` (`scheduledFor`) or a one-off `CronCreate` (`nextFireAt`). Seen in 2.1.356. A repeating schedule's later times are never said: not read |
+| Claude | `system.vcs_state_changed` | stay `Unknown`, quiet: git is read by ottospace itself. Seen in 2.1.358; its fields not recorded |
 | Claude | `system.thinking_tokens` | later an event: a "thinking" indicator (stage 2a) |
 | Codex | `thread.status.changed`, `account.updated`, `remoteControl.status.changed` | stay `Unknown` |
 | Codex | `mcpServer.startupStatus.updated` | later an event: MCP servers on the activity view (stage 2c) |
@@ -744,7 +747,7 @@ terminal (the case that failed) and once from Finder, `"conversation_view": "nat
 
 1. A new task with a trivial prompt ("Reply with the single word ok"), ↵: the reply shows,
    the header names the model and the folder the agent runs in.
-2. A second message: its reply shows; no "lines not understood" row.
+2. A second message: its reply shows; no "(unknown output)" row.
 3. Chat → Terminal: the TUI opens on the same session; Terminal → Chat: the transcript is
    back, "Session resumed".
 4. Its session file exists: `<config dir>/projects/<repo slug>/<session id>.jsonl`.

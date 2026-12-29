@@ -365,6 +365,7 @@ fn ik_reconnects_with_pinned_keys_and_carries_jobs() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     };
     let wire = main.seal(&start).unwrap();
     assert_eq!(worker.open::<ToWorker>(&one(&wire)), Ok(Some(start)));

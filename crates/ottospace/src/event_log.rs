@@ -127,7 +127,7 @@ fn gpui_fields(record: &log::Record) -> Option<Value> {
 
 /// Counts a record from `src`: `Some(n)` at its 1st, 2nd, 4th, 8th.. time, so one that comes every
 /// frame does not fill the log.
-fn nth(seen: &mut BTreeMap<String, u64>, src: &str) -> Option<u64> {
+pub(crate) fn nth(seen: &mut BTreeMap<String, u64>, src: &str) -> Option<u64> {
     let n = seen.entry(src.to_string()).or_default();
     *n += 1;
     n.is_power_of_two().then_some(*n)
@@ -214,12 +214,16 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "remote_failed" => &["error"],
         // A steering race of #525 (`conversation::race_fields`): its number, whose.
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
+        // A line of an agent no rule reads (`conversation::log_unknown`): its kind, a name, never the
+        // line; `n`: that kind's count since the start, logged at the 1st, 2nd, 4th, 8th.. of them.
+        "unknown_output" => &["level", "kind", "n", "task", "runner", "session"],
         // By id alone: never the names or the words.
         "session_send" => &["draft", "from", "to", "status"],
         "gpui" => &["level", "src", "said", "n"],
         "panic" => &["src", "thread"],
-        // An ask's dispatcher: how long, which router, whether it answered, how many look-ups; never the words.
-        "ask_routed" => &["ms", "router", "ok", "looks"],
+        // An ask's dispatcher: how long, which router, whether it answered, how many look-ups, and
+        // what the search gave it; never the words.
+        "ask_routed" => &["ms", "router", "ok", "looks", "found"],
         // A dispatcher job on Codex whose session it did not delete (or, `kept`, did not make one to go on with).
         "dispatcher_job_not_closed" => &["kept"],
         "say_pressed" => &["did", "unseen"],
@@ -578,7 +582,7 @@ mod tests {
                 "key",
                 json!({ "keys": "cmd-;", "mode": "normal", "focus": {"pane": 1}, "by": "User", "taken": "ottospace::SneakMode" }),
             ),
-            ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true, "looks": 2 })),
+            ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true, "looks": 2, "found": 1 })),
             ("dispatcher_job_not_closed", json!({ "kept": false })),
             ("say_pressed", json!({ "did": "opened", "unseen": true })),
             ("dictate_mic", json!({ "step": "open", "rate": 16_000, "ms": 180 })),

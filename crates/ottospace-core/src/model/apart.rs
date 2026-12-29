@@ -20,7 +20,7 @@ impl Action {
         match self {
             Action::OpenOwned { owner, .. } => Some(*owner),
             Action::OpenFile { owner, .. } | Action::OpenPage { owner, .. } => *owner,
-            Action::WebOpen { task, .. } | Action::TerminalOpen { task } => Some(*task),
+            Action::WebOpen { task, .. } | Action::TerminalOpen { task } | Action::AppHost { task, .. } => Some(*task),
             Action::TaskFromLine { by, .. } => *by,
             _ => None,
         }
@@ -248,6 +248,10 @@ mod tests {
             ("terminal_open", Action::TerminalOpen { task: 2 }),
             ("split", owned(Kind::Terminal)),
             ("web_open", web(2)),
+            ("open_app", {
+                let kind = Kind::App { window: 1, title: "w1".into(), bundle: None, name: "app".into() };
+                Action::AppHost { task: 2, kind, axis: Right }
+            }),
             ("open_file", file("/w/a.rs", 2)),
             (
                 "open_file, a page",

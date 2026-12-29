@@ -68,7 +68,7 @@ fn still(mut d: Stateful<Div>, look: StyleRefinement) -> Stateful<Div> {
 }
 
 /// The keys' ring, `inset` points in from the edge: list mode's colour, apart from "open".
-fn ring(inset: f32, radius: f32) -> Div {
+pub(crate) fn ring(inset: f32, radius: f32) -> Div {
     div().absolute().inset(px(inset)).rounded(px(radius)).border_2().border_color(rgb(theme::LIST))
 }
 
@@ -382,14 +382,14 @@ pub(crate) fn fold_mark(open: bool) -> Svg {
     svg().path(if open { "icons/fold-open.svg" } else { "icons/fold-closed.svg" }).flex_none().size(px(8.))
 }
 
-/// A group's heading in a list: a chevron (`open`: ▾), its name and how many it holds, a `mark`
+/// A group's heading in a list: a chevron (`open`: ▾), its name and how many it holds (none: not known), a `mark`
 /// after it if any (a folded repository's dot), then room for its actions. A dim row's hover and
 /// selection, a row's height; a click anywhere folds it.
 pub(crate) fn section_heading(
     id: impl Into<ElementId>,
     open: bool,
     name: impl Into<SharedString>,
-    count: usize,
+    count: impl Into<Option<usize>>,
     mark: Option<Div>,
     state: State,
 ) -> Stateful<Div> {
@@ -403,7 +403,7 @@ pub(crate) fn section_heading(
         .gap(px(theme::SPACE_1_5))
         .child(div().flex_none().w(px(10.)).child(fold_mark(open).text_color(rgb(theme::MUTED))))
         .child(cut_text(name).flex_shrink().text_size(px(theme::TEXT_XS)))
-        .child(muted(div()).child(format!("· {count}")))
+        .children(count.into().map(|count| muted(div()).child(format!("· {count}"))))
         .children(mark)
         .child(div().flex_1())
 }

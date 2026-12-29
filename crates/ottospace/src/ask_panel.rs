@@ -31,7 +31,7 @@ const DOWN: f64 = 0.2;
 pub(crate) struct Keys {
     /// `here` (the card), `app` (the one in front), `pane` (a terminal of ours).
     at: &'static str,
-    /// Asks, or carries out what it holds: `↵`, `⌘↵`.
+    /// Asks, carries out what it holds, or makes an answer a task: `↵`, `⌘↵`.
     go: Option<&'static str>,
     /// Cancels, drops or closes: `esc`, `⌥esc`.
     close: Option<&'static str>,
@@ -93,11 +93,30 @@ impl Workspace {
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let text = |text: String| div().text_sm().text_color(rgb(theme::TEXT)).child(text);
         let you_said = |words: Option<&str>| words.map(|words| muted(format!("You said: “{words}”")).truncate());
+        let link = |id: &'static str, label: String, at: Option<Mark>, action: Action| {
+            let link = div().id(id).relative().flex_none().px_1().cursor_pointer().text_xs();
+            let link = link.text_color(rgb(theme::MUTED)).hover(|style| style.text_color(rgb(theme::TEXT)));
+            // On the press, as the page's: the page may take the card's place before the release.
+            link.child(label).children(at.map(|at| mark(marks, at))).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.dispatch(action.clone(), this.input, window, cx);
+                    cx.notify();
+                }),
+            )
+        };
+        // Its buttons, each with the key that presses it now, as the page's.
+        let (go, close) = self.ask_keys_now().map_or((None, None), |keys| (keys.go, keys.close));
+        let keyed = |label: &str, key: Option<&str>| key.map_or(label.into(), |key| format!("{label} {key}"));
         let body = match step {
             Step::Listening => {
                 let on = self.model.dictation.as_ref()?;
                 let row = self.dictate_listening_row(on, false);
-                div().flex().flex_col().gap_1().child(row).children(self.ask_hint().map(muted))
+                let back = Action::AskBarKey { enter: false, chord: true };
+                let foot = div().flex().items_center().gap_1().children(self.ask_hint().map(muted));
+                let foot = foot.child(link("ask-cancel", keyed("Cancel", close), None, back));
+                div().flex().flex_col().gap_1().child(row).child(foot)
             }
             // What it does, for how long, the words it has.
             Step::Asking { words, secs, said } => {
@@ -105,24 +124,27 @@ impl Workspace {
                 let (phase, next) = self.sweep.now(crate::dial::calm() || said.is_some()).unzip();
                 let line = div().flex_1().text_sm().child(ui::shimmer(line, phase)).children(next);
                 let secs = (secs > 0).then(|| muted(format!("{secs} s")));
-                let link = |id: &'static str, label: &'static str, at: Mark, action: Action| {
-                    let link = div().id(id).relative().flex_none().px_1().cursor_pointer().text_xs();
-                    let link = link.text_color(rgb(theme::MUTED)).hover(|style| style.text_color(rgb(theme::TEXT)));
-                    // On the press, as the page's: the page may take the card's place before the release.
-                    link.child(label).child(mark(marks, at)).on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.dispatch(action.clone(), Origin::User, window, cx);
-                            cx.notify();
-                        }),
-                    )
-                };
-                // The card goes, the ask goes on in a task of its own; ×: it is cancelled (as Esc).
-                let later = link("ask-pill-later", "Finish in background", Mark::AskPillLater, Action::AskBarLater);
-                let close = link("ask-pill-close", "×", Mark::AskPillClose, Action::AskBarClose);
-                let head = div().flex().items_center().gap_2().child(line).children(secs).child(close);
-                let foot = div().flex().justify_between().children(self.ask_hint().map(muted)).child(later);
+                // Reply adds to it, as ⌘⌘; a task of the words is made with no answer.
+                let ask = self.model.ask_slip().map_or(0, |slip| slip.id);
+                let make = Action::AskBarOffer { ask, offer: Offer::Task };
+                let make = link("ask-make", "Make it a task".into(), None, make);
+                let reply = div().id("ask-reply").flex_none().px_1().cursor_pointer().text_xs().child("Reply ⌘⌘");
+                let reply = reply.text_color(rgb(theme::MUTED)).hover(|style| style.text_color(rgb(theme::TEXT)));
+                let reply = reply.on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        // A client's click opens no microphone.
+                        if this.input == Origin::User {
+                            this.dictate_say(crate::now_ms(), window, cx);
+                        }
+                        cx.notify();
+                    }),
+                );
+                let shut = link("ask-pill-close", "×".into(), Some(Mark::AskPillClose), Action::AskBarClose);
+                let head = div().flex().items_center().gap_2().child(line).children(secs).child(shut);
+                let cancel = link("ask-cancel", keyed("Cancel", close), None, Action::AskBarClose);
+                let foot = div().flex().items_center().gap_1().child(reply).child(make).child(cancel);
                 div().flex().flex_col().gap_1().child(head).children(you_said(Some(words))).child(foot)
             }
             Step::Proposal { words, decision } => {
@@ -162,10 +184,15 @@ impl Workspace {
             }
             Step::Outcome { words, said, here } => {
                 let how = here.then(|| muted("Done here, no dispatcher".into()));
-                let foot =
-                    [self.ask_hint(), self.ask_life_line()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                let task = self.model.ask_slip().filter(|slip| slip.offers.contains(&"task")).map(|slip| {
+                    let offer = Action::AskBarOffer { ask: slip.id, offer: Offer::Task };
+                    link("ask-make", keyed("Make it a task", go), None, offer)
+                });
+                let close = link("ask-close", keyed("Close", close), None, Action::AskBarClose);
+                let foot = div().flex().items_center().gap_1().children(task).child(close);
+                let foot = foot.child(div().flex_1()).children(self.ask_life_line().map(muted));
                 let body = div().flex().flex_col().gap_1().children(you_said(words)).child(text(said.to_string()));
-                body.children(how).child(muted(foot))
+                body.children(how).child(foot)
             }
         };
         let card = div().relative().w(px(WIDTH)).p_4().rounded_lg().bg(rgb(theme::RAISED));
@@ -188,7 +215,8 @@ impl Workspace {
                 if away { self.ask.send.then_some("⌘↵") } else { (!closing).then_some("↵") }
             }
             Step::Proposal { .. } if self.ask.away => self.ask.send.then_some("⌘↵"),
-            Step::Proposal { .. } => Some("↵"),
+            Step::Proposal { .. } => self.model.ask_enter_sends().then_some("↵"),
+            Step::Outcome { .. } if !away && self.model.ask_makes() => Some("↵"),
             Step::Asking { .. } | Step::Outcome { .. } => None,
         };
         Some(Keys { at, go, close: self.ask_close_key() })
@@ -199,12 +227,12 @@ impl Workspace {
         let keys = self.ask_keys_now()?;
         let verb = self.model.ask_slip().map(|slip| slip.verb.to_lowercase()).unwrap_or_default();
         let (go, close) = match self.model.ask_step()? {
-            Step::Listening => ("ask".to_string(), "cancel"),
-            Step::Asking { .. } => (String::new(), "cancel"),
-            Step::Proposal { .. } => (verb, "drop"),
-            Step::Outcome { .. } => (String::new(), "close"),
+            Step::Proposal { .. } => (verb, keys.close),
+            // Its other keys are in its buttons, as all of these steps'.
+            Step::Listening => ("ask".to_string(), None),
+            Step::Asking { .. } | Step::Outcome { .. } => return None,
         };
-        let said = [keys.go.map(|key| format!("{key} {go}")), keys.close.map(|key| format!("{key} {close}"))];
+        let said = [keys.go.map(|key| format!("{key} {go}")), close.map(|key| format!("{key} drop"))];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         (!said.is_empty()).then_some(said)
     }
@@ -237,14 +265,12 @@ impl Workspace {
         div().id("ask-hover").relative().child(card).child(crate::toast::pointed(Rc::new(hover)))
     }
 
-    /// A moved ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
+    /// A kept ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
     /// dispatcher's step, its proposal with Send and Drop, what it did, the task it went on in.
     pub(crate) fn ask_preamble_view(&self, task: TaskId, cx: &mut Context<Self>) -> Option<Div> {
         let p = self.model.ask_preamble(task)?;
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let text = |text: String| div().text_sm().text_color(rgb(theme::TEXT)).child(text);
-        let (phase, next) = self.sweep.now(crate::dial::calm() || !p.waiting).unzip();
-        let asking = div().text_sm().child(ui::shimmer(p.asking, phase)).children(next);
         let answer = |send: bool| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.dispatch(Action::AskTaskAnswer { task, send }, this.input, window, cx);
@@ -254,7 +280,9 @@ impl Workspace {
         let (on_send, on_drop) = (answer(true), answer(false));
         // Its task would go to another machine: started on this one instead. A message: a new task instead.
         let other = match () {
-            _ if p.here => Some((Offer::Here, "ask-here", "Start here", "On this Mac, in a new worktree")),
+            _ if p.here => {
+                Some((Offer::Here, "ask-here", self.model.ask_stay_verb(), "On this Mac, in a new worktree"))
+            }
             _ if p.new => Some((Offer::Task, "ask-new", "New task", "Your words, in a new worktree")),
             _ => None,
         };
@@ -286,7 +314,7 @@ impl Workspace {
         let head =
             div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(theme::MUTED)).child("Dispatcher");
         let body = div().p_3().flex().flex_col().gap_2().child(head).child(muted(format!("You said: “{}”", p.words)));
-        Some(body.child(asking).children(proposal).children(p.outcome.map(text)).children(target))
+        Some(body.children(p.answered.map(text)).children(proposal).children(p.outcome.map(text)).children(target))
     }
 
     /// In a test run: the card over the window's top, centred. Outside one the panel draws it.
@@ -337,8 +365,25 @@ impl Workspace {
     pub(crate) fn ask_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         // In front the window's own keys reach it (`ask_key`); a test run takes none from the user.
         // Once the panel is key the window is no more, so away holds while it does.
-        self.ask.away = !window.is_window_active() && !test_run();
+        let away = !window.is_window_active() && !test_run();
+        if away != std::mem::replace(&mut self.ask.away, away) {
+            self.dispatch(Action::AskFront { front: !away }, Origin::System, window, cx);
+        }
         self.ask.panel.keys = Some(Self::ask_panel_key);
+        // Words and clicks go elsewhere unseen: an app's pane or a dialog has them, or other dictation runs.
+        if self.model.ask_covered() {
+            self.ask_elsewhere(Origin::User, window, cx);
+        }
+        // An answer's ↵ arms once it is painted, in front.
+        let painted = match self.ask_page_shown() {
+            true => self.ask.step_drawn == self.model.ask_slip().map(|slip| slip.step),
+            false => !self.chat_page_on() || self.ask.opened.is_some_and(|at| at.elapsed() >= PAGE_WAIT),
+        };
+        let on = painted && !self.ask.away && self.model.ask_makes();
+        if on != self.model.ask_drawn() {
+            let at = on.then(crate::now_ms);
+            self.dispatch(Action::AskBarDrawn { at }, Origin::System, window, cx);
+        }
         if let Some(enter) = self.ask.pressed.take() {
             self.dispatch(Action::AskBarKey { enter, chord: false }, Origin::User, window, cx);
         }
@@ -369,10 +414,7 @@ impl Workspace {
             && !ottospace_mac::window::return_down()
             && let Some(pid) = self.ask.held.take()
         {
-            // Under the Curtain no other app is brought forward.
-            let pid = pid.filter(|_| self.model.curtain.is_none());
-            // SAFETY: as above.
-            unsafe { ottospace_mac::window::give_keys(view, pid) };
+            self.keys_back(view, pid);
         }
         let keys = self.model.ask_keys();
         let want = (keys.send || keys.hold) && self.ask.away;
@@ -451,6 +493,13 @@ impl Workspace {
         true
     }
 
+    /// The user typed or clicked elsewhere with the card up: ↵ is that place's from here on.
+    pub(crate) fn ask_elsewhere(&mut self, by: Origin, window: &Window, cx: &mut Context<Self>) {
+        if by == Origin::User && self.model.ask_elsewhere_due() {
+            self.dispatch(Action::AskBarElsewhere, by, window, cx);
+        }
+    }
+
     /// ↵ (true) or Esc, if Ask's panel takes that key now.
     fn ask_taken(&self, key: &str) -> Option<bool> {
         let keys = self.model.ask_keys();
@@ -481,13 +530,10 @@ impl Workspace {
         self.model.ask_bar().filter(|_| test_run())?;
         let marks = self.marks.borrow();
         let (panel, close) = (marks.get(&Mark::AskPanel).copied(), marks.get(&Mark::AskPillClose).copied());
-        let later = marks.get(&Mark::AskPillLater).copied();
         let slip = self.ask_page_rects();
         // The page's ×, while it draws the card.
         let close =
             if slip["shown"] == true { slip["close"].clone() } else { serde_json::json!(close.map(crate::rect)) };
-        let later =
-            if slip["shown"] == true { slip["later"].clone() } else { serde_json::json!(later.map(crate::rect)) };
-        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close, "later": later, "slip": slip }))
+        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close, "slip": slip }))
     }
 }

@@ -47,8 +47,12 @@ pub enum Ask {
     Delete(HostId),
     /// Agents there may do anything its account can, unasked; `false`: they ask again.
     Access(HostId, bool),
+    /// The user's editor opened on it: nothing to confirm, so never asked.
+    Editor(HostId),
     /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
     Remove(crate::workers::WorkerId),
+    /// A worktree a task got there goes, what is not committed in it with it: its folder's alias and name.
+    Tree(crate::workers::WorkerId, String, String),
 }
 
 /// Setting one up, step by step.
@@ -165,6 +169,8 @@ pub struct Signing {
 pub const SIGN_IN_USERS: &str = "this pane is a sign-in: the user's alone";
 /// What a sign-in's terminal says as one fails, a line of its own.
 pub const NOT_SIGNED_IN: &str = "Not signed in. Press return to close.";
+/// As a terminal on a machine ends with an error: its SSH down, or its last command's.
+pub const SHELL_ENDED: &str = "The terminal there ended. Press return to close.";
 
 /// The one-time code `gh auth login` says in `text`, by its whole line, the first: no other text gives one,
 /// as the user approves what it names.
@@ -212,15 +218,23 @@ pub struct Hosts {
     pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
     pub signing: Option<Signing>,
+    /// The open terminals on machines: kept over no restart, as a shell here is not theirs.
+    pub shells: Vec<(crate::model::PaneId, HostId)>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
     /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
     pub clones: Vec<crate::clone::Remote>,
+    /// What the one being cloned said last.
+    pub clone_said: CloneSaid,
     /// The machine last asked to clone, and each that failed there, a line each: until the next is asked
     /// for with none on its way, or that machine is changed.
     pub unclonable: Option<(HostId, String)>,
+    /// The machine last cloned on and what landed there, by name: as long as `unclonable`.
+    pub cloned: Option<(HostId, Vec<String>)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
+    /// The one the user's editor is being opened on.
+    pub opening: Option<HostId>,
     /// The variables on show, and how many asks of any so far.
     pub vars: Option<Vars>,
     pub var_asks: u64,
@@ -229,6 +243,15 @@ pub struct Hosts {
     pub varying: BTreeMap<HostId, u64>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
+}
+
+/// A clone on a machine, as its worker tells it: each empty until said (an older worker says neither).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CloneSaid {
+    /// What it ran: `gh repo clone octo/hello`.
+    pub command: String,
+    /// git's last line: `Receiving objects:  45% (9/20)`.
+    pub line: String,
 }
 
 impl Hosts {
@@ -251,16 +274,17 @@ impl Hosts {
         let same = |key: &String| now.contains_key(key) && was.get(key) == now.get(key);
         self.of.retain(|key, _| same(key));
         self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => same(&id.provider),
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) | Ask::Editor(id) => same(&id.provider),
             Ask::Create(provider) => same(provider),
             // Its worker is the model's to look for (`remove_worker`).
-            Ask::Remove(_) => true,
+            Ask::Remove(_) | Ask::Tree(..) => true,
         });
         self.failed = self.failed.take().filter(|(id, _)| same(&id.provider));
         // Set up by commands that reach another machine now: given up.
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
+        self.cloned = self.cloned.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.vars = self.vars.take().filter(|v| ssh(was, &v.host) == ssh(now, &v.host));
         // The one on its way ends as it began; none waiting is sent to another machine.
         if self.cloning.as_ref().is_some_and(|id| ssh(was, id) != ssh(now, id)) {
@@ -292,6 +316,7 @@ impl Hosts {
     pub(crate) fn begin(&mut self, host: &HostId) {
         self.failed = None;
         self.unclonable = self.unclonable.take().filter(|(at, _)| at != host);
+        self.cloned = self.cloned.take().filter(|(at, _)| at != host);
     }
 }
 

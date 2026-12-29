@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ottospace_core::capture::plain;
+use ottospace_core::clone::{AT, RAN, Remote};
 use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
 use ottospace_core::settings::{Provider, expand_home};
 use ottospace_link::Key;
@@ -28,8 +29,12 @@ const UPLOAD: Duration = Duration::from_secs(5 * 60);
 /// How long a provider may take to make a machine, or delete one.
 const MAKE: Duration = Duration::from_secs(40 * 60);
 const DELETE: Duration = Duration::from_secs(10 * 60);
+/// How long an editor may take to open: a provider may prepare the machine for it first.
+const EDITOR: Duration = Duration::from_secs(10 * 60);
 /// A clone: its worker gives up at 30 minutes, and says so.
 const CLONES: Duration = Duration::from_secs(31 * 60);
+/// How often a clone's progress is taken; its worker says it less often, and again while it stays: one missed is made up for.
+const TOLD_EVERY: Duration = Duration::from_millis(200);
 /// A forward down is tried again after this, doubling to `RETRY_MOST`; one that held `HELD`, from the
 /// start again.
 const RETRY: Duration = Duration::from_secs(2);
@@ -73,6 +78,8 @@ pub(crate) enum News {
     /// A machine made, or deleted.
     Done(Ask, Result<(), String>),
     Cloned(HostId, Result<(), String>),
+    /// A line its worker printed as it clones that repository.
+    CloneSaid(HostId, Remote, String),
     /// Whether Claude, then its `gh`, are signed in there, if it said.
     Signed(HostId, u64, Option<bool>, Option<Gh>),
     /// The names of a machine's variables now, for that ask.
@@ -156,31 +163,48 @@ impl Machines {
         });
     }
 
-    /// The provider's `create`, or its `delete` of one, to its end.
+    /// The provider's `create`, or its `delete` or `editor` of one, to its end.
     pub(crate) fn act(&self, ask: Ask, provider: Box<Provider>) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let (argv, within) = match &ask {
                 Ask::Create(_) => (provider.create.clone(), MAKE),
                 Ask::Delete(host) => (provider.delete_argv(&host.id), DELETE),
-                Ask::Connect(_) | Ask::Access(..) | Ask::Remove(_) => return,
+                Ask::Editor(host) => (provider.editor_argv(&host.id), EDITOR),
+                Ask::Connect(_) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
             };
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
+            let done = done.map(|mut run| {
+                // The editor may keep what it is started with: its own terminals would lose their colours.
+                if matches!(ask, Ask::Editor(_)) {
+                    run.env_remove("NO_COLOR");
+                }
+                run
+            });
             let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
             let _ = tx.send(News::Done(ask, done));
             ottospace_mac::wake::post();
         });
     }
 
-    /// `repo` (`owner/name`) cloned on `host` by its worker, which then shares it.
-    pub(crate) fn clone_on(&self, host: HostId, repo: String, provider: Provider) {
+    /// `repo` cloned on `host` by its worker, which then shares it.
+    pub(crate) fn clone_on(&self, host: HostId, repo: Remote, provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let ask = format!("{}\n", serde_json::json!({ "repo": repo }));
+            let ask = format!("{}\n", serde_json::json!({ "repo": repo.slug(), "progress": true }));
+            let (says, at) = (tx.clone(), host.clone());
+            let mut wanted = told();
+            let heard = move |line: &str| {
+                if !wanted(line, Instant::now()) {
+                    return;
+                }
+                let _ = says.send(News::CloneSaid(at.clone(), repo.clone(), line.to_string()));
+                ottospace_mac::wake::post();
+            };
             // Held open: its end, this app's too, ends the clone there. A dead link is noticed.
             let alive = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
             let done = ssh(&provider, &host, &alive, CLONE);
-            let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, true));
+            let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, Some(Box::new(heard))));
             let _ = tx.send(News::Cloned(host, done.map(drop).map_err(worker_said)));
             ottospace_mac::wake::post();
         });
@@ -342,7 +366,18 @@ pub(crate) fn sign_in(provider: &Provider, host: &HostId, login: Login) -> Resul
         Login::Claude => SIGN_IN,
         Login::GitHub => SIGN_IN_GITHUB,
     };
-    let mut argv = provider.ssh_argv(&host.id, &["-t"], &format!("{THERE}{script}"));
+    terminal(provider, host, script)
+}
+
+/// The argv of a terminal at a login shell on `host`, as `sign_in`'s.
+pub(crate) fn shell(provider: &Provider, host: &HostId) -> Result<Vec<String>, String> {
+    terminal(provider, host, r#"exec "${SHELL:-/bin/sh}" -l"#)
+}
+
+fn terminal(provider: &Provider, host: &HostId, script: &str) -> Result<Vec<String>, String> {
+    // A dead link is noticed, and said: never a terminal that only hangs.
+    let options = ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+    let mut argv = provider.ssh_argv(&host.id, &options, &format!("{THERE}{script}"));
     let name = argv.first_mut().ok_or("no command")?;
     let program = find(name).ok_or_else(|| format!("{} was not found on this Mac", plain(name, 80)))?;
     *name = program.to_string_lossy().into_owned();
@@ -444,11 +479,37 @@ fn run(command: Command, input: &[u8], within: Duration) -> Result<String, Strin
 }
 
 fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Result<String, String> {
-    run_with(command, input, within, most, false)
+    run_with(command, input, within, most, None)
 }
 
-/// `hold`: its stdin stays open until it ends.
-fn run_with(command: Command, input: &[u8], within: Duration, most: u64, hold: bool) -> Result<String, String> {
+/// Which of a clone's lines are passed on: its command once, git's line each `TOLD_EVERY` at most. A machine
+/// that prints without end fills no queue.
+fn told() -> impl FnMut(&str, Instant) -> bool {
+    let (mut ran, mut last) = (false, None::<Instant>);
+    move |line, now| {
+        if line.starts_with(RAN) {
+            return !std::mem::replace(&mut ran, true);
+        }
+        let due = line.starts_with(AT) && last.is_none_or(|at| now.duration_since(at) >= TOLD_EVERY);
+        if due {
+            last = Some(now);
+        }
+        due
+    }
+}
+
+/// Given each line a command prints, as it does.
+type Heard = Box<dyn FnMut(&str) + Send>;
+
+/// `heard`: its lines go there, none is returned or counted, and its stdin stays open until it ends.
+fn run_with(
+    command: Command,
+    input: &[u8],
+    within: Duration,
+    most: u64,
+    heard: Option<Heard>,
+) -> Result<String, String> {
+    let hold = heard.is_some();
     let mut child = Group::spawn(command)?;
     let (ended, held) = channel::<()>();
     if let Some(mut stdin) = child.0.stdin.take() {
@@ -469,7 +530,18 @@ fn run_with(command: Command, input: &[u8], within: Duration, most: u64, hold: b
         });
         rx
     };
-    let out = read(child.0.stdout.take().map(|p| Box::new(p) as _));
+    let out = match heard {
+        None => read(child.0.stdout.take().map(|p| Box::new(p) as _)),
+        Some(heard) => {
+            let (tx, rx) = mpsc::channel();
+            let out = child.0.stdout.take();
+            std::thread::spawn(move || {
+                let _ = out.map(|out| lines(out, heard));
+                let _ = tx.send(String::new());
+            });
+            rx
+        }
+    };
     let err = read(child.0.stderr.take().map(|p| Box::new(p) as _));
     let deadline = Instant::now() + within;
     let status = loop {
@@ -663,6 +735,27 @@ mod tests {
         assert!(long(MOST).is_err_and(|e| e.contains("more than 64 KB")));
         assert_eq!(long(LIST_MOST).map(|out| out.len()), Ok(100_000));
         assert!(run(sh("sleep 30"), b"", Duration::from_millis(100)).is_err_and(|e| e.contains("no answer")));
+    }
+
+    #[test]
+    fn a_commands_lines_are_heard_as_it_runs_its_stdin_open() {
+        let mut c = Command::new("/bin/sh");
+        // Ends only once its first line was heard: its stdin's end would end `read` with no word.
+        c.args(["-c", "read -r a; echo \"at: $a\"; read -r b && exit 1; echo end"]);
+        let (tx, rx) = channel();
+        let heard: Heard = Box::new(move |line| drop(tx.send(line.to_string())));
+        let ran = std::thread::spawn(move || run_with(c, b"x\n", Duration::from_secs(1), MOST, Some(heard)));
+        assert_eq!(rx.recv_timeout(TIMEOUT).as_deref(), Ok("at: x"));
+        assert_eq!(ran.join().unwrap(), Err("no answer in 1 seconds".into()), "its stdin was open");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_machine_that_prints_without_end_is_heard_now_and_then() {
+        let (mut wanted, now) = (told(), Instant::now());
+        assert!(wanted("ran: gh", now) && !wanted("ran: gh", now), "its command once");
+        assert!(wanted("at: 1%", now) && !wanted("at: 2%", now) && !wanted("noise", now + TOLD_EVERY));
+        assert!(wanted("at: 3%", now + TOLD_EVERY));
     }
 
     #[test]
