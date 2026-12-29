@@ -254,12 +254,10 @@ impl Workspace {
                         when.style().flex_shrink = Some(1_000_000.);
                         when
                     };
-                    // Its latest run at work or needing you: its icon (the word on hover), `paused` before it.
+                    // Its latest run at work or needing you: its icon (the word on hover), after `state_words`.
                     let meta = match state {
                         Some(State::Running | State::NeedsYou) => {
-                            let icon = last.map(|run| self.run_icon(run));
-                            let paused = paused.then(|| word("paused".into(), theme::MUTED));
-                            div().min_w_0().flex().items_center().gap_1().children(paused).children(icon)
+                            div().min_w_0().flex().items_center().children(last.map(|run| self.run_icon(run)))
                         }
                         _ if paused => word("paused".into(), theme::MUTED),
                         // ◐ said in words: its next time would not fire.
@@ -269,10 +267,17 @@ impl Workspace {
                         }
                         _ => when(routine.when(now), theme::MUTED),
                     };
-                    // `running` in words before the spinner, easy to miss alone; not for a run asleep or put away.
-                    let running = last
-                        .filter(|run| run.group() == Some(Group::Running))
-                        .map(|_| when("running".into(), theme::RUNNING).group_hover("routine-row", |s| s.invisible()));
+                    // Before that icon: `paused`, then `running` (not in review, asleep or put away). In the row
+                    // itself, so a narrow one cuts `running` before the name.
+                    let paused_run = paused && matches!(state, Some(State::Running | State::NeedsYou));
+                    let running =
+                        state == Some(State::Running) && last.and_then(|run| run.group()) == Some(Group::Running);
+                    let state_words = [
+                        paused_run.then(|| word("paused".into(), theme::MUTED)),
+                        running.then(|| when("running".into(), theme::RUNNING)),
+                    ];
+                    let state_words = state_words.into_iter().flatten();
+                    let state_words = state_words.map(|w| w.group_hover("routine-row", |s| s.invisible()));
                     // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
                     let (glyph, color) = match armed {
                         Armed::On => ("●", theme::ARMED),
@@ -429,11 +434,10 @@ impl Workspace {
                         .child(hovered)
                         .child(report)
                         .child(play);
-                    let row = row.children(running).child(meta).child(end).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
-                        },
-                    ));
+                    let row = row.children(state_words);
+                    let row = row.child(meta).child(end).on_click(cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
+                    }));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
                     (row, tip(routine, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
                 }
