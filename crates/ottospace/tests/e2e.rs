@@ -40591,6 +40591,8 @@ setup-git) touch "$D/gh-git"; exit ;;
 token) [ -f "$D/gh-in" ]; exit ;;
 esac
 echo "$1 $2 $3" >> "$D/gh"
+printf 'Receiving objects:  45%% (9/20)\r' >&2
+while [ -f "$D/gh-hold" ]; do sleep 0.05; done
 case "$3" in missing/*) echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1 ;; esac
 exec mkdir "$4/.git"
 "#,
@@ -40725,14 +40727,34 @@ echo $! > "$D/run"
     otto.wait_for("the box, on that machine", picked);
     otto.user_key("escape");
     machines();
-    // One named, one picked from this Mac's while it goes: one after another, the list open.
+    // One named, one picked from this Mac's while it goes: each closes the list, one after another.
+    std::fs::write(vm.0.join("gh-hold"), "").unwrap();
     press("host-more:0");
     otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
     otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
     otto.user_key("m i s s i n g / x");
     assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
-    otto.user_key("enter cmd-a backspace o c t o enter");
+    otto.user_key("enter");
+    assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a pick closes the list");
+    let line = json!(["gh repo clone missing/x", "Receiving objects:  45% (9/20)"]);
+    otto.wait_for("how far it is", |o| (hosts(o)["clone_said"] == line).then_some(()));
+    // Queued, taken off by its ×, queued again.
+    let queue = || {
+        press("host-clone:0");
+        otto.wait_for("the list", |o| (rows(o) == json!(["missing/x", "octo/hello"])).then_some(()));
+        otto.user_key("o c t o enter");
+        assert_eq!(hosts(&otto)["clones"], json!(["missing/x", "octo/hello"]));
+    };
+    queue();
+    let off_id = format!("host-unclone:{}", ottospace_core::clone::parse("octo/hello").unwrap().key());
+    let off = otto.control(&off_id);
+    otto.click(at(off, 0.5, 0.5), 1);
+    assert_eq!(hosts(&otto)["clones"], json!(["missing/x", "octo/hello"]), "a client's click takes none off");
+    press(&off_id);
+    assert_eq!(hosts(&otto)["clones"], json!(["missing/x"]));
+    queue();
+    std::fs::remove_file(vm.0.join("gh-hold")).unwrap();
     let why = otto.wait_for("why not", |o| hosts(o)["unclonable"].as_str().map(String::from));
     assert_eq!(why, "x not cloned: Not found on GitHub, or not yours to read: missing/x");
     otto.wait_for("the repository shared", |o| {
@@ -40740,6 +40762,7 @@ echo $! > "$D/run"
         (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
     });
     otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
+    press("host-clone:0");
     otto.wait_for("there", |o| (o.drawn()["clone"]["dialog"]["standing"] == json!(["there"])).then_some(()));
     otto.user_key("escape");
     assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
