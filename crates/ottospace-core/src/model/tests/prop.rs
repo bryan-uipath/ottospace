@@ -1963,7 +1963,10 @@ const MAKERS: &[Make] = &[
             about: Default::default(),
         };
         let start = if g.rng.coin() { Start::Words { words: g.text() } } else { Start::File { path: g.text() } };
-        Action::AppletMade { app, start }
+        let mut make = crate::applets::Make::from(start);
+        make.name = g.rng.coin().then(|| g.text());
+        make.repo = g.rng.coin().then(|| ("/code/app".into(), "canvas".into()));
+        Action::AppletMade { app: g.rng.coin().then_some(app), make }
     },
     |g| {
         let (dir, page, data) = ("/a".into(), "/a/index.html".into(), "/d".into());
@@ -6466,8 +6469,8 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
         }
         Some(MarkInput::Applet { text }) => {
-            ensure!(m.sidebar() == Some(Section::Apps), "a new app is typed, its section closed");
-            ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a new app's words are too long");
+            ensure!(m.compose_modal() && m.compose_applet.is_some(), "a new app is named, its box closed");
+            ensure!(text.text().chars().count() <= crate::applets::MAX_NAME, "a new app's name is too long");
         }
         Some(MarkInput::Jump) | None => {}
     }
@@ -9246,9 +9249,9 @@ impl Run {
             let commenting = starts && matches!(m.mark_input, Some(MarkInput::Comment { .. }));
             // A change being typed goes with its Design (`settle_design`).
             let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
-            // A new app's words go with their section.
-            let gone =
-                gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && m.sidebar() != Some(Section::Apps);
+            // A new app's name goes with its box.
+            let boxed = m.compose_modal() && m.compose_applet.is_some();
+            let gone = gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && !boxed;
             // An app just made opens in Design, its line typed in: after the user's wait their own step ended,
             // else only over another Design's line with no words (seed 16500).
             // And the user's comment on an app's pane.
@@ -12058,6 +12061,7 @@ fn code(sent: &Envelope) -> String {
         ("looks", "crate::dispatch"),
         ("app", "crate::applets"),
         ("about", "crate::applets"),
+        ("make", "crate::applets"),
         ("start", "crate::applets::Start"),
         ("end", "RendererEnd"),
         ("design", "crate::model::design::DesignAct"),
@@ -13340,7 +13344,7 @@ fn a_design_that_cannot_open_says_why() {
     let shut = crate::model::design::DesignNews::Shut { why: "no room".into() };
     replay(&[
         Action::SetApplets { on: true, listed: vec![app("one")] }.sent_by(Origin::System),
-        Action::AppletMade { app: app("two"), start }.sent_by(Origin::System),
+        Action::AppletMade { app: Some(app("two")), make: start.into() }.sent_by(Origin::System),
         Action::DesignSaid { id: 1, news: shut }.sent_by(Origin::System),
     ])
     .unwrap();
@@ -13355,7 +13359,7 @@ fn an_app_made_ends_a_marks_wait_and_types_in_design() {
     replay(&[
         Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::User),
         Action::MarkPrefix.sent_by(Origin::User),
-        Action::AppletMade { app, start }.sent_by(Origin::User),
+        Action::AppletMade { app: Some(app), make: start.into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -13384,7 +13388,7 @@ fn an_app_made_shows_the_tab_that_has_it() {
         Action::SetApplets { on: true, listed: vec![app()] }.sent_by(Origin::System),
         Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
         added.sent_by(Origin::System),
-        Action::AppletMade { app: app(), start }.sent_by(Origin::System),
+        Action::AppletMade { app: Some(app()), make: start.into() }.sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -13680,7 +13684,8 @@ fn a_recovered_notes_close_asks_about_its_text() {
 fn an_app_made_behind_another_says_where_it_waits() {
     let made = |id: &str| {
         let app = crate::applets::App { id: id.into(), name: id.into(), why: None, about: Default::default() };
-        Action::AppletMade { app, start: crate::applets::Start::Words { words: id.into() } }.sent_by(Origin::System)
+        Action::AppletMade { app: Some(app), make: crate::applets::Start::Words { words: id.into() }.into() }
+            .sent_by(Origin::System)
     };
     let on = Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System);
     replay(&[on, made("wheel"), made("notes")]).unwrap();

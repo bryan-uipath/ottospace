@@ -40723,7 +40723,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let otto = Otto::launch_with("apps-off", &env[..1]);
     assert_eq!(
         otto.call(json!({"cmd": "state"}))["apps_bar"],
-        json!({"on": false, "rows": [], "ready": [], "design": null, "new": null})
+        json!({"on": false, "rows": [], "ready": [], "design": null})
     );
 }
 
@@ -40776,7 +40776,8 @@ fn apps_section_lists_a_repositorys_apps_first_and_keeps_their_data_out_of_it() 
     assert_eq!(there.len(), 2, "{there:?}");
 }
 
-/// New apps (`apps` flag): the user's + and a sentence, and an HTML file of theirs copied: each opens in Design,
+/// New apps (`apps` flag): the user's + opens the new-task box, for an app: a sentence with a name, a repository and a
+/// model, and an HTML file of theirs copied: each opens in Design,
 /// its first version drawn there and the app's own file changed at Keep alone. A client makes none.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -40784,9 +40785,13 @@ fn apps_section_makes_an_app_from_a_sentence_or_a_file_and_opens_it_in_design() 
     let temp = support::temp(&format!("ottospace-e2e-new-app-{}", std::process::id()));
     let home = temp.join("home");
     std::fs::create_dir_all(&home).unwrap();
+    let repo = temp.join("canvas");
+    fake_repo(&repo);
+    let repo = repo.canonicalize().unwrap();
     // The builder's stand-in: a page of its own for the new one, `ready` for the one brought.
     let builder = temp.join("builder");
     let script = r##"#!/bin/sh
+echo "$@" >> "$OTTOSPACE_HOME/builder-args"
 while read -r line; do
   case "$line" in
     *"a tea timer"*) echo '<title>Tea timer</title><h1>3:00</h1><script type=module>otto.ready()</script>' > index.html ;;
@@ -40801,9 +40806,12 @@ done
     let env = [
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_REPOS", repo.to_str().unwrap()),
         ("OTTOSPACE_BUILDER", builder.to_str().unwrap()),
     ];
     let otto = Otto::launch_with("new-app", &env);
+    // Its workspace lists the repository's apps too.
+    otto.call(json!({"cmd": "open_repo", "path": repo}));
     otto.call(json!({"cmd": "section", "section": "apps"}));
     let add = otto.wait_for("the section's +, at rest", |o| {
         let drawn = o.drawn();
@@ -40812,31 +40820,45 @@ done
         rest.then(|| o.control("bar:add"))
     });
     otto.click(at(add, 0.5, 0.5), 1);
-    assert_ne!(otto.call(json!({"cmd": "state"}))["mode"], "mark", "a client makes no app");
-    // The New app dialog, centred: a press beside it, × and Esc close it; one in it does not.
-    let mode = || otto.call(json!({"cmd": "state"}))["mode"].clone();
-    // The user's pointer: a client's is refused while the field has the keys.
+    let state = || otto.call(json!({"cmd": "state"}));
+    assert!(state()["state"]["compose"].is_null(), "a client makes no app");
+    // The user's pointer: a client's is refused while a field has the keys.
     let look = || otto.call(json!({"cmd": "mouse", "action": "move", "x": -50., "y": -50., "as": "user"}));
-    let button = |name: &str| rect(&look()["apps_bar"]["new"][name]);
-    let closes: [&dyn Fn(); 3] =
-        [&|| drop(otto.user_click([700., 60.])), &|| drop(otto.user_click(at(button("close"), 0.5, 0.5))), &|| {
-            drop(otto.user_key("escape"))
-        }];
-    for close in closes {
+    let opened = || {
         otto.user_click(at(add, 0.5, 0.5));
-        let create = button("create");
-        assert!(create[0] > 500., "over the panes, not in the section: {create:?}");
-        otto.user_click(at(create, 0.5, 0.5));
-        assert_eq!(mode(), "mark", "no words: it stays");
-        close();
-        assert_ne!(mode(), "mark");
-        assert!(otto.drawn()["apps_bar"]["new"].is_null());
-        assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"], "apps", "its section stays");
-    }
-    otto.user_click(at(add, 0.5, 0.5));
+        otto.wait_for("the box, an app's", |_| {
+            let now = state();
+            (now["state"]["compose"] == "" && now["compose_applet"] == true).then_some(())
+        });
+    };
+    // With none yet, its one row is the +.
+    otto.user_click(at(otto.control("applets-empty:add"), 0.5, 0.5));
+    otto.wait_for("the box, from the row", |_| (state()["compose_applet"] == true).then_some(()));
+    otto.user_key("escape");
+    opened();
+    otto.user_key("escape");
+    assert_eq!((&state()["compose_applet"], &state()["state"]["sidebar"]), (&json!(false), &json!("apps")));
+    opened();
     otto.user_key("a space t e a space t i m e r");
-    assert_eq!(mode(), "mark");
-    otto.user_click(at(button("create"), 0.5, 0.5));
+    // Its name: ↵ keeps it, and the box stays.
+    otto.user_click(at(otto.box_control("picker:="), 0.5, 0.5));
+    otto.wait_for("the name's field", |_| (state()["mode"] == "mark").then_some(()));
+    otto.user_key("T e a space t i m e");
+    otto.user_key("enter");
+    assert_eq!((&state()["compose_applet"], &state()["state"]["compose"]), (&json!(true), &json!("a tea timer")));
+    // Where, and which model: only Claude's build one.
+    let pick = |mark: &str, starts: &str| {
+        let open = otto.open_picker(mark);
+        let rows = open["compose_picker"]["rows"].as_array().unwrap().clone();
+        let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
+        let at = names.iter().position(|name| name.starts_with(starts)).unwrap_or_else(|| panic!("{names:?}"));
+        (0..at).for_each(|_| drop(otto.user_key("down")));
+        otto.user_key("enter");
+        names[at].to_string()
+    };
+    assert_eq!(pick(">", "canvas"), "canvas");
+    let model = pick("@", "claude-opus");
+    otto.user_key("enter");
     let made = |what: &str, apps: usize| {
         otto.wait_for(what, |o| {
             let bar = o.call(json!({"cmd": "state"}))["apps_bar"].clone();
@@ -40846,17 +40868,23 @@ done
         })
     };
     made("its first version drew", 1);
-    let page = |id: &str| std::fs::read_to_string(home.join("apps").join(id).join("index.html")).unwrap();
-    assert!(page("tea-timer").contains("once you keep it"), "the starter, until Keep");
+    let args = std::fs::read_to_string(home.join("builder-args")).unwrap();
+    assert!(args.contains(&format!("--model {model}")), "{model}: {args}");
+    let tea = repo.join(".ottospace/apps/tea-time");
+    let about: Value = serde_json::from_str(&std::fs::read_to_string(tea.join("app.json")).unwrap()).unwrap();
+    assert_eq!((&about["name"], &about["model"]), (&json!("Tea time"), &json!(model)));
+    let read = |dir: &Path| std::fs::read_to_string(dir.join("index.html")).unwrap();
+    let page = |id: &str| read(&home.join("apps").join(id));
+    assert!(read(&tea).contains("once you keep it"), "the starter, until Keep");
     otto.user_key("cmd-enter");
-    otto.wait_for("the app kept, and called as its page is", |o| {
+    otto.wait_for("the app kept, and called as it was named", |o| {
         let titles = o.call(json!({"cmd": "state"}))["titles"].to_string();
-        (page("tea-timer").contains("3:00") && titles.contains("Tea timer")).then_some(())
+        (read(&tea).contains("3:00") && titles.contains("Tea time\"")).then_some(())
     });
 
     let file = temp.join("wheel.html");
     std::fs::write(&file, "<title>Wheel</title><p>hi").unwrap();
-    // Out of Design, the dialog again: the file's path.
+    // Out of Design, the box again: the file's path.
     otto.user_key("escape");
     otto.call(json!({"cmd": "section", "section": "apps"}));
     let add = otto.wait_for("the section again, at rest", |o| {
@@ -40865,6 +40893,7 @@ done
         ((rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.).then(|| o.control("bar:add"))
     });
     otto.user_click(at(add, 0.5, 0.5));
+    otto.wait_for("the box again", |_| (state()["compose_applet"] == true).then_some(()));
     otto.user_key(&letters(file.to_str().unwrap()));
     otto.user_key("enter");
     made("the page brought in runs", 2);
@@ -40901,7 +40930,7 @@ done
     otto.wait_for("its row gone", |o| (o.drawn()["apps_bar"]["rows"].as_array()?.len() == 1).then_some(()));
     let left = ["apps/wheel", "app-data/wheel", "app-drafts/wheel"].map(|dir| home.join(dir).exists());
     assert_eq!(left, [false; 3]);
-    assert!(home.join("apps/tea-timer").is_dir() && file.is_file(), "the other app and the user's file stay");
+    assert!(tea.is_dir() && file.is_file(), "the other app and the user's file stay");
 }
 
 /// Design (`apps` flag): the user's Comment on an open app, a change said and drawn in its pane with what was

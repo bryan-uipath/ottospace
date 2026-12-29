@@ -1264,7 +1264,7 @@ impl Model {
 
     /// Whether the open box's line may name a machine: not a routine's or an agent's.
     pub(super) fn box_machines(&self) -> bool {
-        self.machines_offered() && !self.compose_routine && self.compose_agent.is_none()
+        self.machines_offered() && self.box_tasks()
     }
 
     /// Whether the box's line names a machine: one still paired, or picked and removed since.

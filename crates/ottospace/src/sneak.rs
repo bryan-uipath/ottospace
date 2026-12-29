@@ -650,14 +650,10 @@ impl Workspace {
                 self.routines_pause(window, cx);
                 None
             }
-            ("bar", "add") => {
+            ("bar" | "routines-empty" | "applets-empty", "add") => {
                 if let Some(section) = self.model.sidebar() {
                     self.bar_add(section, window, cx);
                 }
-                None
-            }
-            ("routines-empty", "add") => {
-                self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
             }
             ("projects-empty", what) => {
