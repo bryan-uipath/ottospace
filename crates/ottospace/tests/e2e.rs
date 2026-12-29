@@ -41771,6 +41771,14 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     assert!(!made.exists());
     otto.user_click(at(otto.control("machine-repos:0"), 0.3, 0.5));
     otto.wait_for("its Repos closed", |o| o.control_opt("machine-repo:0").is_none().then_some(()));
+    // Shared by a name no tag can say: only counted, but its box is there to open.
+    let policy = rig.wdir.join("policy.json");
+    let named = json!({"folders": [{"alias": "2048", "path": work, "write": true}], "main_approves_shell": true});
+    std::fs::write(&policy, named.to_string()).unwrap();
+    assert!(rig.worker(&["policy", policy.to_str().unwrap()]).output().unwrap().status.success(), "granted");
+    let folders = |o: &Otto| o.call(json!({"cmd": "machines"}))["machines"][1]["folders"].clone();
+    otto.wait_for("its new name", |o| (folders(o) == json!([])).then_some(()));
+    assert!(otto.control_opt("machine-repos:0").is_some());
 }
 
 /// A task filed for later goes to a paired worker by *Start on atlas* in its row's menu: it runs there, in the folder

@@ -861,7 +861,8 @@ impl Workspace {
     fn render_shared(&self, worker: &Worker, at: usize, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let id = worker.id;
         let repos = self.model.machine_repos(id);
-        if repos.is_empty() {
+        // One no tag can name is only counted till its worktrees are read: the box still opens.
+        if repos.is_empty() && worker.folders == 0 {
             return None;
         }
         let trees = self.model.trees.get(&id);
@@ -892,7 +893,6 @@ impl Workspace {
             }
         }
         if open {
-            // One whose name no tag can say is only counted.
             rows.extend((more > 0).then(|| div().pl_3().child(hint(format!("+ {more} more"))).into_any_element()));
             rows.extend(trees.and_then(|t| t.why.as_deref()).map(failed));
         }

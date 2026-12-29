@@ -1501,7 +1501,6 @@ impl Workspace {
                     "disk": up.and_then(|v| v.disk).map(|(free, total)| serde_json::json!({"free": free, "total": total})),
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
-                    "repos_open": self.model.repos_open(w.id, None),
                     "tasks": tasks,
                     "counts": self.model.machine_counts(w.id),
                     "worktrees": self.trees_state(w.id),

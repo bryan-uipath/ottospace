@@ -550,16 +550,13 @@ impl Workspace {
                 }
                 None
             }
-            ("machine" | "machine-remove", _) => {
+            ("machine" | "machine-remove" | "machine-repos", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {
                     "machine" => Action::MachineOpen { worker },
+                    "machine-repos" => Action::MachineRepos { worker, repo: None },
                     _ => Action::HostDo { ask: Ask::Remove(worker) },
                 })
-            }
-            ("machine-repos", _) => {
-                let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
-                worker.map(|worker| Action::MachineRepos { worker, repo: None })
             }
             ("machine-repo", _) => number.and_then(|nth| self.repo_fold(nth as usize)),
             ("host-list" | "host-new" | "host-create", _) => {
