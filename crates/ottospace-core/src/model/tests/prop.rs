@@ -604,6 +604,7 @@ impl Gen<'_> {
             effort: self.rng.coin().then(|| "high".into()),
             told: self.rng.coin().then(|| "Be brief.".into()),
             work: None,
+            own: self.rng.coin().then(|| "Fix it".into()),
             branch: None,
             stage,
             stopped: self.rng.coin(),

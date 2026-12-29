@@ -1753,6 +1753,7 @@ pub(super) mod tests {
             effort: None,
             told: None,
             work: None,
+            own: None,
             branch: None,
             stage: state,
             stopped: false,

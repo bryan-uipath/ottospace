@@ -183,6 +183,7 @@ impl Jobs {
             effort: record.effort.clone(),
             told: record.told.clone(),
             work: record.work.clone().map(|w| msg::Work { name: w.name, commit: w.commit, head: w.head }),
+            own: record.own.clone(),
         };
         let (sent, answered) = (record.stage != JobState::Unsent, record.stage == JobState::Running);
         self.changes.push((task, Some(record.clone())));
@@ -294,7 +295,6 @@ impl Jobs {
         // Changes not yet taken are not on disk either.
         let saving = self.saving || !self.changes.is_empty();
         let version = self.versions.get(&worker).copied().unwrap_or(0);
-        let older = version < msg::TELLS;
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
             j.link += u64::from(connected);
             j.held |= connected;
@@ -302,9 +302,7 @@ impl Jobs {
             if !j.answered && (j.again || !j.sent) {
                 // Kept as sent before it is: written once that is on disk, at a later call.
                 if j.record.stage == JobState::Unsent {
-                    if older {
-                        untold(j);
-                    }
+                    untold(j, version);
                     set(j, JobState::Sent, &mut self.changes);
                     continue;
                 }
@@ -312,7 +310,8 @@ impl Jobs {
                     continue;
                 }
                 // Kept as sent to a newer worker, which may have it: this one would journal another job.
-                if older && (j.record.effort.is_some() || j.record.told.is_some()) {
+                let (tells, owns) = (j.record.effort.is_some() || j.record.told.is_some(), j.record.own.is_some());
+                if (tells && version < msg::TELLS) || (owns && version < msg::OWNS) {
                     if connected {
                         let text =
                             "Waiting: the worker now runs an older Taloplex than this task was sent to. Update it.";
@@ -373,7 +372,8 @@ impl Jobs {
             | M::Gap { job, .. }
             | M::Survivors { job, .. }
             | M::Limits { job, .. }
-            | M::Landed { job, .. } => job.clone(),
+            | M::Landed { job, .. }
+            | M::Shared { job, .. } => job.clone(),
             M::Hello(_)
             | M::Vitals(_)
             | M::Artifacts { .. }
@@ -391,12 +391,22 @@ impl Jobs {
         }
         match msg {
             M::Accepted { .. } => j.answered = true,
-            // Drawn on its move's row.
+            // Drawn on its move's row; a task's own from its start said once.
             M::Landed { branch, .. } => {
-                if j.record.work.is_some() && ottospace_core::repos::check_branch(&branch).is_ok() {
+                let (moved, own) = (j.record.work.is_some(), j.record.own.is_some());
+                let new = j.record.branch.as_ref() != Some(&branch);
+                if (moved || own) && new && ottospace_core::repos::check_branch(&branch).is_ok() {
+                    if !moved {
+                        let text = format!("It works in a worktree of its own there, on the branch {branch}.");
+                        say(j, Event::Note { text: note(&text) });
+                    }
                     j.record.branch = Some(branch);
                     self.changes.push((j.task, Some(j.record.clone())));
                 }
+            }
+            M::Shared { why, .. } => {
+                let text = format!("It works in the shared folder itself, with no worktree of its own: {why}.");
+                say(j, Event::Note { text: note(&text) });
             }
             // Once it runs, a refusal is of an answer: the request stays the worker's to close.
             M::Rejected { .. } if j.answered => {
@@ -409,7 +419,12 @@ impl Jobs {
                 self.end(&job, None);
             }
             M::Rejected { reason, .. } => {
-                let text = format!("The worker refused it: {}. {RUN_HERE}", refused(&reason));
+                let why = match &reason {
+                    // No moved work: its own worktree was not made, or it was stopped first.
+                    Rejection::Work { why } => why.clone(),
+                    reason => refused(reason),
+                };
+                let text = format!("The worker did not start it: {why}. {RUN_HERE}");
                 say(j, Event::Note { text: note(&text) });
                 self.end_as(&job, None, Some(JobState::Gone));
             }
@@ -501,17 +516,28 @@ impl Jobs {
 
 /// An older worker would drop these unsaid: taken out, for good (the same job again must ask the same),
 /// and said.
-fn untold(j: &mut Job) {
-    let ToWorker::Start { effort, told, .. } = &mut j.start else { return };
-    let what = match (told.take(), effort.take()) {
-        (None, None) => return,
-        (Some(_), None) => "Its agent's instructions and skills stay",
-        (None, Some(_)) => "Its effort stays",
-        (Some(_), Some(_)) => "Its agent's instructions, skills and effort stay",
-    };
-    (j.record.effort, j.record.told) = (None, None);
+fn untold(j: &mut Job, version: u32) {
+    let ToWorker::Start { effort, told, own, .. } = &mut j.start else { return };
+    let mut said = Vec::new();
+    if version < msg::TELLS {
+        said.extend(match (told.take(), effort.take()) {
+            (None, None) => None,
+            (Some(_), None) => Some("Its agent's instructions and skills stay on this Mac"),
+            (None, Some(_)) => Some("Its effort stays on this Mac"),
+            (Some(_), Some(_)) => Some("Its agent's instructions, skills and effort stay on this Mac"),
+        });
+        (j.record.effort, j.record.told) = (None, None);
+    }
+    if version < msg::OWNS && own.take().is_some() {
+        said.push("It works in the shared folder itself, with no worktree of its own");
+        j.record.own = None;
+    }
+    if said.is_empty() {
+        return;
+    }
     let text = format!(
-        "{what} on this Mac: the worker is an older one. Update it (Set up again…, for a machine of a provider)."
+        "{}: the worker is an older one. Update it (Set up again…, for a machine of a provider).",
+        said.join(". ")
     );
     drop(j.tx.send(Event::Note { text: note(&text) }));
 }
@@ -728,6 +754,7 @@ mod tests {
             effort: None,
             told: None,
             work: None,
+            own: None,
         }
     }
 
@@ -744,6 +771,7 @@ mod tests {
             effort: None,
             told: None,
             work: None,
+            own: None,
             branch: None,
             stage: state,
             stopped: false,
@@ -783,6 +811,32 @@ mod tests {
             assert_eq!(remote.events.try_iter().count(), usize::from(sent), "said");
             jobs.hello(WorkerId(1), 1, msg::TELLS);
             assert_eq!(jobs.outgoing(WorkerId(1), true).len(), 1, "updated: sent");
+        }
+    }
+
+    /// A worktree of its own is asked of a worker that makes them; its branch is said once, as is why it has none.
+    #[test]
+    fn its_own_worktree_is_asked_of_a_newer_worker_and_its_branch_said_once() {
+        for (version, sent) in [(msg::OWNS - 1, false), (msg::OWNS, true)] {
+            let mut jobs = Jobs::default();
+            let record = Kept { own: Some("Fix it".into()), told: Some("x".into()), ..kept("j", JobState::Unsent) };
+            let remote = jobs.start(WorkerId(1), 1, record);
+            on_disk(&mut jobs);
+            jobs.hello(WorkerId(1), 1, version);
+            assert!(jobs.outgoing(WorkerId(1), true).is_empty(), "kept as sent first");
+            on_disk(&mut jobs);
+            let out = jobs.outgoing(WorkerId(1), false);
+            let [ToWorker::Start { own, told, .. }] = &out[..] else { panic!("{out:?}") };
+            assert_eq!((own.is_some(), told.is_some()), (sent, true));
+            assert_eq!(remote.events.try_iter().count(), usize::from(!sent), "an older one's is said");
+            let job = JobId("j".into());
+            jobs.heard(WorkerId(1), ToMain::Accepted { job: job.clone() });
+            let landed = ToMain::Landed { job: job.clone(), branch: "ottospace/fix-it".into() };
+            jobs.heard(WorkerId(1), landed.clone());
+            jobs.heard(WorkerId(1), landed);
+            assert_eq!(remote.events.try_iter().count(), usize::from(sent), "once");
+            jobs.heard(WorkerId(1), ToMain::Shared { job, why: "no commit yet".into() });
+            assert_eq!(remote.events.try_iter().count(), 1);
         }
     }
 

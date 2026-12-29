@@ -754,12 +754,15 @@ impl Workspace {
                     worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
-                    alias,
+                    alias: alias.clone(),
                     prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]),
                     policy_rev: w.policy_rev,
                     effort: launch.effort.clone(),
                     told: told.text,
                     work: moved.map(|m| m.work.clone()),
+                    // A moved one's work brings its own; the home folder is no repository.
+                    own: (moved.is_none() && alias != ottospace_core::workers::HOME_ALIAS)
+                        .then(|| launch.title.clone()),
                     branch: None,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,

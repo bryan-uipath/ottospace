@@ -353,6 +353,12 @@ A task started here goes on on a worker, its work with it; *Bring back* (below) 
   and the branch there. What was said here stays above it, what is said there comes below.
 - **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
 
+**A task started there** has the same place (`Start.own`, a name from its title; `Hello.version` 6): the worker makes a
+branch and worktree at the shared checkout's `HEAD`, then starts the job in it. Many at once, each by its job, unlike
+moves; the last step, naming and adding it, one at a time. `Landed` says the branch. None could be made: the job works in the shared folder, as
+before version 6, and `Shared` says why. Read-only folders and the home folder: none asked for. An older worker: the
+name is taken out and the conversation says so. Not built: removing one once its task is done.
+
 **Bring back** (built):
 
 - **Who:** the user alone. The agent there is asked for a handoff as its last reply (it has none of our tools),

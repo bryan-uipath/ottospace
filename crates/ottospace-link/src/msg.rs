@@ -67,7 +67,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -76,6 +76,8 @@ pub const MOVES: u32 = 3;
 pub const LIMITS: u32 = 4;
 /// The first version that gives a job's work back (`Fetch`, `Got`).
 pub const GIVES: u32 = 5;
+/// The first version that gives a job a worktree of its own (`Start.own`).
+pub const OWNS: u32 = 6;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
 pub const MAX_PACK: u64 = 64 * 1024 * 1024;
 pub const PART: usize = 1024 * 1024;
@@ -180,6 +182,10 @@ pub enum ToWorker {
         /// The work it goes on with, its pack sent whole before (`Part`). Only to a worker of `MOVES` or later.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         work: Option<Work>,
+        /// Names a new branch and worktree of its own, made there at the folder's `HEAD`: answered, once it is
+        /// accepted, with `Landed` or `Shared` too. Only to a worker of `OWNS` or later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own: Option<String>,
     },
     /// A task's work is to come for `job`, in the folder `alias`: commits this side has, newest first. Answered
     /// with `Has`, or `Rejected`. A new one drops a pack half sent.
@@ -342,10 +348,15 @@ pub enum ToMain {
         ask: u64,
         why: String,
     },
-    /// The branch a `Start`'s work is on there, made for it: after its `Accepted`.
+    /// The branch made for a `Start`, its work's or its own: after its `Accepted`, and again with a later one.
     Landed {
         job: JobId,
         branch: String,
+    },
+    /// No worktree could be made for a `Start` that asked for its own: it works in the shared folder, and why.
+    Shared {
+        job: JobId,
+        why: String,
     },
     Rejected {
         job: JobId,

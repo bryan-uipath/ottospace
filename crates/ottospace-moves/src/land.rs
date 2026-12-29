@@ -4,6 +4,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -15,7 +16,7 @@ use ottospace_link::msg::{MAX_PACK, Work};
 use crate::disk::{disk, real};
 use crate::git::{WITHIN, ask, ask_past, git, programs, run};
 
-/// Where moved tasks work, inside their shared folder: its policy's file check holds as it is.
+/// Where tasks work, inside their shared folder: its policy's file check holds as it is.
 const PLACE: &str = ".ottospace/worktrees";
 
 /// The most files a moved checkout may hold, and their bytes: a small pack can unfold to a full disk.
@@ -131,12 +132,30 @@ pub fn land(folder: &Path, work: &Work, pack: File) -> Result<String, String> {
     whole(folder)?;
     let off = programs(folder, WITHIN)?;
     unpack(folder, &off, work, pack)?;
+    own(folder, &off, work)
+}
+
+/// A new branch named for `name` and its worktree, at the commit the repository at `folder` (canonical) is on.
+/// What is not committed there stays there. Its folder, from the shared one.
+pub fn fresh(folder: &Path, name: &str) -> Result<String, String> {
+    whole(folder)?;
+    let commit = ask(folder, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+        .map_err(|_| "the repository there has no commit yet")?;
+    let off = programs(folder, WITHIN)?;
+    own(folder, &off, &Work { name: name.into(), head: commit.clone(), commit })
+}
+
+/// `work`, its commits here, in a new branch and worktree inside `folder`.
+fn own(folder: &Path, off: &[String], work: &Work) -> Result<String, String> {
+    // One at a time: two of one title would pick one name.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     fits(folder, &work.commit, folder)?;
     let parent = parent(folder)?;
     let has_branch =
         |name: &str| ask(folder, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{}", branch(name))]).is_ok();
     let name = branch_for(&work.name, |name| parent.join(name).symlink_metadata().is_ok() || has_branch(name));
-    place(folder, &off, work, &branch(&name), &parent.join(&name))?;
+    place(folder, off, work, &branch(&name), &parent.join(&name))?;
     Ok(format!("{PLACE}/{name}"))
 }
 
@@ -372,6 +391,30 @@ mod tests {
         let left = ask(&app, &["branch", "--list", "--format=%(refname:short)", "ottospace/*"]).unwrap();
         assert_eq!(left, "ottospace/etc-passwd\nottospace/etc-passwd-2");
         assert!(!app.join(PLACE).join("etc-passwd-3").exists());
+    }
+
+    /// At its last commit, what is not committed left where it is; two of one title at once get one each.
+    #[test]
+    fn a_fresh_worktree_is_at_the_last_commit_and_its_own() {
+        let (_dir, app) = scratch("fresh");
+        assert!(fresh(&app, "x").unwrap_err().contains("not a git repository"));
+        ask(&app, &["init", "-q"]).unwrap();
+        assert!(fresh(&app, "x").unwrap_err().contains("no commit"));
+        let commit = repo(&app);
+        std::fs::write(app.join("a"), "changed").unwrap();
+        let both = std::thread::scope(|s| {
+            [(); 2].map(|_| s.spawn(|| fresh(&app, "Fix it"))).map(|made| made.join().unwrap().unwrap())
+        });
+        let mut both = both.to_vec();
+        both.sort();
+        assert_eq!(both, [format!("{PLACE}/fix-it"), format!("{PLACE}/fix-it-2")]);
+        for dir in both {
+            let at = app.join(&dir);
+            assert_eq!(std::fs::read_to_string(at.join("a")).unwrap(), "a");
+            assert_eq!(ask(&at, &["rev-parse", "HEAD"]).unwrap(), commit);
+            assert_eq!(ask(&at, &["branch", "--show-current"]).unwrap(), branch_at(&dir));
+        }
+        assert_eq!(std::fs::read_to_string(app.join("a")).unwrap(), "changed");
     }
 
     /// On the user's own Mac: where the caller says, its changes not committed; undone, nothing of it is left.

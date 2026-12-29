@@ -41398,6 +41398,10 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     let rig =
         Rig::new("machines-task", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas."), rig_result()])]);
     let otto = rig.otto();
+    let work = rig.wdir.join("work");
+    git(&work, &["init", "-q"]);
+    let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    git(&work, &[&who[..], &["commit", "-q", "--allow-empty", "-m", "base"]].concat());
     // The user's own line, tagged: filed for atlas, its folder by its alias (no `app` here).
     let task = rig.file("s a y space h i space % a t l a s space > a p p");
     assert!(task["machine"].is_u64() && task["alias"] == "app", "{task}");
@@ -41409,6 +41413,13 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         (c["transcript"]["turn"].is_null() && c["replies"].as_array()?.len() == 1).then_some(c)
     });
     assert_eq!(chat["native"], true, "{chat}");
+    // On a branch of its own there, and its conversation says so (the state gives a note's length alone).
+    assert!(work.join(".ottospace/worktrees/say-hi/.git").is_file(), "its worktree");
+    let said = "It works in a worktree of its own there, on the branch ottospace/say-hi.".len();
+    let noted = |e: &Value| e["kind"] == "note" && e["bytes"] == said;
+    otto.wait_for("its branch, said", |_| {
+        rig.chat()["transcript"]["entries"].as_array()?.iter().any(noted).then_some(())
+    });
     // Its row in Machines lists it while it is not done, and its shared folder's free disk.
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(otto.drawn()["machines"]["workers"][0]["tasks"], 1);
@@ -41534,7 +41545,8 @@ fn a_workers_agent_is_told_its_persona_and_a_skill_of_one_page() {
     otto.wait_for("what stays, said", |_| {
         let entries = rig.chat()["transcript"]["entries"].as_array()?.clone();
         let notes: Vec<_> = entries.iter().filter(|e| e["kind"] == "note").map(|e| e["bytes"].clone()).collect();
-        (notes == [json!(stays.len())]).then_some(())
+        // The folder there is no repository, said too.
+        notes.contains(&json!(stays.len())).then_some(())
     });
 }
 
