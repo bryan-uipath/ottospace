@@ -1343,14 +1343,20 @@ fn each_task_works_in_a_worktree_of_its_own() {
     std::fs::write(w.work.join("a.txt"), "theirs\n").unwrap();
     conn.send(&start("own-0001"));
     conn.send(&start("own-0002"));
-    let mut said = Vec::new();
+    let (mut said, mut landed) = (Vec::new(), Vec::new());
     while said.len() < 2 {
         said.extend(conn.until(|m| noted(m, "on the branch"), 20).into_iter().filter_map(|m| match m {
             ToMain::Ev { event: Event::Note { text }, .. } => Some(text),
+            ToMain::Landed { branch, .. } => {
+                landed.push(branch);
+                None
+            }
             _ => None,
         }));
     }
     said.sort();
+    landed.sort();
+    assert_eq!(landed, ["ottospace/fix-the-thing", "ottospace/fix-the-thing-2"]);
     let on = |branch: &str| format!("It works in a worktree of its own there, on the branch ottospace/{branch}.");
     assert_eq!(said, [on("fix-the-thing-2"), on("fix-the-thing")]);
     for name in ["fix-the-thing", "fix-the-thing-2"] {

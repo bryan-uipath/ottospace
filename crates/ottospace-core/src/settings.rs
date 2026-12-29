@@ -1170,6 +1170,9 @@ pub struct Workers {
     /// What makes machines for the user, by a key of theirs (`hosts`): kept with each worker of it.
     #[serde(default)]
     pub providers: std::collections::BTreeMap<String, Provider>,
+    /// The most tasks at work at once on a machine, by its name: `{"atlas": 4}`. 0, or not named: no limit.
+    #[serde(default)]
+    pub max_running_tasks: std::collections::BTreeMap<String, usize>,
 }
 
 /// The user's commands for one provider's machines, each an argv, run by no shell. A first word with

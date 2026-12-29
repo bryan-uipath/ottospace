@@ -3,10 +3,10 @@
 
 use super::box_read::BoxRead;
 use super::workers::not_found;
-use super::{Action, Enter, Model, Subject};
+use super::{Action, Enter, Model};
 use crate::compose::{self, Draft};
 use crate::later::Clock;
-use crate::workers::{Worker, WorkerId};
+use crate::workers::Worker;
 
 /// Said at ⌃↵ with no machine to offer: nothing starts, nor waits in line unasked.
 const NONE_FREE: &str = "no machine can take it now: ↵ puts it in line here";
@@ -36,7 +36,7 @@ impl BoxRead<'_> {
     }
 
     /// The machine to offer, and the box's repository (none: its home, all of the machine given): online, with that
-    /// repository, the fewest agents of this Mac's at work on it. None when something of this Mac's would stay behind.
+    /// repository, the one with the most room (`machine_room`). None when something of this Mac's would stay behind.
     fn spare(&self) -> Option<(&Worker, Option<String>)> {
         let draft = self.draft.as_ref().filter(|_| self.box_machines())?;
         let theirs = self.compose_theirs || self.compose_picked.theirs;
@@ -60,7 +60,9 @@ impl BoxRead<'_> {
         };
         let agent = draft.agent.as_deref();
         let can = self.workers.iter().filter(|w| self.worker_takes(w, repo.as_deref(), agent).is_ok());
-        Some((can.min_by_key(|w| self.at_work_on(w.id))?, repo))
+        // Never two agents in one checkout.
+        let can = can.filter(|w| repo.as_deref().is_none_or(|repo| !self.works_in(w.id, repo)));
+        Some((self.most_room(can)?, repo))
     }
 
     /// The line names files of this Mac's: in its title as found, or not looked up yet; in its body, as typed.
@@ -72,12 +74,6 @@ impl BoxRead<'_> {
 }
 
 impl Model {
-    /// How many agents of this Mac's tasks work or start on `worker`.
-    fn at_work_on(&self, worker: WorkerId) -> usize {
-        let starts = |id| self.starting.iter().any(|(of, _)| *of == Subject::Task(id));
-        self.worker_tasks(worker).into_iter().filter(|t| self.agent_works(t.id) || starts(t.id)).count()
-    }
-
     /// ⌃↵ is ↵, but while the task would wait in line here and a machine is paired.
     pub(super) fn there_or_enter(&self) -> Action {
         // ↵ answers a capture's "Discard?".
@@ -230,7 +226,10 @@ mod tests {
         m.tasks.get_mut(id).unwrap().state = State::Running;
         assert_eq!(offered(&mut m, "three >app").as_deref(), Some("birch"));
         m.workers[1].link = Link::Lost { since: 0 };
-        assert_eq!(offered(&mut m, "three >app").as_deref(), Some("atlas"));
+        assert_eq!(offered(&mut m, "three >app"), None, "two agents in one checkout");
+        let job = crate::model::sending::tests::job(crate::workers::JobState::Running, Some("ottospace/two"));
+        m.tasks.get_mut(id).unwrap().job = Some(job);
+        assert_eq!(offered(&mut m, "three >app").as_deref(), Some("atlas"), "it has a worktree of its own");
     }
 
     #[test]

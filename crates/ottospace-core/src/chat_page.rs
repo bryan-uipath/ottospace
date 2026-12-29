@@ -78,6 +78,8 @@ pub struct AskSlip {
     pub choices: Vec<(crate::tasks::TaskId, String)>,
     /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task; a message's New task), `open`, `undo`.
     pub offers: Vec<&'static str>,
+    /// The words of `here`'s button.
+    pub stay: &'static str,
     /// What Send does, as its button says it: `Start task`, `Send`.
     pub verb: &'static str,
     /// What it made, for its one reward: `go` (a task started), `idea`.
@@ -3949,6 +3951,7 @@ mod tests {
             about: None,
             choices: vec![],
             offers: vec![],
+            stay: "Start here",
             verb: "",
             cheer: None,
         };

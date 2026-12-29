@@ -1531,7 +1531,10 @@ pub(super) mod tests {
         let at_once =
             m.remote_say_decide(&answer("atlas", "app"), "build it on atlas", &ask, super::super::ask_bar::USER);
         assert!(!at_once.1, "{at_once:?}");
-        assert_eq!(m.ask_proposal_what(&checked).0, "Start task: Build it in app on atlas, in its checkout");
+        assert_eq!(
+            m.ask_proposal_what(&checked).0,
+            "Start task: Build it in app on atlas, in a worktree if one can be made"
+        );
         // Carried out on the user's Send: filed by the shell, then routed once.
         let mut effects = Vec::new();
         m.ask_bar_carry_for_test(checked, &mut effects);
@@ -1684,7 +1687,7 @@ pub(super) mod tests {
         assert_eq!((slip.held, slip.offers), (true, vec!["here"]));
         assert_eq!(
             slip.lines.last().map(|l| l.text.as_str()),
-            Some("Start task: fix the build in app on atlas, in its checkout")
+            Some("Start task: fix the build in app on atlas, in a worktree if one can be made")
         );
         assert_eq!(here(&mut m), [], "not armed: a click on its way");
         armed(&mut m);
@@ -1755,6 +1758,11 @@ pub(super) mod tests {
         let mut m = routed("");
         let slip = m.ask_slip().expect("a card");
         assert_eq!((slip.status.as_str(), slip.offers), ("Start it on another machine?", vec!["here"]));
+        assert!(
+            slip.lines.iter().any(|l| l.text.ends_with("clean up on atlas, in its home folder")),
+            "{:?}",
+            slip.lines
+        );
         let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
         assert_eq!(filed(&mut m, sent).0, Some(WorkerId(9)), "busy, but asked for");
         let mut m = routed(r#","repo":"infra""#);
@@ -1762,6 +1770,53 @@ pub(super) mod tests {
         let stay = Action::AskBarOffer { ask: 2, offer: Offer::Here }.sent_by(Origin::User);
         assert_eq!(m.update(stay), []);
         assert!(m.ask_bar().is_some_and(|bar| bar.proposal.is_some()), "still there to send");
+    }
+
+    /// At this Mac's limit, not busy, Ask offers a machine too, while that one is under its own.
+    #[test]
+    fn at_the_limit_here_a_machine_under_its_own_is_offered() {
+        let asks = |m: &mut Model| {
+            m.update(Action::AskBarOpen.sent_by(Origin::User));
+            m.update(Action::AskBarSubmit { text: "fix the build".into() }.sent_by(Origin::User));
+            let id = m.ask_bar.as_ref().and_then(|bar| bar.asked.as_ref()).expect("asked").id;
+            let answer = Ok(r#"{"do":"new_task","title":"fix the build","text":"fix the build","repo":"app"}"#.into());
+            let given = crate::dispatch::Given::default();
+            m.update(Action::AskBarRouted { id, answer, given }.sent_by(Origin::System));
+            m.ask_slip().map(|slip| slip.status)
+        };
+        let full = || {
+            let mut m = paired();
+            m.update(Action::SetRepos { repos: vec![repo("app")] }.sent_by(Origin::System));
+            let (cores, ram, disk) = (vec![], None, None);
+            m.workers[0].vitals =
+                Some(Vitals { cpu: 12, cores, memory: 40, ram, disk, on_battery: false, jobs: 0, at: 5 });
+            (m.later.read, m.limits.working) = (true, 1);
+            let here = m.tasks.add("here".into(), 3, crate::tasks::State::Running);
+            m.agents.push(Subject::Task(here));
+            let there = m.tasks.add("there".into(), 3, crate::tasks::State::Running);
+            m.tasks.set_machine(there, Some(WorkerId(9)));
+            let task = m.tasks.get_mut(there).expect("filed");
+            task.repo = Some("/code/app".into());
+            task.job =
+                Some(super::super::sending::tests::job(crate::workers::JobState::Running, Some("ottospace/there")));
+            m
+        };
+        let offer = Some("This Mac is at its limit. Start it on another?".to_string());
+        let mut m = full();
+        assert_eq!(asks(&mut m), offer, "a second task in one repository: the first has its own worktree");
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
+        m.limits.working = 2;
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Start here"));
+        let mut m = full();
+        let there = m.tasks.list.iter_mut().find(|t| t.machine.is_some()).expect("filed");
+        there.job.as_mut().expect("its job").branch = None;
+        assert_ne!(asks(&mut m), offer, "none could be made for it: they would share a checkout");
+        let mut m = full();
+        m.workers_reach.max_running_tasks = [("atlas".to_string(), 1)].into();
+        assert_ne!(asks(&mut m), offer, "at its own limit");
+        let mut m = full();
+        m.limits.working = 2;
+        assert_ne!(asks(&mut m), offer, "room here");
     }
 
     /// A repository named by its worktree is that repository's checkout on the worker: taken is taken.

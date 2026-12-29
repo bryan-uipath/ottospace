@@ -897,7 +897,9 @@ impl Worker<'_> {
             if self.live.get(&key).is_some_and(|live| live.driver.is_some()) {
                 let text = match &dir {
                     Ok(dir) => {
-                        format!("It works in a worktree of its own there, on the branch {}.", land::branch_at(dir))
+                        let branch = land::branch_at(dir);
+                        self.send(main, &ToMain::Landed { job: job.clone(), branch: branch.clone() });
+                        format!("It works in a worktree of its own there, on the branch {branch}.")
                     }
                     Err(why) => format!("It works in the shared folder itself, with no worktree of its own: {why}."),
                 };
@@ -1779,10 +1781,13 @@ impl Worker<'_> {
             .map(|((_, j), _)| j.clone())
             .collect();
         let ram = load::ram();
+        // A test run's own figure: how busy the machine it runs on is decides nothing in it.
+        let given = std::env::var("OTTOSPACE_E2E_LOAD").ok().filter(|_| Home::test_run());
+        let given = given.and_then(|percent| percent.parse().ok());
         let v = msg::Vitals {
-            cpu: self.load.cpu,
+            cpu: given.unwrap_or(self.load.cpu),
             cores: self.load.cores.clone(),
-            memory: ottospace_core::load::share(ram.0, ram.1),
+            memory: given.unwrap_or_else(|| ottospace_core::load::share(ram.0, ram.1)),
             ram,
             disk: shared_disk(&self.policy),
             on_battery: false,

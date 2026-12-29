@@ -328,7 +328,7 @@ impl Model {
             Stage::Landing(moved, _) => Some((m.name.clone(), moved.commits, moved.files)),
             _ => None,
         });
-        let branch = job.and_then(|job| job.branch.clone());
+        let branch = job.filter(|job| job.work.is_some()).and_then(|job| job.branch.clone());
         match (landing, job) {
             (Some((name, commits, files)), Some(job)) if job.stage == crate::workers::JobState::Running => {
                 self.sending.retain(|m| m.task != id);
