@@ -94,11 +94,20 @@ impl Model {
         self.review_followed(&root, effects);
     }
 
-    /// The commit checked out at `root` now.
-    pub(super) fn review_head(&mut self, root: &str, head: String) {
-        let head = Some(head);
-        if let Some(change) = self.changes.get_mut(root).filter(|change| change.local_head != head) {
-            std::sync::Arc::make_mut(change).checked_out(head);
+    /// `head` is the commit `root`'s change is known at, or it has none held: nothing to say.
+    pub fn review_head_known(&self, root: &str, head: &str) -> bool {
+        self.changes.get(root).is_none_or(|change| change.local_head.as_deref() == Some(head))
+    }
+
+    /// The commit checked out at `root` now; `listed`: the one its change, taken next, was read at.
+    pub(super) fn review_head(&mut self, root: &str, head: String, listed: bool) {
+        if self.review_head_known(root, &head) {
+            return;
+        }
+        let Some(change) = self.changes.get_mut(root).map(std::sync::Arc::make_mut) else { return };
+        match listed {
+            true => change.local_head = Some(head),
+            false => change.checked_out(Some(head)),
         }
     }
 

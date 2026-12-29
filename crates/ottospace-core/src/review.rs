@@ -712,7 +712,7 @@ pub struct Change {
     pub asking: u64,
     /// The checkout's uncommitted files, one a path, once read for the code view; `true`: more than are kept.
     pub local: Option<(Vec<File>, bool)>,
-    /// The commit checked out, as last read.
+    /// The commit checked out, as last read; the one `listing` was read at until another is seen.
     pub(crate) local_head: Option<String>,
     /// Another commit is checked out since `listing` was read: it is being read again.
     pub(crate) moved: bool,

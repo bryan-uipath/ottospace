@@ -407,28 +407,24 @@ pub(super) mod tests {
         assert!(!m.changes_rows()[0].done, "back, not done");
     }
 
-    /// Another commit checked out in a clean tree asks the branch again, its files listed meanwhile.
+    /// Another commit checked out than the branch was read at asks it again, its files listed meanwhile.
     #[test]
     fn another_commit_checked_out_asks_the_branch_again() {
         let mut m = opened();
-        let clean = |m: &mut Model| {
-            m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![]) }.sent_by(Origin::System));
-        };
-        clean(&mut m);
         let asking = |m: &Model| m.changes.get(ROOT).map(|c| c.asking);
-        let head = |m: &mut Model, head: &str, origin| {
-            m.update(Action::ReviewHead { root: ROOT.into(), head: head.into() }.sent_by(origin));
-            clean(m);
+        let head = |m: &mut Model, head: &str, listed, origin| {
+            m.update(Action::ReviewHead { root: ROOT.into(), head: head.into(), listed }.sent_by(origin));
             asking(m)
         };
         let before = asking(&m);
-        assert_eq!(head(&mut m, "1", Origin::System), before, "the first read: nothing moved");
-        assert_eq!(head(&mut m, "1", Origin::System), before, "the same");
-        assert_eq!(head(&mut m, "2", Origin::Socket), before, "a client's is refused");
-        let after = head(&mut m, "2", Origin::System);
-        assert_ne!(after, before, "moved");
-        assert_eq!(m.changes_files().len(), 2, "still listed");
-        assert_eq!(head(&mut m, "2", Origin::System), after, "once");
+        assert_eq!(head(&mut m, "1", true, Origin::System), before, "read at it");
+        assert_eq!(head(&mut m, "1", false, Origin::System), before, "still there");
+        assert_eq!(head(&mut m, "2", false, Origin::Socket), before, "a client's is refused");
+        let after = head(&mut m, "2", false, Origin::System);
+        assert_ne!(after, before, "moved, at the first look since");
+        assert_eq!(m.changes_files().len(), 5, "still listed");
+        assert_eq!(head(&mut m, "2", true, Origin::System), after, "read at it");
+        assert_eq!(head(&mut m, "2", false, Origin::System), after, "once");
     }
 
     /// A read of another checkout is the section's now: what was done here is again once it is back. A

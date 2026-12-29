@@ -1820,6 +1820,17 @@ pub enum Action {
     HostClone {
         host: crate::hosts::HostId,
     },
+    /// A repository waiting to be cloned there, taken off. The user's alone.
+    HostUnclone {
+        host: crate::hosts::HostId,
+        remote: crate::clone::Remote,
+    },
+    /// A line its worker printed while it clones `remote` (`clone::RAN`, `clone::AT`). The shell's alone.
+    HostCloneSaid {
+        host: crate::hosts::HostId,
+        remote: crate::clone::Remote,
+        line: String,
+    },
     /// Its clone's end there: shared with this Mac, or why not. The shell's alone.
     HostCloned {
         host: crate::hosts::HostId,
@@ -2752,11 +2763,12 @@ pub enum Action {
         cut: bool,
         head: Option<String>,
     },
-    /// The commit `head` is checked out at `root`, as the shell read it: another than before, and its change is
-    /// read again (a clean checkout or pull changes nothing else). The shell's alone.
+    /// The commit `head` is checked out at `root`: another than its change was read at, and that is read again (a
+    /// clean checkout or pull changes nothing else). `listed`: the change sent next was read at it. The shell's alone.
     ReviewHead {
         root: String,
         head: String,
+        listed: bool,
     },
     /// A key in the focused review list.
     ReviewKey {
@@ -5001,6 +5013,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
@@ -5010,6 +5023,7 @@ impl Action {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -5413,6 +5427,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
@@ -5421,6 +5436,7 @@ impl Action {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -10110,6 +10126,7 @@ impl Model {
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
+                | Action::HostUnclone { .. }
                 | Action::MachineNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
@@ -13126,7 +13143,7 @@ impl Model {
             Action::ExplorerClick { pane, row } => self.explorer_click(pane, row, effects),
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
             Action::ReviewOpen { root } => self.review_open(root, effects),
-            Action::ReviewHead { root, head } => self.review_head(&root, head),
+            Action::ReviewHead { root, head, listed } => self.review_head(&root, head, listed),
             Action::ReviewListed { root, asked, base, files, cut, head } => {
                 self.review_listed(root, asked, base, files, cut, head, effects)
             }
@@ -13843,6 +13860,7 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
@@ -13852,6 +13870,7 @@ impl Model {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -14058,7 +14077,7 @@ impl Model {
             (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
-            self.hosts.cloning = was.cloning;
+            (self.hosts.cloning, self.hosts.clone_said) = (was.cloning, was.clone_said);
             (self.hosts.varying, self.hosts.var_asks) = (was.varying, was.var_asks);
             // The one on its way goes on; none after it.
             self.hosts.clones = was.clones.into_iter().take(1).collect();
@@ -20084,6 +20103,7 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::HostUnclone { .. },
         Action::MachineNewTask { .. },
         Action::HostVars { .. },
         Action::HostVarsClose,
@@ -20094,6 +20114,7 @@ mod tests {
         Action::HostSigned { .. },
         Action::HostSignCode { .. },
         Action::HostCloned { .. },
+        Action::HostCloneSaid { .. },
         Action::HostOffers { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
@@ -20703,7 +20724,7 @@ mod tests {
             Action::ExplorerIgnored { pane: 1 },
             Action::ReviewOpen { root: None },
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
-            Action::ReviewHead { root: "/w".into(), head: "1".into() },
+            Action::ReviewHead { root: "/w".into(), head: "1".into(), listed: false },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ReviewDone { pane: 1, row: 0 },
@@ -20927,6 +20948,12 @@ mod tests {
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
             Action::HostClone { host: host.clone() },
+            Action::HostUnclone { host: host.clone(), remote: crate::clone::Remote::new("octo", "app").unwrap() },
+            Action::HostCloneSaid {
+                host: host.clone(),
+                remote: crate::clone::Remote::new("octo", "app").unwrap(),
+                line: text(),
+            },
             Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
@@ -22117,6 +22144,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostUnclone { .. }
                     | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
@@ -22132,6 +22160,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
@@ -33695,6 +33724,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostUnclone { .. }
                     | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
@@ -33710,6 +33740,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }

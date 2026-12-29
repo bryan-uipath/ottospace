@@ -2535,11 +2535,12 @@ Without it only public ones clone. No `gh` there: nothing is offered. A sign-in 
 still counts as one: `gh auth login` there.
 
 **+ Add repo…** on a machine set up, also in its menu (⋯), lists this Mac's repositories on GitHub, those whose
-name a folder shared there has marked ✓. Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and the list stays
-open: several go one after another, ↵ on one that waits takes it off, and Esc closes it while they go on. The machine clones each
+name a folder shared there has marked ✓. Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
+The machine's row then shows how far it is, the command run there and git's last line. Another added meanwhile waits its turn under it, × to
+take it off. The machine clones each
 into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
 and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a
-branch is the task's to check out. A worker an older Taloplex installed: Set up again… first.
+branch is the task's to check out. A worker an older Taloplex installed clones, but does not say how far: Set up again….
 
 **Full access…**, in the menu (⋯) of a machine set up, is for one kept for agents. Once you confirm, agents there run any
 command, change any file and use its sign-ins without asking you: they can install tools and clone what they need.

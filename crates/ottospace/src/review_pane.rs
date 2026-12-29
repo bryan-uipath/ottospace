@@ -53,6 +53,7 @@ fn filled(share: f32, colour: theme::Token) -> gpui::Div {
 
 pub struct Job {
     root: String,
+    asking: u64,
     bases: Vec<String>,
     head: Option<String>,
     roots: Vec<String>,
@@ -60,6 +61,9 @@ pub struct Job {
 
 pub struct Read {
     root: String,
+    asking: u64,
+    /// The commit checked out just before, if it is of that one.
+    at: Option<String>,
     asked: Vec<String>,
     head: Option<String>,
     base: Option<String>,
@@ -77,34 +81,16 @@ pub struct Reader {
 }
 
 /// Reads the commit checked out in each checkout a change is held of, on a thread of its own: no diff holds it up.
+#[derive(Default)]
 struct Heads {
-    /// The checkouts, and the folders Repos lists.
-    asks: Sender<(Vec<String>, Vec<String>)>,
-    /// Each checkout's git could say.
-    reads: Receiver<Vec<(String, String)>>,
-    /// When, and of which.
-    last: Option<(Instant, Vec<String>)>,
-    waits: bool,
+    /// The one under way: each checkout's git could say.
+    read: Option<Receiver<Vec<(String, String)>>>,
+    /// When the last ended.
+    last: Option<Instant>,
 }
 
-impl Heads {
-    fn new() -> Self {
-        let (asks, inbox) = std::sync::mpsc::channel::<(Vec<String>, Vec<String>)>();
-        let (done, reads) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for (of, roots) in inbox {
-                let head = |root: String| {
-                    let top = crate::explorer_pane::listed_top(&root, &roots)?;
-                    Some((root, crate::child::git_head(&top)?))
-                };
-                if done.send(of.into_iter().filter_map(head).collect()).is_err() {
-                    return;
-                }
-                ottospace_mac::wake::post();
-            }
-        });
-        Self { asks, reads, last: None, waits: false }
-    }
+fn head_of(root: &str, roots: &[String]) -> Option<String> {
+    crate::child::git_head(&crate::explorer_pane::listed_top(root, roots)?)
 }
 
 impl Reader {
@@ -113,16 +99,18 @@ impl Reader {
         let (done, reads) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for job in inbox {
+                let at = if job.head.is_none() { head_of(&job.root, &job.roots) } else { None };
                 let (base, files, cut) =
                     read_change(&job.root, &job.bases, job.head.as_deref(), &job.roots, Some(COMMITS_TIME));
-                let read = Read { root: job.root, asked: job.bases, head: job.head, base, files, cut };
+                let read =
+                    Read { root: job.root, asking: job.asking, at, asked: job.bases, head: job.head, base, files, cut };
                 if done.send(read).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        Self { jobs, reads, sent: Default::default(), heads: Heads::new() }
+        Self { jobs, reads, sent: Default::default(), heads: Default::default() }
     }
 }
 
@@ -233,36 +221,64 @@ impl Workspace {
             for (root, change) in fresh {
                 reader.sent.insert(change.asking);
                 let (bases, head) = (change.asked.clone(), change.head.clone());
-                let _ = reader.jobs.send(Job { root: root.into(), bases, head, roots: roots.clone() });
+                let _ = reader.jobs.send(Job {
+                    root: root.into(),
+                    asking: change.asking,
+                    bases,
+                    head,
+                    roots: roots.clone(),
+                });
             }
         }
         self.take_review_heads(window, cx);
         let came: Vec<Read> = self.review_reader.reads.try_iter().collect();
-        for Read { root, asked, head, base, files, cut } in came {
+        for Read { root, asking, at, asked, head, base, files, cut } in came {
+            // Asked again since: that answer is on its way.
+            if !self.model.changes_asks().iter().any(|(_, change)| change.asking == asking) {
+                continue;
+            }
+            if let Some(head) = at {
+                self.dispatch(
+                    Action::ReviewHead { root: root.clone(), head, listed: true },
+                    Origin::System,
+                    window,
+                    cx,
+                );
+            }
             self.dispatch(Action::ReviewListed { root, asked, base, files, cut, head }, Origin::System, window, cx);
             cx.notify();
         }
     }
 
-    /// The commit each checkout is at, to the core: read when one joins, then every `HEADS_EVERY`.
+    /// The commit each checkout is at, every `HEADS_EVERY`: to the core when its change was read at another.
     fn take_review_heads(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let heads = &mut self.review_reader.heads;
-        let came = heads.reads.try_recv().ok();
-        heads.waits &= came.is_none();
-        for (root, head) in came.into_iter().flatten() {
-            self.dispatch(Action::ReviewHead { root, head }, Origin::System, window, cx);
+        if let Some(Ok(came)) = self.review_reader.heads.read.as_ref().map(Receiver::try_recv) {
+            self.review_reader.heads = Heads { read: None, last: Some(Instant::now()) };
+            for (root, head) in came {
+                if !self.model.review_head_known(&root, &head) {
+                    self.dispatch(Action::ReviewHead { root, head, listed: false }, Origin::System, window, cx);
+                }
+            }
         }
         let heads = &mut self.review_reader.heads;
-        let asks = self.model.changes_asks();
-        let due = heads.last.as_ref().is_none_or(|(at, of)| {
-            at.elapsed() >= HEADS_EVERY || !asks.iter().map(|(root, _)| *root).eq(of.iter().map(String::as_str))
-        });
-        if heads.waits || !due || asks.is_empty() {
+        if heads.read.is_some() || heads.last.is_some_and(|last| last.elapsed() < HEADS_EVERY) {
             return;
         }
-        let of: Vec<String> = asks.iter().map(|(root, _)| root.to_string()).collect();
-        heads.last = Some((Instant::now(), of.clone()));
-        heads.waits = heads.asks.send((of, self.model.checkout_roots())).is_ok();
+        // The code view's is read with its uncommitted files, both of one moment (`side_rail::local`).
+        let rails = self.model.rail_local_asked();
+        let asks = self.model.changes_asks().into_iter().map(|(root, _)| root);
+        let of: Vec<String> = asks.filter(|root| Some(*root) != rails).map(String::from).collect();
+        if of.is_empty() {
+            return;
+        }
+        let roots = self.model.checkout_roots();
+        let (send, read) = std::sync::mpsc::channel();
+        heads.read = Some(read);
+        std::thread::spawn(move || {
+            let head = |root: String| head_of(&root, &roots).map(|head| (root, head));
+            let _ = send.send(of.into_iter().filter_map(head).collect());
+            ottospace_mac::wake::post();
+        });
     }
 
     /// A key while the focused review list has the keyboard. True: it was the list's.
