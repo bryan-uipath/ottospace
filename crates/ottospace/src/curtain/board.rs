@@ -4,13 +4,15 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Div, ParentElement, Styled, div, px};
-use ottospace_core::curtain::Curtain;
 use ottospace_core::curtain::board::{self, Row};
+use ottospace_core::curtain::{Count, Curtain};
 use ottospace_core::theme;
 
 use crate::look::rgb;
 use crate::{Workspace, now_ms};
 
+/// The row of the agents in no listed repository.
+const ELSEWHERE: &str = "no repository";
 const COUNTED: Duration = Duration::from_secs(1);
 /// A working agent's block, a shade each blink: green, as the cursor alone is blue.
 const SHADES: [f32; 4] = [1., 0.7, 0.4, 0.7];
@@ -81,16 +83,22 @@ impl Workspace {
             .child(typed)
             .children((look.rows == 0).then(|| div().w(of(1.75)).h(of(3.2)).bg(rgb(theme::PRIMARY))));
         let line = |at: usize, row: &Row| {
-            let name = self.curtain.names.get(&row.dir).cloned().unwrap_or_default();
-            let (owner, repo) = name.split_at(name.rfind('/').map_or(0, |at| at + 1));
-            let (working, needs) = row.blocks();
-            let block = |color: theme::Token| div().flex_none().w(of(1.15)).h(of(1.6)).bg(rgb(color));
+            let name = row.dir.as_ref().map(|dir| self.curtain.names.get(dir).cloned().unwrap_or_default());
+            let name = name.unwrap_or_else(|| ELSEWHERE.into());
+            // In no repository: muted whole, as an owner is.
+            let from = if row.dir.is_none() { name.len() } else { name.rfind('/').map_or(0, |at| at + 1) };
+            let (owner, repo) = name.split_at(from);
+            let blocks = row.blocks();
+            let size = || div().flex_none().w(of(1.15)).h(of(1.6));
+            let block = |color: theme::Token| size().bg(rgb(color));
+            // Hollow: there, not at work.
+            let hollow = || size().border(of(0.15)).border_color(rgb(theme::Token::SkylineGrew));
             let shade = |n: usize| if calm { 1. } else { SHADES[(look.beat as usize + at * 3 + n * 2) % 4] };
-            let count = |n: usize, words: &str, color: theme::Token| {
-                let said = div().flex_none().w(of(13.)).flex().justify_end().text_color(rgb(color));
+            let count = |wide: f32, n: usize, words: &str, color: theme::Token| {
+                let said = div().flex_none().w(of(wide)).flex().justify_end().text_color(rgb(color));
                 said.opacity(if n == 0 { 0.35 } else { 1. }).child(format!("{n} {words}"))
             };
-            let waits = if row.needs_you == 0 { theme::MUTED } else { theme::WARNING };
+            let asks = if row.count.needs_you == 0 { theme::MUTED } else { theme::WARNING };
             div()
                 .flex()
                 .items_center()
@@ -100,7 +108,7 @@ impl Workspace {
                     div()
                         .flex()
                         .flex_none()
-                        .w(of(35.))
+                        .w(of(30.))
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .child(div().text_color(rgb(theme::MUTED)).child(owner.to_string()))
@@ -111,16 +119,24 @@ impl Workspace {
                         .flex()
                         .flex_1()
                         .gap(of(0.45))
-                        .children((0..working).map(|n| block(theme::Token::SkylineGrew).opacity(shade(n))))
-                        .children((0..needs).map(|_| block(theme::WARNING))),
+                        .children((0..blocks.working).map(|n| block(theme::Token::SkylineGrew).opacity(shade(n))))
+                        .children((0..blocks.waiting).map(|_| hollow()))
+                        .children((0..blocks.needs_you).map(|_| block(theme::WARNING))),
                 )
-                .child(count(row.working, "working", theme::MUTED))
-                .child(count(row.needs_you, if row.needs_you == 1 { "needs you" } else { "need you" }, waits))
+                .child(count(11.2, row.count.working, "working", theme::MUTED))
+                .child(count(11.7, row.count.waiting, "waiting", theme::MUTED))
+                .child(count(
+                    13.7,
+                    row.count.needs_you,
+                    if row.count.needs_you == 1 { "needs you" } else { "need you" },
+                    asks,
+                ))
         };
-        let shown = board::page(rows).iter().take(look.rows).enumerate().map(|(at, row)| line(at, row));
-        let sum = |of: fn(&Row) -> usize| rows.iter().map(of).sum::<usize>();
-        let (working, needs) = (sum(|row| row.working), sum(|row| row.needs_you));
-        let many = if rows.len() == 1 { "repository" } else { "repositories" };
+        let shown = board::page(rows).into_iter().take(look.rows).enumerate().map(|(at, row)| line(at, row));
+        let sum = |of: fn(&Count) -> usize| rows.iter().map(|row| of(&row.count)).sum::<usize>();
+        let (working, waiting, needs) = (sum(|n| n.working), sum(|n| n.waiting), sum(|n| n.needs_you));
+        let repos = rows.iter().filter(|row| row.dir.is_some()).count();
+        let many = if repos == 1 { "repository" } else { "repositories" };
         // With the rows: nothing is counted before the command has run.
         let foot = div()
             .mt_auto()
@@ -130,7 +146,7 @@ impl Workspace {
             .text_size(of(1.35))
             .text_color(rgb(theme::MUTED))
             .child(
-                div().flex().child(format!("{} {many}, {working} working, ", rows.len())).child(
+                div().flex().child(format!("{repos} {many}, {working} working, {waiting} waiting, ")).child(
                     div()
                         .text_color(rgb(if needs == 0 { theme::MUTED } else { theme::WARNING }))
                         .child(format!("{needs} {}", if needs == 1 { "needs you" } else { "need you" })),

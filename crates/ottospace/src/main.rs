@@ -124,6 +124,7 @@ mod editor;
 mod event_log;
 mod evidence;
 mod explorer_pane;
+mod factories;
 mod features;
 mod field;
 mod finish;
@@ -141,6 +142,7 @@ mod inspector;
 mod key_use;
 mod keycaps;
 mod keychain;
+mod language;
 mod layout_file;
 mod listen;
 mod listen_file;
@@ -693,6 +695,7 @@ impl AssetSource for Assets {
             "icons/merged.svg" => Some(include_bytes!("../assets/icons/merged.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
+            "icons/factories.svg" => Some(include_bytes!("../assets/icons/factories.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
             "icons/history.svg" => Some(include_bytes!("../assets/icons/history.svg")),
@@ -878,12 +881,13 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 12] = [
+const SECTIONS: [(Section, &str, &str); 13] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Agents, "icons/agents.svg", "Agents"),
     (Section::Routines, "icons/routines.svg", "Routines"),
+    (Section::Factories, "icons/factories.svg", "Factories"),
     (Section::Apps, "icons/apps.svg", "Apps"),
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
@@ -941,6 +945,8 @@ enum Mark {
     Project(usize),
     /// A row of the Routines section, by its place in the list.
     Routine(usize),
+    /// A row of the Factories section, by its place in the list.
+    Factory(usize),
     /// A row of the Apps section, by its place in the list.
     Applet(usize),
     /// A row of the Skills section, by its place in the list.
@@ -1007,6 +1013,8 @@ enum Mark {
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
+    /// The language server's hover: a test run's `language.rect`.
+    LanguageHover,
     /// A viewer's caret: a test run's `caret_rect`.
     ViewerCaret(PaneId),
     /// Where it is drawn this frame, and its trail's span: a test run's
@@ -1044,8 +1052,6 @@ enum Mark {
     AskPanel,
     /// Its pill's ×.
     AskPillClose,
-    /// Its Background: the ask goes on in a task.
-    AskPillLater,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;
@@ -1282,6 +1288,8 @@ struct Workspace {
     terminals: HashMap<PaneId, Terminal>,
     /// Each file viewer's file as read and drawn (`viewer`), by pane.
     viewers: HashMap<PaneId, viewer::FileView>,
+    /// The user's language servers (`language`).
+    languages: language::Languages,
     /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Programs waiting for the user to edit a file, and the last one's ticket (`program_edit`).
@@ -1602,6 +1610,8 @@ struct Workspace {
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
+    /// Reads `<home>/factories` and the repositories' own while the Factories section is open.
+    factories: factories::Reader,
     /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
     applets: applets::Reader,
     /// Reads the skills folders while the Skills section is open.
@@ -2075,6 +2085,7 @@ impl Workspace {
                     this.serve_remote(window, cx);
                     this.sync_viewers(window, cx);
                     this.sync_saves(window, cx);
+                    this.sync_language(window, cx);
                     this.sync_program_waits(window, cx);
                     this.sync_unsaved(window, cx);
                     this.sync_tasks(cx);
@@ -2285,6 +2296,7 @@ impl Workspace {
                         this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
+                        this.tick_factories(window, cx);
                         this.tick_applets(window, cx);
                         this.tick_skills(window, cx);
                         this.tick_workers(window, cx);
@@ -2441,6 +2453,7 @@ impl Workspace {
             hosted: HashMap::new(),
             terminals: HashMap::new(),
             viewers: HashMap::new(),
+            languages: Default::default(),
             saves: Vec::new(),
             program_waits: Vec::new(),
             program_tickets: 0,
@@ -2590,6 +2603,7 @@ impl Workspace {
             pr_threads: pr_threads::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
+            factories: factories::Reader::new(),
             applets: applets::Reader::new(),
             skills: skills::Reader::new(),
             workers: workers::Link::default(),
@@ -2858,6 +2872,12 @@ impl Workspace {
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
     /// ⌃- / ⌃=: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
     fn go_history(&mut self, steps: i32, window: &Window, cx: &mut Context<Self>) {
+        // From a definition gone to: back to where it was asked first.
+        if steps == -1 && self.model.language_back() {
+            let back = ottospace_core::model::language::Step::Back;
+            self.dispatch(Action::Language(back), self.input, window, cx);
+            return;
+        }
         if self.model.history_target(steps).is_none() {
             return cx.propagate();
         }
@@ -3013,11 +3033,14 @@ impl Workspace {
                 | Action::TaskFromLine { .. }
                 | Action::ComposeSubmit { .. }
                 | Action::ComposeEnter
+                | Action::ComposeThere
                 | Action::SessionAdopt { .. }
         );
         // So is a capture. And what is open is read again just before a draft is added.
         let captures = matches!(action, Action::CaptureStart { .. });
-        if matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter) && self.model.capture.is_some() {
+        if matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere)
+            && self.model.capture.is_some()
+        {
             self.model.update(Action::CaptureFacts { facts: self.pane_facts() }.sent_by(Origin::System));
         }
         let row = matches!(action, Action::RowSnooze { .. } | Action::RowHold { .. } | Action::RowDismiss { .. });
@@ -3030,7 +3053,7 @@ impl Workspace {
         }
         let name = trace::name(&action);
         // The centred box: where it was, for its ghost once it leaves.
-        let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
+        let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter | Action::ComposeThere));
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
@@ -3257,6 +3280,11 @@ impl Workspace {
                             _ => None,
                         }) {
                             self.sign_in_terminal(host, login, &vars)
+                        } else if let Some(host) = effects.iter().find_map(|effect| match effect {
+                            Effect::HostShell { pane, host } if pane == id => Some(host),
+                            _ => None,
+                        }) {
+                            self.shell_terminal(host, &vars)
                         } else if let Some(path) = edits {
                             Terminal::edit(path, &vars)
                         } else if let Some(program) = self.typing_program.take() {
@@ -3349,6 +3377,10 @@ impl Workspace {
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
+                Effect::LanguagePlace { .. } | Effect::LanguageAsk { .. } => self.language_effect(effect),
+                Effect::SaveLanguageRepo { repo } => {
+                    self.save_list(|| config::save_language_repo(repo));
+                }
                 Effect::SaveDesktopGrant { app, level } => {
                     if let Err(why) = config::save_desktop_grant(app, *level) {
                         self.broke(format!("{}{why}", Self::NOT_WRITTEN));
@@ -3510,6 +3542,7 @@ impl Workspace {
                     self.workers.hosts.act(Ask::Create(provider.clone()), by.clone());
                 }
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
+                Effect::HostEditor { host, by } => self.workers.hosts.act(Ask::Editor(host.clone()), by.clone()),
                 Effect::HostAccess { host, full } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
                         self.workers.hosts.access(host.clone(), *full, provider.clone());
@@ -3521,6 +3554,7 @@ impl Workspace {
                 Effect::WorkSend { task, worker, alias, dir, name } => {
                     self.work_send((*task, *worker), (alias, dir, name), window, cx);
                 }
+                Effect::TreesRead { worker, gone } => self.trees_read(*worker, gone.clone(), window, cx),
                 Effect::WorkFetch { task, worker, job, dir, repo, root, name } => {
                     let (task, worker, listed) = (*task, *worker, self.model.repos.clone());
                     let [job, dir, repo, root, name] = [job, dir, repo, root, name].map(String::clone);
@@ -3682,7 +3716,10 @@ impl Workspace {
                         self.workers.hosts.signed(host.clone(), *ask, provider.clone());
                     }
                 }
-                Effect::History { .. } | Effect::HostSignIn { .. } | Effect::EditFile { .. } => {}
+                Effect::History { .. }
+                | Effect::HostSignIn { .. }
+                | Effect::HostShell { .. }
+                | Effect::EditFile { .. } => {}
                 // Read again from the start: the next tick does (`sync_viewers`).
                 Effect::ViewFile { pane } => {
                     self.diffs_held.remove(pane);
@@ -4407,7 +4444,7 @@ impl Workspace {
                 *pane = serde_json::json!({ "id": id, "withheld": true });
             }
         }
-        let by_pane = ["/titles", "/viewers", "/explorers", "/reviews"];
+        let by_pane = ["/titles", "/viewers", "/explorers", "/reviews", "/hosted", "/crop", "/shown", "/act_rects"];
         let in_state = ["/state/viewers", "/state/recordings", "/state/copy_asks", "/state/slots"];
         for of in by_pane.into_iter().chain(in_state) {
             if let Some(of) = state.pointer_mut(of).and_then(Value::as_object_mut) {
@@ -4570,7 +4607,9 @@ impl Workspace {
                 Request::State => None,
                 Request::Quit => Some(Action::Quit),
                 Request::OpenApp { name, axis } => {
-                    failure = self.open_app(&name, axis, false, window, cx).err();
+                    // A task's agent's opens in its workspace; a dead pass opens nothing.
+                    let opened = self.model.file_owner(caller, None);
+                    failure = opened.and_then(|task| self.open_app(&name, axis, false, task, window, cx)).err();
                     None
                 }
                 Request::Split { pane: Some(pane), .. } if self.model.pane(pane).is_none() => {
@@ -5119,6 +5158,7 @@ impl Workspace {
                     let message = match self.model.workspace_view(caller, pane).map(serde_json::to_value) {
                         Ok(Ok(mut view)) => {
                             view["ok"] = true.into();
+                            self.mark_crashed(&mut view);
                             view.to_string()
                         }
                         Ok(Err(err)) => control::error(&err.to_string()),
@@ -6675,13 +6715,15 @@ impl Workspace {
             // Each hosted pane's title-bar crop in points (0: none).
             "crop": crop,
             "terminals": terminals,
-            // Each page of ours whose renderer ended (`web::PageStop`): its pane, why, Reload offered.
+            // Each page whose renderer ended (`web::PageStop`): its pane, why, Reload offered.
             "page_stops": self.page_stops(),
             // Test runs only: pages asking to load from this Mac or the local network, and panes with an answer kept.
             "local_access": std::env::var_os("OTTOSPACE_E2E").map(|_| self.local_json()),
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
+            // A test run's: the language hover, and the repositories whose server runs.
+            "language": self.language_json(),
             // Each explorer's shape (rows, selected, open folders), never a name; a test run's adds its paths.
             "explorers": self.explorers_snapshot(),
             // Each review list's shape (rows by kind and counts, selected, ticks), never a path; a test run's adds its paths.
@@ -6787,6 +6829,9 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
+            // The Factories section (`factories`): `on` with the flag, and each row's counts of nodes and
+            // problems, whether it is a repository's `own`, and where it was drawn. Never a name or path.
+            "factories_bar": self.factories_bar(),
             // The Apps section (`applets`): `on` with the flag, whether each row is `broken`, and the
             // panes whose app said it drew (`ready`). Never a name.
             "apps_bar": self.apps_bar(),
@@ -6960,6 +7005,7 @@ impl Workspace {
                     "compose-edge",
                     "compose-tags",
                     "compose-start",
+                    "compose-there",
                     "compose-call",
                     "picker:#",
                     "picker:>",
@@ -7246,18 +7292,20 @@ impl Workspace {
         None
     }
 
-    /// Hosts the app's main window in a pane. The error also shows in the Apps list.
+    /// Hosts the app's main window in a pane: of `task`'s workspace, if its agent asked. The error
+    /// also shows in the Apps list.
     fn open_app(
         &mut self,
         name: &str,
         axis: Axis,
         new_tab: bool,
+        task: Option<TaskId>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
         // Cleared first: a notice hosting sets (a window found off screen) outlives a success.
         self.error = None;
-        let result = self.try_open_app(name, axis, new_tab, window, cx);
+        let result = self.try_open_app(name, axis, new_tab, task, window, cx);
         if let Err(err) = &result {
             self.error = Some(err.clone());
         }
@@ -7270,6 +7318,7 @@ impl Workspace {
         name: &str,
         axis: Axis,
         new_tab: bool,
+        task: Option<TaskId>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Result<(), String> {
@@ -7285,13 +7334,35 @@ impl Workspace {
                 Err(err) => return Err(err),
             },
         };
+        // An app another agent of the task's call has, any window of it, while they work apart: refused.
+        if let Some(task) = task {
+            let pid = target.window.pid();
+            let mut held = self.hosted.iter().filter(|(_, h)| h.pid == pid);
+            held.try_for_each(|(pane, _)| self.model.apart(*pane, Caller::Task(task)))?;
+        }
         // Already in a pane: go to it (and its tab) instead of doing nothing.
         if let Some((pane, _)) = self.hosted.iter().find(|(_, h)| h.window_id == target.id) {
             let pane = *pane;
-            self.dispatch(Action::Focus { pane }, self.follow_up(), window, cx);
+            // A task's agent finds it in `workspace`: the user stays where they are.
+            if task.is_none() {
+                self.dispatch(Action::Focus { pane }, self.follow_up(), window, cx);
+            }
             return Ok(());
         }
+        if let Some(task) = task {
+            self.model.pane_open_check(task)?;
+            // In front, the user may be typing in it: hosted, it would vanish, then `follow_front_app`
+            // would take them to its pane.
+            if ax::is_frontmost(target.window.pid()) {
+                return Err(format!("{name} is in front, the user may be in it: try again later"));
+            }
+        }
         let hosted = Hosted::new(target)?;
+        if let Some(task) = task {
+            let action = Action::AppHost { task, kind: hosted.kind(), axis };
+            let opened = self.attach(hosted, action, window, cx);
+            return opened.map(drop).ok_or_else(|| format!("{name}: no pane opened: your task's workspace is gone"));
+        }
         self.host_in_new_pane(hosted, axis, new_tab, window, cx);
         Ok(())
     }
@@ -7378,7 +7449,7 @@ impl Workspace {
                             .is_ok()
                 }
                 None => self.with_origin(launch.origin, |this| {
-                    this.open_app(&app.name, launch.axis, launch.new_tab, window, cx).is_ok()
+                    this.open_app(&app.name, launch.axis, launch.new_tab, None, window, cx).is_ok()
                 }),
             });
             self.launched_later = false;
@@ -8665,6 +8736,13 @@ impl Workspace {
         self.model.undo_offer.filter(|offer| tasks(offer.moved))
     }
 
+    /// "Dismissed · Undo" over the task rows of Tasks and Machines.
+    fn task_undo_line(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let notice = self.task_offer()?;
+        let line = self.undo_line("task-undo", notice.moved.title());
+        Some(line.on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx))))
+    }
+
     /// ⌘J: the next task that needs you.
     fn next_task(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::Tick { now: now_ms() }, self.input, window, cx);
@@ -9760,6 +9838,7 @@ impl Workspace {
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
+            Section::Factories => self.render_factories_section(cx).into_any_element(),
             Section::Apps => self.render_applets_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::History => self.render_history_section(cx).into_any_element(),
@@ -9867,7 +9946,11 @@ impl Workspace {
         match &pane.kind {
             Kind::Empty => String::new(),
             Kind::Slot { name, .. } => format!("Slot · {name}"),
-            Kind::Terminal => self.titles.get(&pane.id).cloned().unwrap_or_default(),
+            // One on a machine says so: `~` would read as this Mac's.
+            Kind::Terminal => match self.model.shell_title(pane.id) {
+                Some(machine) => machine,
+                None => self.titles.get(&pane.id).cloned().unwrap_or_default(),
+            },
             // A window with no title says whose it is.
             Kind::App { title, name, .. } if title.is_empty() => name.clone(),
             Kind::App { title, .. } => title.clone(),
@@ -10248,10 +10331,7 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)));
             div().flex().flex_col().gap_2().child(div().px_2().pt_1().text_sm().child(title)).child(new)
         });
-        let notice = self.task_offer().map(|notice| {
-            self.undo_line("task-undo", notice.moved.title())
-                .on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx)))
-        });
+        let notice = self.task_undo_line(cx);
         let sessions = self.render_sessions(listed, cx);
         let hidden = self.hidden_line(cx);
         let list = div().id("tasks").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
@@ -10337,6 +10417,10 @@ impl Workspace {
                             })
                             .when(!renaming, |d| d.children(task_title_cells(task, self.model.briefing().names)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
+                            // The machine it is on; none: this Mac. A long name is cut before the title is.
+                            .children(row.machine.clone().map(|name| {
+                                cut_text(name).max_w(relative(0.35)).text_xs().text_color(rgb(theme::MUTED))
+                            }))
                             // Its builds run slower now, or at full speed by the user's push.
                             .children(row.pace.map(|pace| muted().flex_none().child(pace.word())))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
@@ -11302,6 +11386,8 @@ impl Workspace {
             self.explorer_body(id, root, cx)
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
+        } else if let (Kind::Web { .. }, Some(stop)) = (&pane.kind, self.web.stopped(id)) {
+            self.page_stop_body(Some(id), None, stop, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
             let body = self.web_body(id, url, cx);
             match self.render_local_ask(id, cx) {
@@ -13715,6 +13801,7 @@ impl Render for Workspace {
                 Mark::Repo(_)
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
+                    | Mark::Factory(_)
                     | Mark::Applet(_)
                     | Mark::Skill(_)
                     | Mark::Project(_)
@@ -14485,7 +14572,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 38] = [
+        const TESTS_ONLY: [&str; 39] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -14524,6 +14611,7 @@ mod tests {
             "app_activated",
             "side_rail",
             "ask_bar",
+            "ask_front",
         ];
         // As a word: `pane_record_start` is not `record_start`.
         let word = |text: &str, name: &str| {

@@ -170,11 +170,15 @@ folder as asked, so the core finds the task that waits for it.
   repository whose `origin` is on github.com (`.git/config`). `repos_prs`: `auto` (default),
   `on`, `off`. gh is found in the absolute folders of `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`; a test run uses
   only `OTTOSPACE_GH`, a stand-in.
-- **What runs**, on its own thread, 20 s each, no prompt, no colour, no update check:
+- **What runs**, on its own thread, 20 s each (the open list 90 s), no prompt, no colour, no update check:
   - once, and again after 5 minutes while it fails: `gh auth status --hostname github.com`
   - per repository, in its folder: `git config --get-regexp '^(branch\..*\.remote|remote\..*\.url)$'`,
     `git -C <checkout> rev-parse HEAD` per checkout, then
-    `gh pr list --state open --limit 100 --json number,title,isDraft,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,baseRefName,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,url`
+    `gh pr list --state open --limit 1000 --json number,title,isDraft,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,baseRefName,url`
+  - their checks apart, GitHub giving up (504) on 100 of a busy repository's:
+    `gh pr list --state open --limit 24 --json number,headRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup`,
+    then the same with `--head <branch> --limit 30` for each checkout whose own is not among those, until one fails.
+    A failed read keeps the last of the same commit; one never read is `not_read`
 - **Whose pull request** (`prs::pick`): of the checkout's branch name, and from the repository
   the branch pushes to: its own remote (`branch.<name>.remote`) by `owner/name`, else `origin`,
   and then only a same-repository pull request (`isCrossRepository` false). A fork's pull

@@ -1,15 +1,19 @@
 //! A task filed to start at a time starts then, by ottospace's clock: see
 //! `crate::later` and `docs/ai/later.md` (Waking).
 
+use std::collections::BTreeMap;
+
 use super::room::waits_for_room;
 use super::{Effect, Model, Subject};
 use crate::agents;
 use crate::call::Phase;
 use crate::capture::plain;
+use crate::features::Feature;
 use crate::later::{AT_ONCE, Fired, Later, Runs, Starts, Then, When, Who};
 use crate::notice::{Kind, Notice};
 use crate::runner::RunnerId;
 use crate::tasks::{Task, TaskId};
+use crate::workers::WorkerId;
 
 /// What a due task's time does now.
 #[derive(Clone, Debug, PartialEq)]
@@ -229,8 +233,8 @@ impl Model {
         // By priority, then oldest: a runner's slot goes to the most urgent.
         let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(|task| waits(task, now)).collect();
         waiting.sort_by_key(|task| (task.priority, task.id));
-        // Counted only if one waits: `due` asks on each pass of the shell's loop.
-        let mut room = (!waiting.is_empty()).then(|| self.room()).flatten();
+        // Each machine's, counted only if one waits for it: `due` asks on each pass of the shell's loop.
+        let mut rooms: BTreeMap<Option<WorkerId>, Option<usize>> = BTreeMap::new();
         for task in waiting {
             let passed = self
                 .later
@@ -239,6 +243,16 @@ impl Model {
             if passed {
                 due.push((task.id, Due::Missed(None)));
                 continue;
+            }
+            if let Some(on) = task.machine {
+                // Its machines not read yet (a restart), or their flag off: it waits, never on this Mac instead.
+                if !self.workers_read || !self.features.on(Feature::Workers) {
+                    continue;
+                }
+                if !self.workers.iter().any(|w| w.id == on) {
+                    due.push((task.id, Due::Missed(Some("its machine is gone".into()))));
+                    continue;
+                }
             }
             let armed = self.later_armed(task);
             // In line at a restart: a model only its CLI lists is not known yet, not changed.
@@ -264,16 +278,14 @@ impl Model {
             if !roomy && busy.iter().filter(|r| **r == runner).count() >= AT_ONCE {
                 continue;
             }
-            // A worker's runs elsewhere: it takes no place of this Mac's.
-            if !self.on_worker(&Subject::Task(task.id)) {
-                match &mut room {
-                    Some(0) => {
-                        due.extend((!roomy).then_some((task.id, Due::Line)));
-                        continue;
-                    }
-                    Some(left) => *left -= 1,
-                    None => {}
+            // A place on the machine it runs on: a worker's takes none of this Mac's.
+            match rooms.entry(task.machine).or_insert_with(|| self.room_on(task.machine)) {
+                Some(0) => {
+                    due.extend((!roomy).then_some((task.id, Due::Line)));
+                    continue;
                 }
+                Some(left) => *left -= 1,
+                None => {}
             }
             if !roomy {
                 busy.push(runner);
@@ -352,8 +364,11 @@ impl Model {
             let later_at = later.at();
             let fresh = later.worktree.clone().filter(|_| task.machine.is_none());
             task.later = None;
-            // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
-            task.fresh = fresh.clone();
+            // Kept until git makes it (`worktree_made`): failing, the next Start makes it. A worker's keeps its own,
+            // for a Run here.
+            if task.machine.is_none() {
+                task.fresh = fresh.clone();
+            }
             // Its agent waits for git, or for its members: who was armed is looked at again then.
             let waits = fresh.is_some() || task.board.is_some();
             let (at, now) = (later_at.unwrap_or(self.now), self.later_who(&was));

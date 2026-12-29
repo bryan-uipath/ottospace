@@ -43,6 +43,8 @@ objc2-core-foundation = { version = "0.3", features = ["CFCGTypes"] }
 alacritty_terminal = "0.26"
 # `wait` matches terminal text against a pattern.
 regex = "1"
+# The user's language servers (`language.rs`).
+ottospace-lsp = { path = "../ottospace-lsp" }
 # The trace is written on SIGUSR1: a test's timeout.
 libc = "0.2"
 # GPUI's own errors (a display link it could not make) go to the event log. In the lock already.

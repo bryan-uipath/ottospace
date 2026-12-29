@@ -50,7 +50,8 @@ the reply says why (`Model::apart`, `model/apart.rs`):
 - listed: `workspace` leaves them out, the state gives their id and `withheld`;
 - told: `session_search` finds nothing of a session run in one, the state leaves out heavy and busy programs, the toast
   and the last copy, and its `notice` says only what the request it answers did;
-- a file or page another member has open opens again in a pane of the asker's own.
+- a file or page another member has open opens again in a pane of the asker's own; an app's window is in one pane
+  alone, so `open_app` of one another member has is refused.
 
 Nor does a member act on what is on show (`key`, `sneak`, the picker, `new_tab`, `cycle_tab`, `equalize`, a request that
 names no pane) or on the last act of someone else (`layout_undo`; `task_undo` of another's task): they land wherever

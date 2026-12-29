@@ -626,6 +626,7 @@ Lines no rule reads (`Unknown`), and what becomes of them:
 | Claude | `system.status` | stay `Unknown` (turn events say the same) |
 | Claude | `rate_limit_event` | `Limit`: when the refusing window resets (Resume after a limit) |
 | Claude | `command_lifecycle` with a `wakeup_source` | `WakeOver`: a wake the agent set fired; its time is `Wakes`, from the `tool_use_result` of `ScheduleWakeup` (`scheduledFor`) or a one-off `CronCreate` (`nextFireAt`). Seen in 2.1.356. A repeating schedule's later times are never said: not read |
+| Claude | `system.vcs_state_changed` | stay `Unknown`, quiet: git is read by ottospace itself. Seen in 2.1.358; its fields not recorded |
 | Claude | `system.thinking_tokens` | later an event: a "thinking" indicator (stage 2a) |
 | Codex | `thread.status.changed`, `account.updated`, `remoteControl.status.changed` | stay `Unknown` |
 | Codex | `mcpServer.startupStatus.updated` | later an event: MCP servers on the activity view (stage 2c) |

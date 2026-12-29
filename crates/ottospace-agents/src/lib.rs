@@ -40,7 +40,7 @@ pub struct Untrusted(String);
 
 impl Untrusted {
     /// At most `max` bytes of `text`, cut at a character boundary.
-    pub(crate) fn new(text: &str, max: usize) -> Self {
+    pub fn new(text: &str, max: usize) -> Self {
         let mut end = text.len().min(max);
         while !text.is_char_boundary(end) {
             end -= 1;
@@ -482,6 +482,8 @@ const QUIET: &[&str] = &[
     "system.session_metadata",
     "system.post_turn_summary",
     "system.thinking_tokens",
+    // The checkout's git state changed, e.g. after a commit: ottospace reads git itself.
+    "system.vcs_state_changed",
     // A call still runs, said each 30 s: its row counts the time itself.
     "tool_progress",
     "thread.status.changed",
@@ -769,6 +771,10 @@ mod tests {
         let beat = r#"{"type":"tool_progress","tool_use_id":"toolu_1-heartbeat-0","tool_name":"Bash","parent_tool_use_id":"toolu_1","elapsed_time_seconds":30,"heartbeat":true}"#;
         assert_eq!(claude.read(beat).events, [Event::Unknown { kind: "tool_progress".into() }]);
         assert!(is_quiet("tool_progress"));
+        // SYNTHETIC: only its `subtype` was seen (2.1.358).
+        let vcs = r#"{"type":"system","subtype":"vcs_state_changed","session_id":"s"}"#;
+        assert_eq!(claude.read(vcs).events, [Event::Unknown { kind: "system.vcs_state_changed".into() }]);
+        assert!(is_quiet("system.vcs_state_changed"));
     }
 
     #[test]

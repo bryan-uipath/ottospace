@@ -567,13 +567,13 @@ impl Workspace {
                 let city = self.model.curtain_shown().map(|city| {
                     let name = self.curtain_repo(&city);
                     let turn = c.turn.look(now_ms(), name.chars().count(), crate::dial::calm());
-                    serde_json::json!({ "name": name, "working": city.working, "needs_you": city.needs_you,
+                    serde_json::json!({ "name": name, "working": city.count.working, "waiting": city.count.waiting, "needs_you": city.count.needs_you,
                         "typed": turn.typed, "dark": turn.dark })
                 });
                 let look = rules::board::look(c.listed, c.turn.since, now_ms(), crate::dial::calm());
                 let row = |row: &rules::board::Row| {
-                    let name = self.curtain.names.get(&row.dir);
-                    serde_json::json!({ "name": name, "working": row.working, "needs_you": row.needs_you, "here": row.here })
+                    let name = row.dir.as_ref().and_then(|dir| self.curtain.names.get(dir));
+                    serde_json::json!({ "name": name, "working": row.count.working, "waiting": row.count.waiting, "needs_you": row.count.needs_you, "here": row.here })
                 };
                 let listed = &self.curtain.board.rows;
                 let rows: Vec<_> = listed.iter().map(row).collect();
@@ -634,7 +634,7 @@ impl Workspace {
 
     /// Reads the remote of the shown city's repository, and of each on the board, once, off the main thread.
     fn curtain_name(&mut self, cx: &mut Context<Self>) {
-        let listed = self.curtain.board.rows.iter().map(|row| row.dir.as_str());
+        let listed = self.curtain.board.rows.iter().filter_map(|row| row.dir.as_deref());
         let dirs = self.model.curtain_dir().into_iter().chain(listed);
         let new: Vec<_> = dirs.filter(|dir| !self.curtain.names.contains_key(*dir)).map(String::from).collect();
         for dir in new {

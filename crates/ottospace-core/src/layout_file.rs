@@ -68,6 +68,12 @@ pub struct Layout {
     /// The Agents section's agents folded under their heading, by name in lowercase.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents_folded: Vec<String>,
+    /// The Machines section's workers whose rows show their tasks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines_open: Vec<crate::workers::WorkerId>,
+    /// Those whose Repos are open (null), and the repositories open in them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
     /// The window filled its display (`Action::FillDisplay`): it does again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fill: bool,
@@ -382,6 +388,13 @@ impl Layout {
         if self.agents_folded.len() > MAX_FOLDED || !self.agents_folded.iter().all(|name| folded_name(name)) {
             return Some("it folds too many agents, or one by what is not a name");
         }
+        if self.machines_open.len() > MAX_FOLDED {
+            return Some("it opens too many machines");
+        }
+        let named = |repo: &Option<String>| repo.as_deref().is_none_or(folded_name);
+        if self.machine_repos_open.len() > MAX_FOLDED || !self.machine_repos_open.iter().all(|(_, repo)| named(repo)) {
+            return Some("it opens too many machines' repositories, or one by what is not a name");
+        }
         if self.cameras.len() > MAX_CAMERAS || !self.cameras.iter().all(|camera| folded_path(&camera.folder)) {
             return Some("it keeps too many cameras, or one of what is not a path");
         }
@@ -422,9 +435,11 @@ impl Model {
         // A mark is named by its id for good, if no other mark has it.
         let unique = |uid: &str| plain_uid(uid) && self.marks.list.iter().filter(|mark| mark.uid == uid).count() == 1;
         // A machine's sign-in keeps neither its text (a link, a code) nor its pane: a shell here is not it.
+        // A terminal there keeps an empty pane (`record`), never its text.
         let signing = self.hosts.signing.as_ref().map(|s| s.pane);
+        let there = |pane: PaneId| Some(pane) == signing;
         let histories: Vec<(PaneId, History)> =
-            histories.into_iter().filter(|(pane, _)| Some(*pane) != signing).collect();
+            histories.into_iter().filter(|(pane, _)| !there(*pane) && self.shell_host(*pane).is_none()).collect();
         // The row as kept. A session's space is not: its tabs name none. Nor a
         // workspace the user closed: its tabs are not kept either.
         let closing = |of: &Owner| matches!(of, Owner::Workbook { id } if self.workbooks.closing(*id));
@@ -487,10 +502,10 @@ impl Model {
         // Each tab's record, if the file would read it back.
         let tabs: Vec<(&crate::model::Tab, TabRecord)> = (tabs.filter_map(|(index, tab)| {
             let mut record = self.tab_record(index, cwds, &histories)?;
-            if record.panes.iter().all(|pane| Some(pane.id) == signing) && !record.panes.is_empty() {
+            if record.panes.iter().all(|pane| there(pane.id)) && !record.panes.is_empty() {
                 return None;
             }
-            for pane in record.panes.iter_mut().filter(|pane| Some(pane.id) == signing) {
+            for pane in record.panes.iter_mut().filter(|pane| there(pane.id)) {
                 (pane.kind, pane.cwd) = (RecordKind::Empty, None);
             }
             // A pane the file would not read back is kept as what it can be: no directory, or empty.
@@ -582,7 +597,7 @@ impl Model {
             running: self.running_tasks(),
             snoozed: self.timed_snoozes().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
         };
-        // Not the Calendar, Agents, Projects, Routines, Apps, Skills, Changes or History: a build without it could not read the file back.
+        // Not the Calendar, Agents, Projects, Routines, Factories, Apps, Skills, Changes or History: a build without it could not read the file back.
         let section = self.sidebar().filter(|s| {
             !matches!(
                 s,
@@ -590,6 +605,7 @@ impl Model {
                     | Section::Agents
                     | Section::Projects
                     | Section::Routines
+                    | Section::Factories
                     | Section::Apps
                     | Section::Skills
                     | Section::Changes
@@ -630,6 +646,12 @@ impl Model {
             spaces,
             repos_folded,
             agents_folded,
+            machines_open: self.machines_open.iter().take(MAX_FOLDED).copied().collect(),
+            machine_repos_open: (self.machine_repos_open.iter())
+                .filter(|(_, repo)| repo.as_deref().is_none_or(folded_name))
+                .take(MAX_FOLDED)
+                .cloned()
+                .collect(),
             fill,
             cameras,
             last_comment: Some(self.next_comment).filter(|last| *last > 0),
@@ -691,6 +713,17 @@ impl Model {
         }
         self.repos_folded.clone_from(&layout.repos_folded);
         self.agents_folded.clone_from(&layout.agents_folded);
+        // Before the workers are read, which drops one no longer paired (`prune_open`).
+        for id in &layout.machines_open {
+            if !self.machines_open.contains(id) {
+                self.machines_open.push(*id);
+            }
+        }
+        for open in &layout.machine_repos_open {
+            if !self.machine_repos_open.contains(open) {
+                self.machine_repos_open.push(open.clone());
+            }
+        }
         // A camera out of its clamps (a file edited by hand) is not kept.
         for c in &layout.cameras {
             let view = crate::scene::View {

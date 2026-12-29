@@ -45,10 +45,12 @@ pub enum Feature {
     NetworkUsage,
     /// Only the most urgent tasks' commands at full speed while the Mac is busy (`full_speed`).
     FullSpeed,
+    Language,
+    Factories,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 15] = [
+pub const ALL: [Feature; 17] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -64,6 +66,8 @@ pub const ALL: [Feature; 15] = [
     Feature::TerminalEditor,
     Feature::NetworkUsage,
     Feature::FullSpeed,
+    Feature::Language,
+    Feature::Factories,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -154,6 +158,8 @@ impl Feature {
             Feature::TerminalEditor => "terminal_editor",
             Feature::NetworkUsage => "network_usage",
             Feature::FullSpeed => "full_speed",
+            Feature::Language => "language",
+            Feature::Factories => "factories",
         }
     }
 
@@ -173,7 +179,9 @@ impl Feature {
             | Feature::Apps
             | Feature::TerminalEditor
             | Feature::NetworkUsage
-            | Feature::FullSpeed => Stage::Experimental,
+            | Feature::FullSpeed
+            | Feature::Language
+            | Feature::Factories => Stage::Experimental,
         }
     }
 
@@ -200,12 +208,18 @@ impl Feature {
             Feature::TerminalEditor => "The editor for programs in terminals",
             Feature::NetworkUsage => "Network use in the status bar",
             Feature::FullSpeed => "Full speed by priority",
+            Feature::Language => "Language servers in the editor",
+            Feature::Factories => "Factories",
         }
     }
 
     /// Its own key, if it has one: ⌘⇧K for `side_questions`.
     pub fn key(self) -> Option<&'static str> {
-        (self == Feature::SideQuestions).then_some("⌘⇧K")
+        match self {
+            Feature::SideQuestions => Some("⌘⇧K"),
+            Feature::Language => Some("⌘Y"),
+            _ => None,
+        }
     }
 
     /// What it does, after its title: no name, no key.
@@ -253,6 +267,12 @@ impl Feature {
             Feature::FullSpeed => {
                 "While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed (design: docs/ai/full-speed.md)"
             }
+            Feature::Language => {
+                "What the word at the caret is (vim's `K` too) and where it is defined (F12, `gd`, ⌘-click), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md)"
+            }
+            Feature::Factories => {
+                "The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. They only show: nothing runs yet (design: docs/ai/factories.md)"
+            }
             Feature::Apps => {
                 "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md)"
             }
@@ -281,6 +301,8 @@ impl Feature {
             Feature::TerminalEditor => "feature off: terminal_editor",
             Feature::NetworkUsage => "feature off: network_usage",
             Feature::FullSpeed => "feature off: full_speed",
+            Feature::Language => "feature off: language",
+            Feature::Factories => "feature off: factories",
         }
     }
 }
@@ -416,6 +438,8 @@ mod tests {
             Feature::TerminalEditor,
             Feature::NetworkUsage,
             Feature::FullSpeed,
+            Feature::Language,
+            Feature::Factories,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -449,6 +473,8 @@ mod tests {
                 Feature::TerminalEditor,
                 Feature::NetworkUsage,
                 Feature::FullSpeed,
+                Feature::Language,
+                Feature::Factories,
             ])
         );
         assert_eq!(
@@ -467,10 +493,12 @@ mod tests {
                 .with(Feature::Apps, true)
                 .with(Feature::TerminalEditor, true)
                 .with(Feature::NetworkUsage, true)
-                .with(Feature::FullSpeed, true),
+                .with(Feature::FullSpeed, true)
+                .with(Feature::Language, true)
+                .with(Feature::Factories, true),
             Features::all()
         );
-        let list = " full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " factories,language,full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -522,7 +550,9 @@ mod tests {
                     ("apps", false),
                     ("terminal_editor", false),
                     ("network_usage", false),
-                    ("full_speed", false)
+                    ("full_speed", false),
+                    ("language", false),
+                    ("factories", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -557,7 +587,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

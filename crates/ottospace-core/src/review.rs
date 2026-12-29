@@ -772,7 +772,9 @@ impl Default for Change {
 impl Change {
     /// `head` is checked out now: another than was read before, and the change is asked again.
     pub(crate) fn checked_out(&mut self, head: Option<String>) {
-        let known = self.local.is_some() || self.local_head.is_some();
+        // Read at a commit git could not say: at another than this, for all we know.
+        let read = self.listed_of.is_some() && self.head.is_none();
+        let known = read || self.local.is_some() || self.local_head.is_some();
         if known && self.local_head != head {
             // With no base there is nothing to read again.
             self.moved = !self.asked.is_empty();
