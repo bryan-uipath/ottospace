@@ -135,11 +135,90 @@ fn path(address: &str) -> Option<PathBuf> {
 
 /// The first place a `textDocument/definition` answer names: one, or a list.
 pub fn definition(answer: &Value) -> Option<(PathBuf, Position)> {
-    let place = answer.get(0).unwrap_or(answer);
-    let start = &place["range"]["start"];
-    let count = |name: &str| start[name].as_u64().and_then(|n| usize::try_from(n).ok());
-    let at = Position { line: count("line")?, character: count("character")? };
-    Some((path(place["uri"].as_str()?)?, at))
+    let first = answer.get(0).unwrap_or(answer);
+    Some((path(first["uri"].as_str()?)?, place(&first["range"]["start"])?))
+}
+
+/// What a server offers to finish a word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completion {
+    pub label: String,
+    pub kind: &'static str,
+    pub detail: String,
+    /// What is typed is matched with this.
+    pub filter: String,
+    pub text: String,
+    /// Where `text` goes from, if not the word's start.
+    pub from: Option<Position>,
+}
+
+/// The most of a completion's answer that is kept.
+const OFFERS: usize = 10_000;
+
+/// A `CompletionItemKind`, by its number less one.
+const KINDS: [&str; 25] = [
+    "text",
+    "method",
+    "function",
+    "constructor",
+    "field",
+    "variable",
+    "class",
+    "interface",
+    "module",
+    "property",
+    "unit",
+    "value",
+    "enum",
+    "keyword",
+    "snippet",
+    "color",
+    "file",
+    "reference",
+    "folder",
+    "member",
+    "constant",
+    "struct",
+    "event",
+    "operator",
+    "type",
+];
+
+/// A `textDocument/completion` answer's, in the server's order. Left out: what needs more than its own text (an
+/// import elsewhere in the file, a snippet's stops), and one of several lines or with a control character.
+pub fn completions(answer: &Value) -> Vec<Completion> {
+    let items = answer["items"].as_array().or(answer.as_array());
+    let mut items: Vec<&Value> = items.into_iter().flatten().take(OFFERS).collect();
+    let text = |item: &Value, name: &str| item[name].as_str().map(str::to_string);
+    items.sort_by_cached_key(|item| [text(item, "sortText"), text(item, "label")].map(Option::unwrap_or_default));
+    let read = |item: &Value| {
+        // TypeScript says an import only so until it is asked for the rest.
+        let imports = !item["data"]["autoImport"].is_null();
+        let edits = item["additionalTextEdits"].as_array().is_some_and(|edits| !edits.is_empty());
+        let label = text(item, "label")?;
+        let edit = &item["textEdit"];
+        let typed = text(edit, "newText").or_else(|| text(item, "insertText")).unwrap_or_else(|| label.clone());
+        let plain = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
+        if imports || edits || item["insertTextFormat"] == 2 || !plain(&label) || !plain(&typed) {
+            return None;
+        }
+        let kind = item["kind"].as_u64().and_then(|kind| KINDS.get(usize::try_from(kind).ok()?.checked_sub(1)?));
+        Some(Completion {
+            kind: kind.copied().unwrap_or_default(),
+            detail: text(item, "detail").unwrap_or_default(),
+            filter: text(item, "filterText").unwrap_or_else(|| label.clone()),
+            from: place(&edit["range"]["start"]),
+            text: typed,
+            label,
+        })
+    };
+    items.into_iter().filter_map(read).collect()
+}
+
+/// A `Position` as a server writes it.
+fn place(at: &Value) -> Option<Position> {
+    let count = |name: &str| at[name].as_u64().and_then(|n| usize::try_from(n).ok());
+    Some(Position { line: count("line")?, character: count("character")? })
 }
 
 fn folder(path: &Path) -> Value {
@@ -180,6 +259,7 @@ impl Client {
                     // Without it TypeScript's answers in plain text.
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": {},
+                    "completion": {},
                 },
             },
         });
@@ -516,6 +596,32 @@ mod tests {
         ] {
             assert_eq!(found(none.clone()), None, "{none}");
         }
+    }
+
+    #[test]
+    fn what_needs_more_than_its_own_text_is_not_offered() {
+        let edit = json!({ "newText": "?.a", "range": { "start": { "line": 1, "character": 1 }, "end": {} } });
+        let items = json!([
+            { "label": "tide", "kind": 6, "sortText": "15" },
+            { "label": "a", "kind": 5, "sortText": "11", "filterText": ".a", "insertText": "no", "textEdit": edit },
+            { "label": "imported", "data": { "autoImport": {} } },
+            { "label": "used", "additionalTextEdits": [{}] },
+            { "label": "for", "insertTextFormat": 2, "insertText": "for ($1)" },
+            { "label": "two", "insertText": "a\nb" },
+            { "label": "\u{1b}[2J" },
+            { "kind": 99 },
+        ]);
+        let read = |answer: Value| -> Vec<_> {
+            completions(&answer).into_iter().map(|c| (c.label, c.kind, c.filter, c.text, c.from)).collect()
+        };
+        let row = |label: &str, kind, filter: &str, text: &str, from| {
+            (label.to_string(), kind, filter.to_string(), text.to_string(), from)
+        };
+        let from = Some(Position { line: 1, character: 1 });
+        let offered = [row("a", "field", ".a", "?.a", from), row("tide", "variable", "tide", "tide", None)];
+        assert_eq!(read(items.clone()), offered);
+        assert_eq!(read(json!({ "isIncomplete": false, "items": items })), offered);
+        assert_eq!(read(Value::Null), []);
     }
 
     #[test]

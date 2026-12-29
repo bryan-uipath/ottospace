@@ -20,3 +20,9 @@
 {"until":"state.focused","is":2}
 {"settle":600}
 {"shot":"definition"}
+{"cmd":"key","keys":"g g O","as":"user"}
+{"cmd":"key","keys":"r e","as":"user"}
+{"cmd":"key","keys":"ctrl-space","as":"user"}
+{"until":"language.hover.offers","exists":true}
+{"settle":300}
+{"shot":"completion"}

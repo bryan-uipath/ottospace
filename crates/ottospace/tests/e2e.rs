@@ -33548,6 +33548,50 @@ fn a_words_definition_is_gone_to_and_back_from() {
     assert_eq!(caret(&otto), (2, Some(6)), "on the character clicked");
 }
 
+/// ⌃Space (`language`) lists what may finish the word, under its start; typed on, it narrows; ↓ ↵ or a click
+/// takes one. A client's ⌃Space asks nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_word_is_finished_from_the_language_servers_list() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let home = user_folder("completion", "{}");
+    std::fs::create_dir_all(home.join("harbour/.git")).unwrap();
+    let repo = home.join("harbour").canonicalize().unwrap();
+    let settings = json!({
+        "restore_layout": false,
+        "editor": {"language_servers": {"typescript": tsc}},
+        "language_repos": [repo],
+    });
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let file = repo.join("sail.ts");
+    std::fs::write(&file, "\nconst tide = 1;\nconst timid = 2;\nfunction sail() {}\n").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
+    let (otto, _) = editor_viewer_with("completion", &file, 4, &env);
+    let offers = |o: &Otto, want: &[&str]| {
+        let drawn = o.drawn();
+        let language = &drawn["language"];
+        (language["hover"]["offers"] == json!(want)).then(|| rect_opt(&language["rect"])).flatten()
+    };
+    let cursor = || view(&otto.call(json!({"cmd": "state"})), 2)["cursor"].as_u64().unwrap();
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "ctrl-space"}).to_string())["ok"], false, "a client's");
+    otto.user_key("t ctrl-space");
+    let all = otto.wait_for("the list", |o| offers(o, &["tide", "timid"]));
+    let caret = rect(&caret_shows(&otto, "typed")["viewers"]["2"]["caret_rect"]);
+    assert!(all[1] >= caret[1] + caret[3] && all[0] < caret[0], "under its word: {all:?} {caret:?}");
+    otto.user_key("i");
+    let on = otto.wait_for("typed on", |o| offers(o, &["tide", "timid"]));
+    assert_eq!(on[0], all[0], "it does not move");
+    let reply = otto.user_key("down enter");
+    assert_eq!((reply["language"]["hover"].clone(), cursor()), (Value::Null, "timid".len() as u64));
+    // Clicked: its first row.
+    otto.user_key("space s ctrl-space");
+    let list = otto.wait_for("the next", |o| offers(o, &["sail"]));
+    otto.user_click([list[0] + 30., list[1] + 12.]);
+    assert_eq!(cursor(), "timid sail".len() as u64);
+    otto.user_key("cmd-s");
+    otto.wait_for("saved", |_| std::fs::read_to_string(&file).unwrap().starts_with("timid sail\nconst").then_some(()));
+}
+
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with
 /// counts land in sight; `i` types behind a bar, Esc back; `v` selects both ends; `/` searches. A
 /// client's letter moves nothing.

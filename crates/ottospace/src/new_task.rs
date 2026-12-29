@@ -36,6 +36,22 @@ pub fn tag_color(mark: char) -> theme::Token {
 
 /// Over a new routine's line (the Routines section's +).
 const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires until you arm it.";
+/// `text`, its characters `matched` (by index) stronger.
+pub(crate) fn matched_letters(text: &str, matched: &[usize]) -> impl Iterator<Item = Div> + use<> {
+    let runs = text.chars().enumerate().fold(Vec::<(bool, String)>::new(), |mut runs, (at, c)| {
+        let hit = matched.contains(&at);
+        match runs.last_mut() {
+            Some((was, text)) if *was == hit => text.push(c),
+            _ => runs.push((hit, c.to_string())),
+        }
+        runs
+    });
+    runs.into_iter().map(|(hit, text)| {
+        let part = div().flex_none().child(text);
+        if hit { part.text_color(rgb(theme::TEXT)).font_weight(FontWeight::BOLD) } else { part }
+    })
+}
+
 impl Workspace {
     /// The box's keys. ↵ takes the dropdown's highlighted row, else adds the task and starts
     /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌃↵, while it would wait here, starts it on the machine offered; ⌥⌘N switches between this checkout
@@ -233,18 +249,7 @@ impl Workspace {
         };
         let matched: &[usize] = if said == row.name { &row.matched } else { &[] };
         let dot = agent.then(|| self.model.shown_colour(&row.name).map(|c| crate::home::dot(theme::identity(Some(c)))));
-        let letters = said.chars().enumerate().fold(Vec::<(bool, String)>::new(), |mut runs, (at, c)| {
-            let hit = matched.contains(&at);
-            match runs.last_mut() {
-                Some((was, text)) if *was == hit => text.push(c),
-                _ => runs.push((hit, c.to_string())),
-            }
-            runs
-        });
-        let name = letters.into_iter().map(|(hit, text)| {
-            let part = div().flex_none().child(text);
-            if hit { part.text_color(rgb(theme::TEXT)).font_weight(FontWeight::BOLD) } else { part }
-        });
+        let name = matched_letters(&said, matched);
         div()
             .id(("compose-row", index))
             .h(px(ROW))

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ottospace_lsp::client::{Event, address, definition, hover_text};
+use ottospace_lsp::client::{Event, address, completions, definition, hover_text};
 use ottospace_lsp::known::{Known, RUST, TYPESCRIPT};
 use ottospace_lsp::position::position;
 use ottospace_lsp::server::Server;
@@ -100,6 +100,32 @@ fn typescript_says_where_a_word_is_defined() {
     };
     let text = "import * as b from './b c';\nb.tide;\n";
     asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide;"], "textDocument/definition", right);
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7"]
+fn typescript_finishes_a_word() {
+    let files = [
+        ("tsconfig.json", r#"{"compilerOptions": {"strict": true}}"#),
+        ("a.ts", ""),
+        ("b.ts", "export const tideAway = 1;\n"),
+    ];
+    let project = Project::new("ts-completion", &files);
+    let right = |answer: &Value| {
+        let offered = completions(answer);
+        let of = |label: &str| offered.iter().find(|offer| offer.label == label);
+        // One that may be missing takes the `.` before it; one it would import is not offered.
+        of("tide").is_some_and(|offer| offer.text == "?.tide" && offer.from.is_some_and(|at| at.character == 1))
+            && of("tideAway").is_none()
+    };
+    let text = "o.;\ndeclare const o: { tide: number } | undefined;\nexport {};\n";
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, ";"], "textDocument/completion", right);
+    let right = |answer: &Value| {
+        let offered = completions(answer);
+        offered.iter().any(|offer| offer.label == "tide") && offered.iter().all(|offer| offer.label != "tideAway")
+    };
+    let text = "export {};\nconst tide = 1;\nti;\n";
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "i;"], "textDocument/completion", right);
 }
 
 #[test]

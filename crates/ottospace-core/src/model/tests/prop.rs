@@ -3825,12 +3825,13 @@ const MAKERS: &[Make] = &[
     },
     |g| g.desktop_windows(),
     |g| {
+        use crate::model::completion::Offer;
         use crate::model::language::{Place, Spot, Step};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(9) {
+        Action::Language(match g.rng.below(13) {
             0 | 1 => Step::Hover,
             2 => Step::TurnOn,
             3 => Step::Placed { file, place },
@@ -3840,6 +3841,22 @@ const MAKERS: &[Make] = &[
             7 => {
                 let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
                 Step::Found { ask, said: Ok(Some(Spot { file, line, column, utf16: g.rng.coin() })) }
+            }
+            8 | 9 => Step::Complete,
+            10 => Step::Move { delta: g.rng.below(5) as i32 - 2 },
+            11 => Step::Take { row: g.rng.below(3) },
+            12 => {
+                let offer = |label: &str, from: Option<Spot>| Offer {
+                    label: label.into(),
+                    kind: "",
+                    detail: String::new(),
+                    filter: label.into(),
+                    text: format!("{label}é"),
+                    from,
+                };
+                let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
+                let spot = Spot { file: file.clone(), line, column, utf16: g.rng.coin() };
+                Step::Offered { ask, said: Ok(vec![offer("a", None), offer("let", Some(spot))]) }
             }
             _ => Step::Answer { ask, said: Ok(g.rng.coin().then(|| "text".into())) },
         })

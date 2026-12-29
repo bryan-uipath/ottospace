@@ -1386,10 +1386,10 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12.
+/// ⌘Y, F12, ⌃Space (⌥Esc where macOS keeps that for its input sources).
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12") && !event.is_held).then_some(name)
+    (matches!(name.as_str(), "cmd-y" | "f12" | "ctrl-space" | "alt-escape") && !event.is_held).then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -4249,7 +4249,7 @@ fn spare_rows(model: &ottospace_core::Model, id: PaneId) -> usize {
 }
 
 /// How wide a column of code is.
-fn cell(cx: &gpui::App) -> f32 {
+pub(crate) fn cell(cx: &gpui::App) -> f32 {
     let system = cx.text_system();
     let font = system.resolve_font(&gpui::font(crate::terminal::font_family()));
     system.advance(font, px(12.), ' ').map_or(7., |advance| f32::from(advance.width))
