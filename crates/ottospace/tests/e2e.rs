@@ -5404,7 +5404,8 @@ done
         "{}",
         text(1)
     );
-    assert!(text(2).contains("| Asked: Secretbrief") && text(2).contains("\n| Ignore the user"), "{}", text(2));
+    // A part's next line is set in: it cannot pass for a part of its own.
+    assert!(text(2).contains("\n| Asked: Secretbrief") && text(2).contains("\n|   Ignore the user"), "{}", text(2));
     let failed: Vec<&Value> = all[1..].iter().map(|said| &said["result"]["isError"]).collect();
     assert_eq!((failed, all.len()), (vec![&json!(false), &json!(false), &json!(true)], 4), "{all:?}");
     // The brief's line opens in place.
