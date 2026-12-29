@@ -440,17 +440,19 @@ impl Workspace {
         };
         let groups = [group(name, 0..theirs), group(name.map(|_| "Yours"), theirs..apps.len())];
         let list = div().id("applets").flex_1().flex().flex_col().p_2().overflow_y_scroll();
-        let list = list.drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED))).on_drop(
-            cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
-                if let Some(path) = dropped.paths().first().and_then(|path| path.to_str()) {
-                    this.dispatch(Action::AppletBring { path: path.into() }, this.input, window, cx);
-                    cx.notify();
-                }
-            }),
-        );
+        let list = list
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED)))
+            .on_drop(cx.listener(|this, dropped, window, cx| this.applet_dropped(dropped, window, cx)));
         let list = list.track_scroll(&self.list_scroll).children(empty).children(groups.into_iter().flatten());
-        let list = self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED).min_h(px(0.));
-        div().flex_1().min_h_0().flex().flex_col().child(list)
+        self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED)
+    }
+
+    /// A file dropped on the section or its dialog: brought in as an app.
+    fn applet_dropped(&mut self, dropped: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = dropped.paths().first().and_then(|path| path.to_str()) {
+            self.dispatch(Action::AppletBring { path: path.into() }, self.input, window, cx);
+            cx.notify();
+        }
     }
 
     /// The section's +: the New app dialog, while what the app should do is typed (`MarkInput::Applet`).
@@ -465,7 +467,7 @@ impl Workspace {
         let field = self.render_field_of("applet", "What should it do? e.g. a tea timer", cx);
         // As tall as its words, to three rows (`render_field_of`).
         let field = ui::dialog::text_box(true).w_full().h_auto().py(px(theme::SPACE_1_5)).child(field);
-        let file = "Or an HTML file: its path, or paste one copied in Finder. Yours stays as it is.";
+        let file = "Or an HTML file: its path, or drop or paste it here. Yours stays as it is.";
         let file = div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::MUTED)).child(file);
         let state = if blank { ui::State::Disabled } else { ui::State::Rest };
         let create = ui::dialog::action("new-app-create", ui::Button::Primary("Create app".into()), &["↵"], state);
@@ -480,6 +482,9 @@ impl Workspace {
             ui::dialog::actions(None, None, vec![create.into_any_element()]),
         );
         let backdrop = crate::dialog::backdrop("new-app-backdrop", ui::dialog::DIM, Action::MarkCancel, cx);
+        // It covers the section: a file dropped anywhere is the dialog's.
+        let backdrop =
+            backdrop.on_drop(cx.listener(|this, dropped, window, cx| this.applet_dropped(dropped, window, cx)));
         Some(backdrop.flex().items_center().justify_center().child(panel))
     }
 
@@ -494,7 +499,15 @@ impl Workspace {
         let rows: Vec<serde_json::Value> = self.model.applets.listed.iter().enumerate().map(row).collect();
         let ready: Vec<PaneId> =
             self.applets.ready.iter().copied().filter(|pane| self.model.pane(*pane).is_some()).collect();
-        serde_json::json!({ "on": self.model.applets.on, "rows": rows, "ready": ready, "design": self.design_json() })
+        // The New app dialog's buttons, for a test: sneak mode labels nothing while a field has the keys.
+        let new = matches!(self.model.mark_input, Some(MarkInput::Applet { .. }));
+        let new = (new && std::env::var_os("OTTOSPACE_E2E").is_some()).then(|| {
+            let at = |id| self.controls.bounds(id).map(rect);
+            serde_json::json!({ "create": at("new-app:create"), "close": at("new-app:close") })
+        });
+        serde_json::json!({
+            "on": self.model.applets.on, "rows": rows, "ready": ready, "design": self.design_json(), "new": new
+        })
     }
 }
 

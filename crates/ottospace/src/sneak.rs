@@ -646,8 +646,6 @@ impl Workspace {
                 }
                 None
             }
-            ("new-app", "create") => Some(Action::MarkSubmit),
-            ("new-app", _) => Some(Action::MarkCancel),
             ("routines-empty", "add") => {
                 self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
