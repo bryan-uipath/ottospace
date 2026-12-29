@@ -224,7 +224,7 @@ web_eval {"pane":4,"expression":"await fetch(\"/api/me\").then(r => r.status)"}
   `app_look` gives the picture. One read and one look a second per pane: a second
   one waits its turn (up to 3 do), so never sleep between them. "no page open": a page
   opens once its pane is on show; after that your use keeps it live behind, so never ask the user to
-  come back to it for that.
+  come back to it for that. "the page crashed": `web_go` loads it again (`workspace` marks its pane `crashed`).
 - **Act** (See and act): name a `ref` of your last `app_read` of that pane, and read again after: it may
   have changed. `app_press` and `app_set` are for apps, `web_*` for pages. Never a password field:
   ask the user to type it. `status`: what you are doing, in a few words, beside your cursor on that

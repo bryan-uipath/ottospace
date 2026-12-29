@@ -51,7 +51,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
   test run's worker says it uses, in place of the machine's: whether it is offered a task does not hang on it. The state's `machines.workers[].worktrees`
-  (`list`, `reading`, `why`: a paired machine's, once its row was opened) is a test run's alone.
+  (`list`, `reading`, `why`: a paired machine's, once its Repos were opened) is a test run's alone.
   The state's `machines.hosts` (`providers`: each `name`, its
   `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access`, `remove` or `tree`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `desktops` (each desktop's pane: `up`, or why not; never its address), `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
@@ -135,6 +135,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   (`chromium-relaunch`; a test run only quits).
 - `OTTOSPACE_E2E_WEB_SPACES` (`127.0.0.1:38931=public`, read only under `OTTOSPACE_E2E`): that server's pages
   are the internet's to Chromium, so their requests to this Mac ask first (Local Network Access).
+- `OTTOSPACE_E2E_WEB_NAMES` (`framed.test=127.0.0.1,lan.test=10.255.255.1`, read only under `OTTOSPACE_E2E`):
+  made-up names, and what looking each up answers for a step of a task's page (`web::look_up`). Chromium finds each on
+  this Mac, so a test's server sees a request that should have been refused.
 - `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `macos.yml` and `reliability.yml` alone): the runner cannot
   draw the page at 60 Hz, so its two timing tests measure against a short transcript's scroll there
   (`slow_page`). Unset, 60 Hz's limits hold.
@@ -145,7 +148,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   renderer skips taking WebRTC out, as an eval that runs nothing would. Unconfirmed, it quits before
   the page's first script with status 77 (`WEBRTC_EXIT`), and the page says it stopped for safety
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
-  unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
+  unmarked page would draw. The state's `page_stops` lists each page whose renderer ended
   (`pane`, null the drawer's; `stop`: `webrtc`, `crashed` or `silent`; `reload`; `end`), never its address.
 - `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page, and Ask's, are not opened
   while it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.
@@ -202,7 +205,7 @@ By one gate (`control::test_refusal`).
   it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
   stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
   `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
-  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows, as ↵ on an answer; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` and `later` its × and Finish in background while it asks; `slip`: the web
+  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows, as ↵ on an answer; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` its ×; `slip`: the web
   build's page drawing it, `shown`, the `step` painted, and its `box`, lines and controls by name,
   never words; a test run draws it in the window, never a float panel) are null outside a test run. Outside a test run only the user asks.
 - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city

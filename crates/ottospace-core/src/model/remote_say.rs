@@ -420,7 +420,7 @@ impl Model {
             rows.reverse();
             input.push_str(&fence("conversation", &rows.join("\n")));
         }
-        // A moved ask's own task is no one's to message: its agent would hide its Send.
+        // A kept ask's own task is no one's to message: its agent would hide its Send.
         let asks = |task: &crate::tasks::Task| self.dispatches.iter().any(|d| d.task == task.id);
         let open = self.task_inbox().into_iter().filter(|(group, task)| *group != Group::Done && !asks(task));
         let row = |(_, task): (Group, &crate::tasks::Task)| {

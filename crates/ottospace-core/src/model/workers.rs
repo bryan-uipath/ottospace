@@ -15,6 +15,7 @@ impl Model {
     fn prune_open(&mut self) {
         let here: Vec<WorkerId> = self.workers.iter().map(|w| w.id).collect();
         self.machines_open.retain(|id| here.contains(id));
+        self.machine_repos_open.retain(|(id, _)| here.contains(id));
         self.trees.retain(|id, _| here.contains(id));
     }
 
@@ -281,9 +282,9 @@ impl Model {
                     self.machines_open.retain(|w| *w != worker);
                 } else if self.workers.iter().any(|w| w.id == worker) {
                     self.machines_open.push(worker);
-                    self.read_trees(worker, effects);
                 }
             }
+            Action::MachineRepos { worker, repo } => self.fold_repos(worker, repo, effects),
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
             Action::WorkerSaid { worker, said } => {
@@ -1671,6 +1672,37 @@ pub(super) mod tests {
         assert_eq!(went(&m, "fix the build"), None, "room here");
         load(&mut m, 95, Origin::System);
         assert_eq!(went(&m, "fix the build").as_deref(), Some("atlas"));
+        // Made a task before any answer: to it only on their yes too, and the answer, late, takes no part.
+        let answers = |id, answer: &str| {
+            Action::AskBarRouted { id, answer: Ok(answer.into()), given: Default::default() }.sent_by(Origin::System)
+        };
+        m.update(Action::AskBarSubmit { text: "fix the build in app".into() }.sent_by(Origin::User));
+        m.update(answers(1, r#"{"do":"reply","text":"Which one?"}"#));
+        m.ask_bar_listen();
+        m.update(Action::AskBarSubmit { text: "the nightly one".into() }.sent_by(Origin::User));
+        let make = Action::AskBarOffer { ask: 2, offer: super::super::ask_bar::Offer::Task };
+        assert_eq!(m.update(make.sent_by(Origin::User)), []);
+        m.update(answers(2, "{}"));
+        // All it sends is seen before the yes, and none of it is called the dispatcher's.
+        let lines = m.ask_slip().unwrap().lines;
+        let all = |line: &crate::board::Line| line.text.contains("fix the build") && line.text.contains("nightly one");
+        assert!(lines.iter().any(all), "{lines:?}");
+        assert!(lines.iter().any(|line| line.text == crate::dispatch::UNANSWERED), "{lines:?}");
+        assert!(lines.iter().all(|line| line.quiet != "its words, not yours"), "{lines:?}");
+        m.ask_bar_keep(&mut Vec::new());
+        let kept = m.dispatches[0].clone();
+        assert_eq!(kept.answered, None);
+        assert!(matches!(&kept.proposal, Some(Decision::NewTask { machine: Some(m), .. }) if m == "atlas"));
+        m.update(Action::AskTaskAnswer { task: kept.task, send: true }.sent_by(Origin::User));
+        m.update(Action::AskTaskFiled { ask: 2, task: kept.task }.sent_by(Origin::System));
+        let mut rows = Vec::new();
+        m.dispatch_rows(&Subject::Task(kept.task), &crate::transcript::Transcript::default(), &mut rows);
+        assert!(
+            matches!(&rows[..], [crate::chat_page::Row::Board { board, .. }] if board.meta == "your words"),
+            "{rows:?}"
+        );
+        (m.ask_bar, m.dispatches) = (None, Vec::new());
+        m.tasks.list.retain(|task| task.id != kept.task);
         for kept in [
             "fix the build here",
             "fix the build, not on atlas",

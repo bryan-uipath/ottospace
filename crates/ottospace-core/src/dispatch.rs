@@ -11,6 +11,9 @@ use crate::model::remote_say::{Context, Decision};
 use crate::tasks::Task;
 use crate::transcript::clean;
 
+/// `Asked::why` of one made a task before its answer: ottospace's words.
+pub const UNANSWERED: &str = "You made it a task before it answered.";
+
 /// The most bytes kept of what the dispatcher was given, and of its answer.
 pub const GIVEN_MOST: usize = 24_000;
 pub const ANSWER_MOST: usize = 8_000;
