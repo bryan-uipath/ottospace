@@ -17,7 +17,7 @@ use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, settings, theme};
 
 use crate::look::rgb;
-use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, web, well};
+use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, ui, web, well};
 
 mod design;
 
@@ -440,12 +440,6 @@ impl Workspace {
         };
         let groups = [group(name, 0..theirs), group(name.map(|_| "Yours"), theirs..apps.len())];
         let list = div().id("applets").flex_1().flex().flex_col().p_2().overflow_y_scroll();
-        let typing = matches!(self.model.mark_input, Some(MarkInput::Applet { .. })).then(|| {
-            let field = self.render_field_of("applet", "What should it do? Or an HTML file", cx);
-            let line =
-                div().flex_none().mt_2().mx_2().px_2().py_0p5().rounded_md().border_1().border_color(rgb(theme::MARK));
-            line.text_size(px(13.)).child(field)
-        });
         let list = list.drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED))).on_drop(
             cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
                 if let Some(path) = dropped.paths().first().and_then(|path| path.to_str()) {
@@ -456,8 +450,37 @@ impl Workspace {
         );
         let list = list.track_scroll(&self.list_scroll).children(empty).children(groups.into_iter().flatten());
         let list = self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED).min_h(px(0.));
-        // The line stays over the rows, however far they are scrolled.
-        div().flex_1().min_h_0().flex().flex_col().children(typing).child(list)
+        div().flex_1().min_h_0().flex().flex_col().child(list)
+    }
+
+    /// The section's +: the New app dialog, while what the app should do is typed (`MarkInput::Applet`).
+    pub(crate) fn render_new_app(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let Some(MarkInput::Applet { text }) = &self.model.mark_input else { return None };
+        let blank = text.text().trim().is_empty();
+        let live = |el: gpui::Stateful<gpui::Div>, id: &'static str, action: Action, cx: &mut Context<Self>| {
+            el.child(self.controls.mark(id)).on_click(
+                cx.listener(move |this, _, window, cx| drop(this.dispatch(action.clone(), this.input, window, cx))),
+            )
+        };
+        let field = self.render_field_of("applet", "What should it do? e.g. a tea timer", cx);
+        // As tall as its words, to three rows (`render_field_of`).
+        let field = ui::dialog::text_box(true).w_full().h_auto().py(px(theme::SPACE_1_5)).child(field);
+        let file = "Or an HTML file: its path, or paste one copied in Finder. Yours stays as it is.";
+        let file = div().text_size(px(theme::TEXT_XS)).text_color(rgb(theme::MUTED)).child(file);
+        let state = if blank { ui::State::Disabled } else { ui::State::Rest };
+        let create = ui::dialog::action("new-app-create", ui::Button::Primary("Create app".into()), &["↵"], state);
+        let create = live(create, "new-app:create", Action::MarkSubmit, cx);
+        let close = ui::dialog::close("new-app-close", ui::State::Rest);
+        let panel = ui::dialog::frame(
+            ui::dialog::FORM,
+            "New app",
+            Some("An agent makes its first version, in a pane of its own.".into()),
+            live(close, "new-app:close", Action::MarkCancel, cx),
+            Some(div().child(field).child(file)),
+            ui::dialog::actions(None, None, vec![create.into_any_element()]),
+        );
+        let backdrop = crate::dialog::backdrop("new-app-backdrop", ui::dialog::DIM, Action::MarkCancel, cx);
+        Some(backdrop.flex().items_center().justify_center().child(panel))
     }
 
     /// The section as the state gives it: never a name, only whether each row is broken and where it

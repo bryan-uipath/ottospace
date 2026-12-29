@@ -40503,10 +40503,28 @@ done
     });
     otto.click(at(add, 0.5, 0.5), 1);
     assert_ne!(otto.call(json!({"cmd": "state"}))["mode"], "mark", "a client makes no app");
+    // The New app dialog, centred: a press beside it, × and Esc close it; one in it does not.
+    let mode = || otto.call(json!({"cmd": "state"}))["mode"].clone();
+    let closes: [&dyn Fn(); 3] = [
+        &|| drop(otto.user_click([700., 60.])),
+        &|| drop(otto.user_click(at(otto.control("new-app:close"), 0.5, 0.5))),
+        &|| drop(otto.user_key("escape")),
+    ];
+    for close in closes {
+        otto.user_click(at(add, 0.5, 0.5));
+        let create = otto.control("new-app:create");
+        assert!(create[0] > 500., "over the panes, not in the section: {create:?}");
+        otto.user_click(at(create, 0.5, 0.5));
+        assert_eq!(mode(), "mark", "no words: it stays");
+        close();
+        assert_ne!(mode(), "mark");
+        assert_eq!(otto.control_opt("new-app:create"), None);
+        assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"], "apps", "its section stays");
+    }
     otto.user_click(at(add, 0.5, 0.5));
     otto.user_key("a space t e a space t i m e r");
-    assert_eq!(otto.call(json!({"cmd": "state"}))["mode"], "mark");
-    otto.user_key("enter");
+    assert_eq!(mode(), "mark");
+    otto.user_click(at(otto.control("new-app:create"), 0.5, 0.5));
     let made = |what: &str, apps: usize| {
         otto.wait_for(what, |o| {
             let bar = o.call(json!({"cmd": "state"}))["apps_bar"].clone();

@@ -2407,7 +2407,7 @@ it to see a change made elsewhere. An app's pane is not restored after a restart
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
 pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
-**Make one.** + in the section's header opens a line: say what it should do, ↵. Or name an HTML file there (its path,
+**Make one.** + in the section's header opens the New app dialog: say what it should do, ↵ (Esc leaves). Or name an HTML file there (its path,
 typed, or ⌘V of a file copied in Finder), or drop it on the section: a copy of it becomes an app, yours stays as it
 was. Either way the app gets a folder of its own and opens in Design (below), your `claude` already on its first
 version; Keep makes it the app. Leave before it is made and pointing at it again (below) asks again (until Taloplex
