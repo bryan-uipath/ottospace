@@ -134,7 +134,7 @@ ottospace            # opens on the Repos list
 | Type in the app | Click its pane. The status bar turns `APP`; Taloplex keys stop |
 | Scroll the app | Wheel or trackpad over its pane: it enters the app (`APP`), as a click does, and the scroll reaches it |
 | Come back | Click Taloplex itself, or F18 |
-| Say anything (Ask) | ⌘⌘, talk, ↵ asks, ⌘⌘ again adds more, Esc cancels, from any app: a task starts at once in a new worktree ("later": only filed), "idea: …" is kept in your notes, "remind me to …" is a to-do there (Undo on the card), "hide the Dock", "Slack left, Chrome right", "bring Slack back" or "split this pane" is done here, while it asks, Make it a task (a click) starts your words at once; ⌘⌘ on an answer replies, ↵ makes it a task (the button shows ↵ while it does: not over a terminal, a page, a file or a message begun); ↵ sends its proposal, Esc drops or closes the card (from another app: ⌘↵, ⌥Esc); a message or new task left alone moves to Needs you (⌘J), any other proposal is dropped (left from another app, it asks again when you are back) |
+| Say anything (Ask) | ⌘⌘, talk, ↵ asks, ⌘⌘ again adds more, Esc cancels, from any app: a task starts at once in a new worktree ("later": only filed), "idea: …" is kept in your notes, "remind me to …" is a to-do there (Undo on the card), "hide the Dock", "Slack left, Chrome right", "bring Slack back" or "split this pane" is done here, while it asks, Make it a task (a click) starts your words at once; ⌘⌘ on an answer replies, ↵ makes it a task (the button shows ↵ while it does: not over a terminal, a page, a file or a message begun); ↵ sends its proposal, Esc drops or closes the card (from another app: ⌘↵, ⌥Esc); a message, new task, idea or to-do left alone moves to Needs you (⌘J), any other proposal is dropped (left from another app, it asks again when you are back) |
 | Give the window back to macOS | Come back to Taloplex first, then ⌘W on its pane: the window returns to where it was |
 | Find a window lost off screen | `ottospace rescue` in a terminal, or Developer ▸ Bring All Windows Back |
 
@@ -191,6 +191,7 @@ Key Counts forgets it.
 | Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`New branch` is the default; ⌥⌘N for the checkout you are in, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
 | Start a task on a branch that is there | ⌘N, click where (the repository's name), `Existing branch`, the branch: in its checkout, or a worktree made for it; its top row changes the repository |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵. It keeps the worktree choice for when you start it |
+| Start a task elsewhere while this Mac is at its limit | ⌘N, type a line, ⌃↵, or the box's **Start on** button: on the machine it offers. ↵ puts it in line here |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
 | See what ↵ will do, and the tags | The pickers say who and where; "?" or ⌘/ shows the tags, ⌘/ again every key |

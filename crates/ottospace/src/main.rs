@@ -3008,11 +3008,14 @@ impl Workspace {
                 | Action::TaskFromLine { .. }
                 | Action::ComposeSubmit { .. }
                 | Action::ComposeEnter
+                | Action::ComposeThere
                 | Action::SessionAdopt { .. }
         );
         // So is a capture. And what is open is read again just before a draft is added.
         let captures = matches!(action, Action::CaptureStart { .. });
-        if matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter) && self.model.capture.is_some() {
+        if matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere)
+            && self.model.capture.is_some()
+        {
             self.model.update(Action::CaptureFacts { facts: self.pane_facts() }.sent_by(Origin::System));
         }
         let row = matches!(action, Action::RowSnooze { .. } | Action::RowHold { .. } | Action::RowDismiss { .. });
@@ -3025,7 +3028,7 @@ impl Workspace {
         }
         let name = trace::name(&action);
         // The centred box: where it was, for its ghost once it leaves.
-        let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
+        let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter | Action::ComposeThere));
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
@@ -6954,6 +6957,7 @@ impl Workspace {
                     "compose-edge",
                     "compose-tags",
                     "compose-start",
+                    "compose-there",
                     "compose-call",
                     "picker:#",
                     "picker:>",

@@ -218,7 +218,7 @@ come first.
    may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then (⌘↵ while it
    listens too), and ⌘⌘ always listens at once: over an ask waiting or a proposal, for more of it, both
    asked as one on ↵, Esc going back to it. A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
-   a message or new task unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying
+   a message, new task, idea or to-do unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying
    so; any other (a window, a setting, a command) is stale by then: dropped, a notice saying what was not done. Unanswered while another app
    was in front (`Action::AskFront`), it is asked again as the user comes back, within 10 minutes (`BACK_MS`; later the
    notice alone, nothing if done since), ↵ and Esc its only where they do nothing else; a kept one's notice is said again. Ask takes no key while other

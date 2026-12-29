@@ -2186,6 +2186,7 @@ const MAKERS: &[Make] = &[
     |_| Action::ComposeFolderClear,
     |g| Action::ComposeWorktree { new: g.rng.pick(&[None, Some(true), Some(false)]) },
     |_| Action::ComposeHere,
+    |_| Action::ComposeThere,
     // Every mark a cap types, and one no cap does.
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
@@ -4752,6 +4753,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::SessionAdopt { .. }
             | Action::ComposeSubmit { .. }
             | Action::ComposeEnter
+            | Action::ComposeThere
             | Action::BugSend { .. }
             | Action::TaskFromLine { .. }
             | Action::OpenRepo { .. }
@@ -7441,14 +7443,14 @@ impl Run {
         // ↵ or ⇧↵ while the dropdown shows rows files nothing: no half-typed tag starts an agent.
         // Unless the word is whole: its row spelled out, or a folder's end (none highlighted).
         let takes = match (&action, m.dropdown().filter(|menu| !menu.rows.is_empty())) {
-            (Action::ComposeSubmit { open: false } | Action::ComposeEnter, Some(menu)) => {
+            (Action::ComposeSubmit { open: false } | Action::ComposeEnter | Action::ComposeThere, Some(menu)) => {
                 !menu.selected.map_or(!menu.stale, |row| m.taking(row).is_some() && !m.changes(row))
             }
             _ => false,
         };
         // So does ↵ in a picker's list: it takes the row.
         let takes = takes
-            || (matches!(action, Action::ComposeSubmit { open: false } | Action::ComposeEnter)
+            || (matches!(action, Action::ComposeSubmit { open: false } | Action::ComposeEnter | Action::ComposeThere)
                 && m.picker_menu().is_some());
         // While the bar asks before discarding, ↵ is the answer: it files nothing.
         let answers = m.capture.as_ref().is_some_and(|draft| draft.asked);
@@ -8396,7 +8398,13 @@ impl Run {
             let bound = origin == Origin::User
                 && matches!(was, Owner::Workbook { .. })
                 && matches!(now, Owner::Task { id } if !task_ids.contains(id))
-                && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::TaskFromLine { .. });
+                && matches!(
+                    action,
+                    Action::ComposeSubmit { .. }
+                        | Action::ComposeEnter
+                        | Action::ComposeThere
+                        | Action::TaskFromLine { .. }
+                );
             // Its space gone (a task, a workspace), a tab is the workspace's the task was bound
             // to, else the workspace selected last's. Never Home's (`check`).
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
@@ -8456,7 +8464,10 @@ impl Run {
         if joined_now.iter().any(|id| !joined_before.iter().any(|(_, was)| was == id)) {
             let starts = matches!(
                 action,
-                Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
+                Action::ComposeSubmit { open: true }
+                    | Action::ComposeEnter
+                    | Action::ComposeThere
+                    | Action::TaskFromLine { open: true, .. }
             );
             let undone = matches!(action, Action::TaskUndo | Action::ListUndo);
             ensure!(
@@ -8491,7 +8502,10 @@ impl Run {
             // ⇧↵ (`open: false`) binds nothing.
             let starts = matches!(
                 action,
-                Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
+                Action::ComposeSubmit { open: true }
+                    | Action::ComposeEnter
+                    | Action::ComposeThere
+                    | Action::TaskFromLine { open: true, .. }
             );
             let undone = matches!(
                 action,
@@ -9944,10 +9958,18 @@ impl Run {
                         );
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
-                // An idea kept from Ask: the user's words, or the dispatcher's answer to them.
+                // An idea kept from Ask: the user's words or Send, or the dispatcher's answer to them.
                 Effect::AskIdea { text, .. } => {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
-                    let said = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
+                    let sent = matches!(
+                        action,
+                        Action::AskBarSubmit { .. }
+                            | Action::AskBarConfirm
+                            | Action::AskBarKey { enter: true, .. }
+                            | Action::AskBarAnswer { send: true, .. }
+                            | Action::AskTaskAnswer { send: true, .. }
+                    );
+                    let said = origin == Origin::User && sent;
                     ensure!((said || said_to_ask || answered) && !text.is_empty(), "{origin:?} kept an idea")
                 }
                 // A to-do of Ask's: added as an idea is, taken back by the user's Undo alone.
@@ -10357,8 +10379,8 @@ impl Run {
                     );
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
                     // Only the user's own ↵ with a time on the clock arms one more.
-                    let files =
-                        origin == Origin::User && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter);
+                    let files = origin == Origin::User
+                        && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere);
                     ensure!(
                         arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"
@@ -10595,7 +10617,10 @@ impl Run {
                     let boxed = *fresh
                         && matches!(
                             action,
-                            Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::BugSend { .. }
+                            Action::ComposeSubmit { open: true }
+                                | Action::ComposeEnter
+                                | Action::ComposeThere
+                                | Action::BugSend { .. }
                         )
                         && m.making.iter().any(|w| w.asked == *path && !task_ids.contains(&w.task));
                     // Or Undo of a Done that removed the task's own: back on its branch.
@@ -10882,6 +10907,7 @@ impl Run {
                                     | Action::ComposeAccept { .. }
                                     | Action::ComposeComplete
                                     | Action::ComposeEnter
+                                    | Action::ComposeThere
                                     | Action::ComposeSubmit { .. }
                             ),
                         "{origin:?}'s {action:?} started the pen"
@@ -12620,6 +12646,20 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// An idea not written waits in a task: the user's Send there keeps it.
+#[test]
+fn an_idea_not_kept_is_sent_again_from_its_task() {
+    let projects =
+        Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: Some(("/raw/ideas".into(), vec![])) };
+    replay(&[
+        Action::AskIdeaFiled { ask: 0, text: "a made-up idea".into(), filed: Err("no room".into()) }
+            .sent_by(Origin::System),
+        projects.into(),
+        Action::AskTaskAnswer { task: 1, send: true }.into(),
+    ])
+    .unwrap();
+}
 
 /// A dictation kept with nothing heard says so once its mic has closed, which the shell tells.
 #[test]

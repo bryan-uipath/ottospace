@@ -880,7 +880,7 @@ pub fn material_file(id: TaskId, file: &str) -> Option<(&str, u32)> {
     materials_dir(id, word).map(|_| (dir, number.parse().ok())).and_then(|(dir, n)| Some((dir, n?)))
 }
 
-fn default_priority() -> u8 {
+pub(crate) fn default_priority() -> u8 {
     3
 }
 

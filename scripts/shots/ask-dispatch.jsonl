@@ -1,6 +1,7 @@
 # What Ask made, on its card (the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a
 # task started in a new worktree (`started`), an idea kept (`idea`), a to-do added (`todo`), a question with its choices (`choices`),
-# nothing to do, still a task on a click (`nothing`); an ask that waits (`asking`), made a task by a click (`made`).
+# nothing to do, still a task on a click (`nothing`), a to-do in the dispatcher's words left unanswered (`left`,
+# then `kept`), and its task (`task`); an ask that waits (`asking`), made a task by a click (`made`).
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
 {"commit":"repos/app"}
 {"cmd":"split","kind":"empty"}
@@ -34,3 +35,14 @@
 {"until":"ask_bar.said","is":"Started tidy the made-up settings page"}
 {"settle":1400}
 {"shot":"made"}
+{"cmd":"ask_bar","text":"the plants look thirsty, put that on my list"}
+{"until":"ask_bar.keys.send","is":true}
+{"settle":600}
+{"shot":"left"}
+{"settle":30500}
+{"shot":"kept"}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"settle":600}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"settle":1400}
+{"shot":"task"}
