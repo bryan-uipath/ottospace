@@ -24196,6 +24196,59 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `max_running_tasks`: ↵ to an idle task while as many run waits under Later and is sent by itself once one ends;
+/// ⌘↵ with words sends at once, never Done.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_reply_over_the_most_that_run_waits_for_room_and_command_enter_does_not() {
+    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
+    let init =
+        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
+    let said = format!(
+        r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Done."}}]}}}}"#
+    );
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#.to_string();
+    let fixtures = [
+        ("turn1.jsonl", [init, said.clone(), done.clone()].join("\n")),
+        ("turn2.jsonl", [said.clone(), done.clone()].join("\n")),
+        ("turn3.jsonl", [said, done].join("\n")),
+    ];
+    let (root, record, env) = native_setup("reply-room", &fixtures, &[]);
+    let home = env.iter().find(|(key, _)| *key == "OTTOSPACE_HOME").map(|(_, home)| home.to_string()).unwrap();
+    let file = std::path::Path::new(&home).join("settings.json");
+    let mut settings: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    settings["max_running_tasks"] = json!({"working": 1});
+    std::fs::write(&file, settings.to_string()).unwrap();
+    let otto = launch_env("reply-room", &env);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
+    let idle = |o: &Otto| chat(o)["transcript"]["turn"].is_null();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "plan the week >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    otto.wait_for("the first reply", |o| (idle(o) && chat(o)["replies"].as_array()?.len() == 1).then_some(()));
+    // Another at work takes the one place.
+    otto.call(json!({"cmd": "task_new", "line": "other work"}));
+    otto.call(json!({"cmd": "task_set_state", "id": 2, "state": "running"}));
+    otto.user_click(at(otto.control("talk"), 0.5, 0.5));
+    let mine = otto.user_key("a l p h a enter")["drawer"]["native"]["chats"]["1"].clone();
+    assert_eq!((&mine["lined"], &mine["queued"], &mine["draft_chars"]), (&json!(true), &json!(1), &json!(0)), "{mine}");
+    assert!(!stdin().contains("alpha"));
+    let state = otto.call(json!({"cmd": "state"}));
+    let later = state["tasks_bar"]["sections"].as_array().unwrap().iter().find(|s| s["heading"] == "later").cloned();
+    assert_eq!(later.unwrap()["rows"][0]["fact"], "next in line");
+    // ⌘↵ takes it along, over the limit.
+    otto.user_key("n o w cmd-enter");
+    otto.wait_for("sent as one", |o| (stdin().contains(r#""alpha\n\nnow""#) && idle(o)).then_some(()));
+    otto.user_key("b e t a enter");
+    assert!(chat(&otto)["lined"] == true && !stdin().contains("beta"));
+    otto.call(json!({"cmd": "task_set_state", "id": 2, "state": "needs_you"}));
+    otto.wait_for("sent once there is room", |o| (stdin().contains("beta") && chat(o)["lined"] == false).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// An image on the clipboard (the test's stand-in: a made-up PNG) pasted in the composer is a chip;
 /// sent, it reaches the agent as an image block and shows under the message, a thumbnail the
 /// user's click shows big; its file stays while it shows. Pasted in the new-task box, it is the
