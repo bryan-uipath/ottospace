@@ -803,6 +803,11 @@ impl Task {
     pub fn works_in(&self) -> Option<&String> {
         self.dir().or(self.notes.as_ref())
     }
+
+    /// Where it works, if not a repository: e.g. the routines folder, for a routine's run.
+    pub fn own_folder(&self) -> Option<&String> {
+        self.folder.as_ref().or(self.notes.as_ref().filter(|_| self.repo.is_none()))
+    }
 }
 
 /// What a reference points at.
