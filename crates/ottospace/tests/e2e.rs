@@ -40011,6 +40011,55 @@ fn the_skills_section_lists_made_up_skills_by_runner_links_dimmed_and_a_click_op
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The Factories section (`factories` flag): a made-up factory with nothing wrong, and one with a problem that
+/// goes once its file is fixed. A click opens the file. No name is in the state.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn factories_section_lists_made_up_factories_and_what_is_wrong() {
+    let temp = support::temp(&format!("ottospace-e2e-factories-{}", std::process::id()));
+    let home = temp.join("home");
+    let put = |file: &str, text: &str| {
+        let path = home.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    put("agents/made-up-fixer.md", "---\nrunner: claude\n---\nFix it.\n");
+    let factory = |name: &str, to: &str| {
+        format!(
+            "version: 1\nname: {name}\nrepo: /made-up\nnodes:\n  todo:\n    queue: priority\n    to: {to}\n  \
+             fix:\n    agent: made-up-fixer\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n"
+        )
+    };
+    put("factories/a.yml", &factory("made-up-app", "fix"));
+    put("factories/b.yml", &factory("made-up-torn", "fxi"));
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "factories")];
+    let otto = Otto::launch_with("factories", &env);
+    otto.call(json!({"cmd": "section", "section": "factories"}));
+    let rows = |problems: [u64; 2]| {
+        otto.wait_for("two factories drawn, at rest", |o| {
+            let drawn = o.drawn();
+            let rows = drawn["factories_bar"]["rows"].as_array()?.clone();
+            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+            let said: Vec<_> = rows.iter().filter(|r| r["row"].is_array()).map(|r| r["problems"].as_u64()).collect();
+            (rest && said == problems.map(Some)).then_some(rows)
+        })
+    };
+    // The mistyped way, and the two nodes nothing leads to for it.
+    let drawn = rows([0, 3]);
+    assert_eq!((&drawn[0]["nodes"], &drawn[0]["own"]), (&json!(3), &json!(false)));
+    let bar = otto.call(json!({"cmd": "state"}))["factories_bar"].to_string();
+    assert!(!bar.contains("made-up"), "no name in the state: {bar}");
+
+    put("factories/b.yml", &factory("made-up-torn", "fix"));
+    let drawn = rows([0, 0]);
+    otto.click(at(rect(&drawn[1]["row"]), 0.3, 0.5), 1);
+    otto.wait_for("its file open", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let panes = state["state"]["panes"].as_array()?;
+        panes.iter().any(|p| p["kind"].to_string().contains("factories/b.yml")).then_some(())
+    });
+}
+
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
 /// what it sets over a close, and has no way out: no network, no link, no other origin's storage.
 #[test]

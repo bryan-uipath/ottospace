@@ -1,0 +1,78 @@
+# Factories
+
+A factory is a file that connects routines, agents, queues and gates: a routine finds work, each finding
+is an item, and the item goes from node to node until a pull request lands or it comes to the user.
+
+Built (`factories` flag): files are read, checked and listed. **Nothing runs.** Next: the graph drawn, a
+kept backlog, then arming and runs, each a pull request of its own.
+
+## Files
+
+- `~/.ottospace/factories/*.yml`: the user's.
+- `<repository>/.ottospace/factories/*.yml`: a repository's own, of each listed repository. It has no `repo:`.
+  It is shown; it will never be armed in place, since a clone or a pull could change it.
+
+```yaml
+version: 1
+name: app
+repo: /code/app
+
+limits:                    # each optional
+  runs_at_once: 2
+  runs_per_day: 12
+  open_items: 30
+
+nodes:
+  e2e:
+    routine: e2e-nightly   # keeps its own cron
+    trust: internal        # internal | external (the default)
+    to: backlog
+
+  backlog:
+    queue: priority        # then oldest first
+    release: ask           # ask (the default) | auto
+    to: fix
+
+  fix:
+    agent: fixer           # ~/.ottospace/agents/fixer.md
+    worktree: new
+    unasked: true          # no permission prompts; false by default
+    timeout: 90m
+    attempts: 2
+    to: review
+
+  review:
+    agent: reviewer
+    access: read           # read | write (the default)
+    worktree: fix          # the one that node made
+    on: { approve: land, changes: fix }
+    rounds: 2              # then it goes to the user
+
+  land:
+    gate: ready-to-land    # the lander merges
+    release: ask
+```
+
+## What is refused
+
+All of a file's problems are said at once, each with its node.
+
+- A key it does not know: never ignored, so a typo is no silent default.
+- A node that is not exactly one of `routine`, `queue`, `agent`, `gate`; an agent without exactly one of `to`, `on`.
+- A name that is not there: a node, a routine, a saved agent, an agent with no runner.
+- A node nothing leads to. A queue is a start: the user can add items by hand.
+- A loop no node of which has `rounds`.
+- `trust: external` that can reach an agent that writes without a queue with `release: ask` before it.
+- `access: read` on a Codex agent. Codex's read-only sandbox is passed by the user's own command rules and a trusted
+  repository's `.codex`; it waits for a `CODEX_HOME` of its own.
+- `machine:`. Placement is not built, and it must never silently mean this Mac.
+
+If a node does not read, the graph's rules wait for it: they would report its hole.
+
+## Where
+
+| | |
+|---|---|
+| Rules, list | `ottospace-core/src/factories.rs` (`Factory::check`) |
+| Reading | `ottospace-routines/src/factories.rs` |
+| Section | `ottospace/src/factories.rs` |

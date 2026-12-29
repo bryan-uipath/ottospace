@@ -4129,6 +4129,18 @@ const MAKERS: &[Make] = &[
         },
     },
     |g| {
+        // A few made-up factories, one sometimes twice or broken.
+        let factory = |g: &mut Gen| crate::factories::Factory {
+            file: format!("/f/{}.yml", g.rng.below(4)),
+            name: g.text(),
+            repo: g.rng.coin().then(|| g.repo_path()),
+            own: g.rng.coin(),
+            problems: (0..g.rng.below(3)).map(|_| g.text()).collect(),
+            ..Default::default()
+        };
+        Action::SetFactories { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| factory(g)).collect() }
+    },
+    |g| {
         // A few made-up apps, one sometimes twice or broken.
         let app = |g: &mut Gen| crate::applets::App {
             id: g.name(&["wheel", "notes", "draw", "Not One"]),

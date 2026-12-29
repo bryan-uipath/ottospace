@@ -2080,6 +2080,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in Taloplex's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed (design: docs/ai/full-speed.md) |
+| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. They only show: nothing runs yet (design: docs/ai/factories.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
@@ -2371,6 +2372,16 @@ names, `node_modules` and `target` are skipped, at most 4 folders deep, 200 rout
 file. Nothing in it is written. The state's `routines_bar` gives each row's kind, next fire,
 `bypass`, `armed` (`off`, `on`, `changed`) and `missed`, never a name, file or model (design:
 [routines.md](ai/routines.md)).
+
+### Factories
+
+Factories (the `factories` flag) lists files that say how work goes from one agent to the next: each `.yml` of
+`~/.ottospace/factories`, then of each listed repository's `.ottospace/factories`, under its name. They only show: nothing
+runs yet. A row says how many nodes it has; its hover each node and where an item goes next. A file with
+something wrong is red and says how many problems; its hover says them all. A click or ↵ opens the file.
+Read while the section is open (on opening, then every 10 s): no link is followed, at most 50 files a folder, 30 nodes and
+256 KB a file. The state's `factories_bar` gives counts alone, never a name or path. The format and its rules:
+[factories.md](ai/factories.md).
 
 ### Apps
 
@@ -3173,6 +3184,8 @@ first brainstorm:
 [sessions-as-tasks.md](ai/sessions-as-tasks.md): a `claude` or `codex` started in a terminal as a read-only card among tasks: live, aged out, hidden until it needs you. Built in part: live cards under Needs you and Running; not in the Project view.
 [sessions-seamless.md](ai/sessions-seamless.md): one conversation wherever it runs: one identity, terminal ↔ Taloplex, one writer at a time, what cannot carry across. Design note, not built.
 [session-send.md](ai/session-send.md): an agent drafts a message to another task or session, the person sends it from its row in the conversation, to tasks Taloplex runs only (Copy for the rest); fenced as another agent's, drawn as its own message in both transcripts. Built.
+
+[factories.md](ai/factories.md): files that connect routines, agents, queues and gates; listed and checked, nothing runs yet.
 
 [routines.md](ai/routines.md): routines and agents from ottobot, in stages, toward Taloplex subsuming it.
 

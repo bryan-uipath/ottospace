@@ -210,6 +210,11 @@ pub fn routines_dir() -> Option<PathBuf> {
     routines_locked(home).then(|| std::path::absolute(home.join("routines")).ok()).flatten()
 }
 
+/// The user's factory files: `<home>/factories`. None with no home.
+pub fn factories_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("factories")).ok()
+}
+
 /// The user's apps, a folder each: `<home>/apps`. None with no home.
 pub fn applets_dir() -> Option<PathBuf> {
     std::path::absolute(get().home.as_ref()?.join("apps")).ok()

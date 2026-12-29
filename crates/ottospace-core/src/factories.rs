@@ -1,0 +1,500 @@
+//! Factories: files that connect routines, agents, queues and gates into a graph of work
+//! (`docs/ai/factories.md`). What a file says, what is wrong with it, and the section's list.
+//! Nothing here starts anything.
+
+use std::collections::BTreeSet;
+
+use crate::runner::RunnerId;
+
+/// The most factories listed, and the most nodes one has: a folder and a file are input.
+pub const MAX_FACTORIES: usize = 50;
+pub const MAX_NODES: usize = 30;
+/// The most problems one file says, and the longest name or problem kept, in characters.
+const MAX_PROBLEMS: usize = 20;
+const MAX_TEXT: usize = 200;
+/// Where a repository keeps its own, inside it.
+pub const IN_REPO: &str = ".ottospace/factories";
+
+/// One factory file, as read. With a problem it is broken: listed, never more.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Factory {
+    /// Its full path.
+    pub file: String,
+    pub name: String,
+    /// The repository its agents work in.
+    pub repo: Option<String>,
+    /// It is a file of that repository's own `IN_REPO`, not the user's.
+    pub own: bool,
+    pub limits: Limits,
+    /// In the file's order.
+    pub nodes: Vec<Node>,
+    pub problems: Vec<String>,
+}
+
+/// None: not limited by the file.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Limits {
+    pub runs_at_once: Option<u32>,
+    pub runs_per_day: Option<u32>,
+    pub open_items: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    pub id: String,
+    pub kind: Kind,
+    /// Where an item goes next: `to:`, or each answer of `on:`.
+    pub to: Vec<(Option<Answer>, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Kind {
+    /// A routine whose findings become items.
+    Routine { name: String, external: bool },
+    /// Items wait here, the most urgent first. `auto`: they leave without the user.
+    Queue { auto: bool },
+    /// A saved agent works on an item.
+    Agent(Agent),
+    /// The lander's, through `ready-to-land`.
+    Gate { auto: bool },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Agent {
+    pub name: String,
+    /// `access: read`: it changes nothing.
+    pub read: bool,
+    pub worktree: Worktree,
+    /// It is started with no permission prompts.
+    pub unasked: bool,
+    pub timeout_ms: Option<u64>,
+    pub attempts: Option<u32>,
+    /// How often an item may come back through it; then it goes to the user.
+    pub rounds: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Worktree {
+    New,
+    /// The one this node made.
+    Of(String),
+}
+
+/// A reviewer's answers that have a way out. The third, `escalate`, always goes to the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Approve,
+    Changes,
+}
+
+impl Answer {
+    pub fn name(self) -> &'static str {
+        match self {
+            Answer::Approve => "approve",
+            Answer::Changes => "changes",
+        }
+    }
+}
+
+/// What a factory may name: the routines (each with its repository, none: global) and saved agents there are.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Known {
+    pub routines: Vec<(Option<String>, String)>,
+    pub agents: Vec<(String, Option<RunnerId>)>,
+}
+
+impl Node {
+    /// What it is, on one line: `agent fixer · new worktree · unasked`.
+    pub fn said(&self) -> String {
+        let release = |auto: bool| if auto { "releases by itself" } else { "you release" };
+        match &self.kind {
+            Kind::Routine { name, external } => {
+                format!("routine {name}{}", if *external { " · external" } else { "" })
+            }
+            Kind::Queue { auto } => format!("queue · {}", release(*auto)),
+            Kind::Gate { auto } => format!("ready-to-land · {}", release(*auto)),
+            Kind::Agent(agent) => {
+                let mut said = vec![format!("agent {}", agent.name)];
+                said.push(match &agent.worktree {
+                    Worktree::New => "new worktree".into(),
+                    Worktree::Of(node) => format!("{node}'s worktree"),
+                });
+                said.extend(agent.read.then(|| "reads only".into()));
+                said.extend(agent.unasked.then(|| "unasked".into()));
+                said.join(" · ")
+            }
+        }
+    }
+
+    /// Where an item goes, on one line: `approve → land, changes → fix`. None: it ends here.
+    pub fn leads(&self) -> Option<String> {
+        let way = |(answer, to): &(Option<Answer>, String)| match answer {
+            Some(answer) => format!("{} → {to}", answer.name()),
+            None => format!("→ {to}"),
+        };
+        (!self.to.is_empty()).then(|| self.to.iter().map(way).collect::<Vec<_>>().join(", "))
+    }
+
+    fn agent(&self) -> Option<&Agent> {
+        match &self.kind {
+            Kind::Agent(agent) => Some(agent),
+            _ => None,
+        }
+    }
+
+    fn source(&self) -> bool {
+        matches!(self.kind, Kind::Routine { .. })
+    }
+}
+
+impl Factory {
+    fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.id == id)
+    }
+
+    /// The nodes an item at `from` can get to, itself first. `past`: whether it goes on from a node.
+    fn reached<'a>(&'a self, from: &'a Node, past: impl Fn(&Node) -> bool) -> Vec<&'a Node> {
+        let mut seen = vec![from];
+        let mut at = 0;
+        while let Some(node) = seen.get(at).copied() {
+            at += 1;
+            if !past(node) {
+                continue;
+            }
+            for next in node.to.iter().filter_map(|(_, to)| self.node(to)) {
+                if !seen.iter().any(|n| n.id == next.id) {
+                    seen.push(next);
+                }
+            }
+        }
+        seen
+    }
+
+    /// What is wrong with its graph and with what it names, in the file's order. The file's shape
+    /// (keys, types) is its reader's to say.
+    pub fn check(&self, known: &Known) -> Vec<String> {
+        let mut wrong = Vec::new();
+        if self.nodes.is_empty() {
+            wrong.push("nodes: none".into());
+        }
+        if self.nodes.len() > MAX_NODES {
+            wrong.push(format!("nodes: {}, at most {MAX_NODES}", self.nodes.len()));
+            return wrong;
+        }
+        for node in &self.nodes {
+            self.check_node(node, known, &mut wrong);
+        }
+        self.check_ways(&mut wrong);
+        wrong
+    }
+
+    fn check_node(&self, node: &Node, known: &Known, wrong: &mut Vec<String>) {
+        let id = &node.id;
+        for (_, to) in &node.to {
+            match self.node(to) {
+                None => wrong.push(format!("{id}: no node {to:?}")),
+                Some(next) if next.source() => wrong.push(format!("{id}: {to} is a routine, items only leave it")),
+                Some(_) => {}
+            }
+        }
+        match &node.kind {
+            Kind::Routine { name, .. } => {
+                // A repository's own routine is for its factory alone.
+                let there = |(repo, routine): &(Option<String>, String)| {
+                    routine == name && (repo.is_none() || *repo == self.repo)
+                };
+                if !known.routines.iter().any(there) {
+                    wrong.push(format!("{id}: no routine {name:?}"));
+                }
+            }
+            Kind::Agent(agent) => {
+                let named = known.agents.iter().find(|(name, _)| name.eq_ignore_ascii_case(&agent.name));
+                match named {
+                    None => wrong.push(format!("{id}: no saved agent {:?}", agent.name)),
+                    Some((_, None)) => wrong.push(format!("{id}: agent {} names no runner", agent.name)),
+                    // Codex's read-only sandbox is not one yet: the user's rules run past it.
+                    Some((_, Some(RunnerId::Codex))) if agent.read => {
+                        wrong.push(format!("{id}: access: read runs Claude Code only, agent {} is Codex", agent.name))
+                    }
+                    Some(_) => {}
+                }
+                if agent.read && agent.unasked {
+                    wrong.push(format!("{id}: access: read never asks, leave out unasked"));
+                }
+                if let Worktree::Of(of) = &agent.worktree {
+                    let makes = self.node(of).and_then(Node::agent).is_some_and(|a| a.worktree == Worktree::New);
+                    if !makes {
+                        wrong.push(format!("{id}: worktree: {of:?} is no agent with worktree: new"));
+                    }
+                }
+            }
+            Kind::Queue { .. } | Kind::Gate { .. } => {}
+        }
+    }
+
+    /// The whole graph's rules: every node reached, no endless loop, and nothing from outside to an
+    /// agent that writes without the user.
+    fn check_ways(&self, wrong: &mut Vec<String>) {
+        // A queue is a start too: the user adds items to one by hand.
+        let starts = self.nodes.iter().filter(|n| matches!(n.kind, Kind::Routine { .. } | Kind::Queue { .. }));
+        let reached: BTreeSet<&str> =
+            starts.flat_map(|start| self.reached(start, |_| true)).map(|node| node.id.as_str()).collect();
+        for node in self.nodes.iter().filter(|node| !reached.contains(node.id.as_str())) {
+            wrong.push(format!("{}: nothing leads to it", node.id));
+        }
+        // A loop is ended by a node of it that counts its rounds.
+        let counts = |node: &Node| node.agent().is_some_and(|agent| agent.rounds.is_some());
+        let comes_back = |node: &&Node| {
+            let next = node.to.iter().filter_map(|(_, to)| self.node(to)).filter(|next| !counts(next));
+            !counts(node) && next.into_iter().any(|n| self.reached(n, |n| !counts(n)).iter().any(|n| n.id == node.id))
+        };
+        let looped: Vec<&str> = self.nodes.iter().filter(comes_back).map(|node| node.id.as_str()).collect();
+        if !looped.is_empty() {
+            wrong.push(format!("{}: a loop with no rounds never ends", looped.join(", ")));
+        }
+        for source in self.nodes.iter().filter(|n| matches!(n.kind, Kind::Routine { external: true, .. })) {
+            let asks = |node: &Node| matches!(node.kind, Kind::Queue { auto: false });
+            let unasked = self.reached(source, |node| !asks(node));
+            if let Some(writes) = unasked.iter().find(|node| node.agent().is_some_and(|agent| !agent.read)) {
+                let (from, to) = (&source.id, &writes.id);
+                wrong.push(format!("{to}: items of {from} (external) need a queue with release: ask before it"));
+            }
+        }
+    }
+}
+
+/// The section's list.
+#[derive(Debug, Default)]
+pub struct Factories {
+    /// The flag is on and there is a home.
+    pub on: bool,
+    /// The user's first, then each repository's own; by name.
+    pub listed: Vec<Factory>,
+}
+
+impl Factories {
+    pub fn set(&mut self, on: bool, mut listed: Vec<Factory>) {
+        for factory in &mut listed {
+            factory.name = clean(&factory.name);
+            factory.problems.truncate(MAX_PROBLEMS);
+            factory.problems.iter_mut().for_each(|problem| *problem = clean(problem));
+        }
+        let key = |f: &Factory| (f.own, f.repo.clone().filter(|_| f.own), f.name.to_lowercase(), f.file.clone());
+        listed.sort_by_key(key);
+        // Its own name in its place: a second one could not be told from the first.
+        for at in 1..listed.len() {
+            let (before, after) = listed.split_at_mut(at);
+            let (last, this) = (&before[at - 1], &mut after[0]);
+            let place = |f: &Factory| (f.own, f.repo.clone().filter(|_| f.own), f.name.to_lowercase());
+            if place(last) == place(this) {
+                this.problems.insert(0, format!("name: {} is another file's too", this.name));
+            }
+        }
+        listed.truncate(MAX_FACTORIES);
+        (self.on, self.listed) = (on, listed);
+    }
+}
+
+/// Text read from a file, for a row: no control characters, at most `MAX_TEXT`.
+fn clean(text: &str) -> String {
+    let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    crate::ax::truncate(text.trim(), MAX_TEXT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::list::ListRow;
+    use crate::model::{Action, Model, Origin, Section};
+
+    fn node(id: &str, kind: Kind, to: &[&str]) -> Node {
+        Node { id: id.into(), kind, to: to.iter().map(|to| (None, to.to_string())).collect() }
+    }
+
+    fn agent(name: &str) -> Agent {
+        let worktree = Worktree::New;
+        Agent {
+            name: name.into(),
+            read: false,
+            worktree,
+            unasked: true,
+            timeout_ms: None,
+            attempts: None,
+            rounds: None,
+        }
+    }
+
+    /// The first factory of the plan: a nightly run → backlog → fix ⇄ review → land.
+    fn ottospace() -> Factory {
+        let review = Agent {
+            read: true,
+            unasked: false,
+            worktree: Worktree::Of("fix".into()),
+            rounds: Some(2),
+            ..agent("reviewer")
+        };
+        let answers = vec![(Some(Answer::Approve), "land".into()), (Some(Answer::Changes), "fix".into())];
+        Factory {
+            file: "/f/ottospace.yml".into(),
+            name: "ottospace".into(),
+            repo: Some("/code/app".into()),
+            nodes: vec![
+                node("e2e", Kind::Routine { name: "nightly".into(), external: false }, &["backlog"]),
+                node("backlog", Kind::Queue { auto: false }, &["fix"]),
+                node("fix", Kind::Agent(agent("fixer")), &["review"]),
+                Node { id: "review".into(), kind: Kind::Agent(review), to: answers },
+                node("land", Kind::Gate { auto: false }, &[]),
+            ],
+            ..Factory::default()
+        }
+    }
+
+    fn known() -> Known {
+        Known {
+            routines: vec![(None, "nightly".into()), (Some("/code/other".into()), "theirs".into())],
+            agents: vec![
+                ("fixer".into(), Some(RunnerId::Codex)),
+                ("reviewer".into(), Some(RunnerId::Claude)),
+                ("codex-reviewer".into(), Some(RunnerId::Codex)),
+                ("lost".into(), None),
+            ],
+        }
+    }
+
+    /// What `check` says of the plan's factory after `change`.
+    fn wrong(change: impl FnOnce(&mut Factory)) -> Vec<String> {
+        let mut factory = ottospace();
+        change(&mut factory);
+        factory.check(&known())
+    }
+
+    fn agent_of(factory: &mut Factory, at: usize) -> &mut Agent {
+        match &mut factory.nodes[at].kind {
+            Kind::Agent(agent) => agent,
+            _ => panic!("node {at} is no agent"),
+        }
+    }
+
+    #[test]
+    fn the_plans_factory_has_no_problem() {
+        assert_eq!(wrong(|_| {}), [""; 0]);
+    }
+
+    #[test]
+    fn what_it_names_must_be_there() {
+        assert_eq!(wrong(|f| f.nodes[1].to[0].1 = "fxi".into())[0], r#"backlog: no node "fxi""#);
+        let routine = |name: &str| Kind::Routine { name: name.into(), external: false };
+        assert_eq!(wrong(|f| f.nodes[0].kind = routine("gone")), [r#"e2e: no routine "gone""#]);
+        assert_eq!(wrong(|f| f.nodes[0].kind = routine("theirs")), [r#"e2e: no routine "theirs""#], "another's");
+        assert_eq!(wrong(|f| agent_of(f, 2).name = "gone".into()), [r#"fix: no saved agent "gone""#]);
+        assert_eq!(wrong(|f| agent_of(f, 2).name = "lost".into()), ["fix: agent lost names no runner"]);
+        assert_eq!(wrong(|f| f.nodes.clear()), ["nodes: none"]);
+    }
+
+    #[test]
+    fn a_reader_is_claude_code_and_asks_nothing() {
+        assert_eq!(
+            wrong(|f| agent_of(f, 3).name = "codex-reviewer".into()),
+            ["review: access: read runs Claude Code only, agent codex-reviewer is Codex"]
+        );
+        assert_eq!(wrong(|f| agent_of(f, 3).unasked = true), ["review: access: read never asks, leave out unasked"]);
+    }
+
+    #[test]
+    fn a_worktree_is_one_an_agent_makes() {
+        for of in ["backlog", "review", "gone"] {
+            let said = format!("review: worktree: {of:?} is no agent with worktree: new");
+            assert_eq!(wrong(|f| agent_of(f, 3).worktree = Worktree::Of(of.into())), [said]);
+        }
+    }
+
+    #[test]
+    fn every_node_is_reached_and_none_leads_into_a_routine() {
+        assert_eq!(wrong(|f| f.nodes[3].to.remove(0).1.clear()), ["land: nothing leads to it"]);
+        assert_eq!(
+            wrong(|f| f.nodes[2].to[0].1 = "e2e".into()),
+            [
+                "fix: e2e is a routine, items only leave it",
+                "review: nothing leads to it",
+                "land: nothing leads to it",
+                "e2e, backlog, fix: a loop with no rounds never ends"
+            ]
+        );
+        // With no routine the user fills the queue by hand.
+        assert_eq!(wrong(|f| drop(f.nodes.remove(0))), [""; 0]);
+    }
+
+    #[test]
+    fn a_loop_counts_its_rounds() {
+        assert_eq!(
+            wrong(|f| agent_of(f, 3).rounds = None),
+            ["fix, review: a loop with no rounds never ends"],
+            "not the nodes before it"
+        );
+        assert_eq!(wrong(|f| f.nodes[1].to[0].1 = "backlog".into())[0], "fix: nothing leads to it");
+        let own = wrong(|f| f.nodes[1].to.push((None, "backlog".into())));
+        assert_eq!(own, ["backlog: a loop with no rounds never ends"], "itself");
+    }
+
+    #[test]
+    fn what_comes_from_outside_waits_for_the_user_before_it_can_write() {
+        let external = Kind::Routine { name: "nightly".into(), external: true };
+        assert_eq!(wrong(|f| f.nodes[0].kind = external.clone()), [""; 0], "backlog asks");
+        let said = ["fix: items of e2e (external) need a queue with release: ask before it"];
+        let auto = |f: &mut Factory| {
+            f.nodes[0].kind = external.clone();
+            f.nodes[1].kind = Kind::Queue { auto: true };
+        };
+        assert_eq!(wrong(auto), said);
+        let past = |f: &mut Factory| {
+            f.nodes[0].kind = external.clone();
+            f.nodes[0].to[0].1 = "fix".into();
+        };
+        assert_eq!(wrong(past), said, "past the queue");
+    }
+
+    #[test]
+    fn a_node_says_what_it_is_and_where_it_leads() {
+        let factory = ottospace();
+        let said: Vec<_> = factory.nodes.iter().map(|n| (n.said(), n.leads())).collect();
+        let some = |text: &str| Some(text.to_string());
+        assert_eq!(
+            said,
+            [
+                ("routine nightly".into(), some("→ backlog")),
+                ("queue · you release".into(), some("→ fix")),
+                ("agent fixer · new worktree · unasked".into(), some("→ review")),
+                ("agent reviewer · fix's worktree · reads only".into(), some("approve → land, changes → fix")),
+                ("ready-to-land · you release".into(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_section_lists_the_users_first_and_a_row_opens_its_file() {
+        let named = |name: &str, own: bool| Factory {
+            file: format!("/{own}/{name}.yml"),
+            name: name.into(),
+            own,
+            ..ottospace()
+        };
+        let mut m = Model::default();
+        let open = Action::ToggleSection { section: Section::Factories };
+        m.update(open.clone());
+        assert!(!m.sections().contains(&Section::Factories) && m.sidebar().is_none(), "no home, no section");
+        let twin = Factory { file: "/z/again.yml".into(), ..named("web\u{7}", false) };
+        let listed = vec![named("app", true), named("web", false), named("Docs", false), twin];
+        m.update(Action::SetFactories { on: true, listed }.sent_by(Origin::System));
+        m.update(open);
+        let rows: Vec<_> = m.factories.listed.iter().map(|f| (f.name.as_str(), f.problems.len())).collect();
+        assert_eq!(rows, [("Docs", 0), ("web", 0), ("web", 1), ("app", 0)]);
+        assert_eq!(m.factories.listed[2].problems, ["name: web is another file's too"]);
+        assert_eq!(m.list_rows()[0], ListRow::Factory("/false/Docs.yml".into()));
+
+        let effects = m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
+        assert!(m.panes.iter().any(|p| format!("{:?}", p.kind).contains("/false/Docs.yml")), "{effects:?}");
+
+        m.update(Action::SetFactories { on: false, listed: Vec::new() }.sent_by(Origin::System));
+        assert!(!m.sections().contains(&Section::Factories) && m.sidebar().is_none());
+    }
+}

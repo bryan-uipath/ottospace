@@ -124,6 +124,7 @@ mod editor;
 mod event_log;
 mod evidence;
 mod explorer_pane;
+mod factories;
 mod features;
 mod field;
 mod finish;
@@ -693,6 +694,7 @@ impl AssetSource for Assets {
             "icons/merged.svg" => Some(include_bytes!("../assets/icons/merged.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
+            "icons/factories.svg" => Some(include_bytes!("../assets/icons/factories.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
             "icons/skills.svg" => Some(include_bytes!("../assets/icons/skills.svg")),
             "icons/history.svg" => Some(include_bytes!("../assets/icons/history.svg")),
@@ -878,12 +880,13 @@ pub(crate) fn rail_id(label: &str) -> String {
 }
 
 /// Rail sections in order, with their icon and label.
-const SECTIONS: [(Section, &str, &str); 12] = [
+const SECTIONS: [(Section, &str, &str); 13] = [
     (Section::Repos, "icons/repos.svg", "Repos"),
     (Section::Projects, "icons/projects.svg", "Projects"),
     (Section::Tasks, "icons/tasks.svg", "Tasks"),
     (Section::Agents, "icons/agents.svg", "Agents"),
     (Section::Routines, "icons/routines.svg", "Routines"),
+    (Section::Factories, "icons/factories.svg", "Factories"),
     (Section::Apps, "icons/apps.svg", "Apps"),
     (Section::Skills, "icons/skills.svg", "Skills"),
     (Section::Calendar, "icons/calendar.svg", "Calendar"),
@@ -941,6 +944,8 @@ enum Mark {
     Project(usize),
     /// A row of the Routines section, by its place in the list.
     Routine(usize),
+    /// A row of the Factories section, by its place in the list.
+    Factory(usize),
     /// A row of the Apps section, by its place in the list.
     Applet(usize),
     /// A row of the Skills section, by its place in the list.
@@ -1601,6 +1606,8 @@ struct Workspace {
     projects: projects::Reader,
     /// Reads `<home>/routines` while the Routines section is open.
     routines: routines::Reader,
+    /// Reads `<home>/factories` and the repositories' own while the Factories section is open.
+    factories: factories::Reader,
     /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
     applets: applets::Reader,
     /// Reads the skills folders while the Skills section is open.
@@ -2284,6 +2291,7 @@ impl Workspace {
                         this.tick_pr_threads(window, cx);
                         this.tick_projects(window, cx);
                         this.tick_routines(window, cx);
+                        this.tick_factories(window, cx);
                         this.tick_applets(window, cx);
                         this.tick_skills(window, cx);
                         this.tick_workers(window, cx);
@@ -2588,6 +2596,7 @@ impl Workspace {
             pr_threads: pr_threads::Reader::new(),
             projects: projects::Reader::new(),
             routines: routines::Reader::new(),
+            factories: factories::Reader::new(),
             applets: applets::Reader::new(),
             skills: skills::Reader::new(),
             workers: workers::Link::default(),
@@ -6783,6 +6792,9 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
+            // The Factories section (`factories`): `on` with the flag, and each row's counts of nodes and
+            // problems, whether it is a repository's `own`, and where it was drawn. Never a name or path.
+            "factories_bar": self.factories_bar(),
             // The Apps section (`applets`): `on` with the flag, whether each row is `broken`, and the
             // panes whose app said it drew (`ready`). Never a name.
             "apps_bar": self.apps_bar(),
@@ -9743,6 +9755,7 @@ impl Workspace {
             Section::Calendar => self.render_calendar(cx).into_any_element(),
             Section::Projects => self.render_projects_section(cx).into_any_element(),
             Section::Routines => self.render_routines_section(cx).into_any_element(),
+            Section::Factories => self.render_factories_section(cx).into_any_element(),
             Section::Apps => self.render_applets_section(cx).into_any_element(),
             Section::Skills => self.render_skills_section(cx).into_any_element(),
             Section::History => self.render_history_section(cx).into_any_element(),
@@ -13681,6 +13694,7 @@ impl Render for Workspace {
                 Mark::Repo(_)
                     | Mark::Checkout(_)
                     | Mark::Routine(_)
+                    | Mark::Factory(_)
                     | Mark::Applet(_)
                     | Mark::Skill(_)
                     | Mark::Project(_)

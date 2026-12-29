@@ -780,6 +780,8 @@ pub enum Section {
     Agents,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
+    /// The factory files (`factories`). Only with the `factories` flag, while there is a home.
+    Factories,
     /// The user's own apps (`applets`). Only with the `apps` flag, while there is a home.
     Apps,
     /// The skills the agents can load, global and the workspace's. Only while there is a home.
@@ -801,6 +803,7 @@ impl Section {
             Section::Tasks => "tasks",
             Section::Agents => "agents",
             Section::Routines => "routines",
+            Section::Factories => "factories",
             Section::Apps => "apps",
             Section::Skills => "skills",
             Section::Calendar => "calendar",
@@ -819,6 +822,7 @@ impl Section {
             Section::Tasks => "Tasks",
             Section::Agents => "Agents",
             Section::Routines => "Routines",
+            Section::Factories => "Factories",
             Section::Apps => "Apps",
             Section::Skills => "Skills",
             Section::Calendar => "Calendar",
@@ -3692,6 +3696,11 @@ pub enum Action {
         listed: Vec<crate::routines::Routine>,
         broken: Vec<crate::routines::Broken>,
     },
+    /// The factory files as last read (`factories`); `on`: the flag is on and there is a home. The shell's alone.
+    SetFactories {
+        on: bool,
+        listed: Vec<crate::factories::Factory>,
+    },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
         on: bool,
@@ -5134,6 +5143,7 @@ impl Action {
             | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
+            | Action::SetFactories { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -6059,6 +6069,7 @@ impl Action {
             | Action::SetNotesFiles { .. }
             | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
+            | Action::SetFactories { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -8286,6 +8297,9 @@ pub struct Model {
     /// The repository whose city the Curtain shows, by its folder (`curtain_pick`). Not in the state: a path.
     #[serde(skip)]
     pub(crate) curtain_city: Option<String>,
+    /// The Factories section's list. Not in the state: names and paths are the user's (`factories_bar`).
+    #[serde(skip)]
+    pub factories: crate::factories::Factories,
     /// The Apps section's list. Not in the state: names are the user's (`apps_bar`).
     #[serde(skip)]
     pub applets: crate::applets::Apps,
@@ -8783,6 +8797,7 @@ impl Default for Model {
             curtain: None,
             curtain_noted: false,
             curtain_city: None,
+            factories: Default::default(),
             applets: Default::default(),
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
@@ -11733,6 +11748,8 @@ impl Model {
             Action::ToggleSection { section: Section::Projects } if !self.projects.on => {}
             // Nor Routines without a routines folder.
             Action::ToggleSection { section: Section::Routines } if !self.routines.on() => {}
+            // Nor Factories with its flag off or no home.
+            Action::ToggleSection { section: Section::Factories } if !self.factories.on => {}
             // Nor Apps with its flag off or no home.
             Action::ToggleSection { section: Section::Apps } if !self.applets.on => {}
             // Nor Skills without a home.
@@ -12465,6 +12482,10 @@ impl Model {
                     Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
                     effects,
                 ),
+                Some(ListRow::Factory(path)) => self.act(
+                    Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
+                    effects,
+                ),
                 Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
@@ -13069,6 +13090,7 @@ impl Model {
                     self.sidebar(),
                     Some(
                         Section::Routines
+                            | Section::Factories
                             | Section::Apps
                             | Section::Skills
                             | Section::Changes
@@ -13820,6 +13842,15 @@ impl Model {
                     self.section_gone(Section::Routines);
                 }
                 self.armed_diffs(effects);
+            }
+            Action::SetFactories { on, listed } => {
+                // A read may reorder rows: list mode stays on its factory.
+                let kept = self.list_row();
+                self.factories.set(on, listed);
+                self.list_back(kept);
+                if !on {
+                    self.section_gone(Section::Factories);
+                }
             }
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app.
@@ -16099,6 +16130,7 @@ impl Model {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
             Section::Routines => self.routines.on(),
+            Section::Factories => self.factories.on,
             Section::Apps => self.applets.on,
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
@@ -18180,6 +18212,9 @@ impl Model {
                 }
                 rows
             }
+            Some(Section::Factories) => {
+                self.factories.listed.iter().map(|factory| ListRow::Factory(factory.file.clone())).collect()
+            }
             Some(Section::Apps) => self.applets.listed.iter().map(|app| ListRow::Applet(app.id.clone())).collect(),
             Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {
@@ -20127,6 +20162,7 @@ mod tests {
         Action::SetNotesFiles { .. },
         Action::SetTodos { .. },
         Action::SetRoutines { .. },
+        Action::SetFactories { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
@@ -20972,6 +21008,7 @@ mod tests {
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
+            Action::SetFactories { on: true, listed: Vec::new() },
             Action::SetApplets { on: true, listed: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },

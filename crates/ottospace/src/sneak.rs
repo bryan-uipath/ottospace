@@ -897,6 +897,8 @@ impl Workspace {
                 self.click_inspector(kind, name, window, cx);
                 None
             }
+            // A factory's row, by its place: its file, as its click.
+            ("factory", _) => number.and_then(|at| self.factory_open(at as usize)),
             ("mark-undo", _) => Some(Action::MarkUndo),
             ("row-menu", _) => {
                 self.click_row_menu(name, window, cx);
