@@ -3569,6 +3569,10 @@ pub enum Action {
     },
     /// The user typed or clicked elsewhere with the card up: ↵ is not its Make it a task. Only the user's.
     AskBarElsewhere,
+    /// ottospace's window came to the front (`front`), or another app did. Only the shell's.
+    AskFront {
+        front: bool,
+    },
     /// How busy this Mac is, in percent, read as an ask goes to the dispatcher. Only the shell's.
     HereLoad {
         cpu: Option<u8>,
@@ -5108,6 +5112,7 @@ impl Action {
             | Action::AskBarHover { .. }
             | Action::AskBarElsewhere
             | Action::AskBarDrawn { .. }
+            | Action::AskFront { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
@@ -5554,6 +5559,7 @@ impl Action {
             | Action::AskBarHover { .. }
             | Action::AskBarElsewhere
             | Action::AskBarDrawn { .. }
+            | Action::AskFront { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
@@ -7529,6 +7535,12 @@ pub struct Model {
     /// The Ask panel while open. Not in the state yet.
     #[serde(skip)]
     pub(crate) ask_bar: Option<ask_bar::AskBar>,
+    /// Another app is in front, as last said (`AskFront`).
+    #[serde(skip)]
+    pub(crate) ask_away: bool,
+    /// What went unanswered meanwhile.
+    #[serde(skip)]
+    ask_left: Option<ask_bar::Left>,
     /// Asks sent to the dispatcher so far: the next one's id.
     #[serde(skip)]
     ask_bar_asks: u64,
@@ -8510,6 +8522,8 @@ impl Default for Model {
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
             ask_bar: None,
+            ask_away: false,
+            ask_left: None,
             ask_bar_asks: 0,
             dispatches: Vec::new(),
             ask_filings: Vec::new(),
@@ -13752,6 +13766,7 @@ impl Model {
             | Action::AskBarHover { .. }
             | Action::AskBarElsewhere
             | Action::AskBarDrawn { .. }
+            | Action::AskFront { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
@@ -20086,6 +20101,7 @@ mod tests {
         Action::AskBarHover { .. },
         Action::AskBarElsewhere,
         Action::AskBarDrawn { .. },
+        Action::AskFront { .. },
         Action::HereLoad { .. },
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
@@ -20925,6 +20941,7 @@ mod tests {
             Action::AskBarHover { over: true },
             Action::AskBarElsewhere,
             Action::AskBarDrawn { at: Some(0) },
+            Action::AskFront { front: false },
             Action::HereLoad { cpu: Some(95), memory: None, settings: Default::default() },
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
@@ -22357,6 +22374,7 @@ mod tests {
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
                     | Action::SettingUnwritten { .. }
+                    | Action::AskFront { .. }
                     | Action::HereLoad { .. }
                         if origin == Origin::Socket =>
                     {
@@ -34003,6 +34021,7 @@ mod tests {
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
                     | Action::SettingUnwritten { .. }
+                    | Action::AskFront { .. }
                     | Action::HereLoad { .. }
                         if origin == Origin::Socket =>
                     {

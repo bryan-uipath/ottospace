@@ -3857,6 +3857,7 @@ const MAKERS: &[Make] = &[
     |g| Action::AskBarHover { over: g.rng.coin() },
     |_| Action::AskBarElsewhere,
     |g| Action::AskBarDrawn { at: g.rng.coin().then(|| g.rng.below(5_000) as u64) },
+    |g| Action::AskFront { front: g.rng.coin() },
     |g| Action::HereLoad {
         cpu: g.rng.coin().then(|| g.rng.below(101) as u8),
         memory: g.rng.coin().then(|| g.rng.below(101) as u8),

@@ -1,7 +1,7 @@
 # Ask changes ottospace itself (the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a
 # question about a setting answered (`answer`), the setting held for ↵ (`held`), then saved (`saved`), and a
 # command run at once (`command`); a running app misheard (`brought`); a setting left unanswered (`left`, then
-# `dropped`).
+# `dropped`), and one left from another app as the user comes back (`back`).
 {"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
 {"cmd":"split","kind":"empty"}
 {"cmd":"ask_bar","text":"do I have a setting to hide the dock?"}
@@ -31,3 +31,10 @@
 {"shot":"left"}
 {"settle":30500}
 {"shot":"dropped"}
+{"cmd":"ask_front","front":false}
+{"cmd":"ask_bar","text":"show the dock again"}
+{"until":"ask_bar.keys.send","is":true}
+{"settle":30500}
+{"cmd":"ask_front","front":true}
+{"settle":900}
+{"shot":"back"}

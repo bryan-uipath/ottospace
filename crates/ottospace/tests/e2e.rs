@@ -5814,6 +5814,19 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     .unwrap();
     otto.call(json!({"cmd": "ask_bar", "text": "bring Maydup back"}));
     otto.wait_for("the app opened", |o| (state_said(o) == "Opened Madeup").then_some(()));
+    // A setting left unanswered (`PROPOSAL_MS`) in another app: its card is back as the user is.
+    std::fs::write(
+        &router,
+        "#!/bin/sh\ncat >/dev/null\necho '{\"do\":\"setting\",\"key\":\"hide_dock\",\"value\":true}'\n",
+    )
+    .unwrap();
+    otto.call(json!({"cmd": "ask_front", "front": false}));
+    otto.call(json!({"cmd": "ask_bar", "text": "hide the dock"}));
+    at_step(&otto, "held");
+    std::thread::sleep(Duration::from_secs(30));
+    otto.wait_for("the card gone", |o| o.call(json!({"cmd": "state"}))["ask_bar"].is_null().then_some(()));
+    otto.call(json!({"cmd": "ask_front", "front": true}));
+    at_step(&otto, "held");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
