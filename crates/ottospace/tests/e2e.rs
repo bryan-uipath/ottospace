@@ -34307,6 +34307,28 @@ fn with_web_panes_a_typed_file_path_opens_and_a_refused_address_says_why() {
     assert_eq!(otto.drawn()["titles"][web.to_string()], "a.html");
 }
 
+/// The user's ⌘L on a web page: its address, all selected; again, all of what is typed. On a terminal,
+/// and by a client, no address.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_cmd_l_edits_the_address_all_selected() {
+    let otto = Otto::launch("web-cmd-l");
+    let term = otto.call(json!({"cmd": "split", "kind": "terminal"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_key("cmd-b");
+    let web = otto.user_key("/ t m p / a . h t m l enter")["state"]["focused"].as_u64().unwrap();
+    // `file:///tmp/a.html`: its length alone, an address is never in the state.
+    let reply = otto.user_key("cmd-l");
+    assert_eq!((&reply["field"]["of"], &reply["field"]["selection"]), (&json!("address"), &json!([0, 18])), "{reply}");
+    // Typing replaces it; ⌘L again selects what is typed.
+    assert_eq!(otto.user_key("/ t m p / b")["field"]["selection"], json!([6, 6]));
+    assert_eq!(otto.user_key("cmd-l")["field"]["selection"], json!([0, 6]));
+    otto.user_key("/ t m p / c . h t m l enter");
+    assert_eq!(otto.drawn()["titles"][web.to_string()], "c.html");
+    assert!(otto.call(json!({"cmd": "key", "keys": "cmd-l"}))["field"].is_null(), "a client's");
+    otto.call(json!({"cmd": "focus", "pane": term}));
+    assert!(otto.user_key("cmd-l")["field"].is_null(), "a terminal's");
+}
+
 /// The user's ⌘B while a conversation has the keyboard: a web page opens, its address to type.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

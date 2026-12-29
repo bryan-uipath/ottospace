@@ -1132,6 +1132,8 @@ actions!(
     ottospace,
     [TalkFocus, TalkToggle, TalkWide, SidebarToggle, SidebarPin, TalkGo, StopAgent, EditMessage, DialToggle]
 );
+// ⌘L on a web page: its address.
+actions!(ottospace, [AddressKey]);
 // A tab of no task, and the tab on show taken out of its task or moved to another.
 actions!(ottospace, [MoveTabToTask]);
 // App menu.
@@ -1231,6 +1233,8 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-i", NewIdeaBelow, None),
         KeyBinding::new("cmd-ctrl-i", NewIdeaWorkspace, None),
         KeyBinding::new("cmd-l", TalkFocus, None),
+        // Bound last, so asked first: a focused page's address, else `TalkFocus` (whose key the menu shows).
+        KeyBinding::new("cmd-l", AddressKey, None),
         KeyBinding::new("cmd-shift-r", TalkToggle, None),
         KeyBinding::new("cmd-alt-r", TalkWide, None),
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
@@ -13252,6 +13256,10 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &SneakMode, window, cx| this.toggle_sneak(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
+            .on_action(cx.listener(|this, _: &AddressKey, window, cx| match this.model.address_key(this.input) {
+                Some(action) => drop(this.dispatch(action, this.input, window, cx)),
+                None => cx.propagate(),
+            }))
             .on_action(cx.listener(|this, _: &TalkFocus, window, cx| {
                 let on = !this.model.talk.as_ref().is_some_and(|talk| talk.keys);
                 this.dispatch(Action::TalkKeys { on }, this.input, window, cx);
