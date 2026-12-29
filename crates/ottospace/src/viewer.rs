@@ -1563,7 +1563,7 @@ impl Workspace {
             if !kept {
                 retired.extend(view.frames());
             }
-            kept || *id == DRAFT || *id == RAIL && self.model.viewer(RAIL).is_some()
+            kept || *id == DRAFT || *id == RAIL && self.model.viewer(RAIL).is_some_and(|view| !view.is_brief())
         });
         if self.viewers.get_mut(&DRAFT).and_then(|view| view.live.as_mut()).is_some_and(Live::take) {
             cx.notify();
@@ -1575,8 +1575,8 @@ impl Workspace {
         // Their top line put back by an action below: laid out once it is taken.
         let mut held = HashSet::new();
         for (id, (path, shows, diff, base)) in &files {
-            // The rail reads its own (`rail_diff_tick`).
-            if *id == RAIL {
+            // The rail reads its own diffs (`rail_diff_tick`), not its brief.
+            if *id == RAIL && !self.model.rail_brief_shown() {
                 continue;
             }
             // Code and text, not a diff: its text for the editor's caret.

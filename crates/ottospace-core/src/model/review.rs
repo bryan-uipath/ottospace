@@ -179,7 +179,7 @@ impl Model {
     }
 
     /// The brief of the checkout at `root` as a done change is kept: by its words. None: not read yet.
-    fn brief_tick(&self, root: &str) -> Option<Done> {
+    pub(super) fn brief_tick(&self, root: &str) -> Option<Done> {
         Some((root.into(), Area::Branch, BRIEF.into(), self.review_brief(root)?.record.clone()))
     }
 
