@@ -3023,7 +3023,7 @@ impl Workspace {
         }
         let name = trace::name(&action);
         // The centred box: where it was, for its ghost once it leaves.
-        let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter));
+        let (boxed, entered) = (self.fly_before(), matches!(action, Action::ComposeEnter | Action::ComposeThere));
         let shut = (self.model.sidebar().is_none(), self.model.drawer_collapsed());
         let closed = self.model.compose.is_none();
         let loses = if origin == Origin::User { self.model.quit_loses() } else { Vec::new() };
@@ -6948,6 +6948,7 @@ impl Workspace {
                     "compose-edge",
                     "compose-tags",
                     "compose-start",
+                    "compose-there",
                     "compose-call",
                     "picker:#",
                     "picker:>",

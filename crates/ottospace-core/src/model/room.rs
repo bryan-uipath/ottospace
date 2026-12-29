@@ -101,7 +101,11 @@ impl Model {
 
     /// What its row says of a task in line: `next in line`, `2nd in line`.
     pub(super) fn line_fact(line: &[TaskId], id: TaskId) -> Option<String> {
-        let place = line.iter().position(|of| *of == id)? + 1;
+        line.iter().position(|of| *of == id).map(|before| Self::nth_in_line(before + 1))
+    }
+
+    /// `next in line`, `2nd in line`.
+    pub(super) fn nth_in_line(place: usize) -> String {
         let end = match (place % 10, place % 100) {
             (_, 11..=13) => "th",
             (1, _) => "st",
@@ -109,7 +113,7 @@ impl Model {
             (3, _) => "rd",
             _ => "th",
         };
-        Some(if place == 1 { "next in line".into() } else { format!("{place}{end} in line") })
+        if place == 1 { "next in line".into() } else { format!("{place}{end} in line") }
     }
 
     /// Whether task `id` waits to start by itself, at a time or for room: its menu starts it now.

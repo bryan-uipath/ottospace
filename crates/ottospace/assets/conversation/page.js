@@ -1415,7 +1415,7 @@
       mid.appendChild(more);
     }
     row.appendChild(mid);
-    if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
+    if (f.start) { const b = ctl(el("span", "start" + (t.waits ? " quiet" : ""), f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
     // A line that calls several agents: what each step does.
     if (t.call) {
       const steps = inset.appendChild(ctl(el("div", "rounds"), "compose-call"));
@@ -1424,6 +1424,18 @@
     inset.appendChild(row);
     c.appendChild(inset);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
+    // No room here: what ↵ does, and the machine that would start it now.
+    if (t.waits) {
+      const w = el("div", "boxwaits");
+      w.appendChild(el("span", "w", t.waits.line));
+      if (t.waits.on) {
+        const b = ctl(el("span", "there"), "compose-there");
+        b.appendChild(el("span", "dot")); b.appendChild(el("span", "n", "Start on " + t.waits.on)); b.appendChild(el("kbd", null, "⌃↵"));
+        b.dataset.act = "there"; b.title = "Starts it on " + t.waits.on + ", which takes no place here";
+        w.appendChild(b);
+      }
+      c.appendChild(w);
+    }
     // Each dropdown: what ↵ uses, muted while the default; those with no room behind "…" (`fitBox`).
     const picks = ctl(el("div", "picks"), "compose-tags");
     for (const p of t.picks) {

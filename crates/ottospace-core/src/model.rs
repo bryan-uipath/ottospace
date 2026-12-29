@@ -3342,6 +3342,8 @@ pub enum Action {
     /// ↵ in the new-task box: takes the highlighted row of the dropdown, else adds the task
     /// and starts it (`ComposeSubmit { open: true }`).
     ComposeEnter,
+    /// ⌃↵: the task that would wait for room here starts on the machine the box offers (`box_waits`). Else as ↵.
+    ComposeThere,
     /// The shell started the agent a `StartAgent` asked for, at `at` (ms since 1970).
     /// `session`: the id it gave the new session, if the runner's CLI takes one.
     AgentStarted {
@@ -4837,6 +4839,7 @@ impl Action {
             | Action::ComposeFolderClear
             | Action::ComposeWorktree { .. }
             | Action::ComposeHere
+            | Action::ComposeThere
             | Action::ComposeTag { .. }
             | Action::ComposeSheet
             | Action::ComposePicker { .. }
@@ -5896,6 +5899,7 @@ impl Action {
             | Action::ComposeFolderClear
             | Action::ComposeWorktree { .. }
             | Action::ComposeHere
+            | Action::ComposeThere
             | Action::ComposeTag { .. }
             | Action::ComposeSheet
             | Action::ComposePicker { .. }
@@ -7409,6 +7413,7 @@ pub mod agent_front;
 mod apart;
 mod ax_mode;
 pub mod box_read;
+pub mod box_waits;
 pub mod btw;
 mod bug;
 pub mod call_rows;
@@ -9832,6 +9837,7 @@ impl Model {
             Action::TalkFront { .. } | Action::TalkCycle { .. } => Some(spaces::FRONT_USERS),
             // And which workspace the new task the user writes goes to.
             Action::ComposeHere => Some(spaces::PIN_USERS),
+            Action::ComposeThere => Some(crate::workers::USERS_ALONE),
             // What the drawer shows is the user's choice: its rail, the transcript's mark.
             Action::RailSelect { .. } | Action::ListenShow { .. } | Action::ListenOpenPast { .. } => {
                 Some(rail::RAIL_USERS)
@@ -10050,6 +10056,7 @@ impl Model {
             | Action::CloseCompose
             | Action::ComposeSubmit { .. }
             | Action::ComposeEnter
+            | Action::ComposeThere
             | Action::ComposeComplete
             | Action::ComposeEscape
             | Action::ComposeAside
@@ -10687,6 +10694,7 @@ impl Model {
         // alone while a box or a mode holds the keyboard: the view must not change under what
         // the user is doing. Not a refusal: the task is filed all the same.
         // ↵ with no row to take is "add and start".
+        let action = if matches!(action, Action::ComposeThere) { self.there_or_enter() } else { action };
         let action = match action {
             // In the quick box ↵ files a note: nothing starts.
             Action::ComposeEnter if self.enter() == Enter::Add => Action::ComposeSubmit { open: self.quick.is_none() },
@@ -10884,6 +10892,7 @@ impl Model {
                 Some(running) if user => Action::TaskDoneAsked { id, running },
                 _ => Action::TaskDone { id },
             },
+            Action::ComposeThere if user => self.send_there(),
             action => action,
         };
         let (on_row, tick) = (self.workspaces_shown(), matches!(action, Action::Tick { .. }));
@@ -11728,6 +11737,7 @@ impl Model {
             Action::OpenCompose { .. } if self.by_user && self.compose_elsewhere() => self.compose_here(),
             Action::ComposeHere if self.compose_elsewhere() => self.compose_here(),
             Action::ComposeHere => {}
+            Action::ComposeThere => self.none_there(),
             Action::OpenCompose { text } => self.open_box(text, true, effects),
             Action::QuickOpen { now, word, transcript } => self.quick_open(now, word, transcript, effects),
             Action::QuickPill { kind } => self.quick_pill_off(kind),
@@ -19793,6 +19803,7 @@ mod tests {
         Action::ComposeFolderClear,
         Action::ComposeWorktree { .. },
         Action::ComposeHere,
+        Action::ComposeThere,
         Action::ComposeTag { .. },
         Action::ComposeSheet,
         Action::ComposePicker { .. },
@@ -20566,6 +20577,7 @@ mod tests {
             Action::ComposeFolderClear,
             Action::ComposeWorktree { new: None },
             Action::ComposeHere,
+            Action::ComposeThere,
             Action::ComposeTag { mark: '>' },
             Action::ComposeSheet,
             Action::ComposePicker { mark: Some('@') },
@@ -22272,6 +22284,7 @@ mod tests {
                     }
                     Action::TalkFront { .. } | Action::TalkCycle { .. } => Some(spaces::FRONT_USERS),
                     Action::ComposeHere => Some(spaces::PIN_USERS),
+                    Action::ComposeThere => Some(crate::workers::USERS_ALONE),
                     Action::RailSelect { .. } | Action::ListenShow { .. } | Action::ListenOpenPast { .. } => {
                         Some(rail::RAIL_USERS)
                     }
@@ -33918,6 +33931,7 @@ mod tests {
                     }
                     Action::TalkFront { .. } | Action::TalkCycle { .. } => Some(spaces::FRONT_USERS),
                     Action::ComposeHere => Some(spaces::PIN_USERS),
+                    Action::ComposeThere => Some(crate::workers::USERS_ALONE),
                     Action::RailSelect { .. } | Action::ListenShow { .. } | Action::ListenOpenPast { .. } => {
                         Some(rail::RAIL_USERS)
                     }

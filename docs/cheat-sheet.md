@@ -191,6 +191,7 @@ Key Counts forgets it.
 | Start a task in a new worktree | ⌘N in a repository's workspace, type a line, ↵ (`New branch` is the default; ⌥⌘N for the checkout you are in, which joins your workspace, its tabs kept): the task opens in a new workspace, git makes a branch with a two-word name (`brisk-otter`) and its agent starts there. A name a branch has already: the next pair |
 | Start a task on a branch that is there | ⌘N, click where (the repository's name), `Existing branch`, the branch: in its checkout, or a worktree made for it; its top row changes the repository |
 | Add a task for later | ⌘N, type a line, ⌘⇧↵. It keeps the worktree choice for when you start it |
+| Start a task elsewhere while this Mac is at its limit | ⌘N, type a line, ⌃↵, or the box's **Start on** button: on the machine it offers. ↵ puts it in line here |
 | Show the agent a picture | Copy it (⌘⌃⇧4 for a screenshot), then ⌘V in the new-task box or the conversation's box: a chip; ↵ sends it with the message |
 | Say more than a title | ⌘N, the title, then ⇧↵ or ⌥↵ and more lines: its agent is asked them after the title |
 | See what ↵ will do, and the tags | The pickers say who and where; "?" or ⌘/ shows the tags, ⌘/ again every key |

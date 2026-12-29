@@ -310,6 +310,13 @@ body.city .foot > .c8-card { margin: 0; max-height: 100vh; overflow-y: auto; bor
 .boxline .to { color: var(--fg); cursor: pointer; }
 .boxline .to:hover { text-decoration: underline; }
 .boxnote { padding: 6px 2px 0; font-size: 12px; color: var(--err); }
+.boxwaits { display: flex; align-items: center; gap: 12px; min-height: 26px; padding: 8px 2px 0; font: 12px var(--sans); color: var(--muted); }
+.boxwaits .w { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.boxwaits .there { flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: 7px; height: 24px; padding: 0 8px; border: 1px solid var(--border-2); border-radius: 6px; color: var(--fg); cursor: pointer; white-space: nowrap; }
+.boxwaits .there:hover { background: var(--overlay); }
+.boxwaits .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.boxwaits .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.boxwaits kbd { flex: none; font: 12px var(--sans); color: var(--muted); }
 .inset { background: var(--surface); border: 1px solid var(--border-2); border-radius: 8px; }
 .inset .field { padding: 10px 12px 6px; }
 /* What it points at, between the tools and Start; each cut before the row is. */
@@ -354,6 +361,7 @@ body.city .foot > .c8-card { margin: 0; max-height: 100vh; overflow-y: auto; bor
 .tools .ib svg, .picks .ib svg { width: 14px; height: 14px; }
 .tools .mic.on { color: var(--err); }
 .tools .start { font: 600 12px var(--sans); color: var(--surface); background: var(--brand-hi); border: 1px solid var(--brand-hi); border-radius: 6px; padding: 3px 10px; box-shadow: 0 0 14px -5px color-mix(in srgb, var(--brand-hi) 90%, transparent); cursor: pointer; white-space: nowrap; }
+.tools .start.quiet { color: var(--fg); background: transparent; border-color: var(--border-2); box-shadow: none; }
 .collapsed { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; }
 .collapsed .text { flex: 1; min-width: 0; color: var(--subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .collapsed .text.kept { color: var(--fg-2); }
