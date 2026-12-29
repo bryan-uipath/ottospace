@@ -5818,6 +5818,10 @@ impl Workspace {
                     }
                     None
                 }
+                Request::AskFront { front } => {
+                    self.dispatch(Action::AskFront { front }, Origin::System, window, cx);
+                    None
+                }
                 // A test run only: modifier changes, as the user's in another app.
                 Request::ModifierFlags { changes } => {
                     self.modifier_changes(changes, window, cx);

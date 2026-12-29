@@ -279,6 +279,8 @@ By one gate (`control::test_refusal`).
   listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
   double tap says anything (Ask, `SayToggle`), without bringing the window forward. The state's
   `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ opens Ask.
+- `ask_front` (`"front"`): ottospace's window in front, or another app, as Ask is told: a proposal
+  unanswered meanwhile comes back. A test run's own window counts as in front.
 - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
   Outside a test run only the user opens their microphone; a test run never
   opens one (`OTTOSPACE_DICTATE_FIXTURE`).
