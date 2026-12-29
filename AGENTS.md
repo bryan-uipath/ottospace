@@ -251,12 +251,12 @@ Design note: `docs/ai/attention/plan.md`.
   times each, tallied; each `cargo e2e` run a job on its own runner (a VM loses its GPU about 2 h
   in), their folders tallied together; `cargo e2e-apps`' runs on one. macOS runners are scarce: use it to
   repeat one suspect test (`test`). Main's CI lists `cargo e2e`'s flaky tests; it runs `cargo e2e-apps` once, with no retry. Never on pull requests.
-- A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs no
-  workflow on the pull request but `pr-title.yml` (`site-src/city-wasm/`: `site-city.yml` too). Such a pull request has no other checks to wait
-  for (the merge queue still runs `ci.yml` and `duped.yml`), and after such a push `main-latest`
+- A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs only
+  `ci.yml`'s `check`, `duped.yml` and `pr-title.yml` on the pull request (`site-src/city-wasm/`: `site-city.yml` too), and after such a push `main-latest`
   trails `main` by docs commits.
-- `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
-  queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
+- `check` and `duped` are required on `main`: `ci.yml` and `duped.yml` run on every pull request and on
+  `merge_group` (the merge queue, Linux only), never behind a path filter (a skipped workflow blocks the
+  merge for good), and no other workflow's job takes their names. A merge group's ref (`gh-readonly-queue/...`) is its
   own concurrency group; it saves no cache. A label-gated workflow (`build-web`, `bench`, `e2e`, `hero`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand, on `windows-latest`: `cargo test`
@@ -308,7 +308,7 @@ Design note: `docs/ai/attention/plan.md`.
   on `ubuntu-latest`, no checkout, no permissions: fails a title that is not `type(area): summary`
   (see "Pull requests"); GitHub's `Revert "…"` passes. Dependabot's titles are `build(deps): …`
   (`dependabot.yml`). Not a required check: it has no `merge_group` run.
-- `.github/workflows/duped.yml`, on pull requests (not docs-only ones), on `ubuntu-latest`:
+- `.github/workflows/duped.yml`, on every pull request, on `ubuntu-latest`:
   `duped check --base origin/<base>` (a merge group: its `base_sha`; the release binary, pinned by version and checksum) fails on an
   added helper identical to one already there, or an identical file of 10 lines or more. A deliberate
   copy goes in `duped.json` (never also a `duped.toml`: duped refuses both), with a `reason` that

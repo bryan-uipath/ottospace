@@ -329,7 +329,7 @@ By one gate (`control::test_refusal`).
   (the letters of its command `typed`, whether it is still `typing`, how many rows are `in`, whether its `cursor`
   is lit, and `rows`: `name`, `working`, `needs_you`, `here` for the city's; null with none). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
-  `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change),
+  `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change), `commit_prs` (the whole stack's headings over them: `number`, null for those of none, `commits`, `shut`),
   `open` (the diff's file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
   null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `stack` (as a review list's). Controls: `side-rail:stack:pr:<n>` (by place),

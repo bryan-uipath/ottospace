@@ -40620,6 +40620,8 @@ setup-git) touch "$D/gh-git"; exit ;;
 token) [ -f "$D/gh-in" ]; exit ;;
 esac
 echo "$1 $2 $3" >> "$D/gh"
+printf 'Receiving objects:  45%% (9/20)\r' >&2
+while [ -f "$D/gh-hold" ]; do sleep 0.05; done
 case "$3" in missing/*) echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1 ;; esac
 exec mkdir "$4/.git"
 "#,
@@ -40754,14 +40756,34 @@ echo $! > "$D/run"
     otto.wait_for("the box, on that machine", picked);
     otto.user_key("escape");
     machines();
-    // One named, one picked from this Mac's while it goes: one after another, the list open.
+    // One named, one picked from this Mac's while it goes: each closes the list, one after another.
+    std::fs::write(vm.0.join("gh-hold"), "").unwrap();
     press("host-more:0");
     otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
     otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
     otto.user_key("m i s s i n g / x");
     assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
-    otto.user_key("enter cmd-a backspace o c t o enter");
+    otto.user_key("enter");
+    assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a pick closes the list");
+    let line = json!(["gh repo clone missing/x", "Receiving objects:  45% (9/20)"]);
+    otto.wait_for("how far it is", |o| (hosts(o)["clone_said"] == line).then_some(()));
+    // Queued, taken off by its ×, queued again.
+    let queue = || {
+        press("host-clone:0");
+        otto.wait_for("the list", |o| (rows(o) == json!(["missing/x", "octo/hello"])).then_some(()));
+        otto.user_key("o c t o enter");
+        assert_eq!(hosts(&otto)["clones"], json!(["missing/x", "octo/hello"]));
+    };
+    queue();
+    let off_id = format!("host-unclone:{}", ottospace_core::clone::parse("octo/hello").unwrap().key());
+    let off = otto.control(&off_id);
+    otto.click(at(off, 0.5, 0.5), 1);
+    assert_eq!(hosts(&otto)["clones"], json!(["missing/x", "octo/hello"]), "a client's click takes none off");
+    press(&off_id);
+    assert_eq!(hosts(&otto)["clones"], json!(["missing/x"]));
+    queue();
+    std::fs::remove_file(vm.0.join("gh-hold")).unwrap();
     let why = otto.wait_for("why not", |o| hosts(o)["unclonable"].as_str().map(String::from));
     assert_eq!(why, "x not cloned: Not found on GitHub, or not yours to read: missing/x");
     otto.wait_for("the repository shared", |o| {
@@ -40769,6 +40791,7 @@ echo $! > "$D/run"
         (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
     });
     otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
+    press("host-clone:0");
     otto.wait_for("there", |o| (o.drawn()["clone"]["dialog"]["standing"] == json!(["there"])).then_some(()));
     otto.user_key("escape");
     assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
@@ -41950,6 +41973,13 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     let otto = Otto::launch_with("stack-comment", &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
     otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    // Its strip and brief come once gh has said what each is on, over the files: before the click, or they move.
+    otto.wait_for("the stack", |o| {
+        let drawn = o.drawn();
+        let review = drawn["reviews"].as_object()?.values().next()?.clone();
+        let brief = review["rows"].as_array()?.iter().any(|row| row["row"] == "brief");
+        (brief && review["stack"]["chips"].as_array()?.len() == 4).then_some(())
+    });
     let row = otto.wait_for("the file", |o| {
         let drawn = o.drawn();
         let review = drawn["reviews"].as_object()?.iter().next()?;
@@ -41964,12 +41994,6 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
         drawn["viewers"].as_object().and_then(|all| all.values().find(|view| view["body"] == "diff").cloned())
     };
     otto.wait_for("its diff", |o| view(&look(o)));
-    // Known once gh has said what each is on.
-    otto.wait_for("the stack", |o| {
-        let drawn = o.drawn();
-        let review = drawn["reviews"].as_object()?.values().next()?.clone();
-        (review["stack"]["chips"].as_array()?.len() == 4).then_some(())
-    });
     otto.user_key("g a");
     otto.wait_for("the whole stack", |o| view(&look(o)).filter(|view| view["owners"].is_array()));
     let kept = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].as_array().unwrap().clone();
@@ -42008,6 +42032,79 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     assert_eq!(sent.len(), 8, "{sent:?}");
     assert_eq!(made(&sent[..4]), (json!(683), json!("src/store.rs"), json!(4), json!("SECOND")));
     assert_eq!(made(&sent[4..]), (json!(684), json!("src/store.rs"), json!(3), json!("FIRST")));
+}
+
+/// The whole stack in the code view: each commit under the heading of the lowest pull request that has it, over
+/// them the one not pushed; a heading folds, and `[k` into it opens it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_code_views_commits_are_by_pull_request_in_the_whole_stack() {
+    let root = support::temp(&format!("ottospace-e2e-commit-prs-{}", std::process::id()));
+    let app = root.join("notes");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let app = app.canonicalize().unwrap();
+    let gh = root.join("gh");
+    let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/review-stack/gh");
+    std::fs::copy(stand_in, &gh).unwrap();
+    // Each pull request stays at the commit first said: what is committed later is not pushed.
+    let says = std::fs::read_to_string(&gh).unwrap();
+    let once = says.replacen("  git rev-parse", "  [ -s \"$here/head-$1\" ] || git rev-parse", 1);
+    assert_ne!(once, says);
+    std::fs::write(&gh, once).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
+    store_commit(&app, "a\n");
+    for (branch, texts) in
+        [("store", &["b\n", "c\n"][..]), ("store-new", &["d\n", "e\n"]), ("feature-store-take", &["f\n"])]
+    {
+        git(&app, &["checkout", "-q", "-b", branch]);
+        texts.iter().for_each(|text| store_commit(&app, text));
+    }
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("commit-prs", &env);
+    let display = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "built-in"}));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let press = |id: &str| {
+        let (_, at) = otto.wait_for(id, |o| o.controls().into_iter().find(|(control, _)| control == id));
+        otto.user_click(centre(&json!(at)));
+    };
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))["rail_review"].take()).filter(|s| is(s)))
+    };
+    let pr = |number: Value, commits: u32, shut: bool| json!({"number": number, "commits": commits, "shut": shut});
+    press("top:code");
+    until("one pull request's: no headings", &|s| s["commits"] == 1 && s["commit_prs"] == json!([]));
+    press("side-rail:stack:whole");
+    let all = json!([pr(json!(685), 1, false), pr(json!(684), 2, false), pr(json!(683), 2, false)]);
+    until("each pull request's", &|s| s["commit_prs"] == all);
+    // Folded, and gone into from the one over it.
+    press("side-rail:commits-pr-684");
+    until("folded", &|s| s["commit_prs"][1] == pr(json!(684), 2, true));
+    // Its sneak label does what its click does.
+    for shut in [true, false] {
+        let (_, labels) = sneak(&otto);
+        otto.user_key(&letters(&labels["side-rail:commits-pr-683"]));
+        until("by its label", &|s| s["commit_prs"][2] == pr(json!(683), 2, shut));
+    }
+    press("side-rail:commit-1");
+    until("the top one's", &|s| !s["commit"].is_null());
+    press("side-rail:file-1");
+    until("its diff", &|s| s["drawn"] == true && s["keys"] == true);
+    otto.user_key("[ k");
+    until("open again", &|s| s["commit_prs"] == all);
+    // Not pushed: of none of them.
+    std::fs::write(app.join("src/more.rs"), "g\n").unwrap();
+    git(&app, &["add", "-A"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "more"]);
+    until("not in one", &|s| s["commit_prs"][0] == pr(Value::Null, 1, false) && s["commits"] == 6);
 }
 
 /// A pull request whose commits are not on this Mac: Fetch stack, the user's press alone, brings them into refs of

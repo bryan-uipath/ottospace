@@ -172,6 +172,25 @@ impl Model {
                 dialog.offers = remotes;
                 self.clone_keep(at);
             }
+            Action::HostUnclone { host, remote } => {
+                // The first is on its way: only one waiting is taken off.
+                let first = self.hosts.clones.first().is_some_and(|r| r.is(&remote));
+                if !first && self.hosts.cloning.as_ref() == Some(&host) {
+                    self.hosts.clones.retain(|r| !r.is(&remote));
+                }
+            }
+            Action::HostCloneSaid { host, remote, line } => {
+                // A line late from the clone before says nothing of this one.
+                let now = self.hosts.clones.first().is_some_and(|r| r.is(&remote));
+                if now && self.hosts.cloning.as_ref() == Some(&host) {
+                    let said = &mut self.hosts.clone_said;
+                    if let Some(command) = line.strip_prefix(crate::clone::RAN) {
+                        said.command = crate::clone::one_line(command);
+                    } else if let Some(at) = line.strip_prefix(crate::clone::AT) {
+                        said.line = crate::clone::one_line(at);
+                    }
+                }
+            }
             Action::HostCloned { host, result } => {
                 if self.hosts.cloning.as_ref() != Some(&host) {
                     return;
@@ -189,6 +208,7 @@ impl Model {
                     self.hosts.drop_waiting("that machine cannot clone now");
                 }
                 self.hosts.clones.drain(..1.min(self.hosts.clones.len()));
+                self.hosts.clone_said = Default::default();
                 let next = self.hosts.clones.first().cloned();
                 if next.is_none() {
                     self.hosts.cloning = None;
@@ -865,8 +885,8 @@ impl Model {
         dialog.selected = found.unwrap_or(dialog.selected.min(rows.len().saturating_sub(1)));
     }
 
-    /// ↵ in the clone dialog for `host`: cloned there, or after those on their way; one waiting is taken
-    /// off. The dialog stays, for the next. One marked there is asked for all the same: a folder of its
+    /// ↵ in the clone dialog for `host`: cloned there, or after those on their way, and the dialog closes: the
+    /// machine's row shows it. One waiting is taken off, the dialog open. One marked there is asked for all the same: a folder of its
     /// name may be another repository, and the worker never clones over one.
     pub(super) fn host_clone(
         &mut self,
@@ -875,11 +895,13 @@ impl Model {
         standing: Standing,
         effects: &mut Vec<Effect>,
     ) {
-        let at = self.clone_at();
-        let mut said = None;
         match standing {
             Standing::Cloning => {}
-            Standing::Waiting => self.hosts.clones.retain(|r| !r.is(&remote)),
+            Standing::Waiting => {
+                let at = self.clone_at();
+                self.hosts.clones.retain(|r| !r.is(&remote));
+                return self.clone_keep(at);
+            }
             _ if self.hosts.cloning.as_ref() == Some(&host) => self.hosts.clones.push(remote),
             _ if self.host_clones(&host) => {
                 self.hosts.begin(&host);
@@ -887,12 +909,18 @@ impl Model {
                 (self.hosts.cloning, self.hosts.clones) = (Some(host.clone()), vec![remote.clone()]);
                 effects.push(Effect::HostClone { host, remote });
             }
-            _ => said = Some("That machine cannot clone now: see its row in Machines".into()),
+            _ => {
+                if let Some(dialog) = &mut self.clone {
+                    dialog.said = Some("That machine cannot clone now: see its row in Machines".into());
+                }
+                return;
+            }
         }
-        if let Some(dialog) = &mut self.clone {
-            dialog.said = said;
+        self.clone = None;
+        // Unpinned, Machines closed as the list opened: back, as the clone shows there.
+        if self.sidebar() != Some(super::Section::Machines) {
+            self.open_section(super::Section::Machines, effects);
         }
-        self.clone_keep(at);
     }
 
     /// A terminal at the sign-in on `host`: one at a time.
@@ -2324,13 +2352,34 @@ pub(super) mod tests {
         assert_eq!(m.clone_destination(), None, "no folder of this Mac's");
         let remote = crate::clone::Remote::new("octo", "hello").unwrap();
         let choose = Action::CloneChoose { index: None };
-        assert_eq!(user(&mut m, choose), [Effect::HostClone { host: id.clone(), remote }]);
-        assert!(m.clone.is_some() && m.cloning.is_none() && m.hosts.cloning == Some(id.clone()), "open for the next");
+        assert_eq!(user(&mut m, choose), [Effect::HostClone { host: id.clone(), remote: remote.clone() }]);
+        assert!(m.clone.is_none() && m.cloning.is_none() && m.hosts.cloning == Some(id.clone()), "its row shows it");
+        assert_eq!(m.sidebar(), Some(crate::model::Section::Machines));
+        // What its worker says, cleaned; another clone's late line is not this one's.
+        let says = |m: &mut Model, name: &str, line: &str| {
+            let remote = crate::clone::Remote::new("octo", name).unwrap();
+            shell(m, Action::HostCloneSaid { host: id.clone(), remote, line: line.into() });
+            (m.hosts.clone_said.command.clone(), m.hosts.clone_said.line.clone())
+        };
+        let ran = "gh repo clone octo/hello".to_string();
+        assert_eq!(says(&mut m, "hello", "ran: gh repo clone octo/hello"), (ran.clone(), String::new()));
+        let at = (ran, "Receiving objects:  45%".to_string());
+        assert_eq!(says(&mut m, "hello", "at: \u{1b}[1mReceiving objects:  45%"), at);
+        assert_eq!(says(&mut m, "other", "at: late"), at);
+        assert_eq!(says(&mut m, "hello", "cloned"), at);
+        // The one on its way is not taken off, one waiting is, by the user alone.
+        let other = crate::clone::Remote::new("octo", "other").unwrap();
+        m.hosts.clones.push(other.clone());
+        let off = |remote: &crate::clone::Remote| Action::HostUnclone { host: id.clone(), remote: remote.clone() };
+        user(&mut m, off(&remote));
+        m.update(off(&other).sent_by(Origin::Socket));
+        assert_eq!(m.hosts.clones, [remote.clone(), other.clone()]);
+        user(&mut m, off(&other));
+        assert_eq!(m.hosts.clones, [remote]);
         let may = |m: &Model, ask| m.host_may(&ask);
         assert!(!may(&m, HostAsk::Delete(id.clone())) && !may(&m, HostAsk::Connect(id.clone())), "it would end it");
         m.hosts.cloning = Some(HostId { provider: "another".into(), ..id.clone() });
         assert!(!may(&m, HostAsk::Connect(id.clone())), "the same machine, by another provider");
-        user(&mut m, Action::CloneClose { cancel: true });
         user(&mut m, open.clone());
         assert_eq!(m.clone, None, "another machine's clone is on its way");
         m.hosts.cloning = Some(id.clone());
@@ -2339,6 +2388,13 @@ pub(super) mod tests {
         assert_eq!(m.hosts.unclonable, Some((id.clone(), "hello not cloned: no gh".into())));
         assert!(shell(&mut m, done(Ok(()))).is_empty(), "ended once");
         assert!(may(&m, HostAsk::Delete(id.clone())) && m.host_clones(&id));
+        // The feature off and on: the command is said once, so it is kept with its clone.
+        m.hosts.cloning = Some(id.clone());
+        m.hosts.clone_said.command = "gh".into();
+        for on in [false, true] {
+            shell(&mut m, Action::SetFeatures { features: Features::all().with(Feature::Workers, on) });
+        }
+        assert_eq!((&m.hosts.cloning, m.hosts.clone_said.command.as_str()), (&Some(id), "gh"));
     }
 
     /// Set up, a machine is one row with all it offers, its provider's never listed; one whose listing says it
@@ -2541,12 +2597,20 @@ pub(super) mod tests {
         let remotes = vec![repo("web"), repo("app"), repo("api"), repo("Web")];
         assert!(m.update(Action::HostOffers { remotes: remotes.clone() }.sent_by(Origin::User)).is_empty());
         assert!(m.clone_rows().is_empty(), "the shell's alone");
-        shell(&mut m, Action::HostOffers { remotes });
+        shell(&mut m, Action::HostOffers { remotes: remotes.clone() });
         let rows = |m: &Model| m.clone_rows().iter().map(|(r, s)| (r.name.clone(), *s)).collect::<Vec<_>>();
         let row = |name: &str, s| (name.to_string(), s);
         use Standing::{Cloning, New, There, Waiting};
         assert_eq!(rows(&m), [row("api", New), row("app", There), row("web", New)]);
-        let pick = |m: &mut Model, at| user(m, Action::CloneChoose { index: Some(at) });
+        // A pick closes the list, one taken off does not: opened again for the next.
+        let pick = |m: &mut Model, at| {
+            let effects = user(m, Action::CloneChoose { index: Some(at) });
+            if m.clone.is_none() {
+                user(m, Action::HostClone { host: id.clone() });
+                shell(m, Action::HostOffers { remotes: remotes.clone() });
+            }
+            effects
+        };
         let clone = |name| Effect::HostClone { host: id.clone(), remote: repo(name) };
         assert_eq!(pick(&mut m, 2), [clone("web")]);
         assert_eq!(rows(&m), [row("api", New), row("app", There), row("web", Cloning)], "one order");

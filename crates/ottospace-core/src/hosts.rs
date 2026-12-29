@@ -216,6 +216,8 @@ pub struct Hosts {
     pub cloning: Option<HostId>,
     /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
     pub clones: Vec<crate::clone::Remote>,
+    /// What the one being cloned said last.
+    pub clone_said: CloneSaid,
     /// The machine last asked to clone, and each that failed there, a line each: until the next is asked
     /// for with none on its way, or that machine is changed.
     pub unclonable: Option<(HostId, String)>,
@@ -229,6 +231,15 @@ pub struct Hosts {
     pub varying: BTreeMap<HostId, u64>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
+}
+
+/// A clone on a machine, as its worker tells it: each empty until said (an older worker says neither).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CloneSaid {
+    /// What it ran: `gh repo clone octo/hello`.
+    pub command: String,
+    /// git's last line: `Receiving objects:  45% (9/20)`.
+    pub line: String,
 }
 
 impl Hosts {
