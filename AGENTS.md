@@ -313,7 +313,7 @@ Design note: `docs/ai/attention/plan.md`.
   added helper identical to one already there, or an identical file of 10 lines or more. A deliberate
   copy goes in `duped.json` (never also a `duped.toml`: duped refuses both), with a `reason` that
   says why the two must stay separate. `site/*.js` (built from `site-src/`) is not scanned. A new release: change `DUPED_VERSION` and `DUPED_SHA256` together.
-- `.github/workflows/deps.yml`, on pull requests that change `Cargo.lock`, a `Cargo.toml`, `deny.toml`
+- `.github/workflows/deps.yml`, on pull requests that change `Cargo.lock`, a `Cargo.toml`, `deny.toml`, `.cargo/audit.toml`
   or the workflow, and weekly on `main`, on `ubuntu-latest` (no build): `cargo audit` (a vulnerability
   fails) and `cargo deny --locked check` (`deny.toml`: advisories, licences, bans, sources, for the
   `aarch64-apple-darwin` graph). An advisory with no fix is ignored in `deny.toml` with a dated

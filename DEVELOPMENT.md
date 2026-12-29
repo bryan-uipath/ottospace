@@ -355,7 +355,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   in the job summary, the JSON as an artifact (see "Benchmarks"). Nightly and by hand on `main`:
   this tree alone, the JSON kept 90 days for trends.
 - `.github/workflows/deps.yml`, on pull requests that change `Cargo.lock`, a `Cargo.toml`,
-  `deny.toml` or the workflow, and weekly on `main`, on Linux: `cargo audit` and `cargo deny --locked check`
+  `deny.toml`, `.cargo/audit.toml` or the workflow, and weekly on `main`, on Linux: `cargo audit` and `cargo deny --locked check`
   (`deny.toml`: advisories, licences, bans, sources, for the macOS graph). Both run locally as
   they are.
 - Dependencies: `.cargo/config.toml` resolves only versions published at least 7 days ago (Cargo
