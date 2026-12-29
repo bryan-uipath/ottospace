@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Action, Effect, Kind, Model, PaneId};
+use super::{Action, Effect, Kind, Model, Origin, PaneId};
 use crate::edit::{Edit, Field};
 use crate::marks::MarkInput;
 use crate::tasks::TaskId;
@@ -329,7 +329,7 @@ impl Model {
         }
     }
 
-    /// The user's click on web pane `pane`'s address: the pane focused (its page has the keys
+    /// The user's click on web pane `pane`'s address, ⌘L or ⌘B: the pane focused (its page has the keys
     /// after ↵), its URL in a field there, all selected.
     pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind) else { return };
@@ -344,10 +344,15 @@ impl Model {
         self.mark_input = Some(MarkInput::Address { pane, text });
     }
 
-    /// What ⌘L does on a web page: its address to type, or, typed in already, all of it selected
-    /// again, words kept. None: no page has the keyboard, and ⌘L is the conversation's (`TalkKeys`).
-    pub fn address_key(&self) -> Option<Action> {
-        if matches!(self.mark_input, Some(MarkInput::Address { .. })) && !self.keys {
+    /// What the user's ⌘L does on a web page: its address to type, or, typed in already, all of it
+    /// selected again, words kept. None: no page has the keyboard, or a client's key: ⌘L is the
+    /// conversation's (`TalkKeys`).
+    pub fn address_key(&self, by: Origin) -> Option<Action> {
+        // A dialog over the page has the keyboard, though `keyboard_web` still names the page.
+        if by != Origin::User || self.slot_dialog.is_some() || self.cookie_import.is_some() {
+            return None;
+        }
+        if matches!(self.field(), Some(("address", _))) {
             return Some(Action::FieldEdit { edit: Edit::SelectAll });
         }
         let pane = self.keyboard_web()?;
@@ -670,7 +675,6 @@ impl Model {
 mod tests {
     use super::*;
     use crate::layout::Axis;
-    use crate::model::Origin;
 
     #[test]
     fn a_pages_picture_fills_a_place_of_its_size_and_is_never_stretched_in_another() {
@@ -862,7 +866,7 @@ mod tests {
         let pane = web(&mut m);
         m.update(Action::Focus { pane });
         let selected = |m: &Model| m.field().map(|(of, f)| (of, f.selected().to_string()));
-        let key = |m: &mut Model| m.address_key().map(|action| m.update(action)).is_some();
+        let key = |m: &mut Model| m.address_key(Origin::User).map(|action| m.update(action)).is_some();
         assert!(key(&mut m));
         assert_eq!(selected(&m), Some(("address", "https://example.com/a".into())));
         // Again, the words typed so far: kept, all selected.
@@ -871,14 +875,22 @@ mod tests {
         assert!(key(&mut m));
         assert_eq!(selected(&m), Some(("address", "example.org".into())));
         m.update(Action::MarkCancel);
+        // A client's is the conversation's, as before.
+        assert_eq!(m.address_key(Origin::Socket), None);
+        // Nor under a dialog, though the page keeps the focus.
+        m.update(Action::CookieImportOpen { pane });
+        assert!(m.cookie_import.is_some() && m.focused == Some(pane));
+        assert_eq!(m.address_key(Origin::User), None);
+        m.update(Action::CookieImportClose);
+        assert!(m.address_key(Origin::User).is_some());
         // The key reference over the page, its DevTools or a terminal: not the address.
         m.update(Action::ToggleKeys);
-        assert_eq!(m.address_key(), None);
+        assert_eq!(m.address_key(Origin::User), None);
         m.update(Action::ToggleKeys);
         m.update(Action::WebTools { axis: Axis::Right });
-        assert_eq!(m.address_key(), None);
+        assert_eq!(m.address_key(Origin::User), None);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
-        assert_eq!(m.address_key(), None);
+        assert_eq!(m.address_key(Origin::User), None);
     }
 
     #[test]

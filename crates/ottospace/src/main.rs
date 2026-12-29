@@ -1130,19 +1130,10 @@ actions!(ottospace, [ReportBug]);
 // The right drawer: the keyboard in or out, closed or open, the task's workspace, its dial.
 actions!(
     ottospace,
-    [
-        TalkFocus,
-        AddressKey,
-        TalkToggle,
-        TalkWide,
-        SidebarToggle,
-        SidebarPin,
-        TalkGo,
-        StopAgent,
-        EditMessage,
-        DialToggle
-    ]
+    [TalkFocus, TalkToggle, TalkWide, SidebarToggle, SidebarPin, TalkGo, StopAgent, EditMessage, DialToggle]
 );
+// ⌘L on a web page: its address.
+actions!(ottospace, [AddressKey]);
 // A tab of no task, and the tab on show taken out of its task or moved to another.
 actions!(ottospace, [MoveTabToTask]);
 // App menu.
@@ -13265,7 +13256,7 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &SneakMode, window, cx| this.toggle_sneak(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
-            .on_action(cx.listener(|this, _: &AddressKey, window, cx| match this.model.address_key() {
+            .on_action(cx.listener(|this, _: &AddressKey, window, cx| match this.model.address_key(this.input) {
                 Some(action) => drop(this.dispatch(action, this.input, window, cx)),
                 None => cx.propagate(),
             }))
