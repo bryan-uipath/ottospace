@@ -941,7 +941,7 @@ impl Workspace {
             sidebar_row(("project-file", listed), selected)
                 .group("project-file")
                 .relative()
-                .pl(px(UNDER + 14. * depth.min(8) as f32))
+                .pl(px(UNDER + ui::NEST * depth.min(8) as f32))
                 .child(fold)
                 .child(match this.model.projects.by_agent(&path, folder) {
                     true => explorer_pane::icon_svg("icons/robot.svg"),

@@ -41293,9 +41293,11 @@ echo $! > "$D/run"
     assert_eq!(otto.control_opt("host-sign-in:0"), None);
     // A repository cloned there: named by the user, shared at once.
     let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
+    assert_eq!(otto.control_opt("host-clone:0"), None, "closed: its Repos, and their +, are not on show");
+    press("machine:0");
     otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
-    // + New task on its row: the box, that machine picked. A client's click opens none.
+    // The + on its row: the new-task box, that machine picked. A client's click opens none.
     otto.click(at(otto.control("machine-task:0"), 0.5, 0.5), 1);
     assert!(otto.call(json!({"cmd": "state"}))["compose_choices"].is_null(), "a client's click opens no box");
     otto.user_click(at(otto.control("machine-task:0"), 0.5, 0.5));

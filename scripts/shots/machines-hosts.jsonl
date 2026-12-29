@@ -31,6 +31,9 @@
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"section": "machines"}
 {"settle": 300}
+{"click": "machine:0"}
+{"settle": 300}
+{"shot": "open"}
 {"click": "host-clone:0"}
 {"settle": 600}
 {"shot": "add-repo"}
