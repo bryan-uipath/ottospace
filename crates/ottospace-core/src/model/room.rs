@@ -577,11 +577,11 @@ pub(super) mod tests {
     /// Its turn over, a build in the background holds no place; a sub-agent there does.
     #[test]
     fn a_task_waiting_on_a_background_command_makes_room_and_one_on_a_sub_agent_does_not() {
-        for (tool, runs) in [("Bash", 0), ("Agent", 1)] {
+        for (tool, runs) in [("Bash", 0), ("Agent", 1), ("Workflow", 1)] {
             let mut m = limited(1, 1);
             let (first, _) = enter(&mut m, "one");
             let (next, _) = enter(&mut m, "two");
-            let station = if tool == "Agent" { Station::Agents } else { Station::Shell };
+            let station = if tool == "Bash" { Station::Shell } else { Station::Agents };
             let call = Event::ToolStart {
                 id: "a".into(),
                 parent: None,
