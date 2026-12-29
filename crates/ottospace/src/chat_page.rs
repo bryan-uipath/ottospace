@@ -21,11 +21,11 @@ use ottospace_core::model::dispatch_rows::run_of;
 use ottospace_core::model::lanes::BOARD;
 use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::model::web::{PageStop, RendererEnd};
-use ottospace_core::model::{Kind, PaneId, canvas, chat};
+use ottospace_core::model::{Kind, PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::transcript::Transcript;
-use ottospace_core::{Action, Origin, Rect, theme};
+use ottospace_core::{Action, Origin, theme};
 use serde_json::{Value, json};
 
 use crate::Workspace;
@@ -1051,10 +1051,11 @@ impl Workspace {
             return None;
         }
         let [x, y, w, h] = sent.rect("talk:strip")?;
-        // So does a foot chip's menu or the @ list, tall enough to reach it.
-        let rect = |[x, y, w, h]: [f32; 4]| Rect { x, y, w, h };
-        let under = |menu| canvas::overlaps(&rect(menu), &rect([x, y, w, h]));
-        if sent.rect("talk:menu").is_some_and(under) {
+        let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
+        // So does a foot chip's menu or the @ list, tall enough to reach it. Its list, opened, may
+        // reach down to any.
+        let foot = if open { f32::MAX } else { y + h };
+        if sent.rect("talk:menu").is_some_and(|[_, top, ..]| top < foot) {
             return None;
         }
         drop(sent);
@@ -1062,7 +1063,6 @@ impl Workspace {
         let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
         // Opened, its list drops over the transcript on the drawer's ground, as a menu does; shut,
         // over a city behind (`city_behind`), the header's own see-through ground.
-        let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
         let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();
         let strip = strip.when(open || !self.chat_clear(host, subject), |d| d.bg(rgb(theme::BACKGROUND)));
         Some(strip.occlude().child(dot))
