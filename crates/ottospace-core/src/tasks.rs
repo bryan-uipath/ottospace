@@ -1119,6 +1119,7 @@ fn texts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Queued
 #[derive(Debug, Default, Serialize)]
 pub struct Tasks {
     /// The tasks there are, as every list, count and space takes them: no member of a call.
+    /// By id, lowest first, as `members` is: `placed` relies on it.
     pub list: Vec<Task>,
     /// The agents of calls (`Task::member_of`): tasks by id alone, on no list. One id space with `list`.
     #[serde(skip)]
@@ -1130,14 +1131,22 @@ pub struct Tasks {
     next_id: TaskId,
 }
 
+/// Where task `id` is in `tasks`, which are by id: halved, not walked, as a step asks once a workspace.
+fn placed(tasks: &[Task], id: TaskId) -> Option<usize> {
+    tasks.binary_search_by_key(&id, |task| task.id).ok()
+}
+
 impl Tasks {
     /// Task `id`, a member of a call too.
     pub fn get(&self, id: TaskId) -> Option<&Task> {
-        self.all().find(|t| t.id == id)
+        placed(&self.list, id).map(|at| &self.list[at]).or_else(|| Some(&self.members[placed(&self.members, id)?]))
     }
 
     pub fn get_mut(&mut self, id: TaskId) -> Option<&mut Task> {
-        self.all_mut().find(|t| t.id == id)
+        match placed(&self.list, id) {
+            Some(at) => self.list.get_mut(at),
+            None => placed(&self.members, id).and_then(|at| self.members.get_mut(at)),
+        }
     }
 
     /// The list, then the members of calls: only for what would lose a member's work without
@@ -1153,7 +1162,7 @@ impl Tasks {
     /// A task there is and that is not dismissed: one a tab, a badge or the rail may stand for.
     /// Never a member.
     pub fn live(&self, id: TaskId) -> Option<&Task> {
-        self.list.iter().find(|task| task.id == id && !task.dismissed)
+        placed(&self.list, id).map(|at| &self.list[at]).filter(|task| !task.dismissed)
     }
 
     /// As `live`, a member of a live task too: its agent may run, its conversation be kept.

@@ -1194,7 +1194,7 @@ mod tests {
         let spot = Some(Spot { of: of.clone(), path: "a.rs".into(), lines: None, text: None });
         m.diff_comments.push(DiffComment { spot, to: Audience::Pr, ..one(3, "y".into()) });
         assert_eq!((kept(&m), m.comments_lost().len()), (vec![2, 3], 0));
-        let submission = Submission { of, fresh: Vec::new(), replies: Vec::new(), stays: Vec::new() };
+        let submission = Submission::new(of, Vec::new(), Vec::new());
         m.review_left = vec![Left { review: "R".into(), submission }];
         assert_eq!((kept(&m), m.comments_lost().len()), (vec![2], 1));
     }

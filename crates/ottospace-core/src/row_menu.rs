@@ -147,6 +147,8 @@ pub enum Item {
     /// A task row's: off the list, never started (`Model::cancels`); or its running agent stopped.
     CancelTask,
     StopAgent,
+    /// A task that waits to start by itself, at a time or for room: started now.
+    StartNow,
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -168,6 +170,8 @@ pub enum Item {
     SetUpAgain,
     /// A provider's machine's ⋯: it is deleted, after a question.
     DeleteMachine,
+    /// The new-task box, that machine picked.
+    MachineTask,
     /// This Mac's GitHub repositories, or another, cloned there.
     AddRepo,
     /// What every task on a machine gets in its environment.
@@ -220,6 +224,7 @@ impl Item {
             Item::RemoveMachine => "remove_machine",
             Item::SetUpAgain => "set_up_again",
             Item::DeleteMachine => "delete_machine",
+            Item::MachineTask => "machine_task",
             Item::AddRepo => "add_repo",
             Item::Variables => "variables",
             Item::Desktop => "desktop",
@@ -290,6 +295,7 @@ impl Item {
             Item::Brief => "brief",
             Item::CancelTask => "cancel_task",
             Item::StopAgent => "stop_agent",
+            Item::StartNow => "start_now",
             Item::Front(_) => "front",
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
@@ -315,6 +321,7 @@ impl Item {
             Item::RemoveMachine => "Remove…",
             Item::SetUpAgain => "Set up again…",
             Item::DeleteMachine => "Delete…",
+            Item::MachineTask => "New task…",
             Item::AddRepo => "Add repo…",
             Item::Variables => "Variables…",
             Item::Desktop => "Open desktop",
@@ -385,6 +392,7 @@ impl Item {
             Item::Brief => "Brief another agent…",
             Item::CancelTask => "Cancel task",
             Item::StopAgent => "Stop agent",
+            Item::StartNow => "Start now",
             Item::Front(_) => "Front",
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
@@ -598,7 +606,8 @@ impl Model {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
-                return std::iter::once(Item::Rename)
+                return (self.waits_to_start(*id).then_some(Item::StartNow).into_iter())
+                    .chain([Item::Rename])
                     .chain(self.briefable(*id).then_some(Item::Brief))
                     .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
                     .chain(project)
@@ -625,7 +634,10 @@ impl Model {
                 return [Add::Project, Add::Area, Add::Idea, Add::Todo, Add::Folder].map(Item::ProjectsAdd).to_vec();
             }
             // None over a question its row asks: its ⋯ is not drawn then.
-            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => &[Item::RemoveMachine],
+            MenuOf::Machine(id) if self.hosts.asked != Some(Ask::Remove(*id)) => match self.takes_new_task(*id) {
+                true => &[Item::MachineTask, Item::RemoveMachine],
+                false => &[Item::RemoveMachine],
+            },
             MenuOf::Host(id) if !self.hosts.asks_of(id) => {
                 let worker = self.host_worker(id).map(|w| w.id);
                 if worker.is_some_and(|w| self.hosts.asked == Some(Ask::Remove(w))) {
@@ -640,6 +652,7 @@ impl Model {
                 ];
                 let acts = acts.into_iter().flatten().filter(|(_, ask)| self.host_may(ask)).map(|(item, _)| item);
                 let first = [
+                    worker.is_some_and(|w| self.takes_new_task(w)).then_some(Item::MachineTask),
                     self.host_desktop(id).then_some(Item::Desktop),
                     self.host_adds(id).then_some(Item::AddRepo),
                     self.host_varies(id).then_some(Item::Variables),
@@ -1212,6 +1225,10 @@ impl Model {
             }
             (MenuOf::Back, Item::Back(at)) => return Some(Action::SpaceHistory { steps: -i32::from(*at) - 1 }),
             (_, Item::FromGitHub) => return Some(Action::CloneOpen),
+            (MenuOf::Machine(id), Item::MachineTask) => return Some(Action::MachineNewTask { worker: *id }),
+            (MenuOf::Host(id), Item::MachineTask) => {
+                return Some(Action::MachineNewTask { worker: self.host_worker(id)?.id });
+            }
             (MenuOf::Machine(id), _) => return Some(Action::HostAsk { ask: Some(Ask::Remove(*id)) }),
             (MenuOf::Host(id), Item::Desktop) => {
                 return Some(Action::PageOpen { page: crate::model::web::Page::Desktop { host: id.clone() } });
@@ -1315,7 +1332,7 @@ impl Model {
             // Its frontmatter set as the menu closes (`front_pick`).
             (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
-            (MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_), Item::Priority(_))
+            (MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_), Item::Priority(_) | Item::StartNow)
             | (MenuOf::TaskProject(_) | MenuOf::HeadProject(_), Item::Project(..))
             | (MenuOf::Start(..), Item::Start(..)) => {
                 return Some(Action::RowMenuClose);
@@ -1392,6 +1409,11 @@ impl Model {
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.tasks.set_priority(*id, *level);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
+            && let Some(Item::StartNow) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.start_over(*id, effects);
         }
         if let Some(RowMenu { row: MenuOf::TaskProject(id) | MenuOf::HeadProject(id), selected, .. }) = &menu {
             if let Some(at) = index.or(*selected) {
@@ -1501,9 +1523,10 @@ impl Model {
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::TaskBack { task } => self.task_back(task, effects),
-            action @ (Action::HostAsk { .. } | Action::HostClone { .. } | Action::HostVars { .. }) => {
-                self.worker_act(action, effects)
-            }
+            action @ (Action::HostAsk { .. }
+            | Action::HostClone { .. }
+            | Action::HostVars { .. }
+            | Action::MachineNewTask { .. }) => self.worker_act(action, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
             // A past notice's words, whole.
             Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),

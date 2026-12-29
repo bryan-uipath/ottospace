@@ -1366,6 +1366,7 @@ impl Gen<'_> {
         let n = if self.rng.one_in(40) { 400 } else { self.rng.below(7) };
         let place = |g: &mut Self| g.rng.pick(&[0., 20., 30., 150., -4., f64::NAN, f64::INFINITY]);
         let target = |g: &mut Self, i: usize| Target {
+            beside: false,
             frame: Frame { x: place(g), y: place(g), w: place(g), h: place(g) },
             source: match g.rng.below(8) {
                 0 => Source::App { pane: g.pane(), path: vec![0, i], role: "AXButton".into(), at: Frame::default() },
@@ -2274,6 +2275,10 @@ const MAKERS: &[Make] = &[
         let heavy = (0..g.rng.below(5)).map(|n| (n as u32, g.owner())).collect();
         Action::WorkHeard { heavy, busy: g.rng.coin() }
     },
+    |g| {
+        let (working, curtain) = (g.rng.below(3), g.rng.below(4));
+        Action::MaxRunning { limits: crate::model::room::Limits { working, curtain } }
+    },
     |g| Action::WorkPush { work: g.rng.below(6) as u32 },
     |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
@@ -2311,6 +2316,7 @@ const MAKERS: &[Make] = &[
         login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
     },
     |g| Action::HostClone { host: g.host_id() },
+    |g| Action::MachineNewTask { worker: g.worker_id() },
     |g| Action::HostOffers {
         remotes: (0..g.rng.below(4))
             .filter_map(|_| crate::clone::Remote::new("octo", g.rng.pick(&["app", "api", "App"])))
@@ -3143,7 +3149,7 @@ const MAKERS: &[Make] = &[
         use crate::model::pr_post::Outcome;
         let left = g.rng.coin().then(|| "R".to_string());
         let failed = Outcome::Failed { why: "gh failed".into(), left };
-        let posted = g.m.posting.clone().filter(|_| g.rng.coin()).map(Outcome::Posted);
+        let posted = g.m.posting.first().cloned().filter(|_| g.rng.coin()).map(Outcome::Posted);
         Action::ReviewPosted { outcome: posted.unwrap_or(failed) }
     },
     |_| Action::DiffCommentsSend,
@@ -3735,7 +3741,7 @@ const MAKERS: &[Make] = &[
                 });
                 Act::Read { of, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
             }
-            15 => Act::Covered,
+            15 => g.rng.pick(&[Act::Covered, Act::Kept]),
             17 => Act::Seen { look: g.look() },
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
@@ -3821,7 +3827,10 @@ const MAKERS: &[Make] = &[
         settings: super::super::ask_here::known(g.rng.pick(&["{}", r#"{"hide_dock":true}"#])),
     },
     |g| Action::AskBarSubmit {
-        text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
+        text: g
+            .rng
+            .pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", "fix the login", ""])
+            .into(),
     },
     |g| {
         // Mostly the ask waiting, so its decision is checked and carried out; mostly of the task
@@ -3840,8 +3849,15 @@ const MAKERS: &[Make] = &[
         };
         Action::AskBarRouted {
             id,
-            given: crate::dispatch::Given { text: g.text(), ..Default::default() },
-            answer: match g.rng.below(7) {
+            given: {
+                let mut given = crate::dispatch::Given { text: g.text(), ..Default::default() };
+                // Sometimes a brief was found for it: held, whatever it says.
+                let name = g.text();
+                let sought = crate::dispatch::Sought::Found { task, name };
+                given.looks.found.extend(g.rng.coin().then_some(crate::dispatch::Look { sought, at: 0, said: None }));
+                given
+            },
+            answer: match g.rng.below(8) {
                 0 => Err("it took too long".into()),
                 1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
                 2 => Ok(format!(r#"{{"do":"message","task":{task},"text":"hurry up"}}"#)),
@@ -3849,6 +3865,8 @@ const MAKERS: &[Make] = &[
                 3 => Ok(format!(r#"{{"do":"message","task":{task},"text":"what is next?"}}"#)),
                 4 => Ok(format!(r#"{{"do":"snooze","task":{task},"minutes":60}}"#)),
                 5 => Ok(r#"{"do":"reply","text":"It waits on you."}"#.into()),
+                // The words of a request, which files one.
+                6 => Ok(r#"{"do":"new_task","title":"Fix the login","text":"fix the login"}"#.into()),
                 _ => Ok("prose".into()),
             },
         }
@@ -4695,6 +4713,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
             | Action::ProjectNewTask { .. }
+            | Action::MachineNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
@@ -5237,6 +5256,9 @@ fn check_workers(m: &Model) -> Result<(), String> {
 
 /// A call's member is by id alone: on no list, in no space, and of a task on the list.
 fn check_members(m: &Model) -> Result<(), String> {
+    // A task is found by halving its list (`tasks::placed`).
+    let by_id = |tasks: &[crate::tasks::Task]| tasks.is_sorted_by(|a, b| a.id < b.id);
+    ensure!(by_id(&m.tasks.list) && by_id(&m.tasks.members), "the tasks are out of the order of their ids");
     ensure!(m.tasks.list.iter().all(|t| t.member_of.is_none()), "a member is on the list");
     let member = |id: &TaskId| m.tasks.members.iter().any(|t| t.id == *id);
     ensure!(!m.tasks.list.iter().any(|t| member(&t.id)), "a member's id is on the list too");
@@ -6215,7 +6237,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
-            None if let Some(review) = &confirm.review => m.submission() == Some(Ok(review.clone())),
+            None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -7316,6 +7338,7 @@ impl Run {
         let import_before = m.cookie_import.is_some();
         let rules_before = m.profile_rules.clone();
         let (addressed_before, lane_before) = (m.talk_addressed(), m.talk_lane());
+        let posting_before = m.posting.clone();
         let chats_before = m.chats.clone();
         let handing_before = m.handing.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
@@ -8135,6 +8158,7 @@ impl Run {
                     | Action::RepoClick { .. }
                     | Action::RepoNewTask { .. }
                     | Action::ProjectNewTask { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::MarkGo { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
@@ -9620,11 +9644,16 @@ impl Run {
                         "{origin:?}'s {action:?} wrote {path}"
                     );
                 }
-                // Posted by the user's yes alone, one at a time.
-                Effect::ReviewPost { submission, .. } => ensure!(
-                    user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
-                    "{origin:?}'s {action:?} posted a review"
-                ),
+                // Posted by the user's yes alone, one at a time: the next of those said yes to, once one ends.
+                Effect::ReviewPost { submission, .. } => {
+                    let yes = user && matches!(action, Action::QuitConfirm) && posting_before.is_empty();
+                    let next = matches!(action, Action::ReviewPosted { .. })
+                        && posting_before.get(1..) == Some(&m.posting[..]);
+                    ensure!(
+                        (yes || next) && m.posting.first() == Some(submission),
+                        "{origin:?}'s {action:?} posted a review"
+                    )
+                }
                 Effect::StackFetch { .. } => ensure!(
                     user && matches!(action, Action::StackFetch { .. }),
                     "{origin:?}'s {action:?} fetched a stack"
@@ -10271,13 +10300,20 @@ impl Run {
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or any start of an armed task, which spends its arm.
                     let spent = arms.len() < later_before.len();
-                    ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
+                    // What the user asked the dispatcher to start, over the limit: filed for room.
+                    let asked = origin == Origin::System
+                        && matches!(action, Action::AskRouted { .. })
+                        && !m.room_line().is_empty();
+                    ensure!(
+                        fired || spent || asked || origin == Origin::User,
+                        "{origin:?}'s {action:?} wrote the arms"
+                    );
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
                     // Only the user's own ↵ with a time on the clock arms one more.
                     let files =
                         origin == Origin::User && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter);
                     ensure!(
-                        arms.len() <= later_before.len() + usize::from(files),
+                        arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"
                     );
                 }
@@ -11785,6 +11821,8 @@ fn code(sent: &Envelope) -> String {
         ("os", "Os"),
         ("link", "WorkerLink"),
         ("said", "WorkerSays"),
+        ("found", "crate::dispatch"),
+        ("sought", "crate::dispatch::Sought"),
         ("runners", "RunnerId"),
         ("runner", "Group"),
         ("scope", "Scope"),
@@ -12075,6 +12113,7 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
+            _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
@@ -14830,7 +14869,7 @@ fn a_tab_opened_by_another_leaves_the_chat_typed_in() {
 #[test]
 fn a_notice_said_ends_no_sneak_mode() {
     let frame = Frame { x: 0.0, y: 0.0, w: 20.0, h: 20.0 };
-    let target = Target { frame, source: Source::Own { id: "c0".into() }, clip: None, key: None };
+    let target = Target { beside: false, frame, source: Source::Own { id: "c0".into() }, clip: None, key: None };
     let notice = crate::notice::Notice { kind: crate::notice::Kind::Told, text: "p1".into() };
     replay(&[Action::Sneak { targets: vec![target] }.into(), by(Origin::User, Action::NoticeSaid { notice, at: 1 })])
         .unwrap();
@@ -14870,6 +14909,7 @@ fn back_from_the_rail_under_the_inspector_shows_the_conversation() {
 #[test]
 fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
     let own = |id: &str, x: f64| Target {
+        beside: false,
         frame: Frame { x, y: 0., w: 20., h: 20. },
         source: Source::Own { id: id.into() },
         clip: None,
@@ -14902,6 +14942,7 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
 #[test]
 fn one_key_never_presses_in_an_app() {
     let own = Target {
+        beside: false,
         frame: Frame { x: 0., y: 0., w: 20., h: 20. },
         source: Source::Own { id: "c0".into() },
         clip: None,
@@ -16371,6 +16412,7 @@ fn seed_42928_a_pen_round_ends_with_its_tab_put_away() {
     let slack =
         Kind::App { window: 7, title: "general".into(), bundle: Some("com.slack".into()), name: "Slack".into() };
     let target = Target {
+        beside: false,
         frame: Frame { x: 0.0, y: 20.0, w: -4.0, h: 0.0 },
         source: Source::Own { id: "rail:apps".into() },
         clip: None,
@@ -17972,36 +18014,42 @@ fn seed_1136_a_refused_app_open_of_the_users_ends_no_sneak_mode() {
         Action::SneakEnter {
             targets: vec![
                 Target {
+                    beside: false,
                     frame: Frame { x: f32::INFINITY as _, y: 30.0, w: 20.0, h: f32::INFINITY as _ },
                     source: Source::Own { id: "@zǅ/src/export,".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 150.0, y: 0.0, w: 20.0, h: 150.0 },
                     source: Source::Own { id: "compose-start".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
                     source: Source::Own { id: "pane:1".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: -4.0, y: 20.0, w: 0.0, h: f32::NAN as _ },
                     source: Source::Own { id: "rail:apps".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 150.0, y: f32::NAN as _, w: f32::NAN as _, h: -4.0 },
                     source: Source::Own { id: "$s/\r\n>".into() },
                     clip: None,
                     key: Some(Shortcut::Drawn),
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
                     source: Source::Own { id: "tab:1".into() },
                     clip: None,

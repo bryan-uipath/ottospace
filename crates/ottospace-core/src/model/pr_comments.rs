@@ -23,7 +23,7 @@ pub struct Of {
 
 impl Of {
     /// Open pull request `pr` in the checkout at `root`. None: not on github.com, or its commit is not known.
-    fn new(root: &str, pr: &crate::prs::Pr) -> Option<Self> {
+    pub(super) fn new(root: &str, pr: &crate::prs::Pr) -> Option<Self> {
         let head = pr.head_ref_oid.clone().filter(|head| crate::review::commit_id(head))?;
         Some(Of { root: root.into(), number: pr.number, slug: pr.base_slug()?, head })
     }
