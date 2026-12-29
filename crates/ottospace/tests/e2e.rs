@@ -5627,7 +5627,7 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     assert_eq!(slip(&otto)["step"], "answer");
     otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
     otto.wait_for("its task", |o| {
-        let tasks = o.call(json!({"cmd": "state"}))["tasks"].to_string();
+        let tasks = o.call(json!({"cmd": "state"}))["state"]["tasks"].to_string();
         tasks.contains("could it pause made-up music").then_some(())
     });
     drop(otto);

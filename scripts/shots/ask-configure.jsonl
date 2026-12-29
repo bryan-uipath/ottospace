@@ -19,6 +19,6 @@
 {"settle":900}
 {"shot":"saved"}
 {"cmd":"ask_bar","text":"another terminal next to this one"}
-{"until":"ask_bar.said","is":"Terminal Right"}
+{"until":"ask_bar.said","is":"Split the pane right"}
 {"settle":900}
 {"shot":"command"}
