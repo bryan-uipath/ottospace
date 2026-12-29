@@ -5518,6 +5518,7 @@ done
     });
     let height = |o: &Otto| slip(o)["box"][3].as_f64().unwrap_or_default();
     let shut = height(&otto);
+    assert!(slip(&otto)["line:0:raw"].is_null(), "a shut line's exact text is no control");
     otto.user_click(at(line, 0.3, 0.5));
     let raw = otto.wait_for("its parts, and its exact text shut", |o| {
         let slip = slip(o);

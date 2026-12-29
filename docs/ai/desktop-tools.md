@@ -303,11 +303,11 @@ come first.
 
    Each is a line, in its order, with its time: `Listed the tasks`, `Read the brief of <title>`, or `Asked for
    something it was not given`; on the card as it comes, while the dispatcher still answers (`AskBarLooked`), then
-   in the block. A line opens to plain words, a brief's parts by name or a list's tasks a row each, what was
+   in the block. A line opens to plain words, a brief's parts by name or a list's tasks a row each (how it stands, its title, its repository), what was
    left out said under them; `Exact text the dispatcher was given`, one click further, is that text, fence and
    all. The words of a part are set in under its first line, there and for the dispatcher: none planted in it
    passes for the next part; a look-up kept by a version that did not is shown as its exact text. A tool the CLI itself refuses (it has no Bash to call) never reaches the server and
-   leaves no line; one the app refuses shows once it has answered.
+   leaves no line; more than eight are told once it has answered.
 
    Measured (Claude Code 2.1.358, a stand-in for the model's API, so the CLI's time alone; median, min to
    max; 20 routers each way): an ask that looks nothing up, its router warmed 3 s before: 11 ms (10 to 19)

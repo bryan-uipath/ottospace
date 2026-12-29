@@ -238,8 +238,9 @@ impl Model {
                 self.finish.leaving.push(task);
                 continue;
             }
-            // Done taken back meanwhile: it stays.
-            if self.tasks.get(self.tasks.host(task)).is_none_or(|host| host.state != State::Done) {
+            // Done taken back meanwhile: it stays. Cleaned is done with too.
+            let host = self.tasks.get(self.tasks.host(task));
+            if !host.is_some_and(|host| matches!(host.state, State::Done | State::Cleaned)) {
                 continue;
             }
             let Some(why) = self.remove_worktree(task, effects) else { continue };

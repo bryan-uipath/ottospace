@@ -532,9 +532,9 @@ impl Workspace {
         // A brief among them is a brief read.
         let (warm, read) = (ask_key(&by), context.read || looks.read_brief());
         let (asks, asked) = std::sync::mpsc::channel::<Asks>();
-        let started = Instant::now();
         cx.spawn_in(window, async move |this, cx| {
             let routed = cx.background_executor().spawn(async move {
+                let started = Instant::now();
                 let until = started + crate::dictate_card::TIMEOUT;
                 // The kept router; busy with a say, or failed but for time, one started for this ask.
                 let (answer, how, earlier) = match route_kept(&input, &warm, &by, until, false, read, &mut |want| {
@@ -551,8 +551,10 @@ impl Workspace {
                     }
                     Err(first) => {
                         // The one that answers saw none of them, but what was found is in its ask.
-                        (looks.list, looks.over) = (Vec::new(), 0);
-                        let _ = asks.send(Asks::Seen(looks.clone()));
+                        looks.over = 0;
+                        if !std::mem::take(&mut looks.list).is_empty() {
+                            let _ = asks.send(Asks::Seen(looks.clone()));
+                        }
                         let answer = match by {
                             // The same runner again, its look-ups too: never another's one-shot.
                             Ok(by) if threaded(&by) => Kept::start(&warm, &by).and_then(|mut router| {

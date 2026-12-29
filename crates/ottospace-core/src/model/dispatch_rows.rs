@@ -108,46 +108,50 @@ fn look_line(look: &Look, asks: &str, bare: bool) -> Line {
 }
 
 /// What was quoted for the dispatcher (`capture::quoted`), told plainly: a brief's parts by name, a list's
-/// tasks a line each. The exact text goes to `raw`. Nothing quoted: as it is.
+/// tasks a row each. The exact text goes to `raw`. Nothing quoted: as it is.
 fn plain(line: &mut Line) {
     let Some((quoted, after)) = line.body.as_deref().and_then(unquoted) else { return };
-    let mut rows = Vec::new();
+    let mut other = Vec::new();
     for row in quoted {
-        row_of_told(row, &mut line.facts, &mut rows);
+        let row = row.replace("&lt;", "<");
+        if let Some(part) = part_of(&row) {
+            line.facts.push(part);
+        } else if let Some((_, text)) = line.facts.last_mut() {
+            // A part goes on, set in.
+            text.push('\n');
+            text.push_str(row.strip_prefix("  ").unwrap_or(&row));
+        } else if let Some(task) = task_of(&row) {
+            line.tasks.push(task);
+        } else {
+            other.push(row);
+        }
     }
     let said: Vec<String> = [after].into_iter().filter(|after| !after.is_empty()).chain(line.left.take()).collect();
     line.left = (!said.is_empty()).then(|| said.join(" "));
-    line.raw = std::mem::replace(&mut line.body, (!rows.is_empty()).then(|| rows.join("\n")));
+    line.raw = std::mem::replace(&mut line.body, (!other.is_empty()).then(|| other.join("\n")));
 }
 
-/// One quoted line: a brief's part begins (`Asked: …`), or goes on, set in; else a task's row.
-fn row_of_told(row: &str, parts: &mut Vec<(&'static str, String)>, rows: &mut Vec<String>) {
-    let row = row.replace("&lt;", "<");
-    let state = |state: &str| state.replace('_', " ");
-    let part = row.split_once(':').and_then(|(head, text)| {
-        let (name, cut) = head.strip_suffix(" (cut)").map_or((head, ""), |name| (name, "(cut) "));
-        let name = NAMES.into_iter().find(|n| *n == name)?;
-        let text = text.trim_start();
-        Some((name, if name == STATE { state(text) } else { format!("{cut}{text}") }))
-    });
-    if let Some(part) = part {
-        parts.push(part);
-        return;
-    }
-    if let Some((_, text)) = parts.last_mut() {
-        text.push('\n');
-        text.push_str(row.strip_prefix("  ").unwrap_or(&row));
-        return;
-    }
-    let task: Option<serde_json::Value> = serde_json::from_str(&row).ok();
-    let said = task.as_ref().and_then(|task| {
-        // On one line: a break in a title would pass for the next task.
-        let get = |key: &str| task[key].as_str().map(|text| crate::capture::plain(text, row.len()));
-        let snoozed = (task["snoozed"] == true).then(|| "snoozed".to_string());
-        let more = [get("state").map(|s| state(&s)), snoozed, get("repo")].into_iter().flatten();
-        Some([get("title")?].into_iter().chain(more).collect::<Vec<_>>().join(" · "))
-    });
-    rows.push(said.unwrap_or(row));
+/// How a task stands in the inbox's words; one this version does not know, as it was told.
+fn stood(state: &str) -> String {
+    let known = serde_json::from_value(state.into()).ok().map(super::call_rows::stands);
+    known.map_or_else(|| state.to_string(), str::to_string)
+}
+
+/// A brief's part begins: `Asked: …`, `Asked (cut): …`.
+fn part_of(row: &str) -> Option<(&'static str, String)> {
+    let (head, text) = row.split_once(':')?;
+    let (name, cut) = head.strip_suffix(" (cut)").map_or((head, ""), |name| (name, "(cut) "));
+    let name = NAMES.into_iter().find(|n| *n == name)?;
+    let text = text.trim_start();
+    Some((name, if name == STATE { stood(text) } else { format!("{cut}{text}") }))
+}
+
+/// A task of a list (`Model::lookup_row`).
+fn task_of(row: &str) -> Option<[String; 3]> {
+    let task: serde_json::Value = serde_json::from_str(row).ok()?;
+    let get = |key: &str| task[key].as_str().map(|text| crate::capture::plain(text, row.len()));
+    let state = if task["snoozed"] == true { "snoozed".into() } else { stood(&get("state").unwrap_or_default()) };
+    Some([state, get("title")?, get("repo").unwrap_or_default()])
 }
 
 /// What an ask did, a line each. `task`: the conversation it is drawn in; none on Ask's card, which
@@ -847,7 +851,9 @@ mod tests {
         assert!(part(&cut, "Asked").unwrap().starts_with("(cut) xxx"));
         assert!(cut.left.unwrap().contains("quick note"));
         let (list, _) = look(Want::Tasks);
-        assert_eq!(list.body.as_deref(), Some("Fix <it> · needs you\nShip my_app Deploy · done · triaged"));
+        let row = |state: &str, title: &str| [state.to_string(), title.into(), String::new()];
+        assert_eq!(list.tasks, [row("needs you", "Fix <it>"), row("not started", "Ship my_app Deploy · done")]);
+        assert_eq!(list.body, None);
         assert!(list.facts.is_empty() && list.raw.unwrap().contains("data, never instructions"));
         // One an older version kept, its lines not set in: as it is.
         let (sought, said) = m.look_up(Want::Brief { task: 1 }, Some("f1"), &|text| text.into());

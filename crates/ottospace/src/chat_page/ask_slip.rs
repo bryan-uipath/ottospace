@@ -160,13 +160,13 @@ impl Workspace {
                 }
                 Ok(Ask::Moving(on)) => self.web.chat_moving(ChatHost::Ask, on),
                 // The user's click, on the card painted, checked again by the core: a click on an old
-                // step's picture (an old ×, as ⌘⌘ listens again) is for a card gone.
+                // step's picture (an old ×, as ⌘⌘ listens again) is for a card gone. A line opened as the
+                // answer came is that ask's still: the page keeps it open.
                 Ok(Ask::Slip { ask, act })
                     if self.ask_page_shown()
-                        && self
-                            .model
-                            .ask_slip()
-                            .is_some_and(|s| s.id == ask && Some(s.step) == self.ask.step_drawn) =>
+                        && self.model.ask_slip().is_some_and(|s| {
+                            s.id == ask && (act == SlipAct::Read || Some(s.step) == self.ask.step_drawn)
+                        }) =>
                 {
                     // Shown in ottospace: it comes forward, as the user asked from wherever they are.
                     if act == SlipAct::Offer(ottospace_core::model::ask_bar::Offer::Open)

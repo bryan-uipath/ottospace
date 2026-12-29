@@ -1618,8 +1618,6 @@ impl Model {
             }
             Step::Asking { words, secs, said } => {
                 let mut s = slip("asking", "Asking", Some(words));
-                // The ask its answer will be of: a line opened now is open then, and no other ask's is.
-                s.id = bar.asked.as_ref().map_or(bar.id, |asked| asked.id);
                 s.time = if secs > 0 { format!("{secs} s") } else { String::new() };
                 s.line = Some(said.unwrap_or("Asking the dispatcher…").into());
                 // As it listened: the card keeps its height.
@@ -1627,11 +1625,10 @@ impl Model {
                 s.replies = context.and_then(|context| context.before.as_ref()).map(|(_, said)| said.clone());
                 s.about = context.filter(|_| s.replies.is_none()).and_then(|context| self.ask_about(context));
                 s.steps = vec![S::new("Heard", StepState::Done), S::new("Decides", StepState::On)];
-                s.lines = bar
-                    .asked
-                    .as_ref()
-                    .map(|asked| super::dispatch_rows::look_lines(&asked.looks, "", false))
-                    .unwrap_or_default();
+                // The ask its answer will be of: a line opened now is open then, and no other ask's is.
+                if let Some(asked) = &bar.asked {
+                    (s.id, s.lines) = (asked.id, super::dispatch_rows::look_lines(&asked.looks, "", false));
+                }
                 s
             }
             Step::Proposal { words, decision } => {

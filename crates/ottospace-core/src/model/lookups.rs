@@ -26,12 +26,15 @@ const NO_FENCE: &str = "the system's random source could not be read";
 /// What `quoted` adds to a line, at most.
 const EDGE: usize = 3;
 /// The names of a brief's parts, in its order.
-pub(super) const NAMES: [&str; 9] =
-    [TITLE_PART, STATE, "Snoozed", "Repository", "Project", "Agent", ASKED, SUMMARY, HANDOFF];
+pub(super) const NAMES: [&str; 9] = [TITLE_PART, STATE, SNOOZED, REPOSITORY, PROJECT, AGENT, ASKED, SUMMARY, HANDOFF];
 /// The parts of a brief that are someone's words (`lookup_parts`), and its title's name.
 pub(super) const TITLE_PART: &str = "Title";
 pub(super) const STATE: &str = "State";
 pub(super) const TEXTS: [&str; 4] = [TITLE_PART, ASKED, SUMMARY, HANDOFF];
+const SNOOZED: &str = "Snoozed";
+const REPOSITORY: &str = "Repository";
+const PROJECT: &str = "Project";
+const AGENT: &str = "Agent";
 const ASKED: &str = "Asked";
 const SUMMARY: &str = "Last summary";
 const HANDOFF: &str = "Handoff";
@@ -149,10 +152,10 @@ impl Model {
         let facts = [
             (TITLE_PART, Some(task.title.clone())),
             (STATE, state.as_ref().and_then(|state| state.as_str()).map(str::to_string)),
-            ("Snoozed", task.snoozed_until().map(|_| "until a time the user chose".to_string())),
-            ("Repository", self.lookup_repo(task)),
-            ("Project", task.project.clone()),
-            ("Agent", task.who().map(str::to_string)),
+            (SNOOZED, task.snoozed_until().map(|_| "until a time the user chose".to_string())),
+            (REPOSITORY, self.lookup_repo(task)),
+            (PROJECT, task.project.clone()),
+            (AGENT, task.who().map(str::to_string)),
             (ASKED, task.body.clone()),
         ];
         let mut parts: Vec<_> = facts.into_iter().filter_map(|(name, text)| Some((name, text?))).collect();

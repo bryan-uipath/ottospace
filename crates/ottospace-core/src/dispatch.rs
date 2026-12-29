@@ -115,7 +115,7 @@ pub struct Look {
 }
 
 impl Look {
-    pub fn new(sought: Sought, at: u64, said: &str) -> Self {
+    pub(crate) fn new(sought: Sought, at: u64, said: &str) -> Self {
         Look { sought, at, said: Some(Exact::told(said, LOOK_MOST)), set_in: true }
     }
 }
