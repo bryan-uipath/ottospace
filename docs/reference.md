@@ -136,7 +136,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌃G | In the composer or the new-task box: its text in Taloplex's own editor, in the drawer, in the conversation's place: vim's keys (`editor.vim`), undo, long lines wrapped. ⌃G again, ⌘S or **Back**: the text is back in the composer, nothing sent; the same text leaves it as it was. A request that arrives meanwhile waits: a line under the editor says so, and you answer it in the conversation once the editor closes. The text goes back to the conversation it came from, wherever you went; its task dismissed, it is put on the clipboard and the status bar says so. Also Edit Message in Editor (Tasks, the palette), and the new-task box's editor button. Only yours: a socket client's ⌃G opens nothing, and its keys reach neither the editor nor a card. See [Compose in the editor](#compose-in-the-editor) |
 | ⌘⇧R | Collapse the drawer into its rail, or open it again (with no chat: the transcript). The agent and the transcript go on, and the rail always shows. Also the → at the right end of the drawer's header (its key in the tooltip). Collapsed, a click on a rail item, ⌘⌥] / ⌘⌥[ or the [agent chip](#the-agent-chip) opens it too; open, a click on the item it shows collapses it, as on the left rail. It opens what it collapsed: the transcript, or the new-task box. Only yours: a socket client's is refused; its ⌘N, a + or `compose` opens the drawer with its draft |
 | ⌘⌥R | Pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
-| ⌘⇧G | Open or close the Changes section: the workspace's staged, unstaged and untracked files, then its branch's |
+| ⌘⇧G | Open or close the Changes section: the workspace's staged, unstaged and untracked files, then its branch's. With the `side_rail` flag on, the code view (⌃⌘C) in its place |
 | ⌃⌘C | The Code button in the top row (`side_rail` flag): the workspace's code city and changed files. With a second display they open there, as by the side rail's own Code button. With one, they take the panes' place; ⌃⌘C, the button, ⌘W or Esc brings the panes back as they were, as does opening or going to one. Kept per workspace. Uncommitted files are listed above the branch's committed ones, each with its own diff. The button shows the lines of both; with little room, its icon alone, the lines in its tip |
 | ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. A click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width; the pin in its header docks it beside the panes. In a short window, where the rail's tools (Skills, Calendar, Marks, Changes, and with tabs in panes the transcript) would leave the sections above them less than two cells, they fold into one … cell, which carries their marks (a meeting near, a recording): its click, ↵ or → on it, or its sneak label, lists them beside it, an icon and a name a line; Esc or a click elsewhere closes the list |
 | ⌘⇧A | Collapse the conversation's [lights](#the-agents-lights) to their marker beside the title, or open them again (a click on the picture or the marker does the same). Kept per task |
@@ -1565,10 +1565,11 @@ says so.
   box they are its draft, and in `compose` as any box text is.
   With `pr_threads` on, a pull request's own review threads show in its diff the same way, each with its author and
   `PR #n`: the diff from its base to its pushed head, read with `gh` while it is open and every minute after. One
-  resolved starts folded; one outdated, or on a whole file, is not shown. `]n`, `za` and a click work as on yours; with `pr_post` off, `r` does not;
+  resolved starts folded; one outdated, or on a whole file, is not shown. On a whole stack each of its
+  pull requests' show; one whose line a later one changed is where that was, `changed since in #n`. `]n`, `za` and a click work as on yours; with `pr_post` off, `r` does not;
   `gm` on one again, or `V` then `c`, writes a comment of your own there. Their words are never in the state.
   With `pr_post` on too, `r` answers one, and a new comment on the diff may be for `PR #n` (⇥, or a click on it; the
-  default on another's pull request, the agent on your own and on Review's pages). On a whole stack ⇥ goes on through each pull
+  default on another's pull request, the agent on your own). On a whole stack ⇥ goes on through each pull
   request that shows the line, the last that changed it first; kept, **→ PR #n** on the comment changes it. **gp** (or **Write up**) on a
   thread the agent answered, or on a note, starts one with those words, to edit; the thread stays. Each stays on this Mac, `draft`, until **Submit review…** in the
   viewer's foot: it names the pull request, the repository and each comment, and ⌘↵ there posts them all as one
@@ -1598,7 +1599,8 @@ says so.
   `[f`, in the list or in that viewer, open the next or previous file's (a rename's across both
   its paths); in the second display's diff too, through its files. Under those are the change's commits, the newest first (merges left out, the last 200):
   a click on one, or `]k` and `[k` in the diff (the next one made, the one before), shows its files and what it alone changed, each with a box of its own;
-  All changes is the whole again. They are those of the pull request and base that show. A stacked pull request's list has its stack over it, `main › #683 › #684 › #685`, the one shown lit (a long one on one
+  All changes is the whole again. They are those of the pull request and base that show; the whole stack's are under a heading for each pull request, the
+  top one's first, each commit once, under the lowest that has it, and over them those of none (not pushed yet, say). A click on a heading folds it. A stacked pull request's list has its stack over it, `main › #683 › #684 › #685`, the one shown lit (a long one on one
   row: `main › … › #1723 › #1724 › … › #1730`, `8/14`, a `…`'s menu the rest), and so
   have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
   `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that
@@ -1898,7 +1900,7 @@ Call mode is the phone before the ☕: while you are in a call, what agents run 
 
 A task whose agent's builds and tests use a tenth of the Mac or more is heavy work; while it runs slower its row in Tasks says `slowed`. The phone's menu lists each one, the most urgent first: a pick (or **Run at full speed** in the task's own menu) pushes it to full speed, even in a call, until that work ends or you pick it again; its row says `full speed`. With the `full_speed` flag the Mac being busy (CPU 90% or more) slows work outside a call too: the two most urgent tasks (P1 first; among equals, the first to be heavy) keep full speed, the others wait their turn at it, slowed, never stopped. Priority alone decides, not which task is on show. Under the Curtain all run at full speed; in a call none does, the Curtain up or not.
 
-At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, from the new-task box, a quick note or Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends, when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. **Start now** in its menu, or Start in its conversation, starts it over the limit. Never held: a message to a task already started, a routine's run, a start from a phone, a task on another machine. A lower limit stops nothing that runs.
+At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, from the new-task box, a quick note or Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends, when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. **Start now** in its menu, or Start in its conversation, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. Never held: a message to a task already started, a routine's run, a start from a phone, a task on another machine. A lower limit stops nothing that runs.
 
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off, See, and See and act. See shows agents its windows' titles in `windows`; Off hides them; See and act grants no more than See until agents have a tool that acts on the desktop. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
@@ -1966,7 +1968,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `notes_dir` | Your notes: a folder, or a git repository, with `projects`, `areas` and `resources` at its top. Those missing are made, empty; beside them only what you type is written: a file you edit, an idea (⌘I, `raw/ideas`), or a new project's or area's folder and `README.md`. **Change notes folder…** in the Projects section's + sets it from a folder picker, and asks first when the folder lacks any of the three. The [Projects](#projects) section lists what is in the first two. A folder that is not there is not made, and the section says so. `~` is expanded; a relative path is inside `~/.ottospace`. It replaces `projects_dir`: set it to the folder over that one | `notes` in `~/.ottospace`, made at the first start, a git repository of its own |
 | `todo_note` | The note whose checkboxes are your [to-dos](#to-dos): a `.md` path inside the notes folder, there yet or not. `{year}`, `{week}` (ISO) and `{date}` are today's: `weekly/{year}-w{week}.md` | `todo.md` |
 | `agents_todos` | Agents may read your open to-dos, and suggest one: a card in their conversation, which only you add (`todos`). Their words then go to that agent's model. The names, priorities, due dates and note paths of your projects need no setting (`projects`) | `false` |
-| `repos_prs` | Each worktree's open pull request, and its closed ones (whether a done task's worktree has merged: its ×; with none open, its merged one's mark), read with your `gh` (`gh pr list`, read-only) while Repos is open, its own city (`city_prs`) or a review list of it is on show, or a chat on a task in it is (its header marks the pull request, else its merged one; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not) | `auto` |
+| `repos_prs` | Each worktree's open pull request, and its closed ones (whether a done task's worktree has merged: its ×; with none open, its merged one's mark), read with your `gh` (`gh pr list`, read-only) while Repos is open, its own city (`city_prs`) or a review list of it is on show, or a chat on a task in it is (its header marks the pull request, else its merged one; your click opens it): every 5 minutes, and on opening at most once a minute. `auto`: when gh is installed and logged in, silently otherwise; `on`: as `auto`, and the pane says why when it cannot; `off`: gh never runs. A pull request is a worktree's only if it is of its branch and from the repository the branch pushes to (a fork's of the same name is not). A branch pushed under another name (`git push origin mine:me/fix`, tracking it) has that one's, while it is at its commit | `auto` |
 | `sessions` | List agent sessions that are no task's under Elsewhere in the Tasks section. `false`: no session file is ever read | `true` |
 | `session_dirs` | Where the runners keep their sessions: `claude` is a list of Claude Code config directories (one for each account), `codex` is Codex's home. A runner left out keeps its default. An app started from the Dock does not see `CLAUDE_CONFIG_DIR` or `CODEX_HOME`: name other directories here | `~/.claude`, `~/.codex` |
 | `session_quiet_minutes` | A task adopted from a session moves to Needs you once the session has been quiet this many minutes. `0`: a quiet session never moves its task | `3` |
@@ -2515,8 +2517,8 @@ tells it, if connected).
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
 folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
 
-Show machines lists those not set up yet; one set up is a single row under Workers, with all it offers, and needs no
-listing. A running Linux one has Connect…, then Connect: Taloplex installs its worker there over
+Show machines lists each, one set up marked as a worker: its row under Workers has all it offers, the repositories
+there by name, and needs no listing. A running Linux one has Connect…, then Connect: Taloplex installs its worker there over
 that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
@@ -2535,11 +2537,13 @@ Without it only public ones clone. No `gh` there: nothing is offered. A sign-in 
 still counts as one: `gh auth login` there.
 
 **+ Add repo…** on a machine set up, also in its menu (⋯), lists this Mac's repositories on GitHub, those whose
-name a folder shared there has marked ✓. Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and the list stays
-open: several go one after another, ↵ on one that waits takes it off, and Esc closes it while they go on. The machine clones each
+name a folder shared there has marked ✓: ↵ on one says so, and ↵ again
+asks for it all the same (its folder is another owner's, say, or was deleted). Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
+The machine's row then shows how far it is, the command run there and git's last line, then what was cloned. Another added meanwhile waits its turn under it, × to
+take it off. The machine clones each
 into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
 and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a
-branch is the task's to check out. A worker an older Taloplex installed: Set up again… first.
+branch is the task's to check out. A worker an older Taloplex installed clones, but does not say how far: Set up again….
 
 **Full access…**, in the menu (⋯) of a machine set up, is for one kept for agents. Once you confirm, agents there run any
 command, change any file and use its sign-ins without asking you: they can install tools and clone what they need.
@@ -2576,6 +2580,11 @@ is made from the conversation: the last handoff, your last messages, the last re
 the conversation's, for you to read first. The brief says which task it is from and where that agent works. Nothing
 starts until your ↵: edit it, copy it, pick another agent (the other runner's first model is set) or place. A new
 worktree has none of the first agent's changes that are not committed.
+
+**Start a waiting task on a machine.** **Start on atlas** in the menu of a task not started yet (in line, at a time, or filed
+for later) starts it there now, in the shared folder of its repository. One that cannot go is dimmed and says why (`atlas
+has no web`), and stays in line: so is one with captures, images or a permission mode of its own, which would not go
+along. A new worktree chosen for this Mac is not made. Only you do it.
 
 **Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
 task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a message or alone. Its agent saves a
@@ -2614,6 +2623,10 @@ never the code or the digits.
 `ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists the same for agents, this Mac first.
 
 ### Changes
+
+With the `side_rail` flag on, the code view lists a checkout's changes and this section is not on the rail:
+⌘⇧G and Show Changes open the code view. A task's other pull requests are a menu there, by the stack's
+strip (`+2 ▾`; with no stack, `#991 ▾`), as over a Review list.
 
 Changes, last at the rail's foot (⌘⇧G, or Show Changes in the View menu and the
 palette), lists the workspace's checkout (the tab's, else its workspace's default worktree, else its

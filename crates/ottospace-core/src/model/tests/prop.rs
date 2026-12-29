@@ -510,7 +510,11 @@ impl Gen<'_> {
             5 if self.rng.coin() => MenuOf::Crumb(self.file_pane(), self.rng.below(4) as u16),
             5 if self.rng.coin() => {
                 let at = crate::model::city::At::Pane(self.pane());
-                if self.rng.coin() { MenuOf::ReviewBase(at) } else { MenuOf::ReviewStack(at, 0, self.rng.below(4)) }
+                match self.rng.below(3) {
+                    0 => MenuOf::ReviewBase(at),
+                    1 => MenuOf::ReviewOthers(at),
+                    _ => MenuOf::ReviewStack(at, 0, self.rng.below(4)),
+                }
             }
             5 => MenuOf::Pane(self.pane()),
             3 => {
@@ -2322,6 +2326,15 @@ const MAKERS: &[Make] = &[
             .filter_map(|_| crate::clone::Remote::new("octo", g.rng.pick(&["app", "api", "App"])))
             .collect(),
     },
+    |g| Action::HostUnclone {
+        host: g.host_id(),
+        remote: crate::clone::Remote::new("octo", g.rng.pick(&["app", "api"])).unwrap(),
+    },
+    |g| Action::HostCloneSaid {
+        host: g.host_id(),
+        remote: crate::clone::Remote::new("octo", g.rng.pick(&["app", "api"])).unwrap(),
+        line: format!("{}{}", g.rng.pick(&[crate::clone::RAN, crate::clone::AT, ""]), g.line()),
+    },
     |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
     |g| Action::HostSigned {
         host: g.host_id(),
@@ -3086,6 +3099,13 @@ const MAKERS: &[Make] = &[
         Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin(), head: None }
     },
     |g| {
+        let root = match g.m.changes.keys().next() {
+            Some(root) if g.rng.coin() => root.clone(),
+            _ => g.name(DIRS),
+        };
+        Action::ReviewHead { root, head: g.rng.below(3).to_string(), listed: g.rng.coin() }
+    },
+    |g| {
         let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];
         Action::ReviewKey { key: keys[g.rng.below(keys.len())].into() }
     },
@@ -3134,7 +3154,8 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         let at = g.rng.below(50) as u32;
-        let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
+        let placed =
+            crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None, off: None };
         Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
     },
     |g| {
@@ -3619,7 +3640,7 @@ const MAKERS: &[Make] = &[
                 use crate::review::{Commit, File, Status};
                 let reading: Vec<String> = g.m.changes.keys().cloned().collect();
                 let root = g.one_of(&reading, |g| g.checkout());
-                let asking = g.m.rail_commits_asked().map_or(1, |(.., asking)| asking);
+                let asking = g.m.rail_commits_asked().map_or(1, |(_, asking)| asking);
                 let commit = |n: usize, g: &mut Gen| {
                     let id = n.to_string().repeat(40);
                     let paths = ["src/a.rs", "src/main.rs", "../x"];
@@ -3641,10 +3662,17 @@ const MAKERS: &[Make] = &[
                         at: 1,
                         files,
                         cut: false,
+                        pr: g.rng.pick(&[None, Some(1), Some(2)]),
                     }
                 };
                 let commits = (0..g.rng.below(4)).map(|n| commit(n + 1, g)).collect();
-                Act::Commits { root, asking, commits: (!g.rng.one_in(4)).then_some(commits), cut: g.rng.coin() }
+                Act::Commits {
+                    root,
+                    asking,
+                    commits: (!g.rng.one_in(4)).then_some(commits),
+                    cut: g.rng.coin(),
+                    by_pr: g.rng.coin(),
+                }
             }
             28 => {
                 use crate::review::{File, Status};
@@ -3710,11 +3738,12 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(13) {
+                Act::Review(match g.rng.below(14) {
                     10 | 11 => Step::Commit {
                         id: g.rng.pick(&[None, Some(1), Some(2), Some(9)]).map(|n: u32| n.to_string().repeat(40)),
                     },
                     12 => Step::Commits { on: g.rng.coin() },
+                    13 => Step::CommitsPr { number: g.rng.pick(&[None, Some(1), Some(2)]) },
                     8 => Step::Callers { on: g.rng.coin() },
                     9 => Step::Links { show: g.rng.pick(&[Links::Both, Links::Callers, Links::Uses]) },
                     0 => Step::City { on: g.rng.coin() },
@@ -6544,12 +6573,14 @@ fn check(m: &Model) -> Result<(), String> {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
             MenuOf::ReviewBase(crate::model::city::At::Rail)
+            | MenuOf::ReviewOthers(crate::model::city::At::Rail)
             | MenuOf::ReviewStack(crate::model::city::At::Rail, ..) => m.rail_page().is_some(),
             MenuOf::ReviewBase(crate::model::city::At::Pane(id))
+            | MenuOf::ReviewOthers(crate::model::city::At::Pane(id))
             | MenuOf::ReviewStack(crate::model::city::At::Pane(id), ..) => {
                 m.shown_panes().contains(id) && m.review(*id).is_some()
             }
-            MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) => false,
+            MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
             MenuOf::Awake | MenuOf::CallMode => true,
             MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
@@ -13717,6 +13748,7 @@ fn a_users_pr_click_opens_a_web_pane() {
         name: "main".into(),
         slug: Some("o/r".into()),
         tracked: false,
+        upstream: None,
         oid: None,
         prs: None,
     };
@@ -17881,6 +17913,7 @@ fn a_users_pr_click_may_open_a_web_pane() {
         name: "(no branch)".into(),
         slug: Some("o/r".into()),
         tracked: false,
+        upstream: None,
         oid: None,
         prs: None,
     };
@@ -18565,6 +18598,45 @@ fn a_call_members_end_leaves_no_keyboard_behind() {
         Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 }.sent_by(Origin::System),
         Action::TaskCard { id: 3, ticket: Some(1) }.sent_by(Origin::User),
         Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A client's ⌘L in zen gave the keyboard to a conversation in a tab behind the zen pane (seed 164, with
+/// `ReviewHead`'s maker).
+#[test]
+fn a_clients_talk_keys_leave_the_keyboard_on_the_zen_pane() {
+    replay(&[
+        Action::TaskAdd {
+            title: "ana".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Zen.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::User),
+        Action::CloseCompose.sent_by(Origin::System),
+        Action::TalkKeys { on: true }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// An app entered while its capture was marked, that capture then removed: the box took the keys, the app still live
+/// (seed 80).
+#[test]
+fn a_box_whose_last_capture_goes_takes_the_keys_from_the_live_app() {
+    let window = Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() };
+    let word = "k3f9a2c41b7d".into();
+    replay(&[
+        Action::Open { kind: window, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart { pane: None, draft: "d1".into(), word, facts: vec![], images: true }
+            .sent_by(Origin::User),
+        Action::Enter { pane: 1 }.sent_by(Origin::User),
+        Action::CaptureRemove { material: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

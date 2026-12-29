@@ -33,7 +33,13 @@ fn item_control(index: usize) -> String {
 
 /// One the side rail's code view draws, in its own window.
 pub(crate) fn on_rail(row: &MenuOf) -> bool {
-    matches!(row, MenuOf::CityLayers(At::Rail) | MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..))
+    matches!(
+        row,
+        MenuOf::CityLayers(At::Rail)
+            | MenuOf::ReviewBase(At::Rail)
+            | MenuOf::ReviewStack(At::Rail, ..)
+            | MenuOf::ReviewOthers(At::Rail)
+    )
 }
 
 /// The control that opens a menu: its ….
@@ -52,6 +58,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::ChangesBase => Some("changes:base".into()),
         MenuOf::ReviewBase(at) => Some(crate::stack_strip::control(*at, "base")),
         MenuOf::ReviewStack(at, from, to) => Some(crate::stack_strip::control(*at, &format!("fold:{from}:{to}"))),
+        MenuOf::ReviewOthers(at) => Some(crate::stack_strip::control(*at, "others")),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
         MenuOf::CallMode => Some("status:call".into()),
@@ -557,6 +564,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)
+                | ottospace_core::row_menu::Item::StartOn(_)
                 | ottospace_core::row_menu::Item::DesktopApp(_)
                 | ottospace_core::row_menu::Item::Grant(_)
                 | ottospace_core::row_menu::Item::Front(_) => self.model.menu_label(*item),

@@ -583,6 +583,11 @@ impl Workspace {
                     })
                 })
             }
+            ("host-unclone", _) => {
+                let hosts = &self.model.hosts;
+                let remote = number.and_then(|key| hosts.clones.iter().find(|r| r.key() == key));
+                hosts.cloning.clone().zip(remote.cloned()).map(|(host, remote)| Action::HostUnclone { host, remote })
+            }
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),
             ("zoom-tidy", _) => Some(Action::ZoomTidy),

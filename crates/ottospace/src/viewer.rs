@@ -24,15 +24,16 @@ use ottospace_core::caret::{Caret, Pointer};
 use ottospace_core::diff::Sign;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
-use ottospace_core::layers::Layer;
+use ottospace_core::layers::{Layer, Off};
 use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::editor::DRAFT;
+use ottospace_core::model::pr_comments::{Of, Placed};
 use ottospace_core::model::pr_post::On;
 use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::rail_review::{RAIL, Reads};
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::moves;
-use ottospace_core::pr_threads::Side;
+use ottospace_core::pr_threads::{Side, Thread};
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
@@ -96,6 +97,15 @@ enum Body {
     Picture(Rc<Picture>),
     /// A diff's rows (`review`), and each row's coloured runs by the lexer.
     Diff(Rc<review::Patch>, Rc<Vec<Vec<Mark>>>),
+}
+
+/// A diff being read again (`diff_again`), as it was.
+pub(crate) struct HeldDiff {
+    path: String,
+    /// Its top line and what that said (`top_text`).
+    line: Option<(u32, String)>,
+    /// None: no line was changed, the file itself was drawn.
+    diff: Option<(Rc<review::Patch>, Rc<Vec<Vec<Mark>>>)>,
 }
 
 /// What a read thread hands back: the outcome, and the bytes a picture is drawn from or the text.
@@ -455,6 +465,15 @@ impl FileView {
         let mut view = FileView { brief, diff, base, roots, spaceless, keep, ..FileView::empty(path) };
         view.read(shows);
         view
+    }
+
+    /// The diff on show, `held` back in place while the next is read. False: none.
+    fn old_diff(&mut self, held: Option<&HeldDiff>) -> bool {
+        let held = held.filter(|held| held.path == self.path).and_then(|held| held.diff.clone());
+        if let (Body::None, Some((patch, marks))) = (&self.body, held) {
+            self.body = Body::Diff(patch, marks);
+        }
+        matches!(self.body, Body::Diff(..))
     }
 
     /// A view with nothing read yet.
@@ -1132,14 +1151,11 @@ fn comment_on(c: &DiffComment, was: [u32; 2], texts: &[String], patch: Option<&r
     }
     // Its lines are its own pull request's: a whole stack's are other ones.
     let there = c.spot.as_ref().zip(patch).and_then(|(spot, patch)| {
-        let (lines, head) = (spot.lines?, Some(&spot.of.head));
-        if patch.layers.is_empty() {
-            let its = patch.head.as_ref() == head;
-            return its.then(|| ottospace_core::pr_threads::rows_of(lines, &patch.rows));
-        }
-        let its = |layer: &Layer| (layer.number, layer.head.as_ref()) == (Some(spot.of.number), head);
-        let at = patch.layers.iter().position(|layer| its(layer) && layer.path == spot.path)?;
-        Some(ottospace_core::layers::rows_of(&patch.rows, &patch.layers, at, lines))
+        let lines = spot.lines?;
+        Some(match layer_of(&spot.of, &spot.path, patch)? {
+            Some(at) => ottospace_core::layers::rows_of(&patch.rows, &patch.layers, at, lines),
+            None => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
+        })
     });
     match there {
         Some(at) => at,
@@ -1172,6 +1188,31 @@ fn comment_within(c: &DiffComment, whole: &review::Patch, rows: [u32; 2], few: &
     (said && c.quote.iter().zip(kept).all(changed)).then_some(to)
 }
 
+/// The layer of `patch`, a whole stack's diff, that is pull request `of`'s change of its file `path`; `Some(None)`: it
+/// is that one's own diff. None: a commit not pushed, or of others: its lines are not those GitHub numbered.
+fn layer_of(of: &Of, path: &str, patch: &review::Patch) -> Option<Option<usize>> {
+    let head = Some(&of.head);
+    if patch.layers.is_empty() {
+        return (patch.head.as_ref() == head).then_some(None);
+    }
+    let its = |layer: &Layer| (layer.number, layer.head.as_ref()) == (Some(of.number), head) && layer.path == path;
+    patch.layers.iter().position(its).map(Some)
+}
+
+/// Where each thread of viewer `pane`'s pull requests is on `patch`, its diff, and why beside its line.
+fn threads_at<'a>(
+    threads: &'a [(Of, Vec<&'a Thread>)],
+    patch: &'a review::Patch,
+) -> impl Iterator<Item = (&'a Thread, [u32; 2], Option<Off>)> {
+    threads.iter().flat_map(|(of, all)| all.iter().map(move |thread| (of, *thread))).filter_map(|(of, thread)| {
+        let (rows, off) = match layer_of(of, &thread.path, patch)? {
+            Some(at) => ottospace_core::layers::place(thread, &patch.rows, &patch.layers, at)?,
+            None => (ottospace_core::pr_threads::place(thread, &patch.rows)?, None),
+        };
+        Some((thread, rows, off))
+    })
+}
+
 /// Whether a comment or a pull request's thread of viewer `pane` is on a line of `whole` that `few`, the
 /// same diff without its changes of white space, leaves out.
 fn commented_space(
@@ -1188,9 +1229,6 @@ fn commented_space(
     if model.viewer_comments(pane).iter().any(|c| c.github.is_none() && lost(c)) {
         return true;
     }
-    let at_head = model.viewer_pr_threads(pane).filter(|(of, _)| whole.head.as_ref() == Some(&of.head));
-    let Some((_, threads)) = at_head else { return false };
-    let place = |thread| ottospace_core::pr_threads::place(thread, &whole.rows);
     // As many changed lines there as here: one of white space alone reads as unchanged.
     let count = |all: &review::Patch, [first, last]: [u32; 2]| {
         all.rows[first as usize..=last as usize].iter().filter(|row| row.changed()).count()
@@ -1200,7 +1238,7 @@ fn commented_space(
             review::within(&whole.rows, rows, &few.rows).is_none_or(|to| count(whole, rows) != count(few, to))
         })
     };
-    threads.into_iter().filter_map(place).any(left_out)
+    threads_at(&model.viewer_pr_threads(pane), whole).any(|(_, rows, _)| left_out(rows))
 }
 
 /// The line row `row` is of the file as its page has it (`before`: as it was): none for the other
@@ -1230,6 +1268,12 @@ fn line_text(body: &Body, line: u32, before: bool) -> Option<&str> {
         review::Row::Line { text, .. } => Some(text),
         review::Row::Hunk { .. } => None,
     }
+}
+
+/// `top_line` and what it says.
+fn top_text(core: &ottospace_core::viewer::Viewer, body: &Body) -> Option<(u32, String)> {
+    let line = top_line(core, body)?;
+    Some((line, line_text(body, line, core.before).unwrap_or_default().to_string()))
 }
 
 /// The line that says `text`, the nearest to `line`: another pull request's has it elsewhere. Else `line`.
@@ -1540,7 +1584,9 @@ impl Workspace {
             if *diff {
                 view.roots.clone_from(&roots);
             }
-            if let Some(Ok((mut read, mut loaded, at))) = view.reading.as_ref().map(Receiver::try_recv) {
+            // A comment typed there is on the rows it was begun on: what is read waits for its end.
+            let waits = self.model.typed_comment(*id).is_some() && view.old_diff(self.diffs_held.get(id));
+            if !waits && let Some(Ok((mut read, mut loaded, at))) = view.reading.as_ref().map(Receiver::try_recv) {
                 view.reading = None;
                 view.space = None;
                 match loaded {
@@ -1585,6 +1631,13 @@ impl Workspace {
                 let core = self.model.viewer(*id).filter(|core| core.folds_any());
                 let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
                 let line = core.and_then(|core| top_line(core, &view.body));
+                // Read again by `gw`: the line that was at the top is there still; at the top now, if it was scrolled
+                // under a comment meanwhile.
+                let held_line = self.diffs_held.remove(id).filter(|held| held.path == *path);
+                let held_line = held_line.and_then(|held| match &view.body {
+                    Body::Diff(..) => top_text(self.model.viewer(*id)?, &view.body),
+                    _ => held.line,
+                });
                 view.body = match loaded {
                     _ if kept => std::mem::replace(&mut view.body, Body::None),
                     Some(Loaded::Markdown(blocks)) => Body::Markdown(Rc::new(blocks)),
@@ -1614,10 +1667,8 @@ impl Workspace {
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 actions.extend(diff_rows_text(*id, path, &view.body));
-                // Read again by `gw`: the line that was at the top is there still.
-                let held_line = self.diffs_held.remove(id).filter(|(of, ..)| of == path);
                 let before = self.model.viewer(*id).is_some_and(|core| core.before);
-                let held_line = held_line.map(|(_, line, text)| line_like(&view.body, line, &text, before));
+                let held_line = held_line.map(|(line, text)| line_like(&view.body, line, &text, before));
                 self.lines_held.extend(held_line.or(line).map(|line| (*id, line)));
                 if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
@@ -1709,7 +1760,7 @@ impl Workspace {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
             // The pending read sets the requested hunk. Place it once its rows have layout.
             if core.start_hunk.is_some()
-                || view.reading.is_some()
+                || (view.reading.is_some() && self.model.typed_comment(id).is_none())
                 || matches!(view.body, Body::None)
                 || held.contains(&id)
                 || (view.unlaid.get() && id != DRAFT)
@@ -3268,7 +3319,22 @@ impl Workspace {
     }
 
     /// `Effect::CommentQuote`: viewer `pane`'s `rows` as drawn, for the comment written on them.
-    pub(crate) fn comment_quote(&self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
+    pub(crate) fn comment_quote(&mut self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
+        // Begun while the diff is read again: on the one still in the model, before a tick made its view too.
+        let held = self.diffs_held.get(&pane);
+        let viewed = self.viewers.contains_key(&pane);
+        if let Some(path) = held.map(|held| held.path.clone()) {
+            self.viewers.entry(pane).or_insert_with(|| FileView::empty(path)).old_diff(held);
+        }
+        let said = self.rows_quote(pane, rows);
+        if !viewed {
+            self.viewers.remove(&pane);
+        }
+        said
+    }
+
+    /// Viewer `pane`'s `rows` as drawn.
+    fn rows_quote(&self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
         let mut quote = self.row_texts(pane, Some(rows))?;
         // Not what an edited moved line was: no line of this file.
         if let Some(Body::Diff(patch, _)) = self.viewers.get(&pane).map(|view| &view.body) {
@@ -3326,16 +3392,20 @@ impl Workspace {
         [read].into_iter().chain(diff_rows_text(pane, &view.path, &view.body)).collect()
     }
 
-    /// Where a pull request's threads are on viewer `pane`'s diff, by its line numbers.
+    /// Where the threads of viewer `pane`'s pull request, or of each of its stack's, are on its diff.
     fn threads_place(&self, pane: PaneId) -> Option<Action> {
-        let (of, threads) = self.model.viewer_pr_threads(pane)?;
+        let threads = Some(self.model.viewer_pr_threads(pane)).filter(|all| !all.is_empty())?;
         let Body::Diff(patch, _) = &self.viewers.get(&pane)?.body else { return None };
-        // A commit not pushed: its lines are not those GitHub numbered, none is drawn.
-        let threads = if patch.head.as_ref() == Some(&of.head) { threads } else { Vec::new() };
-        let placed = threads.into_iter().filter_map(|thread| {
-            let rows = ottospace_core::pr_threads::place(thread, &patch.rows)?;
-            let lines = self.rows_lines(pane, rows);
-            Some(ottospace_core::model::pr_comments::Placed { thread: thread.id.clone(), rows, lines })
+        // The diff before, held under a comment: its threads are other ones.
+        let whole = self.model.viewer(pane)?.base.as_ref().is_some_and(|base| !base.layers.is_empty());
+        if whole == patch.layers.is_empty() {
+            return None;
+        }
+        let placed = threads_at(&threads, patch).map(|(thread, rows, off)| Placed {
+            thread: thread.id.clone(),
+            rows,
+            lines: self.rows_lines(pane, rows),
+            off,
         });
         Some(Action::PrThreadsPlaced { pane, placed: placed.collect() })
     }
@@ -4263,6 +4333,15 @@ struct Label {
     state: SharedString,
 }
 
+/// Why a thread is beside its line.
+fn beside(off: Off) -> String {
+    match off {
+        Off::Changed(Some(by)) => format!("changed since in #{by}"),
+        Off::Changed(None) => "changed since".into(),
+        Off::Hidden => "line not shown".into(),
+    }
+}
+
 impl Label {
     fn of(c: &DiffComment, model: &ottospace_core::model::Model) -> Self {
         if let Some((at, of)) = model.tour_stop(c.id) {
@@ -4292,9 +4371,15 @@ impl Label {
         let pr = c.github.as_ref().map(|on| on.of.number).or(c.spot.as_ref().map(|spot| spot.of.number));
         let to = named(c.to, pr);
         // Which of the user's it is, over every file: `]n` goes through them.
-        let state = match model.comment_place_of(c) {
+        let state: SharedString = match model.comment_place_of(c) {
             Some((at, of)) => format!("{state} {at}/{of}").trim_start().to_string().into(),
             None => state.into(),
+        };
+        let off = c.github.as_ref().and_then(|on| on.off).map(beside);
+        let state = match off {
+            Some(off) if state.is_empty() => off.into(),
+            Some(off) => format!("{off} · {state}").into(),
+            None => state,
         };
         Label { to, state }
     }
@@ -5103,14 +5188,18 @@ impl Workspace {
 
     /// `Effect::DiffAgain`: diff `id` read again, the line at its top held.
     pub(crate) fn diff_again(&mut self, id: PaneId) {
-        let line = self.viewers.get(&id).zip(self.model.viewer(id)).and_then(|(view, core)| {
-            let line = top_line(core, &view.body)?;
-            let text = line_text(&view.body, line, core.before).unwrap_or_default().to_string();
-            Some((view.path.clone(), line, text))
+        let shown =
+            self.viewers.get(&id).zip(self.model.viewer(id)).filter(|(view, _)| !matches!(view.body, Body::None));
+        let held = shown.map(|(view, core)| {
+            let diff = match &view.body {
+                Body::Diff(patch, marks) => Some((patch.clone(), marks.clone())),
+                _ => None,
+            };
+            HeldDiff { path: view.path.clone(), line: top_text(core, &view.body), diff }
         });
         self.forget_viewer(id);
         // Still being read since the last one: what that held stays.
-        self.diffs_held.extend(line.map(|line| (id, line)));
+        self.diffs_held.extend(held.map(|held| (id, held)));
     }
 
     /// A viewer pane closed or reused: its view goes, its picture's frames with the next tick.

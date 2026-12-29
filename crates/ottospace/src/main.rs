@@ -1298,8 +1298,8 @@ struct Workspace {
     editor_frames: Rc<Cell<u64>>,
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
-    /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
-    diffs_held: std::collections::HashMap<PaneId, (String, u32, String)>,
+    /// Each diff being read again (`viewer::diff_again`), as it was.
+    diffs_held: std::collections::HashMap<PaneId, viewer::HeldDiff>,
     /// How wide each stack strip was last drawn, by its control: what fits on its row.
     strips_wide: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// Lines to be at the top of their views once their new rows are taken.
@@ -3281,6 +3281,7 @@ impl Workspace {
                     });
                     self.terminals.remove(&pane.id); // drop ends its shell
                     self.forget_viewer(pane.id);
+                    self.diffs_held.remove(&pane.id);
                     if let Some(hosted) = self.hosted.remove(&pane.id) {
                         hosted.release();
                     }
@@ -3660,7 +3661,7 @@ impl Workspace {
                 // Carried out with its pane's `Opened`, before the shell starts.
                 Effect::HostClone { host, remote } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
-                        self.workers.hosts.clone_on(host.clone(), remote.slug(), provider.clone());
+                        self.workers.hosts.clone_on(host.clone(), remote.clone(), provider.clone());
                     }
                 }
                 Effect::HostOffers => self.cloner.offer(),
@@ -13451,13 +13452,14 @@ impl Workspace {
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
+                // Where the code view is on, it lists them.
+                if !this.model.sections().contains(&Section::Changes) {
+                    return this.show_code(window, cx);
+                }
                 this.dispatch(Action::ToggleSection { section: Section::Changes }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowCode, window, cx| {
-                // Held down, it does not flicker.
-                if this.input == Origin::User && !ottospace_mac::window::key_repeating() {
-                    this.code_press(window, cx);
-                }
+                this.show_code(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);

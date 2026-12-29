@@ -2604,7 +2604,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
 
 /// A review's first page is its pull request's description, read by a stand-in gh: ↵ draws it beside the
 /// list; Space reads it and turns to the first file; its box in the list clears it. Its words are never in the state.
-/// On that file a comment for the agent, made a note, is written up for the pull request.
+/// On that file a comment for the pull request, made a note, is written up for it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_review_starts_with_its_pull_requests_description() {
@@ -2684,7 +2684,7 @@ fn a_review_starts_with_its_pull_requests_description() {
         (s["state"]["viewers"][page.to_string()]["read"]["status"] == "diff").then_some(())
     });
     assert_eq!(row(&otto), Some(json!(true)));
-    // Another's pull request, yet its comment asks the agent first; ⇥ a note; `gp` writes that up for it.
+    // Another's pull request: its comment is for it first; ⇥ the agent, then a note; `gp` writes that up for it.
     // `c` alone: on the change the diff opened at.
     otto.user_key("c w h y enter");
     let kept = |want: Value| {
@@ -2694,6 +2694,8 @@ fn a_review_starts_with_its_pull_requests_description() {
             (json!(to) == want).then_some(())
         })
     };
+    kept(json!(["pr"]));
+    otto.user_key("tab");
     kept(json!(["agent"]));
     otto.user_key("tab");
     kept(json!(["me"]));
@@ -3603,10 +3605,15 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     git(&app, &["init", "-q", "-b", "main"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
     git(&app, &["remote", "add", "origin", "git@github.com:o/app.git"]);
-    let branches = ["draft", "ready", "failing", "conflict", "forked"];
+    let branches = ["draft", "ready", "failing", "conflict", "forked", "robin"];
     for branch in branches {
         git(&app, &["worktree", "add", "-q", "-b", branch, root.join(format!("repos/app-{branch}")).to_str().unwrap()]);
     }
+    // `robin` is pushed as `me/fix`.
+    git(&app, &["config", "branch.robin.remote", "origin"]);
+    git(&app, &["config", "branch.robin.merge", "refs/heads/me/fix"]);
+    let head = Command::new("git").current_dir(&app).args(["rev-parse", "HEAD"]).output().unwrap().stdout;
+    let head = String::from_utf8(head).unwrap().trim().to_string();
     let root = root.canonicalize().unwrap();
     let dir = |name: &str| root.join("repos").join(name).to_string_lossy().into_owned();
     // gh's answer: one pull request per branch; `forked` is a fork's, of the same branch name.
@@ -3625,7 +3632,7 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
             "baseRefName": "main", "mergeable": mergeable, "mergeStateStatus": state, "reviewDecision": review,
             "statusCheckRollup": checks, "url": format!("https://github.com/o/app/pull/{n}")})
     };
-    let answer = json!([
+    let mut answer = json!([
         pr(11, "draft", true, json!([]), "", "MERGEABLE", "DRAFT", "o"),
         pr(12, "ready", false, json!([check("SUCCESS")]), "APPROVED", "MERGEABLE", "CLEAN", "o"),
         pr(
@@ -3640,7 +3647,9 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
         ),
         pr(14, "conflict", false, json!([check("SUCCESS")]), "APPROVED", "CONFLICTING", "DIRTY", "o"),
         pr(15, "forked", false, json!([check("SUCCESS")]), "APPROVED", "MERGEABLE", "CLEAN", "mallory"),
+        pr(16, "me/fix", false, json!([check("SUCCESS")]), "APPROVED", "MERGEABLE", "CLEAN", "o"),
     ]);
+    answer[5]["headRefOid"] = json!(head);
     // The stand-in for gh: logged in, and lists that; it writes how it was called.
     std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
     let gh = root.join("gh");
@@ -3713,6 +3722,7 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
         (&json!("failing"), &json!(2), &json!("required"))
     );
     assert_eq!(row("app-conflict")["pr"]["merge"], "conflicts");
+    assert_eq!(row("app-robin")["pr"]["number"], 16, "by the name it is pushed under");
     // A fork's pull request of the same branch name is not this worktree's; main has none.
     assert!(row("app-forked")["pr"].is_null() && row("app")["pr"].is_null(), "{}", state["repos_bar"]);
     // Other people's text is never in the state.
@@ -26116,6 +26126,12 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     otto.user_key("escape");
     let after = until("the panes back", &|s| s["code_button"]["here"] == false && s["code_button"]["on"] == false);
     assert_eq!(after["state"]["panes"], panes);
+    // It lists what the Changes section did: that is not on the left rail, and its key opens this.
+    assert!(!otto.controls().iter().any(|(id, _)| id == "rail:changes"));
+    otto.user_key("cmd-shift-g");
+    until("the code view, by the key", &|s| s["code_button"]["here"] == true);
+    otto.user_key("cmd-shift-g");
+    until("the panes again", &|s| s["code_button"]["here"] == false);
     // A second display: the same button is the side rail's.
     let right = json!({"uid": "right", "frame": [1512, 0, 1920, 1080], "scale": 1});
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
@@ -32176,7 +32192,11 @@ fn pull_request(name: &str, features: &str) -> (std::path::PathBuf, std::path::P
     ];
     let otto = Otto::launch_with(name, &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
-    otto.user_key("cmd-shift-g");
+    // With `side_rail` the code view is in its place: the test opens that.
+    if features.contains("side_rail") {
+        return (root, app, otto);
+    }
+    otto.call(json!({"cmd": "section", "section": "changes", "as": "user"}));
     let row = otto.wait_for("the changed file", |o| {
         let bar = o.drawn()["changes_bar"].clone();
         (bar["branch"] == "read" && bar["rows"][0]["row"].is_array()).then(|| bar["rows"][0]["row"].clone())
@@ -32341,7 +32361,6 @@ fn a_review_is_posted_from_the_second_displays_diff() {
         otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
     };
     let threads = |s: &Value| s["state"]["diff_comments"].as_array().map_or(0, Vec::len);
-    until("four threads", &|s| threads(s) == 4);
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
     let right = json!({"uid": "right", "frame": [1512, 0, 1920, 1080], "scale": 1});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
@@ -32351,6 +32370,7 @@ fn a_review_is_posted_from_the_second_displays_diff() {
     until("the code view there", &|s| s["side_rail"]["code"] == true && !s["city"]["picture"].is_null());
     press("side-rail:file-1");
     until("its diff there", &|s| s["rail_review"]["drawn"] == true && s["rail_review"]["keys"] == true);
+    until("four threads", &|s| threads(s) == 4);
     otto.user_key("g g 1 1 j g m S E C R E T enter escape");
     let kept = until("a draft", &|s| threads(s) == 5);
     assert!(!kept.to_string().contains("SECRET"), "words in the state");
@@ -40608,6 +40628,8 @@ setup-git) touch "$D/gh-git"; exit ;;
 token) [ -f "$D/gh-in" ]; exit ;;
 esac
 echo "$1 $2 $3" >> "$D/gh"
+printf 'Receiving objects:  45%% (9/20)\r' >&2
+while [ -f "$D/gh-hold" ]; do sleep 0.05; done
 case "$3" in missing/*) echo "GraphQL: Could not resolve to a Repository with the name '$3'." >&2; exit 1 ;; esac
 exec mkdir "$4/.git"
 "#,
@@ -40742,14 +40764,34 @@ echo $! > "$D/run"
     otto.wait_for("the box, on that machine", picked);
     otto.user_key("escape");
     machines();
-    // One named, one picked from this Mac's while it goes: one after another, the list open.
+    // One named, one picked from this Mac's while it goes: each closes the list, one after another.
+    std::fs::write(vm.0.join("gh-hold"), "").unwrap();
     press("host-more:0");
     otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
     let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
     otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
     otto.user_key("m i s s i n g / x");
     assert_eq!(otto.drawn()["clone"]["dialog"]["destination"], Value::Null, "not on this Mac");
-    otto.user_key("enter cmd-a backspace o c t o enter");
+    otto.user_key("enter");
+    assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a pick closes the list");
+    let line = json!(["gh repo clone missing/x", "Receiving objects:  45% (9/20)"]);
+    otto.wait_for("how far it is", |o| (hosts(o)["clone_said"] == line).then_some(()));
+    // Queued, taken off by its ×, queued again.
+    let queue = || {
+        press("host-clone:0");
+        otto.wait_for("the list", |o| (rows(o) == json!(["missing/x", "octo/hello"])).then_some(()));
+        otto.user_key("o c t o enter");
+        assert_eq!(hosts(&otto)["clones"], json!(["missing/x", "octo/hello"]));
+    };
+    queue();
+    let off_id = format!("host-unclone:{}", ottospace_core::clone::parse("octo/hello").unwrap().key());
+    let off = otto.control(&off_id);
+    otto.click(at(off, 0.5, 0.5), 1);
+    assert_eq!(hosts(&otto)["clones"], json!(["missing/x", "octo/hello"]), "a client's click takes none off");
+    press(&off_id);
+    assert_eq!(hosts(&otto)["clones"], json!(["missing/x"]));
+    queue();
+    std::fs::remove_file(vm.0.join("gh-hold")).unwrap();
     let why = otto.wait_for("why not", |o| hosts(o)["unclonable"].as_str().map(String::from));
     assert_eq!(why, "x not cloned: Not found on GitHub, or not yours to read: missing/x");
     otto.wait_for("the repository shared", |o| {
@@ -40757,6 +40799,8 @@ echo $! > "$D/run"
         (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
     });
     otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
+    assert_eq!(hosts(&otto)["cloned"], json!(["hello"]));
+    press("host-clone:0");
     otto.wait_for("there", |o| (o.drawn()["clone"]["dialog"]["standing"] == json!(["there"])).then_some(()));
     otto.user_key("escape");
     assert_eq!(otto.drawn()["clone"], json!({"dialog": null, "job": null}));
@@ -41116,6 +41160,36 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         row["ram"]["used"].as_u64() > Some(0) && row["ram"]["used"].as_u64() <= row["ram"]["total"].as_u64(),
         "{row}"
     );
+}
+
+/// A task filed for later goes to a paired worker by *Start on atlas* in its row's menu: it runs there, in the folder
+/// it shares, the new worktree chosen for this Mac not made.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_filed_for_later_starts_on_a_machine_from_its_menu() {
+    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    let rig = Rig::new("machines-start-on", &[("turn1.jsonl", turn)]);
+    let otto = rig.otto();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.user_key("cmd-n");
+    otto.user_key("s a y space h i space > a p p space cmd-shift-enter");
+    let task = otto.wait_for("the task filed", |_| rig.tasks().first().cloned());
+    assert!(!task["fresh"].is_null() && task["machine"].is_null() && rig.stdin().is_empty(), "{task}");
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let p = at(otto.control("task:1"), 0.3, 0.3);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let item = otto.wait_for("Start on atlas", |o| {
+        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+        items.into_iter().find(|i| i["label"] == "Start on atlas" && i["rect"].is_array())
+    });
+    assert!(item["why"].is_null(), "{item}");
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
+    let task = rig.tasks()[0].clone();
+    assert!(task["machine"].is_u64() && task["alias"] == "app" && task["later"].is_null(), "{task}");
+    assert!(!rig.home.join("worktrees").exists(), "no worktree here");
 }
 
 /// A worker's conversation says its own account's usage limits in the status bar, the machine's name
@@ -41696,6 +41770,44 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     assert!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null());
 }
 
+/// The commit moved in a clean tree (a pull request's head checked out): the section lists its files, not opened again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_changes_section_follows_a_commit_checked_out_in_a_clean_tree() {
+    let root = support::temp(&format!("ottospace-e2e-changes-moved-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("a.rs"), "made-up a\n").unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "pr"]);
+    std::fs::write(app.join("b.rs"), "made-up b\n").unwrap();
+    std::fs::write(app.join("c.rs"), "made-up c\n").unwrap();
+    commit("two");
+    git(&app, &["checkout", "-q", "-b", "feature", "main"]);
+    let app = app.canonicalize().unwrap();
+    let app_s = app.to_str().unwrap();
+    let env = [("OTTOSPACE_REPOS", app_s), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("changes-moved", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app_s}));
+    otto.user_key("cmd-shift-g");
+    let listed = |n: usize| {
+        move |o: &Otto| {
+            let bar = o.call(json!({"cmd": "state"}))["changes_bar"].clone();
+            (bar["branch"] == "read" && bar["rows"].as_array()?.len() == n).then_some(())
+        }
+    };
+    otto.wait_for("nothing changed", listed(0));
+    git(&app, &["checkout", "-q", "--detach", "pr"]);
+    otto.wait_for("the commit's two files", listed(2));
+    git(&app, &["switch", "-q", "-C", "feature", "main"]);
+    otto.wait_for("none again", listed(0));
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_whole() {
@@ -41927,7 +42039,19 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
         git(&app, &["checkout", "-q", "-b", branch]);
         store_commit(&app, text);
     }
+    // A git that holds the file's own diff while `hold` is there.
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let hold = bin.join("hold");
+    let wait = format!("while [ -e '{}' ]; do sleep 0.1; done", hold.display());
+    executable(
+        &bin,
+        "git",
+        &format!("#!/bin/sh\ncase \"$*\" in *diff*store.rs*) {wait};; esac\nexec /usr/bin/git \"$@\"\n"),
+    );
+    let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display());
     let env = [
+        ("PATH", path.as_str()),
         ("OTTOSPACE_REPOS", app.to_str().unwrap()),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("OTTOSPACE_FEATURES", "pr_threads,pr_post"),
@@ -41938,6 +42062,13 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     let otto = Otto::launch_with("stack-comment", &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
     otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    // Its strip and brief come once gh has said what each is on, over the files: before the click, or they move.
+    otto.wait_for("the stack", |o| {
+        let drawn = o.drawn();
+        let review = drawn["reviews"].as_object()?.values().next()?.clone();
+        let brief = review["rows"].as_array()?.iter().any(|row| row["row"] == "brief");
+        (brief && review["stack"]["chips"].as_array()?.len() == 4).then_some(())
+    });
     let row = otto.wait_for("the file", |o| {
         let drawn = o.drawn();
         let review = drawn["reviews"].as_object()?.iter().next()?;
@@ -41952,12 +42083,6 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
         drawn["viewers"].as_object().and_then(|all| all.values().find(|view| view["body"] == "diff").cloned())
     };
     otto.wait_for("its diff", |o| view(&look(o)));
-    // Known once gh has said what each is on.
-    otto.wait_for("the stack", |o| {
-        let drawn = o.drawn();
-        let review = drawn["reviews"].as_object()?.values().next()?.clone();
-        (review["stack"]["chips"].as_array()?.len() == 4).then_some(())
-    });
     otto.user_key("g a");
     otto.wait_for("the whole stack", |o| view(&look(o)).filter(|view| view["owners"].is_array()));
     let kept = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].as_array().unwrap().clone();
@@ -41966,7 +42091,8 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     otto.wait_for("both pull requests", |o| {
         view(&look(o)).filter(|view| view["threads"]["pr"].is_array() && view["threads"]["pr_next"].is_array())
     });
-    otto.user_key("tab tab F I R S T enter");
+    // Begun again: who it starts for is known now.
+    otto.user_key("escape g g / o n e enter g m F I R S T enter");
     let to = otto.wait_for("who it is for", |o| {
         view(&look(o)).filter(|view| view["threads"]["to"].is_array()).map(|view| view["threads"]["to"].clone())
     });
@@ -41977,7 +42103,7 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     };
     // Kept, a click on who it is for is ⇥: #684, whose file has it a line lower. Another, left as #683's.
     otto.user_click(centre(&to));
-    otto.user_key("escape g g / t h r e e enter g m tab tab S E C O N D enter escape");
+    otto.user_key("escape g g / t h r e e enter g m S E C O N D enter escape");
     assert_eq!(kept(&otto).len(), 2);
     // One question; then a review each, the bottom one first.
     let button = otto.wait_for("Submit reviews", |o| {
@@ -41996,6 +42122,171 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     assert_eq!(sent.len(), 8, "{sent:?}");
     assert_eq!(made(&sent[..4]), (json!(683), json!("src/store.rs"), json!(4), json!("SECOND")));
     assert_eq!(made(&sent[4..]), (json!(684), json!("src/store.rs"), json!(3), json!("FIRST")));
+    // Begun while the whole stack is read: on the diff before, which stays until the comment is kept.
+    otto.user_key("g a");
+    otto.wait_for("one again", |o| view(&look(o)).filter(|view| view["owners"].is_null()));
+    std::fs::write(&hold, "").unwrap();
+    otto.user_key("g a");
+    otto.wait_for("being read", |o| {
+        let drawn = look(o);
+        (drawn["reviews"].as_object()?.values().next()?["stack"]["whole"] == true && view(&drawn).is_none())
+            .then_some(())
+    });
+    otto.user_key("g g V j g m L A T E");
+    otto.wait_for("the diff before", |o| view(&look(o)).filter(|view| view["owners"] == json!([])));
+    std::fs::remove_file(&hold).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(view(&look(&otto)).is_some_and(|view| view["owners"] == json!([])), "the new one waits");
+    otto.user_key("R enter");
+    otto.wait_for("the whole stack after it", |o| view(&look(o)).filter(|view| view["owners"] != json!([])));
+    let late = kept(&otto);
+    let on = |c: &Value| (c["rows"].clone(), c["outdated"].clone());
+    assert_eq!(late.iter().map(on).collect::<Vec<_>>(), [(json!([0, 1]), json!(false))]);
+    // In the same keys as the read again, before a view of it is there; under the other, which it would write again.
+    otto.user_key("escape g a j j V j g m S O O N enter");
+    let soon = otto.wait_for("one again", |o| view(&look(o)).filter(|view| view["owners"].is_null())).to_string();
+    assert_eq!(kept(&otto).iter().filter(|c| c["outdated"] == false).count(), 2, "{soon}");
+}
+
+/// The whole stack in the code view: each commit under the heading of the lowest pull request that has it, over
+/// them the one not pushed; a heading folds, and `[k` into it opens it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_code_views_commits_are_by_pull_request_in_the_whole_stack() {
+    let root = support::temp(&format!("ottospace-e2e-commit-prs-{}", std::process::id()));
+    let app = root.join("notes");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let app = app.canonicalize().unwrap();
+    let gh = root.join("gh");
+    let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/review-stack/gh");
+    std::fs::copy(stand_in, &gh).unwrap();
+    // Each pull request stays at the commit first said: what is committed later is not pushed.
+    let says = std::fs::read_to_string(&gh).unwrap();
+    let once = says.replacen("  git rev-parse", "  [ -s \"$here/head-$1\" ] || git rev-parse", 1);
+    assert_ne!(once, says);
+    std::fs::write(&gh, once).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
+    store_commit(&app, "a\n");
+    for (branch, texts) in
+        [("store", &["b\n", "c\n"][..]), ("store-new", &["d\n", "e\n"]), ("feature-store-take", &["f\n"])]
+    {
+        git(&app, &["checkout", "-q", "-b", branch]);
+        texts.iter().for_each(|text| store_commit(&app, text));
+    }
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("commit-prs", &env);
+    let display = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "built-in"}));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let press = |id: &str| {
+        let (_, at) = otto.wait_for(id, |o| o.controls().into_iter().find(|(control, _)| control == id));
+        otto.user_click(centre(&json!(at)));
+    };
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))["rail_review"].take()).filter(|s| is(s)))
+    };
+    let pr = |number: Value, commits: u32, shut: bool| json!({"number": number, "commits": commits, "shut": shut});
+    press("top:code");
+    until("one pull request's: no headings", &|s| s["commits"] == 1 && s["commit_prs"] == json!([]));
+    press("side-rail:stack:whole");
+    let all = json!([pr(json!(685), 1, false), pr(json!(684), 2, false), pr(json!(683), 2, false)]);
+    until("each pull request's", &|s| s["commit_prs"] == all);
+    // Folded, and gone into from the one over it.
+    press("side-rail:commits-pr-684");
+    until("folded", &|s| s["commit_prs"][1] == pr(json!(684), 2, true));
+    // Its sneak label does what its click does.
+    for shut in [true, false] {
+        let (_, labels) = sneak(&otto);
+        otto.user_key(&letters(&labels["side-rail:commits-pr-683"]));
+        until("by its label", &|s| s["commit_prs"][2] == pr(json!(683), 2, shut));
+    }
+    press("side-rail:commit-1");
+    until("the top one's", &|s| !s["commit"].is_null());
+    press("side-rail:file-1");
+    until("its diff", &|s| s["drawn"] == true && s["keys"] == true);
+    otto.user_key("[ k");
+    until("open again", &|s| s["commit_prs"] == all);
+    // Not pushed: of none of them.
+    std::fs::write(app.join("src/more.rs"), "g\n").unwrap();
+    git(&app, &["add", "-A"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "more"]);
+    until("not in one", &|s| s["commit_prs"][0] == pr(Value::Null, 1, false) && s["commits"] == 6);
+}
+
+/// Each pull request's threads show on the whole stack: on their lines, or where a later one changed those; back on
+/// one, its own alone.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn every_pull_requests_threads_show_on_the_whole_stack() {
+    let root = support::temp(&format!("ottospace-e2e-stack-threads-{}", std::process::id()));
+    let app = root.join("notes");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let app = app.canonicalize().unwrap();
+    let gh = root.join("gh");
+    let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/review-stack/gh");
+    std::fs::copy(stand_in, &gh).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
+    store_commit(&app, "made up\na\nb\n");
+    // #684 puts `top` over #683's lines and changes its `two`.
+    let stack = [
+        ("store", "made up\none\ntwo\na\nb\n", 683, "A|RIGHT|2|+one|ada|SECRET\nB|RIGHT|3|+two|ada|SECRET\n"),
+        ("store-new", "top\nmade up\none\n2\na\nb\n", 684, "C|RIGHT|4|+2|ada|SECRET\n"),
+        ("feature-store-take", "top\nmade up\none\n2\na\nb\nfour\n", 685, "D|RIGHT|7|+four|ada|SECRET\n"),
+    ];
+    for (branch, text, number, threads) in stack {
+        git(&app, &["checkout", "-q", "-b", branch]);
+        store_commit(&app, text);
+        std::fs::write(root.join(format!("threads-{number}")), threads).unwrap();
+    }
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "pr_threads"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("stack-threads", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    // Its strip and brief are over the files: there before the click, or they move.
+    otto.wait_for("the stack", |o| {
+        let drawn = o.drawn();
+        let review = drawn["reviews"].as_object()?.values().next()?.clone();
+        let brief = review["rows"].as_array()?.iter().any(|row| row["row"] == "brief");
+        (brief && review["stack"]["chips"].as_array()?.len() == 4).then_some(())
+    });
+    let row = otto.wait_for("the file", |o| {
+        let drawn = o.drawn();
+        let review = drawn["reviews"].as_object()?.iter().next()?;
+        let at = review.1["rows"].as_array()?.iter().position(|row| row["path"] == "src/store.rs")?;
+        let id = format!("review-row:{}:{at}", review.0);
+        o.controls().into_iter().find(|(c, _)| *c == id)
+    });
+    otto.user_click(at(row.1, 0.5, 0.5));
+    let rows = |o: &Otto| {
+        let said = o.call(json!({"cmd": "state"}))["state"]["diff_comments"].clone();
+        let mut rows: Vec<u64> = said.as_array().unwrap().iter().map(|c| c["rows"][0].as_u64().unwrap()).collect();
+        rows.sort();
+        rows
+    };
+    // `four`, its last line.
+    otto.wait_for("its own", |o| (rows(o) == [6]).then_some(()));
+    otto.user_key("g a");
+    // `one`, what `two` is now with #684's own there, `four`.
+    otto.wait_for("all of them", |o| (rows(o) == [2, 3, 3, 6]).then_some(()));
+    assert!(!otto.drawn().to_string().contains("SECRET"), "words in the state");
+    otto.user_key("g a");
+    otto.wait_for("its own again", |o| (rows(o) == [6]).then_some(()));
 }
 
 /// A pull request whose commits are not on this Mac: Fetch stack, the user's press alone, brings them into refs of
@@ -42139,16 +42430,16 @@ fn a_long_stack_stays_on_one_row_and_its_dots_pick_the_rest() {
     otto.wait_for("the one picked", |o| strip(o, me));
 }
 
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn the_changes_section_switches_between_a_tasks_pull_requests() {
+/// A started task whose brief names two pull requests: #5, checked out (f.rs), and #6, not (o1.rs and o2.rs). With
+/// #6's commit.
+fn task_of_two_prs(name: &str, features: Option<&str>) -> (Otto, String) {
     use std::os::unix::fs::PermissionsExt;
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130005""#;
     let said = format!(
         r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Opened #5 and #6."}}]}}}}"#
     );
     let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
-    let (root, _, mut env) = native_setup("changes-prs", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    let (root, _, mut env) = native_setup(name, &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
     // A real checkout: `feature` (#5, checked out) adds f.rs; `other` (#6, not checked out) o1.rs and o2.rs.
     let app = root.join("repos/app");
     std::fs::remove_dir_all(&app).unwrap();
@@ -42199,7 +42490,10 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
     ] {
         env.push((key.into(), value.into()));
     }
-    let otto = launch_env("changes-prs", &env);
+    if let Some(on) = features {
+        env.push(("OTTOSPACE_FEATURES".into(), on.into()));
+    }
+    let otto = launch_env(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -42208,6 +42502,35 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
         let s = o.call(json!({"cmd": "state"}));
         (s["drawer"]["native"]["chats"]["1"]["summary"]["state"] == "ready").then_some(())
     });
+    (otto, oid)
+}
+
+/// With the code view on, its strip's menu does what the Changes section's does.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_code_view_switches_between_a_tasks_pull_requests() {
+    let (otto, _) = task_of_two_prs("code-prs", Some("side_rail"));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
+    let button = "side-rail:stack:others";
+    let control = |id: &str| otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+    let added = |n: u64| {
+        otto.wait_for("its change", |o| {
+            Some(o.call(json!({"cmd": "state"}))).filter(|s| s["code_button"]["added"] == n)
+        })
+    };
+    otto.user_key("cmd-shift-g");
+    added(1);
+    otto.user_click(at(control(button), 0.5, 0.5));
+    otto.wait_for("its menu", |o| Some(o.drawn()["row_menu"].clone()).filter(|m| !m.is_null()));
+    otto.user_key("down down enter");
+    added(2);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_changes_section_switches_between_a_tasks_pull_requests() {
+    let (otto, oid) = task_of_two_prs("changes-prs", None);
     otto.call(json!({"cmd": "section", "section": "changes", "as": "user"}));
     // The branch group's n rows read, the menu's two rows the task's, the one at `shown` shown; its button drawn.
     let read = |o: &Otto, n: usize, shown: usize| {

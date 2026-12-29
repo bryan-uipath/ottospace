@@ -4,6 +4,7 @@
 
 use super::{Effect, Kind, Model, PaneId};
 use crate::changes::{Chip, Choice, Pick, Place, pick_bases, stacked};
+use crate::features::Feature;
 use crate::prs::Pr;
 use crate::review::{Base, Change, File, Listing, bases, commit_id, ref_name};
 use crate::viewer::Viewer;
@@ -42,6 +43,17 @@ impl Model {
             all.clear();
         }
         all
+    }
+
+    /// Those of `stack_prs` the strip does not show: its tasks' others, or with no strip all of them.
+    /// None without the code view: the Changes section lists them.
+    pub fn strip_others(&self, root: &str) -> Vec<&Pr> {
+        if !self.features.on(Feature::SideRail) {
+            return Vec::new();
+        }
+        let strip = self.stack_strip(root);
+        let shown = |pr: &&Pr| strip.iter().any(|chip| chip.number == Some(pr.number));
+        self.stack_prs(root).into_iter().filter(|pr| !shown(pr)).collect()
     }
 
     /// The open pull requests of the tasks of the checkout at `root`: the checkout's own first, then

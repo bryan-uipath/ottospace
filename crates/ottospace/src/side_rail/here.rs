@@ -41,6 +41,13 @@ impl Workspace {
         cx.notify();
     }
 
+    /// ⌃⌘C, and ⌘⇧G in place of the Changes section: the user's alone. Held down, it does not flicker.
+    pub(crate) fn show_code(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User && !ottospace_mac::window::key_repeating() {
+            self.code_press(window, cx);
+        }
+    }
+
     /// A sneak label of the rail or its code view: what its control's click does.
     pub(crate) fn code_click(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
         let press = match name {
@@ -101,7 +108,8 @@ impl Workspace {
                 let place = || Some(self.model.rail_places()?.into_iter().nth(at("place-")?)?.path);
                 let commit = || self.model.rail_commits().get(at("commit-")?.checked_sub(1)?);
                 let commit = commit().map(|commit| Step::Commit { id: Some(commit.id.clone()) });
-                match done.or(commit).or_else(|| place().map(|path| Step::Show { path })) {
+                let pr = at("commits-pr-").map(|n| Step::CommitsPr { number: (n > 0).then_some(n as u32) });
+                match done.or(commit).or(pr).or_else(|| place().map(|path| Step::Show { path })) {
                     Some(step) => step,
                     None => return,
                 }

@@ -1274,7 +1274,7 @@ impl Model {
 
     /// Viewer `pane` has comments, or a pull request's threads, to find in what it read.
     pub(super) fn anchors(&self, pane: PaneId) -> bool {
-        !self.viewer_comments(pane).is_empty() || self.viewer_pr_threads(pane).is_some_and(|(_, all)| !all.is_empty())
+        !self.viewer_comments(pane).is_empty() || self.viewer_pr_threads(pane).iter().any(|(_, all)| !all.is_empty())
     }
 
     /// Viewer `pane` read again with no rows (a diff now empty): its comments' rows are gone.
