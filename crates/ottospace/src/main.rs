@@ -1075,13 +1075,9 @@ fn shown_mark(marks: &Marks, key: Mark) -> impl IntoElement + use<> {
 }
 
 /// The controls drawn in the title bar, where a press is theirs: `title`, the header's title too.
-fn bar_controls(
-    controls: &sneak::Controls,
-    chip_line: &Cell<Option<Bounds<Pixels>>>,
-    title: bool,
-) -> Vec<Bounds<Pixels>> {
+fn bar_controls(controls: &sneak::Controls, chip_line: Option<Bounds<Pixels>>, title: bool) -> Vec<Bounds<Pixels>> {
     let drawn = controls.drawn_with("").into_iter().filter(|(id, _)| title || !id.starts_with("space:"));
-    let drawn = drawn.map(|(_, b)| b).chain(chip_line.get()).filter(|b| b.top() < px(TOP_BAR));
+    let drawn = drawn.map(|(_, b)| b).chain(chip_line).filter(|b| b.top() < px(TOP_BAR));
     // Two points round each: its border, and the gap to the next button.
     drawn.map(|b| b.dilate(px(2.))).collect()
 }
@@ -1357,8 +1353,10 @@ struct Workspace {
     divider: Option<divider::Hold>,
     /// Where the button went down on a Workspaces row or a top-row space: a drag starts past a few points.
     reorder_from: Option<gpui::Point<Pixels>>,
-    /// A press on the top row's spaces never moves the window, as last drawn (`hold_bar`).
+    /// A press on the top row's spaces never moves the window, as last drawn (`bar_controls`).
     title_held: Cell<bool>,
+    /// The last first press was on a control of the title bar: Fill moves from under its second (`bar_press`).
+    bar_held: bool,
     /// Double-clicks of `mouse` requests that would zoom the window (`counts.bar_zooms`, test runs).
     bar_zooms: u64,
     /// The room the item a reorder drag carries took, as last drawn (a space's width, a row's
@@ -2490,6 +2488,7 @@ impl Workspace {
             divider: None,
             reorder_from: None,
             title_held: Cell::default(),
+            bar_held: false,
             bar_zooms: 0,
             reorder_room: 0.,
             held: false,
@@ -8185,6 +8184,10 @@ impl Workspace {
     /// A press, before the element under it acts: on the root, and on an open overlay (which
     /// occludes the root, so its capture never sees a press there).
     pub(crate) fn press_first(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Seen here, not by the title bar: some of its buttons stop the press.
+        if event.click_count == 1 {
+            self.bar_held = self.on_bar_control(event.position);
+        }
         if self.input == Origin::User {
             self.chat_page_unpress();
         }
@@ -12200,8 +12203,7 @@ impl Workspace {
     /// With a custom title bar, the system no longer zooms on double-click: the parts that move the window
     /// do, its controls do not. A `mouse` request's is only counted: it would zoom the real window.
     fn bar_press(&mut self, e: &MouseDownEvent, window: &Window) {
-        let held = || bar_controls(&self.controls, &self.chip_line, self.title_held.get());
-        if e.click_count != 2 || held().iter().any(|b| b.contains(&e.position)) {
+        if e.click_count != 2 || self.bar_held || self.on_bar_control(e.position) {
             return;
         }
         match self.injected {
@@ -12210,13 +12212,18 @@ impl Workspace {
         }
     }
 
+    fn on_bar_control(&self, at: gpui::Point<Pixels>) -> bool {
+        let held = bar_controls(&self.controls, self.chip_line.get(), self.title_held.get());
+        held.iter().any(|b| b.contains(&at))
+    }
+
     /// A press on a control in the title bar never moves the window. Laid out last: where each is, the
     /// ones over the row too (a menu, the bug report's), is known.
     fn hold_bar(&self) -> impl IntoElement + use<> {
         let (controls, chip_line) = (self.controls.clone(), self.chip_line.clone());
         let (title, bug) = (self.title_held.get(), self.model.bug.is_some());
         let hold = move |_, window: &mut Window, _: &mut App| {
-            let held = bar_controls(&controls, &chip_line, title);
+            let held = bar_controls(&controls, chip_line.get(), title);
             let mut rects: Vec<_> = held.into_iter().map(|b| rect(b).map(f64::from)).collect();
             // A bug report's box is drawn from anywhere.
             if bug {
