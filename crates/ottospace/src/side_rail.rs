@@ -256,8 +256,8 @@ pub(crate) struct SideRail {
     pub(crate) saved: bool,
     /// Test runs: how many there were.
     pub(crate) surges: usize,
-    /// Whether the backdrop is over the apps, as last set.
-    front: Option<bool>,
+    /// Whether the backdrop is over the apps, and among their windows, as last set.
+    front: Option<(bool, bool)>,
     chosen: Vec<Chosen>,
     /// The grid's icons, by where the app is; none: it has none.
     icons: HashMap<String, Option<Arc<gpui::Image>>>,
@@ -555,7 +555,7 @@ impl Workspace {
 
     /// Looks whether an app's window came over the code backdrop.
     pub(crate) fn side_rail_covered(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.model.side_rail().is_some_and(|rail| rail.code_front) || self.side_rail.front != Some(true) {
+        if !self.model.side_rail().is_some_and(|rail| rail.code_front) || self.side_rail.front != Some((true, true)) {
             return;
         }
         let Some(handle) = self.side_rail.panels[6].handle() else { return };
@@ -699,7 +699,7 @@ impl Workspace {
             self.side_rail.panels[at].rail = true;
             self.side_rail.panels[at].sync(frame, redraw, at, Self::draw_side_rail, slot, cx);
         }
-        let front = shown.is_some_and(|rail| rail.code_front);
+        let front = shown.map_or((false, false), |rail| (rail.code_front, rail.among()));
         match self.side_rail.panels[6].handle() {
             None => self.side_rail.front = None,
             Some(handle) if self.side_rail.front != Some(front) => {
@@ -708,7 +708,7 @@ impl Workspace {
                     let _ = handle.update(cx, |_, window, _| {
                         if let Some(view) = ns_view(window) {
                             // SAFETY: GPUI's own view of a live window, on the main thread.
-                            unsafe { ottospace_mac::window::backdrop_front(view, front) };
+                            unsafe { ottospace_mac::window::backdrop_front(view, front.0, front.1) };
                         }
                     });
                 });

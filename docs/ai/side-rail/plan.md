@@ -266,6 +266,8 @@ there, in the city's place, and back ([mock](watch.html)). `model/stage.rs`:
 - One at a time. The city comes back when it goes home, if it was open.
 - It goes home when its display goes, when another tab shows in its place, when any pane is in zen, and to be drawn on (a capture).
 - Going to it (a click, ⌘J, the line's name) brings its workspace forward. Switching workspaces leaves it there.
+- An app that comes over it covers it alone: it stays over the windows behind (Bryan, 2026-12-28: under them all, as
+  the city goes, it "just kind of disappeared").
 
 Next: app panes, with an eye button on the rail that moves the app an agent is using; then web pages and files.
 Not built: dragging a header there; an agent's cursor over a moved pane.
