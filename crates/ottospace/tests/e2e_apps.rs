@@ -60,6 +60,13 @@ impl Proc {
     }
 
     fn call(&self, request: Value) -> Value {
+        let reply = self.raw(&request);
+        assert_eq!(reply["ok"], true, "{request} failed: {reply}");
+        reply
+    }
+
+    /// The reply, refused or not.
+    fn raw(&self, request: &Value) -> Value {
         let (line, started) = (request.to_string(), Instant::now());
         let mut stream = UnixStream::connect(&self.socket).expect("connect");
         stream.set_read_timeout(Some(TIMEOUT)).expect("set timeout");
@@ -70,7 +77,6 @@ impl Proc {
         }
         let reply: Value = serde_json::from_str(&reply).expect("reply is JSON");
         support::request(self.who, &self.socket, &line, started, Some(&reply));
-        assert_eq!(reply["ok"], true, "{request} failed: {reply}");
         reply
     }
 }
@@ -2964,9 +2970,7 @@ fn a_calls_agent_hosts_an_app_no_other_of_its_call_reaches() {
         std::fs::create_dir_all(dir).expect("make the folder");
     }
     for args in [&["init", "-q", "-b", "main"][..], &["commit", "-q", "--allow-empty", "-m", "one"]] {
-        let mut git = Command::new("git");
-        git.args(["-c", "user.name=t", "-c", "user.email=t@t", "-C"]).arg(&repo).args(args);
-        assert!(git.status().expect("run git").success(), "git {args:?}");
+        support::git(&repo, &[&["-c", "user.name=t", "-c", "user.email=t@t"], args].concat());
     }
     // Each member's stand-in keeps its own record, and asks, so its turn goes on.
     for who in ["bob", "alice"] {
@@ -2989,14 +2993,10 @@ FAKE_DIR="$ROOT/$who" FAKE_FIXTURES="$ROOT/$who" exec "$ROOT/bin/stand-in" "$@"
 
     let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-call", "CANARY_SOCKET", &[]);
     wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
-    let otto = Proc::launch(
-        &support::app().to_string_lossy(),
+    let otto = otto_for(
+        &canary,
         "otto-call",
-        "OTTOSPACE_SOCKET",
         &[
-            ("OTTOSPACE_E2E", "1"),
-            ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
-            ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", home.to_str().expect("a plain path")),
             ("OTTOSPACE_REPOS", repo.to_str().expect("a plain path")),
             ("OTTOSPACE_AGENTS_DIR", bin.to_str().expect("a plain path")),
@@ -3022,21 +3022,15 @@ FAKE_DIR="$ROOT/$who" FAKE_FIXTURES="$ROOT/$who" exec "$ROOT/bin/stand-in" "$@"
     // A line sent with a pass: the reply, refused or not.
     let by = |pass: &str, mut request: Value| -> Value {
         request["pass"] = json!(pass);
-        let mut stream = UnixStream::connect(&otto.socket).expect("connect");
-        stream.set_read_timeout(Some(TIMEOUT)).expect("set timeout");
-        writeln!(stream, "{request}").expect("send");
-        let mut reply = String::new();
-        BufReader::new(stream).read_line(&mut reply).expect("a reply");
-        serde_json::from_str(&reply).expect("reply is JSON")
+        otto.raw(&request)
     };
     let open = json!({"cmd": "open_app", "name": CANARY});
     bring_forward(otto.child.id(), "ottospace");
     let opened = by(&bob, open.clone());
     assert_eq!(opened["ok"], true, "{opened}");
     let his = by(&bob, json!({"cmd": "workspace"}));
-    let panes = his["tabs"].as_array().into_iter().flatten().flat_map(|tab| tab["panes"].as_array().unwrap());
-    let pane =
-        panes.clone().find(|pane| pane["kind"]["type"] == "app").unwrap_or_else(|| panic!("{his}"))["id"].clone();
+    let mut panes = his["tabs"].as_array().into_iter().flatten().flat_map(|tab| tab["panes"].as_array().unwrap());
+    let pane = panes.find(|pane| pane["kind"]["type"] == "app").unwrap_or_else(|| panic!("{his}"))["id"].clone();
 
     for request in [open.clone(), json!({"cmd": "app_read", "pane": pane}), json!({"cmd": "focus", "pane": pane})] {
         let refused = by(&alice, request.clone());
@@ -3046,10 +3040,11 @@ FAKE_DIR="$ROOT/$who" FAKE_FIXTURES="$ROOT/$who" exec "$ROOT/bin/stand-in" "$@"
         let (hers, his) = (by(&alice, json!({"cmd": cmd})).to_string(), by(&bob, json!({"cmd": cmd})).to_string());
         assert!(his.contains("Canary 1") && !hers.contains("Canary 1"), "{cmd}: {hers}");
     }
-    // His own again: in its pane already.
-    assert_eq!(by(&bob, open)["ok"], true);
-    drop(otto);
-    let _ = std::fs::remove_dir_all(&root);
+    // Nor the app's next window, its main one now, in no pane yet.
+    canary.call(json!({"cmd": "open_window"}));
+    wait_offers(&otto, 1);
+    let refused = by(&alice, open);
+    assert!(refused["error"].as_str().is_some_and(|why| why.contains("work apart")), "{refused}");
 }
 
 /// A window's picture by `screencapture -l`, no shadow: width, height and RGBA, top row first.

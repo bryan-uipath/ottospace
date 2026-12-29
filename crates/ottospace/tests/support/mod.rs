@@ -372,3 +372,10 @@ pub fn asks_to_run(command: &str) -> String {
         "tool_name": "Bash", "input": {"command": command}, "tool_use_id": "toolu_1"}});
     [init, tool, ask.to_string()].join("\n")
 }
+
+/// git with none of the user's settings, on the test's own repository: no signing, no hooks.
+pub fn git(dir: &Path, args: &[&str]) {
+    let mut git = Command::new("git");
+    git.arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+    assert!(git.stdin(std::process::Stdio::null()).status().unwrap().success(), "git {args:?}");
+}

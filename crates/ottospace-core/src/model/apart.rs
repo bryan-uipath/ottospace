@@ -420,6 +420,18 @@ mod tests {
         assert!(m.apart(pane, ALICE).is_err() && m.apart(pane, BOB).is_ok());
     }
 
+    #[test]
+    fn a_window_a_members_app_opens_is_its_own_until_the_user_takes_it() {
+        let (mut m, _) = at_work();
+        let app = |window| Kind::App { window, title: format!("w{window}"), bundle: None, name: "app".into() };
+        let bobs = socket(&mut m, Action::AppHost { task: 2, kind: app(1), axis: Right });
+        for (window, origin, hers) in [(2, Origin::System, false), (3, Origin::User, true)] {
+            m.update(Action::Adopt { kind: app(window), beside: Some(bobs), seen: None }.sent_by(origin));
+            let pane = m.panes.last().unwrap().id;
+            assert_eq!((m.apart(pane, ALICE).is_ok(), m.apart(pane, BOB).is_ok()), (hers, true), "{origin:?}");
+        }
+    }
+
     /// A `claude` bob runs in his own terminal is no task's, and in the call's checkout: alice searches none of it.
     #[test]
     fn a_session_in_anothers_pane_is_not_searched() {
