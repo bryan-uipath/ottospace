@@ -588,7 +588,7 @@ impl Workspace {
         let folder = matches!(line, Line::Folder { .. });
         let tick = {
             let path = path.clone();
-            crate::review_pane::done_mark(("side-rail-done", at), done, "")
+            crate::review_pane::done_box(("side-rail-done", at), done)
                 .child(self.rail_mark(format!("done-{at}")))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
@@ -667,7 +667,9 @@ impl Workspace {
             Read::Diff { added, removed, .. } => Some(counts(*added, *removed)),
             _ => None,
         };
-        let tick = crate::review_pane::done_mark(("side-rail-diff-done", 0), done, "")
+        // Space there never clears it.
+        let tip = if done { "Done: click to clear" } else { "Mark as done · Space" };
+        let tick = crate::review_pane::done_mark(("side-rail-diff-done", 0), done, tip)
             .child(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
         // Clear of the rail, out over it.

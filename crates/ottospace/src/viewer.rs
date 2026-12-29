@@ -1386,10 +1386,10 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12.
+/// ⌘Y, F12, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12") && !event.is_held).then_some(name)
+    (matches!(name.as_str(), "cmd-y" | "f12" | "alt-escape") && !event.is_held).then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -3762,6 +3762,13 @@ fn lit_row(
             let (selected, broken) = on(sel);
             Visual { selected, broken, lines: *lines }
         }),
+    }
+}
+
+impl FileView {
+    /// How wide `text` is drawn here.
+    pub(crate) fn width_of(&self, text: &str, cx: &gpui::App) -> f32 {
+        caret_x(text, text.len(), self.motion.shaper.borrow().as_ref(), cx)
     }
 }
 

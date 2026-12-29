@@ -26448,7 +26448,24 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
         review["open"] == "src/new.rs" && review["keys"] == true && review["row"].is_null()
     });
     otto.user_key("escape");
-    until("its row again", &|s| s["rail_review"]["row"] == 42 && s["rail_review"]["open"] == "src/new.rs");
+    let last = |s: &Value| s["rail_review"]["row"] == 42 && s["rail_review"]["open"] == "src/new.rs";
+    until("its row again", &last);
+    // Space marks the row read. In the diff it goes on to the next not read, round to the first.
+    let read = |s: &Value| s["rail_review"]["read"].clone();
+    assert_eq!((read(&otto.user_key("space")), read(&otto.user_key("space"))), (json!(1), json!(0)));
+    otto.user_key("enter");
+    until("its diff read", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["diff"]["status"] == "diff");
+    otto.user_key("space");
+    until("the first not read", &|s| read(s) == 1 && s["rail_review"]["open"] == "src/a.rs");
+    otto.user_key("escape");
+    until("that one's row", &|s| s["rail_review"]["row"] == 1);
+    row(&"j ".repeat(60).trim());
+    otto.user_key("enter");
+    until("the last file's diff again", &|s| {
+        s["rail_review"]["keys"] == true && s["rail_review"]["open"] == "src/new.rs"
+    });
+    otto.user_key("escape");
+    until("the last row again", &last);
     otto.user_key("escape");
     until("the city alone again", &|s| s["rail_review"]["page"] == "city" && s["rail_review"]["row"] == 42);
     otto.user_key("escape");
@@ -28510,9 +28527,21 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.user_click(at(copy, 0.5, 0.5));
     let copied = |o: &Otto| (o.call(json!({"cmd": "state"}))["copied"] == "plan the week >app").then_some(());
     otto.wait_for("its words copied", copied);
-    // The dot's list opens on a click, and shuts again.
+    // The dot's list opens on a click, and shuts again; the strip beside its words opens none.
+    assert!(to_dot()[2] < 200., "{:?}", to_dot());
     otto.user_click(at(to_dot(), 0.5, 0.5));
     otto.wait_for("its list", |o| (chat(o)["context"]["open"] == true).then_some(()));
+    // In its pane, and above the message box, a draft of many lines too: past its room it scrolls.
+    let fits = |o: &Otto| {
+        let (list, composer) = (o.control_opt("chat-context-list:1")?, o.control_opt("talk:composer")?);
+        (within(list, body) && list[3] <= 240.5 && list[1] + list[3] <= composer[1]).then_some(list[3])
+    };
+    let tall = otto.wait_for("a list that fits", fits);
+    otto.user_click(at(otto.control("talk:composer"), 0.5, 0.3));
+    otto.user_key(&"a shift-enter ".repeat(12));
+    otto.wait_for("a shorter list", |o| fits(o).filter(|now| *now < tall));
+    otto.user_key("cmd-a backspace");
+    otto.wait_for("its room back", |o| fits(o).filter(|now| *now == tall));
     // Never over a menu of the foot's, however short: gone while it is open, then back.
     let drawn = |o: &Otto| o.controls().iter().any(|(id, _)| id == "chat-context:1");
     assert!(drawn(&otto));
@@ -33636,6 +33665,50 @@ fn a_words_definition_is_gone_to_and_back_from() {
     });
     otto.user_key("ctrl--");
     assert_eq!(caret(&otto), (2, Some(6)), "on the character clicked");
+}
+
+/// ⌃Space (`language`) lists what may finish the word, under its start; typed on, it narrows; ↓ ↵ or a click
+/// takes one. A client's ⌃Space asks nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_word_is_finished_from_the_language_servers_list() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let home = user_folder("completion", "{}");
+    std::fs::create_dir_all(home.join("harbour/.git")).unwrap();
+    let repo = home.join("harbour").canonicalize().unwrap();
+    let settings = json!({
+        "restore_layout": false,
+        "editor": {"language_servers": {"typescript": tsc}},
+        "language_repos": [repo],
+    });
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let file = repo.join("sail.ts");
+    std::fs::write(&file, "\nconst tide = 1;\nconst timid = 2;\nfunction sail() {}\n").unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
+    let (otto, _) = editor_viewer_with("completion", &file, 4, &env);
+    let offers = |o: &Otto, want: &[&str]| {
+        let drawn = o.drawn();
+        let language = &drawn["language"];
+        (language["hover"]["offers"] == json!(want)).then(|| rect_opt(&language["rect"])).flatten()
+    };
+    let cursor = || view(&otto.call(json!({"cmd": "state"})), 2)["cursor"].as_u64().unwrap();
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "ctrl-space"}).to_string())["ok"], false, "a client's");
+    otto.user_key("t ctrl-space");
+    let all = otto.wait_for("the list", |o| offers(o, &["tide", "timid"]));
+    let caret = rect(&caret_shows(&otto, "typed")["viewers"]["2"]["caret_rect"]);
+    assert!(all[1] >= caret[1] + caret[3] && all[0] < caret[0], "under its word: {all:?} {caret:?}");
+    otto.user_key("i");
+    let on = otto.wait_for("typed on", |o| offers(o, &["tide", "timid"]));
+    assert_eq!(on[0], all[0], "it does not move");
+    let reply = otto.user_key("down enter");
+    assert_eq!((reply["language"]["hover"].clone(), cursor()), (Value::Null, "timid".len() as u64));
+    // Clicked: its first row.
+    otto.user_key("space s ctrl-space");
+    let list = otto.wait_for("the next", |o| offers(o, &["sail"]));
+    otto.user_click([list[0] + 30., list[1] + 12.]);
+    assert_eq!(cursor(), "timid sail".len() as u64);
+    otto.user_key("cmd-s");
+    otto.wait_for("saved", |_| std::fs::read_to_string(&file).unwrap().starts_with("timid sail\nconst").then_some(()));
 }
 
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with

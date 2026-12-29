@@ -157,7 +157,7 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | A2 | **Hover, for TypeScript**: the server's path in settings, trust, the memory limit. Built: ⌘Y and `K`; ⌘ held over a word is not | e2e with the fake; pictures |
 | A3 | **Go to definition**: F12, `gd`, ⌘-click; back by ⌃- and ⌃O. Built. No way forward again; the first place where several are named | e2e with the fake; pictures |
 | A3b | **Rust**, on the same: one server for a repository's worktrees | memory with two worktrees |
-| A4 | **Completion** on ⌃Space: filter, accept, undo. No snippets, no auto-import | core property test; typing latency unchanged |
+| A4 | **Completion** on ⌃Space or ⌥Esc: filter, accept, undo. Built, for TypeScript. No snippets, no auto-import (such offers are left out), not as you type | core property test; typing latency unchanged |
 | A5 | **Document highlights**: the word's other places, once the caret rests | e2e; no frames at rest |
 | A6 | **Code lenses**, in the insets comments use, off until turned on: they add rows | e2e; layout still while they load |
 | A7 | Errors in the gutter; references; rename; signature help. One PR each | e2e |
