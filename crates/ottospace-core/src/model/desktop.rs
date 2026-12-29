@@ -328,6 +328,7 @@ impl Default for Desktop {
             pending: Vec::new(),
             listed: Vec::new(),
             read: BTreeMap::new(),
+            acted: BTreeMap::new(),
         }
     }
 }
