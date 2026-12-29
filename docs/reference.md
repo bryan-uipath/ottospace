@@ -2516,8 +2516,8 @@ tells it, if connected).
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
 folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
 
-Show machines lists those not set up yet; one set up is a single row under Workers, with all it offers, and needs no
-listing. A running Linux one has Connect…, then Connect: Taloplex installs its worker there over
+Show machines lists each, one set up marked as a worker: its row under Workers has all it offers, the repositories
+there by name, and needs no listing. A running Linux one has Connect…, then Connect: Taloplex installs its worker there over
 that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
@@ -2536,8 +2536,9 @@ Without it only public ones clone. No `gh` there: nothing is offered. A sign-in 
 still counts as one: `gh auth login` there.
 
 **+ Add repo…** on a machine set up, also in its menu (⋯), lists this Mac's repositories on GitHub, those whose
-name a folder shared there has marked ✓. Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
-The machine's row then shows how far it is, the command run there and git's last line. Another added meanwhile waits its turn under it, × to
+name a folder shared there has marked ✓: ↵ on one says so, and ↵ again
+asks for it all the same (its folder is another owner's, say, or was deleted). Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
+The machine's row then shows how far it is, the command run there and git's last line, then what was cloned. Another added meanwhile waits its turn under it, × to
 take it off. The machine clones each
 into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
 and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a

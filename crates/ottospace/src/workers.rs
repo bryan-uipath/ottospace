@@ -1520,6 +1520,7 @@ impl Workspace {
                 None => "not connected".into(),
             }).collect::<Vec<_>>(),
             "unclonable": h.unclonable.as_ref().map(|(_, why)| why),
+            "cloned": h.cloned.as_ref().map(|(_, names)| names),
         })
     }
 }

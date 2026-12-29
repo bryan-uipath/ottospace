@@ -221,6 +221,8 @@ pub struct Hosts {
     /// The machine last asked to clone, and each that failed there, a line each: until the next is asked
     /// for with none on its way, or that machine is changed.
     pub unclonable: Option<(HostId, String)>,
+    /// The machine last cloned on and what landed there, by name: as long as `unclonable`.
+    pub cloned: Option<(HostId, Vec<String>)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
     /// The variables on show, and how many asks of any so far.
@@ -272,6 +274,7 @@ impl Hosts {
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
+        self.cloned = self.cloned.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.vars = self.vars.take().filter(|v| ssh(was, &v.host) == ssh(now, &v.host));
         // The one on its way ends as it began; none waiting is sent to another machine.
         if self.cloning.as_ref().is_some_and(|id| ssh(was, id) != ssh(now, id)) {
@@ -303,6 +306,7 @@ impl Hosts {
     pub(crate) fn begin(&mut self, host: &HostId) {
         self.failed = None;
         self.unclonable = self.unclonable.take().filter(|(at, _)| at != host);
+        self.cloned = self.cloned.take().filter(|(at, _)| at != host);
     }
 }
 

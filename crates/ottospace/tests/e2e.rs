@@ -40762,6 +40762,7 @@ echo $! > "$D/run"
         (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
     });
     otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
+    assert_eq!(hosts(&otto)["cloned"], json!(["hello"]));
     press("host-clone:0");
     otto.wait_for("there", |o| (o.drawn()["clone"]["dialog"]["standing"] == json!(["there"])).then_some(()));
     otto.user_key("escape");
