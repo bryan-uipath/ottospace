@@ -1566,7 +1566,8 @@ says so.
   box they are its draft, and in `compose` as any box text is.
   With `pr_threads` on, a pull request's own review threads show in its diff the same way, each with its author and
   `PR #n`: the diff from its base to its pushed head, read with `gh` while it is open and every minute after. One
-  resolved starts folded; one outdated, or on a whole file, is not shown. `]n`, `za` and a click work as on yours; with `pr_post` off, `r` does not;
+  resolved starts folded; one outdated, or on a whole file, is not shown. On a whole stack each of its
+  pull requests' show; one whose line a later one changed is where that was, `changed since in #n`. `]n`, `za` and a click work as on yours; with `pr_post` off, `r` does not;
   `gm` on one again, or `V` then `c`, writes a comment of your own there. Their words are never in the state.
   With `pr_post` on too, `r` answers one, and a new comment on the diff may be for `PR #n` (⇥, or a click on it; the
   default on another's pull request, the agent on your own and on Review's pages). On a whole stack ⇥ goes on through each pull
@@ -2517,8 +2518,8 @@ tells it, if connected).
 Each is a program and its arguments, run by no shell; a program with no `/` is looked for on `PATH`, in Homebrew's
 folders, `~/.local/bin` and nvm's. Only your own settings name one, never a repository.
 
-Show machines lists those not set up yet; one set up is a single row under Workers, with all it offers, and needs no
-listing. A running Linux one has Connect…, then Connect: Taloplex installs its worker there over
+Show machines lists each, one set up marked as a worker: its row under Workers has all it offers, the repositories
+there by name, and needs no listing. A running Linux one has Connect…, then Connect: Taloplex installs its worker there over
 that SSH, pairs it with no code, shares the git repositories in its home folder (and one folder down), and starts it
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
@@ -2537,8 +2538,9 @@ Without it only public ones clone. No `gh` there: nothing is offered. A sign-in 
 still counts as one: `gh auth login` there.
 
 **+ Add repo…** on a machine set up, also in its menu (⋯), lists this Mac's repositories on GitHub, those whose
-name a folder shared there has marked ✓. Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
-The machine's row then shows how far it is, the command run there and git's last line. Another added meanwhile waits its turn under it, × to
+name a folder shared there has marked ✓: ↵ on one says so, and ↵ again
+asks for it all the same (its folder is another owner's, say, or was deleted). Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
+The machine's row then shows how far it is, the command run there and git's last line, then what was cloned. Another added meanwhile waits its turn under it, × to
 take it off. The machine clones each
 into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,
 and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a

@@ -26,7 +26,7 @@ use crate::marks::{self, Extra, MarkId, MarkInput, MarkOf, MarkRef, Marks, Need}
 use crate::progress;
 use crate::repos::{self, Repo};
 use crate::runner::{RunnerId, Support};
-use crate::sessions::{self, ENDED_GRACE_MS, ENDED_HELD_MS, ENDED_MS, Found, WaitsFor};
+use crate::sessions::{self, ENDED_GRACE_MS, ENDED_HELD_MS, ENDED_MS, Found, HOME_BUSY_MS, WaitsFor};
 use crate::settings::{Installed, closed_apps};
 use crate::sneak::{Sneak, Typed};
 use crate::talk::{self, Subject, Talk};
@@ -3362,7 +3362,7 @@ pub enum Action {
         task: Subject,
     },
     /// A session read for a resume the user asked for (`Effect::ReadSession`): where it started,
-    /// whether it is at work or a process holds it. `None`: no listed checkout has it. `past`:
+    /// whether it is at work or a process holds it. `None`: no listed checkout has it, nor home. `past`:
     /// its file's events, if asked (`ReadSession::past`): what came before, shown above the resume.
     SessionRead {
         runner: String,
@@ -8083,6 +8083,10 @@ pub struct Model {
     /// What `SessionRead` said of a session (`None`: no listed checkout has it), by runner and id.
     #[serde(skip)]
     read_sessions: Vec<(String, String, Option<Found>)>,
+    /// Home sessions read in use, and when: no listing says when they are free, so what was read is
+    /// forgotten after `HOME_BUSY_MS` and Resume, offered again, reads anew.
+    #[serde(skip)]
+    home_busy: Vec<(String, String, u64)>,
     /// Sessions whose agent in the drawer ended, and when (`now` then): its last writes were ours.
     #[serde(skip)]
     ended: Vec<(String, String, u64)>,
@@ -8680,6 +8684,7 @@ impl Default for Model {
             adding: Vec::new(),
             awaiting: Vec::new(),
             read_sessions: Vec::new(),
+            home_busy: Vec::new(),
             ended: Vec::new(),
             left: (Vec::new(), None),
             first_tick: None,
@@ -11381,6 +11386,7 @@ impl Model {
                 }
                 self.left.1.get_or_insert(now);
                 self.resume_agents(effects);
+                self.forget_home_busy(now);
                 self.tasks.tick(now);
                 self.clear_done(now);
                 self.workbooks.tick(now);
@@ -13608,6 +13614,15 @@ impl Model {
                 let busy = used == Some(true);
                 // A resume by itself goes on only on proof: the read found the session, and idle.
                 let idle = used == Some(false);
+                // No listing reads a home session again: in use is believed for a while, idle leaves no mark.
+                self.home_busy.retain(|(r, i, _)| (r, i) != (&self.read_sessions[0].0, &self.read_sessions[0].1));
+                if let Some(found) = self.read_sessions[0].2.as_mut().filter(|f| self.home.as_ref() == Some(&f.cwd)) {
+                    if busy {
+                        self.home_busy.push((found.runner.clone(), found.id.clone(), self.now));
+                    } else {
+                        (found.active, found.held) = (false, false);
+                    }
+                }
                 let auto: Vec<Subject> = self.resume_reads.iter().map(|task| Subject::Task(*task)).collect();
                 let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
                 self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
@@ -14229,10 +14244,12 @@ impl Model {
                     // A program in one of our panes runs it, whatever its file says.
                     Some(link) if self.pane_runs(&link.runner, &link.id) => None,
                     Some(link) => {
-                        // Where it started, if it was read (outside the listed checkouts: not at
-                        // all); else the task's repository.
+                        // Where it started, if it was read (outside the listed checkouts and home:
+                        // not at all); else the task's repository.
                         let cwd = match self.facts(&link.runner, &link.id).flatten() {
                             Some(s) if self.in_use(s) => return None,
+                            // A task of no repository started in the home folder: there again.
+                            Some(s) if self.home.as_ref() == Some(&s.cwd) => None,
                             // Its own worktree, gone from the list: Resume adds it back (`regain_worktree`).
                             Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
                             None => task.works_in().cloned(),
@@ -14467,7 +14484,7 @@ impl Model {
     }
 
     /// What is known of a session: as listed, else as `SessionRead` said (`Some(None)`: read,
-    /// and no listed checkout has it). `None`: not known.
+    /// and no listed checkout has it, nor home). `None`: not known.
     pub(crate) fn facts(&self, runner: &str, id: &str) -> Option<Option<&Found>> {
         if let Some(found) = self.found.iter().find(|s| s.runner == runner && s.id == id) {
             return Some(Some(found));
@@ -14520,6 +14537,15 @@ impl Model {
             let past = self.past_wanted(&subject);
             effects.push(Effect::ReadSession { runner, id, past });
         }
+    }
+
+    /// Home sessions read in use a while ago: not known now.
+    fn forget_home_busy(&mut self, now: u64) {
+        let (kept, old): (Vec<_>, Vec<_>) = std::mem::take(&mut self.home_busy)
+            .into_iter()
+            .partition(|(.., at)| now.saturating_sub(*at) <= HOME_BUSY_MS);
+        self.home_busy = kept;
+        self.read_sessions.retain(|(r, i, _)| !old.iter().any(|(runner, id, _)| (r, i) == (runner, id)));
     }
 
     /// True if what the session's file shows of its use is ours: its agent in the drawer ended
@@ -30328,6 +30354,67 @@ mod tests {
         let t = &m.chat(&task).expect("the same").transcript;
         assert!(t.live && !t.past && t.items().len() == 3, "its past stays above: {t:?}");
         assert_eq!(m.watch_target(), None);
+    }
+
+    /// A task of no repository ran in the home folder: its past is watched there before a resume,
+    /// shown above it, and the resume goes on there. A session elsewhere outside the lists does not.
+    #[test]
+    fn a_task_of_no_repository_shows_its_past_and_goes_on_at_home() {
+        use crate::transcript::{Entry, Event, Notice, Text};
+        let kept = format!(
+            r#"{{"id":7,"title":"look","state":"needs_you","priority":3,"created":1,
+                "session":{{"runner":"claude","id":"{IDLE}","state":"needs_you"}}}}"#
+        );
+        let task = Subject::Task(7);
+        let asked = || {
+            let mut m = Model::default();
+            let home = Some("/Users/me".to_string());
+            m.update(Action::SetTerminals { terminals: Vec::new(), home }.sent_by(Origin::System));
+            m.update(Action::RestoreTasks { tasks: vec![serde_json::from_str(&kept).expect("kept")], floor: 7 });
+            m.update(Action::TaskTalk { id: 7 });
+            let target = (task.clone(), RunnerId::Claude, IDLE.to_string(), "/Users/me".to_string());
+            assert_eq!(m.watch_target(), Some(target));
+            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: true };
+            assert_eq!(m.update(Action::TalkStart), [read]);
+            m
+        };
+        let read = |cwd: &str, held: bool| {
+            let found = Some(Found { repo: cwd.into(), held, ..session("claude", IDLE, cwd, false, 1) });
+            let said = Event::UserText { text: Text::new("made-up"), images: Vec::new() };
+            let past = vec![Event::WatchFromStart, said, Event::CaughtUp];
+            Action::SessionRead { runner: "claude".into(), id: IDLE.into(), found, past }.sent_by(Origin::System)
+        };
+        let mut m = asked();
+        let effects = m.update(read("/Users/me", false));
+        assert!(
+            matches!(&effects[..], [Effect::StartAgent { start: agents::Start::Resume { .. }, cwd: None, .. }]),
+            "{effects:?}"
+        );
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        let entries: Vec<_> = m.chat(&task).expect("its chat").transcript.items().map(|i| &i.entry).collect();
+        assert!(matches!(entries[..], [Entry::User { .. }, Entry::Notice(Notice::Resumed { here: true, .. })]));
+        // Read at work just after our agent ended: once that is long ago, still ours to go on with.
+        let mut m = asked();
+        m.ended.push(("claude".into(), IDLE.into(), 1));
+        let mut ours = read("/Users/me", false);
+        if let Action::SessionRead { found: Some(found), .. } = &mut ours.action {
+            (found.active, found.last_activity) = (true, Some(1));
+        }
+        assert!(matches!(m.update(ours)[..], [Effect::StartAgent { .. }]));
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        m.update(Action::TaskStop { id: task.clone() });
+        m.update(Action::AgentExited { task: task.clone() }.sent_by(Origin::System));
+        m.update(Action::Tick { now: 10 * ENDED_MS }.sent_by(Origin::System));
+        assert_eq!(m.talk_resumes(), Some(true));
+        // Held by a live process, or started elsewhere: nothing starts.
+        let mut m = asked();
+        assert_eq!(m.update(read("/Users/me", true)), []);
+        assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
+        // No listing says when it is let go: a while later Resume is offered, and reads it again.
+        m.update(Action::Tick { now: 2 * HOME_BUSY_MS }.sent_by(Origin::System));
+        assert_eq!(m.talk_resumes(), Some(true));
+        assert!(matches!(m.update(Action::TalkStart)[..], [Effect::ReadSession { .. }]));
+        assert_eq!(asked().update(read("/Users/me/other", false)), []);
     }
 
     /// The user stopped a task's agent, then quit: its link was kept as needs you, with when its

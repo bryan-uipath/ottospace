@@ -247,8 +247,7 @@ impl Model {
     pub(super) fn reply_keep(&mut self, id: u32, words: &str) {
         let Some(c) = self.diff_comments.iter().find(|c| c.id == id) else { return };
         let Some(on) = &c.github else { return };
-        let (space, of, thread) = (c.space.clone(), on.of.clone(), on.thread.clone());
-        let path = of.within(&c.path).unwrap_or(&c.path).to_string();
+        let (space, of, thread, path) = (c.space.clone(), on.of.clone(), on.thread.clone(), on.path.clone());
         self.pr_replies.retain(|reply| reply.space != space || reply.thread != thread);
         if !words.is_empty() {
             self.pr_replies.push(Reply { space, ..Reply::new(of, &path, &thread, words) });

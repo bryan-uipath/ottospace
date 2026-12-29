@@ -40872,6 +40872,7 @@ echo $! > "$D/run"
         (machines["machines"][1]["folders"] == json!(["app", "hello"])).then_some(())
     });
     otto.wait_for("the clone's end", |o| hosts(o)["cloning"].is_null().then_some(()));
+    assert_eq!(hosts(&otto)["cloned"], json!(["hello"]));
     press("host-clone:0");
     otto.wait_for("there", |o| (o.drawn()["clone"]["dialog"]["standing"] == json!(["there"])).then_some(()));
     otto.user_key("escape");
@@ -42081,7 +42082,19 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
         git(&app, &["checkout", "-q", "-b", branch]);
         store_commit(&app, text);
     }
+    // A git that holds the file's own diff while `hold` is there.
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let hold = bin.join("hold");
+    let wait = format!("while [ -e '{}' ]; do sleep 0.1; done", hold.display());
+    executable(
+        &bin,
+        "git",
+        &format!("#!/bin/sh\ncase \"$*\" in *diff*store.rs*) {wait};; esac\nexec /usr/bin/git \"$@\"\n"),
+    );
+    let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display());
     let env = [
+        ("PATH", path.as_str()),
         ("OTTOSPACE_REPOS", app.to_str().unwrap()),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("OTTOSPACE_FEATURES", "pr_threads,pr_post"),
@@ -42151,6 +42164,30 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     assert_eq!(sent.len(), 8, "{sent:?}");
     assert_eq!(made(&sent[..4]), (json!(683), json!("src/store.rs"), json!(4), json!("SECOND")));
     assert_eq!(made(&sent[4..]), (json!(684), json!("src/store.rs"), json!(3), json!("FIRST")));
+    // Begun while the whole stack is read: on the diff before, which stays until the comment is kept.
+    otto.user_key("g a");
+    otto.wait_for("one again", |o| view(&look(o)).filter(|view| view["owners"].is_null()));
+    std::fs::write(&hold, "").unwrap();
+    otto.user_key("g a");
+    otto.wait_for("being read", |o| {
+        let drawn = look(o);
+        (drawn["reviews"].as_object()?.values().next()?["stack"]["whole"] == true && view(&drawn).is_none())
+            .then_some(())
+    });
+    otto.user_key("g g V j g m L A T E");
+    otto.wait_for("the diff before", |o| view(&look(o)).filter(|view| view["owners"] == json!([])));
+    std::fs::remove_file(&hold).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(view(&look(&otto)).is_some_and(|view| view["owners"] == json!([])), "the new one waits");
+    otto.user_key("R enter");
+    otto.wait_for("the whole stack after it", |o| view(&look(o)).filter(|view| view["owners"] != json!([])));
+    let late = kept(&otto);
+    let on = |c: &Value| (c["rows"].clone(), c["outdated"].clone());
+    assert_eq!(late.iter().map(on).collect::<Vec<_>>(), [(json!([0, 1]), json!(false))]);
+    // In the same keys as the read again, before a view of it is there; under the other, which it would write again.
+    otto.user_key("escape g a j j V j g m S O O N enter");
+    let soon = otto.wait_for("one again", |o| view(&look(o)).filter(|view| view["owners"].is_null())).to_string();
+    assert_eq!(kept(&otto).iter().filter(|c| c["outdated"] == false).count(), 2, "{soon}");
 }
 
 /// The whole stack in the code view: each commit under the heading of the lowest pull request that has it, over
@@ -42224,6 +42261,74 @@ fn the_code_views_commits_are_by_pull_request_in_the_whole_stack() {
     git(&app, &["add", "-A"]);
     git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "more"]);
     until("not in one", &|s| s["commit_prs"][0] == pr(Value::Null, 1, false) && s["commits"] == 6);
+}
+
+/// Each pull request's threads show on the whole stack: on their lines, or where a later one changed those; back on
+/// one, its own alone.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn every_pull_requests_threads_show_on_the_whole_stack() {
+    let root = support::temp(&format!("ottospace-e2e-stack-threads-{}", std::process::id()));
+    let app = root.join("notes");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let app = app.canonicalize().unwrap();
+    let gh = root.join("gh");
+    let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/review-stack/gh");
+    std::fs::copy(stand_in, &gh).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
+    store_commit(&app, "made up\na\nb\n");
+    // #684 puts `top` over #683's lines and changes its `two`.
+    let stack = [
+        ("store", "made up\none\ntwo\na\nb\n", 683, "A|RIGHT|2|+one|ada|SECRET\nB|RIGHT|3|+two|ada|SECRET\n"),
+        ("store-new", "top\nmade up\none\n2\na\nb\n", 684, "C|RIGHT|4|+2|ada|SECRET\n"),
+        ("feature-store-take", "top\nmade up\none\n2\na\nb\nfour\n", 685, "D|RIGHT|7|+four|ada|SECRET\n"),
+    ];
+    for (branch, text, number, threads) in stack {
+        git(&app, &["checkout", "-q", "-b", branch]);
+        store_commit(&app, text);
+        std::fs::write(root.join(format!("threads-{number}")), threads).unwrap();
+    }
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "pr_threads"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("stack-threads", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    // Its strip and brief are over the files: there before the click, or they move.
+    otto.wait_for("the stack", |o| {
+        let drawn = o.drawn();
+        let review = drawn["reviews"].as_object()?.values().next()?.clone();
+        let brief = review["rows"].as_array()?.iter().any(|row| row["row"] == "brief");
+        (brief && review["stack"]["chips"].as_array()?.len() == 4).then_some(())
+    });
+    let row = otto.wait_for("the file", |o| {
+        let drawn = o.drawn();
+        let review = drawn["reviews"].as_object()?.iter().next()?;
+        let at = review.1["rows"].as_array()?.iter().position(|row| row["path"] == "src/store.rs")?;
+        let id = format!("review-row:{}:{at}", review.0);
+        o.controls().into_iter().find(|(c, _)| *c == id)
+    });
+    otto.user_click(at(row.1, 0.5, 0.5));
+    let rows = |o: &Otto| {
+        let said = o.call(json!({"cmd": "state"}))["state"]["diff_comments"].clone();
+        let mut rows: Vec<u64> = said.as_array().unwrap().iter().map(|c| c["rows"][0].as_u64().unwrap()).collect();
+        rows.sort();
+        rows
+    };
+    // `four`, its last line.
+    otto.wait_for("its own", |o| (rows(o) == [6]).then_some(()));
+    otto.user_key("g a");
+    // `one`, what `two` is now with #684's own there, `four`.
+    otto.wait_for("all of them", |o| (rows(o) == [2, 3, 3, 6]).then_some(()));
+    assert!(!otto.drawn().to_string().contains("SECRET"), "words in the state");
+    otto.user_key("g a");
+    otto.wait_for("its own again", |o| (rows(o) == [6]).then_some(()));
 }
 
 /// A pull request whose commits are not on this Mac: Fetch stack, the user's press alone, brings them into refs of
