@@ -147,12 +147,14 @@ pub(crate) fn tasks(home: &Home, on: bool) -> Result<(), String> {
 /// `Policy::raises` changed.
 pub(crate) fn raise(home: &Home, edit: impl FnOnce(&mut BTreeMap<String, bool>)) -> Result<(), String> {
     let mut policy = control::current(home)?;
-    let (rev, was) = (policy.rev, policy.raises.clone());
-    edit(&mut policy.raises);
-    let raises = policy.raises.clone();
-    if raises == was {
+    // The file's: an older worker still running does not say them, a main said not to among them.
+    let (rev, was, saved) = (policy.rev, std::mem::take(&mut policy.raises), home.policy()?.raises);
+    let mut raises = saved.clone();
+    edit(&mut raises);
+    if raises == was && raises == saved {
         return Ok(());
     }
+    policy.raises = raises.clone();
     control::replace(home, policy, Some(rev))?;
     // An older worker, running until it is started again next, saves what it knows alone.
     let mut kept = home.policy()?;
