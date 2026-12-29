@@ -422,7 +422,6 @@ pub struct Facts {
     pub os: String,
     pub window: [f64; 2],
     /// The second display's, if a mark is on its picture.
-    #[serde(default)]
     pub beside: Option<[f64; 2]>,
     pub under: Vec<Under>,
     pub events: Vec<Event>,
@@ -469,7 +468,6 @@ pub struct Brief {
     pub picture: Option<String>,
     pub annotated: Option<String>,
     /// The second display's, as `picture` and `annotated`, if a mark is on it and they were written.
-    #[serde(default)]
     pub beside: Option<[String; 2]>,
     /// App panes show in the picture: the user chose it. Else they are blanked.
     pub apps_shown: bool,

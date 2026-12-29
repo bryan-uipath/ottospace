@@ -609,9 +609,7 @@ impl Workspace {
             return;
         }
         let Some(handle) = self.side_rail.panels[6].handle() else { return };
-        // SAFETY: GPUI's own view of a live window, on the main thread.
-        let number = handle.update(cx, |_, w, _| ns_view(w).map(|v| unsafe { ottospace_mac::window::number(v) }));
-        if number.ok().flatten().is_some_and(|n| ottospace_mac::on_screen::covered(n as u32)) {
+        if number_of(handle, cx).is_some_and(ottospace_mac::on_screen::covered) {
             self.dispatch(Action::SideRail(Act::Covered), Origin::System, window, cx);
         }
     }

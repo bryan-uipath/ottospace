@@ -11314,10 +11314,12 @@ fn the_second_displays_code_view_is_commented_on_and_reported() {
     let [x, y, w, _] = otto.control("side-rail:diff-done");
     otto.user_click(at(otto.control("side-rail:comment"), 0.5, 0.5));
     let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
-    input(json!({"at": [x + w / 2. - 300., y + 120.]}));
-    let on = until("the line under the pointer", &|s| s["state"]["comment"]["outline"].is_object());
-    let outline = &on["state"]["comment"]["outline"];
-    assert_eq!((&outline["role"], &outline["frame"]["h"]), (&json!("AXRow"), &json!(18.0)), "{outline}");
+    // Pointed again until its rows are drawn, as a real pointer is looked at each tick.
+    let outline = otto.wait_for("the line under the pointer", |_| {
+        let outline = input(json!({"at": [x + w / 2. - 300., y + 120.]}))["state"]["comment"]["outline"].clone();
+        (outline["role"] == "AXRow").then_some(outline)
+    });
+    assert_eq!(outline["frame"]["h"], 18.0, "one line: {outline}");
     input(json!({"key": "escape"}));
 
     // A report: the second display's picture shown and marked.
@@ -11325,12 +11327,16 @@ fn the_second_displays_code_view_is_commented_on_and_reported() {
     let open = until("the report", &|s| s["bug"]["report"].is_object());
     assert_eq!(open["bug"]["report"]["on_beside"], false);
     assert!(open["bug"]["report"]["beside"].is_object(), "its picture: {}", open["bug"]);
-    press("bug:beside");
-    press("bug:whole");
+    let bar = |id: &str| {
+        let shown = until(id, &|s| s["bug"]["controls"][id].is_array());
+        otto.user_click(at(rect(&shown["bug"]["controls"][id]), 0.5, 0.5))
+    };
+    bar("bug:beside");
+    bar("bug:whole");
     let marked = until("a mark on it", &|s| s["bug"]["report"]["marks"][0]["beside"] == true);
     assert_eq!(marked["bug"]["report"]["on_beside"], true);
     otto.user_key("c u t enter");
-    press("bug:later");
+    bar("bug:later");
     let kept = otto.wait_for("its pictures", |_| {
         let task = std::fs::read_dir(root.join("materials")).ok()?.flatten().next()?.path();
         task.join("report.second-display.annotated.png").is_file().then_some(task)

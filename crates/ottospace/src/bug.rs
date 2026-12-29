@@ -80,7 +80,7 @@ impl Shot {
     fn take(id: u32, (w, h): (usize, usize)) -> Option<Self> {
         let rgba = ottospace_mac::capture::window_rgba(id, w, h).ok()?;
         let png = ottospace_mac::image::png_from_rgba(w, h, &rgba)?;
-        let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png));
+        let image = collect::png_image(png);
         Some(Self { size: (w, h), rgba, image })
     }
 }
@@ -125,6 +125,8 @@ impl Workspace {
         let (motion, at) = (crate::motion::recent(), crate::now_ms());
         // The second display's code view: a picture of its own.
         let beside = self.side_rail_code_drawn(window, cx);
+        let beside_file = self.model.rail_diff().map(|(path, _)| path.to_string());
+        let beside_drawn = (beside.clone(), beside_file);
         let beside_kept = beside.as_ref().map(|(_, size, controls)| {
             let controls = controls.iter().map(|(id, b)| (id.clone(), rect(*b).map(f64::from))).collect();
             ([size.width, size.height].map(|v| f64::from(f32::from(v))), controls)
@@ -161,6 +163,10 @@ impl Workspace {
                 // taken: what it blanks would miss them, so no picture is kept.
                 let now = (this.bug_panes(), this.bug_apps(), window.viewport_size());
                 let shot = shot.filter(|_| now == drawn);
+                // Another file or place there by then: its controls are not what the picture shows.
+                let file = this.model.rail_diff().map(|(path, _)| path.to_string());
+                let still = (this.side_rail_code_drawn(window, cx), file) == beside_drawn;
+                let shot = shot.map(|(main, beside)| (main, beside.filter(|_| still)));
                 let beside = shot.as_ref().is_some_and(|(_, beside)| beside.is_some());
                 this.dispatch(start(shot.is_some(), beside), origin, window, cx);
                 // Kept only for the report that started: one was open already, or it was refused.
