@@ -176,15 +176,16 @@ impl Workspace {
         let id = number.unwrap_or(0);
         let says = number.map_or("Not in a pull request".into(), |number| format!("#{number} {title}"));
         let row = div().id(("side-rail-commits-pr", id as usize)).h(px(ROW)).w_full().px_3().flex().items_center();
+        // As a folder of the files over them.
         row.gap_2()
-            .text_xs()
+            .text_sm()
             .text_color(rgb(theme::MUTED))
             .cursor_pointer()
             .when(picked, |row| row.bg(rgb(theme::SELECTED)))
             .hover(|s| s.bg(rgb(theme::BORDER)))
             .child(ui::fold_mark(!shut).text_color(rgb(theme::MUTED)))
             .child(cut_text(says).flex_1())
-            .child(commits.to_string())
+            .child(div().flex_none().text_xs().child(commits.to_string()))
             .child(self.rail_mark(format!("commits-pr-{id}")))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::CommitsPr { number }, window, cx)))
             .into_any_element()
@@ -194,12 +195,16 @@ impl Workspace {
     fn rail_commit_row(&self, at: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let commit = at.checked_sub(1).and_then(|at| self.model.rail_commits().get(at));
         let id = commit.map(|commit| commit.id.clone());
+        let by_pr =
+            self.model.city_change(ottospace_core::model::city::At::Rail).is_some_and(|change| change.commits_by_pr);
         let shown = id.as_ref() == self.model.rail_commit().map(|commit| &commit.id);
         let row = div().id(("side-rail-commit", at)).h(px(ROW)).w_full().px_3().flex().items_center().gap_2().text_sm();
         let row = row
             .cursor_pointer()
             .when(shown, |row| row.bg(rgb(theme::SELECTED)))
             .hover(|s| s.bg(rgb(theme::BORDER)))
+            // Under its pull request's heading, where there are headings.
+            .when(commit.is_some() && by_pr, |row| row.pl(px(12. + 2. * 14.)))
             .child(self.rail_mark(format!("commit-{at}")));
         let row = match commit {
             None => row.child(div().flex_1().child("All changes")),

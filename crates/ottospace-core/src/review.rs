@@ -741,7 +741,7 @@ pub struct Change {
     /// Its commits, the newest first, once read for the code view; `true`: more than are kept.
     pub commits: Option<(Vec<Commit>, bool)>,
     /// Each one's pull request is known (`Commit::pr`): of the whole stack, all of it on this Mac.
-    pub(crate) commits_by_pr: bool,
+    pub commits_by_pr: bool,
     /// The ask (`asking`) they were read for: another, and they are read again.
     pub(crate) commits_of: Option<u64>,
     /// What the code view's city lights: `files`, and `local` with them.
