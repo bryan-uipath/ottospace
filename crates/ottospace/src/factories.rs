@@ -5,8 +5,10 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
+use ottospace_core::agents::Saved;
 use ottospace_core::factories::{Factory, Known};
 use ottospace_core::features::Feature;
+use ottospace_core::routines::{Routine, Routines};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 
 use crate::look::rgb;
@@ -28,13 +30,25 @@ pub struct Reader {
     open: bool,
 }
 
-/// The routines and saved agents a factory may name.
+/// The routines and saved agents a factory may name: those their own lists take, so a repository's routine
+/// that is refused there, or a file named as a runner's model (`codex-reviewer`), is none here.
 fn known(repos: &[String]) -> Known {
-    let routines = config::routines_dir().map(|dir| ottospace_routines::read(&dir, repos, now_ms()).0);
+    let mut routines = Routines::default();
+    if let Some(dir) = config::routine_files() {
+        let (listed, broken) = ottospace_routines::read(&dir, repos, now_ms());
+        routines.set(listed, broken);
+    }
+    // Listed as `/code/app/ci`: a factory says `ci`.
+    let named = |routine: Routine| {
+        let repo = routine.repo.as_deref().map(|repo| format!("{}/", repo.trim_end_matches('/')));
+        let name = repo.and_then(|repo| routine.name.strip_prefix(&repo).map(str::to_string));
+        (routine.repo, name.unwrap_or(routine.name))
+    };
     let agents = crate::tags::agents_dir().map(|dir| ottospace_routines::agents::read(&dir));
+    let saved = |agent: &Saved| ottospace_core::agents::kind(&agent.name) == "saved agent";
     Known {
-        routines: routines.into_iter().flatten().map(|routine| (routine.repo, routine.name)).collect(),
-        agents: agents.into_iter().flatten().map(|agent| (agent.name, agent.runner)).collect(),
+        routines: routines.listed.into_iter().map(named).collect(),
+        agents: agents.into_iter().flatten().filter(saved).map(|agent| (agent.name, agent.runner)).collect(),
     }
 }
 
@@ -77,6 +91,7 @@ impl Render for Card {
         });
         progress::frame_with(factory.name.clone(), Some(file.clone()), color, state)
             .children(factory.problems.iter().cloned().map(line))
+            .children((factory.more > 0).then(|| line(format!("and {} more", factory.more))))
             .children(nodes)
     }
 }
@@ -86,7 +101,7 @@ fn said(factory: &Factory) -> String {
     let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     match factory.problems.len() {
         0 => count(factory.nodes.len(), "node"),
-        n => count(n, "problem"),
+        n => count(n + factory.more, "problem"),
     }
 }
 
@@ -156,13 +171,12 @@ impl Workspace {
             })
         };
         // One well a group: the user's with no heading, then each repository's own.
-        let group = |f: &Factory| f.repo.clone().filter(|_| f.own);
         let (mut groups, mut from) = (Vec::new(), 0);
-        for rows in listed.chunk_by(|a, b| group(a) == group(b)) {
-            let named = group(&rows[0]);
+        for rows in listed.chunk_by(|a, b| a.group() == b.group()) {
+            let named = rows[0].group();
             let heading = named.map(|repo| {
-                let name = repo.rsplit('/').next().unwrap_or(&repo);
-                crate::skills::sub_heading(name, rows.len()).into_any_element()
+                let name = ottospace_core::repos::name_of(repo);
+                crate::skills::sub_heading(&name, rows.len()).into_any_element()
             });
             groups.extend(well(heading.into_iter().chain((from..from + rows.len()).map(row)).collect(), 0.));
             from += rows.len();
@@ -178,7 +192,7 @@ impl Workspace {
         let marks = self.marks.borrow();
         let row = |(at, factory): (usize, &Factory)| {
             let row = marks.get(&Mark::Factory(at)).copied().map(rect);
-            let (nodes, problems) = (factory.nodes.len(), factory.problems.len());
+            let (nodes, problems) = (factory.nodes.len(), factory.problems.len() + factory.more);
             serde_json::json!({ "nodes": nodes, "problems": problems, "own": factory.own, "row": row })
         };
         let rows: Vec<serde_json::Value> = self.model.factories.listed.iter().enumerate().map(row).collect();

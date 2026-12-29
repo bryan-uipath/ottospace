@@ -3,10 +3,13 @@
 //! Nothing here starts anything.
 
 use std::collections::BTreeSet;
+use std::path::Path;
+
+use serde::Deserialize;
 
 use crate::runner::RunnerId;
 
-/// The most factories listed, and the most nodes one has: a folder and a file are input.
+/// The most factory files read of a folder, and the most nodes one has: a folder and a file are input.
 pub const MAX_FACTORIES: usize = 50;
 pub const MAX_NODES: usize = 30;
 /// The most problems one file says, and the longest name or problem kept, in characters.
@@ -29,10 +32,13 @@ pub struct Factory {
     /// In the file's order.
     pub nodes: Vec<Node>,
     pub problems: Vec<String>,
+    /// Problems past `MAX_PROBLEMS`, counted alone.
+    pub more: usize,
 }
 
 /// None: not limited by the file.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(default, deny_unknown_fields)]
 pub struct Limits {
     pub runs_at_once: Option<u32>,
     pub runs_per_day: Option<u32>,
@@ -141,13 +147,14 @@ impl Node {
             _ => None,
         }
     }
-
-    fn source(&self) -> bool {
-        matches!(self.kind, Kind::Routine { .. })
-    }
 }
 
 impl Factory {
+    /// The repository it is listed under: its own files' alone. None: the user's.
+    pub fn group(&self) -> Option<&str> {
+        self.repo.as_deref().filter(|_| self.own)
+    }
+
     fn node(&self, id: &str) -> Option<&Node> {
         self.nodes.iter().find(|node| node.id == id)
     }
@@ -193,15 +200,18 @@ impl Factory {
         for (_, to) in &node.to {
             match self.node(to) {
                 None => wrong.push(format!("{id}: no node {to:?}")),
-                Some(next) if next.source() => wrong.push(format!("{id}: {to} is a routine, items only leave it")),
+                Some(Node { kind: Kind::Routine { .. }, .. }) => {
+                    wrong.push(format!("{id}: {to} is a routine, items only leave it"))
+                }
                 Some(_) => {}
             }
         }
         match &node.kind {
             Kind::Routine { name, .. } => {
-                // A repository's own routine is for its factory alone.
+                // A repository's routine is for its factories alone. As paths: `/code/app/` is `/code/app`.
+                let here = |repo: &String| self.repo.as_ref().is_some_and(|own| Path::new(own) == Path::new(repo));
                 let there = |(repo, routine): &(Option<String>, String)| {
-                    routine == name && (repo.is_none() || *repo == self.repo)
+                    routine.to_lowercase() == name.to_lowercase() && repo.as_ref().is_none_or(here)
                 };
                 if !known.routines.iter().any(there) {
                     wrong.push(format!("{id}: no routine {name:?}"));
@@ -221,11 +231,10 @@ impl Factory {
                 if agent.read && agent.unasked {
                     wrong.push(format!("{id}: access: read never asks, leave out unasked"));
                 }
-                if let Worktree::Of(of) = &agent.worktree {
-                    let makes = self.node(of).and_then(Node::agent).is_some_and(|a| a.worktree == Worktree::New);
-                    if !makes {
-                        wrong.push(format!("{id}: worktree: {of:?} is no agent with worktree: new"));
-                    }
+                if let Worktree::Of(of) = &agent.worktree
+                    && !self.node(of).is_some_and(makes)
+                {
+                    wrong.push(format!("{id}: worktree: {of:?} is no agent with worktree: new"));
                 }
             }
             Kind::Queue { .. } | Kind::Gate { .. } => {}
@@ -242,11 +251,12 @@ impl Factory {
         for node in self.nodes.iter().filter(|node| !reached.contains(node.id.as_str())) {
             wrong.push(format!("{}: nothing leads to it", node.id));
         }
+        self.check_worktrees(wrong);
         // A loop is ended by a node of it that counts its rounds.
         let counts = |node: &Node| node.agent().is_some_and(|agent| agent.rounds.is_some());
         let comes_back = |node: &&Node| {
-            let next = node.to.iter().filter_map(|(_, to)| self.node(to)).filter(|next| !counts(next));
-            !counts(node) && next.into_iter().any(|n| self.reached(n, |n| !counts(n)).iter().any(|n| n.id == node.id))
+            let mut next = node.to.iter().filter_map(|(_, to)| self.node(to));
+            !counts(node) && next.any(|n| self.reached(n, |n| !counts(n)).iter().any(|n| n.id == node.id))
         };
         let looped: Vec<&str> = self.nodes.iter().filter(comes_back).map(|node| node.id.as_str()).collect();
         if !looped.is_empty() {
@@ -254,13 +264,39 @@ impl Factory {
         }
         for source in self.nodes.iter().filter(|n| matches!(n.kind, Kind::Routine { external: true, .. })) {
             let asks = |node: &Node| matches!(node.kind, Kind::Queue { auto: false });
-            let unasked = self.reached(source, |node| !asks(node));
-            if let Some(writes) = unasked.iter().find(|node| node.agent().is_some_and(|agent| !agent.read)) {
+            let writes = |node: &Node| node.agent().is_some_and(|agent| !agent.read);
+            // The first to write on each way: past it the fix is the same queue.
+            let unasked = self.reached(source, |node| !asks(node) && !writes(node));
+            for writes in unasked.iter().filter(|node| writes(node)) {
                 let (from, to) = (&source.id, &writes.id);
                 wrong.push(format!("{to}: items of {from} (external) need a queue with release: ask before it"));
             }
         }
     }
+
+    /// A worktree is made before it is worked in, on every way there: `todo → review → fix` with review
+    /// in fix's is none. A queue another start leads to is a stop on the way, not a start of its own.
+    fn check_worktrees(&self, wrong: &mut Vec<String>) {
+        let start = |n: &&Node| matches!(n.kind, Kind::Routine { .. } | Kind::Queue { .. });
+        let fed = |node: &Node| {
+            let others = self.nodes.iter().filter(start).filter(|other| other.id != node.id);
+            others.into_iter().any(|other| self.reached(other, |_| true).iter().any(|n| n.id == node.id))
+        };
+        let starts: Vec<&Node> = self.nodes.iter().filter(start).filter(|node| !fed(node)).collect();
+        for node in &self.nodes {
+            let Some(Worktree::Of(of)) = node.agent().map(|agent| &agent.worktree) else { continue };
+            let past = |start: &&Node| self.reached(start, |n| n.id != *of).iter().any(|n| n.id == node.id);
+            // `of` that makes none is said already.
+            if self.node(of).is_some_and(makes) && starts.iter().any(past) {
+                wrong.push(format!("{}: an item can get to it before {of} makes its worktree", node.id));
+            }
+        }
+    }
+}
+
+/// It is an agent with a worktree of its own.
+fn makes(node: &Node) -> bool {
+    node.agent().is_some_and(|agent| agent.worktree == Worktree::New)
 }
 
 /// The section's list.
@@ -274,31 +310,29 @@ pub struct Factories {
 
 impl Factories {
     pub fn set(&mut self, on: bool, mut listed: Vec<Factory>) {
+        // Its own name in its place, by file: a second one could not be told from the first. A file that says
+        // no name (it may not have read) takes no other's.
+        let mut seen = BTreeSet::new();
         for factory in &mut listed {
             factory.name = clean(&factory.name);
+            if factory.name.is_empty() {
+                let stem = Path::new(&factory.file).file_stem().unwrap_or_default();
+                factory.name = clean(&stem.to_string_lossy());
+            } else if !seen.insert((factory.group().map(str::to_string), factory.name.to_lowercase())) {
+                factory.problems.insert(0, format!("name: {} is another file's too", factory.name));
+            }
+            factory.more = factory.problems.len().saturating_sub(MAX_PROBLEMS);
             factory.problems.truncate(MAX_PROBLEMS);
             factory.problems.iter_mut().for_each(|problem| *problem = clean(problem));
         }
-        let key = |f: &Factory| (f.own, f.repo.clone().filter(|_| f.own), f.name.to_lowercase(), f.file.clone());
-        listed.sort_by_key(key);
-        // Its own name in its place: a second one could not be told from the first.
-        for at in 1..listed.len() {
-            let (before, after) = listed.split_at_mut(at);
-            let (last, this) = (&before[at - 1], &mut after[0]);
-            let place = |f: &Factory| (f.own, f.repo.clone().filter(|_| f.own), f.name.to_lowercase());
-            if place(last) == place(this) {
-                this.problems.insert(0, format!("name: {} is another file's too", this.name));
-            }
-        }
-        listed.truncate(MAX_FACTORIES);
+        listed.sort_by_key(|f| (f.group().map(str::to_string), f.name.to_lowercase(), f.file.clone()));
         (self.on, self.listed) = (on, listed);
     }
 }
 
 /// Text read from a file, for a row: no control characters, at most `MAX_TEXT`.
 fn clean(text: &str) -> String {
-    let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    crate::ax::truncate(text.trim(), MAX_TEXT)
+    crate::ax::truncate(&crate::spoken::one_line(text), MAX_TEXT)
 }
 
 #[cfg(test)]
@@ -386,6 +420,8 @@ mod tests {
         let routine = |name: &str| Kind::Routine { name: name.into(), external: false };
         assert_eq!(wrong(|f| f.nodes[0].kind = routine("gone")), [r#"e2e: no routine "gone""#]);
         assert_eq!(wrong(|f| f.nodes[0].kind = routine("theirs")), [r#"e2e: no routine "theirs""#], "another's");
+        let here = |f: &mut Factory| (f.nodes[0].kind, f.repo) = (routine("Theirs"), Some("/code/other/".into()));
+        assert_eq!(wrong(here), [""; 0], "its repository's, a slash at the end, any case");
         assert_eq!(wrong(|f| agent_of(f, 2).name = "gone".into()), [r#"fix: no saved agent "gone""#]);
         assert_eq!(wrong(|f| agent_of(f, 2).name = "lost".into()), ["fix: agent lost names no runner"]);
         assert_eq!(wrong(|f| f.nodes.clear()), ["nodes: none"]);
@@ -406,6 +442,24 @@ mod tests {
             let said = format!("review: worktree: {of:?} is no agent with worktree: new");
             assert_eq!(wrong(|f| agent_of(f, 3).worktree = Worktree::Of(of.into())), [said]);
         }
+    }
+
+    #[test]
+    fn a_worktree_is_made_before_it_is_worked_in() {
+        let said = ["review: an item can get to it before fix makes its worktree"];
+        let swapped = |f: &mut Factory| {
+            f.nodes[1].to[0].1 = "review".into();
+            f.nodes[3].to = vec![(None, "fix".into())];
+            f.nodes[2].to[0].1 = "land".into();
+        };
+        assert_eq!(wrong(swapped), said);
+        let by_hand = |f: &mut Factory| f.nodes.push(node("again", Kind::Queue { auto: false }, &["review"]));
+        assert_eq!(wrong(by_hand), said, "a queue straight to it");
+        let between = |f: &mut Factory| {
+            f.nodes[2].to[0].1 = "wait".into();
+            f.nodes.push(node("wait", Kind::Queue { auto: true }, &["review"]));
+        };
+        assert_eq!(wrong(between), [""; 0], "a queue on the way");
     }
 
     #[test]
@@ -451,6 +505,12 @@ mod tests {
             f.nodes[0].to[0].1 = "fix".into();
         };
         assert_eq!(wrong(past), said, "past the queue");
+        let two = |f: &mut Factory| {
+            past(f);
+            f.nodes[0].to.push((None, "other".into()));
+            f.nodes.push(node("other", Kind::Agent(agent("fixer")), &["land"]));
+        };
+        assert_eq!(wrong(two).len(), 2, "each way's");
     }
 
     #[test]
@@ -468,6 +528,30 @@ mod tests {
                 ("ready-to-land · you release".into(), None),
             ]
         );
+    }
+
+    #[test]
+    fn none_is_left_out_unsaid_and_a_file_with_no_name_takes_none() {
+        let file = |file: String, name: &str, repo: Option<&str>| Factory {
+            file,
+            name: name.into(),
+            repo: repo.map(str::to_string),
+            own: repo.is_some(),
+            ..Factory::default()
+        };
+        let mut listed: Vec<Factory> = (0..60).map(|n| file(format!("/f/{n}.yml"), &format!("f{n}"), None)).collect();
+        listed.push(file("/f/app.yml".into(), "", None));
+        listed.push(file("/f/main.yml".into(), "app", None));
+        listed.push(file("/a/x.yml".into(), "x", Some("/a")));
+        listed[0].problems = vec!["wrong".into(); MAX_PROBLEMS + 5];
+        let mut factories = Factories::default();
+        factories.set(true, listed);
+        let listed = &factories.listed;
+        assert_eq!((listed.len(), listed[62].name.as_str()), (63, "x"), "a repository's past the user's 50");
+        let apps: Vec<_> = listed.iter().filter(|f| f.name == "app").map(|f| f.problems.len()).collect();
+        assert_eq!(apps, [0, 0]);
+        let first = listed.iter().find(|f| f.name == "f0").unwrap();
+        assert_eq!((first.problems.len(), first.more), (MAX_PROBLEMS, 5));
     }
 
     #[test]

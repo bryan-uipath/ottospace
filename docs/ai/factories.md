@@ -58,15 +58,19 @@ nodes:
 All of a file's problems are said at once, each with its node.
 
 - A `*`, in a comment too: a YAML alias could make gigabytes of a small file from a clone.
+- Over 100 `[` and `{`: how long deep nesting takes to parse grows with its square.
 - A key it does not know: never ignored, so a typo is no silent default.
 - A node that is not exactly one of `routine`, `queue`, `agent`, `gate`; an agent without exactly one of `to`, `on`.
 - A name that is not there: a node, a routine, a saved agent, an agent with no runner.
 - A node nothing leads to. A queue is a start: the user can add items by hand.
 - A loop no node of which has `rounds`.
+- A worktree an item can get to before the node that makes it.
 - `trust: external` that can reach an agent that writes without a queue with `release: ask` before it.
 - `access: read` on a Codex agent. Codex's read-only sandbox is passed by the user's own command rules and a trusted
   repository's `.codex`; it waits for a `CODEX_HOME` of its own.
 - `machine:`. Placement is not built, and it must never silently mean this Mac.
+
+A link in a factories folder is not listed: opening it would show what it leads to.
 
 If a node does not read, the graph's rules wait for it: they would report its hole.
 

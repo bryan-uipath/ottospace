@@ -17,17 +17,9 @@ struct File {
     name: String,
     repo: Option<String>,
     #[serde(default)]
-    limits: LimitsOf,
+    limits: Limits,
     /// Each read apart, so one that does not read hides no other's problem.
     nodes: Mapping,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LimitsOf {
-    runs_at_once: Option<u32>,
-    runs_per_day: Option<u32>,
-    open_items: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -118,6 +110,9 @@ enum Gate {
     ReadyToLand,
 }
 
+/// The most `[` and `{` a file has: `on: { … }` is one, of at most 30 nodes.
+const MAX_OPEN: usize = 100;
+
 /// Every factory in `dir` (the user's), then in each of `repos`' own folders, each checked against `known`.
 pub fn read(dir: &Path, repos: &[String], known: &Known) -> Vec<Factory> {
     let mut listed = read_in(dir, None, known);
@@ -137,7 +132,9 @@ fn read_in(dir: &Path, repo: Option<&str>, known: &Known) -> Vec<Factory> {
     let yaml = |path: &PathBuf| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("yml") || e == "yaml");
     let hidden = |path: &Path| path.file_name().is_none_or(|name| name.to_string_lossy().starts_with('.'));
     // Entries looked at are capped too: a folder is input.
-    let paths = entries.flatten().take(8 * MAX_FACTORIES).map(|entry| entry.path());
+    // A link is not listed: a click would open what it leads to, a clone's `ci.yml` your keys.
+    let own = entries.flatten().take(8 * MAX_FACTORIES).filter(|e| e.file_type().is_ok_and(|kind| !kind.is_symlink()));
+    let paths = own.map(|entry| entry.path());
     let mut files: Vec<PathBuf> = paths.filter(|path| yaml(path) && !hidden(path)).collect();
     files.sort();
     files.truncate(MAX_FACTORIES);
@@ -147,9 +144,6 @@ fn read_in(dir: &Path, repo: Option<&str>, known: &Known) -> Vec<Factory> {
             Err(why) => Factory { problems: vec![why], ..Factory::default() },
         };
         factory.file = path.to_string_lossy().into_owned();
-        if factory.name.trim().is_empty() {
-            factory.name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        }
         if let Some(repo) = repo {
             (factory.repo, factory.own) = (Some(repo.to_string()), true);
         }
@@ -167,6 +161,11 @@ fn parse(text: &str, own: Option<&str>, known: &Known) -> Factory {
         return Factory { problems: vec![why.into()], ..Factory::default() };
     }
     let mut problems = Vec::new();
+    // Its time grows with the square of how deep `[` and `{` nest: 256 KB of them take minutes.
+    if text.matches(['[', '{']).count() > MAX_OPEN {
+        let why = format!("over {MAX_OPEN} [ and {{: a factory needs one a node");
+        return Factory { problems: vec![why], ..Factory::default() };
+    }
     let file: File = match serde_norway::from_str(text) {
         Ok(file) => file,
         Err(why) => return Factory { problems: vec![why.to_string()], ..Factory::default() },
@@ -182,16 +181,18 @@ fn parse(text: &str, own: Option<&str>, known: &Known) -> Factory {
         }
         _ => {}
     }
-    let LimitsOf { runs_at_once, runs_per_day, open_items } = file.limits;
-    let limits = Limits { runs_at_once, runs_per_day, open_items };
+    let limits = file.limits;
+    let Limits { runs_at_once, runs_per_day, open_items } = limits;
     for (key, limit) in [("runs_at_once", runs_at_once), ("runs_per_day", runs_per_day), ("open_items", open_items)] {
         problems.extend((limit == Some(0)).then(|| format!("limits: {key} must be above 0")));
     }
     let (mut nodes, mut unread) = (Vec::new(), false);
     for (id, value) in file.nodes {
         // `on: 1` or `yes:` as a node's name reads as no text.
-        let Some(id) = id.as_str().filter(|id| ottospace_core::agents::is_name(id)) else {
-            (unread, _) = (true, problems.push(format!("nodes: {id:?} is not a name: letters, digits, - and _")));
+        // Nor is `new`: `worktree: new` could not name it.
+        let Some(id) = id.as_str().filter(|id| ottospace_core::agents::is_name(id) && *id != "new") else {
+            let why = "is not a name: letters, digits, - and _, not \"new\"";
+            (unread, _) = (true, problems.push(format!("nodes: {id:?} {why}")));
             continue;
         };
         match node(id, value) {
@@ -247,7 +248,8 @@ fn agent(agent: AgentOf) -> Result<(Kind, To), String> {
     let timeout_ms = match agent.timeout {
         Some(text) => {
             let read = duration(&text).ok_or_else(|| format!("timeout: {text:?} is not a duration, e.g. 90m"))?;
-            Some(read.as_millis() as u64)
+            let ms = u64::try_from(read.as_millis()).ok().filter(|ms| *ms > 0);
+            Some(ms.ok_or_else(|| format!("timeout: {text:?} is under a millisecond, or endless"))?)
         }
         None => None,
     };
@@ -332,6 +334,12 @@ nodes:
     }
 
     #[test]
+    fn deep_nesting_is_refused_before_it_is_scanned() {
+        let problems = parse(&"{a: ".repeat(60_000), None, &known()).problems;
+        assert!(problems.len() == 1 && problems[0].starts_with("over 100 [ and {"), "{problems:?}");
+    }
+
+    #[test]
     fn a_factory_reads_whole() {
         let app = parse(APP, None, &known());
         assert_eq!(app.problems, [""; 0]);
@@ -374,6 +382,7 @@ nodes:
         assert_eq!(wrong("/code/app", "code/app"), [r#"repo: "code/app" is not a full path"#]);
         assert_eq!(wrong("runs_at_once: 2", "runs_at_once: 0"), ["limits: runs_at_once must be above 0"]);
         assert_eq!(wrong("timeout: 90m", "timeout: soon"), [r#"fix: timeout: "soon" is not a duration, e.g. 90m"#]);
+        assert!(wrong("timeout: 90m", "timeout: 500us")[0].contains("under a millisecond"));
         assert_eq!(wrong("attempts: 2", "attempts: 0"), ["fix: attempts must be above 0"]);
         assert_eq!(wrong("    to: review\n", ""), ["fix: needs exactly one of to, on"]);
         let kinds = "needs exactly one of routine, queue, agent, gate";
@@ -403,6 +412,7 @@ nodes:
             assert!(said.len() == 1 && said[0].contains(&format!("unknown field `{key}`")), "{key}: {said:?}");
         }
         assert_eq!(wrong("  land:", "  a b:").len(), 1, "a node's name");
+        assert_eq!(wrong("  land:", "  new:").len(), 1, "what worktree: says");
         assert!(wrong("  land:", "  fix:")[0].contains("duplicate"), "one name twice");
     }
 
@@ -425,9 +435,13 @@ nodes:
         let text = |path: &Path| path.to_str().unwrap().to_string();
         let read = read(&dir, &[text(&repo), text(&linked)], &known());
         let rows: Vec<_> = read.iter().map(|f| (f.name.as_str(), f.own, f.problems.len())).collect();
-        assert_eq!(rows, [("app", false, 0), ("to", false, 1), ("torn", false, 1), ("app", true, 1), ("app", true, 0)]);
-        assert_eq!(read[4].repo, Some(text(&repo)));
-        assert_eq!(read[3].problems, ["repo: leave it out, it is the repository the file is in"]);
-        assert_eq!(read[4].file, text(&own.join("theirs.yml")));
+        assert_eq!(
+            rows,
+            [("app", false, 0), ("", false, 1), ("app", true, 1), ("app", true, 0)],
+            "a link is not listed"
+        );
+        assert_eq!(read[3].repo, Some(text(&repo)));
+        assert_eq!(read[2].problems, ["repo: leave it out, it is the repository the file is in"]);
+        assert_eq!(read[3].file, text(&own.join("theirs.yml")));
     }
 }
