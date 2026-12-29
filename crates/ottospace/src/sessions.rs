@@ -470,10 +470,13 @@ pub fn hidden_write(hidden: &[ottospace_core::sessions::Hidden]) {
     }
 }
 
-/// Session `id`, if it started in the home folder itself: one below it, in no listed checkout, is not given.
+/// Session `id`, if it started in the home folder itself: one below it, in no listed checkout, is not
+/// given. The runner records the folder with its links resolved; given back as `home` names it.
 fn in_home(runner: &dyn SessionReader, home: &std::path::Path, id: &str) -> Option<SessionRef> {
-    let sessions = runner.sessions(&[home.to_path_buf()]).ok()?;
-    sessions.into_iter().find(|session| session.id == id && session.cwd == home)
+    let real = home.canonicalize().ok()?;
+    let sessions = runner.sessions(std::slice::from_ref(&real)).ok()?;
+    let session = sessions.into_iter().find(|s| s.id == id && s.cwd == real && s.parent.is_none())?;
+    Some(SessionRef { cwd: home.to_path_buf(), ..session })
 }
 
 /// One session, read for a resume the user asked for: where it started, if it is at work or a
@@ -495,17 +498,9 @@ pub fn read_one(
     let read = || {
         let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
         let listed = sessions.into_iter().map(|(_, session)| session).find(|s| s.id == id);
-        let (session, repo) = match listed {
-            Some(session) => {
-                let repo = repo_of(&checkouts, &session)?.clone();
-                (session, repo)
-            }
-            None => {
-                let home = PathBuf::from(std::env::var_os("HOME")?);
-                (in_home(only.as_ref(), &home, id)?, home)
-            }
-        };
-        Some((Found { title: only.title(&session), ..as_found(&session, &repo, now) }, session))
+        let session = listed.or_else(|| in_home(only.as_ref(), config::user_home().as_ref(), id))?;
+        let repo = repo_of(&checkouts, &session).unwrap_or(&session.cwd);
+        Some((Found { title: only.title(&session), ..as_found(&session, repo, now) }, session))
     };
     let Some((found, session)) = read() else { return (None, Vec::new()) };
     if !past {
@@ -669,6 +664,8 @@ mod tests {
     fn a_session_of_the_home_folder_itself_is_found() {
         let root = crate::scratch::Scratch::dir(&format!("ottospace-at-home-{}", std::process::id()));
         let (config, home) = (root.as_ref().join("claude"), root.as_ref().join("me"));
+        std::fs::create_dir_all(&home).unwrap();
+        let home = home.canonicalize().unwrap();
         let (own, below) = ("77777777-7777-4777-8777-777777777771", "77777777-7777-4777-8777-777777777772");
         for (id, cwd) in [(own, home.clone()), (below, home.join("app"))] {
             let project = config.join("projects").join(ottospace_sessions::claude::slug(&cwd));
@@ -679,6 +676,10 @@ mod tests {
         }
         let claude = ottospace_sessions::claude::Claude::new(vec![config]);
         assert_eq!(in_home(&claude, &home, own).map(|s| s.cwd), Some(home.clone()));
+        // A home that is a link: found by where it leads, named as the user's.
+        let link = root.as_ref().join("link");
+        std::os::unix::fs::symlink(&home, &link).unwrap();
+        assert_eq!(in_home(&claude, &link, own).map(|s| s.cwd), Some(link));
         assert!(in_home(&claude, &home, below).is_none());
     }
 
