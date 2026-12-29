@@ -1,8 +1,11 @@
-# What an app can call: `otto`
+# What an app can call: `taloplex`
 
 A proposal, 2026-12-24; built: `ready`, `store`, `theme.kind` and `on("theme")`. Bryan: "we'll need to define the apis (like otto.ai.ask,
 otto.windows or something, etc)". Permissions, `fetch`, `open`, a pull request to `propose` and the widget's view: 2026-12-29,
 not built. The rest of the design is in [plan.md](plan.md).
+
+**The name** (decided 2026-12-29; the code follows): `taloplex`. It was `otto`: that global, and the twelve colour variables that shipped
+(`--otto-ground` and the rest), keep working for the apps there are. The new classes never had the old name, so no alias.
 
 ## Rules
 
@@ -36,12 +39,12 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 
 | `uses` | Lets the app | Levels |
 |---|---|---|
-| `network` | `otto.fetch` | by host: `read`, or `write` (reads too); with a `login` or none |
-| `links` | `otto.open` | by site |
-| `tasks` | `otto.tasks.propose` | `"propose"` alone |
-| `ai` | `otto.ai.ask` | yes or no |
-| `sources`, `run` | `otto.source`, ▶ | by command |
-| `windows` | `otto.windows` | by app, read only |
+| `network` | `taloplex.fetch` | by host: `read`, or `write` (reads too); with a `login` or none |
+| `links` | `taloplex.open` | by site |
+| `tasks` | `taloplex.tasks.propose` | `"propose"` alone |
+| `ai` | `taloplex.ai.ask` | yes or no |
+| `sources`, `run` | `taloplex.source`, ▶ | by command |
+| `windows` | `taloplex.windows` | by app, read only |
 
 - **Asked at first use**, by the call that needs it, for that line alone: Allow, or Don't allow. The call waits;
   refused, it fails with `not_approved` and does not ask again until you change it. Only you answer, never a client.
@@ -58,7 +61,7 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 - **A card takes no ↵ from typing already under way**, nor does the new-task box a proposal opens.
 - **The row's ⋯** lists what an app may do; each can be taken back, at once.
 - **A draft** reads with the grants the app has, and asks for a new line as the app would. It cannot write over the network or
-  propose a task (`unavailable`), and `otto.source` gives it the last output, running nothing: a command may write.
+  propose a task (`unavailable`), and `taloplex.source` gives it the last output, running nothing: a command may write.
 
 **Not in v1: an app that starts a task.** Its words may hold someone else's (a pull request's title), and an agent
 runs as you. Decided 2026-12-29: the box opens filled in, and you send it. Starting from the app's own
@@ -68,41 +71,41 @@ button can come later, if that step gets in the way.
 
 ```ts
 // Always there, no approval
-otto.ready(): Promise<void>                      // it has drawn; a draft without it is not shown
-otto.view: "full" | "widget"                     // "widget": the same page, pinned to Home
-otto.theme: { kind: "dark" | "light" }           // colours are CSS variables, switched live
-otto.on("theme" | "source" | "ran", fn)
-otto.store.get(key): Promise<Json | null>        // kept over restarts, per app
-otto.store.set(key, value): Promise<void>
+taloplex.ready(): Promise<void>                      // it has drawn; a draft without it is not shown
+taloplex.view: "full" | "widget"                     // "widget": the same page, pinned to Home
+taloplex.theme: { kind: "dark" | "light" }           // colours are CSS variables, switched live
+taloplex.on("theme" | "source" | "ran", fn)
+taloplex.store.get(key): Promise<Json | null>        // kept over restarts, per app
+taloplex.store.set(key, value): Promise<void>
 
 // The network, only the hosts listed
-otto.fetch(url, { method?, headers?, body? }): Promise<{ status: number, body: string }>
-otto.open(url): Promise<void>                    // in your browser; only the sites listed, only as you click
+taloplex.fetch(url, { method?, headers?, body? }): Promise<{ status: number, body: string }>
+taloplex.open(url): Promise<void>                    // in your browser; only the sites listed, only as you click
 
 // Data from a command you approved
-otto.source(name, choices?): Promise<{ data: Json, at: string, stale: boolean }>
+taloplex.source(name, choices?): Promise<{ data: Json, at: string, stale: boolean }>
 
 // Other apps' windows, only the apps listed. Reads, never acts
-otto.windows.list(): Promise<{ id, app, title, frame, front }[]>
-otto.windows.read(id): Promise<{ role, title, value, description, children }>
+taloplex.windows.list(): Promise<{ id, app, title, frame, front }[]>
+taloplex.windows.read(id): Promise<{ role, title, value, description, children }>
 
 // Agents
-otto.ai.ask({ prompt, data, schema }): Promise<Json>       // one answer, no tools
-otto.tasks.propose({ title, body, repo?, pr?, skill? }): Promise<{ task: number } | null>  // fills the new-task box; null: you closed it
+taloplex.ai.ask({ prompt, data, schema }): Promise<Json>       // one answer, no tools
+taloplex.tasks.propose({ title, body, repo?, pr?, skill? }): Promise<{ task: number } | null>  // fills the new-task box; null: you closed it
 
 // The native editor
-otto.editor.open(file, { starter? }): Promise<void>        // beside the app; the app's own files only
-otto.files.read(file): Promise<string>                     // the same files
-otto.on("ran", ({ name, exit, out }) => …)                 // you pressed ▶
+taloplex.editor.open(file, { starter? }): Promise<void>        // beside the app; the app's own files only
+taloplex.files.read(file): Promise<string>                     // the same files
+taloplex.on("ran", ({ name, exit, out }) => …)                 // you pressed ▶
 ```
 
 ## The ones that need care
 
-**`otto.view`.** `"widget"` when the page is drawn on Home ([plan.md](plan.md), "Home"), with the app's grants. There a
+**`taloplex.view`.** `"widget"` when the page is drawn on Home ([plan.md](plan.md), "Home"), with the app's grants. There a
 call that would write over the network, open a link, propose a task or raise a permission's card fails with
-`unavailable`, and `otto.source` gives the last output, as in a draft. `otto.store.set` works.
+`unavailable`, and `taloplex.source` gives the last output, as in a draft. `taloplex.store.set` works.
 
-**`otto.fetch`.** Bryan, 2026-12-29: "we should allow apps to write network requests". The page's own `fetch` stays shut
+**`taloplex.fetch`.** Bryan, 2026-12-29: "we should allow apps to write network requests". The page's own `fetch` stays shut
 (its policy lets it connect nowhere); ottospace asks for it, by the rules of the calendar's feed (`calendar::curl_config`).
 
 - `https:` only, to a host listed whole: `github.com` is not `api.github.com`, and there is no `*`.
@@ -123,15 +126,15 @@ call that would write over the network, open a link, propose a task or raise a p
   not reach it.
 - 1 MB out, 5 MB back, 30 s, 4 at a time; only while the app shows.
 
-**`otto.open`.** An app's links open nothing today. This opens a site listed in `links`, in your browser, `https:` only.
+**`taloplex.open`.** An app's links open nothing today. This opens a site listed in `links`, in your browser, `https:` only.
 
 - Only as you click or press ↵ in the page, by ottospace's own record of your input, never the page's word nor an
   agent's click. One opening a click.
 - An `<a href>` to a listed site does the same. Any other link still opens nothing.
 - An address can carry data out, and the site may send your browser on to another. The list holds the first step alone.
 
-**`otto.tasks.propose`.** `pr` is a pull request's number in `repo` (`owner/name`): the task's worktree is made at its head.
-Only as you click, as `otto.open`.
+**`taloplex.tasks.propose`.** `pr` is a pull request's number in `repo` (`owner/name`): the task's worktree is made at
+its head. Only as you click, as `taloplex.open`.
 
 - To build: a worktree is made from a branch today (`worktree.rs`, `add`). A fork's has none on `origin`, so its head is
   fetched by number (`refs/pull/<n>/head`).
@@ -146,22 +149,22 @@ Only as you click, as `otto.open`.
 - The app's words fill the box as text: a `$skill`, `/path` or `>repo` in them is no tag. `skill` names one to load, shown as
   its chip, for you to take out. The box says which app wrote it.
 
-**`otto.windows`.** All three brainstorms, and the plan's first draft, kept accessibility away from
+**`taloplex.windows`.** All three brainstorms, and the plan's first draft, kept accessibility away from
 pages. Changed at Bryan's ask: a page with no network, reading only apps you named, is a small risk.
 With `network` or `links` too it could send what it read: the card says so.
 
 - Its own approval, by app, apart from the agents' `desktop_grants`. No press, no value set.
 - A password field gives no value, as for agents.
 - One read a second for each window, with a size cap.
-- What it read can still reach a model or a task through `otto.ai` and `otto.tasks`: the first shows what is
+- What it read can still reach a model or a task through `taloplex.ai` and `taloplex.tasks`: the first shows what is
   sent on its first use, the second you send yourself.
 - Exists: the window list (`on_screen::desktop`, the `windows` request) and a tree reader for panes. To
   build: that read for a window no pane holds (`window_read` in [desktop-tools.md](../desktop-tools.md)),
   which agents need too.
 
-**`otto.source`.** For a program on this Mac; a web API is `otto.fetch`'s. The page picks from `choices`, which are part
-of what you approve; free text never reaches a command. A program outside the app's folder (your `ff-matrix`) is
-approved by its path, so a later change to that file does not ask.
+**`taloplex.source`.** For a program on this Mac; a web API is `taloplex.fetch`'s. The page picks from `choices`, which
+are part of what you approve; free text never reaches a command. A program outside the app's folder (your `ff-matrix`)
+is approved by its path, so a later change to that file does not ask.
 
 **Running code.** If a page could write a file and run it, the box would be open. So it can do neither alone:
 

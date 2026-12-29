@@ -1,9 +1,9 @@
 # Apps: small tools you build and change inside ottospace
 
-A proposal, 2026-12-24. Built so far, behind `apps`: the section, +, the pane, `ready`, `store`, the theme, and
-Design with pointing (`docs/reference.md`, "Apps"; "Design as built", below). Added 2026-12-29, not built: the design system,
-permissions, `otto.fetch`, `otto.open`, PR Dashboard, Home and its widgets. Merged from three brainstorms, three rounds each
-([opus](brainstorm-opus.md), [fable](brainstorm-fable.md), [astra](brainstorm-astra.md)).
+A proposal, 2026-12-24. Built so far, behind `apps`: the section, +, the pane, `ready`, `store`, the theme, and Design
+with pointing (`docs/reference.md`, "Apps"; "Design as built", below). Added 2026-12-29, not built: the design system,
+permissions, `taloplex.fetch`, `taloplex.open`, PR Dashboard, Home and its widgets. Merged from three brainstorms, three
+rounds each ([opus](brainstorm-opus.md), [fable](brainstorm-fable.md), [astra](brainstorm-astra.md)).
 
 Bryan: "bespoke, standalone apps that you can build and access in ottospace". Then the test that
 decides: "it should be much faster and easier to iterate _in ottospace_ than outside".
@@ -13,7 +13,8 @@ decides: "it should be much faster and easier to iterate _in ottospace_ than out
 - **The loop is the product, not the container.** Point at a part of the running app, say the change,
   see it in place about two seconds after you send it, keep or undo it.
 - An app is a small folder of web files in its own git repo. The page has no network and no logins. What it needs from
-  outside, ottospace fetches: from a host you allowed (`otto.fetch`), or with a command you approved (`otto.source`).
+  outside, ottospace fetches: from a host you allowed (`taloplex.fetch`), or with a command you approved
+  (`taloplex.source`).
 - An app looks like ottospace unless it says otherwise: plain HTML is styled as the shell's own controls.
 - **ottospace is the substrate and the surface** (Bryan, 2026-12-24). Apps run on it, are made of its parts, and
   are changed in it. No browser, dev server, terminal or outside editor in the loop.
@@ -63,15 +64,15 @@ first working version takes the starter's place.
 folder on Apps, or name it in the + line ("like `~/code/ff-matrix`"). It is copied, never moved or changed:
 
 - It opens at once in the app's box. A tool that needs nothing from outside is an app already.
-- What the box refused is listed for the builder, which swaps each part for its `otto` call:
+- What the box refused is listed for the builder, which swaps each part for its `taloplex` call:
 
 | The tool uses | Becomes | Of 39 pages |
 |---|---|---|
-| nothing outside | as it is, plus `otto.ready()` | 20 |
-| `fetch`, a local server | `otto.fetch` for a public host, `otto.source` for a program here, or none | 9 |
+| nothing outside | as it is, plus `taloplex.ready()` | 20 |
+| `fetch`, a local server | `taloplex.fetch` for a public host, `taloplex.source` for a program here, or none | 9 |
 | scripts or styles from a CDN | files in its folder | 8 |
-| `localStorage` | `otto.store` | 7 |
-| `navigator.clipboard` | `otto.tasks.propose`, or a plain copy | 4 |
+| `localStorage` | `taloplex.store` | 7 |
+| `navigator.clipboard` | `taloplex.tasks.propose`, or a plain copy | 4 |
 
 The 39 are the interactive pages found by a text search of `~/code` (4 folders deep, large
 repositories left out); a page may count in several rows. None was opened.
@@ -127,13 +128,13 @@ closing the last space.
 - Against an earlier ask: Home was the top row's first item until the owner wanted it in the palette alone (#876). The
   rail is not that row, which stays as it is.
 
-**Widgets.** Pin an app to Home and its page shows there at widget size (`otto.view`), three at most, live only
+**Widgets.** Pin an app to Home and its page shows there at widget size (`taloplex.view`), three at most, live only
 while Home shows. No badge, no sound. A click opens it whole.
 
 - Only you pin. `app.json` offers it: `"widget": {"name", "size"}`, `small` or `wide` (two small ones across). One an
   app; an app without it is not offered.
-- For looking at: every click opens the app. What it may not call: [api.md](api.md), `otto.view`. One that lacks a grant says
-  "Open to allow".
+- For looking at: every click opens the app. What it may not call: [api.md](api.md), `taloplex.view`. One that lacks a
+  grant says "Open to allow".
 - It draws what it kept last at once, then reads again, and says when that was: `updated 4m ago`.
 - One that fails shows its name and why, in its place. It moves no other.
 
@@ -151,7 +152,7 @@ while Home shows. No badge, no sound. A click opens it whole.
 commit, never a file half written. Keep moves `main`. Undo, versions and "last good" are then all git.
 ottospace's git runs none of the repo's hooks or filters.
 
-**A draft shows only if** it calls `otto.ready()` in 2 s, with no error and no refused request (an `otto` call that
+**A draft shows only if** it calls `taloplex.ready()` in 2 s, with no error and no refused request (an `taloplex` call that
 waits for your answer, or that a draft may not make, is neither; the 2 s stand still while a card is up).
 ottospace checks this itself; the agent's word is not enough. A failure goes to the builder.
 
@@ -161,7 +162,7 @@ too open for this. Each of these is closed for apps:
 - They share one origin and one in-memory context (`local_context`).
 - They may load public `https:` images, styles, fonts and media (`report_loads`), each a way to send data out.
 - A clicked link opens your browser with whatever address the page wrote (`on_before_browse`,
-  `on_before_popup`). An app's link opens nothing, but to a site it lists and you allowed (`otto.open`).
+  `on_before_popup`). An app's link opens nothing, but to a site it lists and you allowed (`taloplex.open`).
 
 **What the page may call**, and how you allow it, is in [api.md](api.md). The calls go over the conversation page's
 transport (marked console lines, a closed set parsed in the core).
@@ -180,12 +181,12 @@ transport (marked console lines, a closed set parsed in the core).
 **The design system.** The stylesheet put before an app's own (`applets::css`) has twelve colours, the page's ground and its
 font. So each app makes up its own buttons, rows and spacing. Three layers more, CSS alone, nothing to import:
 
-1. **Variables**, printed from `theme.rs` as the colours are, so the two cannot drift: `SPACE_*`, `TEXT_*`, `RADIUS_*`,
-   `CONTROL`, and the states' colours (`needs-you`, `running`, `sleeping`; `done` is `ok` today).
+1. **Variables** (`--taloplex-*`), printed from `theme.rs` as the colours are, so the two cannot drift: `SPACE_*`,
+   `TEXT_*`, `RADIUS_*`, `CONTROL`, and the states' colours (`needs-you`, `running`, `sleeping`; `done` is `ok` today).
 2. **Plain HTML**, no class: `button`, `input`, `select`, `textarea`, `table`, headings, links, the focus ring, the scrollbar.
-3. **A few classes.** Named for the shell's builders ([ui.md](../ui.md)): `otto-row`, `otto-section`, `otto-chip`,
-   `otto-notice`. With no builder there yet: `otto-tabs`, `otto-toolbar`, `otto-empty`, `otto-stat` (a number, its
-   label, its change) and `otto-spark` (a small line, drawn by the app as SVG).
+3. **A few classes.** Named for the shell's builders ([ui.md](../ui.md)): `taloplex-row`, `taloplex-section`,
+   `taloplex-chip`, `taloplex-notice`. With no builder there yet: `taloplex-tabs`, `taloplex-toolbar`, `taloplex-empty`,
+   `taloplex-stat` (a number, its label, its change) and `taloplex-spark` (a small line, drawn by the app as SVG).
 
 - Layers 2 and 3 are in a CSS `@layer`: any rule of the app's own wins, whatever its selector. No `!important`, which would
   turn that round.
@@ -196,7 +197,7 @@ font. So each app makes up its own buttons, rows and spacing. Three layers more,
 - Apps there are already change wherever they style nothing themselves. The stand-up spinner before and after
   (`scripts/shots/apps`) shows how much.
 
-**What says "no network" today** changes with `otto.fetch`: the builder's prompt, what Discuss tells its agent
+**What says "no network" today** changes with `taloplex.fetch`: the builder's prompt, what Discuss tells its agent
 (`applets::discussing`), `docs/reference.md`, and the shell's row in `AGENTS.md`. The builder's folder holds the page alone: it
 needs `app.json` too, to list what the page uses, and Keep then keeps both.
 
@@ -211,8 +212,8 @@ app's data or `apps.json` directly. The same limit was accepted for `routines.js
 
 Three of the last five start from something already in `~/code`. "Tried" means run on 2026-12-24; for PR Dashboard, 2026-12-29.
 
-**PR Dashboard**, the first real test of all of it: `otto.fetch`, `otto.open`, `otto.tasks.propose`, then a widget. Bryan:
-"streamline how i find PRs to review and my open PRs".
+**PR Dashboard**, the first real test of all of it: `taloplex.fetch`, `taloplex.open`, `taloplex.tasks.propose`, then a
+widget. Bryan: "streamline how i find PRs to review and my open PRs".
 
 | Tab | Shows |
 |---|---|
@@ -268,7 +269,7 @@ requested, commented, dismissed, and lines (added and removed, each pull request
   in a thread is a review to GitHub) and 1,532 were bots'. The orders differ: the first by total is not the first by
   pull requests.
 - The script's way of reading holds: the last updated first, stopping past the window. It took 9 pages of 50, 900 KB,
-  36 s and 9 of the 5,000 points an hour, all of it reads. A page is 100 KB, within `otto.fetch`'s limits.
+  36 s and 9 of the 5,000 points an hour, all of it reads. A page is 100 KB, within `taloplex.fetch`'s limits.
 - 36 s is too long to look at. So the app keeps what it read, and next time reads only down to what was updated since.
 - A pull request with over 100 reviews (2 of 450) needs its other pages; the script leaves them out.
 
@@ -293,22 +294,22 @@ app's limits (own origin, not secure, no network, strict policy): it loads and d
 - 8.5 MB of script and 13 MB of fonts, so an app is a folder, not one file. It is built once, into a
   starter. Its fonts come from the folder; it also tries `esm.sh`, which is refused.
 - A drawing is JSON with ids. So a comment can name the shape, not only the pixels, and "audit this" sends
-  the diagram itself to `otto.ai.ask`; the answer comes back as notes on the canvas.
+  the diagram itself to `taloplex.ai.ask`; the answer comes back as notes on the canvas.
 - Not tried: CEF, pen latency, and pasting pictures (the clipboard API needs a secure page).
 
 **Flag audit: from `ff-matrix`.** Its page becomes the app, `build.py` the source. Tried: `collect` reads one
 service's flags in 1.6 s.
 
 - To change: a `--json` option (`collect` already returns the data), its styles from the folder in place of a
-  CDN, `otto.store` in place of `localStorage`. The service picker is a source's choice.
-- **Changes** now copies a prompt for you to paste. It becomes `otto.tasks.propose` on the flags'
+  CDN, `taloplex.store` in place of `localStorage`. The service picker is a source's choice.
+- **Changes** now copies a prompt for you to paste. It becomes `taloplex.tasks.propose` on the flags'
   repo: edit cells, press, ↵, and an agent opens the pull request.
 
 **Practice editor: ottospace's own.** The app is the problem, the timer and the results. The code is in the
-native editor beside it (`otto.editor.open`), with your keys and vim. ▶ runs the tests and the app shows
+native editor beside it (`taloplex.editor.open`), with your keys and vim. ▶ runs the tests and the app shows
 what passed. For you, not for candidates: they would be on your Mac.
 
-**Stand-up spinner: from `~/code/spinner`** (one file, 401 lines). `otto.windows` finds the meeting and reads
+**Stand-up spinner: from `~/code/spinner`** (one file, 401 lines). `taloplex.windows` finds the meeting and reads
 who is in it. Measured on 2026-11-12 ([zoom-ax.md](../1-initial-brainstorm/zoom-ax.md)): every name is readable
 while Zoom's participants panel is open; the count always is. Closed, the app asks you to open it. You
 drop rows that are rooms. ottospace's own reader has not been run on Zoom yet.
@@ -319,18 +320,18 @@ drop rows that are rooms. ottospace's own reader has not been run on Zoom yet.
    Design: point at an element, say it, see the draft, Undo, Keep. Its app is your spinner, brought in by hand.
 2. **Made in ottospace**: + with a sentence or a tool you have, the starter, the app skill.
 3. **The design system**: the variables, plain HTML, the classes, the prompt, the gallery.
-4. **Permissions, and `otto.fetch`**, the first to need one. PR Dashboard starts here: its three tabs, the filter, its
+4. **Permissions, and `taloplex.fetch`**, the first to need one. PR Dashboard starts here: its three tabs, the filter, its
    repositories.
-5. **`otto.open`**: Open in GitHub.
-6. **`otto.tasks.propose`** with a pull request: Review; then its findings, kept aside until you open them. PR Dashboard
+5. **`taloplex.open`**: Open in GitHub.
+6. **`taloplex.tasks.propose`** with a pull request: Review; then its findings, kept aside until you open them. PR Dashboard
    is whole. Another's head runs nothing first ([api.md](api.md)).
 7. **Widgets on Home**, PR review trends first.
-8. The rest of the team review stats, on `otto.fetch`; then `otto.source`, and `ff-matrix` as an app.
-9. `otto.windows`: the spinner reads Zoom.
-10. Folders of files, `otto.ai.ask`, and Excalidraw.
+8. The rest of the team review stats, on `taloplex.fetch`; then `taloplex.source`, and `ff-matrix` as an app.
+9. `taloplex.windows`: the spinner reads Zoom.
+10. Folders of files, `taloplex.ai.ask`, and Excalidraw.
 11. Point and talk in one gesture. (Before it, dictation works once the box has the keyboard.)
 12. The version slider, and data copies.
-13. `otto.editor` and ▶: the practice app.
+13. `taloplex.editor` and ▶: the practice app.
 14. A strip of the app's own knobs (`--row-gap`): drag, no model.
 
 1 and 2 are built. **Home** itself (its layout, the house, ⌘⇧H) is a step apart, any time before 7: it needs no app.
@@ -374,10 +375,10 @@ What differs from the above, 2026-12-24:
   change an app, no conversation beside it. The first change is asked for you.
 - A file only, not a folder, nor "like `~/code/ff-matrix`" in the line. What the box refused is not listed: the
   builder reads the page and says what no longer works.
-- No app skill: the builder's prompt says what `otto` has.
+- No app skill: the builder's prompt says what `taloplex` has.
 - An app's name is its page's `<title>` where `app.json` gives none, so a change to it renames the app.
 - Tried with the real builder, one run each, seconds from ↵ to the first version drawn: a tea timer 10.8, a day's list
-  12.2, the spinner's own file made to run here 12.3 and 13.5 (its names kept by `otto.store`; it said that names
+  12.2, the spinner's own file made to run here 12.3 and 13.5 (its names kept by `taloplex.store`; it said that names
   in a link no longer work). The Mac was busy (a load of 70 to 290).
 
 ## Where the three disagreed
