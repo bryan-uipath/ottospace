@@ -3,7 +3,7 @@
 Bryan, 2026-12-27: "jump between PRs in a stack, and control which other PR or base we're comparing with"; "an option to
 combine the entire stack into one change"; a comment there goes to "the most recent PR in the stack that changed that line".
 
-Mockup: [stacks-mockup.html](stacks-mockup.html). Steps 1 to 4 are built. Builds on [plan.md](plan.md), the Changes section's menus
+Mockup: [stacks-mockup.html](stacks-mockup.html). Built, all five steps. Builds on [plan.md](plan.md), the Changes section's menus
 (`changes::stack`, `changes::choices`) and `pr_post`.
 
 ## Decided (Bryan, 2026-12-27)
@@ -75,7 +75,8 @@ Each head must contain its parent's. If not, the combined diff also shows what i
 ## Threads
 
 - Every layer's threads show in the whole stack, each with its number, carried up by the same steps in reverse.
-- One whose line a later pull request changed is listed under its file: `changed since in #685`. Never dropped.
+- One whose line a later pull request changed is on the line now in its place: `changed since in #685`; one whose line the
+  whole does not show, on the nearest: `line not shown`. Never dropped. Not shown: one of a file the whole does not change.
 - `r` and `R` act on the thread's own pull request.
 
 ## Submit
@@ -115,7 +116,7 @@ user's own fetch passes it.
 3. **Whole stack, read only.** Built (`Model::stack_line`, `layers.rs`, the shell's `stack_owners.rs`). The toggle and `ga`, the numbers in the gutter, out of step. New comments go to the agent
    or a note.
 4. **Comments to their pull request.** Built (`layers::places`, `Model::seen_by`); submitted to several at once (`Model::submissions`).
-5. **Threads** of every layer.
+5. **Threads** of every layer. Built (`layers::place`, `Model::viewer_pr_threads`).
 
 Core tests: a line edited in two layers, removed, renamed, re-indented, unchanged beside a change, a range over two
 owners, a merge commit in a layer, a stack out of step, a fork. A property test: each owned line's text at its target

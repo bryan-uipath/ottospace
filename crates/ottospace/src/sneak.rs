@@ -170,6 +170,13 @@ impl Controls {
             .collect()
     }
 
+    /// Each control drawn in the side rail's window `of`, and where in it.
+    pub fn drawn_beside(&self, of: gpui::WindowId) -> BTreeMap<String, Bounds<Pixels>> {
+        let painted = self.0.borrow();
+        let drawn = painted.beside.get(&of).into_iter().flatten();
+        drawn.map(|(id, (shown, ..))| (id.clone(), *shown)).collect()
+    }
+
     fn frame(&self) -> u64 {
         self.0.borrow().frame
     }
@@ -584,6 +591,11 @@ impl Workspace {
                         _ => Action::HostDo { ask: Ask::Connect(host) },
                     })
                 })
+            }
+            ("host-unclone", _) => {
+                let hosts = &self.model.hosts;
+                let remote = number.and_then(|key| hosts.clones.iter().find(|r| r.key() == key));
+                hosts.cloning.clone().zip(remote.cloned()).map(|(host, remote)| Action::HostUnclone { host, remote })
             }
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),

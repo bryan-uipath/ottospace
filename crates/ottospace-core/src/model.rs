@@ -26,7 +26,7 @@ use crate::marks::{self, Extra, MarkId, MarkInput, MarkOf, MarkRef, Marks, Need}
 use crate::progress;
 use crate::repos::{self, Repo};
 use crate::runner::{RunnerId, Support};
-use crate::sessions::{self, ENDED_GRACE_MS, ENDED_HELD_MS, ENDED_MS, Found, WaitsFor};
+use crate::sessions::{self, ENDED_GRACE_MS, ENDED_HELD_MS, ENDED_MS, Found, HOME_BUSY_MS, WaitsFor};
 use crate::settings::{Installed, closed_apps};
 use crate::sneak::{Sneak, Typed};
 use crate::talk::{self, Subject, Talk};
@@ -1702,6 +1702,10 @@ pub enum Action {
         heavy: Vec<(u32, spaces::Owner)>,
         busy: bool,
     },
+    /// The settings' `max_running_tasks` (`model::room`). The shell's alone.
+    MaxRunning {
+        limits: room::Limits,
+    },
     /// The user's push of slowed work to full speed, or its end (`full_speed::Work::id`).
     WorkPush {
         work: u32,
@@ -1815,6 +1819,17 @@ pub enum Action {
     /// The user's Add repo…: the clone dialog, for that machine.
     HostClone {
         host: crate::hosts::HostId,
+    },
+    /// A repository waiting to be cloned there, taken off. The user's alone.
+    HostUnclone {
+        host: crate::hosts::HostId,
+        remote: crate::clone::Remote,
+    },
+    /// A line its worker printed while it clones `remote` (`clone::RAN`, `clone::AT`). The shell's alone.
+    HostCloneSaid {
+        host: crate::hosts::HostId,
+        remote: crate::clone::Remote,
+        line: String,
     },
     /// Its clone's end there: shared with this Mac, or why not. The shell's alone.
     HostCloned {
@@ -2386,6 +2401,8 @@ pub enum Action {
         controls: Vec<(String, [f64; 4])>,
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
+        /// The second display's code view, if it is open and was pictured too: its `size` and `controls`.
+        beside: Option<([f64; 2], Vec<(String, [f64; 4])>)>,
         motion: Vec<crate::motion::Moment>,
         /// When its key was pressed (ms since 1970): the picture takes a while, and a notice may come meanwhile.
         at: u64,
@@ -2441,6 +2458,10 @@ pub enum Action {
     /// "Include app panes": shown as they are, or blanked (the default). `None`: the other.
     BugApps {
         on: Option<bool>,
+    },
+    /// The picture shown and marked: the second display's, or the main window's.
+    BugShow {
+        beside: bool,
     },
     /// Esc or Cancel: the report goes, and nothing of it is kept.
     BugCancel,
@@ -2747,6 +2768,13 @@ pub enum Action {
         files: Option<Vec<crate::review::File>>,
         cut: bool,
         head: Option<String>,
+    },
+    /// The commit `head` is checked out at `root`: another than its change was read at, and that is read again (a
+    /// clean checkout or pull changes nothing else). `listed`: the change sent next was read at it. The shell's alone.
+    ReviewHead {
+        root: String,
+        head: String,
+        listed: bool,
     },
     /// A key in the focused review list.
     ReviewKey {
@@ -3340,7 +3368,7 @@ pub enum Action {
         task: Subject,
     },
     /// A session read for a resume the user asked for (`Effect::ReadSession`): where it started,
-    /// whether it is at work or a process holds it. `None`: no listed checkout has it. `past`:
+    /// whether it is at work or a process holds it. `None`: no listed checkout has it, nor home. `past`:
     /// its file's events, if asked (`ReadSession::past`): what came before, shown above the resume.
     SessionRead {
         runner: String,
@@ -3536,6 +3564,13 @@ pub enum Action {
     AskBarHover {
         over: bool,
     },
+    /// Its answer is drawn where ↵ would make it a task, ottospace in front, or no longer. Only the shell's.
+    /// `at`: when it was painted (the shell's clock).
+    AskBarDrawn {
+        at: Option<u64>,
+    },
+    /// The user typed or clicked elsewhere with the card up: ↵ is not its Make it a task. Only the user's.
+    AskBarElsewhere,
     /// How busy this Mac is, in percent, read as an ask goes to the dispatcher. Only the shell's.
     HereLoad {
         cpu: Option<u8>,
@@ -3554,6 +3589,12 @@ pub enum Action {
         id: u64,
         answer: Result<String, String>,
         given: crate::dispatch::Given,
+    },
+    /// All the dispatcher looked up for ask `id` so far, or was given: shown while it answers
+    /// (`AskBarRouted` has them in the end). Only the shell's.
+    AskBarLooked {
+        id: u64,
+        looks: crate::dispatch::Looks,
     },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
@@ -4472,6 +4513,7 @@ impl Action {
                 | Action::BugEdit { .. }
                 | Action::BugRemove { .. }
                 | Action::BugApps { .. }
+                | Action::BugShow { .. }
                 | Action::BugCancel
                 | Action::BugSend { .. }
                 | Action::BugRepo { .. }
@@ -4971,6 +5013,7 @@ impl Action {
             | Action::CallHeard { .. }
             | Action::WorkHeard { .. }
             | Action::WorkPush { .. }
+            | Action::MaxRunning { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
@@ -4992,6 +5035,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
@@ -5001,6 +5045,7 @@ impl Action {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -5064,9 +5109,12 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
+            | Action::AskBarDrawn { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -5248,6 +5296,7 @@ impl Action {
             | Action::ExplorerIgnored { .. }
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
+            | Action::ReviewHead { .. }
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
@@ -5281,6 +5330,7 @@ impl Action {
             | Action::BugEdit { .. }
             | Action::BugRemove { .. }
             | Action::BugApps { .. }
+            | Action::BugShow { .. }
             | Action::BugCancel
             | Action::BugSend { .. }
             | Action::BugRepo { .. }
@@ -5386,7 +5436,7 @@ impl Action {
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CallMode { .. } | Action::CallHeard { .. } => None,
             // The flag is the ranking's alone: a call's slowed work is listed and pushed without it.
-            Action::WorkHeard { .. } | Action::WorkPush { .. } => None,
+            Action::WorkHeard { .. } | Action::WorkPush { .. } | Action::MaxRunning { .. } => None,
             Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -5405,6 +5455,7 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
@@ -5413,6 +5464,7 @@ impl Action {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -5504,9 +5556,12 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
+            | Action::AskBarDrawn { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -5596,6 +5651,7 @@ impl Action {
             | Action::CityDiff { .. }
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
+            | Action::ReviewHead { .. }
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
@@ -6065,6 +6121,7 @@ impl Action {
             | Action::BugEdit { .. }
             | Action::BugRemove { .. }
             | Action::BugApps { .. }
+            | Action::BugShow { .. }
             | Action::BugCancel
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
@@ -7333,6 +7390,7 @@ pub mod zones;
 
 pub mod ask_bar;
 pub mod ask_here;
+mod ask_search;
 pub mod call_box;
 pub mod crumbs;
 mod cursors;
@@ -7358,6 +7416,7 @@ pub mod remote_city;
 pub mod remote_prs;
 pub mod remote_routines;
 pub mod remote_say;
+pub mod room;
 pub mod shelve;
 pub mod side_rail;
 mod space_history;
@@ -7366,6 +7425,7 @@ pub mod stack;
 pub mod stack_fetch;
 pub mod stacks;
 pub mod start_picks;
+mod start_there;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
@@ -7421,6 +7481,7 @@ pub mod pr_comments;
 pub mod pr_post;
 mod profile_rules;
 pub mod program_edit;
+mod question;
 pub mod quick;
 pub mod quick_look;
 pub mod quit;
@@ -8055,6 +8116,10 @@ pub struct Model {
     /// What `SessionRead` said of a session (`None`: no listed checkout has it), by runner and id.
     #[serde(skip)]
     read_sessions: Vec<(String, String, Option<Found>)>,
+    /// Home sessions read in use, and when: no listing says when they are free, so what was read is
+    /// forgotten after `HOME_BUSY_MS` and Resume, offered again, reads anew.
+    #[serde(skip)]
+    home_busy: Vec<(String, String, u64)>,
     /// Sessions whose agent in the drawer ended, and when (`now` then): its last writes were ours.
     #[serde(skip)]
     ended: Vec<(String, String, u64)>,
@@ -8086,6 +8151,9 @@ pub struct Model {
     /// What each runner's CLI said it offers (`ModelsRead`).
     #[serde(skip)]
     models_found: std::collections::BTreeMap<RunnerId, Vec<agents::Found>>,
+    /// The CLIs were asked once, answered or not: who starts a task is not read before (`later_now`).
+    #[serde(skip)]
+    models_heard: bool,
     /// The last `ReadModels` asked: only its answer counts.
     #[serde(skip)]
     models_asked: u64,
@@ -8207,6 +8275,9 @@ pub struct Model {
     /// Whether agents' commands give way to a call (`call_mode`).
     #[serde(skip)]
     pub call_mode: crate::call_mode::CallMode,
+    /// The most tasks that run at once (`room`): none until the settings say.
+    #[serde(skip)]
+    pub limits: room::Limits,
     /// The work that loads the Mac, and what the user pushed (`full_speed`).
     #[serde(skip)]
     pub full_speed: crate::full_speed::FullSpeed,
@@ -8647,6 +8718,7 @@ impl Default for Model {
             adding: Vec::new(),
             awaiting: Vec::new(),
             read_sessions: Vec::new(),
+            home_busy: Vec::new(),
             ended: Vec::new(),
             left: (Vec::new(), None),
             first_tick: None,
@@ -8657,6 +8729,7 @@ impl Default for Model {
             models: agents::Models::default(),
             models_named: Default::default(),
             models_found: Default::default(),
+            models_heard: false,
             models_asked: 0,
             models_told: None,
             saved_agents: Vec::new(),
@@ -8711,6 +8784,7 @@ impl Default for Model {
             awake: crate::awake::Awake::default(),
             call_mode: crate::call_mode::CallMode::default(),
             full_speed: crate::full_speed::FullSpeed::default(),
+            limits: room::Limits::NONE,
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
@@ -9059,7 +9133,9 @@ impl Model {
             Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                 Some(explorer::SHELLS_ALONE)
             }
-            Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+            Action::ReviewListed { .. } | Action::ReviewHead { .. } if origin == Origin::Socket => {
+                Some(review::SHELLS_ALONE)
+            }
             Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
             Action::ViewerRead { .. }
@@ -9290,6 +9366,7 @@ impl Model {
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
             Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::CallHeard { .. } if origin != Origin::System => Some(crate::call_mode::CALL_SHELLS),
+            Action::MaxRunning { .. } if origin != Origin::System => Some(room::LIMITS_SETTINGS),
             Action::WorkHeard { .. } if origin != Origin::System => Some(crate::full_speed::LOAD_SHELLS),
             Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
@@ -9925,6 +10002,7 @@ impl Model {
             | Action::BugEdit { .. }
             | Action::BugRemove { .. }
             | Action::BugApps { .. }
+            | Action::BugShow { .. }
             | Action::BugCancel
             | Action::BugSend { .. } => Some(crate::bug::USERS_ALONE),
             Action::BugRepo { .. } if origin == Origin::Socket => Some("only Taloplex reads settings.json"),
@@ -10108,6 +10186,7 @@ impl Model {
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
+                | Action::HostUnclone { .. }
                 | Action::MachineNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
@@ -10393,6 +10472,8 @@ impl Model {
         }
         if self.tabs.len() != tabs {
             self.settle_spaces(origin, &home);
+            // The inspected pane went with its workspace: the inspector too (seed 791).
+            self.inspector = self.inspector.take().filter(|i| self.panes.iter().any(|pane| pane.id == i.pane));
         }
         // A conversation's pane put over a slot's after the step's slots were settled: once more (seed 1839).
         if self.layout.as_ref().map(Node::leaves) != shown {
@@ -10528,6 +10609,13 @@ impl Model {
         // A refused move of the user's is no move: it ends no mode (seed 1136).
         let user = user && self.refusal(&action, origin).is_none();
         let mut effects = Vec::new();
+        // Only a note that a key or click is on its way: that ends a mode, this does not.
+        if matches!(action, Action::AskBarElsewhere) {
+            if user {
+                self.ask_bar_act(action, &mut effects);
+            }
+            return effects;
+        }
         // An edit is for the field that has the keyboard now. With none (a mark waits for a
         // letter over the filter), it ends the wait as any move of the user's does, and types nothing.
         let unfielded = matches!(action, Action::FieldEdit { .. }) && self.field().is_none();
@@ -11335,6 +11423,7 @@ impl Model {
                 }
                 self.left.1.get_or_insert(now);
                 self.resume_agents(effects);
+                self.forget_home_busy(now);
                 self.tasks.tick(now);
                 self.clear_done(now);
                 self.workbooks.tick(now);
@@ -11660,6 +11749,8 @@ impl Model {
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
             // Nor Machines with the `workers` flag off.
             Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
+            // Nor Changes where the code view is in its place.
+            Action::ToggleSection { section: Section::Changes } if self.features.on(Feature::SideRail) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -13125,6 +13216,7 @@ impl Model {
             Action::ExplorerClick { pane, row } => self.explorer_click(pane, row, effects),
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
             Action::ReviewOpen { root } => self.review_open(root, effects),
+            Action::ReviewHead { root, head, listed } => self.review_head(&root, head, listed),
             Action::ReviewListed { root, asked, base, files, cut, head } => {
                 self.review_listed(root, asked, base, files, cut, head, effects)
             }
@@ -13190,8 +13282,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture, motion, at } => {
-                self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
+            Action::BugStart { word, size, controls, panes, picture, beside, motion, at } => {
+                self.bug_start(word, size, (controls, panes), (picture, beside), (motion, at), effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step, effects),
             Action::CityCard { step } => self.city_card_act(step, effects),
@@ -13204,6 +13296,7 @@ impl Model {
             Action::BugEdit { mark } => drop(self.bug.as_mut().map(|report| report.edit(mark))),
             Action::BugRemove { mark } => drop(self.bug.as_mut().map(|report| report.remove(mark))),
             Action::BugApps { on } => drop(self.bug.as_mut().map(|report| report.apps = on.unwrap_or(!report.apps))),
+            Action::BugShow { beside } => drop(self.bug.as_mut().map(|report| report.show(beside))),
             Action::BugCancel => self.bug_drop(effects),
             Action::BugSend { build, os, log, later } => self.bug_send(&build, &os, &log, later, effects),
             // Gone: the report goes with it (`settle_bug`).
@@ -13561,6 +13654,15 @@ impl Model {
                 let busy = used == Some(true);
                 // A resume by itself goes on only on proof: the read found the session, and idle.
                 let idle = used == Some(false);
+                // No listing reads a home session again: in use is believed for a while, idle leaves no mark.
+                self.home_busy.retain(|(r, i, _)| (r, i) != (&self.read_sessions[0].0, &self.read_sessions[0].1));
+                if let Some(found) = self.read_sessions[0].2.as_mut().filter(|f| self.home.as_ref() == Some(&f.cwd)) {
+                    if busy {
+                        self.home_busy.push((found.runner.clone(), found.id.clone(), self.now));
+                    } else {
+                        (found.active, found.held) = (false, false);
+                    }
+                }
                 let auto: Vec<Subject> = self.resume_reads.iter().map(|task| Subject::Task(*task)).collect();
                 let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
                 self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
@@ -13675,9 +13777,12 @@ impl Model {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
+            | Action::AskBarDrawn { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -13809,6 +13914,7 @@ impl Model {
             Action::CallHeard { .. } => {}
             Action::WorkHeard { heavy, busy } => self.work_heard(crate::full_speed::Heard { heavy, busy }),
             Action::WorkPush { work } => self.push_work(work),
+            Action::MaxRunning { limits } => self.limits = limits,
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             Action::CurtainPoint { now, dx, dy } => self.curtain_point(now, dx, dy),
@@ -13841,6 +13947,7 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
@@ -13850,6 +13957,7 @@ impl Model {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -14056,7 +14164,7 @@ impl Model {
             (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
-            self.hosts.cloning = was.cloning;
+            (self.hosts.cloning, self.hosts.clone_said) = (was.cloning, was.clone_said);
             (self.hosts.varying, self.hosts.var_asks) = (was.varying, was.var_asks);
             // The one on its way goes on; none after it.
             self.hosts.clones = was.clones.into_iter().take(1).collect();
@@ -14177,10 +14285,12 @@ impl Model {
                     // A program in one of our panes runs it, whatever its file says.
                     Some(link) if self.pane_runs(&link.runner, &link.id) => None,
                     Some(link) => {
-                        // Where it started, if it was read (outside the listed checkouts: not at
-                        // all); else the task's repository.
+                        // Where it started, if it was read (outside the listed checkouts and home:
+                        // not at all); else the task's repository.
                         let cwd = match self.facts(&link.runner, &link.id).flatten() {
                             Some(s) if self.in_use(s) => return None,
+                            // A task of no repository started in the home folder: there again.
+                            Some(s) if self.home.as_ref() == Some(&s.cwd) => None,
                             // Its own worktree, gone from the list: Resume adds it back (`regain_worktree`).
                             Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
                             None => task.works_in().cloned(),
@@ -14415,7 +14525,7 @@ impl Model {
     }
 
     /// What is known of a session: as listed, else as `SessionRead` said (`Some(None)`: read,
-    /// and no listed checkout has it). `None`: not known.
+    /// and no listed checkout has it, nor home). `None`: not known.
     pub(crate) fn facts(&self, runner: &str, id: &str) -> Option<Option<&Found>> {
         if let Some(found) = self.found.iter().find(|s| s.runner == runner && s.id == id) {
             return Some(Some(found));
@@ -14468,6 +14578,15 @@ impl Model {
             let past = self.past_wanted(&subject);
             effects.push(Effect::ReadSession { runner, id, past });
         }
+    }
+
+    /// Home sessions read in use a while ago: not known now.
+    fn forget_home_busy(&mut self, now: u64) {
+        let (kept, old): (Vec<_>, Vec<_>) = std::mem::take(&mut self.home_busy)
+            .into_iter()
+            .partition(|(.., at)| now.saturating_sub(*at) <= HOME_BUSY_MS);
+        self.home_busy = kept;
+        self.read_sessions.retain(|(r, i, _)| !old.iter().any(|(runner, id, _)| (r, i) == (runner, id)));
     }
 
     /// True if what the session's file shows of its use is ours: its agent in the drawer ended
@@ -14883,6 +15002,7 @@ impl Model {
 
     /// `ModelsRead`: each list read kept; one not read leaves the last. The user's recheck is told.
     fn models_read(&mut self, models: Vec<(RunnerId, Vec<agents::Found>)>, effects: &mut Vec<Effect>) {
+        self.models_heard = true;
         let mut said = Vec::new();
         for (runner, ids) in models {
             let ids = agents::found(ids);
@@ -15980,7 +16100,8 @@ impl Model {
         Some(id)
     }
 
-    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set.
+    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set, Changes only without the code
+    /// view (`side_rail`), which lists the same.
     pub fn sections(&self) -> Vec<Section> {
         let set = |s: &Section| match s {
             Section::Calendar => self.calendar.on,
@@ -15990,6 +16111,7 @@ impl Model {
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
             Section::Machines => self.features.on(Feature::Workers),
+            Section::Changes => !self.features.on(Feature::SideRail),
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(set).collect()
@@ -16789,6 +16911,9 @@ impl Model {
         // Only the user's own ↵ starts an agent, in the drawer. A client's "open" starts nothing,
         // and a new task has no tab to go to.
         if open && self.by_user {
+            if self.hold_for_room(id, shares, None, effects) {
+                return;
+            }
             self.later_drop(id, effects);
             if self.agent_start(&Subject::Task(id)).is_some() {
                 // A worker's takes no folder of this Mac's (Run here would run it there).
@@ -17084,8 +17209,11 @@ impl Model {
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
+        // One waiting for room first, in its line.
+        let line = self.room_line();
         let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if place.heading != Heading::Later => (0, 0),
+            None if let Some(at) = line.iter().position(|id| *id == place.task.id) => (0, at as u64),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
             None => (2, 0),
@@ -17237,6 +17365,7 @@ impl Model {
         let mut sections: Vec<TaskSection> = Vec::new();
         let places = self.task_places();
         let folds = self.run_folds_of(&places);
+        let line = self.room_line();
         for TaskPlace { heading, group, task } in places {
             if sections.last().is_none_or(|s| s.heading != heading) {
                 let collapsed = self.collapsed.contains(&heading);
@@ -17250,6 +17379,7 @@ impl Model {
                     // Captured and on hold keep their age: the heading says they wait.
                     row.fact = Some(tasks::when(self.back_at(task), now));
                 }
+                row.fact = Self::line_fact(&line, task.id).or(row.fact);
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
             }
@@ -19838,6 +19968,7 @@ mod tests {
         Action::BugEdit { .. },
         Action::BugRemove { .. },
         Action::BugApps { .. },
+        Action::BugShow { .. },
         Action::BugCancel,
         Action::BugSend { .. },
         Action::BugRepo { .. },
@@ -19893,6 +20024,7 @@ mod tests {
         Action::ExplorerIgnored { .. },
         Action::ReviewOpen { .. },
         Action::ReviewListed { .. },
+        Action::ReviewHead { .. },
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
         Action::ReviewDone { .. },
@@ -19984,9 +20116,12 @@ mod tests {
         Action::AskBarClose,
         Action::AskBarLater,
         Action::AskBarHover { .. },
+        Action::AskBarElsewhere,
+        Action::AskBarDrawn { .. },
         Action::HereLoad { .. },
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
+        Action::AskBarLooked { .. },
         Action::AskBarConfirm,
         Action::AskBarKey { .. },
         Action::AskBarAnswer { .. },
@@ -20054,6 +20189,7 @@ mod tests {
         Action::CallHeard { .. },
         Action::WorkHeard { .. },
         Action::WorkPush { .. },
+        Action::MaxRunning { .. },
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
         Action::CurtainPoint { .. },
@@ -20076,6 +20212,7 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::HostUnclone { .. },
         Action::MachineNewTask { .. },
         Action::HostVars { .. },
         Action::HostVarsClose,
@@ -20086,6 +20223,7 @@ mod tests {
         Action::HostSigned { .. },
         Action::HostSignCode { .. },
         Action::HostCloned { .. },
+        Action::HostCloneSaid { .. },
         Action::HostOffers { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
@@ -20602,6 +20740,7 @@ mod tests {
                 controls: Vec::new(),
                 panes: Vec::new(),
                 picture: true,
+                beside: None,
                 motion: Vec::new(),
                 at: 0,
             },
@@ -20616,6 +20755,7 @@ mod tests {
             Action::BugEdit { mark: None },
             Action::BugRemove { mark: 1 },
             Action::BugApps { on: None },
+            Action::BugShow { beside: true },
             Action::BugCancel,
             Action::BugSend { build: text(), os: text(), log: Vec::new(), later: false },
             Action::BugRepo { facts: None },
@@ -20695,6 +20835,7 @@ mod tests {
             Action::ExplorerIgnored { pane: 1 },
             Action::ReviewOpen { root: None },
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
+            Action::ReviewHead { root: "/w".into(), head: "1".into(), listed: false },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ReviewDone { pane: 1, row: 0 },
@@ -20815,9 +20956,12 @@ mod tests {
             Action::AskBarClose,
             Action::AskBarLater,
             Action::AskBarHover { over: true },
+            Action::AskBarElsewhere,
+            Action::AskBarDrawn { at: Some(0) },
             Action::HereLoad { cpu: Some(95), memory: None, settings: Default::default() },
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
+            Action::AskBarLooked { id: 1, looks: Default::default() },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
             Action::AskBarAnswer { ask: 1, send: true },
@@ -20879,6 +21023,7 @@ mod tests {
             Action::CallHeard { in_call: true },
             Action::WorkHeard { heavy: Vec::new(), busy: true },
             Action::WorkPush { work: 1 },
+            Action::MaxRunning { limits: room::Limits::default() },
             Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
@@ -20918,6 +21063,12 @@ mod tests {
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
             Action::HostClone { host: host.clone() },
+            Action::HostUnclone { host: host.clone(), remote: crate::clone::Remote::new("octo", "app").unwrap() },
+            Action::HostCloneSaid {
+                host: host.clone(),
+                remote: crate::clone::Remote::new("octo", "app").unwrap(),
+                line: text(),
+            },
             Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
@@ -22108,6 +22259,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostUnclone { .. }
                     | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
@@ -22123,6 +22275,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
@@ -22221,6 +22374,7 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarLater
                     | Action::AskBarHover { .. }
+                    | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
@@ -22231,6 +22385,8 @@ mod tests {
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
+                    | Action::AskBarLooked { .. }
+                    | Action::AskBarDrawn { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
@@ -22315,6 +22471,7 @@ mod tests {
                     Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::MaxRunning { .. } if origin == Origin::Socket => Some(crate::model::room::LIMITS_SETTINGS),
                     Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
@@ -22437,7 +22594,9 @@ mod tests {
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
-                    Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::ReviewListed { .. } | Action::ReviewHead { .. } if origin == Origin::Socket => {
+                        Some(review::SHELLS_ALONE)
+                    }
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
                     Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
@@ -22516,6 +22675,8 @@ mod tests {
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
                     Action::NoticeDismiss { .. } | Action::NoticeSaid { .. } => false,
+                    // Only a note that a key is on its way.
+                    Action::AskBarElsewhere => false,
                     // A device's alone: refused from anyone else.
                     _ if remote::sent_by_devices(action) => false,
                     // A worker's status, a pairing or a lost link from the wrong sender.
@@ -30248,6 +30409,67 @@ mod tests {
         assert_eq!(m.watch_target(), None);
     }
 
+    /// A task of no repository ran in the home folder: its past is watched there before a resume,
+    /// shown above it, and the resume goes on there. A session elsewhere outside the lists does not.
+    #[test]
+    fn a_task_of_no_repository_shows_its_past_and_goes_on_at_home() {
+        use crate::transcript::{Entry, Event, Notice, Text};
+        let kept = format!(
+            r#"{{"id":7,"title":"look","state":"needs_you","priority":3,"created":1,
+                "session":{{"runner":"claude","id":"{IDLE}","state":"needs_you"}}}}"#
+        );
+        let task = Subject::Task(7);
+        let asked = || {
+            let mut m = Model::default();
+            let home = Some("/Users/me".to_string());
+            m.update(Action::SetTerminals { terminals: Vec::new(), home }.sent_by(Origin::System));
+            m.update(Action::RestoreTasks { tasks: vec![serde_json::from_str(&kept).expect("kept")], floor: 7 });
+            m.update(Action::TaskTalk { id: 7 });
+            let target = (task.clone(), RunnerId::Claude, IDLE.to_string(), "/Users/me".to_string());
+            assert_eq!(m.watch_target(), Some(target));
+            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: true };
+            assert_eq!(m.update(Action::TalkStart), [read]);
+            m
+        };
+        let read = |cwd: &str, held: bool| {
+            let found = Some(Found { repo: cwd.into(), held, ..session("claude", IDLE, cwd, false, 1) });
+            let said = Event::UserText { text: Text::new("made-up"), images: Vec::new() };
+            let past = vec![Event::WatchFromStart, said, Event::CaughtUp];
+            Action::SessionRead { runner: "claude".into(), id: IDLE.into(), found, past }.sent_by(Origin::System)
+        };
+        let mut m = asked();
+        let effects = m.update(read("/Users/me", false));
+        assert!(
+            matches!(&effects[..], [Effect::StartAgent { start: agents::Start::Resume { .. }, cwd: None, .. }]),
+            "{effects:?}"
+        );
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        let entries: Vec<_> = m.chat(&task).expect("its chat").transcript.items().map(|i| &i.entry).collect();
+        assert!(matches!(entries[..], [Entry::User { .. }, Entry::Notice(Notice::Resumed { here: true, .. })]));
+        // Read at work just after our agent ended: once that is long ago, still ours to go on with.
+        let mut m = asked();
+        m.ended.push(("claude".into(), IDLE.into(), 1));
+        let mut ours = read("/Users/me", false);
+        if let Action::SessionRead { found: Some(found), .. } = &mut ours.action {
+            (found.active, found.last_activity) = (true, Some(1));
+        }
+        assert!(matches!(m.update(ours)[..], [Effect::StartAgent { .. }]));
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        m.update(Action::TaskStop { id: task.clone() });
+        m.update(Action::AgentExited { task: task.clone() }.sent_by(Origin::System));
+        m.update(Action::Tick { now: 10 * ENDED_MS }.sent_by(Origin::System));
+        assert_eq!(m.talk_resumes(), Some(true));
+        // Held by a live process, or started elsewhere: nothing starts.
+        let mut m = asked();
+        assert_eq!(m.update(read("/Users/me", true)), []);
+        assert!(m.talk_note().is_some_and(|note| note.contains("running in another terminal")));
+        // No listing says when it is let go: a while later Resume is offered, and reads it again.
+        m.update(Action::Tick { now: 2 * HOME_BUSY_MS }.sent_by(Origin::System));
+        assert_eq!(m.talk_resumes(), Some(true));
+        assert!(matches!(m.update(Action::TalkStart)[..], [Effect::ReadSession { .. }]));
+        assert_eq!(asked().update(read("/Users/me/other", false)), []);
+    }
+
     /// The user stopped a task's agent, then quit: its link was kept as needs you, with when its
     /// agent ended. Its file's writes up to then are ours after a restart: it is gone on with.
     /// One written after (another terminal took it over, the app closed) is not.
@@ -33684,6 +33906,7 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostUnclone { .. }
                     | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
@@ -33699,6 +33922,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
@@ -33797,6 +34021,7 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarLater
                     | Action::AskBarHover { .. }
+                    | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
@@ -33807,6 +34032,8 @@ mod tests {
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
+                    | Action::AskBarLooked { .. }
+                    | Action::AskBarDrawn { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
@@ -33891,6 +34118,7 @@ mod tests {
                     Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
                     Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::MaxRunning { .. } if origin == Origin::Socket => Some(crate::model::room::LIMITS_SETTINGS),
                     Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
@@ -34013,7 +34241,9 @@ mod tests {
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
-                    Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::ReviewListed { .. } | Action::ReviewHead { .. } if origin == Origin::Socket => {
+                        Some(review::SHELLS_ALONE)
+                    }
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
                     Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {

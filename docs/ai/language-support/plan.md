@@ -84,7 +84,7 @@ Tiny projects, one Mac, a throwaway LSP client. Real repositories will be slower
 ## A0: real repositories, 2026-12-28
 
 Throwaway client; load average 60 to 70 on 14 cores, servers held to 4 threads, so times read high. One run each.
-Rust: copies of ottospace, build scripts and proc macros off. TypeScript: two flow-workbench checkouts (over 9,000 files).
+Rust: copies of ottospace, build scripts and proc macros off. TypeScript: two checkouts of a large repository.
 
 | Server | First hover | Definition, completion after it | Once warm (median) | Resident | Footprint |
 |---|---|---|---|---|---|
@@ -105,7 +105,7 @@ What follows:
   a repository turned on, and say "rust-analyzer is reading" while it is.
 - **Build scripts and proc macros off** still answers, and wrote no `target`. What is missing (derived methods, code a
   macro makes) was not measured: with them on it would compile most of the app.
-- **TypeScript 7 has no source yet.** flow-workbench pins 6.0.2, which has no such server, and Open VSX lacks it. It
+- **TypeScript 7 has no source yet.** TypeScript 6 has no such server, and Open VSX lacks it. It
   comes from npm: a pinned `@typescript/typescript-<platform>`, or a path in settings. A repository on 6 is then read by 7.
 
 ## The runtime

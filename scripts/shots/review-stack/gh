@@ -1,6 +1,6 @@
 #!/bin/sh
-# A stand-in for gh: logged in; the stack's pull requests, each at its branch's commit, another's, with no threads.
-# A review sent to it is kept beside it, a request a line (`posted`).
+# A stand-in for gh: logged in; the stack's pull requests, each at its branch's commit, another's.
+# Its threads are the lines of `threads-<number>` beside it: id|side|line|its text in the diff|who|words. A review sent to it is kept beside it, a request a line (`posted`).
 [ "$1" = auth ] && exit 0
 here=$(dirname "$0")
 head() { cat "$here/head-$1"; }
@@ -25,7 +25,13 @@ case "$*" in
     exit 0 ;;
   *graphql*)
     number=$(printf '%s' "$*" | sed 's/.*number=\([0-9]*\).*/\1/')
-    printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","viewerDidAuthor":false,"title":"Made up","body":"","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\n' "$(head "$number")"
+    nodes=
+    if [ -e "$here/threads-$number" ]; then
+      while IFS='|' read -r id side line text who words; do
+        nodes="$nodes${nodes:+,}$(printf '{"id":"%s","isResolved":false,"viewerCanResolve":true,"viewerCanUnresolve":true,"isOutdated":false,"path":"src/store.rs","line":%s,"startLine":null,"diffSide":"%s","startDiffSide":null,"on":{"nodes":[{"diffHunk":"@@ -1 +1 @@\\n%s"}]},"comments":{"totalCount":1,"nodes":[{"author":{"login":"%s"},"body":"%s","state":"SUBMITTED"}]}}' "$id" "$line" "$side" "$text" "$who" "$words")"
+      done < "$here/threads-$number"
+    fi
+    printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","viewerDidAuthor":false,"title":"Made up","body":"","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s]}}}}}\n' "$(head "$number")" "$nodes"
     exit 0 ;;
 esac
 printf '['

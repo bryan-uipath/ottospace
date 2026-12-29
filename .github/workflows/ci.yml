@@ -4,10 +4,9 @@ name: CI
 # the one macOS job (macos.yml: every suite), and an issue "main is red" while it fails. A pull
 # request gets a macOS run only by label (e2e.yml).
 on:
+  # No path filter on these two: `check` is required on main, and a skipped workflow blocks the merge for good.
   pull_request:
-    # Text nobody compiles: no runner for it. (`crates/**/*.md` is compiled in: not listed.)
-    paths-ignore: ['docs/**', 'site/**', 'site-src/**', '.ottospace/**', 'README.md', 'AGENTS.md', 'CLAUDE.md', 'DEVELOPMENT.md', 'ARCHITECTURE.md', 'LICENSE']
-  # The merge queue's commit. No path filter: the queue tests every pull request.
+  # The merge queue's commit.
   merge_group:
   push:
     branches: [main]

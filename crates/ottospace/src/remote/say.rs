@@ -305,8 +305,13 @@ type LookUp<'a> = &'a mut dyn FnMut(Option<Want>) -> Result<String, String>;
 /// How often an ask under way is looked at for a look-up.
 const LOOKED: Duration = Duration::from_millis(20);
 
-/// One look-up on its way to the model, and where its answer goes.
-type Asks = (Want, std::sync::mpsc::Sender<(Sought, Result<String, String>)>);
+/// From an ask under way to the main thread.
+enum Asks {
+    /// One look-up, and where its answer goes.
+    Want(Want, std::sync::mpsc::Sender<(Sought, Result<String, String>)>),
+    /// All it looked up so far, for the card.
+    Seen(Looks),
+}
 
 /// Ask's `LookUp`: the model asked on the main thread (`asks`), each kept in `looks` with its time.
 fn look_up(
@@ -322,13 +327,14 @@ fn look_up(
     let refused = || (Sought::Refused { why: String::new() }, Err(lookups::REFUSED.to_string()));
     let (sought, said) = want.map_or_else(refused, |want| {
         let (reply, answered) = std::sync::mpsc::channel();
-        let _ = asks.send((want, reply));
+        let _ = asks.send(Asks::Want(want, reply));
         let left = gives_up.saturating_duration_since(Instant::now());
         let late = "Taloplex did not answer in time".to_string();
         answered.recv_timeout(left).unwrap_or_else(|_| (Sought::Refused { why: late.clone() }, Err(late)))
     });
     let text = said.as_ref().unwrap_or_else(|why| why);
     looks.add(sought, started.elapsed().as_millis() as u64, text);
+    let _ = asks.send(Asks::Seen(looks.clone()));
     said
 }
 
@@ -512,14 +518,23 @@ impl Workspace {
         let load = Action::HereLoad { cpu: self.status_usage.cpu, memory: self.status_usage.memory, settings };
         self.model.update(load.sent_by(Origin::System));
         let clean = |row: &str| crate::pass::hide(row).into_owned();
-        let input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
+        let mut input = self.model.remote_say_input(words, context, ottospace_core::model::ask_bar::USER, &clean);
+        // The tasks the words are about, looked for first: every router that may answer gets them.
+        let token = self.remote.running.as_ref().map_or("", |running| running.token.as_str());
+        let fence = crate::collect::new_word();
+        let found = self.model.ask_search(words, context, fence.as_deref(), &|text| super::hidden(text, token));
+        input.push_str(&found.text);
+        let mut looks = found.looks;
+        if !looks.found.is_empty() {
+            self.model.update(Action::AskBarLooked { id, looks: looks.clone() }.sent_by(Origin::System));
+        }
         let by = self.model.dispatcher(false);
-        let (warm, read) = (ask_key(&by), context.read);
+        // A brief among them is a brief read.
+        let (warm, read) = (ask_key(&by), context.read || looks.read_brief());
         let (asks, asked) = std::sync::mpsc::channel::<Asks>();
         cx.spawn_in(window, async move |this, cx| {
             let routed = cx.background_executor().spawn(async move {
                 let started = Instant::now();
-                let mut looks = Looks::default();
                 let until = started + crate::dictate_card::TIMEOUT;
                 // The kept router; busy with a say, or failed but for time, one started for this ask.
                 let (answer, how, earlier) = match route_kept(&input, &warm, &by, until, false, read, &mut |want| {
@@ -535,8 +550,11 @@ impl Workspace {
                         (Err(why), "kept", 0)
                     }
                     Err(first) => {
-                        // The one that answers saw none of them.
-                        looks = Looks::default();
+                        // The one that answers saw none of them, but what was found is in its ask.
+                        looks.over = 0;
+                        if !std::mem::take(&mut looks.list).is_empty() {
+                            let _ = asks.send(Asks::Seen(looks.clone()));
+                        }
                         let answer = match by {
                             // The same runner again, its look-ups too: never another's one-shot.
                             Ok(by) if threaded(&by) => Kept::start(&warm, &by).and_then(|mut router| {
@@ -555,7 +573,7 @@ impl Workspace {
                     }
                 };
                 let ms = started.elapsed().as_millis() as u64;
-                let log = json!({ "ms": ms, "router": how, "ok": answer.is_ok(), "looks": looks.list.len() });
+                let log = json!({ "ms": ms, "router": how, "ok": answer.is_ok(), "looks": looks.list.len(), "found": looks.found.len() });
                 crate::event_log::event("ask_routed", log);
                 (answer, ottospace_core::dispatch::Given { text: input, earlier, looks, ms })
             });
@@ -565,15 +583,22 @@ impl Workspace {
                 async move |cx| {
                     loop {
                         match asked.try_recv() {
-                            Ok((want, reply)) => {
-                                let fence = crate::collect::new_word().unwrap_or_default();
+                            Ok(Asks::Want(want, reply)) => {
+                                let fence = crate::collect::new_word();
                                 let said = this.read_with(cx, |this, _| {
                                     let token =
                                         this.remote.running.as_ref().map_or("", |running| running.token.as_str());
-                                    this.model.look_up(want, &fence, &|text| super::hidden(text, token))
+                                    this.model.look_up(want, fence.as_deref(), &|text| super::hidden(text, token))
                                 });
                                 let Ok(said) = said else { break };
                                 let _ = reply.send(said);
+                            }
+                            // On the card as it happens.
+                            Ok(Asks::Seen(looks)) => {
+                                let _ = this.update_in(cx, |this, window, cx| {
+                                    this.dispatch(Action::AskBarLooked { id, looks }, Origin::System, window, cx);
+                                    cx.notify();
+                                });
                             }
                             Err(TryRecvError::Empty) => cx.background_executor().timer(LOOKED).await,
                             Err(TryRecvError::Disconnected) => break,
