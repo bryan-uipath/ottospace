@@ -14,7 +14,7 @@
 {"until":"language.hover.text","exists":true}
 {"settle":300}
 {"shot":"hover"}
-{"cmd":"key","keys":"escape 9 G $ b b","as":"user"}
+{"cmd":"key","keys":"escape 9 G 4 w","as":"user"}
 {"settle":300}
 {"cmd":"key","keys":"g d","as":"user"}
 {"until":"state.focused","is":2}
