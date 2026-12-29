@@ -1315,22 +1315,36 @@ impl Workspace {
         self.dispatch(Action::HostStepped { host, step: Step::Failed { why } }, Origin::System, window, cx);
     }
 
-    /// `Effect::HostSignIn`: the sign-in there, in a terminal of the user's. Failed
-    /// anywhere (no program, no SSH, no sign-in), its words stay to be read.
+    /// `Effect::HostSignIn`: the sign-in there, in a terminal of the user's.
     pub(crate) fn sign_in_terminal(
         &self,
         host: &HostId,
         login: Login,
         vars: &[(&str, String)],
     ) -> std::io::Result<crate::Terminal> {
+        self.host_terminal(host, |p| hosts::sign_in(p, host, login), ottospace_core::hosts::NOT_SIGNED_IN, vars)
+    }
+
+    /// `Effect::HostShell`: a login shell there.
+    pub(crate) fn shell_terminal(&self, host: &HostId, vars: &[(&str, String)]) -> std::io::Result<crate::Terminal> {
+        self.host_terminal(host, |p| hosts::shell(p, host), ottospace_core::hosts::SHELL_ENDED, vars)
+    }
+
+    /// `argv`'s program on `host`; ended by an error, `ended` is said under its words, which stay to be read.
+    fn host_terminal(
+        &self,
+        host: &HostId,
+        argv: impl FnOnce(&Provider) -> Result<Vec<String>, String>,
+        ended: &str,
+        vars: &[(&str, String)],
+    ) -> std::io::Result<crate::Terminal> {
         // The program's folder first on the login shell's `PATH`; each word a parameter.
         const RUN: &str = r#"export PATH="$1:$PATH"; no="$2"; shift 2; "$@" || { echo; echo "$no"; read -r _; }"#;
         let provider = self.model.workers_reach.providers.get(&host.provider);
-        let argv =
-            provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host, login));
+        let argv = provider.ok_or_else(|| "its provider is gone".to_string()).and_then(argv);
         let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
         let mut argv = argv.unwrap_or_else(failed);
-        argv.insert(1, ottospace_core::hosts::NOT_SIGNED_IN.into());
+        argv.insert(1, ended.into());
         crate::Terminal::run(RUN, argv, vars, None)
     }
 

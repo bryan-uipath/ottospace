@@ -2323,6 +2323,7 @@ const MAKERS: &[Make] = &[
         host: g.host_id(),
         login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
     },
+    |g| Action::HostShell { host: g.host_id() },
     |g| Action::HostClone { host: g.host_id() },
     |g| Action::MachineNewTask { worker: g.worker_id() },
     |g| Action::HostOffers {
@@ -4810,6 +4811,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::WorktreeAdded { .. }
             | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
             | Action::RoutineDiff { .. }
@@ -9410,6 +9412,11 @@ impl Run {
                     let opened = effects.contains(&Effect::Opened(*pane));
                     let asked = user && matches!(action, Action::HostSignIn { .. });
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
+                }
+                Effect::HostShell { pane, host } => {
+                    let opened = effects.contains(&Effect::Opened(*pane)) && m.shell_host(*pane).is_some();
+                    let asked = user && matches!(action, Action::HostShell { .. } | Action::RowMenuChoose { .. });
+                    ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} opened a shell")
                 }
                 Effect::HostVars { host, ask, .. } => {
                     let asked = user && matches!(action, Action::HostVars { .. } | Action::RowMenuChoose { .. });

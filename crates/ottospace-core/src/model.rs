@@ -1819,6 +1819,10 @@ pub enum Action {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
+    /// The user's Open terminal: a login shell on that machine, over its SSH.
+    HostShell {
+        host: crate::hosts::HostId,
+    },
     /// A machine's New task…: the new-task box, that machine picked in it. Only the user's.
     MachineNewTask {
         worker: crate::workers::WorkerId,
@@ -4583,6 +4587,7 @@ impl Action {
                 | Action::NewEmptyTab
                 | Action::EditSettings { .. }
                 | Action::HostSignIn { .. }
+                | Action::HostShell { .. }
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
                 | Action::RoutineDiff { .. }
@@ -5056,6 +5061,7 @@ impl Action {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
@@ -5478,6 +5484,7 @@ impl Action {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
@@ -6313,6 +6320,11 @@ pub enum Effect {
         pane: PaneId,
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
+    },
+    /// The user's Open terminal: `pane`'s terminal runs a login shell there, in one step with its `Opened`.
+    HostShell {
+        pane: PaneId,
+        host: crate::hosts::HostId,
     },
     /// Read where this Mac's listed repositories come from (`Action::HostOffers`).
     HostOffers,
@@ -10369,6 +10381,7 @@ impl Model {
             // The toast's "Open settings": the keyboard goes to the editor's tab.
             | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::SettingsDispatch { .. } => Some(true),
             _ => None,
         }
@@ -10886,6 +10899,7 @@ impl Model {
                 | Action::NewEmptyTab
                 | Action::EditSettings { .. }
                 | Action::HostSignIn { .. }
+                | Action::HostShell { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
                 | Action::SpaceSelect { .. }
@@ -14017,6 +14031,7 @@ impl Model {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
@@ -14236,6 +14251,7 @@ impl Model {
             (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
+            self.hosts.shells = was.shells;
             (self.hosts.cloning, self.hosts.clone_said) = (was.cloning, was.clone_said);
             (self.hosts.varying, self.hosts.var_asks) = (was.varying, was.var_asks);
             // The one on its way goes on; none after it.
@@ -20300,6 +20316,7 @@ mod tests {
         Action::HostsSaid { .. },
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
+        Action::HostShell { .. },
         Action::HostClone { .. },
         Action::HostUnclone { .. },
         Action::MachineNewTask { .. },
@@ -21155,6 +21172,7 @@ mod tests {
             Action::HostAsk { ask: None },
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
+            Action::HostShell { host: host.clone() },
             Action::HostClone { host: host.clone() },
             Action::HostUnclone { host: host.clone(), remote: crate::clone::Remote::new("octo", "app").unwrap() },
             Action::HostCloneSaid {
@@ -22352,6 +22370,7 @@ mod tests {
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
+                    | Action::HostShell { .. }
                     | Action::HostClone { .. }
                     | Action::HostUnclone { .. }
                     | Action::MachineNewTask { .. }
@@ -34051,6 +34070,7 @@ mod tests {
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
+                    | Action::HostShell { .. }
                     | Action::HostClone { .. }
                     | Action::HostUnclone { .. }
                     | Action::MachineNewTask { .. }

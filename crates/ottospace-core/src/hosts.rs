@@ -167,6 +167,8 @@ pub struct Signing {
 pub const SIGN_IN_USERS: &str = "this pane is a sign-in: the user's alone";
 /// What a sign-in's terminal says as one fails, a line of its own.
 pub const NOT_SIGNED_IN: &str = "Not signed in. Press return to close.";
+/// As a terminal on a machine ends with an error: its SSH down, or its last command's.
+pub const SHELL_ENDED: &str = "The terminal there ended. Press return to close.";
 
 /// The one-time code `gh auth login` says in `text`, by its whole line, the first: no other text gives one,
 /// as the user approves what it names.
@@ -214,6 +216,8 @@ pub struct Hosts {
     pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
     pub signing: Option<Signing>,
+    /// The open terminals on machines: kept over no restart, as a shell here is not theirs.
+    pub shells: Vec<(crate::model::PaneId, HostId)>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
     /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.

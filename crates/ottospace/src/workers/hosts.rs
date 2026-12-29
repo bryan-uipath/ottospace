@@ -356,6 +356,15 @@ pub(crate) fn sign_in(provider: &Provider, host: &HostId, login: Login) -> Resul
         Login::Claude => SIGN_IN,
         Login::GitHub => SIGN_IN_GITHUB,
     };
+    terminal(provider, host, script)
+}
+
+/// The argv of a terminal at a login shell on `host`, as `sign_in`'s.
+pub(crate) fn shell(provider: &Provider, host: &HostId) -> Result<Vec<String>, String> {
+    terminal(provider, host, r#"exec "${SHELL:-/bin/sh}" -l"#)
+}
+
+fn terminal(provider: &Provider, host: &HostId, script: &str) -> Result<Vec<String>, String> {
     let mut argv = provider.ssh_argv(&host.id, &["-t"], &format!("{THERE}{script}"));
     let name = argv.first_mut().ok_or("no command")?;
     let program = find(name).ok_or_else(|| format!("{} was not found on this Mac", plain(name, 80)))?;
