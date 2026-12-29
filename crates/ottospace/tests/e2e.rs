@@ -5448,10 +5448,11 @@ done
 "#;
     env.push(("OTTOSPACE_SAY_WARM".into(), executable(&root, "kept", &script.replace("ROOT", root.to_str().unwrap()))));
     let once = r#"#!/bin/sh
+[ -e 'ROOT/dead' ] && exit 1
 grep -q 02:30 && text=found || text=nothing
 printf '{"do":"reply","task":null,"text":"One-shot: %s"}\n' "$text"
 "#;
-    env.push(("OTTOSPACE_SAY".into(), executable(&root, "once", once)));
+    env.push(("OTTOSPACE_SAY".into(), executable(&root, "once", &once.replace("ROOT", root.to_str().unwrap()))));
     std::fs::create_dir_all(root.join("home/tasks")).unwrap();
     let task = json!({ "id": 1, "title": "Database backup job", "state": "done", "priority": 3,
         "body": "Back the database up at 02:30 each night." });
@@ -5503,6 +5504,19 @@ printf '{"do":"reply","task":null,"text":"One-shot: %s"}\n' "$text"
     otto.wait_for("filed by ↵", |o| (tasks(o) == 3).then_some(()));
     otto.call(enter.clone());
     assert_eq!(tasks(&otto), 3);
+    // A dispatcher that fails: its card's ↵ works too.
+    for gone in ["down", "dead"] {
+        std::fs::write(root.join(gone), "").unwrap();
+    }
+    otto.call(json!({"cmd": "ask_bar", "text": "why did it fail"}));
+    otto.wait_for("the failure's ↵ armed", |o| {
+        (state(o)["ask_rects"]["slip"]["step"] == "failed" && armed(o)).then_some(())
+    });
+    otto.call(enter.clone());
+    otto.wait_for("the failed ask filed by ↵", |o| (tasks(o) == 4).then_some(()));
+    for gone in ["down", "dead"] {
+        std::fs::remove_file(root.join(gone)).unwrap();
+    }
     // A terminal with the keyboard gets its ↵: the card's button shows no key.
     let pane = otto.call(json!({"cmd": "split", "kind": "terminal"}))["state"]["focused"].clone();
     ask(&otto, "why did it wait", "No answer found");
@@ -5515,7 +5529,7 @@ printf '{"do":"reply","task":null,"text":"One-shot: %s"}\n' "$text"
         let text = o.call(json!({"cmd": "capture", "pane": pane}))["text"].to_string();
         text.contains("typed-42").then_some(())
     });
-    assert_eq!(tasks(&otto), 3);
+    assert_eq!(tasks(&otto), 4);
     otto.call(json!({"cmd": "ask_bar", "text": ""}));
     // The kept router down: the one asked in its place is given what was found.
     std::fs::write(root.join("down"), "").unwrap();

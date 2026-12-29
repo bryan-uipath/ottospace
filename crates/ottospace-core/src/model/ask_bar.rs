@@ -543,10 +543,9 @@ impl Model {
                 self.ask_bar = None;
             }
             Action::AskBarHover { over } => self.ask_bar_hover(over),
-            Action::AskBarDrawn { on } => {
-                let now = self.now;
+            Action::AskBarDrawn { at } => {
                 if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.answers()) {
-                    bar.shown = on.then(|| bar.shown.unwrap_or(now));
+                    bar.shown = at.map(|at| bar.shown.unwrap_or(at));
                 }
             }
             Action::AskBarElsewhere => {
@@ -729,21 +728,23 @@ impl Model {
 
     /// A plain ↵ does nothing now, whatever has the keyboard.
     fn enter_idle(&self) -> bool {
-        // An app's pane has keys ottospace does not see.
-        if self.live.is_some() || !self.ask_free() {
+        // A dialog or a menu over any mode, and an app's pane, whose keys ottospace does not see.
+        let boxed = self.holds_keyboard() || self.row_menu().is_some() || self.focus_edit.is_some();
+        let boxed = boxed || self.slot_dialog.is_some() || self.cookie_import.is_some();
+        if boxed || self.live.is_some() || !self.ask_free() {
             return false;
         }
         if self.mode() == super::Mode::Talk {
             // The composer's, its card's or its queue's; one in the terminal view has no draft.
             return self.shown_draft_chat().is_some_and(|chat| {
-                let written = !chat.draft.text().trim().is_empty() || !chat.images.is_empty() || chat.commenting > 0;
+                let written = !chat.draft.text().is_empty() || !chat.images.is_empty() || chat.commenting > 0;
                 let asks = chat.deny || chat.btw.is_some() || !chat.transcript.cards.is_empty();
                 let queue = chat.held || chat.queued.is_some() || !self.queue_of(&chat.subject).is_empty();
                 chat.transcript.live && !written && !asks && !queue && !self.edits(&chat.subject)
             });
         }
         let pane = self.focused.and_then(|id| self.pane(id));
-        let offers = self.offer_enter().is_some() || self.enter_accepts().is_some() || self.slot_dialog.is_some();
+        let offers = self.offer_enter().is_some() || self.enter_accepts().is_some();
         pane.is_none_or(|pane| pane.kind == super::Kind::Empty) && !offers
     }
 
@@ -2841,8 +2842,10 @@ mod tests {
         assert_eq!((m.ask_bar.is_none(), keys(&m)), (true, (false, false)), "closed");
     }
 
+    /// The shell painted the answer now, or it is out of sight.
     fn drawn(m: &mut Model, on: bool) {
-        m.update(Action::AskBarDrawn { on }.sent_by(Origin::System));
+        let at = on.then_some(m.now);
+        m.update(Action::AskBarDrawn { at }.sent_by(Origin::System));
     }
 
     /// An answer on show since 1 s.
@@ -2883,7 +2886,16 @@ mod tests {
         assert!(!m.ask_keys().enter);
         tick(&mut m, 60_000 + ARM_MS);
         assert!(m.ask_keys().enter);
-        assert_eq!(m.refusal(&Action::AskBarDrawn { on: true }, Origin::Socket), Some(SHELLS_ALONE));
+        assert_eq!(m.refusal(&Action::AskBarDrawn { at: Some(0) }, Origin::Socket), Some(SHELLS_ALONE));
+        // Painted since the model last read the time: armed from the paint.
+        let mut m = with_task();
+        answer(&mut m);
+        drawn(&mut m, false);
+        m.update(Action::AskBarDrawn { at: Some(1_600) }.sent_by(Origin::System));
+        tick(&mut m, 1_600 + ARM_MS - 1);
+        assert!(!m.ask_keys().enter);
+        tick(&mut m, 1_600 + ARM_MS);
+        assert!(m.ask_keys().enter);
     }
 
     #[test]
@@ -2934,6 +2946,29 @@ mod tests {
         assert!(!m.ask_makes() && !m.ask_keys().enter);
     }
 
+    /// Told that a key went elsewhere, before the key arrives: the mode or menu it is for stays.
+    #[test]
+    fn a_key_gone_elsewhere_ends_no_mode() {
+        let mut m = with_task();
+        submit(&mut m, "could it pause music");
+        let target = crate::ax::Target {
+            frame: Frame { x: 0., y: 0., w: 20., h: 20. },
+            source: crate::ax::Source::Own { id: "c0".into() },
+            clip: None,
+            key: None,
+            beside: false,
+        };
+        for enter in [Action::Sneak { targets: vec![target] }, Action::MarkPrefix] {
+            m.update(enter.sent_by(Origin::User));
+            let was = (m.sneak.is_some(), m.mark_input.is_some());
+            assert!(was.0 || was.1);
+            m.ask_bar.as_mut().unwrap().asked.as_mut().unwrap().elsewhere = false;
+            m.update(Action::AskBarElsewhere.sent_by(Origin::User));
+            assert!(!m.ask_elsewhere_due());
+            assert_eq!((m.sneak.is_some(), m.mark_input.is_some()), was);
+        }
+    }
+
     /// ↵ is the card's only where it does nothing else.
     #[test]
     fn enter_stays_with_what_has_a_use_for_it() {
@@ -2953,7 +2988,14 @@ mod tests {
         m.update(Action::AgentEvents { task: one, events: done, at: 2 }.sent_by(Origin::System));
         assert!(m.mode() == super::super::Mode::Talk && m.shown_draft_chat().is_some());
         assert!(armed(&mut m));
-        let edit = crate::edit::Edit::Replace { range: None, text: "and".into() };
+        // This week's focus, asked for over it: its ↵.
+        m.update(Action::FocusEditOpen.sent_by(Origin::User));
+        assert!(m.focus_edit.is_some() && m.mode() == super::super::Mode::Talk);
+        assert!(!m.ask_keys().enter && !m.ask_makes());
+        m.focus_edit = None;
+        assert!(m.ask_makes());
+        // A line break alone is a message begun.
+        let edit = crate::edit::Edit::Replace { range: None, text: "\n".into() };
         m.update(Action::FieldEdit { edit }.sent_by(Origin::User));
         assert!(!m.ask_keys().enter && !m.ask_makes());
         // A pane with keys of its own: a terminal, a file, a checkout's tree. An empty one has none.
@@ -2964,7 +3006,8 @@ mod tests {
             (super::super::Kind::Empty, true),
         ] {
             let mut m = with_task();
-            m.update(Action::Split { axis: super::super::Axis::Right, kind: kind.clone() }.sent_by(Origin::User));
+            // Not the user's split: an empty pane of theirs opens the new-task box.
+            m.update(Action::Split { axis: super::super::Axis::Right, kind: kind.clone() }.sent_by(Origin::Socket));
             assert_eq!((armed(&mut m), m.ask_makes()), (makes, makes), "{kind:?}");
         }
     }

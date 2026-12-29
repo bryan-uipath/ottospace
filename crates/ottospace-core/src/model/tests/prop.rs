@@ -3846,7 +3846,7 @@ const MAKERS: &[Make] = &[
     |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
     |_| Action::AskBarElsewhere,
-    |g| Action::AskBarDrawn { on: g.rng.coin() },
+    |g| Action::AskBarDrawn { at: g.rng.coin().then(|| g.rng.below(5_000) as u64) },
     |g| Action::HereLoad {
         cpu: g.rng.coin().then(|| g.rng.below(101) as u8),
         memory: g.rng.coin().then(|| g.rng.below(101) as u8),
@@ -8976,8 +8976,8 @@ impl Run {
             action,
             Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } | Action::NoticeSaid { .. }
         );
-        // Nor is a notice dismissed: the bar is outside every mode.
-        let counted = counted || dismisses;
+        // Nor is a notice dismissed: the bar is outside every mode. Nor the note that a key is on its way.
+        let counted = counted || dismisses || matches!(action, Action::AskBarElsewhere);
         let sneak_own = matches!(
             action,
             Action::Sneak { .. }

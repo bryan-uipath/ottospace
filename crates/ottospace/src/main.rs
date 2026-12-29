@@ -1963,8 +1963,9 @@ impl Workspace {
             cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = this.update(cx, |this, cx| {
                     this.key_arrived(&event.keystroke);
-                    // ↵ and Esc may be Ask's card's: `key_down` knows.
-                    if !matches!(event.keystroke.key.as_str(), "enter" | "escape") {
+                    // A plain ↵ or Esc may be Ask's card's: `key_down` knows.
+                    let plain = event.keystroke.modifiers == Modifiers::default();
+                    if !plain || !matches!(event.keystroke.key.as_str(), "enter" | "escape") {
                         this.ask_elsewhere(this.input, window, cx);
                     }
                     // After the whole dispatch: a key no binding logged went to a key handler.
@@ -7803,7 +7804,7 @@ impl Workspace {
             return cx.stop_propagation();
         }
         // Its own ↵, too soon, went nowhere: the next one is still the card's.
-        if key.key != "enter" || !self.model.ask_makes() {
+        if key.key != "enter" || key.modifiers != Modifiers::default() || !self.model.ask_makes() {
             self.ask_elsewhere(self.input, window, cx);
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.

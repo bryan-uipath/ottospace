@@ -93,6 +93,19 @@ impl Workspace {
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let text = |text: String| div().text_sm().text_color(rgb(theme::TEXT)).child(text);
         let you_said = |words: Option<&str>| words.map(|words| muted(format!("You said: “{words}”")).truncate());
+        let link = |id: &'static str, label: String, at: Option<Mark>, action: Action| {
+            let link = div().id(id).relative().flex_none().px_1().cursor_pointer().text_xs();
+            let link = link.text_color(rgb(theme::MUTED)).hover(|style| style.text_color(rgb(theme::TEXT)));
+            // On the press, as the page's: the page may take the card's place before the release.
+            link.child(label).children(at.map(|at| mark(marks, at))).on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    this.dispatch(action.clone(), Origin::User, window, cx);
+                    cx.notify();
+                }),
+            )
+        };
         let body = match step {
             Step::Listening => {
                 let on = self.model.dictation.as_ref()?;
@@ -105,22 +118,14 @@ impl Workspace {
                 let (phase, next) = self.sweep.now(crate::dial::calm() || said.is_some()).unzip();
                 let line = div().flex_1().text_sm().child(ui::shimmer(line, phase)).children(next);
                 let secs = (secs > 0).then(|| muted(format!("{secs} s")));
-                let link = |id: &'static str, label: &'static str, at: Mark, action: Action| {
-                    let link = div().id(id).relative().flex_none().px_1().cursor_pointer().text_xs();
-                    let link = link.text_color(rgb(theme::MUTED)).hover(|style| style.text_color(rgb(theme::TEXT)));
-                    // On the press, as the page's: the page may take the card's place before the release.
-                    link.child(label).child(mark(marks, at)).on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.dispatch(action.clone(), Origin::User, window, cx);
-                            cx.notify();
-                        }),
-                    )
-                };
                 // The card goes, the ask goes on in a task of its own; ×: it is cancelled (as Esc).
-                let later = link("ask-pill-later", "Finish in background", Mark::AskPillLater, Action::AskBarLater);
-                let close = link("ask-pill-close", "×", Mark::AskPillClose, Action::AskBarClose);
+                let later = link(
+                    "ask-pill-later",
+                    "Finish in background".into(),
+                    Some(Mark::AskPillLater),
+                    Action::AskBarLater,
+                );
+                let close = link("ask-pill-close", "×".into(), Some(Mark::AskPillClose), Action::AskBarClose);
                 let head = div().flex().items_center().gap_2().child(line).children(secs).child(close);
                 let foot = div().flex().justify_between().children(self.ask_hint().map(muted)).child(later);
                 div().flex().flex_col().gap_1().child(head).children(you_said(Some(words))).child(foot)
@@ -162,10 +167,19 @@ impl Workspace {
             }
             Step::Outcome { words, said, here } => {
                 let how = here.then(|| muted("Done here, no dispatcher".into()));
-                let foot =
-                    [self.ask_hint(), self.ask_life_line()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                // Its buttons, each with the key that presses it now, as the page's.
+                let keys = self.ask_keys_now();
+                let (go, close) = keys.map_or((None, None), |keys| (keys.go, keys.close));
+                let keyed = |label: &str, key: Option<&str>| key.map_or(label.into(), |key| format!("{label} {key}"));
+                let task = self.model.ask_slip().filter(|slip| slip.offers.contains(&"task")).map(|slip| {
+                    let offer = Action::AskBarOffer { ask: slip.id, offer: Offer::Task };
+                    link("ask-make", keyed("Make it a task", go), None, offer)
+                });
+                let close = link("ask-close", keyed("Close", close), None, Action::AskBarClose);
+                let foot = div().flex().items_center().gap_1().children(task).child(close);
+                let foot = foot.child(div().flex_1()).children(self.ask_life_line().map(muted));
                 let body = div().flex().flex_col().gap_1().children(you_said(words)).child(text(said.to_string()));
-                body.children(how).child(muted(foot))
+                body.children(how).child(foot)
             }
         };
         let card = div().relative().w(px(WIDTH)).p_4().rounded_lg().bg(rgb(theme::RAISED));
@@ -203,7 +217,8 @@ impl Workspace {
             Step::Listening => ("ask".to_string(), "cancel"),
             Step::Asking { .. } => (String::new(), "cancel"),
             Step::Proposal { .. } => (verb, "drop"),
-            Step::Outcome { .. } => ("make it a task".to_string(), "close"),
+            // Its keys are in its buttons.
+            Step::Outcome { .. } => return None,
         };
         let said = [keys.go.map(|key| format!("{key} {go}")), keys.close.map(|key| format!("{key} {close}"))];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(" · ");
@@ -350,12 +365,13 @@ impl Workspace {
         }
         // An answer's ↵ arms once it is painted, in front.
         let painted = match self.ask_page_shown() {
-            true => self.ask.step_drawn == Some("answer"),
+            true => self.ask.step_drawn == self.model.ask_slip().map(|slip| slip.step),
             false => !self.chat_page_on() || self.ask.opened.is_some_and(|at| at.elapsed() >= PAGE_WAIT),
         };
         let on = painted && !self.ask.away && self.model.ask_makes();
         if on != self.model.ask_drawn() {
-            self.dispatch(Action::AskBarDrawn { on }, Origin::System, window, cx);
+            let at = on.then(crate::now_ms);
+            self.dispatch(Action::AskBarDrawn { at }, Origin::System, window, cx);
         }
         if let Some(enter) = self.ask.pressed.take() {
             self.dispatch(Action::AskBarKey { enter, chord: false }, Origin::User, window, cx);
