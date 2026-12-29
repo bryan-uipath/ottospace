@@ -3806,6 +3806,19 @@ const MAKERS: &[Make] = &[
         })
     },
     |g| g.desktop_windows(),
+    |g| {
+        use crate::model::language::{Place, Step};
+        let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
+        let repo: String = g.name(&["/code/app", "/code/other"]).into();
+        let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
+        Action::Language(match g.rng.below(6) {
+            0 | 1 => Step::Hover,
+            2 => Step::TurnOn,
+            3 => Step::Placed { file, place },
+            4 => Step::Ended { repo, why: "gone".into() },
+            _ => Step::Answer { ask: g.rng.below(4) as u64, said: Ok(g.rng.coin().then(|| "text".into())) },
+        })
+    },
     |g| Action::DesktopGrant {
         app: g.rng.pick(&["com.tinyspeck.slackmacgap", "Notes", ""]).into(),
         level: g.rng.pick(&[
@@ -5419,6 +5432,9 @@ fn check_members(m: &Model) -> Result<(), String> {
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
     ensure!(m.any_project() == !m.project_names().is_empty(), "the box offers projects and lists none, or the reverse");
+    // A language server runs only where the user turned it on, two at most.
+    let wanted = m.language_wanted();
+    ensure!(wanted.len() <= 2 && wanted.iter().all(|w| m.language_on(&w.repo)), "servers: {wanted:?}");
     // Under the code view no key goes to a pane.
     if m.code_here() {
         let talks = m.talk.as_ref().is_some_and(|t| t.keys && m.talk_pane(&t.task).is_some());
@@ -10865,6 +10881,17 @@ impl Run {
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
+                ),
+                Effect::LanguagePlace { .. } => {
+                    ensure!(m.features.on(Feature::Language), "{action:?} placed a file, the flag off")
+                }
+                Effect::LanguageAsk { repo, .. } => {
+                    ensure!(m.language_on(repo), "{action:?} asked a server of {repo}, not turned on")
+                }
+                // A repository is turned on by the user's own word, and asked of only then.
+                Effect::SaveLanguageRepo { .. } => ensure!(
+                    user && matches!(action, Action::Language(_) | Action::ViewerKey { .. }),
+                    "{origin:?}'s {action:?} wrote language_repos"
                 ),
                 // Only the user's level from the apps' menu.
                 Effect::SaveDesktopGrant { .. } => ensure!(

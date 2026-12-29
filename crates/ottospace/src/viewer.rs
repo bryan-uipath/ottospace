@@ -623,7 +623,7 @@ impl FileView {
     }
 
     /// The scroll handle of what is drawn: a list keeps its offset in a plain one, shared.
-    fn handle(&self) -> ScrollHandle {
+    pub(crate) fn handle(&self) -> ScrollHandle {
         match self.body {
             Body::Lines(..) | Body::Diff(..) => self.lines.0.borrow().base_handle.clone(),
             _ => self.scroll.clone(),
@@ -1384,6 +1384,12 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     let name = with_mods(&event.keystroke);
     let letter = types && event.keystroke.key_char.as_deref().is_some_and(|typed| typed != "Ω");
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
+}
+
+/// ⌘Y.
+fn hover_key(event: &KeyDownEvent) -> Option<String> {
+    let name = with_mods(&event.keystroke);
+    (name == "cmd-y" && !event.is_held).then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -2154,6 +2160,7 @@ impl Workspace {
             let named = crate::editing::edit_name(event)
                 .or_else(|| arrow_name(event))
                 .or_else(|| wrap_key(event, types).filter(|key| self.model.viewer_takes(key)))
+                .or_else(|| hover_key(event))
                 .or_else(|| (scrolls || commands).then(|| key_name(event)).flatten())
                 .or_else(|| commands.then(|| alt_typed(event)).flatten());
             let Some(key) = named.filter(|key| self.model.viewer_takes(key)) else { return false };
@@ -2762,7 +2769,10 @@ impl Workspace {
         let chip = self.dictate_chip(id, cx);
         let (mode, foot) = if chip.is_some() { (None, None) } else { (mode, foot) };
         let pane = pane.children(ime).child(body).children(motion).children(front).children(mode).children(foot);
-        pane.children(self.dictate_ring(crate::dictate::Spot::Pane(id))).children(chip).into_any_element()
+        pane.children(self.dictate_ring(crate::dictate::Spot::Pane(id)))
+            .children(chip)
+            .children(self.language_card(id, cx))
+            .into_any_element()
     }
 
     /// Over viewer `id`'s rows, after them: its caret where it is drawn and its trail, clipped to
@@ -2779,11 +2789,13 @@ impl Workspace {
         let several = self.model.viewer(id).is_some_and(|v| !v.cursors.is_empty());
         let main = if several { theme::TEXT } else { theme::PRIMARY };
         let ticks = if several { self.model.cursor_ticks(id) } else { Vec::new() };
+        let hovers = self.model.language_hover().is_some_and(|hover| hover.pane == id);
         let shift = self.insets_drawn(id).shift(view.motion.line.get());
         let list = view.handle();
         let foot = if self.model.viewer_foot(id) { FOOT_TOP } else { 0. };
         let paint = move |_: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
             let now = m.now.get();
+            let mut moved = false;
             // A tick at the right edge for each of several cursors, by its place in the text; the main one's over them.
             let area = list.bounds();
             for (n, at) in ticks.iter().enumerate() {
@@ -2869,7 +2881,8 @@ impl Workspace {
                 // Where it lands: its ride's end, over the view as it will rest, in its shape; once its row shows.
                 let landed = caret_box(origin, m.ride.get().to(), m.shape.get().to(), m.block.get());
                 if m.head.get() {
-                    caret_at.set(Some(landed));
+                    // The hover beside it is placed by where it was: once more.
+                    moved = caret_at.replace(Some(landed)) != Some(landed) && hovers;
                 }
                 if let Some(noted) = &noted {
                     let mut noted = noted.borrow_mut();
@@ -2885,7 +2898,7 @@ impl Workspace {
             if m.moving(now) {
                 frames.set(frames.get() + 1);
                 window.request_animation_frame();
-            } else if m.remeasure.get() {
+            } else if m.remeasure.get() || moved {
                 window.request_animation_frame();
             }
         };

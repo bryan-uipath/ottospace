@@ -37,7 +37,7 @@ pub fn checkouts(dir: &Path) -> io::Result<Vec<PathBuf>> {
 
 /// The repository's shared `.git` directory, from a main checkout or a linked worktree. `None` when
 /// only the checkout says so: a `.git` file or link anyone wrote, that the repository does not name.
-pub(crate) fn common_dir(root: &Path) -> Option<PathBuf> {
+pub fn common_dir(root: &Path) -> Option<PathBuf> {
     let dot_git = root.join(".git");
     if dot_git.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
         return dot_git.canonicalize().ok();

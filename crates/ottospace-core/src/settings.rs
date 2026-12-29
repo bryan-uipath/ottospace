@@ -96,6 +96,7 @@ pub struct Settings {
     /// `"wrap"`: long lines go on in the next row at the edge (`true`), at a column (`100`), or never
     /// (`false`). Default: `true`.
     /// `"ignore_whitespace": true`: diffs leave out changes of white space only. Default: off.
+    /// `"language_servers": { "typescript": "~/ts7/tsc" }`: what ⌘Y asks (`language` flag). Default: none.
     #[serde(default)]
     pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
@@ -261,6 +262,10 @@ pub struct Settings {
     /// `{"com.tinyspeck.slackmacgap": "see"}`. An app not here is Off. Set from the status bar's apps.
     #[serde(default)]
     pub desktop_grants: Option<std::collections::BTreeMap<String, crate::agent_mode::Level>>,
+    /// The repositories a language server may start in (`language` flag), by path: it runs as you and reads
+    /// their code. Added from the hover's question; take one out here.
+    #[serde(default)]
+    pub language_repos: Vec<String>,
     /// The key that captures the pane in use, from any app: modifiers and a key with `-`
     /// between them. Default: `ctrl-alt-cmd-space`. `"off"`: no key.
     #[serde(default)]
@@ -556,6 +561,18 @@ pub struct Editor {
     pub ignore_whitespace: bool,
     #[serde(default)]
     pub wrap: SoftWrap,
+    /// The user's language servers (`language` flag).
+    #[serde(default)]
+    pub language_servers: LanguageServers,
+}
+
+/// `editor.language_servers`: each one's program, by its path.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LanguageServers {
+    /// TypeScript 7's compiler, `tsc`: it is its own server. For JavaScript too.
+    #[serde(default)]
+    pub typescript: Option<String>,
 }
 
 /// `editor.wrap`: where a file's long lines go on in the next row: at the view's edge (`true`), never
@@ -1429,6 +1446,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         window_layouts: _,
         // Told to the core again on each good read.
         desktop_grants: _,
+        // Told to the core again on each good read.
+        language_repos: _,
         capture_key,
         return_double_cmd,
         return_caps_lock,
@@ -1654,6 +1673,19 @@ pub fn with_desktop_grant(text: &str, app: &str, level: crate::agent_mode::Level
         level => drop(grants.insert(app.to_string(), serde_json::json!(level))),
     }
     with_value(text, "desktop_grants", &serde_json::Value::Object(grants))
+}
+
+/// `text` with `repo` in `language_repos`: the others, and every other key, as they are now.
+pub fn with_language_repo(text: &str, repo: &str) -> Result<String, String> {
+    let mut repos = match object(text)?.remove("language_repos") {
+        None => Vec::new(),
+        Some(serde_json::Value::Array(repos)) => repos,
+        Some(_) => return Err("`language_repos` is not a list: [\"/Users/me/code/app\"]".into()),
+    };
+    if !repos.iter().any(|on| on == repo) {
+        repos.push(repo.into());
+    }
+    with_value(text, "language_repos", &serde_json::Value::Array(repos))
 }
 
 /// `text` with `window_layouts.<app>` as `layouts`, none removing it: the other apps' stay as written, also
@@ -2528,7 +2560,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));
@@ -2551,6 +2583,13 @@ mod tests {
         );
         assert!(with_feature(r#"{"features": true}"#, "whisper", true).unwrap_err().contains("not an object"));
         // A grant writes its app alone, into the file as it is: one removed by hand stays removed.
+        let on = with_language_repo(r#"{"language_repos": ["/a"]}"#, "/b").unwrap();
+        assert_eq!(value_of(&on, "language_repos").as_deref(), Some(r#"["/a","/b"]"#));
+        assert_eq!(
+            with_language_repo(&on, "/b").map(|again| value_of(&again, "language_repos")),
+            Ok(value_of(&on, "language_repos"))
+        );
+        assert!(with_language_repo(r#"{"language_repos": 1}"#, "/b").is_err());
         let set = with_desktop_grant(r#"{"desktop_grants": {"a": "act"}}"#, "b", crate::agent_mode::Level::See);
         assert_eq!(value_of(&set.unwrap(), "desktop_grants").as_deref(), Some(r#"{"a":"act","b":"see"}"#));
         let off = with_desktop_grant(r#"{"desktop_grants": {"a": "see"}}"#, "a", crate::agent_mode::Level::Off);

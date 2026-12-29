@@ -97,6 +97,11 @@ impl Doc {
         }
     }
 
+    /// Which text it has: another after each change, and after the file is read again.
+    pub(super) fn revision(&self) -> super::language::Revision {
+        (self.base, self.buffer.version())
+    }
+
     /// Its text is the file's as last read or saved, with nothing asked or on its way.
     pub(super) fn settled(&self) -> bool {
         !self.unsaved() && self.saving.is_none() && self.conflict.is_none()
@@ -174,6 +179,7 @@ impl Model {
     pub(super) fn edit_keyed(&self, key: &str) -> bool {
         let Some(id) = self.keyboard_editor() else { return false };
         caret::edit_key(key).is_some()
+            || self.language_key(key).is_some()
             || super::cursors::adds(key).is_some()
             || super::cursors::nexts(key)
             || self.viewers.get(&id).is_some_and(|view| Self::vim_takes(view, key))

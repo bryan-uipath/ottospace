@@ -95,6 +95,16 @@ fn asked(id: u64, method: &str, params: Value) -> Value {
     message
 }
 
+/// How much of a hover is kept.
+const HOVER: usize = 16 << 10;
+
+/// A `textDocument/hover` answer's text, in the form we asked for. None: it knows nothing there.
+pub fn hover_text(answer: &Value) -> Option<String> {
+    let mut text = answer["contents"]["value"].as_str()?.trim().to_string();
+    text.truncate(text.floor_char_boundary(HOVER));
+    (!text.is_empty()).then_some(text)
+}
+
 /// `path` as a `file:` address. Bytes not plain in one are escaped, e.g. a space is `%20`.
 pub fn address(path: &Path) -> String {
     let mut address = String::from("file://");
@@ -141,7 +151,11 @@ impl Client {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
                 "window": { "workDoneProgress": true },
                 "workspace": { "workspaceFolders": true },
-                "textDocument": { "synchronization": {} },
+                "textDocument": {
+                    "synchronization": {},
+                    // Without it TypeScript's answers in plain text.
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
+                },
             },
         });
         asked(OPENING, "initialize", params)
@@ -457,6 +471,15 @@ mod tests {
         assert_eq!(said(1, json!({ "kind": "report", "percentage": 5 })), []);
         assert_eq!(said(1, json!({ "kind": "end" })), working("Indexing"));
         assert_eq!(said(2, json!({ "kind": "end" })), [Event::Working(None)]);
+    }
+
+    #[test]
+    fn a_hovers_text_is_read_and_cut() {
+        let text = |value: &str| hover_text(&json!({ "contents": { "kind": "markdown", "value": value } }));
+        assert_eq!(text("**a**\n").as_deref(), Some("**a**"));
+        assert_eq!(text("\n"), None);
+        assert_eq!(hover_text(&Value::Null), None);
+        assert_eq!(text(&"é".repeat(HOVER)).map(|text| text.len()), Some(HOVER));
     }
 
     #[test]

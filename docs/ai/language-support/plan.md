@@ -13,6 +13,18 @@ Reverses "Not building: LSP, plugins" in [editor/plan.md](../editor/plan.md).
 5. **About 4 GB of memory** for ottospace's own Rust is fine.
 6. **TypeScript 7 comes from a path in settings** until S2.
 
+## Where this leads: a reflective ottospace
+
+Bryan, 2026-12-28: "the more interesting case i have for extensions is essentially make ottospace reflective - the
+'apps', the 'extension' are all building up to have a fully agent-customizable environment". To explore, not planned.
+
+- The pieces so far: apps (`docs/ai/apps`), `config.ts` (rules), and here the host (C). They may be one API with three
+  ways in, not three. Decide that before C1, since C1 would fix a second one.
+- `vscode`'s API is for editors. Ours would name what ottospace has: tasks, panes, the city, comments. So C may be our own
+  extension API first, with `vscode` as a layer on it for Maestro.
+- The question it turns on: an agent writes the change, the person turns it on. Today each piece records what was turned
+  on by its hash; a way to see, try and undo a change made to the app itself is missing.
+
 ## What the three need
 
 Read from their manifests and code, 2026-12-28.
@@ -141,8 +153,8 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | # | What | Proof |
 |---|---|---|
 | A0 | Done: the spike above | |
-| A1 | `ottospace-lsp`: start, sync, stop. Several folders to one server. Not wired. Built | a fake server: late, crashed, wrong, UTF-16 |
-| A2 | **Hover, for TypeScript**: the server's path in settings, trust, the memory limit | e2e with the fake; pictures |
+| A1 | `ottospace-lsp`: start, sync, stop. Several folders to one server. Built | a fake server: late, crashed, wrong, UTF-16 |
+| A2 | **Hover, for TypeScript**: the server's path in settings, trust, the memory limit. Built: ⌘Y and `K`; ⌘ held over a word is not | e2e with the fake; pictures |
 | A3 | **Go to definition**, and back by the jumps vim's keys have | e2e |
 | A3b | **Rust**, on the same: one server for a repository's worktrees | memory with two worktrees |
 | A4 | **Completion** on ⌃Space: filter, accept, undo. No snippets, no auto-import | core property test; typing latency unchanged |

@@ -59,7 +59,9 @@ impl Model {
     /// True if `key` is the focused viewer's: a count, a move, or ⌃G. Else it is a shortcut's.
     pub fn viewer_takes(&self, key: &str) -> bool {
         let view = self.keyboard_viewer().and_then(|id| self.viewer(id));
-        if self.keyboard_viewer().is_some_and(|id| self.thread_takes(id, key) || self.wrap_turns(id, key)) {
+        if self.keyboard_viewer().is_some_and(|id| self.thread_takes(id, key) || self.wrap_turns(id, key))
+            || self.language_key(key).is_some()
+        {
             return true;
         }
         // Editable: letters are typed (`ViewerInput`); its keys, ⌃ moves, pages and ⌃G are its.
@@ -498,6 +500,9 @@ impl Model {
         }
         if self.wrap_turns(id, key) {
             return self.wrap_turn(id);
+        }
+        if let Some(step) = self.language_key(key) {
+            return self.language_step(step, effects);
         }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // Only `]c` again goes past the last change.
