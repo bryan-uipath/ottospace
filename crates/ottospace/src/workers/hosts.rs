@@ -365,7 +365,9 @@ pub(crate) fn shell(provider: &Provider, host: &HostId) -> Result<Vec<String>, S
 }
 
 fn terminal(provider: &Provider, host: &HostId, script: &str) -> Result<Vec<String>, String> {
-    let mut argv = provider.ssh_argv(&host.id, &["-t"], &format!("{THERE}{script}"));
+    // A dead link is noticed, and said: never a terminal that only hangs.
+    let options = ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+    let mut argv = provider.ssh_argv(&host.id, &options, &format!("{THERE}{script}"));
     let name = argv.first_mut().ok_or("no command")?;
     let program = find(name).ok_or_else(|| format!("{} was not found on this Mac", plain(name, 80)))?;
     *name = program.to_string_lossy().into_owned();

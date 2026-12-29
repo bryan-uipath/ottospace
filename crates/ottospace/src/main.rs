@@ -9918,7 +9918,7 @@ impl Workspace {
             Kind::Slot { name, .. } => format!("Slot · {name}"),
             // One on a machine says so: `~` would read as this Mac's.
             Kind::Terminal => match self.model.shell_title(pane.id) {
-                Some(machine) => machine.into(),
+                Some(machine) => machine,
                 None => self.titles.get(&pane.id).cloned().unwrap_or_default(),
             },
             // A window with no title says whose it is.

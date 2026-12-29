@@ -41230,12 +41230,12 @@ echo $! > "$D/run"
     assert_eq!(count(&otto), terminals, "a client's click opens none");
     otto.user_click(at(terminal, 0.5, 0.5));
     otto.wait_for("the terminal", |o| (count(o) == terminals.map(|n| n + 1)).then_some(()));
-    otto.user_key("e c h o space i n - $ { H O M E # # * / } enter");
     let pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].clone();
-    otto.wait_for("its home", |o| {
-        let read = o.raw(&json!({"cmd": "capture", "pane": pane}).to_string());
-        read.to_string().contains("in-vm").then_some(())
-    });
+    let read = otto.raw(&json!({"cmd": "capture", "pane": pane}).to_string());
+    assert!(read.to_string().contains("is off"), "no client reads it: {read}");
+    assert_eq!(otto.drawn()["status_bar"]["place"]["text"], "atlas", "no folder of this Mac's");
+    otto.user_key("t o u c h space ~ / i n - s h e l l enter");
+    otto.wait_for("its home", |_| vm.0.join("vm/in-shell").exists().then_some(()));
     otto.user_key("e x i t enter");
     otto.wait_for("the terminal closed", |o| (count(o) == terminals).then_some(()));
     // Variables: what is copied goes there if it is NAME=value lines, and no state has a value.
@@ -41325,7 +41325,7 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: Open desktop, Add repo…, Variables…, Set up again…, ask first again, Remove…, then Delete….
+    // Its menu: Open desktop, Open terminal, Add repo…, Variables…, Set up again…, ask first again, Remove…, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:8"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);

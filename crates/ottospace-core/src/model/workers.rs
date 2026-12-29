@@ -767,7 +767,7 @@ impl Model {
     }
 
     /// Whether `host` is set up, running, and not being deleted.
-    fn host_runs(&self, host: &HostId) -> bool {
+    pub(crate) fn host_runs(&self, host: &HostId) -> bool {
         self.workers_reach.providers.contains_key(&host.provider)
             && self.host_known(host).is_some_and(|h| h.ready)
             && self.host_worker(host).is_some_and(|w| !self.leaving(w.id))
@@ -960,26 +960,25 @@ impl Model {
         }
     }
 
-    /// Whether a terminal opens on `host`: SSH reaches it, its worker's link up or not.
-    pub fn host_shells(&self, host: &HostId) -> bool {
-        self.host_runs(host)
-    }
-
     /// The machine `pane`'s terminal is on, opened by Open terminal.
     pub(crate) fn shell_host(&self, pane: crate::PaneId) -> Option<&HostId> {
         self.hosts.shells.iter().find(|(p, _)| *p == pane).map(|(_, host)| host)
     }
 
     /// What names `pane`'s terminal on a machine: the machine, never a folder of this Mac's.
-    pub fn shell_title(&self, pane: crate::PaneId) -> Option<&str> {
+    pub fn shell_title(&self, pane: crate::PaneId) -> Option<String> {
         let host = self.shell_host(pane)?;
-        Some(self.host_worker(host).map_or(&host.id, |w| &w.name))
+        Some(self.host_worker(host).map_or_else(|| self.host_name(host), |w| w.name.clone()))
     }
 
+    /// Open terminal: beside the focused pane, as Open desktop. SSH reaches it, its worker's link up or not.
     fn host_shell(&mut self, host: HostId, effects: &mut Vec<Effect>) {
-        let name = self.host_worker(&host).map(|w| w.name.clone()).filter(|_| self.host_shells(&host));
-        let Some(name) = name else { return };
-        let pane = self.home_tab(&name, crate::Kind::Terminal, effects);
+        if !self.host_runs(&host) {
+            return;
+        }
+        // A pane takes the keyboard: the list and the rail give it up.
+        (self.list, self.rail_focus) = (None, None);
+        let pane = self.open(crate::Kind::Terminal, crate::layout::Axis::Right, None, effects);
         self.hosts.shells.push((pane, host.clone()));
         effects.push(Effect::HostShell { pane, host });
     }
@@ -2743,17 +2742,22 @@ pub(super) mod tests {
         assert!(!crate::agent_mode::grantable(&m.pane(pane).unwrap().kind), "no agent sees it");
     }
 
-    /// Open terminal: the user's, from its menu, its link up or not; kept over no restart.
+    /// Open terminal: the user's, from its menu, beside what is there, its link up or not; kept over no
+    /// restart, in no mark, and no client's unless the user says so.
     #[test]
     fn a_machines_terminal_opens_for_the_user_alone() {
         let mut m = Model::default();
         let text = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
         m.update(Action::SettingsRead { text: text.into(), written: false });
         let host = HostId { provider: "lab".into(), id: "up".into() };
-        let gone = Action::HostShell { host: host.clone() };
-        assert!(m.update(gone.sent_by(Origin::User)).is_empty(), "not set up");
+        let open = Action::HostShell { host: host.clone() };
+        assert!(m.update(open.clone().sent_by(Origin::User)).is_empty(), "not set up");
         m.workers.push(Worker { host: Some(host.clone()), link: Link::Lost { since: 0 }, ..atlas() });
-        assert!(m.update(Action::HostShell { host: host.clone() }.sent_by(Origin::Socket)).is_empty());
+        assert!(m.update(open.sent_by(Origin::Socket)).is_empty());
+        let split = Action::Split { axis: crate::layout::Axis::Right, kind: crate::Kind::Terminal };
+        m.update(split.clone().sent_by(Origin::User));
+        m.update(split.sent_by(Origin::User));
+        let before = m.layout.as_ref().unwrap().leaves();
         show_machines(&mut m);
         let menu = Action::RowMenu { row: MenuOf::Host(host.clone()), dots: None, keys: false };
         m.update(menu.sent_by(Origin::User));
@@ -2761,11 +2765,19 @@ pub(super) mod tests {
         let opened = m.update(Action::RowMenuChoose { index: at }.sent_by(Origin::User));
         let pane = m.focused.unwrap();
         assert!(opened.contains(&Effect::Opened(pane)) && opened.contains(&Effect::HostShell { pane, host }));
-        assert_eq!(m.tabs[m.active].title, "atlas");
-        assert_eq!(m.shell_title(pane), Some("atlas"));
+        let leaves = m.layout.as_ref().unwrap().leaves();
+        assert!(before.len() > 1 && before.iter().all(|id| leaves.contains(id)), "the split stays: {leaves:?}");
+        assert_eq!(m.shell_title(pane).as_deref(), Some("atlas"));
+        // A shell here is not it: neither the file nor a mark starts one in its place.
+        let cwds = [(pane, "/Users/me/s3cret".to_string())];
         let history = crate::workbook::History { lines: vec!["s3cret".into()], ..Default::default() };
-        let file = format!("{:?}", m.layout_file(&[], &[(pane, history)], 100));
-        assert!(!file.contains("s3cret") && !file.contains("atlas"), "a shell here is not it: {file}");
+        let file = format!("{:?}", m.layout_file(&cwds, &[(pane, history)], 100));
+        assert!(!file.contains("s3cret") && !file.contains("atlas"), "{file}");
+        assert!(m.mark_refusal(crate::marks::MarkOf::Pane(Some(pane))).is_some());
+        // Any client's only once the user picks it.
+        assert!(m.pane_reads(pane, crate::tasks::Caller::Anyone).is_err() && !m.remote_terminals().contains(&pane));
+        m.agent.chosen.insert(pane, crate::agent_mode::Level::See);
+        assert!(m.pane_reads(pane, crate::tasks::Caller::Anyone).is_ok());
         m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::User));
         assert!(m.hosts.shells.is_empty());
     }

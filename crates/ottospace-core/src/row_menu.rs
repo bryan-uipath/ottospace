@@ -665,7 +665,7 @@ impl Model {
                 let first = [
                     worker.is_some_and(|w| self.takes_new_task(w)).then_some(Item::MachineTask),
                     self.host_desktop(id).then_some(Item::Desktop),
-                    self.host_shells(id).then_some(Item::Terminal),
+                    self.host_runs(id).then_some(Item::Terminal),
                     self.host_adds(id).then_some(Item::AddRepo),
                     self.host_varies(id).then_some(Item::Variables),
                 ];
