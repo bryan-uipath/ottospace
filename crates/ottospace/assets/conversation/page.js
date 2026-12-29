@@ -683,7 +683,7 @@
       f.appendChild(slipCtl(b, s, name));
     };
     const hint = (key, label) => { const h = el("span", "keyhint"); h.appendChild(el("kbd", null, key)); h.appendChild(document.createTextNode(" " + label)); f.appendChild(h); };
-    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act("Start here", "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
+    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act(s.stay, "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
     for (const [task, name] of s.choices) act(name, "pick-" + task);
     if (s.offers.includes("open")) act("Open", "open");
     if (s.offers.includes("undo")) act("Undo", "undo");
@@ -919,7 +919,7 @@
   // The model's or effort's chip menu (mockup §8.4), opened upward over the transcript: nothing
   // moves. The one it runs on checked, the one picked for the next turn said, when a pick takes effect.
   function menuEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     const h = el("div", "h");
     h.appendChild(el("span", null, m.head));
     d.appendChild(h);
@@ -946,7 +946,7 @@
 
   // The composer's @ list (`foot.mention`), upward as the model menu: each agent's dot, name, what it runs.
   function mentionEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     m.rows.forEach((r, n) => {
       const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "talk:mention:" + n);
       i.dataset.mention = n;

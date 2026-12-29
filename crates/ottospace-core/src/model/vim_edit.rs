@@ -178,6 +178,10 @@ impl Model {
             }
             (seen, _) => seen,
         };
+        let visual = self.viewer(id).and_then(|view| view.vim.as_ref()).is_some_and(|vim| vim.mode.visual());
+        if !visual && matches!(command, Command::Jump { back: true, .. }) && self.language_return(false, effects) {
+            return;
+        }
         let Some((view, doc)) = self.view_doc(id) else { return };
         let aside = view.cursors.aside;
         let (Some(was), Some(vim)) = (view.caret.clone(), view.vim.as_mut()) else { return };
@@ -276,6 +280,13 @@ impl Model {
                 return;
             }
             Command::Crumbs => return self.crumbs_ask(id, effects),
+            Command::Hover | Command::Definition => {
+                let key = if matches!(command, Command::Hover) { "cmd-y" } else { "f12" };
+                if let Some(step) = self.language_key(key) {
+                    self.language_step(step, effects);
+                }
+                return;
+            }
             Command::CommentStep { forward, count } => {
                 let step = self.comment_step(id, forward, count.unwrap_or(1));
                 effects.extend(step);
@@ -317,7 +328,12 @@ impl Model {
             Command::Jump { .. } if visual => return,
             Command::Jump { back, count } => {
                 let to = vim.places.jump(place(buffer, was.head), back, count.unwrap_or(1).max(1) as usize);
-                let Some(to) = to else { return };
+                let Some(to) = to else {
+                    if back {
+                        self.language_return(true, effects);
+                    }
+                    return;
+                };
                 Caret::at(vim_edit::normal_at(buffer, byte(buffer, to)))
             }
             Command::Reselect => {

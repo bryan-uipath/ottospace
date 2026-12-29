@@ -540,7 +540,7 @@ impl Model {
     }
 
     /// The terminals of the tasks' workspaces: what a device may watch and, with `control`, type in. Never
-    /// the user's sign-in on a machine, moved there.
+    /// the user's sign-in on a machine, moved there, nor a terminal on one.
     pub fn remote_terminals(&self) -> Vec<PaneId> {
         let tasks = self.task_inbox().into_iter().map(|(_, task)| task.id);
         let mut spaces: Vec<Owner> = tasks.map(|id| self.task_space(id)).collect();
@@ -548,8 +548,8 @@ impl Model {
         let at = spaces.iter().flat_map(|space| self.space_tabs(space));
         let panes = at.flat_map(|at| self.with_stacked(self.leaves_of(at)));
         let signing = self.hosts.signing.as_ref().map(|s| s.pane);
-        let terminal =
-            |id: &PaneId| Some(*id) != signing && self.pane(*id).is_some_and(|pane| pane.kind == Kind::Terminal);
+        let here = |id: PaneId| Some(id) != signing && self.shell_host(id).is_none();
+        let terminal = |id: &PaneId| here(*id) && self.pane(*id).is_some_and(|pane| pane.kind == Kind::Terminal);
         let mut panes: Vec<PaneId> = panes.filter(terminal).collect();
         panes.sort_unstable();
         panes.dedup();

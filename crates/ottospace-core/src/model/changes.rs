@@ -416,7 +416,8 @@ pub(super) mod tests {
         let mut m = opened();
         let asking = |m: &Model| m.changes.get(ROOT).map(|c| c.asking);
         let head = |m: &mut Model, head: &str, listed, origin| {
-            m.update(Action::ReviewHead { root: ROOT.into(), head: head.into(), listed }.sent_by(origin));
+            let head = (!head.is_empty()).then(|| head.to_string());
+            m.update(Action::ReviewHead { root: ROOT.into(), head, listed }.sent_by(origin));
             asking(m)
         };
         let before = asking(&m);
@@ -428,6 +429,10 @@ pub(super) mod tests {
         assert_eq!(m.changes_files().len(), 5, "still listed");
         assert_eq!(head(&mut m, "2", true, Origin::System), after, "read at it");
         assert_eq!(head(&mut m, "2", false, Origin::System), after, "once");
+        assert_eq!(head(&mut m, "", true, Origin::System), after, "read at one git could not say");
+        let again = head(&mut m, "2", false, Origin::System);
+        assert_ne!(again, after, "it may be another: read again");
+        assert_eq!(head(&mut m, "2", false, Origin::System), again, "once");
     }
 
     /// A read of another checkout is the section's now: what was done here is again once it is back. A

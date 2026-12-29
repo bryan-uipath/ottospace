@@ -280,7 +280,9 @@ impl Workspace {
         let (on_send, on_drop) = (answer(true), answer(false));
         // Its task would go to another machine: started on this one instead. A message: a new task instead.
         let other = match () {
-            _ if p.here => Some((Offer::Here, "ask-here", "Start here", "On this Mac, in a new worktree")),
+            _ if p.here => {
+                Some((Offer::Here, "ask-here", self.model.ask_stay_verb(), "On this Mac, in a new worktree"))
+            }
             _ if p.new => Some((Offer::Task, "ask-new", "New task", "Your words, in a new worktree")),
             _ => None,
         };

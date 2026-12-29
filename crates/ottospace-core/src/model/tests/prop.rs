@@ -604,6 +604,7 @@ impl Gen<'_> {
             effort: self.rng.coin().then(|| "high".into()),
             told: self.rng.coin().then(|| "Be brief.".into()),
             work: None,
+            own: self.rng.coin().then(|| "Fix it".into()),
             branch: None,
             stage,
             stopped: self.rng.coin(),
@@ -666,8 +667,10 @@ impl Gen<'_> {
 
     fn host_ask(&mut self) -> crate::hosts::Ask {
         use crate::hosts::Ask;
-        match self.rng.below(5) {
+        match self.rng.below(7) {
+            6 => Ask::Editor(self.host_id()),
             0 => Ask::Connect(self.host_id()),
+            5 => Ask::Tree(self.worker_id(), "app".into(), self.rng.pick(&["one", "two"]).into()),
             4 => Ask::Access(self.host_id(), self.rng.coin()),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
             2 => Ask::Remove(self.worker_id()),
@@ -1883,6 +1886,7 @@ const MAKERS: &[Make] = &[
         Action::WebOpen { task: g.task(), url: g.rng.pick(&urls).to_string(), profile: g.rng.pick(&names) }
     },
     |g| Action::TerminalOpen { task: g.task() },
+    |g| Action::AppHost { task: g.task(), kind: g.kind(), axis: g.axis() },
     |g| Action::WebPopOut { pane: g.pane() },
     |g| Action::CookieImportOpen { pane: g.pane() },
     |g| {
@@ -2320,6 +2324,7 @@ const MAKERS: &[Make] = &[
         host: g.host_id(),
         login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
     },
+    |g| Action::HostShell { host: g.host_id() },
     |g| Action::HostClone { host: g.host_id() },
     |g| Action::MachineNewTask { worker: g.worker_id() },
     |g| Action::HostOffers {
@@ -2366,6 +2371,19 @@ const MAKERS: &[Make] = &[
     |g| Action::HostVarsSaid {
         ask: g.m.hosts.var_asks,
         result: g.rng.pick(&[None, Some(Ok(vec!["TOKEN".into()])), Some(Err("no".into()))]),
+    },
+    |g| {
+        let tree = |g: &mut Gen, name: &str| crate::model::trees::Tree {
+            alias: "app".into(),
+            name: name.into(),
+            branch: g.rng.coin().then(|| name.into()),
+            job: g.rng.coin().then(|| g.job().id),
+            busy: g.rng.below(4) == 0,
+            changes: g.rng.pick(&[None, Some(0), Some(2)]),
+            commits: 0,
+        };
+        let list = g.rng.coin().then(|| vec![tree(g, "one"), tree(g, "two")]);
+        Action::TreesSaid { worker: g.worker_id(), list, why: g.rng.coin().then(|| "no".into()) }
     },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
@@ -3109,7 +3127,7 @@ const MAKERS: &[Make] = &[
             Some(root) if g.rng.coin() => root.clone(),
             _ => g.name(DIRS),
         };
-        Action::ReviewHead { root, head: g.rng.below(3).to_string(), listed: g.rng.coin() }
+        Action::ReviewHead { root, head: g.rng.coin().then(|| g.rng.below(3).to_string()), listed: g.rng.coin() }
     },
     |g| {
         let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];
@@ -3806,6 +3824,26 @@ const MAKERS: &[Make] = &[
         })
     },
     |g| g.desktop_windows(),
+    |g| {
+        use crate::model::language::{Place, Spot, Step};
+        let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
+        let repo: String = g.name(&["/code/app", "/code/other"]).into();
+        let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
+        let ask = g.rng.below(4) as u64;
+        Action::Language(match g.rng.below(9) {
+            0 | 1 => Step::Hover,
+            2 => Step::TurnOn,
+            3 => Step::Placed { file, place },
+            4 => Step::Ended { repo, why: "gone".into() },
+            5 => Step::Definition,
+            6 => Step::Back,
+            7 => {
+                let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
+                Step::Found { ask, said: Ok(Some(Spot { file, line, column, utf16: g.rng.coin() })) }
+            }
+            _ => Step::Answer { ask, said: Ok(g.rng.coin().then(|| "text".into())) },
+        })
+    },
     |g| Action::DesktopGrant {
         app: g.rng.pick(&["com.tinyspeck.slackmacgap", "Notes", ""]).into(),
         level: g.rng.pick(&[
@@ -4764,6 +4802,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::WorktreeAdded { .. }
             | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::OpenFile { .. }
             | Action::OpenDiff { .. }
             | Action::RoutineDiff { .. }
@@ -5295,8 +5334,12 @@ fn check_workers(m: &Model) -> Result<(), String> {
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {
-        ensure!(m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s row open, not paired");
+        ensure!(!m.workers_read || m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s row open, not paired");
         ensure!(!m.machines_open[..at].contains(id), "worker {id:?}'s row open twice");
+    }
+    for (id, trees) in &m.trees {
+        ensure!(m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s worktrees kept, not paired");
+        ensure!(trees.reading || trees.going.is_none(), "a worktree of {id:?} goes, and nothing says when");
     }
     Ok(())
 }
@@ -5409,6 +5452,9 @@ fn check_members(m: &Model) -> Result<(), String> {
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
     ensure!(m.any_project() == !m.project_names().is_empty(), "the box offers projects and lists none, or the reverse");
+    // A language server runs only where the user turned it on, two at most.
+    let wanted = m.language_wanted();
+    ensure!(wanted.len() <= 2 && wanted.iter().all(|w| m.language_on(&w.repo)), "servers: {wanted:?}");
     // Under the code view no key goes to a pane.
     if m.code_here() {
         let talks = m.talk.as_ref().is_some_and(|t| t.keys && m.talk_pane(&t.task).is_some());
@@ -6326,10 +6372,7 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed tab name is too long");
         }
         Some(MarkInput::Task { task, text }) => {
-            ensure!(
-                m.list_rows().contains(&crate::list::ListRow::Task(*task)),
-                "a name is typed for task {task}, whose row is gone"
-            );
+            ensure!(m.task_listed(*task), "a name is typed for task {task}, whose row is gone");
             ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed task name is too long");
         }
         Some(MarkInput::Worktree { repo, text }) => {
@@ -6562,8 +6605,8 @@ fn check(m: &Model) -> Result<(), String> {
     // A row's menu is of a row the open section lists, on one of its items.
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.task_listed(*id),
             MenuOf::Row(row) => m.list_rows().contains(row),
-            MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.list_rows().contains(&ListRow::Task(*id)),
             // The header's ⋯: of the conversation on show.
             MenuOf::Task(id) | MenuOf::HeadProject(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
@@ -7313,7 +7356,6 @@ struct Shell {
 }
 
 /// A model, the shell's view of it, and every step taken.
-#[derive(Default)]
 struct Run {
     m: Model,
     shell: Shell,
@@ -7332,6 +7374,25 @@ struct Run {
     held: crate::notice::Held,
     /// What the user's last picker choice chose: only an open of it may end a waiting slot (#776).
     chosen: Option<PickItem>,
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        let mut m = Model::default();
+        // Two machines with a line of their own (`room_line`).
+        m.workers_reach.max_running_tasks = [("atlas".to_string(), 1), ("mini".to_string(), 2)].into();
+        Run {
+            m,
+            shell: Default::default(),
+            steps: Default::default(),
+            before_removal: Default::default(),
+            live: Default::default(),
+            sparse: Default::default(),
+            drawn_before: Default::default(),
+            held: Default::default(),
+            chosen: Default::default(),
+        }
+    }
 }
 
 /// What the toast shows: the step's line it holds, the settings' line, the editor's note.
@@ -8697,8 +8758,12 @@ impl Run {
             Action::OpenFile { owner: Some(_), .. }
                 | Action::OpenPage { owner: Some(_), .. }
                 | Action::OpenOwned { .. }
+                | Action::AppHost { .. }
         );
         ensure!(!owned || *m.space() == space_before, "{origin:?}'s {action:?} changed the workspace on show");
+        // Its app's window moves no focus either.
+        let kept = tab_now == tab_before && (laid_before.1.is_none() || m.focused == laid_before.1);
+        ensure!(!matches!(action, Action::AppHost { .. }) || kept, "{origin:?}'s {action:?} moved the focus");
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();
@@ -9095,8 +9160,7 @@ impl Run {
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
             // A task's name being typed goes with its row (`settle_task_name`).
-            let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Task { task, .. }) if !m.list_rows().contains(&crate::list::ListRow::Task(*task)));
+            let gone = gone || matches!(&mark_input, Some(MarkInput::Task { task, .. }) if !m.task_listed(*task));
             // A comment being typed goes with its selection (`settle_diff_comments`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Comment { pane, .. }) if m.viewers.get(pane).is_none_or(|v| v.select.is_none()));
@@ -9340,6 +9404,11 @@ impl Run {
                     let asked = user && matches!(action, Action::HostSignIn { .. });
                     ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} signed in")
                 }
+                Effect::HostShell { pane, host } => {
+                    let opened = effects.contains(&Effect::Opened(*pane)) && m.shell_host(*pane).is_some();
+                    let asked = user && matches!(action, Action::HostShell { .. } | Action::RowMenuChoose { .. });
+                    ensure!(asked && opened && m.host_worker(host).is_some(), "{origin:?}'s {action:?} opened a shell")
+                }
                 Effect::HostVars { host, ask, .. } => {
                     let asked = user && matches!(action, Action::HostVars { .. } | Action::RowMenuChoose { .. });
                     let open = m.hosts.vars.as_ref().is_some_and(|v| v.host == *host && v.ask == *ask && v.busy);
@@ -9382,6 +9451,11 @@ impl Run {
                         "{origin:?}'s {action:?} deleted {host:?}"
                     )
                 }
+                Effect::HostEditor { host, .. } => {
+                    let there = m.hosts.opening.as_ref() == Some(host) && m.host_worker(host).is_some();
+                    let asked = matches!(action, Action::HostDo { .. } | Action::RowMenuChoose { .. });
+                    ensure!(user && asked && there, "{origin:?}'s {action:?} opened an editor on {host:?}")
+                }
                 Effect::HostAccess { host, .. } => {
                     let there = m.hosts.granting.as_ref() == Some(host) && m.host_worker(host).is_some();
                     let said = matches!(action, Action::HostDo { ask: crate::hosts::Ask::Access(..) });
@@ -9394,6 +9468,17 @@ impl Run {
                         user && matches!(action, Action::HostDo { .. }) && at && fit,
                         "{origin:?}'s {action:?} set up {host:?}"
                     )
+                }
+                // A worktree goes at the user's yes alone, no agent in it.
+                Effect::TreesRead { worker, gone: None } => {
+                    ensure!(m.machines_open.contains(worker), "{origin:?}'s {action:?} read {worker:?}'s, closed")
+                }
+                Effect::TreesRead { worker, gone: Some((alias, name, _)) } => {
+                    let asked = crate::hosts::Ask::Tree(*worker, alias.clone(), name.clone());
+                    let said = matches!(action, Action::HostDo { ref ask } if *ask == asked);
+                    let list = m.trees.get(worker).and_then(|t| t.list.as_ref());
+                    let busy = list.iter().flat_map(|l| l.iter()).any(|t| t.name == *name && t.busy);
+                    ensure!(user && said && !busy, "{origin:?}'s {action:?} removed {name} on {worker:?}")
                 }
                 Effect::WorkerForget(worker) => {
                     let removed =
@@ -10372,15 +10457,19 @@ impl Run {
                     // What the user asked the dispatcher to start, over the limit: filed for room.
                     let asked = origin == Origin::System
                         && matches!(action, Action::AskRouted { .. })
-                        && !m.room_line().is_empty();
+                        && !m.room_lines().concat().is_empty();
                     ensure!(
                         fired || spent || asked || origin == Origin::User,
                         "{origin:?}'s {action:?} wrote the arms"
                     );
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
-                    // Only the user's own ↵ with a time on the clock arms one more.
+                    // Only the user's own ↵ with a time on the clock arms one more, or Start on a machine at its limit.
                     let files = origin == Origin::User
-                        && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere);
+                        && (matches!(
+                            action,
+                            Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere
+                        ) || (matches!(action, Action::RowMenuChoose { .. })
+                            && m.room_lines().iter().skip(1).any(|line| !line.is_empty())));
                     ensure!(
                         arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"
@@ -10863,6 +10952,17 @@ impl Run {
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
+                ),
+                Effect::LanguagePlace { .. } => {
+                    ensure!(m.features.on(Feature::Language), "{action:?} placed a file, the flag off")
+                }
+                Effect::LanguageAsk { repo, .. } => {
+                    ensure!(m.language_on(repo), "{action:?} asked a server of {repo}, not turned on")
+                }
+                // A repository is turned on by the user's own word, and asked of only then.
+                Effect::SaveLanguageRepo { .. } => ensure!(
+                    user && matches!(action, Action::Language(_) | Action::ViewerKey { .. }),
+                    "{origin:?}'s {action:?} wrote language_repos"
                 ),
                 // Only the user's level from the apps' menu.
                 Effect::SaveDesktopGrant { .. } => ensure!(

@@ -7,7 +7,6 @@ use serde::Serialize;
 
 use crate::awake::{Hold, Power};
 use crate::ax::Frame;
-use crate::model::city::At;
 use crate::model::{Effect, Model};
 
 pub mod board;
@@ -85,16 +84,26 @@ pub struct Curtain {
 pub struct Shown<'a> {
     /// Its repository's folder.
     pub dir: &'a str,
+    pub count: Count,
+}
+
+/// Agents counted: each task the status bar counts is in one of these, never in none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Count {
     pub working: usize,
+    /// Its turn over, it goes on by itself: a background task runs, or a wake is set.
+    pub waiting: usize,
     pub needs_you: usize,
 }
 
 impl Shown<'_> {
-    /// The agents at work, and those that wait: `2 working`, `1 needs you`; none for a count of 0.
+    /// `2 working · 1 waiting`, and `1 needs you`; none for a count of 0.
     pub fn parts(&self) -> (Option<String>, Option<String>) {
-        let needs = if self.needs_you == 1 { "needs" } else { "need" };
+        let Count { working, waiting, needs_you } = self.count;
+        let needs = if needs_you == 1 { "needs" } else { "need" };
         let said = |n: usize, words: &str| (n > 0).then(|| format!("{n} {words}"));
-        (said(self.working, "working"), said(self.needs_you, &format!("{needs} you")))
+        let calm: Vec<String> = [said(working, "working"), said(waiting, "waiting")].into_iter().flatten().collect();
+        ((!calm.is_empty()).then(|| calm.join(" · ")), said(needs_you, &format!("{needs} you")))
     }
 }
 
@@ -216,10 +225,8 @@ impl Model {
     /// person, else at work; then each with one, in Repos' order, a turn each. One alone stays. None with
     /// no agent in any: the plain Curtain.
     fn curtain_pick(&mut self, now: u64) {
-        let active: Vec<(usize, (usize, usize))> = (self.repos.iter().enumerate())
-            .map(|(at, repo)| (at, self.curtain_agents(&repo.path)))
-            .filter(|(_, agents)| *agents != (0, 0))
-            .collect();
+        let counts = self.curtain_tally().repos.into_iter().enumerate();
+        let active: Vec<(usize, Count)> = counts.filter(|(_, count)| *count != Count::default()).collect();
         let on = self.curtain_dir().and_then(|dir| self.repos.iter().position(|repo| repo.path == dir));
         let Some(curtain) = &mut self.curtain else { return };
         curtain.picked = now;
@@ -232,7 +239,7 @@ impl Model {
                 active.iter().find(|(at, _)| *at > on).or(active.first())
             }
             // The first listed of equals.
-            None => active.iter().rev().max_by_key(|(_, (working, needs))| (*needs, *working)),
+            None => active.iter().rev().max_by_key(|(_, n)| (n.needs_you, n.working, n.waiting)),
         };
         if !curtain.city {
             curtain.listed = now;
@@ -246,13 +253,6 @@ impl Model {
     fn curtain_pick_due(&self) -> Option<u64> {
         let curtain = self.curtain?;
         Some(curtain.turn.ends.unwrap_or(u64::MAX).min(curtain.picked.saturating_add(PICK_MS)))
-    }
-
-    /// The agents of the repository at `dir`, its worktrees' too: at work, and waiting for the person.
-    fn curtain_agents(&self, dir: &str) -> (usize, usize) {
-        let agents = self.city_in(At::Curtain, dir).agents;
-        let needs = agents.iter().filter(|agent| agent.needs).count();
-        (agents.len() - needs, needs)
     }
 
     /// The folder of the repository whose city it shows, while it is up and Repos lists it.
@@ -274,8 +274,8 @@ impl Model {
 
     /// The city of the repository at `dir`, counted: a lifted Curtain's too, while it fades.
     pub fn curtain_counted<'a>(&'a self, dir: &'a str) -> Shown<'a> {
-        let (working, needs_you) = self.curtain_agents(dir);
-        Shown { dir, working, needs_you }
+        let at = self.repos.iter().position(|repo| repo.path == dir);
+        Shown { dir, count: at.map(|at| self.curtain_tally().repos[at]).unwrap_or_default() }
     }
 
     /// When a `Tick` is due: to close the prompt, or to look again whose city it shows.

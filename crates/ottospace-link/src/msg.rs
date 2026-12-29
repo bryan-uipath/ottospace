@@ -67,7 +67,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 7;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -76,6 +76,12 @@ pub const MOVES: u32 = 3;
 pub const LIMITS: u32 = 4;
 /// The first version that gives a job's work back (`Fetch`, `Got`).
 pub const GIVES: u32 = 5;
+/// The first version that gives a job a worktree of its own (`Start.own`).
+pub const OWNS: u32 = 6;
+/// The first version that lists its worktrees and removes one (`ReadTrees`, `DropTree`).
+pub const TREES: u32 = 7;
+/// The most worktrees a `Trees` lists.
+pub const MAX_TREES: usize = 200;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
 pub const MAX_PACK: u64 = 64 * 1024 * 1024;
 pub const PART: usize = 1024 * 1024;
@@ -90,6 +96,24 @@ pub struct Work {
     pub name: String,
     pub commit: String,
     pub head: String,
+}
+
+/// A worktree a task got in a shared folder. Its texts are untrusted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tree {
+    pub alias: String,
+    /// Its folder's name.
+    pub name: String,
+    /// None: on no branch.
+    pub branch: Option<String>,
+    /// The main's job that worked there last; none it knows of.
+    pub job: Option<JobId>,
+    /// An agent works there now.
+    pub busy: bool,
+    /// Files not committed; none: git could not say.
+    pub changes: Option<u32>,
+    /// Commits on no other branch, a remote's included.
+    pub commits: u32,
 }
 
 /// The worker's first message after `IK`. `pairing` and `pin`: its pin, for reconciliation.
@@ -180,6 +204,10 @@ pub enum ToWorker {
         /// The work it goes on with, its pack sent whole before (`Part`). Only to a worker of `MOVES` or later.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         work: Option<Work>,
+        /// Names a new branch and worktree of its own, made there at the folder's `HEAD` before it is accepted. Its
+        /// branch, or why it has none, is a `Note` of its events. Only to a worker of `OWNS` or later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own: Option<String>,
     },
     /// A task's work is to come for `job`, in the folder `alias`: commits this side has, newest first. Answered
     /// with `Has`, or `Rejected`. A new one drops a pack half sent.
@@ -230,6 +258,15 @@ pub enum ToWorker {
     /// connection, the worker says them (`ToMain::Limits`), as turns say them too.
     ReadLimits {
         job: JobId,
+    },
+    /// List the worktrees tasks got there (`TREES` or later): answered with `Trees`.
+    ReadTrees,
+    /// Remove one, `changes` its files not committed as the user saw them: refused if that changed. Its branch
+    /// goes only if it holds no commit of its own. Answered with `Trees`, `why` if it was not.
+    DropTree {
+        alias: String,
+        name: String,
+        changes: u32,
     },
     /// Events up to `seq` are in.
     Ack {
@@ -342,7 +379,8 @@ pub enum ToMain {
         ask: u64,
         why: String,
     },
-    /// The branch a `Start`'s work is on there, made for it: after its `Accepted`.
+    /// The branch a `Start`'s work, or a new task with a worktree of its own, is on there, made for it: after its
+    /// `Accepted`.
     Landed {
         job: JobId,
         branch: String,
@@ -389,6 +427,11 @@ pub enum ToMain {
         job: JobId,
         windows: Vec<Window>,
         whole: bool,
+    },
+    /// Its worktrees as they are now, and why the one asked to go stayed. Only to a main that asked.
+    Trees {
+        trees: Vec<Tree>,
+        why: Option<String>,
     },
     /// A routine's run, bounded: the main checks them before it writes them.
     Artifacts {

@@ -131,3 +131,5 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
 10. **The other displays list them** (2026-12-28). Beside a city, each other display shows every repository
    with an agent and its counts, in a terminal's type: `agents --all`, then the rows. One cursor: the
    command's while it types, then the row's whose city shows.
+11. **Its numbers add up** (2026-12-28). An agent between turns that goes on by itself is `waiting`, not left
+   out; those in no listed repository get a last row, `no repository`.

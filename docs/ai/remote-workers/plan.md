@@ -347,11 +347,21 @@ A task started here goes on on a worker, its work with it; *Bring back* (below) 
   every object checked (`index-pack --strict`). A linked worktree, a sparse checkout, or files past 8 GB or half
   the free disk: refused. One move at a time from a main; a stop while it lands starts nothing. Changes not committed here are
   not committed there either.
+- **Listed and removed** (link version 7): `ReadTrees` answers with each worktree in `<folder>/.ottospace/worktrees`, its job,
+  files not committed and commits on no other branch. `DropTree` names one and that count of files: another count, an agent
+  in it, or commits on no branch, and it stays. Its branch goes only with no such commit. The user's word alone, in Machines.
 - **What the agent there knows:** the task's words and the handoff, labelled another agent's. Not the conversation:
   a session's file stays on the machine that ran it.
 - **In the conversation:** a row where it moved, `Moved to atlas`: the commits and files that went, what stayed,
   and the branch there. What was said here stays above it, what is said there comes below.
 - **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
+
+**A task started there** has the same place (`Start.own`, a name from its title; `Hello.version` 6): the worker makes a
+branch and worktree at the shared checkout's `HEAD`, then starts the job in it. Many at once, each by its job, unlike
+moves; git runs for one at a time. A note among its events says the branch, so again after a lost connection. None could be
+made (a read-only folder's too): the job works in the shared folder, as before version 6, and the note says why. What is
+said to its agent meanwhile waits here for its `Accepted`; a Stop meanwhile is kept as its end. An older worker: the
+name is taken out and the conversation says so. Not built: removing one once its task is done.
 
 **Bring back** (built):
 

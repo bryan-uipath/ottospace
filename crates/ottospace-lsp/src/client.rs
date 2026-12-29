@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use ottospace_agents::Untrusted;
 use serde_json::{Value, json};
 
-use crate::position::{Encoding, change, position};
+use crate::position::{Encoding, Position, change, position};
 
 /// How much of a server's words is kept.
 const WORDS: usize = 1024;
@@ -95,6 +95,16 @@ fn asked(id: u64, method: &str, params: Value) -> Value {
     message
 }
 
+/// How much of a hover is kept.
+const HOVER: usize = 16 << 10;
+
+/// A `textDocument/hover` answer's text, in the form we asked for. None: it knows nothing there.
+pub fn hover_text(answer: &Value) -> Option<String> {
+    let mut text = answer["contents"]["value"].as_str()?.trim().to_string();
+    text.truncate(text.floor_char_boundary(HOVER));
+    (!text.is_empty()).then_some(text)
+}
+
 /// `path` as a `file:` address. Bytes not plain in one are escaped, e.g. a space is `%20`.
 pub fn address(path: &Path) -> String {
     let mut address = String::from("file://");
@@ -106,6 +116,30 @@ pub fn address(path: &Path) -> String {
         }
     }
     address
+}
+
+/// The file `address` names. None: another scheme's, or another machine's.
+fn path(address: &str) -> Option<PathBuf> {
+    let rest = address.strip_prefix("file://").filter(|rest| rest.starts_with('/'))?;
+    let mut bytes = Vec::new();
+    let mut parts = rest.split('%');
+    bytes.extend(parts.next()?.bytes());
+    for part in parts {
+        // Not a sign, which `from_str_radix` takes.
+        let code = part.get(..2).filter(|code| code.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        bytes.push(u8::from_str_radix(code, 16).ok()?);
+        bytes.extend(part[2..].bytes());
+    }
+    Some(PathBuf::from(String::from_utf8(bytes).ok()?))
+}
+
+/// The first place a `textDocument/definition` answer names: one, or a list.
+pub fn definition(answer: &Value) -> Option<(PathBuf, Position)> {
+    let place = answer.get(0).unwrap_or(answer);
+    let start = &place["range"]["start"];
+    let count = |name: &str| start[name].as_u64().and_then(|n| usize::try_from(n).ok());
+    let at = Position { line: count("line")?, character: count("character")? };
+    Some((path(place["uri"].as_str()?)?, at))
 }
 
 fn folder(path: &Path) -> Value {
@@ -141,7 +175,12 @@ impl Client {
                 "general": { "positionEncodings": ["utf-8", "utf-16"] },
                 "window": { "workDoneProgress": true },
                 "workspace": { "workspaceFolders": true },
-                "textDocument": { "synchronization": {} },
+                "textDocument": {
+                    "synchronization": {},
+                    // Without it TypeScript's answers in plain text.
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
+                    "definition": {},
+                },
             },
         });
         asked(OPENING, "initialize", params)
@@ -457,6 +496,35 @@ mod tests {
         assert_eq!(said(1, json!({ "kind": "report", "percentage": 5 })), []);
         assert_eq!(said(1, json!({ "kind": "end" })), working("Indexing"));
         assert_eq!(said(2, json!({ "kind": "end" })), [Event::Working(None)]);
+    }
+
+    #[test]
+    fn a_definition_is_the_first_place_named() {
+        let at = |uri: &str, line| json!({ "uri": uri, "range": { "start": { "line": line, "character": 2 } } });
+        let found = |answer: Value| definition(&answer).map(|(path, at)| (path, at.line, at.character));
+        let file = PathBuf::from("/a b/é.ts");
+        let one = at(&address(&file), 3);
+        assert_eq!(found(one.clone()), Some((file.clone(), 3, 2)));
+        assert_eq!(found(json!([one, at("file:///c.ts", 1)])), Some((file, 3, 2)));
+        for none in [
+            json!([]),
+            Value::Null,
+            at("untitled:a", 1),
+            at("file://host/a", 1),
+            at("file:///%é", 1),
+            at("file:///%+A", 1),
+        ] {
+            assert_eq!(found(none.clone()), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_hovers_text_is_read_and_cut() {
+        let text = |value: &str| hover_text(&json!({ "contents": { "kind": "markdown", "value": value } }));
+        assert_eq!(text("**a**\n").as_deref(), Some("**a**"));
+        assert_eq!(text("\n"), None);
+        assert_eq!(hover_text(&Value::Null), None);
+        assert_eq!(text(&"é".repeat(HOVER)).map(|text| text.len()), Some(HOVER));
     }
 
     #[test]

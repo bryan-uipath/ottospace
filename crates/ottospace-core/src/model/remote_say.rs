@@ -18,8 +18,6 @@ pub const MAX_TEXT: usize = 4000;
 pub const MAX_NOTE: usize = 500;
 /// This Mac's CPU or memory, in percent, from which a dispatched task is offered to a worker with room.
 const BUSY: u8 = 90;
-/// A worker's, under which it has room.
-const ROOM: u8 = 70;
 /// The most characters of a reply the device shows or says.
 pub const MAX_REPLY: usize = 400;
 /// The most projects the router is told.
@@ -460,34 +458,36 @@ impl Model {
         cpu.max(memory).is_some_and(|most| most >= BUSY)
     }
 
-    /// While this Mac is busy, the paired worker with the most room that has room for a task in `repo` for
-    /// `agent`: up, plugged in, its load said. The core's choice from what the workers say, never the
-    /// router's.
+    /// While this Mac is busy, or runs as many tasks as it may, the paired worker with the most room for a task
+    /// in `repo` for `agent`: up, plugged in, its load said. The core's choice from what the workers say, never
+    /// the router's.
     fn freer_machine(&self, repo: Option<&str>, agent: Option<&str>, words: &str) -> Option<String> {
-        if !self.here_busy() {
+        if !self.here_busy() && !self.no_room() {
             return None;
         }
         let ruled = |w: &crate::workers::Worker| negated(&w.name, words) || kept_out(&w.name, words);
-        let fit = self.workers.iter().filter(|w| !ruled(w)).filter_map(|w| Some((self.has_room(w, repo, agent)?, w)));
-        fit.min_by_key(|(room, _)| *room).map(|(_, w)| w.name.clone())
+        let fit = self.workers.iter().filter(|w| !ruled(w) && self.has_room(w, repo, agent));
+        self.most_room(fit).map(|w| w.name.clone())
     }
 
-    /// Worker `w`'s jobs and CPU, if it can take a task in `repo` for `agent` and has room; none: not now.
-    fn has_room(&self, w: &crate::workers::Worker, repo: Option<&str>, agent: Option<&str>) -> Option<(u32, u8)> {
+    /// Worker `w`, its load said, has room and can take a task in `repo` for `agent`.
+    fn has_room(&self, w: &crate::workers::Worker, repo: Option<&str>, agent: Option<&str>) -> bool {
         // In no repository it would have a worker of full access whole: that is the user's to send.
-        let repo = repo.filter(|_| self.features.on(crate::features::Feature::Workers))?;
-        let v = w.vitals.as_ref().filter(|v| !v.on_battery && v.cpu.max(v.memory) < ROOM)?;
-        // It works in the worker's own checkout: never two agents in one.
-        let takes = !self.works_in(w.id, repo) && self.worker_takes(w, Some(repo), agent).is_ok();
-        takes.then_some((v.jobs, v.cpu))
+        let Some(repo) = repo.filter(|_| self.features.on(crate::features::Feature::Workers)) else { return false };
+        let room = w.vitals.is_some() && self.machine_room(w).is_some();
+        // Never two agents in one checkout.
+        room && !self.works_in(w.id, repo) && self.worker_takes(w, Some(repo), agent).is_ok()
     }
 
-    /// Worker `w` has an unfinished task in the listed repository `repo` (or a worktree of it).
+    /// Worker `w` has an unfinished task in its checkout of the listed repository `repo` (or a worktree of it):
+    /// one it made no worktree for, or has not said so yet.
     pub(super) fn works_in(&self, w: crate::workers::WorkerId, repo: &str) -> bool {
         let repo = self.repo_of(repo).unwrap_or(repo);
         let Some(repo) = self.repos.iter().find(|r| r.name.eq_ignore_ascii_case(repo)) else { return false };
         let there = |path: &String| super::worktrees::paths(repo).any(|p| p == path);
-        self.tasks.list.iter().any(|t| t.undone() && t.machine == Some(w) && t.repo.as_ref().is_some_and(there))
+        let shares = |t: &crate::tasks::Task| t.job.as_ref().is_none_or(|job| job.branch.is_none());
+        let on = |t: &&crate::tasks::Task| t.undone() && t.machine == Some(w) && shares(t);
+        self.tasks.list.iter().filter(on).any(|t| t.repo.as_ref().is_some_and(there))
     }
 
     /// The paired workers, each as the router reads it: `atlas (Windows, online, cpu 12%, memory 40%, 1 jobs;
@@ -960,7 +960,7 @@ impl Model {
                 if offered
                     && !self
                         .worker_named(name)
-                        .is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref()).is_some()) =>
+                        .is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref())) =>
             {
                 stay(decision)
             }

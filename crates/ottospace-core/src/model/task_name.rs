@@ -3,7 +3,6 @@
 
 use super::Model;
 use crate::edit::{Edit, Field};
-use crate::list::ListRow;
 use crate::marks::{self, MAX_NAME, MarkInput};
 use crate::tasks::TaskId;
 
@@ -30,7 +29,7 @@ impl Model {
     /// closed): the typing ends, never typed into a field nobody sees.
     pub(crate) fn settle_task_name(&mut self) {
         if let Some(MarkInput::Task { task, .. }) = &self.mark_input
-            && !self.list_rows().contains(&ListRow::Task(*task))
+            && !self.task_listed(*task)
         {
             self.mark_input = None;
         }

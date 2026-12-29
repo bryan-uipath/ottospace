@@ -173,6 +173,9 @@ pub struct TaskRow {
     pub glyph: Glyph,
     /// The worktree it works in, while its workspace's tasks work in more than one (`app-2`).
     pub worktree: Option<String>,
+    /// The machine it is on, in place of `worktree`; none: this Mac.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     /// Its heavy work runs slower, or at full speed by the user's push (`full_speed`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pace: Option<crate::full_speed::Pace>,
