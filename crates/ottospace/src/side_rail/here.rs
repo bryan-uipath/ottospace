@@ -6,8 +6,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, point, px, svg,
 };
 use ottospace_core::ax::{Shortcut, Source, Target};
+use ottospace_core::list::{ListKey, list_key};
 use ottospace_core::model::city::At;
-use ottospace_core::model::rail_review::{Line, Step};
+use ottospace_core::model::rail_review::{Line, Step, area};
 use ottospace_core::model::rail_uses::Show;
 use ottospace_core::{Action, Origin, theme};
 
@@ -22,6 +23,10 @@ const WHOLE: f32 = 150.;
 const ICON: f32 = 32.;
 /// The header keeps this for a workspace's place and title, or the button is its icon alone.
 const HEADER: f32 = 640.;
+
+/// The code view's keys, in its own window too: its own, and the Changes section's, whose place it takes.
+pub(crate) const CODE_KEY: &str = "cmd-ctrl-c";
+pub(crate) const CHANGES_KEY: &str = "cmd-shift-g";
 
 impl Workspace {
     /// The room the top row's Code button takes of `free`: words and all, only where the header keeps its own.
@@ -41,10 +46,77 @@ impl Workspace {
         cx.notify();
     }
 
-    /// ⌃⌘C, and ⌘⇧G in place of the Changes section: the user's alone. Held down, it does not flicker.
+    /// ⌃⌘C, and ⌘⇧G in place of the Changes section: the user's alone.
     pub(crate) fn show_code(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if self.input == Origin::User && !ottospace_mac::window::key_repeating() {
+        if self.input == Origin::User {
+            self.code_key(window, cx);
+        }
+    }
+
+    /// ⌃⌘C or ⌘⇧G: the code view, its files with the keyboard; in its own window, which has it, it closes.
+    pub(crate) fn code_key(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Held down, it does not flicker.
+        if ottospace_mac::window::key_repeating() {
+            return;
+        }
+        if self.model.code_key() == Act::Code {
             self.code_press(window, cx);
+        }
+        if self.model.code_open() {
+            self.rail_step(Step::Rows { on: true }, window, cx);
+            self.rail_window_take(window, cx);
+            self.rail_row_shown();
+        }
+    }
+
+    /// A key while its files have the keyboard: `j` `k` or the arrows, ↵ or space. False: not theirs.
+    pub(crate) fn rail_rows_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        held: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.model.rail_rows_keys() || key.modifiers.modified() {
+            return false;
+        }
+        match list_key(&key.key, false) {
+            Some(ListKey::Move(delta)) => self.rail_step(Step::Row { down: delta > 0 }, window, cx),
+            Some(ListKey::Open { .. }) if held => return true,
+            Some(ListKey::Open { .. }) => self.rail_step(Step::RowOpen, window, cx),
+            _ => return false,
+        }
+        self.rail_row_shown();
+        true
+    }
+
+    /// Esc in the diff opened from its files, with nothing of its own to end: back to them. False: not that.
+    pub(crate) fn rail_escape_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        held: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if key.key != "escape" || self.model.rail_writing() || self.model.viewer_takes("escape") {
+            return false;
+        }
+        let Some(back) = self.model.rail_escape() else { return false };
+        if !held {
+            self.dispatch(Action::SideRail(back), self.input, window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// The row the keyboard is on in view; its diff read ahead, as under the pointer.
+    pub(super) fn rail_row_shown(&mut self) {
+        let lines = self.model.rail_lines();
+        let Some(at) = self.model.rail_row(&lines) else { return };
+        self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
+        if let Line::File { at, local, .. } = lines[at] {
+            let path = self.model.rail_files().get(at).map(|file| file.path.clone());
+            path.into_iter().for_each(|path| self.rail_ahead(area(local), path));
         }
     }
 
@@ -209,11 +281,12 @@ impl Workspace {
         Some(div().absolute().inset_0().child(view).into_any_element())
     }
 
-    /// A key while the code view is in the panes' place: its diff's; Esc goes back a step. None goes further but
+    /// A key while the code view is in the panes' place: its files' or its diff's; Esc goes back a step. None goes further but
     /// a ⌘ key, to its shortcut.
     pub(crate) fn code_here_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        let took = self.model.keyboard_viewer().is_some() && self.viewer_key(event, window, cx);
+        let took = self.rail_rows_key(key, event.is_held, window, cx)
+            || self.model.keyboard_viewer().is_some() && self.viewer_key(event, window, cx);
         if !took && key.key == "escape" && !key.modifiers.modified() && !event.is_held {
             let act = self.model.code_escape();
             self.dispatch(Action::SideRail(act), self.input, window, cx);

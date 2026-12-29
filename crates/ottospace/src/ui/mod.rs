@@ -68,7 +68,7 @@ fn still(mut d: Stateful<Div>, look: StyleRefinement) -> Stateful<Div> {
 }
 
 /// The keys' ring, `inset` points in from the edge: list mode's colour, apart from "open".
-fn ring(inset: f32, radius: f32) -> Div {
+pub(crate) fn ring(inset: f32, radius: f32) -> Div {
     div().absolute().inset(px(inset)).rounded(px(radius)).border_2().border_color(rgb(theme::LIST))
 }
 

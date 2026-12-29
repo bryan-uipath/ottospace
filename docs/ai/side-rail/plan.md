@@ -252,7 +252,8 @@ with a checkout of its own, unless pinned.
 
 The diff there is the native viewer (Bryan, 2026-12-27: "we can reuse our native editor"): its caret, vim's keys, and its
 comments, to an agent, as a note or on the pull request. It is a view with no pane (`rail_review::RAIL`), so every rule of a
-diff in a pane holds there. A click gives its window the keyboard; Esc gives it back to the app it came from.
+diff in a pane holds there. A click gives its window the keyboard; Esc gives it back to the app it came from. ⌃⌘C gives it
+to the files (`rail_rows`): ↵ takes it on to the diff, Esc back a step at a time.
 
 With one display (Bryan, 2026-12-27: "in the title bar we could have a button for the diff city view, so we could flip between
 it"; [options](one-display.html), the flip chosen): the top row's Code button turns the workspace's panes over to the same view
