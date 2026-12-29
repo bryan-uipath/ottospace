@@ -8,8 +8,15 @@
 {"click":"talk:talk-start"}
 {"until":"drawer.native.chats.1.replies","len":1}
 {"until":"drawer.page.foot.draft","is":true}
-{"cmd":"task_new","line":"fix the retry loop"}
-{"cmd":"task_set_state","id":2,"state":"running"}
+{"cmd":"task_new","line":"fix the retry loop >app"}
+{"section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.2.replies","len":1}
+{"until":"drawer.page.foot.draft","is":true}
+{"click":"talk:field"}
+{"cmd":"key","keys":"g o space o n enter","as":"user"}
+{"until":"drawer.page.rows.working","is":true}
 {"cmd":"key","keys":"cmd-n","as":"user"}
 {"cmd":"key","keys":"s t o p space t h e space c r a s h space p 2 cmd-enter","as":"user"}
 {"settle":500}
@@ -20,5 +27,6 @@
 {"settle":500}
 {"shot":"box"}
 {"cmd":"key","keys":"enter","as":"user"}
+{"section":"tasks"}
 {"settle":800}
 {"shot":"sent"}
