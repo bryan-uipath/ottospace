@@ -10,8 +10,8 @@ not built. The rest of the design is in [plan.md](plan.md).
   never grants: see [Permissions](#permissions).
 - Every call returns a promise. It fails with a `code`: `not_approved`, `unavailable`, `too_big`, `busy`, `bad_input`.
 - ottospace makes the calls, never the page. The set is closed and parsed in the core.
-- Nothing here presses or types in another app. Only `fetch` can post, to a host you let it write to. A task
-  starts only when you send it.
+- Nothing here presses or types in another app. Only `fetch`, to a host you let it write to, and a command you
+  approved can post. A task starts only when you send it.
 - A new call needs two apps that want it. One app's need is a source. (`fetch`, `open`: PR Dashboard and the team
   review stats. `propose`: PR Dashboard and `ff-matrix`.)
 
@@ -43,17 +43,22 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 | `sources`, `run` | `otto.source`, ▶ | by command |
 | `windows` | `otto.windows` | by app, read only |
 
-- **Asked at first use**, by the call that needs it, for that line alone: Allow, or Don't allow. The call waits; refused, it fails
-  with `not_approved` and does not ask again until you change it. Only you answer, never a client.
+- **Asked at first use**, by the call that needs it, for that line alone: Allow, or Don't allow. The call waits;
+  refused, it fails with `not_approved` and does not ask again until you change it. Only you answer, never a client.
 - **Kept in `~/.ottospace/apps.json`**, outside the app's folder: neither its page nor its builder can grant anything.
-- **Editing your own app's page never asks again.** A new or changed line does, for that line. A line taken out ends its grant.
-- **A repository's app** may be someone else's page. Its grants are its checkout's (as its id is), and end when its
-  page or `app.json` changes, by a pull too; the card says which changed. Your own Keep there ends none.
+- **Editing your own app's page never asks again.** A new or changed line does, for that line. A line taken out ends its
+  grant; the app's folder gone, all of them, so a later app of that name starts with none.
+- **A repository's app** may be someone else's page. Its grants are its checkout's (as its id is), and end when any
+  file of its folder changes, by a pull too; the card says which. Your own Keep there ends none. `sources` and `run` end at each
+  new commit of the checkout as well: a pull may change the program and not the line.
+- **What it keeps, too.** A repository's app has one store for all its checkouts today: a branch with no grant could
+  read what another read with yours. One that lists anything here keeps its data by checkout.
+- **What it reads can leave** by a host or a site it lists. So a card for `network`, `links`, `windows` or `sources`
+  names all of those the app has, and says if it already keeps what it read.
+- **A card takes no ↵ from typing already under way**, nor does the new-task box a proposal opens.
 - **The row's ⋯** lists what an app may do; each can be taken back, at once.
 - **A draft** reads with the grants the app has, and asks for a new line as the app would. It cannot write over the network or
-  propose a task: `unavailable`. Neither that nor a call waiting for your answer makes it a draft that failed. (Its
-  `otto.store` is still the app's own: [plan.md](plan.md), "Design as built".)
-- **A widget** has the same grants, but does less with them: see `otto.view`.
+  propose a task (`unavailable`), and `otto.source` gives it the last output, running nothing: a command may write.
 
 **Not in v1: an app that starts a task.** Its words may hold someone else's (a pull request's title), and an agent
 runs as you. Decided 2026-12-29: the box opens filled in, and you send it. Starting from the app's own
@@ -71,7 +76,7 @@ otto.store.get(key): Promise<Json | null>        // kept over restarts, per app
 otto.store.set(key, value): Promise<void>
 
 // The network, only the hosts listed
-otto.fetch(url, { method?, headers?, body? }): Promise<{ status: number, body: string, at: string }>
+otto.fetch(url, { method?, headers?, body? }): Promise<{ status: number, body: string }>
 otto.open(url): Promise<void>                    // in your browser; only the sites listed, only as you click
 
 // Data from a command you approved
@@ -93,47 +98,56 @@ otto.on("ran", ({ name, exit, out }) => …)                 // you pressed ▶
 
 ## The ones that need care
 
-**`otto.view`.** `"widget"` when the page is drawn on Home ([plan.md](plan.md), "Home"). There a call that would write over the
-network, open a link, propose a task or raise a permission's card fails with `unavailable`. `otto.store.set` works: a widget
-keeps what it last read, so the next one draws at once.
+**`otto.view`.** `"widget"` when the page is drawn on Home ([plan.md](plan.md), "Home"), with the app's grants. There a
+call that would write over the network, open a link, propose a task or raise a permission's card fails with
+`unavailable`, and `otto.source` gives the last output, as in a draft. `otto.store.set` works.
 
 **`otto.fetch`.** Bryan, 2026-12-29: "we should allow apps to write network requests". The page's own `fetch` stays shut
 (its policy lets it connect nowhere); ottospace asks for it, by the rules of the calendar's feed (`calendar::curl_config`).
 
 - `https:` only, to a host listed whole: `github.com` is not `api.github.com`, and there is no `*`.
 - No redirect is followed: a 3xx is the answer. A host that resolves to this Mac or its network is refused, and the
-  addresses checked are the ones used (`may_pin`).
+  addresses checked are the ones used (`may_pin`). Behind your `https_proxy` it is the proxy that looks the host up: not
+  checked.
+- The method is from a fixed set; a header with a control character is refused; the page's words are escaped in curl's
+  config, and the body is never in it.
 - `login` names one of a closed set: `gh` alone at first, for `api.github.com` alone. The page never sees a token, and may
   not set `Authorization`, `Cookie` or `Host`. The request goes through your `gh`, a fixed argv, the body on stdin: ottospace
   holds no token either.
 - `read` is `GET` and `HEAD`, and for `gh` a `POST` to `/graphql` whose document is parsed and holds queries alone. GraphQL
   reads by `POST`, so the method does not tell. A document with one `mutation` or `subscription` in it is refused, whichever
-  `operationName` it names, and so is one that does not parse.
+  `operationName` it names, and so is one that does not parse, or whose address has a query (`/graphql?query=…`).
+- For any other host `read` goes by the method: a `GET` that changes something there is not stopped.
 - `write` is its own grant. Its card says what the login can do with it: merge, comment, delete.
-- To settle in the build: how a request through `gh` is held to no redirect and to checked addresses. curl's options do not reach it.
+- To settle in the build: how a request through `gh` is held to no redirect and to checked addresses. curl's options do
+  not reach it.
 - 1 MB out, 5 MB back, 30 s, 4 at a time; only while the app shows.
-- What it reads can leave by another host the app lists. So the card names every host it has, not the new one alone.
 
 **`otto.open`.** An app's links open nothing today. This opens a site listed in `links`, in your browser, `https:` only.
 
-- Only as you click or press ↵ in the page, by ottospace's own record of the input it passed on, never the page's word. One
-  opening a click.
+- Only as you click or press ↵ in the page, by ottospace's own record of your input, never the page's word nor an
+  agent's click. One opening a click.
 - An `<a href>` to a listed site does the same. Any other link still opens nothing.
-- An address can carry data out, to that site alone. Hence the list.
+- An address can carry data out, and the site may send your browser on to another. The list holds the first step alone.
 
 **`otto.tasks.propose`.** `pr` is a pull request's number in `repo` (`owner/name`): the task's worktree is made at its head.
+Only as you click, as `otto.open`.
 
 - To build: a worktree is made from a branch today (`worktree.rs`, `add`). A fork's has none on `origin`, so its head is
   fetched by number (`refs/pull/<n>/head`).
 - The worktree's branch is new, with no upstream, unless the pull request is yours: an agent's plain `git push` then reaches
   nobody else's.
+- **Another's head is untrusted**, before any review of it. Today `git` runs its hooks there (a `core.hooksPath` inside
+  the repository is the branch's own), and an agent loads the project settings it finds. So: no hook or filter runs as
+  it is made, and its agent loads no settings, hooks or MCP servers from it. Until that is built, another's pull request
+  fails with `unavailable`.
 - `repo` is one the Repos section lists; else it fails with `unavailable`, and the app says so.
 - The app's words fill the box as text: a `$skill`, `/path` or `>repo` in them is no tag. `skill` names one to load, shown as
   its chip, for you to take out. The box says which app wrote it.
 
 **`otto.windows`.** All three brainstorms, and the plan's first draft, kept accessibility away from
 pages. Changed at Bryan's ask: a page with no network, reading only apps you named, is a small risk.
-With `network` too it could send what it read, so the card for either names the other.
+With `network` or `links` too it could send what it read: the card says so.
 
 - Its own approval, by app, apart from the agents' `desktop_grants`. No press, no value set.
 - A password field gives no value, as for agents.
@@ -144,9 +158,9 @@ With `network` too it could send what it read, so the card for either names the 
   build: that read for a window no pane holds (`window_read` in [desktop-tools.md](../desktop-tools.md)),
   which agents need too.
 
-**`otto.source`.** For a program on this Mac; a web API is `otto.fetch`'s. The page picks from `choices`, which are part of what you approve; free text never
-reaches a command. A program outside the app's folder (your `ff-matrix`) is approved by its path, so a
-later change to that file does not ask.
+**`otto.source`.** For a program on this Mac; a web API is `otto.fetch`'s. The page picks from `choices`, which are part
+of what you approve; free text never reaches a command. A program outside the app's folder (your `ff-matrix`) is
+approved by its path, so a later change to that file does not ask.
 
 **Running code.** If a page could write a file and run it, the box would be open. So it can do neither alone:
 

@@ -110,25 +110,29 @@ screen (decided). It still holds no pane ([spaces.md](../spaces.md), "Home"). Fr
 2. **Your widgets.** With nothing pinned: one line, Pin an app.
 3. What goes there (the key caps) and the lattice of tasks, both smaller than today.
 
-**The way there** (decided: a button at the top of the left rail). Today it is Go to Welcome (palette, View menu), or closing the last space.
+**The way there** (decided: a button at the top of the left rail). Today it is Go to Welcome (palette, View menu), or
+closing the last space.
 
-- A house, the rail's first cell, over Repos; it stays in view when the sections under it scroll. It does what Go to Welcome does: the one
-  Home, nothing closed, never another tab. The sidebar stays as it was.
+- A house, the rail's first cell, over Repos; it stays in view when the sections under it scroll. It does what Go to
+  Welcome does: the one Home, nothing closed, never another tab. The sidebar stays as it was.
 - **Home opens fresh each time**: scrolled to the top, its widgets read again. Pressed while Home shows, that is all it does.
-- The rail's other cells open and close a panel; this one goes somewhere. So on Home it has the accent bar and the bright icon, not the
-  raised ground joined to a panel (`rail_cell`'s `open`): a section may be open beside it, and that one keeps the look.
+- The rail's other cells open and close a panel; this one goes somewhere. So on Home it has the accent bar and the
+  bright icon, not the raised ground joined to a panel (`rail_cell`'s `open`): a section may be open beside it, and that
+  one keeps the look.
 - No dot on it: Tasks' cell has that.
-- To change: the rail's keys (`RailFocus` knows this rail's sections and … alone), and the count that folds its tools (`rail_folded`): one cell more.
+- To change: the rail's keys (`RailFocus` knows this rail's sections and … alone), and the count that folds its tools
+  (`rail_folded`): one cell more.
 - ⌘⇧H, proposed: no binding has it (⌘H hides the app).
-- Against an earlier ask: Home was the top row's first item until the owner wanted it in the palette alone (#876). The rail is not that row, which stays as it is.
+- Against an earlier ask: Home was the top row's first item until the owner wanted it in the palette alone (#876). The
+  rail is not that row, which stays as it is.
 
 **Widgets.** Pin an app to Home and its page shows there at widget size (`otto.view`), three at most, live only
 while Home shows. No badge, no sound. A click opens it whole.
 
-- Only you pin. `app.json` offers it: `"widget": {"name", "size"}`, `small` or `wide` (two small ones across). One an app; an app
-  without it is not offered.
-- For looking at: every click opens the app. It reads with the grants the app has; it cannot write over the network, propose a
-  task or raise a card. One that lacks a grant says "Open to allow".
+- Only you pin. `app.json` offers it: `"widget": {"name", "size"}`, `small` or `wide` (two small ones across). One an
+  app; an app without it is not offered.
+- For looking at: every click opens the app. What it may not call: [api.md](api.md), `otto.view`. One that lacks a grant says
+  "Open to allow".
 - It draws what it kept last at once, then reads again, and says when that was: `updated 4m ago`.
 - One that fails shows its name and why, in its place. It moves no other.
 
@@ -147,7 +151,7 @@ commit, never a file half written. Keep moves `main`. Undo, versions and "last g
 ottospace's git runs none of the repo's hooks or filters.
 
 **A draft shows only if** it calls `otto.ready()` in 2 s, with no error and no refused request (an `otto` call that
-waits for your answer, or that a draft may not make, is neither).
+waits for your answer, or that a draft may not make, is neither; the 2 s stand still while a card is up).
 ottospace checks this itself; the agent's word is not enough. A failure goes to the builder.
 
 **The page's box.** Each app has its own origin, `ottospace://app-<id>/`. Today's local pages are close but
@@ -158,16 +162,16 @@ too open for this. Each of these is closed for apps:
 - A clicked link opens your browser with whatever address the page wrote (`on_before_browse`,
   `on_before_popup`). An app's link opens nothing, but to a site it lists and you allowed (`otto.open`).
 
-**What the page may call**, and how you allow it, is in [api.md](api.md): `otto.store`, `otto.fetch`, `otto.open`, `otto.source`, `otto.windows`, `otto.ai.ask`,
-`otto.tasks.propose`, `otto.editor`. They go over the conversation page's transport (marked console lines,
-a closed set parsed in the core).
+**What the page may call**, and how you allow it, is in [api.md](api.md). The calls go over the conversation page's
+transport (marked console lines, a closed set parsed in the core).
 
 **Sources, so that no app needs new Rust.** `app.json` names a command:
 `["gh", "pr", "list", …, "--jq", …]`. ottospace runs it, never the page.
 
-- You approve the exact command once. Page edits never ask again; a changed command does.
+- You approve the exact command once. Page edits never ask again, but in a repository's app ([api.md](api.md),
+  "Permissions"); a changed command does.
 - No shell. The page picks from choices you approved, never free text. JSON out; 60 s and 1 MB at most;
-  60 s apart at least; only while the app shows. Design reuses the last output.
+  60 s apart at least; only while the app shows. Design and widgets reuse the last output.
 - Precedent: machine providers are the user's own argvs that print JSON (`settings::Provider`). The
   difference is that an agent writes this one: hence the approval.
 - Approval is consent, not a sandbox: `gh api` can also write, and the command runs as you.
@@ -178,18 +182,18 @@ font. So each app makes up its own buttons, rows and spacing. Three layers more,
 1. **Variables**, printed from `theme.rs` as the colours are, so the two cannot drift: `SPACE_*`, `TEXT_*`, `RADIUS_*`,
    `CONTROL`, and the states' colours (`needs-you`, `running`, `sleeping`; `done` is `ok` today).
 2. **Plain HTML**, no class: `button`, `input`, `select`, `textarea`, `table`, headings, links, the focus ring, the scrollbar.
-3. **A few classes.** Named for the shell's builders ([ui.md](../ui.md)): `otto-row`, `otto-section`, `otto-chip`, `otto-notice`.
-   With no builder there yet: `otto-tabs`, `otto-toolbar`, `otto-empty`, `otto-stat` (a number, its label, its change) and
-   `otto-spark` (a small line, drawn by the app as SVG).
+3. **A few classes.** Named for the shell's builders ([ui.md](../ui.md)): `otto-row`, `otto-section`, `otto-chip`,
+   `otto-notice`. With no builder there yet: `otto-tabs`, `otto-toolbar`, `otto-empty`, `otto-stat` (a number, its
+   label, its change) and `otto-spark` (a small line, drawn by the app as SVG).
 
 - Layers 2 and 3 are in a CSS `@layer`: any rule of the app's own wins, whatever its selector. No `!important`, which would
   turn that round.
 - They are a sheet apart from the colours', the one a theme change replaces.
-- The builder's prompt (`build::SYSTEM`) names the variables and classes, and says to use them before writing its own. The starter
-  drops its own styles.
+- The builder's prompt (`build::SYSTEM`) names the variables and classes, and says to use them before writing its own.
+  The starter drops its own styles.
 - A gallery, an app like any other, shows each part in each state. `scripts/shot` takes it dark and light, beside `ui-gallery`.
 - Apps there are already change wherever they style nothing themselves. The stand-up spinner before and after
-  (`scripts/shots/apps`) is in that pull request.
+  (`scripts/shots/apps`) shows how much.
 
 **What says "no network" today** changes with `otto.fetch`: the builder's prompt, what Discuss tells its agent
 (`applets::discussing`), `docs/reference.md`, and the shell's row in `AGENTS.md`. The builder's folder holds the page alone: it
@@ -217,8 +221,8 @@ Three of the last five start from something already in `~/code`. "Tried" means r
 - **The repositories are edited in the app** and kept in its store, each shown or hidden on both tabs. They are a part of the
   query, so no command or file is needed.
 - Select a pull request for its details, **Review** and **Open in GitHub**.
-- **Review** proposes a task at its head, with `xreview`. That skill fixes what it confirms, on the branch. So on another's pull
-  request the words say findings only: no edit, commit, push or comment. A branch with no upstream backs them up.
+- **Review** proposes a task at its head, with `xreview`. That skill fixes what it confirms on your own, and on another's
+  only reports; the words say so too: no edit, commit, push or comment. Another's branch has no upstream here.
 - Words from GitHub (a title, a name) are drawn as text and never put in the proposal: the number is enough.
 - "Approved" is read from `reviews`: `reviewDecision` stays empty where no rule asks for a review.
 - Tried, by `gh api graphql` on a busy repository: 50 open pull requests with checks and reviews took 4 s. `mergeable` was
@@ -231,16 +235,17 @@ Three of the last five start from something already in `~/code`. "Tried" means r
 - how long your own waited for a first review, from when each was opened or left draft;
 - one line for today: "4 to review · 2 mergeable".
 
-The times are GitHub's own (`submittedAt`, `ReviewRequestedEvent`, `ReadyForReviewEvent`), so nothing collects while it is closed.
-Medians, not means.
+The times are GitHub's own (`submittedAt`, `ReviewRequestedEvent`, `ReadyForReviewEvent`), so nothing collects while it
+is closed. Medians, not means.
 
-- Tried: 50 you reviewed and 50 of yours, with those times, are 114 KB in 4 s; eight weeks was about five such pages of each. The
-  app reads them once, keeps them, then reads what changed.
+- Tried: 50 you reviewed and 50 of yours, with those times, are 114 KB in 4 s; eight weeks was about five such pages of
+  each. The app reads them once, keeps them, then reads what changed.
 - **The second number may be thin:** 3 of those 50 had been asked of you by name. It says how many it counts, and shows a
   dash for a week with none. One asked of you and never reviewed is counted apart, not left out.
 
-**Team review stats** (counts, velocity, time). By `otto.fetch`; what follows was tried with `gh pr list`. The widget above is
-one person's; this is everyone's, too much to read again each time, so it keeps a history. Both count a review the same way. Tried on a busy repository:
+**Team review stats** (counts, velocity, time). By `otto.fetch`; what follows was tried with `gh pr list`. The widget
+above is one person's; this is everyone's, too much to read again each time, so it keeps a history. Both count a review
+the same way. Tried on a busy repository:
 
 - One `gh pr list` with a `--jq` filter gives 300 pull requests with every review in about 20 s, an eighth of
   the unfiltered size.
@@ -284,7 +289,8 @@ drop rows that are rooms. ottospace's own reader has not been run on Zoom yet.
 3. **The design system**: the variables, plain HTML, the classes, the prompt, the gallery.
 4. **Permissions, and `otto.fetch`**, the first to need one. PR Dashboard starts here: both tabs, the filter, its repositories.
 5. **`otto.open`**: Open in GitHub.
-6. **`otto.tasks.propose`** with a pull request: Review. PR Dashboard is whole.
+6. **`otto.tasks.propose`** with a pull request: Review. PR Dashboard is whole. Another's head runs nothing first
+   ([api.md](api.md)).
 7. **Widgets on Home**, PR review trends first.
 8. Team review stats, on `otto.fetch`; then `otto.source`, and `ff-matrix` as an app.
 9. `otto.windows`: the spinner reads Zoom.
@@ -358,7 +364,7 @@ throwaway copy; then what you draw while designing would be lost at Keep. Discar
 ## Yours to decide
 
 1. **Commands an agent wrote, run on a timer after one approval.** Recommended, with the limits above.
-   No: `ff-matrix` needs a call built in Rust. (What a web API gives no longer waits for this.)
+   No: `ff-matrix` needs a call built in Rust.
 2. **What counts as a review?** Proposed: one a person for each pull request, never on their own.
 3. **What needs you, on Home.** [ux-simplification.md](../ux-simplification.md) (2026-11-14) cuts the home screen to two buttons
    and the lattice, as its Needs-you list repeats the top row's badges. This plan keeps the list. Recommended: keep it, three at
