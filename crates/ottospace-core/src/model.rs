@@ -2401,6 +2401,8 @@ pub enum Action {
         controls: Vec<(String, [f64; 4])>,
         panes: Vec<(PaneId, [f64; 4])>,
         picture: bool,
+        /// The second display's code view, if it is open and was pictured too: its `size` and `controls`.
+        beside: Option<([f64; 2], Vec<(String, [f64; 4])>)>,
         motion: Vec<crate::motion::Moment>,
         /// When its key was pressed (ms since 1970): the picture takes a while, and a notice may come meanwhile.
         at: u64,
@@ -2456,6 +2458,10 @@ pub enum Action {
     /// "Include app panes": shown as they are, or blanked (the default). `None`: the other.
     BugApps {
         on: Option<bool>,
+    },
+    /// The picture shown and marked: the second display's, or the main window's.
+    BugShow {
+        beside: bool,
     },
     /// Esc or Cancel: the report goes, and nothing of it is kept.
     BugCancel,
@@ -3556,6 +3562,13 @@ pub enum Action {
     AskBarHover {
         over: bool,
     },
+    /// Its answer is drawn where ↵ would make it a task, ottospace in front, or no longer. Only the shell's.
+    /// `at`: when it was painted (the shell's clock).
+    AskBarDrawn {
+        at: Option<u64>,
+    },
+    /// The user typed or clicked elsewhere with the card up: ↵ is not its Make it a task. Only the user's.
+    AskBarElsewhere,
     /// How busy this Mac is, in percent, read as an ask goes to the dispatcher. Only the shell's.
     HereLoad {
         cpu: Option<u8>,
@@ -3574,6 +3587,12 @@ pub enum Action {
         id: u64,
         answer: Result<String, String>,
         given: crate::dispatch::Given,
+    },
+    /// All the dispatcher looked up for ask `id` so far, or was given: shown while it answers
+    /// (`AskBarRouted` has them in the end). Only the shell's.
+    AskBarLooked {
+        id: u64,
+        looks: crate::dispatch::Looks,
     },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
@@ -4492,6 +4511,7 @@ impl Action {
                 | Action::BugEdit { .. }
                 | Action::BugRemove { .. }
                 | Action::BugApps { .. }
+                | Action::BugShow { .. }
                 | Action::BugCancel
                 | Action::BugSend { .. }
                 | Action::BugRepo { .. }
@@ -5086,9 +5106,12 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
+            | Action::AskBarDrawn { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -5304,6 +5327,7 @@ impl Action {
             | Action::BugEdit { .. }
             | Action::BugRemove { .. }
             | Action::BugApps { .. }
+            | Action::BugShow { .. }
             | Action::BugCancel
             | Action::BugSend { .. }
             | Action::BugRepo { .. }
@@ -5528,9 +5552,12 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
+            | Action::AskBarDrawn { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -6090,6 +6117,7 @@ impl Action {
             | Action::BugEdit { .. }
             | Action::BugRemove { .. }
             | Action::BugApps { .. }
+            | Action::BugShow { .. }
             | Action::BugCancel
             | Action::OpenPage { .. }
             | Action::BugSend { .. }
@@ -7378,6 +7406,7 @@ pub mod stack;
 pub mod stack_fetch;
 pub mod stacks;
 pub mod start_picks;
+mod start_there;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
@@ -9949,6 +9978,7 @@ impl Model {
             | Action::BugEdit { .. }
             | Action::BugRemove { .. }
             | Action::BugApps { .. }
+            | Action::BugShow { .. }
             | Action::BugCancel
             | Action::BugSend { .. } => Some(crate::bug::USERS_ALONE),
             Action::BugRepo { .. } if origin == Origin::Socket => Some("only Taloplex reads settings.json"),
@@ -10418,6 +10448,8 @@ impl Model {
         }
         if self.tabs.len() != tabs {
             self.settle_spaces(origin, &home);
+            // The inspected pane went with its workspace: the inspector too (seed 791).
+            self.inspector = self.inspector.take().filter(|i| self.panes.iter().any(|pane| pane.id == i.pane));
         }
         // A conversation's pane put over a slot's after the step's slots were settled: once more (seed 1839).
         if self.layout.as_ref().map(Node::leaves) != shown {
@@ -10552,6 +10584,13 @@ impl Model {
         // A refused move of the user's is no move: it ends no mode (seed 1136).
         let user = user && self.refusal(&action, origin).is_none();
         let mut effects = Vec::new();
+        // Only a note that a key or click is on its way: that ends a mode, this does not.
+        if matches!(action, Action::AskBarElsewhere) {
+            if user {
+                self.ask_bar_act(action, &mut effects);
+            }
+            return effects;
+        }
         // An edit is for the field that has the keyboard now. With none (a mark waits for a
         // letter over the filter), it ends the wait as any move of the user's does, and types nothing.
         let unfielded = matches!(action, Action::FieldEdit { .. }) && self.field().is_none();
@@ -11685,6 +11724,8 @@ impl Model {
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
             // Nor Machines with the `workers` flag off.
             Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
+            // Nor Changes where the code view is in its place.
+            Action::ToggleSection { section: Section::Changes } if self.features.on(Feature::SideRail) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -13216,8 +13257,8 @@ impl Model {
             Action::CaptureStart { pane, draft, word, facts, images } => {
                 self.capture_start(pane, (draft, word), facts, images, effects)
             }
-            Action::BugStart { word, size, controls, panes, picture, motion, at } => {
-                self.bug_start(word, size, (controls, panes), picture, (motion, at), effects)
+            Action::BugStart { word, size, controls, panes, picture, beside, motion, at } => {
+                self.bug_start(word, size, (controls, panes), (picture, beside), (motion, at), effects)
             }
             Action::CityCamera { at, step } => self.camera(at, step, effects),
             Action::CityCard { step } => self.city_card_act(step, effects),
@@ -13230,6 +13271,7 @@ impl Model {
             Action::BugEdit { mark } => drop(self.bug.as_mut().map(|report| report.edit(mark))),
             Action::BugRemove { mark } => drop(self.bug.as_mut().map(|report| report.remove(mark))),
             Action::BugApps { on } => drop(self.bug.as_mut().map(|report| report.apps = on.unwrap_or(!report.apps))),
+            Action::BugShow { beside } => drop(self.bug.as_mut().map(|report| report.show(beside))),
             Action::BugCancel => self.bug_drop(effects),
             Action::BugSend { build, os, log, later } => self.bug_send(&build, &os, &log, later, effects),
             // Gone: the report goes with it (`settle_bug`).
@@ -13709,9 +13751,12 @@ impl Model {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
+            | Action::AskBarDrawn { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -16029,7 +16074,8 @@ impl Model {
         Some(id)
     }
 
-    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set.
+    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set, Changes only without the code
+    /// view (`side_rail`), which lists the same.
     pub fn sections(&self) -> Vec<Section> {
         let set = |s: &Section| match s {
             Section::Calendar => self.calendar.on,
@@ -16039,6 +16085,7 @@ impl Model {
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
             Section::Machines => self.features.on(Feature::Workers),
+            Section::Changes => !self.features.on(Feature::SideRail),
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(set).collect()
@@ -19891,6 +19938,7 @@ mod tests {
         Action::BugEdit { .. },
         Action::BugRemove { .. },
         Action::BugApps { .. },
+        Action::BugShow { .. },
         Action::BugCancel,
         Action::BugSend { .. },
         Action::BugRepo { .. },
@@ -20037,9 +20085,12 @@ mod tests {
         Action::AskBarClose,
         Action::AskBarLater,
         Action::AskBarHover { .. },
+        Action::AskBarElsewhere,
+        Action::AskBarDrawn { .. },
         Action::HereLoad { .. },
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
+        Action::AskBarLooked { .. },
         Action::AskBarConfirm,
         Action::AskBarKey { .. },
         Action::AskBarAnswer { .. },
@@ -20658,6 +20709,7 @@ mod tests {
                 controls: Vec::new(),
                 panes: Vec::new(),
                 picture: true,
+                beside: None,
                 motion: Vec::new(),
                 at: 0,
             },
@@ -20672,6 +20724,7 @@ mod tests {
             Action::BugEdit { mark: None },
             Action::BugRemove { mark: 1 },
             Action::BugApps { on: None },
+            Action::BugShow { beside: true },
             Action::BugCancel,
             Action::BugSend { build: text(), os: text(), log: Vec::new(), later: false },
             Action::BugRepo { facts: None },
@@ -20871,9 +20924,12 @@ mod tests {
             Action::AskBarClose,
             Action::AskBarLater,
             Action::AskBarHover { over: true },
+            Action::AskBarElsewhere,
+            Action::AskBarDrawn { at: Some(0) },
             Action::HereLoad { cpu: Some(95), memory: None, settings: Default::default() },
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
+            Action::AskBarLooked { id: 1, looks: Default::default() },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
             Action::AskBarAnswer { ask: 1, send: true },
@@ -22285,6 +22341,7 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarLater
                     | Action::AskBarHover { .. }
+                    | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
@@ -22295,6 +22352,8 @@ mod tests {
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
+                    | Action::AskBarLooked { .. }
+                    | Action::AskBarDrawn { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
@@ -22583,6 +22642,8 @@ mod tests {
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
                     Action::NoticeDismiss { .. } | Action::NoticeSaid { .. } => false,
+                    // Only a note that a key is on its way.
+                    Action::AskBarElsewhere => false,
                     // A device's alone: refused from anyone else.
                     _ if remote::sent_by_devices(action) => false,
                     // A worker's status, a pairing or a lost link from the wrong sender.
@@ -33926,6 +33987,7 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarLater
                     | Action::AskBarHover { .. }
+                    | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
@@ -33936,6 +33998,8 @@ mod tests {
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
+                    | Action::AskBarLooked { .. }
+                    | Action::AskBarDrawn { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }

@@ -510,7 +510,11 @@ impl Gen<'_> {
             5 if self.rng.coin() => MenuOf::Crumb(self.file_pane(), self.rng.below(4) as u16),
             5 if self.rng.coin() => {
                 let at = crate::model::city::At::Pane(self.pane());
-                if self.rng.coin() { MenuOf::ReviewBase(at) } else { MenuOf::ReviewStack(at, 0, self.rng.below(4)) }
+                match self.rng.below(3) {
+                    0 => MenuOf::ReviewBase(at),
+                    1 => MenuOf::ReviewOthers(at),
+                    _ => MenuOf::ReviewStack(at, 0, self.rng.below(4)),
+                }
             }
             5 => MenuOf::Pane(self.pane()),
             3 => {
@@ -2638,6 +2642,10 @@ const MAKERS: &[Make] = &[
             .collect(),
         panes: g.m.panes.iter().map(|p| (p.id, [p.id as f64 * 100.0, 40.0, 100.0, 800.0])).collect(),
         picture: g.rng.coin(),
+        beside: g.rng.coin().then(|| {
+            let side = g.rng.pick(&[1920.0, 0.0, f64::NAN]);
+            ([side, 1080.0], vec![("side-rail:file-1".into(), [0.0, 0.0, 300.0, 24.0])])
+        }),
         motion: Vec::new(),
         at: g.m.now,
     },
@@ -2724,6 +2732,7 @@ const MAKERS: &[Make] = &[
         Action::BugRemove { mark: g.one_of(&marks, Gen::stray) }
     },
     |g| Action::BugApps { on: g.rng.maybe(Rng::coin) },
+    |g| Action::BugShow { beside: g.rng.coin() },
     |_| Action::BugCancel,
     |g| Action::BugSend {
         build: g.name(&["ottospace 0.1.0 (local build)", "<<<end x>>>"]),
@@ -3849,6 +3858,8 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
+    |_| Action::AskBarElsewhere,
+    |g| Action::AskBarDrawn { at: g.rng.coin().then(|| g.rng.below(5_000) as u64) },
     |g| Action::HereLoad {
         cpu: g.rng.coin().then(|| g.rng.below(101) as u8),
         memory: g.rng.coin().then(|| g.rng.below(101) as u8),
@@ -3882,7 +3893,12 @@ const MAKERS: &[Make] = &[
                 // Sometimes a brief was found for it: held, whatever it says.
                 let name = g.text();
                 let sought = crate::dispatch::Sought::Found { task, name };
-                given.looks.found.extend(g.rng.coin().then_some(crate::dispatch::Look { sought, at: 0, said: None }));
+                given.looks.found.extend(g.rng.coin().then_some(crate::dispatch::Look {
+                    sought,
+                    at: 0,
+                    said: None,
+                    set_in: true,
+                }));
                 given
             },
             answer: match g.rng.below(8) {
@@ -3898,6 +3914,16 @@ const MAKERS: &[Make] = &[
                 _ => Ok("prose".into()),
             },
         }
+    },
+    |g| {
+        let id = g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).map_or(1, |asked| asked.id);
+        let (task, name) = (g.task(), g.text());
+        let sought = match g.rng.coin() {
+            true => crate::dispatch::Sought::Found { task, name },
+            false => crate::dispatch::Sought::Brief { task, name },
+        };
+        let list = vec![crate::dispatch::Look { sought, at: 0, said: None, set_in: g.rng.coin() }];
+        Action::AskBarLooked { id, looks: crate::dispatch::Looks { list, ..Default::default() } }
     },
     |_| Action::AskBarConfirm,
     |g| Action::AskBarKey { enter: g.rng.coin(), chord: g.rng.coin() },
@@ -6572,12 +6598,14 @@ fn check(m: &Model) -> Result<(), String> {
                 m.sidebar() == Some(Section::Changes) && m.changes_root().is_some()
             }
             MenuOf::ReviewBase(crate::model::city::At::Rail)
+            | MenuOf::ReviewOthers(crate::model::city::At::Rail)
             | MenuOf::ReviewStack(crate::model::city::At::Rail, ..) => m.rail_page().is_some(),
             MenuOf::ReviewBase(crate::model::city::At::Pane(id))
+            | MenuOf::ReviewOthers(crate::model::city::At::Pane(id))
             | MenuOf::ReviewStack(crate::model::city::At::Pane(id), ..) => {
                 m.shown_panes().contains(id) && m.review(*id).is_some()
             }
-            MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) => false,
+            MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
             MenuOf::Awake | MenuOf::CallMode => true,
             MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
@@ -8963,8 +8991,8 @@ impl Run {
             action,
             Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } | Action::NoticeSaid { .. }
         );
-        // Nor is a notice dismissed: the bar is outside every mode.
-        let counted = counted || dismisses;
+        // Nor is a notice dismissed: the bar is outside every mode. Nor the note that a key is on its way.
+        let counted = counted || dismisses || matches!(action, Action::AskBarElsewhere);
         let sneak_own = matches!(
             action,
             Action::Sneak { .. }
@@ -10634,7 +10662,14 @@ impl Run {
                     // Or why the user's save failed (seed 805).
                     let failed = origin != Origin::Socket
                         && matches!(&action, Action::ViewerSaved { saved: crate::caret::Saved::Failed { .. }, .. });
-                    ensure!((user || answered || shut || failed) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    // Or that the user's dictation, its mic closed, heard nothing (seed 1240).
+                    let unheard = origin != Origin::Socket
+                        && matches!(&action, Action::DictateClosed { .. })
+                        && text == crate::dictation::NOTHING_HEARD;
+                    ensure!(
+                        (user || answered || shut || failed || unheard) && !text.is_empty(),
+                        "{origin:?} is told {text:?}"
+                    )
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -11586,6 +11621,7 @@ const MODES: &[(Mode, Setup)] = &[
                 controls: vec![("top:fill".into(), [1300.0, 0.0, 28.0, 22.0])],
                 panes: m.panes.iter().map(|p| (p.id, [300.0, 40.0, 800.0, 800.0])).collect(),
                 picture: true,
+                beside: None,
                 motion: Vec::new(),
                 at: 0,
             },
@@ -11851,6 +11887,8 @@ fn code(sent: &Envelope) -> String {
         ("said", "WorkerSays"),
         ("found", "crate::dispatch"),
         ("sought", "crate::dispatch::Sought"),
+        ("looks", "crate::dispatch"),
+        ("list", "crate::dispatch"),
         ("runners", "RunnerId"),
         ("runner", "Group"),
         ("scope", "Scope"),
@@ -12591,6 +12629,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A dictation kept with nothing heard says so once its mic has closed, which the shell tells.
+#[test]
+fn a_dictation_that_heard_nothing_says_so() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+        Action::DictateToggle { id: "d2".into(), at: 1 }.into(),
+        Action::DictateToggle { id: "d1".into(), at: 0 }.into(),
+        Action::DictateClosed { id: "d2".into() }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// An idea made a project moved its pane to another file: its mark still stood for the pane.
 #[test]
@@ -13508,6 +13558,65 @@ fn a_snoozed_tasks_conversation_focused_is_in_front_again() {
     .unwrap();
 }
 
+/// Seed 203, with `AskBarLooked`'s maker: Done taken back while a member's agent still stopped, its worktree
+/// went once the agent did.
+#[test]
+fn seed_203_a_done_taken_back_keeps_a_members_worktree() {
+    let path = "/w/app/steady-badger-claude".to_string();
+    let app = |worktrees| Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees };
+    let branch = Some("steady-badger-claude".into());
+    let made = app(vec![Worktree { name: "app".into(), path: path.clone(), branch, locked: false }]);
+    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
+    replay(&[
+        Action::SetRepoDirs { dirs }.sent_by(Origin::User),
+        Action::SetRepos { repos: vec![app(vec![])] }.sent_by(Origin::User),
+        restore_tasks(
+            r#"[{"id":1,"title":"host","state":"triaged","priority":2,"repo":"/code/app","board":{"answered":false,
+            "began":0,"ended":null,"members":[{"name":"claude","seat":"making","spent":0},{"name":"codex","seat":"making",
+            "spent":0}],"no_builds":false,"phase":"filed","posts":[],"shared":false}}]"#,
+            0,
+        )
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: "/code/app".into(),
+            path: path.clone(),
+            asked: path,
+            fresh: true,
+            repos: vec![made],
+        }
+        .sent_by(Origin::User),
+        Action::TaskDoneAsked { id: 1, running: vec![] }.sent_by(Origin::User),
+        Action::TaskSetState { id: 1, state: State::Stale }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 791: the last pane beside the inspector's closed, and its empty tab went with it, the inspector left behind.
+#[test]
+fn seed_791_the_inspector_goes_with_a_tab_that_went_after_it() {
+    let app = Repo { name: "app".into(), path: "app".into(), branch: Some("main".into()), worktrees: vec![] };
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::PaneTabNew.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: "/code/canvas".into(),
+            path: "app".into(),
+            asked: "/tmp".into(),
+            fresh: true,
+            repos: vec![app],
+        }
+        .sent_by(Origin::User),
+        Action::SelectTab { index: 2 }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 2, app: "Notes".into() }.sent_by(Origin::User),
+        Action::Close { pane: Some(1) }.sent_by(Origin::User),
+        Action::Tick { now: 200000000 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// Seed 123: a device's message to a held task filled the user's empty tab with its conversation, focused.
 #[test]
 fn seed_123_a_remote_message_to_a_held_task_leaves_the_view_alone() {
@@ -13745,6 +13854,7 @@ fn a_users_pr_click_opens_a_web_pane() {
         name: "main".into(),
         slug: Some("o/r".into()),
         tracked: false,
+        upstream: None,
         oid: None,
         prs: None,
     };
@@ -17909,6 +18019,7 @@ fn a_users_pr_click_may_open_a_web_pane() {
         name: "(no branch)".into(),
         slug: Some("o/r".into()),
         tracked: false,
+        upstream: None,
         oid: None,
         prs: None,
     };

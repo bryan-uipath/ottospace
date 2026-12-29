@@ -1132,6 +1132,8 @@ actions!(
     ottospace,
     [TalkFocus, TalkToggle, TalkWide, SidebarToggle, SidebarPin, TalkGo, StopAgent, EditMessage, DialToggle]
 );
+// ⌘L on a web page: its address.
+actions!(ottospace, [AddressKey]);
 // A tab of no task, and the tab on show taken out of its task or moved to another.
 actions!(ottospace, [MoveTabToTask]);
 // App menu.
@@ -1231,10 +1233,12 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-i", NewIdeaBelow, None),
         KeyBinding::new("cmd-ctrl-i", NewIdeaWorkspace, None),
         KeyBinding::new("cmd-l", TalkFocus, None),
+        // Bound last, so asked first: a focused page's address, else `TalkFocus` (whose key the menu shows).
+        KeyBinding::new("cmd-l", AddressKey, None),
         KeyBinding::new("cmd-shift-r", TalkToggle, None),
         KeyBinding::new("cmd-alt-r", TalkWide, None),
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
-        KeyBinding::new("cmd-shift-g", crate::commands::ShowChanges, None),
+        KeyBinding::new(crate::side_rail::CHANGES_KEY, crate::commands::ShowChanges, None),
         KeyBinding::new(crate::side_rail::CODE_KEY, crate::commands::ShowCode, None),
         KeyBinding::new("cmd-enter", TalkGo, None),
         KeyBinding::new("cmd-shift-a", DialToggle, None),
@@ -1963,6 +1967,11 @@ impl Workspace {
             cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = this.update(cx, |this, cx| {
                     this.key_arrived(&event.keystroke);
+                    // A plain ↵ or Esc may be Ask's card's: `key_down` knows.
+                    let plain = event.keystroke.modifiers == Modifiers::default();
+                    if !plain || !matches!(event.keystroke.key.as_str(), "enter" | "escape") {
+                        this.ask_elsewhere(this.input, window, cx);
+                    }
                     // After the whole dispatch: a key no binding logged went to a key handler.
                     let workspace = cx.entity();
                     cx.defer(move |cx| workspace.update(cx, |this, _| this.key_taken("handler")));
@@ -7792,10 +7801,16 @@ impl Workspace {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
-        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing.
-        if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
+        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing. A ↵
+        // held since before it was the card's stays its pane's.
+        let held = event.is_held && key.key == "enter";
+        if !held && key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
             self.dictate_card_spent = true;
             return cx.stop_propagation();
+        }
+        // A ↵ that does nothing there goes nowhere: the next one may still be the card's.
+        if key.key != "enter" || key.modifiers != Modifiers::default() || !self.model.enter_idle() {
+            self.ask_elsewhere(self.input, window, cx);
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
         if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
@@ -8107,6 +8122,7 @@ impl Workspace {
         if self.input == Origin::User {
             self.chat_page_unpress();
         }
+        self.ask_elsewhere(self.input, window, cx);
         // A press outside a row's open menu closes it, and is no press on what is there.
         if self.row_menu_press(event, window, cx) || self.agent_menu_press(event, window, cx) {
             return cx.stop_propagation();
@@ -13246,6 +13262,10 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &SneakMode, window, cx| this.toggle_sneak(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
+            .on_action(cx.listener(|this, _: &AddressKey, window, cx| match this.model.address_key(this.input) {
+                Some(action) => drop(this.dispatch(action, this.input, window, cx)),
+                None => cx.propagate(),
+            }))
             .on_action(cx.listener(|this, _: &TalkFocus, window, cx| {
                 let on = !this.model.talk.as_ref().is_some_and(|talk| talk.keys);
                 this.dispatch(Action::TalkKeys { on }, this.input, window, cx);
@@ -13457,12 +13477,14 @@ impl Workspace {
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
+                // Where the code view is on, it lists them.
+                if !this.model.sections().contains(&Section::Changes) {
+                    return this.show_code(window, cx);
+                }
                 this.dispatch(Action::ToggleSection { section: Section::Changes }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowCode, window, cx| {
-                if this.input == Origin::User {
-                    this.code_key(window, cx);
-                }
+                this.show_code(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);

@@ -149,6 +149,8 @@ pub enum Item {
     StopAgent,
     /// A task that waits to start by itself, at a time or for room: started now.
     StartNow,
+    /// A task not started: started on that paired machine.
+    StartOn(crate::workers::WorkerId),
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -296,6 +298,7 @@ impl Item {
             Item::CancelTask => "cancel_task",
             Item::StopAgent => "stop_agent",
             Item::StartNow => "start_now",
+            Item::StartOn(_) => "start_on",
             Item::Front(_) => "front",
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
@@ -393,6 +396,7 @@ impl Item {
             Item::CancelTask => "Cancel task",
             Item::StopAgent => "Stop agent",
             Item::StartNow => "Start now",
+            Item::StartOn(_) => "Start on a machine",
             Item::Front(_) => "Front",
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
@@ -447,6 +451,8 @@ pub enum MenuOf {
     ReviewBase(At),
     /// A `…` of the stack's strip there: the pull requests from one place to another (`changes::fold`).
     ReviewStack(At, usize, usize),
+    /// The strip's `+2`: the pull requests it does not show (`Model::strip_others`).
+    ReviewOthers(At),
     /// The pull request button of the Changes section's branch group: the task's and its stack's.
     ChangesPr,
     /// A file pane's title (a viewer's, or a page an agent opened): a click on it.
@@ -607,6 +613,7 @@ impl Model {
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
                 return (self.waits_to_start(*id).then_some(Item::StartNow).into_iter())
+                    .chain(self.starters(*id).into_iter().map(|w| Item::StartOn(w.id)))
                     .chain([Item::Rename])
                     .chain(self.briefable(*id).then_some(Item::Brief))
                     .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
@@ -673,6 +680,10 @@ impl Model {
                 let chips = self.menu_checkout(of).map(|root| self.stack_strip(root)).unwrap_or_default();
                 let folded = chips.iter().take(*to + 1).skip(*from);
                 return folded.filter_map(|chip| chip.number).map(Item::Pr).collect();
+            }
+            MenuOf::ReviewOthers(_) => {
+                let Some(root) = self.menu_checkout(of) else { return Vec::new() };
+                return self.strip_others(root).iter().map(|pr| Item::Pr(pr.number)).collect();
             }
             MenuOf::ChangesPr => {
                 let Some(root) = self.changes_root() else { return Vec::new() };
@@ -926,6 +937,10 @@ impl Model {
                 let to = Self::menu_task(&menu.row).and_then(|id| self.movers(id).into_iter().nth(usize::from(at)));
                 to.map(|w| format!("Move to {}", w.name)).unwrap_or_default()
             }
+            Item::StartOn(worker) => {
+                let on = self.workers.iter().find(|w| w.id == worker);
+                on.map(|w| format!("Start on {}", w.name)).unwrap_or_default()
+            }
             // Its level, the task's own checked: `✓ P3 · default`.
             Item::Priority(level) if let MenuOf::ProjectPriority(path) = &menu.row => {
                 let own = self.projects.entry(path).and_then(|p| p.front.priority).unwrap_or(0);
@@ -1005,11 +1020,13 @@ impl Model {
             MenuOf::ChangesBase | MenuOf::ChangesPr => {
                 self.sidebar() == Some(Section::Changes) && self.changes_root().is_some()
             }
-            MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..) => self.rail_page().is_some(),
-            MenuOf::ReviewBase(At::Pane(id)) | MenuOf::ReviewStack(At::Pane(id), ..) => {
-                self.shown_panes().contains(id) && self.review(*id).is_some()
+            MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..) | MenuOf::ReviewOthers(At::Rail) => {
+                self.rail_page().is_some()
             }
-            MenuOf::ReviewBase(At::Tab(_) | At::Curtain) | MenuOf::ReviewStack(At::Tab(_) | At::Curtain, ..) => false,
+            MenuOf::ReviewBase(At::Pane(id))
+            | MenuOf::ReviewStack(At::Pane(id), ..)
+            | MenuOf::ReviewOthers(At::Pane(id)) => self.shown_panes().contains(id) && self.review(*id).is_some(),
+            MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
             // On the tab on show.
             MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
             // A row of an explorer on show; a file pane's title on show.
@@ -1082,27 +1099,33 @@ impl Model {
     /// The checkout whose change a menu of bases, or of its pull requests, is of.
     fn menu_checkout(&self, row: &MenuOf) -> Option<&str> {
         match row {
-            MenuOf::ReviewBase(At::Pane(id)) | MenuOf::ReviewStack(At::Pane(id), ..) => match &self.pane(*id)?.kind {
+            MenuOf::ReviewBase(At::Pane(id))
+            | MenuOf::ReviewStack(At::Pane(id), ..)
+            | MenuOf::ReviewOthers(At::Pane(id)) => match &self.pane(*id)?.kind {
                 Kind::Review { root } => Some(root),
                 _ => None,
             },
-            MenuOf::ReviewBase(at) | MenuOf::ReviewStack(at, ..) => self.empty_folder(*at),
+            MenuOf::ReviewBase(at) | MenuOf::ReviewStack(at, ..) | MenuOf::ReviewOthers(at) => self.empty_folder(*at),
             _ => self.changes_root(),
         }
     }
 
     /// Whether `item` is drawn faded: in Changes, a stacked pull request that is not the task's.
     pub fn menu_faded(&self, item: Item) -> bool {
-        if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::ReviewStack(..))) {
-            return false;
-        }
-        matches!(item, Item::Pr(number) if !self.changes_root().is_some_and(|root| self.pr_task(root, number)))
+        let changes = self.row_menu.as_ref().is_some_and(|menu| menu.row == MenuOf::ChangesPr);
+        changes
+            && matches!(item, Item::Pr(number) if !self.changes_root().is_some_and(|root| self.pr_task(root, number)))
     }
 
     /// Why the item at `index` of the open menu does nothing now: drawn dimmed, with this.
     pub fn row_menu_why(&self, index: usize) -> Option<String> {
         if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::Crumb(..))) {
             return None;
+        }
+        if let Some((menu, items)) = self.row_menu()
+            && let (Some(Item::StartOn(worker)), Some(id)) = (items.get(index), Self::menu_task(&menu.row))
+        {
+            return self.starts_on(id, *worker).err();
         }
         match self.row_menu_action(Some(index))? {
             Action::TaskMove { task, to } => self.move_fits(task, to).err(),
@@ -1194,7 +1217,7 @@ impl Model {
             (MenuOf::RowSnooze(id), Item::Snooze(how)) => {
                 return Some(Action::RowSnooze { id: *id, until: self.snooze_at(*how)? });
             }
-            (row @ (MenuOf::ChangesPr | MenuOf::ReviewStack(..)), Item::Pr(number)) => {
+            (row @ (MenuOf::ChangesPr | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_)), Item::Pr(number)) => {
                 let root = self.menu_checkout(row)?.to_string();
                 return Some(Action::ChangesPr { root, number: Some(*number) });
             }
@@ -1332,7 +1355,10 @@ impl Model {
             // Its frontmatter set as the menu closes (`front_pick`).
             (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
-            (MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_), Item::Priority(_) | Item::StartNow)
+            (
+                MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_),
+                Item::Priority(_) | Item::StartNow | Item::StartOn(_),
+            )
             | (MenuOf::TaskProject(_) | MenuOf::HeadProject(_), Item::Project(..))
             | (MenuOf::Start(..), Item::Start(..)) => {
                 return Some(Action::RowMenuClose);
@@ -1414,6 +1440,11 @@ impl Model {
             && let Some(Item::StartNow) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.start_over(*id, effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
+            && let Some(Item::StartOn(worker)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.start_on(*id, *worker, effects);
         }
         if let Some(RowMenu { row: MenuOf::TaskProject(id) | MenuOf::HeadProject(id), selected, .. }) = &menu {
             if let Some(at) = index.or(*selected) {

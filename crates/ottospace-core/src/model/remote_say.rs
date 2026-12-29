@@ -110,8 +110,7 @@ pub enum Decision {
     Ask { text: String, tasks: Vec<TaskId> },
     /// A setting of ottospace's, `value` as JSON text. Ask's alone, as the next two.
     Setting { key: String, value: String },
-    /// Windows on the desktop opened, placed or tiled.
-    #[serde(skip)]
+    /// Windows on the desktop opened, placed or tiled: `"act":"open","app":"Slack"`.
     Windows(super::ask_bar::Intent),
     /// A command of ottospace's own (`ask_here::command`).
     /// `at`: the pane that had the focus as it was asked; one that closes acts on no other.
@@ -938,7 +937,7 @@ impl Model {
             // As an idea, in the user's words cut short; others, or a no left out, wait for a yes.
             Decision::Todo { text } => !unsure && of_words(text, whole) && (says_no(text) || !says_no(whole)),
             here @ (Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. }) => {
-                !refuses && Self::ask_here_applies(here, whole)
+                !refuses && self.ask_here_applies(here, whole)
             }
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
@@ -1146,7 +1145,7 @@ fn kept_out(name: &str, words: &str) -> bool {
 }
 
 /// A word that says no.
-fn is_no(word: &str) -> bool {
+pub(super) fn is_no(word: &str) -> bool {
     ["not", "no", "never", "don't", "dont", "without", "except"].contains(&word)
 }
 

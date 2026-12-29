@@ -1,6 +1,6 @@
 # Changes: a stacked pull request, main › #683 › #684 › #685 (checked out) › #686,
 # from a stand-in gh. Its heading's base button (`vs #684 ▾`) and the strip; `b`'s menu; the whole stack.
-{"env": {"OTTOSPACE_GH": "{ROOT}/gh"}}
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "-side_rail"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
 {"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}
@@ -21,7 +21,7 @@
 {"until": "repos_bar.0"}
 {"settle": 1500}
 {"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
-{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"cmd": "section", "section": "changes", "as": "user"}
 {"until": "changes_bar.branch", "is": "read"}
 {"settle": 800}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}

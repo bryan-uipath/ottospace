@@ -1917,7 +1917,8 @@ mod tests {
         repos[0].branch = Some("top".into());
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         let (path, name, slug) = (APP.into(), "top".into(), Some("o/app".into()));
-        let branches = vec![crate::prs::Branch { path, name, slug, tracked: false, oid: None, prs: None }];
+        let branches =
+            vec![crate::prs::Branch { path, name, slug, tracked: false, upstream: None, oid: None, prs: None }];
         let prs = vec![pr(1, "low", "main"), pr(2, "top", "low")];
         m.update(Action::SetPrs { repo: APP.into(), branches, prs }.sent_by(Origin::System));
         let answer = |m: &mut Model, files: Vec<File>| {
@@ -2017,7 +2018,8 @@ mod tests {
         commits(&mut m, vec![commit(1, &["a.rs"])]);
         step(&mut m, Step::Commit { id: Some("1".repeat(40)) });
         let (path, name, slug) = (APP.into(), "top".into(), Some("o/app".into()));
-        let branches = vec![crate::prs::Branch { path, name, slug, tracked: false, oid: None, prs: None }];
+        let branches =
+            vec![crate::prs::Branch { path, name, slug, tracked: false, upstream: None, oid: None, prs: None }];
         let prs = vec![crate::prs::Pr { head_ref_oid: oid(5), ..pr(1, "low", "main") }, pr(2, "top", "low")];
         m.update(Action::SetPrs { repo: APP.into(), branches, prs }.sent_by(Origin::System));
         assert_eq!((m.changes[APP].head.clone(), m.rail_commits_asked()), (oid(5), None));

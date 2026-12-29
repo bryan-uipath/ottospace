@@ -193,11 +193,9 @@ impl Model {
         spot().into_iter().collect()
     }
 
-    /// A new comment in viewer `pane` is `of`'s unless told otherwise: another's pull request, and not
-    /// a review list's page, where the agent is asked first.
+    /// A new comment in viewer `pane` is `of`'s unless told otherwise: another's pull request.
     pub(super) fn posts_first(&self, pane: PaneId, of: &Of) -> bool {
         self.posts_to(pane).iter().any(|read| read.of == *of && !read.mine)
-            && self.viewers.get(&pane).is_none_or(|view| view.record.is_none())
     }
 
     /// A comment at `spot` may be posted from viewer `pane`.
@@ -699,9 +697,9 @@ mod tests {
         assert!(m.mark_input.is_none());
     }
 
-    /// Another's pull request read page by page: its comments ask the agent first.
+    /// Another's pull request read page by page: its comments are for it, as in a diff opened alone.
     #[test]
-    fn a_reviews_comment_asks_the_agent_first() {
+    fn a_reviews_comment_is_for_anothers_pull_request() {
         let (mut m, pane) = posts(false);
         let repo =
             crate::repos::Repo { name: "r".into(), path: "/r".into(), branch: Some("fix".into()), worktrees: vec![] };
@@ -709,13 +707,13 @@ mod tests {
         m.update(Action::ReviewOpen { root: Some("/r".into()) });
         let list = m.focused.filter(|id| m.review(*id).is_some()).unwrap();
         m.update(Action::Focus { pane });
-        // Opened from Changes beside the list: no page of it.
-        for (record, to) in [(None, Audience::Pr), (Some("a".to_string()), Audience::Agent)] {
+        // Opened from Changes beside the list, or a page of it.
+        for record in [None, Some("a".to_string())] {
             let view = m.viewers.get_mut(&pane).unwrap();
             (view.opener, view.record) = (Some(list), record);
             write(&mut m, pane, 9, "hm");
             let typed = m.typed_comment(pane).unwrap();
-            assert_eq!((typed.to, m.audiences(pane, typed.id).len()), (to, 3));
+            assert_eq!((typed.to, m.audiences(pane, typed.id).len()), (Audience::Pr, 3));
             keys(&mut m, "escape");
         }
     }

@@ -24,8 +24,9 @@ const ICON: f32 = 32.;
 /// The header keeps this for a workspace's place and title, or the button is its icon alone.
 const HEADER: f32 = 640.;
 
-/// The code view's key, in its own window too.
+/// The code view's keys, in its own window too: its own, and the Changes section's, whose place it takes.
 pub(crate) const CODE_KEY: &str = "cmd-ctrl-c";
+pub(crate) const CHANGES_KEY: &str = "cmd-shift-g";
 
 impl Workspace {
     /// The room the top row's Code button takes of `free`: words and all, only where the header keeps its own.
@@ -45,7 +46,14 @@ impl Workspace {
         cx.notify();
     }
 
-    /// ⌃⌘C: the code view, its files with the keyboard; in its own window, which has it, it closes.
+    /// ⌃⌘C, and ⌘⇧G in place of the Changes section: the user's alone.
+    pub(crate) fn show_code(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User {
+            self.code_key(window, cx);
+        }
+    }
+
+    /// ⌃⌘C or ⌘⇧G: the code view, its files with the keyboard; in its own window, which has it, it closes.
     pub(crate) fn code_key(&mut self, window: &Window, cx: &mut Context<Self>) {
         // Held down, it does not flicker.
         if ottospace_mac::window::key_repeating() {
