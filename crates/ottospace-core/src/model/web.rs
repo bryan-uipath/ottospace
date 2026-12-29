@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Effect, Kind, Model, PaneId};
+use super::{Action, Effect, Kind, Model, PaneId};
 use crate::edit::{Edit, Field};
 use crate::marks::MarkInput;
 use crate::tasks::TaskId;
@@ -344,6 +344,16 @@ impl Model {
         self.mark_input = Some(MarkInput::Address { pane, text });
     }
 
+    /// What ⌘L does on a web page: its address to type, or, typed in already, all of it selected
+    /// again, words kept. None: no page has the keyboard, and ⌘L is the conversation's (`TalkKeys`).
+    pub fn address_key(&self) -> Option<Action> {
+        if matches!(self.mark_input, Some(MarkInput::Address { .. })) && !self.keys {
+            return Some(Action::FieldEdit { edit: Edit::SelectAll });
+        }
+        let pane = self.keyboard_web()?;
+        matches!(self.pane(pane)?.kind, Kind::Web { .. }).then_some(Action::WebAddressEdit { pane })
+    }
+
     /// ↵ in the address: an address goes (`Effect::WebLoad`) and is the pane's; anything else
     /// leaves the field open, as typed, and the toast says why.
     pub(crate) fn web_address_submit(&mut self, pane: PaneId, typed: &str, effects: &mut Vec<Effect>) {
@@ -660,7 +670,7 @@ impl Model {
 mod tests {
     use super::*;
     use crate::layout::Axis;
-    use crate::model::{Action, Origin};
+    use crate::model::Origin;
 
     #[test]
     fn a_pages_picture_fills_a_place_of_its_size_and_is_never_stretched_in_another() {
@@ -844,6 +854,31 @@ mod tests {
         let split = |tree: &crate::layout::Node| term.is_some_and(|term| tree.is_split(term, below, Axis::Down, false));
         assert_eq!((m.panes.len(), m.layout.as_ref().is_some_and(split)), (before + 5, true));
         m.update(Action::MarkCancel);
+    }
+
+    #[test]
+    fn cmd_l_is_the_focused_pages_address_and_the_conversations_elsewhere() {
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        m.update(Action::Focus { pane });
+        let selected = |m: &Model| m.field().map(|(of, f)| (of, f.selected().to_string()));
+        let key = |m: &mut Model| m.address_key().map(|action| m.update(action)).is_some();
+        assert!(key(&mut m));
+        assert_eq!(selected(&m), Some(("address", "https://example.com/a".into())));
+        // Again, the words typed so far: kept, all selected.
+        m.update(Action::FieldEdit { edit: Edit::Insert("example.org".into()) });
+        assert_eq!(selected(&m), Some(("address", String::new())));
+        assert!(key(&mut m));
+        assert_eq!(selected(&m), Some(("address", "example.org".into())));
+        m.update(Action::MarkCancel);
+        // The key reference over the page, its DevTools or a terminal: not the address.
+        m.update(Action::ToggleKeys);
+        assert_eq!(m.address_key(), None);
+        m.update(Action::ToggleKeys);
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.address_key(), None);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        assert_eq!(m.address_key(), None);
     }
 
     #[test]
