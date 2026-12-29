@@ -18577,3 +18577,20 @@ fn a_call_members_end_leaves_no_keyboard_behind() {
     ])
     .unwrap();
 }
+
+/// An app entered while its capture was marked, that capture then removed: the box took the keys, the app still live
+/// (seed 80).
+#[test]
+fn a_box_whose_last_capture_goes_takes_the_keys_from_the_live_app() {
+    let window = Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() };
+    let word = "k3f9a2c41b7d".into();
+    replay(&[
+        Action::Open { kind: window, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart { pane: None, draft: "d1".into(), word, facts: vec![], images: true }
+            .sent_by(Origin::User),
+        Action::Enter { pane: 1 }.sent_by(Origin::User),
+        Action::CaptureRemove { material: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
