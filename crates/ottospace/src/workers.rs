@@ -1501,6 +1501,7 @@ impl Workspace {
                     "disk": up.and_then(|v| v.disk).map(|(free, total)| serde_json::json!({"free": free, "total": total})),
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
+                    "repos_open": self.model.repos_open(w.id, None),
                     "tasks": tasks,
                     "counts": self.model.machine_counts(w.id),
                     "worktrees": self.trees_state(w.id),
@@ -1525,7 +1526,7 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// A worker's worktrees in the state, once its row was opened.
+    /// A worker's worktrees in the state, once its Repos were opened.
     fn trees_state(&self, worker: WorkerId) -> serde_json::Value {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let Some(trees) = self.model.trees.get(&worker).filter(|_| test) else { return serde_json::Value::Null };

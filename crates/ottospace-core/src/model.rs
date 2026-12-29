@@ -1788,6 +1788,12 @@ pub enum Action {
     MachineOpen {
         worker: crate::workers::WorkerId,
     },
+    /// The user's click on a machine's Repos (`repo` none: the repositories in it), or on one of those (its
+    /// worktrees): shown, or hidden again.
+    MachineRepos {
+        worker: crate::workers::WorkerId,
+        repo: Option<String>,
+    },
     /// The user's check or uncheck of a network interface under Trusted networks: workers reach
     /// this Mac on it (`workers.interfaces`, written to `settings.json`).
     MachinesReach {
@@ -5057,6 +5063,7 @@ impl Action {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
@@ -5480,6 +5487,7 @@ impl Action {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
@@ -8099,7 +8107,10 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
-    /// The worktrees on each, once its row was opened.
+    /// Those whose Repos are open (none), and which repositories in it are.
+    #[serde(skip)]
+    pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
+    /// The worktrees on each, once its Repos were opened.
     #[serde(skip)]
     pub trees: std::collections::BTreeMap<crate::workers::WorkerId, trees::Trees>,
     /// The dispatcher's tasks on their way to be filed for Ask (`Effect::AskFile`, `AskRouted`): the
@@ -8765,6 +8776,7 @@ impl Default for Model {
             pairing: None,
             hosts: Default::default(),
             machines_open: Vec::new(),
+            machine_repos_open: Vec::new(),
             trees: Default::default(),
             ask_routes: Vec::new(),
             here_load: (None, None),
@@ -14032,6 +14044,7 @@ impl Model {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
@@ -20319,6 +20332,7 @@ mod tests {
         Action::MachinesPairConfirm,
         Action::MachinesPairCancel,
         Action::MachineOpen { .. },
+        Action::MachineRepos { .. },
         Action::MachinesReach { .. },
         Action::HostsRead { .. },
         Action::HostsSaid { .. },
@@ -21174,6 +21188,7 @@ mod tests {
             Action::MachinesPairConfirm,
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
+            Action::MachineRepos { worker: crate::workers::WorkerId(1), repo: None },
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::HostsRead { provider: "p".into() },
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
@@ -22374,6 +22389,7 @@ mod tests {
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
+                    | Action::MachineRepos { .. }
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
@@ -34074,6 +34090,7 @@ mod tests {
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
+                    | Action::MachineRepos { .. }
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }

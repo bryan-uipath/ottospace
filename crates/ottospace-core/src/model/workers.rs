@@ -15,6 +15,7 @@ impl Model {
     fn prune_open(&mut self) {
         let here: Vec<WorkerId> = self.workers.iter().map(|w| w.id).collect();
         self.machines_open.retain(|id| here.contains(id));
+        self.machine_repos_open.retain(|(id, _)| here.contains(id));
         self.trees.retain(|id, _| here.contains(id));
     }
 
@@ -281,9 +282,9 @@ impl Model {
                     self.machines_open.retain(|w| *w != worker);
                 } else if self.workers.iter().any(|w| w.id == worker) {
                     self.machines_open.push(worker);
-                    self.read_trees(worker, effects);
                 }
             }
+            Action::MachineRepos { worker, repo } => self.fold_repos(worker, repo, effects),
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
             Action::WorkerSaid { worker, said } => {
