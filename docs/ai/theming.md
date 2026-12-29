@@ -23,7 +23,7 @@ supported later. This note is colour themes alone: no extension code runs, no ic
 | Surface | Its colours | Follows `theme.rs`? |
 |---|---|---|
 | Native UI | `theme::X`: 1,337 colour uses in 75 files, 978 of them exactly `rgb(theme::X)` | yes |
-| Its exceptions | hex in `city_gpu.rs`, `city.rs`, `curtain.rs`, `viewer.rs` (`FLOOR`, `ONLY_ME`), `bug.rs`, `comment.rs`, `finish.rs` (`DONE`), `progress.rs`; 22 `black()`/`white()` veils and shadows | no |
+| Its exceptions | hex in `boxes_gpu.rs`, `city_gpu.rs`, `city.rs`, `curtain.rs`, `viewer.rs` (`FLOOR`, `ONLY_ME`), `bug.rs`, `comment.rs`, `finish.rs` (`DONE`), `progress.rs`; 22 `black()`/`white()` veils and shadows | no |
 | Terminal | text, ground and 16 ANSI colours from the `Theme` (slice 4); the 256 cube is xterm's | yes |
 | Code | `highlight::colour`: 11 `Token`s onto UI tokens, e.g. a keyword is `VISUAL` | yes, by look |
 | Conversation page | variables from the `Theme` (`chat_page::theme_vars`, slice 3) and mixes of them; was 122 literals, its brand `#22d3ee`, the app's `#00b8db` | yes |

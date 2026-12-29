@@ -310,8 +310,9 @@ impl Boxes {
         scene.camera.ok_or_else(|| "no camera".into())
     }
 
-    /// `scene`'s boxes and quads as a picture `height` pixels high draws them, seen from `camera`.
-    pub(crate) fn shown(&self, scene: &Scene, camera: &Camera, height: u32, synthwave: bool) -> Shown {
+    /// `scene`'s boxes and quads as a picture `height` pixels high draws them.
+    pub(crate) fn shown(&self, scene: &Scene, look: &Look, height: u32) -> Shown {
+        let camera = &look.camera;
         // The solid boxes first; then the glass ones, the farthest first, each over what is behind
         // it. Each as made once (`Boxes`), standing where the scene has it (a lit one's line of
         // sight may cut others down).
@@ -392,7 +393,7 @@ impl Boxes {
         }));
         let count = (solid.len() + perches.len()) as u32;
         let instances = (solid.iter().map(placed)).chain(perches).chain(clear.iter().map(placed)).collect();
-        Shown { instances, solid: count, quads: standing(scene, synthwave) }
+        Shown { instances, solid: count, quads: standing(scene, look.synthwave) }
     }
 }
 
@@ -432,9 +433,8 @@ impl Gpu {
         synthwave: bool,
         labels: &[Label],
     ) -> Result<Picture, String> {
-        let camera = boxes.camera_of(scene)?;
-        let look = Look { camera, rise, synthwave, labels };
-        self.present(surface, &look, |height| boxes.shown(scene, &camera, height, synthwave))
+        let look = Look { camera: boxes.camera_of(scene)?, rise, synthwave, labels };
+        self.present(surface, &look, |height| boxes.shown(scene, &look, height))
     }
 
     /// `render`, of `scene`'s boxes as made already (`Boxes::new`): a camera move's picture.
@@ -448,9 +448,8 @@ impl Gpu {
         synthwave: bool,
         labels: &[Label],
     ) -> Result<Picture, String> {
-        let camera = boxes.camera_of(scene)?;
-        let look = Look { camera, rise, synthwave, labels };
-        self.picture(&look, width, height, |height| boxes.shown(scene, &camera, height, synthwave))
+        let look = Look { camera: boxes.camera_of(scene)?, rise, synthwave, labels };
+        self.picture(&look, width, height, |height| boxes.shown(scene, &look, height))
     }
 }
 

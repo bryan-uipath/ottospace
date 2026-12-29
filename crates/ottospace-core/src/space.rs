@@ -6,7 +6,7 @@
 pub(crate) const WIDE: f32 = 1.6;
 /// The camera looks down this much (degrees) and from this side of the plan (degrees from its
 /// front, toward its left), with this vertical field of view.
-pub(crate) const PITCH: f32 = 38.;
+const PITCH: f32 = 38.;
 pub(crate) const YAW: f32 = 34.;
 const FOV: f32 = 30.;
 /// Room kept round the city in the picture, a share of each side.
@@ -33,8 +33,8 @@ impl Solid {
         [(self.min[0] + self.max[0]) / 2., self.max[1], (self.min[2] + self.max[2]) / 2.]
     }
 
-    pub(crate) fn corners(&self) -> impl Iterator<Item = [f32; 3]> + '_ {
-        (0..8).map(|i| {
+    pub(crate) fn corners(self) -> impl Iterator<Item = [f32; 3]> + Clone {
+        (0..8).map(move |i| {
             let pick = |axis: usize| if i >> axis & 1 == 0 { self.min[axis] } else { self.max[axis] };
             [pick(0), pick(1), pick(2)]
         })
@@ -242,6 +242,68 @@ impl Fit {
         let (near, far) = (distance / 50., distance + 4.);
         Camera { eye, target, fov: FOV.to_radians(), aspect, near, far, shift }
     }
+
+    /// The fitted view of what `all` bounds in a picture `aspect` wide to 1 tall: looking down `PITCH` from
+    /// `YAW` off the plan's front, as near as leaves `MARGIN` round it, and `room` (shares of
+    /// the height) clear over the top and bottom: a tall tab's hints, the new-task box.
+    pub(crate) fn around(all: Solid, aspect: f32, lower: f32, [head, foot]: [f32; 2]) -> Option<Fit> {
+        if aspect.is_nan() || aspect <= 0. {
+            return None;
+        }
+        let (lo, hi) = (all.min, all.max);
+        let target = [(lo[0] + hi[0]) / 2., 0., (lo[2] + hi[2]) / 2.];
+        let at = |distance: f32| Fit { distance, target, lower }.camera(&View::default(), aspect);
+        let fits = |camera: &Camera| {
+            all.corners().all(|p| {
+                camera.project(p).is_some_and(|(x, y)| {
+                    (MARGIN..=1. - MARGIN).contains(&x) && (MARGIN + head..=1. - MARGIN - foot).contains(&y)
+                })
+            })
+        };
+        // Nearer frames tighter: the nearest distance that still fits.
+        // Far enough for any shape: a very narrow picture needs the camera far back.
+        let (mut near, mut far) = (0.01f32, 100f32);
+        while !fits(&at(far)) {
+            if far > 1e6 {
+                return None;
+            }
+            (near, far) = (far, far * 4.);
+        }
+        for _ in 0..40 {
+            let mid = (near + far) / 2.;
+            if fits(&at(mid)) { far = mid } else { near = mid }
+        }
+        Some(Fit { distance: far, target, lower })
+    }
+
+    /// `self` at the least distance from which every one of `corners` is inside its margins, at each of
+    /// 24 turns all round. A corner's place in the picture is over its depth, so each asks one distance.
+    pub(crate) fn closest(
+        self,
+        corners: impl Iterator<Item = [f32; 3]> + Clone,
+        aspect: f32,
+        [head, foot]: [f32; 2],
+    ) -> Option<Fit> {
+        let tall = 1. / (FOV.to_radians() / 2.).tan();
+        let mut distance = 0f32;
+        for turn in 0..24 {
+            let camera = self.camera(&View { yaw: YAW + turn as f32 * 15., ..View::default() }, aspect);
+            let (right, up, forward) = camera.axes();
+            // How far from the middle a corner may be, as shares of half the picture: down, up.
+            let end = |y: f32| 1. - 2. * y + 2. * camera.shift;
+            let (down, above) = (end(1. - MARGIN - foot), end(MARGIN + head));
+            if down >= 0. || above <= 0. {
+                return None;
+            }
+            for p in corners.clone() {
+                let p = sub(p, self.target);
+                let (x, y) = (tall / aspect * dot(p, right).abs() / (1. - 2. * MARGIN), tall * dot(p, up));
+                let depth = x.max(y / if y > 0. { above } else { down });
+                distance = distance.max(depth - dot(p, forward));
+            }
+        }
+        (distance > 0.).then_some(Fit { distance, ..self })
+    }
 }
 
 pub(crate) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -315,77 +377,7 @@ impl Camera {
         let (x1, y1) = points.iter().fold((f32::MIN, f32::MIN), |(x, y), p| (x.max(p.0), y.max(p.1)));
         Some([x0, y0, x1 - x0, y1 - y0])
     }
-}
 
-impl Fit {
-    /// The fitted view of what `all` bounds in a picture `aspect` wide to 1 tall: looking down `PITCH` from
-    /// `YAW` off the plan's front, as near as leaves `MARGIN` round it, and `room` (shares of
-    /// the height) clear over the top and bottom: a tall tab's hints, the new-task box.
-    pub(crate) fn around(all: Solid, aspect: f32, lower: f32, [head, foot]: [f32; 2]) -> Option<Fit> {
-        if aspect.is_nan() || aspect <= 0. {
-            return None;
-        }
-        let (lo, hi) = (all.min, all.max);
-        let target = [(lo[0] + hi[0]) / 2., 0., (lo[2] + hi[2]) / 2.];
-        let at = |distance: f32| Fit { distance, target, lower }.camera(&View::default(), aspect);
-        let fits = |camera: &Camera| {
-            all.corners().all(|p| {
-                camera.project(p).is_some_and(|(x, y)| {
-                    (MARGIN..=1. - MARGIN).contains(&x) && (MARGIN + head..=1. - MARGIN - foot).contains(&y)
-                })
-            })
-        };
-        // Nearer frames tighter: the nearest distance that still fits.
-        // Far enough for any shape: a very narrow picture needs the camera far back.
-        let (mut near, mut far) = (0.01f32, 100f32);
-        while !fits(&at(far)) {
-            if far > 1e6 {
-                return None;
-            }
-            (near, far) = (far, far * 4.);
-        }
-        for _ in 0..40 {
-            let mid = (near + far) / 2.;
-            if fits(&at(mid)) { far = mid } else { near = mid }
-        }
-        Some(Fit { distance: far, target, lower })
-    }
-
-    /// `self` at the least distance from which every one of `corners` is inside its margins, at each of
-    /// 24 turns all round. A corner's place in the picture is over its depth, so each asks one distance.
-    pub(crate) fn closest(self, corners: &[[f32; 3]], aspect: f32, [head, foot]: [f32; 2]) -> Option<Fit> {
-        let tall = 1. / (FOV.to_radians() / 2.).tan();
-        let mut distance = 0f32;
-        for turn in 0..24 {
-            let camera = self.camera(&View { yaw: YAW + turn as f32 * 15., ..View::default() }, aspect);
-            let (right, up, forward) = camera.axes();
-            // How far from the middle a corner may be, as shares of half the picture: down, up.
-            let end = |y: f32| 1. - 2. * y + 2. * camera.shift;
-            let (down, above) = (end(1. - MARGIN - foot), end(MARGIN + head));
-            if down >= 0. || above <= 0. {
-                return None;
-            }
-            for &p in corners {
-                let p = sub(p, self.target);
-                let (x, y) = (tall / aspect * dot(p, right).abs() / (1. - 2. * MARGIN), tall * dot(p, up));
-                let depth = x.max(y / if y > 0. { above } else { down });
-                distance = distance.max(depth - dot(p, forward));
-            }
-        }
-        (distance > 0.).then_some(Fit { distance, ..self })
-    }
-}
-
-/// How far below the picture's middle the city's is (`lower`), its middle `middle` of the way
-/// down the room between `head` and `foot` (shares of the height kept clear), and that room. Both
-/// together keep at most 0.8, the head first: the city always has somewhere to stand.
-pub fn framed(middle: f32, head: f32, foot: f32) -> (f32, [f32; 2]) {
-    let head = head.clamp(0., 0.8);
-    let foot = foot.clamp(0., 0.8 - head);
-    (head + middle * (1. - head - foot) - 0.5, [head, foot])
-}
-
-impl Camera {
     /// The ray from the eye through a point of the picture (shares of it, 0,0 top left): its
     /// direction, not of unit length.
     pub(crate) fn ray(&self, x: f32, y: f32) -> [f32; 3] {
@@ -402,4 +394,13 @@ impl Camera {
         let t = (self.target[1] - self.eye[1]) / d[1];
         (d[1] < 0. && t.is_finite()).then(|| [self.eye[0] + d[0] * t, self.eye[2] + d[2] * t])
     }
+}
+
+/// How far below the picture's middle the city's is (`lower`), its middle `middle` of the way
+/// down the room between `head` and `foot` (shares of the height kept clear), and that room. Both
+/// together keep at most 0.8, the head first: the city always has somewhere to stand.
+pub fn framed(middle: f32, head: f32, foot: f32) -> (f32, [f32; 2]) {
+    let head = head.clamp(0., 0.8);
+    let foot = foot.clamp(0., 0.8 - head);
+    (head + middle * (1. - head - foot) - 0.5, [head, foot])
 }

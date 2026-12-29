@@ -309,8 +309,8 @@ impl Layout {
     /// The same city as near as all of it stays in the picture whichever way it turns: by its own boxes,
     /// where the fitted view keeps the corners of the box round them all, mostly empty.
     pub fn close(self) -> Layout {
-        let corners: Vec<_> = self.blocks.iter().flat_map(|b| Solid::from(b).corners().collect::<Vec<_>>()).collect();
-        let fit = self.fit.and_then(|fit| fit.closest(&corners, self.aspect, self.room)).or(self.fit);
+        let corners = self.blocks.iter().flat_map(|b| Solid::from(b).corners());
+        let fit = self.fit.and_then(|fit| fit.closest(corners, self.aspect, self.room)).or(self.fit);
         Layout { fit, ..self }
     }
 

@@ -19,7 +19,7 @@ pub struct Picture {
     pub copy_us: u64,
     /// Before the GPU: its boxes, buffers and textures made.
     pub prep_us: u64,
-    /// Of it: the boxes' instances ordered and placed, and textures and buffers made.
+    /// Of it: the boxes' instances (and quads) ordered and placed, and textures and buffers made.
     pub boxes_us: u64,
     pub alloc_us: u64,
 }
@@ -380,7 +380,7 @@ pub(crate) fn on_ground(hex: u32) -> u32 {
     ottospace_core::palette::on_ground(hex, crate::look::on_dark::hex(theme::BACKGROUND))
 }
 
-/// A live layer gave no drawable this time (`render_into`): not a failure of the picture.
+/// A live layer gave no drawable this time (`Gpu::present`): not a failure of the picture.
 pub(crate) const NO_DRAWABLE: &str = "no drawable";
 
 /// The device kept between pictures.
@@ -772,7 +772,7 @@ impl Gpu {
     }
 
     /// A surface over a live layer's `CAMetalLayer` (`ottospace_mac::live_layer`), to draw to
-    /// with `render_into`.
+    /// with `present`.
     ///
     /// # Safety
     /// `layer` is a `CAMetalLayer` that outlives the surface.
@@ -1094,10 +1094,7 @@ mod tests {
         let size = wgpu::Extent3d { width: 320, height: 200, depth_or_array_layers: 1 };
         let drawable = texture(&gpu.device, size, FORMAT, 1, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let view = drawable.create_view(&Default::default());
-        gpu.checked(|| {
-            gpu.draw(&look, 320, 200, Some(&view), |height| boxes.shown(&scene, &look.camera, height, false))
-        })
-        .unwrap();
+        gpu.checked(|| gpu.draw(&look, 320, 200, Some(&view), |height| boxes.shown(&scene, &look, height))).unwrap();
         assert!(gpu.kept.borrow().targets.as_ref().is_some_and(|t| t.back.is_none()), "a read back was made");
         let read = gpu.render_boxes(&scene, &boxes, 320, 200, 1., false, &[]).unwrap();
         assert!(gpu.kept.borrow().targets.as_ref().is_some_and(|t| t.back.is_some()));

@@ -252,7 +252,7 @@ again paints its city at once, with no rise. `scripts/bench`: `city_2000_ms`, `c
 ## The camera (built by the user's pointer, slice 7; following navigation proposed)
 
 Built (the owner, 2026-11-20: "rotate, zoom in / out, and move (i.e. hold the scroll wheel and
-drag)"): the view is the core's (`scene::View`: yaw, pitch, zoom as a share of the fitted
+drag)"): the view is the core's (`space::View`: yaw, pitch, zoom as a share of the fitted
 distance, the point looked at moved over the plan), one per checkout (`Model::city_view`), kept
 in the layout file (`layout.json`'s `cameras`, a moved one only) so a restart shows it as left,
 moved by `Action::CityCamera` from the user only (a client's is refused), clamped (pitch 12° to
