@@ -1204,8 +1204,6 @@ pub(super) mod tests {
             moved: vec![],
         };
         m.update(Action::ViewerRead { pane: id, path: "/code/app/a.rs".into(), read }.sent_by(Origin::System));
-        // As opened from a file: on a review list's page the agent is asked first.
-        m.viewers.get_mut(&id).unwrap().record = None;
         let write = |m: &mut Model, row: u32, prs: &[u32]| {
             m.viewers.get_mut(&id).unwrap().select = Some([row; 2]);
             keys(m, &["c"]);

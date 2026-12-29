@@ -2604,7 +2604,7 @@ fn review_lists_a_checkouts_change_from_its_pull_requests_base_and_opens_each_di
 
 /// A review's first page is its pull request's description, read by a stand-in gh: ↵ draws it beside the
 /// list; Space reads it and turns to the first file; its box in the list clears it. Its words are never in the state.
-/// On that file a comment for the agent, made a note, is written up for the pull request.
+/// On that file a comment for the pull request, made a note, is written up for it.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_review_starts_with_its_pull_requests_description() {
@@ -2684,7 +2684,7 @@ fn a_review_starts_with_its_pull_requests_description() {
         (s["state"]["viewers"][page.to_string()]["read"]["status"] == "diff").then_some(())
     });
     assert_eq!(row(&otto), Some(json!(true)));
-    // Another's pull request, yet its comment asks the agent first; ⇥ a note; `gp` writes that up for it.
+    // Another's pull request: its comment is for it first; ⇥ the agent, then a note; `gp` writes that up for it.
     // `c` alone: on the change the diff opened at.
     otto.user_key("c w h y enter");
     let kept = |want: Value| {
@@ -2694,6 +2694,8 @@ fn a_review_starts_with_its_pull_requests_description() {
             (json!(to) == want).then_some(())
         })
     };
+    kept(json!(["pr"]));
+    otto.user_key("tab");
     kept(json!(["agent"]));
     otto.user_key("tab");
     kept(json!(["me"]));
@@ -42024,7 +42026,8 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     otto.wait_for("both pull requests", |o| {
         view(&look(o)).filter(|view| view["threads"]["pr"].is_array() && view["threads"]["pr_next"].is_array())
     });
-    otto.user_key("tab tab F I R S T enter");
+    // Begun again: who it starts for is known now.
+    otto.user_key("escape g g / o n e enter g m F I R S T enter");
     let to = otto.wait_for("who it is for", |o| {
         view(&look(o)).filter(|view| view["threads"]["to"].is_array()).map(|view| view["threads"]["to"].clone())
     });
@@ -42035,7 +42038,7 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     };
     // Kept, a click on who it is for is ⇥: #684, whose file has it a line lower. Another, left as #683's.
     otto.user_click(centre(&to));
-    otto.user_key("escape g g / t h r e e enter g m tab tab S E C O N D enter escape");
+    otto.user_key("escape g g / t h r e e enter g m S E C O N D enter escape");
     assert_eq!(kept(&otto).len(), 2);
     // One question; then a review each, the bottom one first.
     let button = otto.wait_for("Submit reviews", |o| {
