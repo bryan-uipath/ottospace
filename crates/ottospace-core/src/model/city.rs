@@ -1610,6 +1610,7 @@ impl Model {
         if at == At::Rail {
             // A strip is between commits: its file's committed diff.
             let area = self.rail_area(id).filter(|_| hunk.is_none()).unwrap_or(crate::changes::Area::Branch);
+            self.rail_rows_clicked();
             return self.rail_file(area, id, hunk);
         }
         let Some(base) = self.city_base(at, id) else { return };
