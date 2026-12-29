@@ -38,7 +38,7 @@
 {"shot":"sent"}
 {"cmd":"ask_bar","text":"tell it to keep the return path"}
 {"until":"ask_rects.slip.step","is":"held"}
-{"until":"state.tasks.list.2.state","is":"needs_you"}
+{"until":"state.tasks.list.2.state","is":"needs_you","timeout_ms":45000}
 {"settle":1200}
 {"shot":"held"}
 {"click":"chat-dispatch:2:send"}
@@ -47,7 +47,7 @@
 {"shot":"sent_its"}
 {"cmd":"ask_bar","text":"ask it to stop"}
 {"until":"ask_rects.slip.step","is":"held"}
-{"until":"state.tasks.list.3.state","is":"needs_you"}
+{"until":"state.tasks.list.3.state","is":"needs_you","timeout_ms":45000}
 {"settle":600}
 {"click":"chat-dispatch:2:drop"}
 {"settle":1200}

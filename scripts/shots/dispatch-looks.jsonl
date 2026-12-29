@@ -24,6 +24,6 @@
 {"until":"drawer.page.rows.says","is":2}
 {"until":"drawer.page.ready","is":true}
 {"cmd":"ask_bar","text":"tell the one about the crate to finish"}
-{"until":"drawer.page.dispatched.0.held","is":true}
+{"until":"drawer.page.dispatched.0.held","is":true,"timeout_ms":45000}
 {"settle":1200}
 {"shot":"block"}
