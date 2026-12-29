@@ -11,7 +11,7 @@ use crate::features::Feature;
 use crate::viewer::{Lang, Viewer, lang_of};
 
 pub(crate) const USERS_ALONE: &str = "only the user asks a language server, or turns one on";
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what a language server said";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what a language server said";
 /// The most servers at once: each may hold gigabytes. The least lately used goes.
 const MOST: usize = 2;
 /// How long one runs on with no file of its repository open.
