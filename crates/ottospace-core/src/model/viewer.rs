@@ -963,6 +963,7 @@ impl Model {
         }
         if view.top != was {
             effects.push(Effect::ViewerScroll { pane, top: view.top });
+            self.hover_follows(pane);
         }
     }
 

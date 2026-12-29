@@ -21,10 +21,10 @@ use ottospace_lsp::server::Server;
 use serde_json::json;
 
 use crate::Workspace;
+use crate::commands::lit_text;
 use crate::conversation::{Links, bare_code};
 use crate::look::rgb;
 use crate::markdown::{self, Block};
-use crate::new_task::matched_letters;
 
 /// The hover's widest and tallest, in points.
 const WIDEST: f32 = 560.;
@@ -39,8 +39,8 @@ struct Running {
     folders: Vec<PathBuf>,
     /// What it has open.
     files: BTreeMap<String, Revision>,
-    /// The question it is on: its number for it, and the model's.
-    asked: Option<(u64, u64, Want)>,
+    /// The question it is on: its number for it, the model's, and where.
+    asked: Option<(u64, u64, Want, Position)>,
     /// Why it cannot be spoken to, said once it has ended.
     broken: Option<String>,
 }
@@ -92,10 +92,13 @@ fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
     Spot { file: file.to_string(), line, column, utf16 }
 }
 
-/// What a completion's answer offers in `file`.
-fn offers(answer: &serde_json::Value, file: &str, utf16: bool) -> Vec<Offer> {
+/// What a completion's answer offers in `file`, asked at `asked`.
+fn offers(answer: &serde_json::Value, file: &str, asked: Position, utf16: bool) -> Vec<Offer> {
     let offer = |c: Completion| Offer {
-        from: c.from.map(|at| spot_of(file, at, utf16)),
+        from: c.over.map(|[from, _]| spot_of(file, from, utf16)),
+        past: (c.over.filter(|[_, to]| to.line == asked.line))
+            .and_then(|[_, to]| u32::try_from(to.character.saturating_sub(asked.character)).ok())
+            .unwrap_or(0),
         label: c.label,
         kind: c.kind,
         detail: c.detail,
@@ -159,7 +162,7 @@ impl Running {
             Want::Definition => "textDocument/definition",
             Want::Completion => "textDocument/completion",
         };
-        self.asked = self.server.ask(method, params).map(|id| (id, question.ask, question.want));
+        self.asked = self.server.ask(method, params).map(|id| (id, question.ask, question.want, at));
         self.asked.is_some()
     }
 }
@@ -222,7 +225,9 @@ impl Workspace {
             while let Ok(event) = running.server.events().try_recv() {
                 match event {
                     Event::Answer { id, result } => {
-                        let Some((_, ask, want)) = running.asked.take_if(|(asked, ..)| *asked == id) else { continue };
+                        let Some((_, ask, want, at)) = running.asked.take_if(|(asked, ..)| *asked == id) else {
+                            continue;
+                        };
                         let result = result.map_err(|why| why.text().to_string());
                         let utf16 = running.server.encoding() == Some(Encoding::Utf16);
                         steps.push(match want {
@@ -230,7 +235,7 @@ impl Workspace {
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
                             Want::Completion => {
                                 let file = self.model.language_hover().map_or("", |hover| &hover.file);
-                                Step::Offered { ask, said: result.map(|said| offers(&said, file, utf16)) }
+                                Step::Offered { ask, said: result.map(|said| offers(&said, file, at, utf16)) }
                             }
                         });
                     }
@@ -260,10 +265,12 @@ impl Workspace {
         }
     }
 
-    /// The rows of the completion list on show, `MAX_ROWS` around the highlighted one: ↑ ↓ bring the rest.
-    fn completion_rows(&self, list: &Listed, cx: &mut Context<Self>) -> Div {
-        let from = list.selected.saturating_sub(MAX_ROWS - 1);
-        let rows = list.rows.iter().enumerate().skip(from).take(MAX_ROWS).map(|(at, row)| {
+    /// The rows of the completion list on show, as many as `room` has around the highlighted one: ↑ ↓ bring the rest.
+    fn completion_rows(&self, list: &Listed, room: f32, cx: &mut Context<Self>) -> Div {
+        // One is the note's.
+        let most = MAX_ROWS.min((room / ROW) as usize - 1).max(1);
+        let from = list.selected.saturating_sub(most - 1);
+        let rows = list.rows.iter().enumerate().skip(from).take(most).map(|(at, row)| {
             let take = cx.listener(move |this: &mut Self, _: &MouseDownEvent, window, cx| {
                 this.dispatch(Action::Language(Step::Take { row: at }), this.input, window, cx);
                 cx.stop_propagation();
@@ -289,11 +296,11 @@ impl Workspace {
                         .min_w_0()
                         .overflow_hidden()
                         .font_family(crate::terminal::font_family())
-                        .children(matched_letters(&row.offer.label, &row.matched)),
+                        .child(lit_text(&row.offer.label, &row.matched, None).w_full()),
                 )
                 .child(div().flex_none().max_w(px(LIST / 2.)).truncate().text_color(rgb(theme::MUTED)).child(said))
         });
-        let more = list.rows.len().saturating_sub(MAX_ROWS);
+        let more = list.rows.len().saturating_sub(most);
         let note = (more > 0).then(|| {
             div()
                 .h(px(ROW))
@@ -311,6 +318,9 @@ impl Workspace {
         let hover = self.model.language_hover().filter(|hover| hover.pane == id)?;
         let view = self.viewers.get(&id)?;
         let (caret, area) = (view.caret_at.get()?, view.handle().bounds());
+        let over = caret.center().y > area.center().y;
+        let room = if over { caret.top() - area.top() } else { area.bottom() - caret.bottom() } - px(4.);
+        let tallest = room.min(px(TALLEST)).max(px(60.));
         let list = self.model.completions();
         let words = |text: String| div().text_color(rgb(theme::MUTED)).child(text);
         let body = match &hover.shows {
@@ -321,7 +331,7 @@ impl Workspace {
             Shows::Nothing if hover.want == Want::Definition => words("No definition found.".into()),
             Shows::Nothing if hover.want == Want::Completion => words("Nothing finishes this.".into()),
             Shows::Nothing => words("Nothing is known here.".into()),
-            Shows::Offers(_) => self.completion_rows(list.as_ref()?, cx),
+            Shows::Offers(_) => self.completion_rows(list.as_ref()?, f32::from(tallest) - 10., cx),
             Shows::Failed(why) => words(format!("TypeScript's server: {}", clean(why))),
             Shows::Trust { repo } => {
                 let name = Path::new(repo).file_name().unwrap_or_default().to_string_lossy();
@@ -355,16 +365,13 @@ impl Workspace {
                 div().flex().flex_col().gap_2().children(drawn.collect::<Vec<_>>())
             }
         };
-        let over = caret.center().y > area.center().y;
         // The list's names hang under their word's start (9: their inset): it does not move as that is typed on.
-        let typed = list.as_ref().map_or(0, |list| list.typed.chars().count());
-        let inset = if list.is_some() { 9. } else { 0. };
-        let left = (caret.left() - px(typed as f32 * crate::viewer::cell(cx) + inset)).max(area.left());
+        let inset = list.as_ref().map_or(0., |list| view.width_of(list.typed, cx) + 9.);
+        let left = (caret.left() - px(inset)).max(area.left());
         let (corner, at) = match over {
             true => (Corner::BottomLeft, point(left, caret.top() - px(4.))),
             false => (Corner::TopLeft, point(left, caret.bottom() + px(4.))),
         };
-        let room = if over { at.y - area.top() } else { area.bottom() - at.y };
         let close = cx.listener(|this: &mut Self, _: &MouseDownEvent, window, cx| {
             this.dispatch(Action::Language(Step::Close), this.input, window, cx);
             cx.notify();
@@ -373,7 +380,7 @@ impl Workspace {
             .id("language-hover")
             .relative()
             .max_w(px(WIDEST).min(area.size.width - px(16.)))
-            .max_h(room.min(px(TALLEST)).max(px(60.)))
+            .max_h(tallest)
             .overflow_y_scroll()
             .when(list.is_none(), |d| d.p_2())
             .text_sm()
@@ -395,7 +402,7 @@ impl Workspace {
             Shows::Offers(_) => {
                 let list = self.model.completions();
                 let labels = |list: &Listed| list.rows.iter().map(|row| row.offer.label.clone()).collect::<Vec<_>>();
-                json!({ "offers": list.as_ref().map(labels), "selected": list.as_ref().map(|list| list.selected) })
+                json!({ "offers": list.as_ref().map(labels) })
             }
             shows => json!(format!("{shows:?}").to_lowercase()),
         });

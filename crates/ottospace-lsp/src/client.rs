@@ -148,41 +148,16 @@ pub struct Completion {
     /// What is typed is matched with this.
     pub filter: String,
     pub text: String,
-    /// Where `text` goes from, if not the word's start.
-    pub from: Option<Position>,
+    /// What `text` takes the place of, if not the word up to the caret.
+    pub over: Option<[Position; 2]>,
 }
 
 /// The most of a completion's answer that is kept.
 const OFFERS: usize = 10_000;
 
 /// A `CompletionItemKind`, by its number less one.
-const KINDS: [&str; 25] = [
-    "text",
-    "method",
-    "function",
-    "constructor",
-    "field",
-    "variable",
-    "class",
-    "interface",
-    "module",
-    "property",
-    "unit",
-    "value",
-    "enum",
-    "keyword",
-    "snippet",
-    "color",
-    "file",
-    "reference",
-    "folder",
-    "member",
-    "constant",
-    "struct",
-    "event",
-    "operator",
-    "type",
-];
+const KINDS: &str = "text method function constructor field variable class interface module property unit value enum \
+    keyword snippet color file reference folder member constant struct event operator type";
 
 /// A `textDocument/completion` answer's, in the server's order. Left out: what needs more than its own text (an
 /// import elsewhere in the file, a snippet's stops), and one of several lines or with a control character.
@@ -198,16 +173,20 @@ pub fn completions(answer: &Value) -> Vec<Completion> {
         let label = text(item, "label")?;
         let edit = &item["textEdit"];
         let typed = text(edit, "newText").or_else(|| text(item, "insertText")).unwrap_or_else(|| label.clone());
+        // Of two, the one that leaves what follows the caret.
+        let range = edit.get("insert").unwrap_or(&edit["range"]);
         let plain = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
         if imports || edits || item["insertTextFormat"] == 2 || !plain(&label) || !plain(&typed) {
             return None;
         }
-        let kind = item["kind"].as_u64().and_then(|kind| KINDS.get(usize::try_from(kind).ok()?.checked_sub(1)?));
+        let kind = item["kind"]
+            .as_u64()
+            .and_then(|kind| KINDS.split_whitespace().nth(usize::try_from(kind).ok()?.checked_sub(1)?));
         Some(Completion {
-            kind: kind.copied().unwrap_or_default(),
+            kind: kind.unwrap_or_default(),
             detail: text(item, "detail").unwrap_or_default(),
             filter: text(item, "filterText").unwrap_or_else(|| label.clone()),
-            from: place(&edit["range"]["start"]),
+            over: place(&range["start"]).zip(place(&range["end"])).map(<[Position; 2]>::from),
             text: typed,
             label,
         })
@@ -259,7 +238,8 @@ impl Client {
                     // Without it TypeScript's answers in plain text.
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": {},
-                    "completion": {},
+                    // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
+                    "completion": { "completionItem": { "insertReplaceSupport": true } },
                 },
             },
         });
@@ -600,9 +580,12 @@ mod tests {
 
     #[test]
     fn what_needs_more_than_its_own_text_is_not_offered() {
-        let edit = json!({ "newText": "?.a", "range": { "start": { "line": 1, "character": 1 }, "end": {} } });
+        let place = |line: u32, character: u32| json!({ "line": line, "character": character });
+        let edit = json!({ "newText": "?.a", "range": { "start": { "line": 1, "character": 1 }, "end": { "line": 1, "character": 3 } } });
+        let (word, whole) = (json!({ "start": place(0, 0), "end": place(0, 1) }), json!({}));
+        let two = json!({ "newText": "tide", "insert": word, "replace": whole });
         let items = json!([
-            { "label": "tide", "kind": 6, "sortText": "15" },
+            { "label": "tide", "kind": 6, "sortText": "15", "textEdit": two },
             { "label": "a", "kind": 5, "sortText": "11", "filterText": ".a", "insertText": "no", "textEdit": edit },
             { "label": "imported", "data": { "autoImport": {} } },
             { "label": "used", "additionalTextEdits": [{}] },
@@ -612,13 +595,14 @@ mod tests {
             { "kind": 99 },
         ]);
         let read = |answer: Value| -> Vec<_> {
-            completions(&answer).into_iter().map(|c| (c.label, c.kind, c.filter, c.text, c.from)).collect()
+            completions(&answer).into_iter().map(|c| (c.label, c.kind, c.filter, c.text, c.over)).collect()
         };
-        let row = |label: &str, kind, filter: &str, text: &str, from| {
-            (label.to_string(), kind, filter.to_string(), text.to_string(), from)
+        let row = |label: &str, kind, filter: &str, text: &str, over| {
+            (label.to_string(), kind, filter.to_string(), text.to_string(), over)
         };
-        let from = Some(Position { line: 1, character: 1 });
-        let offered = [row("a", "field", ".a", "?.a", from), row("tide", "variable", "tide", "tide", None)];
+        let at = |line, from, to| Some([from, to].map(|character| Position { line, character }));
+        let offered =
+            [row("a", "field", ".a", "?.a", at(1, 1, 3)), row("tide", "variable", "tide", "tide", at(0, 0, 1))];
         assert_eq!(read(items.clone()), offered);
         assert_eq!(read(json!({ "isIncomplete": false, "items": items })), offered);
         assert_eq!(read(Value::Null), []);

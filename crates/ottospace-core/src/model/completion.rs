@@ -2,11 +2,14 @@
 //! taken. Asked for by ⌃Space alone; its question is `language`'s, as the hover's is.
 
 use super::editing::Run;
-use super::language::{Hover, Shows, Spot, Step, Want};
+use super::language::{Hover, Shows, Spot, Step, units_in};
+use super::vim_repeat::Typed;
 use super::{Effect, Model, PaneId};
-use crate::buffer::Buffer;
+use crate::caret::{By, EditKey};
 use crate::complete;
 use crate::vim_edit::Mode;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// What a server offers for the word at the caret, the likelier first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,13 +25,15 @@ pub struct Offer {
     pub text: String,
     /// Where that goes from, if not the word's start: TypeScript's `?.a` takes the `.` too.
     pub from: Option<Spot>,
+    /// How much after the caret it takes, counted as `from`: the rest of a string.
+    pub past: u32,
 }
 
-/// The word a list is for: where it starts, and how much text follows the caret.
+/// The word a list is for: where it starts, and a hash of the text around it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Word {
     start: usize,
-    after: usize,
+    around: u64,
 }
 
 /// One row of the list on show.
@@ -57,14 +62,6 @@ fn names(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '$' | '#')
 }
 
-impl Word {
-    /// The one that ends at byte `head`; empty after e.g. a `.`.
-    fn at(buffer: &Buffer, head: usize) -> Self {
-        let before = &buffer.text()[..head];
-        Word { start: before.trim_end_matches(names).len(), after: buffer.text().len() - head }
-    }
-}
-
 impl Model {
     /// Text is typed in viewer `pane`, at one caret: a list may be asked for.
     pub(super) fn completes(&self, pane: PaneId) -> bool {
@@ -75,17 +72,26 @@ impl Model {
         types && view.cursors.is_empty() && caret.anchor == caret.head && caret.marked.is_none()
     }
 
-    /// The word viewer `pane`'s caret is at the end of.
+    /// The word viewer `pane`'s caret is at the end of; empty after e.g. a `.`.
     pub(super) fn word_at(&self, pane: PaneId) -> Option<Word> {
-        let head = self.viewer(pane)?.caret.as_ref()?.head;
-        Some(Word::at(&self.doc(pane)?.buffer, head))
+        let (before, after) = self.doc(pane)?.buffer.text().split_at(self.viewer(pane)?.caret.as_ref()?.head);
+        // By its first character: `é` may be two.
+        let letters = before.grapheme_indices(true).rev().take_while(|(_, letter)| letter.starts_with(names));
+        let start = letters.last().map_or(before.len(), |(at, _)| at);
+        let mut around = DefaultHasher::new();
+        (&before[..start], after).hash(&mut around);
+        Some(Word { start, around: around.finish() })
     }
 
     /// `hover`'s word is still being typed, and nothing else in its file changed.
     pub(super) fn word_goes_on(&self, hover: &Hover) -> bool {
-        let waits = matches!(hover.shows, Shows::Placing | Shows::Trust { .. } | Shows::Waiting | Shows::Offers(_));
-        let same = self.completes(hover.pane) && self.word_at(hover.pane) == hover.word;
-        waits && same && (!matches!(hover.shows, Shows::Offers(_)) || self.completions().is_some())
+        let shows = match hover.shows {
+            Shows::Waiting => true,
+            Shows::Offers(_) => self.completions().is_some(),
+            // Its question too: a ↵ typed is no answer to it.
+            _ => false,
+        };
+        shows && self.word_at(hover.pane) == hover.word
     }
 
     /// The list on show, the best match first. None: no list, or nothing offered matches.
@@ -95,7 +101,7 @@ impl Model {
         let head = self.viewer(hover.pane)?.caret.as_ref()?.head;
         let buffer = &self.doc(hover.pane)?.buffer;
         let typed = buffer.text().get(word.start..head)?;
-        let row = |(index, offer): (usize, &'_ Offer)| {
+        let found = offers.iter().enumerate().filter_map(|(index, offer)| {
             // On the word's own line, or a server took text the user does not see go.
             let from = offer.from.as_ref().map(|spot| spot.byte(buffer));
             let from = from.filter(|from| *from <= word.start && buffer.line_of(*from) == buffer.line_of(head));
@@ -106,26 +112,24 @@ impl Model {
             let matched = label(whole).or_else(|| label(typed)).unwrap_or_default();
             // All of it typed first, then as it was typed, its case too.
             let order = (offer.filter != whole, rank, !offer.filter.starts_with(whole));
-            Some((order, (index, from, matched)))
-        };
-        let mut found: Vec<_> = offers.iter().enumerate().filter_map(row).collect();
+            Some((order, Row { offer, index, from, matched }))
+        });
+        let mut found: Vec<_> = found.collect();
         found.sort_by_key(|(order, _)| *order);
-        let rows: Vec<Row> = (found.into_iter())
-            .map(|(_, (index, from, matched))| Row { offer: &offers[index], index, from, matched })
-            .collect();
+        let rows: Vec<Row> = found.into_iter().map(|(_, row)| row).collect();
         let moved = hover.moved.and_then(|moved| rows.iter().position(|row| row.index == moved));
         (!rows.is_empty()).then(|| Listed { rows, selected: moved.unwrap_or(0), typed })
     }
 
     /// What `key` does to the list on show.
     pub(super) fn completion_key(&self, key: &str) -> Option<Step> {
-        let step = match key {
+        let row = self.completions()?.selected;
+        Some(match key {
             "up" | "ctrl-p" => Step::Move { delta: -1 },
             "down" | "ctrl-n" => Step::Move { delta: 1 },
-            "enter" | "tab" => Step::Take { row: self.completions()?.selected },
+            "enter" | "tab" => Step::Take { row },
             _ => return None,
-        };
-        self.completions().map(|_| step)
+        })
     }
 
     pub(super) fn completion_move(&mut self, delta: i32) {
@@ -140,17 +144,24 @@ impl Model {
     /// Row `row` in the word's place, one undo step; vim's `.` types it again.
     pub(super) fn completion_take(&mut self, row: usize, effects: &mut Vec<Effect>) {
         let Some(row) = self.completions().and_then(|list| list.rows.into_iter().nth(row)) else { return };
-        let (from, text) = (row.from, row.offer.text.clone());
-        let Some(pane) = self.language.hover.take().map(|hover| hover.pane) else { return };
-        let Some(head) = self.viewer(pane).and_then(|view| view.caret.as_ref()).map(|caret| caret.head) else { return };
+        let (from, text, past) = (row.from, row.offer.text.clone(), row.offer.past as usize);
+        let utf16 = row.offer.from.as_ref().is_some_and(|spot| spot.utf16);
+        let Some((pane, head)) = self.language.hover.take().map(|hover| (hover.pane, hover.byte())) else { return };
+        let Some(buffer) = self.doc(pane).map(|doc| &doc.buffer) else { return };
+        let line = buffer.line_of(head);
+        let rest = buffer.line(line).get(head - buffer.line_start(line)..).unwrap_or("");
+        let after = &rest[..rest.floor_char_boundary(units_in(rest, past, utf16))];
+        let (to, letters) = (head + after.len(), after.graphemes(true).count());
+        for _ in 0..letters {
+            self.vim_typed(pane, Typed::Key(EditKey::Delete { back: false, by: By::Char }));
+        }
         self.vim_typed_over(pane, &(from..head), &text);
-        self.change(pane, from..head, &text, Run::Alone, false, effects);
+        self.change(pane, from..to, &text, Run::Alone, false, effects);
     }
 
     /// The answer to a `Want::Completion`.
     pub(super) fn completion_offered(&mut self, ask: u64, said: Result<Vec<Offer>, String>) {
-        let asked =
-            |hover: &&mut Hover| hover.ask == ask && hover.shows == Shows::Waiting && hover.want == Want::Completion;
+        let asked = |hover: &&mut Hover| hover.ask == ask && hover.shows == Shows::Waiting;
         let Some(hover) = self.language.hover.as_mut().filter(asked) else { return };
         hover.shows = said.map_or_else(Shows::Failed, Shows::Offers);
         let empty = matches!(hover.shows, Shows::Offers(_)) && self.completions().is_none();

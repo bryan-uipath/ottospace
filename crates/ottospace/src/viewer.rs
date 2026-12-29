@@ -1386,10 +1386,10 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12, ⌃Space (⌥Esc where macOS keeps that for its input sources).
+/// ⌘Y, F12, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12" | "ctrl-space" | "alt-escape") && !event.is_held).then_some(name)
+    (matches!(name.as_str(), "cmd-y" | "f12" | "alt-escape") && !event.is_held).then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -3765,6 +3765,13 @@ fn lit_row(
     }
 }
 
+impl FileView {
+    /// How wide `text` is drawn here.
+    pub(crate) fn width_of(&self, text: &str, cx: &gpui::App) -> f32 {
+        caret_x(text, text.len(), self.motion.shaper.borrow().as_ref(), cx)
+    }
+}
+
 /// Where byte `head` of the text on a `row` is drawn from its start, as far as a row draws
 /// (`MAX_DRAWN`): shaped as its rows last were (`shaper`), else by its characters' advances in the
 /// code font. Before layout, so a snap shows at once; the row as painted corrects it (`remeasure`).
@@ -4249,7 +4256,7 @@ fn spare_rows(model: &ottospace_core::Model, id: PaneId) -> usize {
 }
 
 /// How wide a column of code is.
-pub(crate) fn cell(cx: &gpui::App) -> f32 {
+fn cell(cx: &gpui::App) -> f32 {
     let system = cx.text_system();
     let font = system.resolve_font(&gpui::font(crate::terminal::font_family()));
     system.advance(font, px(12.), ' ').map_or(7., |advance| f32::from(advance.width))

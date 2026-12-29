@@ -92,9 +92,13 @@ impl Spot {
     pub(super) fn byte(&self, buffer: &Buffer) -> usize {
         let (line, column) = (self.line as usize, self.column as usize);
         let text = buffer.line(line);
-        let within = if self.utf16 { edit::byte_at(text, column) } else { column.min(text.len()) };
-        buffer.snap(buffer.line_start(line) + within)
+        buffer.snap(buffer.line_start(line) + units_in(text, column, self.utf16))
     }
+}
+
+/// The bytes of `units` of `text`, as a server counts them.
+pub(super) fn units_in(text: &str, units: usize, utf16: bool) -> usize {
+    if utf16 { edit::byte_at(text, units) } else { units.min(text.len()) }
 }
 
 /// Where a definition was asked, and the line it led to: the way back.
@@ -110,12 +114,8 @@ const WAYS: usize = 100;
 
 impl Step {
     pub(super) fn users(&self) -> bool {
-        match self {
-            Step::Hover | Step::Definition | Step::Back | Step::TurnOn | Step::Close => true,
-            Step::Complete | Step::Move { .. } | Step::Take { .. } => true,
-            Step::Placed { .. } | Step::Ended { .. } => false,
-            Step::Answer { .. } | Step::Found { .. } | Step::Offered { .. } => false,
-        }
+        matches!(self, Step::Hover | Step::Definition | Step::Back | Step::TurnOn | Step::Close)
+            || matches!(self, Step::Complete | Step::Move { .. } | Step::Take { .. })
     }
 }
 
@@ -458,6 +458,14 @@ impl Model {
         self.caret_go(pane, spot.line, Some(head), effects);
     }
 
+    /// Viewer `pane`'s rows were measured and its caret followed: the hover stays with it.
+    pub(super) fn hover_follows(&mut self, pane: PaneId) {
+        let top = self.viewer(pane).map(|view| view.top);
+        if let Some((hover, top)) = self.language.hover.as_mut().filter(|hover| hover.pane == pane).zip(top) {
+            hover.at.2 = top;
+        }
+    }
+
     /// Where viewer `pane` is.
     fn hover_at(&self, pane: PaneId) -> Option<At> {
         let view = self.viewer(pane)?;
@@ -503,8 +511,9 @@ impl Model {
         let stays = |hover: &Hover| {
             let now = self.hover_at(hover.pane).filter(|_| keys == Some(hover.pane))?;
             // Typed on, not moved within the word, nor the file read again.
-            let typed = hover.word.is_some() && now.0.0 == hover.at.0.0 && now.0 != hover.at.0;
-            (now == hover.at || typed && self.word_goes_on(hover)).then_some(now)
+            let typed = now.0.0 == hover.at.0.0 && now.0 != hover.at.0;
+            let types = hover.word.is_none() || self.completes(hover.pane);
+            (types && (now == hover.at || typed && self.word_goes_on(hover))).then_some(now)
         };
         match self.language.hover.as_ref().and_then(stays) {
             Some(now) => self.language.hover.iter_mut().for_each(|hover| hover.at = now),
@@ -559,8 +568,10 @@ impl Model {
         let served = |repo: &String| servers.iter().any(|server| server.repo == *repo);
         match &hover.shows {
             Shows::Placing | Shows::Trust { .. } => {}
-            // Its repository was turned off: nobody answers.
-            Shows::Waiting if !place.as_ref().is_some_and(|place| served(&place.repo)) => return *on_show = None,
+            // Its repository was turned off: nobody answers, or stands by what was.
+            Shows::Waiting | Shows::Offers(_) if !place.as_ref().is_some_and(|place| served(&place.repo)) => {
+                return *on_show = None;
+            }
             _ => return,
         }
         let Some(Place { repo, .. }) = place else { return hover.shows = Shows::NoRepo };
@@ -1051,7 +1062,7 @@ mod tests {
 
     fn offer(label: &str, from: Option<Spot>) -> Offer {
         let (label, filter, text) = (label.to_string(), label.to_string(), label.to_string());
-        Offer { label, kind: "field", detail: String::new(), filter, text, from }
+        Offer { label, kind: "field", detail: String::new(), filter, text, from, past: 0 }
     }
 
     fn typed(m: &mut Model, text: &str) {
@@ -1069,7 +1080,7 @@ mod tests {
 
     const A: &str = "/code/app/a.ts";
 
-    /// `a.ts` with `typed` before its text, and `offers` for that, asked for as question `ask`.
+    /// `offers` for the word at the caret, asked for as question `ask`.
     fn offered(m: &mut Model, ask: u64, offers: Vec<Offer>) {
         key(m, "ctrl-space", Origin::User);
         assert_eq!(shows(m), Some(&Shows::Waiting));
@@ -1129,7 +1140,7 @@ mod tests {
             assert_eq!(shows(&m), None, "{text:?}");
             typed(&mut m, " ti");
         }
-        // The file read again; and an answer too late.
+        // None that matches; and an answer too late.
         let ask = m.language.asks + 1;
         offered(&mut m, ask, vec![offer("no", None)]);
         assert_eq!(shows(&m), Some(&Shows::Nothing));
@@ -1170,5 +1181,88 @@ mod tests {
         assert_eq!(text(&m), "tidelet a\ntidelet b\n");
         keys(&mut m, "u u");
         assert_eq!(text(&m), "let a\nlet b\n");
+    }
+
+    #[test]
+    fn a_question_typed_past_turns_nothing_on() {
+        let mut m = with(&[]);
+        typing(&mut m);
+        typed(&mut m, "t");
+        key(&mut m, "ctrl-space", Origin::User);
+        assert_eq!(shows(&m), Some(&Shows::Trust { repo: APP.into() }));
+        typed(&mut m, "i");
+        assert_eq!(shows(&m), None);
+        let effects = key(&mut m, "enter", Origin::User);
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::SaveLanguageRepo { .. })), "{effects:?}");
+        assert_eq!((text(&m), m.language_on(APP)), ("ti\nlet a\nlet b\n", false));
+    }
+
+    #[test]
+    fn a_list_goes_with_the_text_around_it_a_selection_and_its_repository() {
+        let listed = |before: &str| {
+            let mut m = with(&[APP]);
+            typing(&mut m);
+            typed(&mut m, before);
+            offered(&mut m, 1, vec![offer("tide", None)]);
+            assert_eq!(labels(&m), ["tide"]);
+            m
+        };
+        // As long as it was, another's fields.
+        let mut m = listed("a.t");
+        let input = crate::caret::Input::Type { text: "b.t".into(), over: Some([0, 3]), mark: false };
+        m.update(Action::ViewerInput { input, at: 0 }.sent_by(Origin::User));
+        assert_eq!((shows(&m), text(&m)), (None, "b.tlet a\nlet b\n"));
+        let mut m = listed("t");
+        key(&mut m, "cmd-a", Origin::User);
+        assert_eq!(shows(&m), None);
+        let mut m = listed("t");
+        let set = r#"{"editor": {"language_servers": {"typescript": "/ts7/tsc"}}}"#;
+        m.update(Action::SettingsRead { text: set.into(), written: false }.sent_by(Origin::System));
+        assert_eq!(shows(&m), None);
+    }
+
+    #[test]
+    fn a_list_stays_as_its_view_follows_the_caret() {
+        let mut m = with(&[APP]);
+        typing(&mut m);
+        let pane = m.keyboard_viewer().unwrap();
+        let measured = |m: &mut Model, page| {
+            let wraps = Action::ViewerWraps { pane, wraps: Vec::new(), size: Some([6, page]), edited: true };
+            m.update(wraps.sent_by(Origin::System));
+        };
+        measured(&mut m, 20);
+        typed(&mut m, "\n\n\n\nt");
+        offered(&mut m, 1, vec![offer("tide", None)]);
+        let was = m.viewer(pane).unwrap().top;
+        measured(&mut m, 2);
+        assert_ne!(m.viewer(pane).unwrap().top, was);
+        assert_eq!(labels(&m), ["tide"]);
+    }
+
+    #[test]
+    fn an_offer_takes_the_rest_of_its_string_too_and_vim_repeats_it() {
+        let mut m = vim(APP);
+        typing(&mut m);
+        keys(&mut m, "i");
+        typed(&mut m, "'pri😀y' 'pri😀y' ");
+        keys(&mut m, "escape 0 l l i");
+        let from = Some(Spot { file: A.into(), line: 0, column: 1, utf16: true });
+        // `ri😀y`: 5 units.
+        let rest = Offer { past: 5, filter: "pone".into(), ..offer("one", from) };
+        offered(&mut m, 1, vec![rest]);
+        keys(&mut m, "enter escape");
+        assert_eq!(text(&m), "'one' 'pri😀y' let a\nlet b\n");
+        keys(&mut m, "w w l l .");
+        assert_eq!(text(&m), "'one' 'one' let a\nlet b\n");
+    }
+
+    #[test]
+    fn a_letter_of_two_characters_is_of_its_word() {
+        let mut m = with(&[APP]);
+        typing(&mut m);
+        typed(&mut m, "cafe\u{301}");
+        offered(&mut m, 1, vec![offer("cafe\u{301}s", None)]);
+        key(&mut m, "enter", Origin::User);
+        assert_eq!(text(&m), "cafe\u{301}slet a\nlet b\n");
     }
 }

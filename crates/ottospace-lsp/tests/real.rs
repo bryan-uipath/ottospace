@@ -108,6 +108,7 @@ fn typescript_finishes_a_word() {
     let files = [
         ("tsconfig.json", r#"{"compilerOptions": {"strict": true}}"#),
         ("a.ts", ""),
+        ("c.tsx", ""),
         ("b.ts", "export const tideAway = 1;\n"),
     ];
     let project = Project::new("ts-completion", &files);
@@ -115,7 +116,8 @@ fn typescript_finishes_a_word() {
         let offered = completions(answer);
         let of = |label: &str| offered.iter().find(|offer| offer.label == label);
         // One that may be missing takes the `.` before it; one it would import is not offered.
-        of("tide").is_some_and(|offer| offer.text == "?.tide" && offer.from.is_some_and(|at| at.character == 1))
+        of("tide")
+            .is_some_and(|offer| offer.text == "?.tide" && offer.over.is_some_and(|[from, _]| from.character == 1))
             && of("tideAway").is_none()
     };
     let text = "o.;\ndeclare const o: { tide: number } | undefined;\nexport {};\n";
@@ -126,6 +128,27 @@ fn typescript_finishes_a_word() {
     };
     let text = "export {};\nconst tide = 1;\nti;\n";
     asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "i;"], "textDocument/completion", right);
+    // From before a word of ours, and past the caret.
+    let over = |label: &'static str, want: [usize; 2]| {
+        move |answer: &Value| {
+            let offered = completions(answer);
+            let found = offered.iter().find(|offer| offer.text == label).and_then(|offer| offer.over);
+            found.is_some_and(|over| over.map(|at| at.character) == want)
+        }
+    };
+    let text = "const x = <div aria-la />;\ndeclare namespace JSX { interface IntrinsicElements { div: { 'aria-label'?: 1 } } }\n";
+    let right = over("aria-label", [15, 22]);
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["c.tsx", text, " />"], "textDocument/completion", right);
+    let text = "const t: 'primary' | 'other' = 'primary';\nexport {};\n";
+    let right = over("other", [32, 39]);
+    asks(
+        &TYPESCRIPT,
+        "OTTOSPACE_LSP_TYPESCRIPT",
+        &project,
+        ["a.ts", text, "imary';"],
+        "textDocument/completion",
+        right,
+    );
 }
 
 #[test]

@@ -3831,7 +3831,7 @@ const MAKERS: &[Make] = &[
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(13) {
+        Action::Language(match g.rng.below(14) {
             0 | 1 => Step::Hover,
             2 => Step::TurnOn,
             3 => Step::Placed { file, place },
@@ -3853,6 +3853,7 @@ const MAKERS: &[Make] = &[
                     filter: label.into(),
                     text: format!("{label}é"),
                     from,
+                    past: 1,
                 };
                 let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
                 let spot = Spot { file: file.clone(), line, column, utf16: g.rng.coin() };
