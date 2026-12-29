@@ -5614,7 +5614,11 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     otto.wait_for("the to-do taken back", |o| (state_said(o) == "To-do removed").then_some(()));
     assert_eq!(noted(), "# To do\n\n- [ ] made-up bread\n");
     // An answer: ↵ makes it a task, once shown; a client's ↵ does not.
-    std::fs::write(&router, "#!/bin/sh\ncat >/dev/null\necho '{\"do\":\"none\",\"why\":\"Out of reach.\"}'\n").unwrap();
+    std::fs::write(
+        &router,
+        "#!/bin/sh\ncat >/dev/null\necho '{\"do\":\"reply\",\"task\":null,\"text\":\"Out of reach.\"}'\n",
+    )
+    .unwrap();
     otto.call(json!({"cmd": "ask_bar", "text": "could it pause made-up music"}));
     let answer = at_step(&otto, "answer");
     assert!(answer["task"].is_array() && answer["reply"].is_array(), "{answer}");

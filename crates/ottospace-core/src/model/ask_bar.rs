@@ -646,6 +646,12 @@ impl Model {
         ask.is_some_and(dispatch::Asked::after_brief)
     }
 
+    /// Ask takes no key: under the curtain, or while other dictation or its command card has them.
+    fn ask_covered(&self) -> bool {
+        let others = self.dictation.as_ref().is_some_and(|on| on.target != Target::Ask);
+        self.curtain.is_some() || self.dictate_card.is_some() || others
+    }
+
     /// The keys Ask's panel takes: Esc while it listens or proposes; ↵ to ask the words heard
     /// hands-free; ↵ or ⌘↵ to send a proposal shown `ARM_MS`; ↵ to make an answered ask a task
     /// (`ask_enter_makes`). A line or a wait takes none. Under
@@ -653,8 +659,7 @@ impl Model {
     /// keyboard only while it listens: never through a wait or a proposal (⌘↵ there, and while it listens
     /// with the keyboard lost to another app).
     pub fn ask_keys(&self) -> AskKeys {
-        let others = self.dictate_card.is_some() || self.dictation.as_ref().is_some_and(|on| on.target != Target::Ask);
-        let Some(bar) = self.ask_bar.as_ref().filter(|_| self.curtain.is_none() && !others) else {
+        let Some(bar) = self.ask_bar.as_ref().filter(|_| !self.ask_covered()) else {
             return AskKeys::default();
         };
         let listening = self.ask_listening();
@@ -677,25 +682,31 @@ impl Model {
     }
 
     /// ↵ is the answer's Make it a task (once `ARM_MS` on): only where it would do nothing else, as an
-    /// answer stays until closed. Not over a draft, an agent's question, a terminal, a file or a page.
+    /// answer stays until closed. Not over a draft, a held queue, a task to start, an agent's question, a
+    /// menu, a dialog, an offered window, a terminal, a file or a page.
     pub fn ask_enter_makes(&self) -> bool {
-        if self.ask_listening().is_some() || !self.ask_bar.as_ref().is_some_and(AskBar::answers) {
+        let answered = self.ask_listening().is_none() && self.ask_bar.as_ref().is_some_and(AskBar::answers);
+        let menu = self.holds_keyboard() || self.agent.menu.is_some();
+        let dialog = self.slot_dialog.is_some() || self.cookie_import.is_some() || self.focus_edit.is_some();
+        if !answered || self.ask_covered() || menu || dialog {
             return false;
         }
         match self.mode() {
             super::Mode::Talk => {
                 let blank = |chat: &super::chat::Chat| {
                     chat.transcript.cards.is_empty()
-                        && !chat.deny
+                        && !chat.held
+                        && !chat.transcript.preview
                         && chat.draft.text().trim().is_empty()
                         && chat.images.is_empty()
                 };
-                self.agent.menu.is_none() && self.talk_typing() && self.shown_draft_chat().is_some_and(blank)
+                self.talk_typing() && self.shown_draft_chat().is_some_and(blank)
             }
             super::Mode::Normal => {
                 use super::Kind::{City, Conversation, Empty};
                 let idle = |pane: &super::Pane| matches!(pane.kind, Empty | City | Conversation { .. });
-                self.keys_to_pane() && self.focused.and_then(|id| self.pane(id)).is_none_or(idle)
+                let offered = self.offer_enter().is_some() || self.enter_accepts().is_some();
+                !offered && self.keys_to_pane() && self.focused.and_then(|id| self.pane(id)).is_none_or(idle)
             }
             _ => false,
         }
@@ -2757,6 +2768,22 @@ mod tests {
         tick(&mut m, 1_000);
         tick(&mut m, 1_000 + ARM_MS);
         assert!(m.mode() == super::super::Mode::Talk && m.ask_keys().enter);
+        // Each on, then off again: ↵ is that one's meanwhile.
+        let other: [(fn(&mut Model, bool), &str); 3] = [
+            (|m, on| m.shown_draft_chat_mut().unwrap().held = on, "it sends the queue"),
+            (|m, on| m.shown_draft_chat_mut().unwrap().transcript.preview = on, "it starts the task"),
+            (|m, on| m.keys = on, "the key reference's"),
+        ];
+        for (set, why) in other {
+            set(&mut m, true);
+            assert!(!m.ask_keys().enter && !m.ask_enter_makes(), "{why}");
+            set(&mut m, false);
+            assert!(m.ask_keys().enter);
+        }
+        let dictates = crate::dictation::On::new("d3".into(), Target::Compose, Press::HandsFree, 0);
+        m.dictation = Some(dictates);
+        assert!(!m.ask_enter_makes(), "it ends the dictation");
+        m.dictation = None;
         let typed = crate::edit::Edit::Replace { range: None, text: "hi".into() };
         m.update(Action::FieldEdit { edit: typed }.sent_by(Origin::User));
         assert!(!m.ask_keys().enter, "it sends the message");

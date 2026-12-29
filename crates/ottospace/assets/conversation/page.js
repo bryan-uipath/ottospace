@@ -677,8 +677,8 @@
     for (const [task, name] of s.choices) act(name, "pick-" + task);
     if (s.offers.includes("open")) act("Open", "open");
     if (s.offers.includes("undo")) act("Undo", "undo");
-    if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘");
-    if (!held && s.offers.includes("task")) act("Make it a task", "task", keys.go, !s.choices.length);
+    if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !keys.go && !s.choices.length);
+    if (!held && s.offers.includes("task")) act("Make it a task", "task", keys.go, !!keys.go);
     if (asking) act("Finish in background", "later");
     if (listening && keys.go) hint(keys.go, "ask");
     if (!held && keys.close) hint(keys.close, listening || asking ? "cancel" : "close");

@@ -1,5 +1,5 @@
 # Ask changes ottospace itself (the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a
-# question about a setting answered (`answer`), the setting held for ↵ (`held`), then saved (`saved`), and a
+# question about a setting answered (`answer`), made a task by ↵ (`entered`), the setting held for ↵ (`held`), then saved (`saved`), and a
 # command run at once (`command`).
 {"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
 {"cmd":"split","kind":"empty"}
@@ -7,6 +7,9 @@
 {"until":"ask_bar.waiting","is":false}
 {"settle":900}
 {"shot":"answer"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1500}
+{"shot":"entered"}
 {"cmd":"ask_bar","text":"hide the dock"}
 {"until":"ask_bar.keys.send","is":true}
 {"settle":600}

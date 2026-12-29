@@ -376,6 +376,11 @@ mod tests {
         assert!(m.offer_waits(1) && m.offer_of(1).is_some_and(|o| o.window == 9));
         m.update(Action::Focus { pane: 1 });
         assert_eq!(m.offer_enter(), Some(9));
+        // Its ↵ stays its own under Ask's answer.
+        m.update(Action::AskBarSubmit { text: "what is next?".into() }.sent_by(Origin::User));
+        let answer = Ok(r#"{"do":"none","why":"unsure"}"#.into());
+        m.update(Action::AskBarRouted { id: 1, answer, given: Default::default() }.sent_by(Origin::System));
+        assert!(m.ask_bar().is_some_and(|bar| bar.said.is_some()) && !m.ask_enter_makes());
         // Bring it here asks the shell to host it in that pane.
         let effects = m.update(Action::OfferAccept { window: 9, axis: Right });
         assert!(effects.contains(&Effect::HostOffer { pane: 1, pid: 7, window: 9 }), "{effects:?}");

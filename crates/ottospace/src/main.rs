@@ -7784,7 +7784,8 @@ impl Workspace {
         }
         self.dictate_card_spent = false;
         // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing.
-        if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
+        // One held from before is not its: a ↵ that sent a message makes no task.
+        if key.modifiers == Modifiers::default() && !event.is_held && self.ask_key(&key.key, window, cx) {
             self.dictate_card_spent = true;
             return cx.stop_propagation();
         }
