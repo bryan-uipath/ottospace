@@ -6827,7 +6827,7 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
-            // The Factories section (`factories`): `on` with the flag, and each row's counts of nodes and
+            // The Factories section (`factories`): `on` with the flag, and each row's counts of stations and
             // problems, whether it is a repository's `own`, and where it was drawn. Never a name or path.
             "factories_bar": self.factories_bar(),
             // The Apps section (`applets`): `on` with the flag, whether each row is `broken`, and the

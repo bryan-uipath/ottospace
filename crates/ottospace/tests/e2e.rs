@@ -40571,7 +40571,7 @@ fn factories_section_lists_made_up_factories_and_what_is_wrong() {
     put("agents/made-up-fixer.md", "---\nrunner: claude\n---\nFix it.\n");
     let factory = |name: &str, to: &str| {
         format!(
-            "version: 1\nname: {name}\nrepo: /made-up\nnodes:\n  todo:\n    queue: priority\n    to: {to}\n  \
+            "version: 1\nname: {name}\nrepo: /made-up\nstations:\n  todo:\n    queue: priority\n    to: {to}\n  \
              fix:\n    agent: made-up-fixer\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n"
         )
     };
@@ -40589,9 +40589,9 @@ fn factories_section_lists_made_up_factories_and_what_is_wrong() {
             (rest && said == problems.map(Some)).then_some(rows)
         })
     };
-    // The mistyped way, and the two nodes nothing leads to for it.
+    // The mistyped way, and the two stations nothing leads to for it.
     let drawn = rows([0, 3]);
-    assert_eq!((&drawn[0]["nodes"], &drawn[0]["own"]), (&json!(3), &json!(false)));
+    assert_eq!((&drawn[0]["stations"], &drawn[0]["own"]), (&json!(3), &json!(false)));
     let bar = otto.call(json!({"cmd": "state"}))["factories_bar"].to_string();
     assert!(!bar.contains("made-up"), "no name in the state: {bar}");
 
