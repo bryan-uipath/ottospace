@@ -569,7 +569,7 @@
     const l = s.life, v = el("span", "life", !l ? "" : l.paused ? "paused"
       : (l.keeps ? "moves to Needs you" : "closes") + " in " + l.left + " s");
     if (!l) return [v];
-    const bar = el("i", "lifebar" + (l.keeps ? " warn" : "") + (l.keeps || l.paused || reduced() ? "" : " run"));
+    const bar = el("i", "lifebar" + (l.keeps ? " warn" : "") + (s.held || l.paused || reduced() ? "" : " run"));
     bar.style.setProperty("--a", l.left / l.of);
     bar.style.setProperty("--b", Math.max(0, l.left - 1) / l.of);
     return [slipPart(v, "life"), bar];
