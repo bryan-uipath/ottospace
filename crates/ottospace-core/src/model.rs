@@ -10441,7 +10441,7 @@ impl Model {
         self.settle_program_edits(origin, &mut effects);
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
-        self.settle_language(&mut effects);
+        self.settle_language(origin, &mut effects);
         self.settle_folds(&mut effects);
         self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
@@ -16541,6 +16541,7 @@ impl Model {
             || self.page_use_ends().is_some_and(|at| at <= now)
             || self.call_ends().is_some_and(|at| at <= now)
             || self.ideas_due().is_some_and(|at| at <= now)
+            || self.language_ends().is_some_and(|at| at <= now)
             || !self.spent_spaces().is_empty()
     }
 
@@ -16598,6 +16599,7 @@ impl Model {
             self.wake_due(),
             self.call_ends(),
             self.ideas_due(),
+            self.language_ends(),
         ]
         .into_iter()
         .flatten()

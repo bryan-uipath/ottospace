@@ -1,11 +1,12 @@
 //! What a language server says of the code in the editor (`language`): which servers run, for which
 //! repositories, and the hover on show. A server runs as the user and reads their code, so it starts only
-//! in a repository the user turned on. The shell runs them (`language_wanted`) and asks
+//! in a repository the user turned on, once they are in a file of it. The shell runs them (`language_wanted`) and asks
 //! (`Effect::LanguageAsk`). Design: `docs/ai/language-support/plan.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{Effect, Model, Origin, PaneId};
+use super::{Effect, Mode, Model, Origin, PaneId};
+use crate::caret::Stamp;
 use crate::features::Feature;
 use crate::viewer::{Lang, Viewer, lang_of};
 
@@ -54,12 +55,10 @@ pub struct Place {
     pub checkout: String,
 }
 
-/// A server that runs, or ran.
+/// A server that runs.
 #[derive(Clone, Debug, PartialEq)]
 struct Server {
     repo: String,
-    /// Why it ended: it starts again at the next hover, never by itself.
-    ended: Option<String>,
     /// Since when no file of its is open.
     idle: Option<u64>,
 }
@@ -71,12 +70,15 @@ pub struct Hover {
     pub shows: Shows,
     /// Its question's number, once asked.
     pub ask: u64,
-    file: String,
+    pub file: String,
     at: At,
 }
 
-/// The text's version, the caret and the view's top.
-type At = (u64, usize, u32);
+/// The text's revision, the caret and the view's top.
+type At = (Revision, usize, u32);
+
+/// Which text a file has: a file read again counts its versions from 0 again, so what it was read as too.
+pub type Revision = (Stamp, u64);
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Shows {
@@ -104,8 +106,7 @@ pub struct Wanted {
     pub program: String,
     /// The checkouts with a file open.
     pub folders: BTreeSet<String>,
-    /// The files open, each with its text's version.
-    pub files: BTreeMap<String, u64>,
+    pub files: BTreeMap<String, Revision>,
 }
 
 #[derive(Debug, Default)]
@@ -118,14 +119,23 @@ pub(crate) struct Language {
     places: BTreeMap<String, Option<Option<Place>>>,
     /// The one used last first.
     servers: Vec<Server>,
+    /// The repositories whose server ended by itself: it starts again at the next hover there, never before.
+    ended: BTreeSet<String>,
+    /// The viewer the user is in: its repository's server starts once the file is placed. Never a client's
+    /// doing, or time's.
+    entered: Option<PaneId>,
     hover: Option<Hover>,
     asks: u64,
 }
 
 impl Language {
     pub(super) fn read_as(&mut self, settings: &crate::settings::Settings) {
+        let was = self.typescript.take();
         self.typescript = settings.editor.language_servers.typescript.clone().filter(|path| !path.is_empty());
         self.repos = settings.language_repos.iter().cloned().collect();
+        if self.typescript != was {
+            self.ended.clear();
+        }
     }
 
     fn place(&self, file: &str) -> Option<&Place> {
@@ -162,7 +172,13 @@ impl Model {
 
     /// What `key` in the focused editor asks of a server, or of the hover on show.
     pub(super) fn language_key(&self, key: &str) -> Option<Step> {
-        if !self.features.on(Feature::Language) || self.keyboard_editor()? == super::editor::DRAFT {
+        let pane = self.keyboard_editor()?;
+        if !self.features.on(Feature::Language) || pane == super::editor::DRAFT {
+            return None;
+        }
+        // A search typed, or `r` waiting for its character: ↵ and Esc are vim's.
+        let vim = self.viewer(pane)?.vim.as_ref();
+        if key != "cmd-y" && vim.is_some_and(|vim| vim.search().is_some() || vim.pending().is_some()) {
             return None;
         }
         match (key, &self.language.hover) {
@@ -176,7 +192,7 @@ impl Model {
     pub(super) fn language_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
         match step {
             Step::Hover if self.language.hover.is_some() => self.language.hover = None,
-            Step::Hover => self.hover_ask(),
+            Step::Hover => self.hover_ask(effects),
             Step::TurnOn => {
                 let Some(Hover { shows: Shows::Trust { repo }, .. }) = &self.language.hover else { return };
                 effects.push(Effect::SaveLanguageRepo { repo: repo.clone() });
@@ -187,41 +203,41 @@ impl Model {
                 self.language.places.entry(file).and_modify(|known| *known = Some(place));
             }
             Step::Ended { repo, why } => {
-                let Some(server) = self.language.servers.iter_mut().find(|server| server.repo == repo) else { return };
-                server.ended = Some(why.clone());
-                let of = |hover: &Hover| self.language.place(&hover.file).is_some_and(|place| place.repo == repo);
-                if self.language.hover.as_ref().is_some_and(|hover| hover.shows == Shows::Waiting && of(hover)) {
-                    self.hover_shows(Shows::Failed(why));
+                let Language { servers, ended, places, hover, .. } = &mut self.language;
+                let Some(at) = servers.iter().position(|server| server.repo == repo) else { return };
+                servers.remove(at);
+                let of = |file: &String| matches!(places.get(file), Some(Some(Some(place))) if place.repo == repo);
+                if let Some(hover) = hover.as_mut().filter(|hover| hover.shows == Shows::Waiting && of(&hover.file)) {
+                    hover.shows = Shows::Failed(why);
                 }
+                ended.insert(repo);
             }
             Step::Answer { ask, said } => {
-                let asked = |hover: &Hover| hover.ask == ask && hover.shows == Shows::Waiting;
-                if self.language.hover.as_ref().is_some_and(asked) {
-                    self.hover_shows(match said {
+                let asked = |hover: &&mut Hover| hover.ask == ask && hover.shows == Shows::Waiting;
+                if let Some(hover) = self.language.hover.as_mut().filter(asked) {
+                    hover.shows = match said {
                         Ok(Some(text)) => Shows::Text(text),
                         Ok(None) => Shows::Nothing,
                         Err(why) => Shows::Failed(why),
-                    });
+                    };
                 }
             }
-        }
-    }
-
-    fn hover_shows(&mut self, shows: Shows) {
-        if let Some(hover) = &mut self.language.hover {
-            hover.shows = shows;
         }
     }
 
     /// Where viewer `pane` is.
     fn hover_at(&self, pane: PaneId) -> Option<At> {
         let view = self.viewer(pane)?;
-        Some((self.viewer_buffer(pane)?.version(), view.caret.as_ref()?.head, view.top))
+        Some((self.doc(pane)?.revision(), view.caret.as_ref()?.head, view.top))
     }
 
-    /// Asks what the word at the caret is: `settle_language` takes it on from here.
-    fn hover_ask(&mut self) {
+    /// Asks what the word at the caret is, brought into sight: `settle_language` takes it on from here.
+    fn hover_ask(&mut self, effects: &mut Vec<Effect>) {
         let Some(pane) = self.keyboard_editor() else { return };
+        let clear = self.viewer_clear(pane);
+        let Some((view, doc)) = self.view_doc(pane) else { return };
+        let top = view.follow_caret(&doc.buffer, clear);
+        effects.extend(top.map(|top| Effect::ViewerScroll { pane, top }));
         let Some((at, file)) = self.hover_at(pane).zip(self.viewer(pane).and_then(|view| view.file.clone())) else {
             return;
         };
@@ -235,15 +251,18 @@ impl Model {
 
     /// After every step: each open file is placed, the servers are those the open files need, and the
     /// hover goes on to what it waits for, or goes with its place.
-    pub(super) fn settle_language(&mut self, effects: &mut Vec<Effect>) {
+    pub(super) fn settle_language(&mut self, origin: Origin, effects: &mut Vec<Effect>) {
         if !self.features.on(Feature::Language) {
             self.language.places.clear();
             self.language.servers.clear();
+            self.language.ended.clear();
             self.language.hover = None;
             return;
         }
         let keyboard = self.keyboard_viewer();
-        let moved = |hover: &Hover| keyboard != Some(hover.pane) || self.hover_at(hover.pane) != Some(hover.at);
+        // Under the sneak labels it stays: two of them are its question's.
+        let keys = keyboard.or(self.focused.filter(|_| self.mode() == Mode::Sneak));
+        let moved = |hover: &Hover| keys != Some(hover.pane) || self.hover_at(hover.pane) != Some(hover.at);
         if self.language.hover.as_ref().is_some_and(moved) {
             self.language.hover = None;
         }
@@ -258,12 +277,15 @@ impl Model {
                 effects.push(Effect::LanguagePlace { file: file.clone() });
             }
         }
-        self.settle_servers(&open, keyboard.and_then(|id| self.viewer(id)?.file.clone()));
+        if origin == Origin::User {
+            self.language.entered = keyboard;
+        }
+        self.settle_servers(&open, keyboard);
         self.settle_hover(effects);
     }
 
-    fn settle_servers(&mut self, open: &BTreeSet<String>, front: Option<String>) {
-        let now = self.now;
+    fn settle_servers(&mut self, open: &BTreeSet<String>, keyboard: Option<PaneId>) {
+        let (now, front) = (self.now, keyboard.and_then(|id| self.viewer(id)?.file.clone()));
         let language = &mut self.language;
         let needed: BTreeSet<String> =
             open.iter().filter_map(|file| language.on(file)).map(|place| place.repo.clone()).collect();
@@ -273,38 +295,41 @@ impl Model {
             server.idle = (!needed.contains(&server.repo)).then(|| server.idle.unwrap_or(now));
             repos.contains(&server.repo) && server.idle.is_none_or(|since| now.saturating_sub(since) < IDLE_MS)
         });
-        let new = |repo: &String| Server { repo: repo.clone(), ended: None, idle: None };
-        // The one the user is in first; the others only while there is room.
-        if let Some(repo) = &front {
-            match servers.iter().position(|server| server.repo == *repo) {
-                Some(at) => servers[..=at].rotate_right(1),
-                None => servers.insert(0, new(repo)),
+        // The one in use first; a new one only where the user went.
+        let Some(repo) = front else { return };
+        match servers.iter().position(|server| server.repo == repo) {
+            Some(at) => servers[..=at].rotate_right(1),
+            None if language.entered.is_some() && language.entered == keyboard && !language.ended.contains(&repo) => {
+                servers.insert(0, Server { repo, idle: None });
             }
+            None => {}
         }
         servers.truncate(MOST);
-        for repo in &needed {
-            if servers.len() < MOST && !servers.iter().any(|server| server.repo == *repo) {
-                servers.push(new(repo));
-            }
-        }
     }
 
     /// The hover, from its place looked for to its question asked.
     fn settle_hover(&mut self, effects: &mut Vec<Effect>) {
-        let Some(hover) = &mut self.language.hover else { return };
-        if !matches!(hover.shows, Shows::Placing | Shows::Trust { .. }) {
-            return;
+        let Language { servers, ended, places, repos, hover: on_show, asks, .. } = &mut self.language;
+        let Some(hover) = on_show else { return };
+        let Some(Some(place)) = places.get(&hover.file) else { return };
+        let served = |repo: &String| servers.iter().any(|server| server.repo == *repo);
+        match &hover.shows {
+            Shows::Placing | Shows::Trust { .. } => {}
+            // Its repository was turned off: nobody answers.
+            Shows::Waiting if !place.as_ref().is_some_and(|place| served(&place.repo)) => return *on_show = None,
+            _ => return,
         }
-        let Some(Some(place)) = self.language.places.get(&hover.file) else { return };
         let Some(Place { repo, .. }) = place else { return hover.shows = Shows::NoRepo };
-        if !self.language.repos.contains(repo) {
+        if !repos.contains(repo) {
             return hover.shows = Shows::Trust { repo: repo.clone() };
         }
-        self.language.asks += 1;
-        (hover.ask, hover.shows) = (self.language.asks, Shows::Waiting);
+        *asks += 1;
+        (hover.ask, hover.shows) = (*asks, Shows::Waiting);
         // One that ended starts again: the user asks.
-        if let Some(server) = self.language.servers.iter_mut().find(|server| server.repo == *repo) {
-            server.ended = None;
+        ended.remove(repo);
+        if !served(repo) {
+            servers.insert(0, Server { repo: repo.clone(), idle: None });
+            servers.truncate(MOST);
         }
         let (repo, file, byte) = (repo.clone(), hover.file.clone(), hover.at.1);
         effects.push(Effect::LanguageAsk { ask: hover.ask, repo, file, byte });
@@ -318,18 +343,22 @@ impl Model {
     /// The servers to run now, each with what it is to have open.
     pub fn language_wanted(&self) -> Vec<Wanted> {
         let Some(program) = &self.language.typescript else { return Vec::new() };
-        let running = self.language.servers.iter().filter(|server| server.ended.is_none());
-        let wanted = running.map(|server| {
+        let wanted = self.language.servers.iter().map(|server| {
             let (mut folders, mut files) = (BTreeSet::new(), BTreeMap::new());
             for (file, doc) in &self.buffers {
                 if let Some(place) = self.language.on(file).filter(|place| place.repo == server.repo) {
                     folders.insert(place.checkout.clone());
-                    files.insert(file.clone(), doc.buffer.version());
+                    files.insert(file.clone(), doc.revision());
                 }
             }
             Wanted { repo: server.repo.clone(), program: program.clone(), folders, files }
         });
         wanted.collect()
+    }
+
+    /// When the first server with no file open ends.
+    pub(super) fn language_ends(&self) -> Option<u64> {
+        self.language.servers.iter().filter_map(|server| Some(server.idle?.saturating_add(IDLE_MS))).min()
     }
 
     /// An open file's text, saved or not.
@@ -365,9 +394,12 @@ mod tests {
         let pane = m.focused.unwrap();
         let read = Read::Shown { lines: 2 };
         m.update(Action::ViewerRead { pane, path: file.into(), read }.sent_by(Origin::System));
-        let (path, text) = (file.to_string(), "let a\nlet b\n".into());
-        let read = Action::ViewerText { pane, path, file: file.into(), text, stamp: Some([1, 2, 3]) };
-        (pane, m.update(read.sent_by(Origin::System)))
+        (pane, read_text(m, pane, file, "let a\nlet b\n", 1))
+    }
+
+    fn read_text(m: &mut Model, pane: PaneId, file: &str, text: &str, stamp: u64) -> Vec<Effect> {
+        let (path, file, text) = (file.to_string(), file.into(), text.into());
+        m.update(Action::ViewerText { pane, path, file, text, stamp: Some([stamp, 2, 3]) }.sent_by(Origin::System))
     }
 
     fn step(m: &mut Model, step: Step, origin: Origin) -> Vec<Effect> {
@@ -407,6 +439,11 @@ mod tests {
                 assert!(effects.is_empty(), "{origin:?}: {effects:?}");
             }
             assert_eq!((repos(&m).len(), shows(&m)), (0, Some(&Shows::Trust { repo: APP.into() })), "{origin:?}");
+        }
+        // The labels over it, two of them its own, leave it be.
+        for labels in [Action::SneakEnter { targets: Vec::new() }, Action::LeaveSneak] {
+            m.update(labels.sent_by(Origin::User));
+            assert_eq!(shows(&m), Some(&Shows::Trust { repo: APP.into() }));
         }
         let effects = key(&mut m, "enter", Origin::User);
         assert!(effects.contains(&Effect::SaveLanguageRepo { repo: APP.into() }));
@@ -465,7 +502,7 @@ mod tests {
 
     #[test]
     fn one_that_ended_starts_again_only_when_asked() {
-        let mut m = with(&[APP]);
+        let mut m = with(&[APP, "/code/b", "/code/c"]);
         let file = "/code/app/a.ts";
         open(&mut m, file);
         placed(&mut m, file, APP, APP);
@@ -474,6 +511,19 @@ mod tests {
         assert_eq!((shows(&m), repos(&m).len()), (Some(&Shows::Failed("no such file".into())), 0));
         key(&mut m, "escape", Origin::User);
         assert_eq!(repos(&m).len(), 0);
+        // Two others used since do not make it forgotten.
+        let pane = m.focused.unwrap();
+        for repo in ["/code/b", "/code/c"] {
+            open(&mut m, &format!("{repo}/x.ts"));
+            placed(&mut m, &format!("{repo}/x.ts"), repo, repo);
+        }
+        m.update(Action::Focus { pane });
+        assert_eq!(repos(&m), ["/code/c", "/code/b"]);
+        for pane in m.viewers.keys().copied().filter(|id| *id != pane).collect::<Vec<_>>() {
+            m.update(Action::Close { pane: Some(pane) });
+        }
+        m.update(Action::Tick { now: IDLE_MS }.sent_by(Origin::System));
+        assert_eq!(repos(&m), [""; 0]);
         key(&mut m, "cmd-y", Origin::User);
         assert_eq!((shows(&m), repos(&m).len()), (Some(&Shows::Waiting), 1));
     }
@@ -499,10 +549,80 @@ mod tests {
         let tick = |m: &mut Model, now| drop(m.update(Action::Tick { now }.sent_by(Origin::System)));
         m.update(Action::Focus { pane: panes[2] });
         assert_eq!(repos(&m), ["/code/b", "/code/c"]);
+        assert_eq!(m.language_ends(), Some(IDLE_MS));
+        assert!(m.next_due().is_some_and(|at| at <= IDLE_MS) && m.due(IDLE_MS), "the shell wakes for it");
         tick(&mut m, IDLE_MS - 1);
         assert_eq!(repos(&m), ["/code/b", "/code/c"]);
         tick(&mut m, IDLE_MS);
-        assert_eq!(repos(&m), ["/code/b", APP], "and room for the other");
+        assert_eq!(repos(&m), ["/code/b"], "time starts none in its place");
+        m.update(Action::Focus { pane: panes[0] });
+        assert_eq!(repos(&m), [APP, "/code/b"]);
+    }
+
+    #[test]
+    fn a_client_that_opens_a_file_starts_none() {
+        let mut m = with(&[APP]);
+        let file = "/code/app/a.ts";
+        let open = |tab| Action::OpenFile {
+            path: file.into(),
+            axis: Axis::Right,
+            beside: None,
+            reuse: false,
+            at: None,
+            owner: None,
+            tab,
+        };
+        m.update(open(false).sent_by(Origin::Socket));
+        let pane = m.viewers.keys().next().copied().unwrap();
+        let read = Read::Shown { lines: 1 };
+        m.update(Action::ViewerRead { pane, path: file.into(), read }.sent_by(Origin::System));
+        read_text(&mut m, pane, file, "let a\n", 1);
+        placed(&mut m, file, APP, APP);
+        assert_eq!(repos(&m), [""; 0]);
+        m.update(Action::Focus { pane });
+        assert_eq!(repos(&m), [APP], "the user goes there");
+    }
+
+    #[test]
+    fn a_file_read_again_is_a_new_text() {
+        let mut m = with(&[APP]);
+        let file = "/code/app/a.ts";
+        let (pane, _) = open(&mut m, file);
+        placed(&mut m, file, APP, APP);
+        let was = m.language_wanted();
+        key(&mut m, "cmd-y", Origin::User);
+        read_text(&mut m, pane, file, "let c\nlet d\n", 2);
+        assert_eq!(m.language_text(file), Some("let c\nlet d\n"));
+        assert_ne!(m.language_wanted(), was);
+        assert_eq!(shows(&m), None);
+    }
+
+    #[test]
+    fn enter_ends_a_search_and_turns_nothing_on() {
+        let mut m = Model::default();
+        let set = r#"{"editor": {"vim": true, "language_servers": {"typescript": "/ts7/tsc"}}}"#;
+        m.update(Action::SettingsRead { text: set.into(), written: false }.sent_by(Origin::System));
+        open(&mut m, "/code/app/a.ts");
+        placed(&mut m, "/code/app/a.ts", APP, APP);
+        key(&mut m, "K", Origin::User);
+        for keys in [&["/", "b", "enter"][..], &["K", "r", "enter"]] {
+            for name in keys {
+                let effects = key(&mut m, name, Origin::User);
+                assert!(!effects.iter().any(|e| matches!(e, Effect::SaveLanguageRepo { .. })), "{keys:?}");
+            }
+        }
+        assert_eq!(repos(&m), [""; 0]);
+    }
+
+    #[test]
+    fn one_turned_off_while_asked_leaves_no_hover_waiting() {
+        let mut m = with(&[APP]);
+        open(&mut m, "/code/app/a.ts");
+        placed(&mut m, "/code/app/a.ts", APP, APP);
+        key(&mut m, "cmd-y", Origin::User);
+        let set = r#"{"editor": {"language_servers": {"typescript": "/ts7/tsc"}}}"#;
+        m.update(Action::SettingsRead { text: set.into(), written: false }.sent_by(Origin::System));
+        assert_eq!((shows(&m), repos(&m).len()), (None, 0));
     }
 
     #[test]

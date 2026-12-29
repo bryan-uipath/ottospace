@@ -97,6 +97,11 @@ impl Doc {
         }
     }
 
+    /// Which text it has: another after each change, and after the file is read again.
+    pub(super) fn revision(&self) -> super::language::Revision {
+        (self.base, self.buffer.version())
+    }
+
     /// Its text is the file's as last read or saved, with nothing asked or on its way.
     pub(super) fn settled(&self) -> bool {
         !self.unsaved() && self.saving.is_none() && self.conflict.is_none()

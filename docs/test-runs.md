@@ -433,7 +433,7 @@ By one gate (`control::test_refusal`).
   Null outside a test run.
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
-- `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`) and
+- `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`), its `rect`, and
   `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
   `settings.json`: `scripts/shots/language-hover/bin/tsc`.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's

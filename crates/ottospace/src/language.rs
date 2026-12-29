@@ -4,12 +4,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use gpui::{AnyElement, Context, Corner, MouseDownEvent, Window, anchored, div, point, prelude::*, px};
 use ottospace_core::model::Origin;
-use ottospace_core::model::language::{Place, Shows, Step, Wanted};
+use ottospace_core::model::language::{Place, Revision, Shows, Step, Wanted};
 use ottospace_core::settings::expand_home;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
@@ -32,8 +31,8 @@ struct Running {
     server: Server,
     program: String,
     folders: Vec<PathBuf>,
-    /// What it has open, each with its text's version.
-    files: BTreeMap<String, u64>,
+    /// What it has open.
+    files: BTreeMap<String, Revision>,
     /// The question it is on: its number for it, and the model's.
     asked: Option<(u64, u64)>,
     /// Why it cannot be spoken to, said once it has ended.
@@ -52,7 +51,7 @@ pub(crate) struct Languages {
     running: HashMap<String, Running>,
     held: Option<Question>,
     /// The hover's text parsed, by its question.
-    blocks: Option<(u64, Rc<Vec<Block>>)>,
+    blocks: Option<(u64, Vec<Block>)>,
     placed: (Sender<Step>, Receiver<Step>),
 }
 
@@ -62,24 +61,25 @@ impl Default for Languages {
     }
 }
 
-/// `file`'s checkout, and the repository it is a worktree of. A `.git` file says whose it is, and any
-/// folder may hold one: believed only when that repository names this checkout back.
+/// `file`'s checkout, and the repository it is a worktree of, only if that names it back
+/// (`common_dir`): any folder may hold a `.git` file that says so.
 fn place(file: &str) -> Option<Place> {
     let dir = Path::new(file).parent()?;
     let (checkout, _) = crate::repos::checkout_of(dir)?;
-    let named_back = || {
-        let back = std::fs::read_to_string(crate::repos::git_dir(&checkout)?.join("gitdir")).ok()?;
-        (Path::new(back.trim()).canonicalize().ok()? == checkout.join(".git").canonicalize().ok()?).then_some(())
-    };
-    let repo = crate::repos::repository_of(dir).filter(|repo| *repo == checkout || named_back().is_some());
+    let common = ottospace_sessions::git::common_dir(&checkout).filter(|common| common.ends_with(".git"));
+    let repo = common.as_deref().and_then(Path::parent).unwrap_or(&checkout);
     let text = |path: &Path| path.to_string_lossy().into_owned();
-    Some(Place { repo: text(repo.as_ref().unwrap_or(&checkout)), checkout: text(&checkout) })
+    Some(Place { repo: text(repo), checkout: text(&checkout) })
 }
 
 impl Running {
     fn start(wanted: &Wanted) -> Result<Self, String> {
         let folders: Vec<PathBuf> = wanted.folders.iter().map(PathBuf::from).collect();
         let program = expand_home(&wanted.program, &crate::config::user_home());
+        // One by its name alone, or relative, could be the checkout's own.
+        if !Path::new(&program).is_absolute() {
+            return Err(format!("{program} is no full path: name one in editor.language_servers"));
+        }
         let mut command = Command::new(&program);
         command.args(TYPESCRIPT.args).current_dir(folders.first().map_or(Path::new(&wanted.repo), PathBuf::as_path));
         let server = Server::start(command, folders.clone(), TYPESCRIPT.options(), ottospace_mac::wake::post)
@@ -101,15 +101,15 @@ impl Running {
             self.server.set_folders(folders.clone());
             self.folders = folders;
         }
-        for (file, version) in &wanted.files {
-            let had = self.files.get(file);
-            let Some(text) = model.language_text(file).filter(|_| had != Some(version)) else { continue };
-            let path = Path::new(file);
-            match had {
-                Some(_) => self.server.edit(path, text),
-                None => self.server.open(path, TYPESCRIPT.language(path).unwrap_or("typescript"), text),
+        for (file, revision) in &wanted.files {
+            if self.files.get(file) == Some(revision) {
+                continue;
             }
-            self.files.insert(file.clone(), *version);
+            let Some(text) = model.language_text(file) else { continue };
+            // One open already is edited.
+            let path = Path::new(file);
+            self.server.open(path, TYPESCRIPT.language(path).unwrap_or("typescript"), text);
+            self.files.insert(file.clone(), *revision);
         }
     }
 
@@ -151,9 +151,9 @@ impl Workspace {
         let wanted = self.model.language_wanted();
         let languages = &mut self.languages;
         // Dropped, one is killed with what it started.
-        languages.running.retain(|repo, running| {
-            running.broken.is_some() || wanted.iter().any(|w| w.repo == *repo && w.program == running.program)
-        });
+        languages
+            .running
+            .retain(|repo, running| wanted.iter().any(|w| w.repo == *repo && w.program == running.program));
         for wanted in &wanted {
             if !languages.running.contains_key(&wanted.repo) {
                 match Running::start(wanted) {
@@ -200,8 +200,11 @@ impl Workspace {
         }
         ended.iter().for_each(|repo| drop(self.languages.running.remove(repo)));
         for step in steps {
-            if let Step::Answer { ask, said: Ok(Some(text)) } = &step {
-                self.languages.blocks = Some((*ask, Rc::new(markdown::parse_with(text, None, markdown::CHAT))));
+            // Not a late one's: the hover on show may have its answer.
+            if let Step::Answer { ask, said: Ok(Some(text)) } = &step
+                && self.model.language_hover().is_some_and(|hover| hover.ask == *ask)
+            {
+                self.languages.blocks = Some((*ask, markdown::parse_with(text, None, markdown::CHAT)));
             }
             self.dispatch(Action::Language(step), Origin::System, window, cx);
             cx.notify();
@@ -212,7 +215,7 @@ impl Workspace {
     pub(crate) fn language_card(&self, id: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hover = self.model.language_hover().filter(|hover| hover.pane == id)?;
         let view = self.viewers.get(&id)?;
-        let (caret, area) = (view.caret_bounds()?, view.list_bounds());
+        let (caret, area) = (view.caret_at.get()?, view.handle().bounds());
         let words = |text: String| div().text_color(rgb(theme::MUTED)).child(text);
         let body = match &hover.shows {
             Shows::Unread => words("No language server reads this file.".into()),
@@ -231,9 +234,9 @@ impl Workspace {
                     }
                 };
                 let on =
-                    self.word("language-on".into(), ("Turn on ↵", "Start it here from now on"), act(Step::TurnOn), cx);
+                    self.word("language:on".into(), ("Turn on ↵", "Start it here from now on"), act(Step::TurnOn), cx);
                 let not =
-                    self.word("language-not".into(), ("Not now esc", "Ask again next time"), act(Step::Close), cx);
+                    self.word("language:not".into(), ("Not now esc", "Ask again next time"), act(Step::Close), cx);
                 div()
                     .flex()
                     .flex_col()
@@ -244,7 +247,7 @@ impl Workspace {
             }
             Shows::Text(_) => {
                 let (_, blocks) = self.languages.blocks.as_ref().filter(|(ask, _)| *ask == hover.ask)?;
-                let of = Links::File { pane: id, dir: view.dir() };
+                let of = Links::File { pane: id, dir: crate::viewer::name_and_dir(&hover.file).1 };
                 let at = format!("language:{id}");
                 let drawn = blocks.iter().enumerate().map(|(n, block)| match bare_code(block) {
                     Some(code) => code.into_any_element(),
@@ -274,7 +277,7 @@ impl Workspace {
             .occlude()
             .on_mouse_down_out(close)
             .child(body)
-            .child(self.controls.mark("language-hover".to_string()));
+            .child(crate::mark(&self.marks, crate::Mark::LanguageHover));
         let card = anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(card);
         Some(gpui::deferred(card).with_priority(1).into_any_element())
     }
@@ -290,7 +293,8 @@ impl Workspace {
         });
         let mut servers: Vec<&String> = self.languages.running.keys().collect();
         servers.sort();
-        Some(json!({ "hover": shows, "servers": servers }))
+        let rect = shows.as_ref().and_then(|_| self.marks.borrow().get(&crate::Mark::LanguageHover).copied());
+        Some(json!({ "hover": shows, "rect": rect.map(crate::rect), "servers": servers }))
     }
 }
 
@@ -300,27 +304,32 @@ mod tests {
 
     #[test]
     fn a_folder_that_only_says_it_is_a_worktree_is_its_own() {
-        let root = std::env::temp_dir().canonicalize().unwrap().join(format!("ottospace-place-{}", std::process::id()));
-        struct Gone(PathBuf);
-        impl Drop for Gone {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let root = Gone(root);
-        let (app, tree, liar) = (root.0.join("app"), root.0.join("tree"), root.0.join("liar"));
-        let git = app.join(".git/worktrees/tree");
-        for dir in [&git, &tree, &liar] {
+        let scratch = crate::scratch::Scratch::dir(&format!("ottospace-place-{}", std::process::id()));
+        let root = scratch.canonicalize().unwrap();
+        let [app, tree, near, liar, link] = ["app", "tree", "near", "liar", "link"].map(|name| root.join(name));
+        for dir in [&app.join(".git/worktrees/tree"), &app.join(".git/worktrees/near"), &tree, &near, &liar, &link] {
             std::fs::create_dir_all(dir).unwrap();
         }
-        std::fs::write(git.join("gitdir"), format!("{}\n", tree.join(".git").display())).unwrap();
-        for dir in [&tree, &liar] {
-            std::fs::write(dir.join(".git"), format!("gitdir: {}\n", git.display())).unwrap();
+        let write = |path: PathBuf, text: String| std::fs::write(path, text).unwrap();
+        // `near`: git's `worktree.useRelativePaths`.
+        for (name, back) in [("tree", tree.join(".git")), ("near", "../../../../near/.git".into())] {
+            let admin = app.join(".git/worktrees").join(name);
+            write(admin.join("commondir"), "../..\n".into());
+            write(admin.join("gitdir"), format!("{}\n", back.display()));
         }
+        let pointer = format!("gitdir: {}\n", app.join(".git/worktrees/tree").display());
+        write(tree.join(".git"), pointer.clone());
+        write(liar.join(".git"), pointer);
+        write(near.join(".git"), "gitdir: ../app/.git/worktrees/near\n".into());
+        std::os::unix::fs::symlink(tree.join(".git"), link.join(".git")).unwrap();
         let placed = |dir: &Path| place(&dir.join("a.ts").to_string_lossy()).map(|place| (place.repo, place.checkout));
         let text = |path: &Path| path.to_string_lossy().into_owned();
         assert_eq!(placed(&app), Some((text(&app), text(&app))));
-        assert_eq!(placed(&tree), Some((text(&app), text(&tree))));
-        assert_eq!(placed(&liar), Some((text(&liar), text(&liar))));
+        for dir in [&tree, &near] {
+            assert_eq!(placed(dir), Some((text(&app), text(dir))));
+        }
+        for dir in [&liar, &link] {
+            assert_eq!(placed(dir), Some((text(dir), text(dir))));
+        }
     }
 }

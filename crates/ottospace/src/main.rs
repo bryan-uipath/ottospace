@@ -1008,6 +1008,8 @@ enum Mark {
     CentredBox,
     /// A viewer's first marked line: a test run's `marked_rect`.
     ViewerMarked(PaneId),
+    /// The language server's hover: a test run's `language.rect`.
+    LanguageHover,
     /// A viewer's caret: a test run's `caret_rect`.
     ViewerCaret(PaneId),
     /// Where it is drawn this frame, and its trail's span: a test run's

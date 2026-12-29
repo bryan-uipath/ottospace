@@ -604,21 +604,7 @@ impl FileView {
     }
 
     /// The scroll handle of what is drawn: a list keeps its offset in a plain one, shared.
-    /// Its caret as last drawn, in the window.
-    pub(crate) fn caret_bounds(&self) -> Option<Bounds<Pixels>> {
-        self.caret_at.get()
-    }
-
-    pub(crate) fn list_bounds(&self) -> Bounds<Pixels> {
-        self.handle().bounds()
-    }
-
-    /// The folder its file is in.
-    pub(crate) fn dir(&self) -> String {
-        name_and_dir(&self.path).1
-    }
-
-    fn handle(&self) -> ScrollHandle {
+    pub(crate) fn handle(&self) -> ScrollHandle {
         match self.body {
             Body::Lines(..) | Body::Diff(..) => self.lines.0.borrow().base_handle.clone(),
             _ => self.scroll.clone(),
@@ -1356,7 +1342,7 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, and what ↵ answers in the hover's question.
+/// ⌘Y.
 fn hover_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
     (name == "cmd-y" && !event.is_held).then_some(name)
@@ -2752,11 +2738,13 @@ impl Workspace {
         let several = self.model.viewer(id).is_some_and(|v| !v.cursors.is_empty());
         let main = if several { theme::TEXT } else { theme::PRIMARY };
         let ticks = if several { self.model.cursor_ticks(id) } else { Vec::new() };
+        let hovers = self.model.language_hover().is_some_and(|hover| hover.pane == id);
         let shift = self.insets_drawn(id).shift(view.motion.line.get());
         let list = view.handle();
         let foot = if self.model.viewer_foot(id) { FOOT_TOP } else { 0. };
         let paint = move |_: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
             let now = m.now.get();
+            let mut moved = false;
             // A tick at the right edge for each of several cursors, by its place in the text; the main one's over them.
             let area = list.bounds();
             for (n, at) in ticks.iter().enumerate() {
@@ -2842,7 +2830,8 @@ impl Workspace {
                 // Where it lands: its ride's end, over the view as it will rest, in its shape; once its row shows.
                 let landed = caret_box(origin, m.ride.get().to(), m.shape.get().to(), m.block.get());
                 if m.head.get() {
-                    caret_at.set(Some(landed));
+                    // The hover beside it is placed by where it was: once more.
+                    moved = caret_at.replace(Some(landed)) != Some(landed) && hovers;
                 }
                 if let Some(noted) = &noted {
                     let mut noted = noted.borrow_mut();
@@ -2858,7 +2847,7 @@ impl Workspace {
             if m.moving(now) {
                 frames.set(frames.get() + 1);
                 window.request_animation_frame();
-            } else if m.remeasure.get() {
+            } else if m.remeasure.get() || moved {
                 window.request_animation_frame();
             }
         };
