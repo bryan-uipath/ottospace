@@ -40660,6 +40660,48 @@ fn factories_section_lists_made_up_factories_and_what_is_wrong() {
     });
 }
 
+/// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once
+/// it changes. A stand-in for bun says the file registers two commands.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn config_ts_runs_only_the_text_the_user_turned_on() {
+    let home = user_folder("config-ts", r#"{"restore_layout": false}"#);
+    let bun = home.join("bun");
+    std::fs::write(&bun, "#!/bin/sh\necho '{\"commands\":[\"One\",\"Two\"]}'\n").unwrap();
+    std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(home.join("config.ts"), "// made up\n").unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "config_ts"),
+        ("OTTOSPACE_BUN", bun.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("config-ts", &env);
+    let is = |status: &str, commands: u64| {
+        let want = json!({"status": status, "commands": commands});
+        otto.wait_for(status, |o| (o.call(json!({"cmd": "state"}))["config_ts"] == want).then_some(()));
+    };
+    let asks = || {
+        otto.wait_for("the question", |o| {
+            o.user_key("cmd-shift-p c o n f i g . t s enter");
+            (o.call(json!({"cmd": "state"}))["state"]["confirm"]["config_ts"] == true).then_some(())
+        })
+    };
+    is("off", 0);
+    asks();
+    assert_eq!(otto.raw(r#"{"cmd":"key","keys":"cmd-enter"}"#)["ok"], false, "a client's");
+    otto.user_key("enter");
+    is("off", 0);
+    otto.user_key("cmd-enter");
+    is("on", 2);
+    std::fs::write(home.join("config.ts"), "// another\n").unwrap();
+    is("changed", 0);
+    asks();
+    otto.user_key("cmd-enter");
+    is("on", 2);
+    otto.user_key("cmd-shift-p c o n f i g . t s enter");
+    is("off", 0);
+}
+
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
 /// what it sets over a close, and has no way out: no network, no link, no other origin's storage.
 #[test]
