@@ -67,7 +67,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -76,6 +76,8 @@ pub const MOVES: u32 = 3;
 pub const LIMITS: u32 = 4;
 /// The first version that gives a job's work back (`Fetch`, `Got`).
 pub const GIVES: u32 = 5;
+/// The first version that gives a job a worktree of its own (`Start.own`).
+pub const OWNS: u32 = 6;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
 pub const MAX_PACK: u64 = 64 * 1024 * 1024;
 pub const PART: usize = 1024 * 1024;
@@ -180,6 +182,10 @@ pub enum ToWorker {
         /// The work it goes on with, its pack sent whole before (`Part`). Only to a worker of `MOVES` or later.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         work: Option<Work>,
+        /// Names a new branch and worktree of its own, made there at the folder's `HEAD` before it is accepted. Its
+        /// branch, or why it has none, is a `Note` of its events. Only to a worker of `OWNS` or later.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own: Option<String>,
     },
     /// A task's work is to come for `job`, in the folder `alias`: commits this side has, newest first. Answered
     /// with `Has`, or `Rejected`. A new one drops a pack half sent.

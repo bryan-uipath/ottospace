@@ -2595,9 +2595,17 @@ starts until your ↵: edit it, copy it, pick another agent (the other runner's 
 worktree has none of the first agent's changes that are not committed.
 
 **Start a waiting task on a machine.** **Start on atlas** in the menu of a task not started yet (in line, at a time, or filed
-for later) starts it there now, in the shared folder of its repository. One that cannot go is dimmed and says why (`atlas
+for later) starts it there now, in the shared folder of its repository, on a branch of its own (below). One that cannot go is dimmed and says why (`atlas
 has no web`), and stays in line: so is one with captures, images or a permission mode of its own, which would not go
 along. A new worktree chosen for this Mac is not made. Only you do it.
+
+**Each task there has its own branch.** A task started on a machine works in a new worktree of the repository shared
+there, `.ottospace/worktrees/<title>`, on the branch `ottospace/<title>`, so two tasks in one repository never share
+files, and the checkout there stays as it is. Its conversation says the branch. It starts at the commit that checkout is on: it
+is not fetched first, and what is not committed or is ignored there (`.env`, `node_modules`, builds) is not in it. Git LFS's files stay
+pointers until `git lfs pull`. Where none can be made, it works in the shared folder itself and the conversation says why:
+not a git repository, no commit yet, a linked worktree, a sparse checkout, a read-only folder, no room on its disk. So does one on a worker an older Taloplex installed (Set up again…). The worktree and
+branch stay there when the task is done: remove them there.
 
 **Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
 task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a message or alone. Its agent saves a

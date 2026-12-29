@@ -411,6 +411,7 @@ impl World {
             effort: Some("high".into()),
             told: Some("--Be brief.".into()),
             work: None,
+            own: None,
         });
         conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
     }
@@ -658,6 +659,7 @@ fn pairing_a_job_reconnect_and_resume() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     });
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Conflict, .. }), 10);
     // Stopped, then resumed: its session again, by the job, never a session id from the main.
@@ -746,6 +748,7 @@ fn full_access_asks_nothing_and_needs_no_repository() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     };
     conn.send(&start("j1", 2));
     let turn = |conn: &mut Conn| {
@@ -821,6 +824,7 @@ fn a_start_outside_the_policy_is_rejected() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     };
     conn.send(&start("app", 0));
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
@@ -1299,6 +1303,66 @@ fn pack(dir: &Path, commit: &str, base: &str) -> Vec<u8> {
     child.wait_with_output().unwrap().stdout
 }
 
+/// Two tasks of one title sent at once: a branch and worktree each, the shared checkout as it was.
+/// In a folder that is no repository: that folder, and why.
+#[test]
+fn each_task_works_in_a_worktree_of_its_own() {
+    let mut w = World::new("trees");
+    w.pair();
+    w.grant(60_000);
+    w.run();
+    let mut conn = w.accept();
+    let start = |job: &str| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: Some("Fix: the thing".into()),
+    };
+    let stop = |conn: &mut Conn, job: &str| {
+        conn.send(&ToWorker::Stop { job: JobId(job.into()) });
+        conn.until(|m| matches!(m, ToMain::Exited { job: of, .. } if of.0 == job), 20);
+    };
+    conn.send(&start("own-0000"));
+    let noted =
+        |m: &ToMain, said: &str| matches!(m, ToMain::Ev { event: Event::Note { text }, .. } if text.contains(said));
+    conn.until(|m| noted(m, "not a git repository"), 20);
+    stop(&mut conn, "own-0000");
+
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    git(&w.work, &["config", "core.autocrlf", "false"]);
+    std::fs::write(w.work.join("a.txt"), "one\n").unwrap();
+    git(&w.work, &["add", "a.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    std::fs::write(w.work.join("a.txt"), "theirs\n").unwrap();
+    conn.send(&start("own-0001"));
+    conn.send(&start("own-0002"));
+    let mut said = Vec::new();
+    while said.len() < 2 {
+        said.extend(conn.until(|m| noted(m, "on the branch"), 20).into_iter().filter_map(|m| match m {
+            ToMain::Ev { event: Event::Note { text }, .. } => Some(text),
+            _ => None,
+        }));
+    }
+    said.sort();
+    let on = |branch: &str| format!("It works in a worktree of its own there, on the branch ottospace/{branch}.");
+    assert_eq!(said, [on("fix-the-thing-2"), on("fix-the-thing")]);
+    for name in ["fix-the-thing", "fix-the-thing-2"] {
+        let made = w.work.join(".ottospace/worktrees").join(name);
+        assert_eq!(std::fs::read_to_string(made.join("a.txt")).unwrap(), "one\n");
+    }
+    assert_eq!(git(&w.work, &["branch", "--show-current"]), "main");
+    assert_eq!(std::fs::read_to_string(w.work.join("a.txt")).unwrap(), "theirs\n");
+    stop(&mut conn, "own-0001");
+    stop(&mut conn, "own-0002");
+}
+
 /// A moved task's work: the commits in common, the pack in parts, then its agent in a worktree of its own
 /// with the changes not committed there either. The shared checkout stays as it was.
 #[test]
@@ -1346,6 +1410,7 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
         effort: None,
         told: None,
         work,
+        own: None,
     };
     let work = Work { name: "Fix: the thing".into(), commit: commit.clone(), head: head.clone() };
     let refused = |m: &ToMain| matches!(m, ToMain::Rejected { reason: Rejection::Work { .. }, .. });

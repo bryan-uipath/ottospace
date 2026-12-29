@@ -754,6 +754,9 @@ impl Workspace {
                     worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
+                    // A moved one's work brings its own; the home folder is no repository.
+                    own: (moved.is_none() && alias != ottospace_core::workers::HOME_ALIAS)
+                        .then(|| launch.title.clone()),
                     alias,
                     prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]),
                     policy_rev: w.policy_rev,

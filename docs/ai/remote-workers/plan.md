@@ -353,6 +353,13 @@ A task started here goes on on a worker, its work with it; *Bring back* (below) 
   and the branch there. What was said here stays above it, what is said there comes below.
 - **An older worker** (`Hello.version` under 3): not offered; it says to set the machine up again.
 
+**A task started there** has the same place (`Start.own`, a name from its title; `Hello.version` 6): the worker makes a
+branch and worktree at the shared checkout's `HEAD`, then starts the job in it. Many at once, each by its job, unlike
+moves; git runs for one at a time. A note among its events says the branch, so again after a lost connection. None could be
+made (a read-only folder's too): the job works in the shared folder, as before version 6, and the note says why. What is
+said to its agent meanwhile waits here for its `Accepted`; a Stop meanwhile is kept as its end. An older worker: the
+name is taken out and the conversation says so. Not built: removing one once its task is done.
+
 **Bring back** (built):
 
 - **Who:** the user alone. The agent there is asked for a handoff as its last reply (it has none of our tools),

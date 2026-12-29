@@ -60,7 +60,10 @@ pub struct Job {
     /// The work it goes on with, moved there first (`Moved`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<Work>,
-    /// The branch that work is on there, as the worker said.
+    /// Names the branch and worktree of its own it asks for there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<String>,
+    /// The branch it is on there, as the worker said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     pub stage: JobState,

@@ -573,6 +573,7 @@ pub(super) mod tests {
             effort: None,
             told: None,
             work: Some(moved().work),
+            own: None,
             branch: branch.map(String::from),
             stage,
             stopped: false,
