@@ -667,7 +667,8 @@ impl Gen<'_> {
 
     fn host_ask(&mut self) -> crate::hosts::Ask {
         use crate::hosts::Ask;
-        match self.rng.below(6) {
+        match self.rng.below(7) {
+            6 => Ask::Editor(self.host_id()),
             0 => Ask::Connect(self.host_id()),
             5 => Ask::Tree(self.worker_id(), "app".into(), self.rng.pick(&["one", "two"]).into()),
             4 => Ask::Access(self.host_id(), self.rng.coin()),
@@ -9459,6 +9460,11 @@ impl Run {
                         user && matches!(action, Action::HostDo { .. }) && going && !busy,
                         "{origin:?}'s {action:?} deleted {host:?}"
                     )
+                }
+                Effect::HostEditor { host, .. } => {
+                    let there = m.hosts.opening.as_ref() == Some(host) && m.host_worker(host).is_some();
+                    let asked = matches!(action, Action::HostDo { .. } | Action::RowMenuChoose { .. });
+                    ensure!(user && asked && there, "{origin:?}'s {action:?} opened an editor on {host:?}")
                 }
                 Effect::HostAccess { host, .. } => {
                     let there = m.hosts.granting.as_ref() == Some(host) && m.host_worker(host).is_some();

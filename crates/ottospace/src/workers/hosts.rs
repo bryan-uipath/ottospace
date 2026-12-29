@@ -29,6 +29,8 @@ const UPLOAD: Duration = Duration::from_secs(5 * 60);
 /// How long a provider may take to make a machine, or delete one.
 const MAKE: Duration = Duration::from_secs(40 * 60);
 const DELETE: Duration = Duration::from_secs(10 * 60);
+/// How long an editor may take to open: a provider may prepare the machine for it first.
+const EDITOR: Duration = Duration::from_secs(10 * 60);
 /// A clone: its worker gives up at 30 minutes, and says so.
 const CLONES: Duration = Duration::from_secs(31 * 60);
 /// How often a clone's progress is taken; its worker says it less often, and again while it stays: one missed is made up for.
@@ -161,13 +163,14 @@ impl Machines {
         });
     }
 
-    /// The provider's `create`, or its `delete` of one, to its end.
+    /// The provider's `create`, or its `delete` or `editor` of one, to its end.
     pub(crate) fn act(&self, ask: Ask, provider: Box<Provider>) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let (argv, within) = match &ask {
                 Ask::Create(_) => (provider.create.clone(), MAKE),
                 Ask::Delete(host) => (provider.delete_argv(&host.id), DELETE),
+                Ask::Editor(host) => (provider.editor_argv(&host.id), EDITOR),
                 Ask::Connect(_) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
             };
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));

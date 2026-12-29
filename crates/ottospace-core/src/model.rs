@@ -6355,6 +6355,11 @@ pub enum Effect {
         host: crate::hosts::HostId,
         full: bool,
     },
+    /// The user's Open editor: the provider's `editor` run (`Action::HostDone`).
+    HostEditor {
+        host: crate::hosts::HostId,
+        by: Box<crate::settings::Provider>,
+    },
     /// The user's Delete: the provider's `delete` run (`Action::HostDone`).
     HostDelete {
         host: crate::hosts::HostId,

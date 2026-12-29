@@ -701,6 +701,7 @@ impl Workspace {
             (None, false) if hosts.granting.as_ref() == Some(id) => {
                 Some("Changing what agents there may do…".to_string())
             }
+            (None, false) if hosts.opening.as_ref() == Some(id) => Some("Opening your editor…".to_string()),
             // Its rows say it.
             (None, false) if hosts.cloning.as_ref() == Some(id) => None,
             // Said above.

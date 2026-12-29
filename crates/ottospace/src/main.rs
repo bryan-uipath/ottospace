@@ -3532,6 +3532,7 @@ impl Workspace {
                     self.workers.hosts.act(Ask::Create(provider.clone()), by.clone());
                 }
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
+                Effect::HostEditor { host, by } => self.workers.hosts.act(Ask::Editor(host.clone()), by.clone()),
                 Effect::HostAccess { host, full } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
                         self.workers.hosts.access(host.clone(), *full, provider.clone());

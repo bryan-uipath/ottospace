@@ -1564,6 +1564,7 @@ impl Workspace {
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
                 Ask::Access(..) => "access",
+                Ask::Editor(_) => "editor",
                 Ask::Remove(_) => "remove",
                 Ask::Tree(..) => "tree",
             }),
