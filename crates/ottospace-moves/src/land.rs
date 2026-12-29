@@ -161,7 +161,7 @@ fn own(folder: &Path, off: &[String], work: &Work) -> Result<String, String> {
         |name: &str| ask(folder, &["show-ref", "--verify", "--quiet", &format!("refs/heads/{}", branch(name))]).is_ok();
     let name = branch_for(&work.name, |name| parent.join(name).symlink_metadata().is_ok() || has_branch(name));
     place(folder, off, work, &branch(&name), &parent.join(&name))?;
-    Ok(format!("{PLACE}/{name}"))
+    Ok(rel(&name))
 }
 
 /// `pack` landed in the user's own repository at `repo`, as `land` does, on the new branch and in the new folder
@@ -269,6 +269,11 @@ pub fn undo(repo: &Path, path: &Path, branch: &str) {
     let _ = ask_past(repo, &off, &["branch", "-D", branch]);
 }
 
+/// The worktree `name`'s folder, from the shared one.
+pub fn rel(name: &str) -> String {
+    format!("{PLACE}/{name}")
+}
+
 /// The branch of the worktree at `rel`, as `land` made it.
 pub fn branch_at(rel: &str) -> String {
     branch(rel.rsplit('/').next().unwrap_or(rel))
@@ -301,6 +306,86 @@ fn parent(folder: &Path) -> Result<PathBuf, String> {
         Some(real) if folder.to_str().is_some_and(|folder| inside(folder, &real)) => Ok(at),
         _ => Err("its worktrees' folder is outside the shared one".into()),
     }
+}
+
+/// A worktree `land` or `fresh` made, as it is now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    /// Its folder's name.
+    pub name: String,
+    /// None: on no branch.
+    pub branch: Option<String>,
+    /// Files not committed; none: git could not say.
+    pub changes: Option<u32>,
+    /// Commits on no other branch, a remote's included.
+    pub commits: u32,
+}
+
+/// The worktrees made in the repository at `folder` (canonical), at most `most`; none if it is no repository's top.
+pub fn made(folder: &Path, most: usize) -> Vec<Found> {
+    if whole(folder).is_err() {
+        return Vec::new();
+    }
+    let Ok(off) = programs(folder, WITHIN) else { return Vec::new() };
+    let mut names = names(folder, &off);
+    names.truncate(most);
+    names.into_iter().map(|(name, branch)| found(folder, &off, name, branch)).collect()
+}
+
+/// Each worktree's folder's name and branch, of those right in `PLACE`.
+fn names(folder: &Path, off: &[String]) -> Vec<(String, Option<String>)> {
+    let Some(place) = real(&folder.join(PLACE)) else { return Vec::new() };
+    let listed = ask_past(folder, off, &["worktree", "list", "--porcelain", "-z"]).unwrap_or_default();
+    let one = |of: &str| {
+        let said = |what: &str| of.split('\0').find_map(|line| line.strip_prefix(what));
+        // Its folder gone: git lists it until it prunes.
+        let at = real(Path::new(said("worktree ")?))?;
+        let name = Path::new(&at).strip_prefix(&place).ok()?.to_str()?;
+        let direct = !name.is_empty() && !name.contains(['/', '\\']);
+        direct.then(|| (name.to_string(), said("branch refs/heads/").map(String::from)))
+    };
+    listed.split("\0\0").filter_map(one).collect()
+}
+
+fn found(folder: &Path, off: &[String], name: String, branch: Option<String>) -> Found {
+    let at = folder.join(PLACE).join(&name);
+    let changes = ask_past(&at, off, &["--no-optional-locks", "status", "--porcelain", "--no-renames"]);
+    let changes = changes.ok().and_then(|said| said.lines().count().try_into().ok());
+    // Its own branch does not count as another.
+    let not = format!("--exclude={}", branch.as_deref().unwrap_or_default());
+    let past = ["rev-list", "--count", "HEAD", "--not", "--remotes", &not, "--branches"];
+    let commits = ask_past(&at, off, &past).ok().and_then(|n| n.parse().ok());
+    // Not counted: as if git could not say.
+    Found { name, branch, changes: changes.filter(|_| commits.is_some()), commits: commits.unwrap_or(0) }
+}
+
+/// The worktree `name` removed, files and all, if it is as the user saw it: `changes` files not committed. A
+/// branch made for it goes too, unless it holds commits nothing else has.
+pub fn remove(folder: &Path, name: &str, changes: u32) -> Result<(), String> {
+    let _one = one();
+    whole(folder)?;
+    let off = programs(folder, WITHIN)?;
+    let (_, on) = names(folder, &off).into_iter().find(|(of, _)| of == name).ok_or("it is not there any more")?;
+    let now = found(folder, &off, name.into(), on);
+    match now.changes {
+        None => return Err("git could not say what is in it".into()),
+        Some(n) if n != changes => return Err("it changed there meanwhile: look again".into()),
+        Some(_) if now.branch.is_none() && now.commits > 0 => {
+            return Err("its commits are on no branch: give them one there first".into());
+        }
+        Some(_) => {}
+    }
+    let mut remove = git(folder, &off);
+    // Twice forced: a locked one too.
+    remove.args(["worktree", "remove", "--force", "--force", "--"]).arg(folder.join(PLACE).join(name));
+    run(remove, None, WITHIN)?;
+    let mine = branch(name);
+    let not = format!("--exclude={mine}");
+    let own = ask_past(folder, &off, &["rev-list", "--count", &mine, "--not", "--remotes", &not, "--branches", "--"]);
+    if own.is_ok_and(|n| n == "0") {
+        let _ = ask_past(folder, &off, &["branch", "-D", &mine]);
+    }
+    Ok(())
 }
 
 /// What `land` made at `rel` in `folder`, taken away: no job began there.
@@ -521,6 +606,62 @@ mod tests {
         let why = land(&app, &work("fix", &commit), empty(&dir.0, &app)).unwrap_err();
         assert!(why.contains("includeIf"), "{why}");
         assert!(!app.join(PLACE).exists());
+    }
+
+    /// Each worktree is listed with what only it holds; removed only as the user saw it, its branch kept while
+    /// it alone has a commit.
+    #[test]
+    fn a_worktree_is_removed_as_it_was_seen_and_its_commits_stay() {
+        let (_dir, app) = scratch("remove");
+        repo(&app);
+        for name in ["clean", "worked"] {
+            fresh(&app, name).unwrap();
+        }
+        // One of the user's own, elsewhere in it, is not listed.
+        ask(&app, &["worktree", "add", "-q", "-b", "mine", "mine"]).unwrap();
+        let at = app.join(PLACE).join("worked");
+        std::fs::write(at.join("b"), "b").unwrap();
+        ask(&at, &["add", "b"]).unwrap();
+        ask(&at, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "b"]).unwrap();
+        std::fs::write(at.join("a"), "changed").unwrap();
+        std::fs::write(at.join("new"), "new").unwrap();
+        let of = |name: &str, changes, commits| Found {
+            name: name.into(),
+            branch: Some(branch(name)),
+            changes: Some(changes),
+            commits,
+        };
+        let mut found = made(&app, 9);
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(found, [of("clean", 0, 0), of("worked", 2, 1)]);
+        assert_eq!(made(&app, 1).len(), 1);
+        assert!(remove(&app, "worked", 1).unwrap_err().contains("changed"), "not as it was seen");
+        assert!(at.exists());
+        for (name, changes) in [("worked", 2), ("clean", 0)] {
+            remove(&app, name, changes).unwrap();
+        }
+        assert!(!at.exists() && made(&app, 9).is_empty());
+        let left = ask(&app, &["branch", "--list", "--format=%(refname:short)", "ottospace/*"]).unwrap();
+        assert_eq!(left, branch("worked"), "the one with a commit of its own");
+        for name in ["../../mine", "mine", "", "clean"] {
+            assert!(remove(&app, name, 0).is_err(), "{name:?}");
+        }
+        assert!(app.join("mine").exists());
+    }
+
+    /// Commits on no branch would be lost with their worktree: it stays.
+    #[test]
+    fn a_worktree_whose_commits_are_on_no_branch_stays() {
+        let (_dir, app) = scratch("detached");
+        repo(&app);
+        fresh(&app, "x").unwrap();
+        let at = app.join(PLACE).join("x");
+        ask(&at, &["checkout", "-q", "--detach"]).unwrap();
+        let commit =
+            ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "b"];
+        ask(&at, &commit).unwrap();
+        assert!(remove(&app, "x", 0).unwrap_err().contains("no branch"));
+        assert!(at.exists());
     }
 
     /// Work that is not whole, or a folder of the repository's that leads out: nothing is left behind.

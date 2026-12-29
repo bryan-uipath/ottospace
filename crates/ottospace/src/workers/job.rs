@@ -294,7 +294,7 @@ impl Jobs {
         let mut out = Vec::new();
         // Changes not yet taken are not on disk either.
         let saving = self.saving || !self.changes.is_empty();
-        let version = self.versions.get(&worker).copied().unwrap_or(0);
+        let version = self.version(worker);
         for (job, j) in self.jobs.iter_mut().filter(|(_, j)| j.worker == worker) {
             j.link += u64::from(connected);
             j.held |= connected;
@@ -355,6 +355,11 @@ impl Jobs {
         out
     }
 
+    /// `worker`'s `Hello.version`, as it last connected.
+    pub(crate) fn version(&self, worker: WorkerId) -> u32 {
+        self.versions.get(&worker).copied().unwrap_or(0)
+    }
+
     /// `worker`'s policy revision now, from its `Hello`: what an answer is bound to; and its version.
     pub(crate) fn hello(&mut self, worker: WorkerId, rev: u64, version: u32) {
         self.versions.insert(worker, version);
@@ -382,6 +387,7 @@ impl Jobs {
             M::Hello(_)
             | M::Vitals(_)
             | M::Artifacts { .. }
+            | M::Trees { .. }
             | M::Has { .. }
             | M::Took { .. }
             | M::Work { .. }
@@ -455,6 +461,7 @@ impl Jobs {
             M::Hello(_)
             | M::Vitals(_)
             | M::Artifacts { .. }
+            | M::Trees { .. }
             | M::Has { .. }
             | M::Took { .. }
             | M::Work { .. }

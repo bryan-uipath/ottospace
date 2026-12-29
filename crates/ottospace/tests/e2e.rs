@@ -41556,6 +41556,41 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     );
 }
 
+/// A machine's row, opened, lists the worktree its task got, with what only it holds; once the task is done the
+/// user removes it there, after a question.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
+    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    let rig = Rig::new("machines-trees", &[("turn1.jsonl", turn)]);
+    let otto = rig.otto();
+    let work = rig.wdir.join("work");
+    git(&work, &["init", "-q"]);
+    let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    git(&work, &[&who[..], &["commit", "-q", "--allow-empty", "-m", "base"]].concat());
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    otto.wait_for("its reply here", |_| (rig.chat()["replies"].as_array()?.len() == 1).then_some(()));
+    let made = work.join(".ottospace/worktrees/say-hi");
+    std::fs::write(made.join("new.txt"), "new").unwrap();
+    otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    otto.user_click(at(otto.control("machine:0"), 0.3, 0.5));
+    let listed = |o: &Otto| o.drawn()["machines"]["workers"][0]["worktrees"]["list"].as_array().cloned();
+    let tree = otto.wait_for("its worktree", |o| listed(o)?.first().cloned());
+    assert_eq!(
+        json!([tree["repo"], tree["name"], tree["branch"], tree["changes"], tree["commits"], tree["task"]]),
+        json!(["app", "say-hi", "ottospace/say-hi", 1, 0, 1])
+    );
+    let ask = |o: &Otto| o.controls().into_iter().find(|(id, _)| id == "tree-ask:0").map(|(_, at)| at);
+    assert_eq!(ask(otto), None, "its task is not done");
+    otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "done"}));
+    let remove = otto.wait_for("Remove… once it is done", ask);
+    otto.user_click(at(remove, 0.5, 0.5));
+    assert!(made.exists(), "asked first");
+    otto.user_click(at(otto.control("tree-remove:0"), 0.5, 0.5));
+    otto.wait_for("it gone", |o| listed(o)?.is_empty().then_some(()));
+    assert!(!made.exists());
+}
+
 /// A task filed for later goes to a paired worker by *Start on atlas* in its row's menu: it runs there, in the folder
 /// it shares, the new worktree chosen for this Mac not made.
 #[test]

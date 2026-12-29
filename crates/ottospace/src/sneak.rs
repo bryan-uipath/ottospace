@@ -577,7 +577,14 @@ impl Workspace {
                 })
             }
             ("host-code" | "host-page", _) => Some(Action::HostSignHelp { copy: kind == "host-code" }),
-            ("host-cancel" | "host-keep" | "machine-keep", _) => Some(Action::HostAsk { ask: None }),
+            ("tree-ask" | "tree-remove", _) => {
+                let ask = number.and_then(|at| self.tree_ask(at as usize));
+                ask.map(|ask| match kind {
+                    "tree-ask" => Action::HostAsk { ask: Some(ask) },
+                    _ => Action::HostDo { ask },
+                })
+            }
+            ("host-cancel" | "host-keep" | "machine-keep" | "tree-keep", _) => Some(Action::HostAsk { ask: None }),
             ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
                 let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));
                 host.and_then(|host| {

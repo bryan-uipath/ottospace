@@ -1858,6 +1858,13 @@ pub enum Action {
         ask: u64,
         result: Option<Result<Vec<String>, String>>,
     },
+    /// The worktrees on `worker` now (none: they could not be read), and why, or why one asked to go stayed
+    /// (`Effect::TreesRead`). The shell's alone.
+    TreesSaid {
+        worker: crate::workers::WorkerId,
+        list: Option<Vec<trees::Tree>>,
+        why: Option<String>,
+    },
     /// The code GitHub asks for, as the open sign-in's terminal says it; `None`: it says it failed. The
     /// shell's alone.
     HostSignCode {
@@ -5054,6 +5061,7 @@ impl Action {
             | Action::HostCloned { .. }
             | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -5474,6 +5482,7 @@ impl Action {
             | Action::HostCloned { .. }
             | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -6336,6 +6345,12 @@ pub enum Effect {
         alias: String,
         dir: String,
         name: String,
+    },
+    /// Read the worktrees on `worker`, `gone` removed first (its alias, name, and files not committed as the user
+    /// saw them). `TreesSaid` answers.
+    TreesRead {
+        worker: crate::workers::WorkerId,
+        gone: Option<(String, String, u32)>,
     },
     /// Take job `job`'s work from `worker` into a new worktree of `repo` in `root`, named for `name`; `dir`: the
     /// checkout its commits are told from. `WorkBack` says how it went.
@@ -7441,6 +7456,7 @@ mod start_there;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
+pub mod trees;
 pub mod web;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
@@ -8051,6 +8067,9 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
+    /// The worktrees on each, once its row was opened.
+    #[serde(skip)]
+    pub trees: std::collections::BTreeMap<crate::workers::WorkerId, trees::Trees>,
     /// The dispatcher's tasks on their way to be filed for Ask (`Effect::AskFile`, `AskRouted`): the
     /// user sent each.
     #[serde(skip)]
@@ -8712,6 +8731,7 @@ impl Default for Model {
             pairing: None,
             hosts: Default::default(),
             machines_open: Vec::new(),
+            trees: Default::default(),
             ask_routes: Vec::new(),
             here_load: (None, None),
             here_settings: Default::default(),
@@ -13991,6 +14011,7 @@ impl Model {
             | Action::HostCloned { .. }
             | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -20251,6 +20272,7 @@ mod tests {
         Action::HostVars { .. },
         Action::HostVarsClose,
         Action::HostVarsSaid { .. },
+        Action::TreesSaid { .. },
         Action::HostSignHelp { .. },
         Action::HostDo { .. },
         Action::HostDone { .. },
@@ -21114,6 +21136,7 @@ mod tests {
             Action::HostVars { host: host.clone(), does: crate::hosts::VarsDo::Remove(text()) },
             Action::HostVarsClose,
             Action::HostVarsSaid { ask: 1, result: Some(Err(text())) },
+            Action::TreesSaid { worker: crate::workers::WorkerId(1), list: None, why: Some(text()) },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
@@ -22313,6 +22336,7 @@ mod tests {
                     | Action::HostCloned { .. }
                     | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
+                    | Action::TreesSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
@@ -33962,6 +33986,7 @@ mod tests {
                     | Action::HostCloned { .. }
                     | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
+                    | Action::TreesSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }

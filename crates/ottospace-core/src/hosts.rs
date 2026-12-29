@@ -49,6 +49,8 @@ pub enum Ask {
     Access(HostId, bool),
     /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
     Remove(crate::workers::WorkerId),
+    /// A worktree a task got there goes, what is not committed in it with it: its folder's alias and name.
+    Tree(crate::workers::WorkerId, String, String),
 }
 
 /// Setting one up, step by step.
@@ -267,7 +269,7 @@ impl Hosts {
             Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => same(&id.provider),
             Ask::Create(provider) => same(provider),
             // Its worker is the model's to look for (`remove_worker`).
-            Ask::Remove(_) => true,
+            Ask::Remove(_) | Ask::Tree(..) => true,
         });
         self.failed = self.failed.take().filter(|(id, _)| same(&id.provider));
         // Set up by commands that reach another machine now: given up.
