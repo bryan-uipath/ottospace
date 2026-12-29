@@ -2763,6 +2763,13 @@ pub enum Action {
         cut: bool,
         head: Option<String>,
     },
+    /// The commit `head` is checked out at `root`: another than its change was read at, and that is read again (a
+    /// clean checkout or pull changes nothing else). `listed`: the change sent next was read at it. The shell's alone.
+    ReviewHead {
+        root: String,
+        head: String,
+        listed: bool,
+    },
     /// A key in the focused review list.
     ReviewKey {
         key: String,
@@ -5263,6 +5270,7 @@ impl Action {
             | Action::ExplorerIgnored { .. }
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
+            | Action::ReviewHead { .. }
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
@@ -5612,6 +5620,7 @@ impl Action {
             | Action::CityDiff { .. }
             | Action::ReviewOpen { .. }
             | Action::ReviewListed { .. }
+            | Action::ReviewHead { .. }
             | Action::SetChanges { .. }
             | Action::ReviewKey { .. }
             | Action::ReviewClick { .. }
@@ -9066,7 +9075,9 @@ impl Model {
             Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                 Some(explorer::SHELLS_ALONE)
             }
-            Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+            Action::ReviewListed { .. } | Action::ReviewHead { .. } if origin == Origin::Socket => {
+                Some(review::SHELLS_ALONE)
+            }
             Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
             // What was read and drawn of a file is the shell's to say.
             Action::ViewerRead { .. }
@@ -13132,6 +13143,7 @@ impl Model {
             Action::ExplorerClick { pane, row } => self.explorer_click(pane, row, effects),
             Action::ExplorerIgnored { pane } => self.explorer_ignored(pane),
             Action::ReviewOpen { root } => self.review_open(root, effects),
+            Action::ReviewHead { root, head, listed } => self.review_head(&root, head, listed),
             Action::ReviewListed { root, asked, base, files, cut, head } => {
                 self.review_listed(root, asked, base, files, cut, head, effects)
             }
@@ -19907,6 +19919,7 @@ mod tests {
         Action::ExplorerIgnored { .. },
         Action::ReviewOpen { .. },
         Action::ReviewListed { .. },
+        Action::ReviewHead { .. },
         Action::ReviewKey { .. },
         Action::ReviewClick { .. },
         Action::ReviewDone { .. },
@@ -20711,6 +20724,7 @@ mod tests {
             Action::ExplorerIgnored { pane: 1 },
             Action::ReviewOpen { root: None },
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
+            Action::ReviewHead { root: "/w".into(), head: "1".into(), listed: false },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ReviewDone { pane: 1, row: 0 },
@@ -22461,7 +22475,9 @@ mod tests {
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
-                    Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::ReviewListed { .. } | Action::ReviewHead { .. } if origin == Origin::Socket => {
+                        Some(review::SHELLS_ALONE)
+                    }
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
                     Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
@@ -34039,7 +34055,9 @@ mod tests {
                     Action::ExplorerListed { .. } | Action::ExplorerMarks { .. } if origin == Origin::Socket => {
                         Some(explorer::SHELLS_ALONE)
                     }
-                    Action::ReviewListed { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
+                    Action::ReviewListed { .. } | Action::ReviewHead { .. } if origin == Origin::Socket => {
+                        Some(review::SHELLS_ALONE)
+                    }
                     Action::SetChanges { .. } if origin == Origin::Socket => Some(review::SHELLS_ALONE),
                     Action::ReviewDone { .. } | Action::ChangesDone { .. } => Some(crate::changes::DONE_USERS),
                     Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
