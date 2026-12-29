@@ -3853,7 +3853,6 @@ const MAKERS: &[Make] = &[
         let written = if g.rng.coin() { Ok("/todo.md".into()) } else { Err("no room".into()) };
         Action::AskTodoWritten { ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id), change, written, undo }
     },
-    |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
     |_| Action::AskBarElsewhere,
     |g| Action::AskBarDrawn { at: g.rng.coin().then(|| g.rng.below(5_000) as u64) },
@@ -3872,10 +3871,7 @@ const MAKERS: &[Make] = &[
     |g| {
         // Mostly the ask waiting, so its decision is checked and carried out; mostly of the task
         // it looked at, so the user's own words are sent at once.
-        // Or an ask moved into a task, waiting there.
-        let moved = g.m.dispatches.iter().filter_map(|d| d.asked.as_ref()).last();
-        let asked =
-            g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).or(moved).map(|asked| (asked.id, asked.context.task));
+        let asked = g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).map(|asked| (asked.id, asked.context.task));
         let id = match asked {
             Some((id, _)) if g.rng.below(4) > 0 => id,
             _ => g.rng.below(4) as u64,
@@ -3945,12 +3941,6 @@ const MAKERS: &[Make] = &[
     |g| {
         let ask = g.m.ask_bar.as_ref().map(|bar| bar.id).filter(|_| g.rng.below(4) > 0);
         Action::AskBarRead { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
-    },
-    |g| {
-        // Mostly a moved ask that snoozed, so its Undo and Redo run.
-        let ask = g.m.dispatches.iter().filter(|d| d.snoozed.is_some()).map(|d| d.id).last();
-        let ask = ask.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.below(4) as u64);
-        Action::AskUndo { ask, redo: g.rng.below(2) == 0 }
     },
     |g| {
         let filing = g.m.ask_filings.iter().map(|(ask, ..)| *ask).last();
@@ -10784,7 +10774,7 @@ impl Run {
                     let asked = (user
                         && matches!(
                             action,
-                            Action::AskBarLater | Action::SayToggle { .. } | Action::AskTaskAnswer { .. }
+                            Action::SayToggle { .. } | Action::AskTaskAnswer { .. }
                         ))
                         // A proposal left alone goes to Needs you, by a tick (seed 262).
                         || matches!(action, Action::Tick { .. })

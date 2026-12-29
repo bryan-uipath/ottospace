@@ -1555,6 +1555,14 @@ pub(super) mod tests {
         assert_eq!(went(&m, "fix the build"), None, "room here");
         load(&mut m, 95, Origin::System);
         assert_eq!(went(&m, "fix the build").as_deref(), Some("atlas"));
+        // Made a task before any answer: to it only on their yes too, and the answer, late, takes no part.
+        m.update(Action::AskBarSubmit { text: "fix the build in app".into() }.sent_by(Origin::User));
+        let make = Action::AskBarOffer { ask: 1, offer: super::super::ask_bar::Offer::Task };
+        assert_eq!(m.update(make.sent_by(Origin::User)), []);
+        let late = Action::AskBarRouted { id: 1, answer: Ok("{}".into()), given: Default::default() };
+        m.update(late.sent_by(Origin::System));
+        let held = m.ask_bar.take().and_then(|bar| bar.proposal);
+        assert!(matches!(&held, Some(Decision::NewTask { machine: Some(m), .. }) if m == "atlas"), "{held:?}");
         for kept in [
             "fix the build here",
             "fix the build, not on atlas",

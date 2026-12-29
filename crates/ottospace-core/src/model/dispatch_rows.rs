@@ -10,7 +10,7 @@ use super::lookups::{NAMES, STATE};
 use crate::board::{Board, Held, Line, LineLook, Step, StepState};
 use crate::capture::unquoted;
 use crate::chat_page::Row;
-use crate::dispatch::{Asked, Did, Exact, Handover, Look, Looks, Run, Sought, WHOLE, What};
+use crate::dispatch::{Asked, Did, Exact, Handover, Look, Looks, Run, Sought, UNANSWERED, WHOLE, What};
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 use crate::transcript::{Entry, Transcript, clean};
@@ -190,7 +190,9 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         n => format!(" It also still had your {n} asks before this one."),
     };
     let more = format!("Its standing instructions are not shown.{more}");
-    if ask.given.is_some() || !card {
+    // Never answered: no exact text was ever here, so none is said gone.
+    let early = ask.answer.is_none() && ask.why.as_deref() == Some(UNANSWERED);
+    if ask.given.is_some() || !card && !early {
         exact(&mut heard, ask.given.as_ref(), bare, vec![more]);
     }
     let mut lines = vec![heard];
@@ -219,6 +221,9 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
             true => NOT_HERE.into(),
             false => "It gave no reason.".into(),
         });
+        if early {
+            return line("you", said, "", ask.took);
+        }
         let mut l = Line { look: LineLook::Why, ..line("robot", said, "", ask.took) };
         exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
         l

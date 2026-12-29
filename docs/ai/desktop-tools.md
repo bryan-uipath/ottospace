@@ -292,7 +292,7 @@ come first.
    say is not searched for: its router is told no more than before.
 
    **A question starts nothing** (`question.rs`, `say_decided`). `new_task` for the user's question is `No answer`
-   (`Did::NoAnswer`) with Make it a task, on the card or in its task in the background. On the card ↵ makes it
+   (`Did::NoAnswer`) with Make it a task. ↵ makes it
    too, as on any answer, but only where a plain ↵ does nothing else (`Model::ask_makes`: an empty pane, a
    conversation with nothing to send or answer), armed 500 ms after it is painted in front (`AskBarDrawn`), and no
    more once the user types or clicks elsewhere (`AskBarElsewhere`). A request in a question's form ("can you", "what about", "why don't we") starts as before; what may be either ("is there a way to", a
@@ -323,21 +323,22 @@ come first.
    3.12 s (1.92 to 4.72, 6 asks), a plain one 1.18 s (0.90 to 1.27, 6). What the 938 bytes and `why` add is
    too small to see in three runs each.
 
-   **In the background, it goes on in a task.** Esc, ⌥Esc or × while it asks cancels it:
-   a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`) never drops the ask: `Model::ask_bar_park` files a task of
-   the dispatcher's (`dispatched`, Running) titled with the words, a notice saying so, and its
-   answer lands there (`ask_bar::Dispatch`, kept while the app runs; never in the state). The
-   task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`):
-   the words, the dispatcher's step and time, its proposal or what it did, and the task it went on
-   in. A reply, a snooze or a message in the user's own words is carried out as on the card, a
-   notice says it, and the task is done under Dispatcher; a new task filed for it is named there
-   once filed (`Action::AskTaskFiled`). The router's own words stay a proposal: the task needs you
-   (⌘J, the status bar's `needs you`), and only the user's Send in its preamble carries it out,
-   checked again (`Action::AskTaskAnswer`); Drop sends nothing. A conversation on the ask goes over
-   to the task it messaged or filed. A failure makes it need you. Its answer can land only in its
-   own task, by its id: a task removed meanwhile takes nothing. "Clear the card" still drops the
-   ask. Left Running with no ask (the app quit before the answer), the task is done at the next
-   tick.
+   **While it asks.** Its foot is an answer's, so no button moves as the answer lands: Reply (⌘⌘: more of the
+   same ask), Make it a task, Cancel. Esc, ⌥Esc or × cancels: a late answer lands nowhere. Make it a task
+   (`Offer::Task` on the ask still waiting) ends the wait the same way and starts the user's words as a task, as on
+   an answer: its repository, its worktree, what it replied to, a busy Mac's question, the receipt. It is a click
+   only: an early ↵ starts no agent. The ask waits (`AskBar::asked`) until the click or the answer takes it, so one
+   of the two happens; the page's click counts only on the step it was painted at.
+
+   **Left alone, a proposal is kept in a task.** A message or a new task not answered in 30 s (`PROPOSAL_MS`)
+   goes to a task of the dispatcher's (`Model::ask_bar_keep`, `dispatched`, titled with the words), which needs you
+   (⌘J, the status bar's `needs you`); `ask_bar::Dispatch` holds it while the app runs, never in the state. That
+   task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`): the words, how long
+   the dispatcher took, its proposal or what it did, and the task it went on in. Only the user's Send there carries
+   it out, checked again (`Action::AskTaskAnswer`); Drop sends nothing. A conversation on it goes over to the task it
+   messaged or filed, a new one named there once filed (`Action::AskTaskFiled`). After a restart it is an open task.
+   Until 2026-12 an ask could also be put away while it waited (Finish in background): a task such an ask left
+   Running is done at the next tick.
 
    **Its block in the conversation.** In the web build each run that sent a task its words is a block
    right above the message it sent (`Model::dispatch_rows`, a `board::Board` as a call's): a step bar,
@@ -352,10 +353,7 @@ come first.
    `AskTaskAnswer` as the ask's own task; its click names the ask). A Send the model refuses meanwhile
    stays, `Not done`, with why; a proposal whose own task was dismissed shows none. A block is open until
    the user leaves the conversation, then a row; their click opens or folds it (`Action::RunFold`).
-   A snooze leaves no block, one line under the conversation (`Model::dispatch_note`). Undo is offered
-   only where it is real: a snooze, woken only while it is still that snooze (anything else that snoozes
-   or wakes the task ends both), and Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a
-   second Undo never redoes). One agent handing its task to the next (`HandoffContinue`, an agent picked
+   A snooze leaves no block. One agent handing its task to the next (`HandoffContinue`, an agent picked
    in the model menu) leaves the same block: `claude → codex`, the checkpoint saved, the next one started.
    The ask's own task keeps the native preamble (it has no transcript for the page to hold).
 
@@ -402,9 +400,9 @@ come first.
    (`Action::AskBarRead`: a proposal its 30 s again, a receipt two minutes). The page is kept warm while Ask is on; each time the card
    opens the native card draws until the page painted it (laid out unseen under it meanwhile), then
    the page's picture takes its place at its box's size (`ask-slip`). The keys stay Ask's
-   (`AskBarKey`, #1250): the page never has them. Send, Drop, Reply, its choices, Finish in background and × are the user's clicks only,
+   (`AskBarKey`, #1250): the page never has them. Send, Drop, Reply, Make it a task, its choices and × are the user's clicks only,
    checked again by the core (`Action::AskBarAnswer`: the proposal on show, by id, Send once armed;
-   `AskBarLater`, `AskBarClose`). The lite build, and a run with no browser, keep the native card.
+   `AskBarOffer`, `AskBarClose`). The lite build, and a run with no browser, keep the native card.
 2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.
