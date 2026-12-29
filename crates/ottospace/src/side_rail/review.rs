@@ -348,6 +348,12 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The user's click on the pull request's title.
+    pub(super) fn rail_brief(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.rail_step(Step::Brief, window, cx);
+        self.rail_take(window, cx);
+    }
+
     pub(super) fn rail_mark(&self, id: String) -> AnyElement {
         self.controls.mark(format!("side-rail:{id}"))
     }
@@ -621,7 +627,7 @@ impl Workspace {
             .child(self.rail_mark(format!("file-{at}")))
             .child(cut_text(self.rail_brief_title()).flex_1().when(done, |d| d.opacity(0.55)))
             .child(tick)
-            .on_click(cx.listener(|this, _, window, cx| this.rail_step(Step::Brief, window, cx)))
+            .on_click(cx.listener(|this, _, window, cx| this.rail_brief(window, cx)))
     }
 
     /// `#684 store: next is pub`.

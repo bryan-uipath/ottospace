@@ -186,6 +186,10 @@ impl Model {
     /// Whether the user read the brief of review `pane`, its words the same since.
     pub fn review_brief_done(&self, pane: PaneId) -> bool {
         let Some(Kind::Review { root }) = self.pane(pane).map(|p| &p.kind) else { return false };
+        self.brief_done(root)
+    }
+
+    pub(super) fn brief_done(&self, root: &str) -> bool {
         self.brief_tick(root).is_some_and(|tick| self.done.contains(&tick))
     }
 

@@ -32752,6 +32752,11 @@ fn a_review_is_posted_from_the_second_displays_diff() {
             && s["rail_review"]["diff"]["status"] == "shown"
             && s["rail_review"]["keys"] == true
     });
+    // Its height reaches the model, so keys scroll it to its end.
+    until("the description laid out", &|s| {
+        let mut views = s["state"]["viewers"].as_object().unwrap().values();
+        views.any(|view| view["read"]["status"] == "shown" && view["page"].as_u64() > Some(0))
+    });
     otto.user_key("space");
     until("the first file", &|s| s["rail_review"]["brief"] == false && !s["rail_review"]["open"].is_null());
     press("side-rail:file-2");

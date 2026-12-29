@@ -501,7 +501,7 @@ impl Model {
         let here = |at: &usize| !open.brief && (files[*at].0, &files[*at].1.path) == (open.area, &open.path);
         let at = order.iter().position(here);
         if !forward && (open.brief || at == Some(0)) {
-            return if open.brief { () } else { self.rail_brief_open() };
+            return self.rail_brief_open();
         }
         let next = match at {
             Some(at) => at.checked_add_signed(if forward { 1 } else { -1 }).and_then(|at| order.get(at)),
@@ -566,12 +566,12 @@ impl Model {
     }
 
     fn rail_brief_open(&mut self) {
-        let Some(root) = self.rail_brief().and_then(|_| self.empty_folder(At::Rail)).map(String::from) else { return };
+        let Some(root) = self.rail_brief().map(|of| of.root) else { return };
         if self.rail_brief_shown() {
             return;
         }
-        let from = self.review_brief(&root).map(|read| read.record.clone());
-        let view = Viewer::brief(None, Base { root: root.clone(), base: BRIEF.into(), from, ..Default::default() });
+        // Its words' record comes in `settle_briefs`.
+        let view = Viewer::brief(None, Base { root: root.clone(), base: BRIEF.into(), ..Default::default() });
         let (path, area) = (BRIEF_NAME.to_string(), Area::Branch);
         self.rail_set(
             Open {
@@ -630,7 +630,7 @@ impl Model {
                 [Area::Uncommitted, Area::Branch].map(flat).into_iter().filter(|(_, lines)| !lines.is_empty()).collect()
             }
         };
-        let brief = self.rail_brief().map(|_| self.brief_tick(root).is_some_and(|tick| self.done.contains(&tick)));
+        let brief = self.rail_brief().map(|_| self.brief_done(root));
         let mut lines: Vec<Line> = brief.map(|done| Line::Brief { done }).into_iter().collect();
         for (area, shape) in shapes {
             let local = area == Area::Uncommitted;
@@ -733,11 +733,11 @@ impl Model {
         // Its description follows it by itself (`settle_briefs`).
         let stays = self.rail_brief().is_some();
         let open = self.rail_open().filter(|open| open.root == root && !(open.brief && stays));
-        let path = open.map(|open| open.path.clone());
-        let Some((path, (_, files))) = path.zip(self.rail_change()) else { return };
+        let open = open.map(|open| (open.path.clone(), open.brief));
+        let Some(((path, brief), (_, files))) = open.zip(self.rail_change()) else { return };
         if files.is_empty() {
             self.side_rail.reading.open = None;
-        } else if !files.iter().any(|(_, file)| file.path == path) {
+        } else if brief || !files.iter().any(|(_, file)| file.path == path) {
             self.rail_file_first();
         }
     }
@@ -1831,6 +1831,12 @@ mod tests {
         assert_eq!(m.rail_lines()[0], Line::Brief { done: true });
         step(&mut m, Step::RowOpen);
         assert!(shown(&m).0);
+        // A picked commit has none, a file named as it is in it or not.
+        commits(&mut m, vec![commit(2, &["a.rs", BRIEF_NAME])]);
+        step(&mut m, Step::Commit { id: Some("2".repeat(40)) });
+        assert!(!shown(&m).0 && !matches!(m.rail_lines()[0], Line::Brief { .. }));
+        step(&mut m, Step::Commit { id: None });
+        step(&mut m, Step::Brief);
         // Closed on GitHub: its row goes, its page says so.
         m.update(Action::SetPrs { repo: APP.into(), branches: vec![], prs: vec![] }.sent_by(Origin::System));
         assert!(!matches!(m.rail_lines()[0], Line::Brief { .. }));

@@ -154,11 +154,11 @@ impl Workspace {
         let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
         let line = |at: usize| self.rail_row_paths().into_iter().nth(at)?;
         let brief =
-            |at: Option<usize>| matches!(self.model.rail_lines().get(at?), Some(Line::Brief { .. })).then_some(());
-        if brief(at("file-")).is_some() {
-            return self.rail_step(Step::Brief, window, cx);
+            |kind| at(kind).is_some_and(|at| matches!(self.model.rail_lines().get(at), Some(Line::Brief { .. })));
+        if brief("file-") {
+            return self.rail_brief(window, cx);
         }
-        if brief(at("done-")).is_some() {
+        if brief("done-") {
             return self.rail_step(Step::BriefDone, window, cx);
         }
         if let Some((path, folder, local)) = at("file-").and_then(line) {

@@ -160,8 +160,8 @@ impl Model {
             self.side_rail.reading.commit.take_if(|(at, _)| *at == root);
         }
         let now = self.rail_commit().map(|commit| &commit.id);
-        let turned = |open: &&super::rail_review::Open| open.commit.as_ref() != now;
-        let Some((path, brief)) = self.rail_open().filter(turned).map(|open| (open.path.clone(), open.brief)) else {
+        let Some(path) = self.rail_open().filter(|open| open.commit.as_ref() != now).map(|open| open.path.clone())
+        else {
             return;
         };
         // What shows is being read: the diff stays until it is.
@@ -171,7 +171,7 @@ impl Model {
         }
         let files = self.rail_change().map(|(_, files)| files).unwrap_or_default();
         // Its committed change before what is not.
-        let of = files.iter().rev().find(|(_, file)| !brief && file.path == path).map(|(area, _)| *area);
+        let of = files.iter().rev().find(|(_, file)| file.path == path).map(|(area, _)| *area);
         match of {
             Some(area) => self.rail_file(area, &path, None),
             None => self.rail_follow(&root),
