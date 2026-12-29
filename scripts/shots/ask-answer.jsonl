@@ -1,4 +1,4 @@
-# Ask's card with an answer over an open conversation: Reply, and Make it a task with its ↵; then
+# Ask's card with an answer: Reply, and Make it a task with its ↵; then
 # ↵ pressed: the task it makes. The web bundle draws it.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/heard.jsonl"}}
 {"cmd":"split","kind":"empty"}
