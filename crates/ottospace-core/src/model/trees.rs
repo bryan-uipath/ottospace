@@ -164,10 +164,9 @@ impl Model {
             return "removing…".into();
         }
         let task = self.tree_task(worker, tree).filter(|t| t.undone());
-        let who = match tree.busy {
-            true => Some("at work".to_string()),
-            false => task.and_then(|t| t.shown().group()).map(|g| g.title().to_string()),
-        };
+        // As its task's row says it; another's agent, or none on the list, by what the machine says.
+        let who = task.and_then(|t| t.shown().group()).map(|g| g.title().to_string());
+        let who = who.or_else(|| tree.busy.then(|| "at work".to_string()));
         let holds = [
             tree.changes.filter(|n| *n > 0).map(|n| format!("{n} changed")),
             (tree.commits > 0).then(|| commits(tree.commits)),
