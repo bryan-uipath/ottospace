@@ -6,6 +6,7 @@
 //! card draws it.
 
 use ottospace_core::chat_page::SlipAct;
+use ottospace_core::model::ask_bar::Step;
 
 use super::*;
 use crate::{Mark, Marks, mark};
@@ -160,13 +161,13 @@ impl Workspace {
                 }
                 Ok(Ask::Moving(on)) => self.web.chat_moving(ChatHost::Ask, on),
                 // The user's click, on the card painted, checked again by the core: a click on an old
-                // step's picture (an old ×, as ⌘⌘ listens again) is for a card gone.
+                // step's picture (an old ×, as ⌘⌘ listens again) is for a card gone. A line opened as the
+                // answer came is that ask's still: the page keeps it open.
                 Ok(Ask::Slip { ask, act })
                     if self.ask_page_shown()
-                        && self
-                            .model
-                            .ask_slip()
-                            .is_some_and(|s| s.id == ask && Some(s.step) == self.ask.step_drawn) =>
+                        && self.model.ask_slip().is_some_and(|s| {
+                            s.id == ask && (act == SlipAct::Read || Some(s.step) == self.ask.step_drawn)
+                        }) =>
                 {
                     // Shown in ottospace: it comes forward, as the user asked from wherever they are.
                     if act == SlipAct::Offer(ottospace_core::model::ask_bar::Offer::Open)
@@ -183,6 +184,11 @@ impl Workspace {
                         SlipAct::Drop => Action::AskBarAnswer { ask, send: false },
                         SlipAct::Read => Action::AskBarRead { ask },
                         SlipAct::Close => Action::AskBarClose,
+                        // Listening, Esc goes back to what it was said over; else it closes the card.
+                        SlipAct::Esc if self.model.ask_step() == Some(Step::Listening) => {
+                            Action::AskBarKey { enter: false, chord: true }
+                        }
+                        SlipAct::Esc => Action::AskBarClose,
                         SlipAct::Later => Action::AskBarLater,
                         SlipAct::Offer(offer) => Action::AskBarOffer { ask, offer },
                         SlipAct::Reply => continue,

@@ -278,6 +278,8 @@ impl Workspace {
             all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(PICK_GONE).into_any_element());
         }
         let fetch = self.model.changes_root().and_then(|root| self.fetch_row(root, "changes:fetch".into(), cx));
+        let behind = self.model.changes_root().and_then(|root| self.behind_row(root));
+        all.extend(behind.map(|row| row.px_2().text_xs().into_any_element()));
         all.extend(fetch.map(|row| row.px_2().text_xs().text_color(rgb(theme::MUTED)).into_any_element()));
         all
     }
@@ -294,7 +296,9 @@ impl Workspace {
             return None;
         }
         let place = self.model.stack_place(root);
-        let icon = if place.is_some() { "icons/stack.svg" } else { "icons/pull-request.svg" };
+        // Each of it shows: `Whole stack 4`.
+        let whole = self.model.whole_at(root).map(|line| line.len());
+        let icon = if place.is_some() || whole.is_some() { "icons/stack.svg" } else { "icons/pull-request.svg" };
         let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let button = div()
             .id("changes-pr")
@@ -307,7 +311,12 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::TEXT))
             .child(gpui::svg().path(icon).size(px(12.)).flex_none().text_color(rgb(theme::MUTED)))
-            .child(named.map_or(Area::Branch.label().to_string(), |n| format!("#{n}")))
+            .child(match (whole, named) {
+                (Some(_), _) => "Whole stack".into(),
+                (_, Some(n)) => format!("#{n}"),
+                _ => Area::Branch.label().to_string(),
+            })
+            .children(whole.map(|of| muted(of.to_string())))
             .children(place.map(|(at, of)| muted(format!("{at}/{of}"))))
             .when(menu, |b| {
                 b.border_1()

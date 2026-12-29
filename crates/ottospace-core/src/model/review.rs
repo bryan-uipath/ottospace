@@ -36,6 +36,7 @@ impl Model {
         review.is_some_and(|review| {
             matches!(key, "up" | "down" | "enter" | "space" | "j" | "k" | "]" | "[" | "g")
                 || (matches!(key, "f" | "s") && review.bracket.is_some())
+                || (key == "a" && review.after_g)
                 || (key == "escape" && (review.after_g || review.tour.at.is_some()))
         }) || self.tour_listed(key).is_some()
     }
@@ -93,9 +94,26 @@ impl Model {
         self.review_followed(&root, effects);
     }
 
+    /// `head` is the commit `root`'s change is known at, or it has none held: nothing to say.
+    pub fn review_head_known(&self, root: &str, head: &str) -> bool {
+        self.changes.get(root).is_none_or(|change| change.local_head.as_deref() == Some(head))
+    }
+
+    /// The commit checked out at `root` now; `listed`: the one its change, taken next, was read at.
+    pub(super) fn review_head(&mut self, root: &str, head: String, listed: bool) {
+        if self.review_head_known(root, &head) {
+            return;
+        }
+        let Some(change) = self.changes.get_mut(root).map(std::sync::Arc::make_mut) else { return };
+        match listed {
+            true => change.local_head = Some(head),
+            false => change.checked_out(Some(head)),
+        }
+    }
+
     /// A key in the focused review list: ↑ ↓ (`k` `j`) move, ↵ opens the file's diff (or turns
     /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's, `]s` `[s` the
-    /// pull request over it in its stack or under it; `gt` asks for the tour or takes it, `]t` `[t` its stops, Esc ends it.
+    /// pull request over it in its stack or under it, `ga` the whole stack or one; `gt` asks for the tour or takes it, `]t` `[t` its stops, Esc ends it.
     pub(super) fn review_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         let Some(id) = self.keyboard_review() else { return };
         let tours = self.tour_listed(key).is_some();
@@ -105,6 +123,11 @@ impl Model {
         match (review.bracket.take(), key) {
             (bracket, "t") if tours => self.tour_turn(id, bracket, effects),
             (_, "escape") if !after_g => self.tour_end(id),
+            (None, "a") if after_g => {
+                if let Some(Kind::Review { root }) = self.pane(id).map(|pane| pane.kind.clone()) {
+                    self.turn_whole(&root, effects);
+                }
+            }
             (None, "]" | "[") => review.bracket = Some(key == "]"),
             (Some(forward), "f") => self.review_step(id, forward, effects),
             (Some(forward), "s") => {
@@ -376,7 +399,8 @@ impl Model {
                     root: root.clone(),
                     base: BRIEF.into(),
                     from: self.review_brief(&root).map(|read| read.record.clone()),
-                    head: None,
+
+                    ..Default::default()
                 };
                 return self.open_brief(pane, base, effects);
             }
@@ -385,7 +409,13 @@ impl Model {
         let Listing::Read { base, files, .. } = &review.change.listing else { return };
         let file = files.iter().find(|file| file.path == path);
         let (from, record) = (file.and_then(|file| file.from.clone()), file.map(|file| file.seen.clone()));
-        let base = Base { root: root.clone(), base: base.clone(), from, head: review.change.head.clone() };
+        let base = Base {
+            root: root.clone(),
+            base: base.clone(),
+            from,
+            head: review.change.head.clone(),
+            layers: review.change.layers.clone(),
+        };
         let full = format!("{}/{path}", root.trim_end_matches('/'));
         self.open_diff(full, Some(pane), Some(base), effects);
         if let Some(view) =
@@ -445,14 +475,17 @@ impl Model {
             if self.pick_waits(&root) {
                 continue;
             }
-            let (asked, from_pr, head) = self.change_from(&root);
+            let (asked, from_pr, head, layers) = self.change_from(&root);
             // Pushed to since: its diffs follow, as a pick's.
-            if self.changes.get(&root).is_some_and(|change| change.head != head) {
+            if self.changes.get(&root).is_some_and(|change| change.head != head || change.layers != layers) {
                 self.pick_fresh(&root);
             }
             let fresh = self.change_pick(&root).is_some_and(|pick| pick.fresh);
             // Changed only when asked again: a list holding it shares it, uncopied, meanwhile.
-            if self.changes.get(&root).is_some_and(|change| change.asked == asked && change.head == head) {
+            let same = |change: &std::sync::Arc<crate::review::Change>| {
+                (&change.asked, &change.head, &change.layers) == (&asked, &head, &layers)
+            };
+            if self.changes.get(&root).is_some_and(same) {
                 continue;
             }
             // Numbered across checkouts: one dropped and wanted again is never taken as read.
@@ -467,6 +500,7 @@ impl Model {
                 change.commits = None;
             }
             (change.asked, change.pr, change.head, change.asking) = (asked, from_pr, head, self.change_asks);
+            change.layers = layers;
             change.relight();
         }
         let panes: Vec<(PaneId, String)> = (self.panes.iter())
@@ -581,7 +615,7 @@ mod tests {
         assert!(effects.contains(&Effect::ViewFile { pane: viewer }) && viewer != id, "{effects:?}");
         let view = m.viewer(viewer).cloned().unwrap_or_default();
         assert_eq!((view.diff, view.opener), (true, Some(id)));
-        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None }));
+        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, ..Default::default() }));
         // `]f` in the diff view: the test beside its code, in the same viewer.
         m.update(Action::ViewerKey { key: "]".into() });
         m.update(Action::ViewerKey { key: "f".into() });
@@ -689,6 +723,7 @@ mod tests {
             name: "feature".into(),
             slug: Some("o/app".into()),
             tracked: false,
+            upstream: None,
             oid: None,
             prs: None,
         };
@@ -909,7 +944,7 @@ mod tests {
             assert_eq!(m.viewer(viewer).and_then(|v| v.base.clone()).map(|b| b.base), Some(base.into()));
         }
         // Its unstaged change, opened beside the list: no page of it, and Space is a page down.
-        let base = Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None, head: None };
+        let base = Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None, ..Default::default() };
         m.open_diff(format!("{ROOT}/README.md"), Some(id), Some(base), &mut vec![]);
         assert!(m.focused == Some(viewer) && m.review_page(viewer).is_none() && !m.viewer_reads("space"));
         m.update(Action::ViewerKey { key: "space".into() });

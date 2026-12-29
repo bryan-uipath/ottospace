@@ -290,6 +290,16 @@ pub enum Holder {
     Agent(Subject),
 }
 
+/// A tree of processes to weigh, by its root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Root {
+    pub space: Owner,
+    /// Whose work it is (`Model::holder_work`), and whether what its agents run runs slower now.
+    pub work: Owner,
+    pub slow: bool,
+    pub pid: i32,
+}
+
 /// A space whose processes use the most memory, CPU or network: their total (bytes, millionths of
 /// the Mac's CPU, or bytes a second), and its largest programs, each with how many of it run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -353,14 +363,19 @@ pub fn percent(millionths: u64) -> u64 {
 
 impl Model {
     /// The space each holder's processes count toward: a pane's tab's; a conversation's, a joined
-    /// task's workspace. A pane in no tab is left out.
-    pub fn holder_spaces(&self, holders: Vec<(Holder, i32)>) -> Vec<(Owner, i32)> {
+    /// task's workspace; and whose work they are (`holder_work`). A pane in no tab is left out.
+    pub fn holder_spaces(&self, holders: Vec<(Holder, i32)>) -> Vec<Root> {
         let tabs: Vec<(&Owner, Vec<PaneId>)> = self.tabs.iter().map(|tab| &tab.space).zip(self.tab_panes()).collect();
         let space = |holder: &Holder| match holder {
             Holder::Pane(pane) => tabs.iter().find(|(_, panes)| panes.contains(pane)).map(|(of, _)| (*of).clone()),
             Holder::Agent(subject) => Some(self.subject_space(subject)),
         };
-        holders.into_iter().filter_map(|(holder, pid)| Some((space(&holder)?, pid))).collect()
+        let root = |(holder, pid): (Holder, i32)| {
+            let space = space(&holder)?;
+            let work = self.holder_work(&holder, &space);
+            Some(Root { slow: self.gives_way(&work), space, work, pid })
+        };
+        holders.into_iter().filter_map(root).collect()
     }
 
     /// The hover's lines under Memory: `Fix the form 28 GB · tsc ×5, node`.
@@ -807,8 +822,11 @@ mod tests {
         let tab = m.tabs.iter().find(|t| Some(t.id) == m.tab_of(pane)).map(|t| t.space.clone());
         let session = Subject::Session { runner: "claude".into(), id: "s".into() };
         let holders = vec![(Holder::Pane(pane), 10), (Holder::Pane(9_999), 11), (Holder::Agent(session.clone()), 12)];
+        let spaces = |m: &Model, holders| {
+            m.holder_spaces(holders).into_iter().map(|root| (root.space, root.pid)).collect::<Vec<_>>()
+        };
         assert_eq!(
-            m.holder_spaces(holders),
+            spaces(&m, holders),
             vec![(tab.clone().expect("its tab"), 10), (Owner::of(&session), 12)],
             "a pane gone since is left out"
         );
@@ -816,7 +834,7 @@ mod tests {
         let tab = tab.expect("its tab");
         let space = m.spaces.iter_mut().find(|space| space.of == tab).expect("the tab's space");
         space.joined.push(7);
-        assert_eq!(m.holder_spaces(vec![(Holder::Agent(Subject::Task(7)), 13)]), vec![(tab, 13)]);
+        assert_eq!(spaces(&m, vec![(Holder::Agent(Subject::Task(7)), 13)]), vec![(tab, 13)]);
     }
 
     #[test]

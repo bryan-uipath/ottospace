@@ -1,6 +1,8 @@
 //! Tasks as an inbox: what needs the user first. See `docs/ai/1-initial-brainstorm/tasks-inbox.md`.
 //! Time comes in with the actions; nothing here reads a clock.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::later::{Later, Then};
@@ -171,6 +173,9 @@ pub struct TaskRow {
     pub glyph: Glyph,
     /// The worktree it works in, while its workspace's tasks work in more than one (`app-2`).
     pub worktree: Option<String>,
+    /// Its heavy work runs slower, or at full speed by the user's push (`full_speed`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pace: Option<crate::full_speed::Pace>,
     /// The cards its conversation waits on, a line each under it: the first `PENDING_LINES`;
     /// `more` the rest. Kinds and counts: their words are the agent's, drawn only.
     pub pending: Vec<Pending>,
@@ -1114,6 +1119,7 @@ fn texts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Queued
 #[derive(Debug, Default, Serialize)]
 pub struct Tasks {
     /// The tasks there are, as every list, count and space takes them: no member of a call.
+    /// By id, lowest first, as `members` is: `placed` relies on it.
     pub list: Vec<Task>,
     /// The agents of calls (`Task::member_of`): tasks by id alone, on no list. One id space with `list`.
     #[serde(skip)]
@@ -1125,14 +1131,22 @@ pub struct Tasks {
     next_id: TaskId,
 }
 
+/// Where task `id` is in `tasks`, which are by id: halved, not walked, as a step asks once a workspace.
+fn placed(tasks: &[Task], id: TaskId) -> Option<usize> {
+    tasks.binary_search_by_key(&id, |task| task.id).ok()
+}
+
 impl Tasks {
     /// Task `id`, a member of a call too.
     pub fn get(&self, id: TaskId) -> Option<&Task> {
-        self.all().find(|t| t.id == id)
+        placed(&self.list, id).map(|at| &self.list[at]).or_else(|| Some(&self.members[placed(&self.members, id)?]))
     }
 
     pub fn get_mut(&mut self, id: TaskId) -> Option<&mut Task> {
-        self.all_mut().find(|t| t.id == id)
+        match placed(&self.list, id) {
+            Some(at) => self.list.get_mut(at),
+            None => placed(&self.members, id).and_then(|at| self.members.get_mut(at)),
+        }
     }
 
     /// The list, then the members of calls: only for what would lose a member's work without
@@ -1148,7 +1162,7 @@ impl Tasks {
     /// A task there is and that is not dismissed: one a tab, a badge or the rail may stand for.
     /// Never a member.
     pub fn live(&self, id: TaskId) -> Option<&Task> {
-        self.list.iter().find(|task| task.id == id && !task.dismissed)
+        placed(&self.list, id).map(|at| &self.list[at]).filter(|task| !task.dismissed)
     }
 
     /// As `live`, a member of a live task too: its agent may run, its conversation be kept.
@@ -1609,8 +1623,9 @@ impl Tasks {
     /// A task that became done since `before` (each task's state then) was finished at `now`;
     /// one that is no longer done is not finished. `now` 0 (no clock yet): not known.
     pub fn finished(&mut self, before: &[(TaskId, State)], now: u64) {
+        let before: HashMap<TaskId, State> = before.iter().copied().collect();
         for task in self.all_mut() {
-            let Some((_, was)) = before.iter().find(|(id, _)| *id == task.id) else { continue };
+            let Some(was) = before.get(&task.id) else { continue };
             match (*was == State::Done, task.state == State::Done) {
                 (false, true) => task.finished_at = Some(now).filter(|now| *now > 0),
                 (true, false) => task.finished_at = None,

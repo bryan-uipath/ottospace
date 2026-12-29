@@ -44,6 +44,17 @@ fn number(n: usize) -> gpui::Div {
     tile.flex().items_center().justify_center().child(n.to_string())
 }
 
+/// A row's name in its control's id: `side-rail:menu-keep`.
+pub(super) fn menu_id(row: MenuRow) -> &'static str {
+    match row {
+        MenuRow::Snap => "snap",
+        MenuRow::Back => "back",
+        MenuRow::Keep => "keep",
+        MenuRow::Forget => "forget",
+        MenuRow::Unpin => "unpin",
+    }
+}
+
 impl Workspace {
     /// The panel's lamp: on once with it.
     pub(super) fn layout_panel_tick(&mut self) {
@@ -81,13 +92,14 @@ impl Workspace {
         let words = words.child(div().flex_none().h(px(20.)).child(crate::cut_text(name).text_sm()));
         let words = words.child(div().text_xs().text_color(rgb(theme::MUTED)).child(crate::cut_text(says.to_string())));
         let rows = rows.into_iter().map(|row| {
-            let (id, label) = match row {
-                MenuRow::Snap => ("snap", "Put them there now".to_string()),
-                MenuRow::Back => ("back", "Put windows back".into()),
-                MenuRow::Keep if n == 1 => ("keep", "Save layout from the window here".into()),
-                MenuRow::Keep => ("keep", format!("Save layout from the {n} windows here")),
-                MenuRow::Forget => ("forget", "Forget this layout".into()),
-                MenuRow::Unpin => ("unpin", "Unpin from the rail".into()),
+            let id = menu_id(row);
+            let label = match row {
+                MenuRow::Snap => "Put them there now".to_string(),
+                MenuRow::Back => "Put windows back".into(),
+                MenuRow::Keep if n == 1 => "Save layout from the window here".into(),
+                MenuRow::Keep => format!("Save layout from the {n} windows here"),
+                MenuRow::Forget => "Forget this layout".into(),
+                MenuRow::Unpin => "Unpin from the rail".into(),
             };
             div()
                 .id(id)
@@ -101,7 +113,7 @@ impl Workspace {
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
                 .child(label)
-                .children(test_run().then(|| self.controls.mark(format!("side-rail:menu-{id}"))))
+                .child(self.controls.mark(format!("side-rail:menu-{id}")))
                 .on_click(cx.listener(move |this, _, _, _| this.side_rail_pressed(Press::Row(row))))
         });
         let rows: Vec<_> = rows.collect();

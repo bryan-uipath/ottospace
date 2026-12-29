@@ -144,7 +144,6 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .offerline a { cursor: pointer; color: var(--muted); }
 .offerline a:hover { text-decoration: underline; }
 .offerline a.again { color: var(--brand-hi); }
-.offerline .unread { margin-left: auto; font: 11px var(--mono); color: var(--subtle); cursor: default; }
 /* The brief's slot, in flow: opened, it takes room from the transcript, never covers it. */
 .briefslot { margin: 0 12px 8px; min-height: 32px; }
 .briefslot > .brief { margin: 0; max-height: 40vh; overflow-y: auto; }
@@ -203,7 +202,6 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .say img.pic { display: block; border-radius: 6px; cursor: zoom-in; margin: 4px 0 8px; }
 body.still .caret, body.still .led.run { animation: none; }
 .field .caret.hide { visibility: hidden; width: 0; margin: 0; }
-.offerline .kinds { flex-basis: 100%; white-space: pre-line; text-align: right; font-size: 11px; color: var(--muted); }
 .queue .rows { max-height: 30vh; overflow-y: auto; }
 .images .img .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
 /* The task header (mockup §7): its own place above the transcript; the matrix's hover over it. */
@@ -438,7 +436,7 @@ body.still .seal.in { animation: none; }
 .slip-field .caret { display: inline-block; width: 7px; height: 16px; background: var(--brand-hi); vertical-align: -3px; margin-right: 4px; animation: blink 1.1s steps(2) infinite; }
 .slip > .about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slip > .slip-note { margin: 4px 16px 0 46px; font-size: 12px; line-height: 16px; color: var(--muted); }
-.slip > .lines { padding: 2px 16px 0 21px; border-top: 0; max-height: 380px; overflow-y: auto; }
+.slip > .lines { padding: 2px 16px 0 21px; border-top: 0; overflow-y: auto; }
 .slip > .lines pre { max-height: 220px; }
 .slip-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; padding: 10px 16px; min-height: 46px; border-top: 1px solid var(--border); }
 .slip-foot .c8-btn { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -522,9 +520,15 @@ body.still .seal.in { animation: none; }
 .line.why > summary { color: var(--fg); }
 .line.why .ic { color: var(--warn); }
 .line.gone .lt { text-decoration: line-through; color: var(--muted); }
-.line > pre { margin: 2px 0 8px 25px; padding: 7px 9px; font: 11px/1.5 var(--mono); color: var(--fg-2); background: var(--overlay); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; }
+.line > pre, .raw > pre { margin: 2px 0 8px 25px; padding: 7px 9px; font: 11px/1.5 var(--mono); color: var(--fg-2); background: var(--overlay); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; }
 .line > .left { margin: 0 0 8px 25px; font: 12px/17px var(--sans); color: var(--muted); }
 .line > .facts { margin: 2px 0 8px 25px; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font: 12px/18px var(--sans); color: var(--fg-2); }
-.line > .facts .k { color: var(--muted); }
+.line > .facts :is(.k, .repo) { color: var(--muted); }
+.line > .facts span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.line > .raw { margin: 2px 0 8px 25px; }
+/* In its line's own margin, and scrolled with it. */
+.line > .raw > pre { margin-left: 0; max-height: none; }
+.raw > summary { cursor: pointer; font: 12px/18px var(--sans); color: var(--muted); }
+.raw > summary:hover { color: var(--fg-2); }
 .lines > .c8-acts { padding: 4px 0 4px 25px; }
 .c8-who { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; font: 12px var(--sans); color: var(--fg-2); }

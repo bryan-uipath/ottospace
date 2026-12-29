@@ -118,6 +118,12 @@ fn holds(a: &Frame, b: &Frame) -> bool {
 /// ×); if none is free, the corner inside it that covers the least, pills above all. The same
 /// labels always get the same rects.
 pub fn place(labels: &mut [Labelled]) {
+    // Each display by itself: their frames only look alike.
+    labels.sort_by_key(|l| l.target.beside);
+    labels.chunk_by_mut(|a, b| a.target.beside == b.target.beside).for_each(place_on);
+}
+
+fn place_on(labels: &mut [Labelled]) {
     let size: Vec<(f64, f64)> = labels.iter().map(pill_of).collect();
     let small: Vec<bool> = labels.iter().zip(&size).map(|(l, size)| hides(&l.target.frame, *size)).collect();
     let app: Vec<bool> = labels.iter().map(|l| matches!(l.target.source, Source::App { .. })).collect();
@@ -169,7 +175,8 @@ mod tests {
 
     fn at(id: &str, label: &str, f: [f64; 4]) -> Labelled {
         let source = Source::Own { id: id.into() };
-        let target = Target { frame: Frame::new(f[0], f[1], f[2], f[3]), source, clip: Some(WINDOW), key: None };
+        let target =
+            Target { beside: false, frame: Frame::new(f[0], f[1], f[2], f[3]), source, clip: Some(WINDOW), key: None };
         Labelled { label: label.into(), target, pill: None }
     }
 
@@ -269,7 +276,8 @@ mod tests {
         // left cross its left edge. Right, clear of the header's label.
         let pane = Frame::new(320., 99., 500., 400.);
         let source = Source::App { pane: 1, path: vec![0], role: "AXButton".into(), at: Frame::default() };
-        let target = Target { frame: Frame::new(322., 100., 20., 20.), source, clip: Some(pane), key: None };
+        let target =
+            Target { beside: false, frame: Frame::new(322., 100., 20., 20.), source, clip: Some(pane), key: None };
         let mut labels = own();
         labels.push(Labelled { label: "ta".into(), target, pill: None });
         place(&mut labels);

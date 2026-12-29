@@ -1,7 +1,7 @@
 //! A stack over a review list, or over the second display's files: `main › #683 › #684`, the one that shows lit, a
 //! click on another shows it; and its base, a menu. `Model::stack_strip`. Design: `docs/ai/review/stacks.md`.
 
-use gpui::{AnyElement, Context, ElementId, MouseDownEvent, canvas, div, prelude::*, px};
+use gpui::{AnyElement, Context, ElementId, MouseDownEvent, Window, canvas, div, prelude::*, px};
 use ottospace_core::changes::{Bit, Chip, Place, fold};
 use ottospace_core::model::city::At;
 use ottospace_core::model::stack_fetch::Fetch;
@@ -27,6 +27,10 @@ const LETTER: f32 = 7.;
 /// The row's padding, the base's own and its arrow, and the gap; and `14/14` before the base, once folded.
 const BASE: f32 = 16. + 24. + 4.;
 const PLACE: f32 = 30. + 4.;
+/// `One | Whole`.
+const WHOLE: f32 = 88. + 4.;
+/// `+2 ▾`.
+const OTHERS: f32 = 36. + 4.;
 
 /// A chip's room: its words', padded.
 fn chip_wide(chip: &Chip) -> f32 {
@@ -35,8 +39,9 @@ fn chip_wide(chip: &Chip) -> f32 {
 }
 
 impl Workspace {
-    /// The strip at `at` as it fits on its row: its chips, and those folded.
-    fn stack_bits(&self, root: &str, at: At) -> (Vec<Chip>, Vec<Bit>) {
+    /// The strip at `at` as it fits on its row: its chips, those folded, and whether its buttons take a row of
+    /// their own: too narrow for the one that shows, a `…` either side, beside them.
+    fn stack_bits(&self, root: &str, at: At) -> (Vec<Chip>, Vec<Bit>, bool) {
         let chips = self.model.stack_strip(root);
         if chips.is_empty() {
             return Default::default();
@@ -46,16 +51,50 @@ impl Workspace {
         let me = chips.iter().position(|chip| chip.place == Place::Me).unwrap_or(0);
         let wide = self.strips_wide.borrow().get(&control(at, "strip")).copied().unwrap_or(360.);
         let base = (self.model.base_label(root).chars().count() as f32 * 6.).min(120.);
-        let bits = fold(&widths, me, DOTS + SEP, wide + SEP - BASE - PLACE - base, PLACE);
-        (chips, bits)
+        let others = if self.model.strip_others(root).is_empty() { 0. } else { OTHERS };
+        let wide = wide - others;
+        let beside = wide + SEP - BASE - PLACE - WHOLE - base;
+        let apart = beside < widths[me] + 2. * (DOTS + SEP);
+        let room = if apart { wide + SEP - 16. - PLACE } else { beside };
+        let bits = fold(&widths, me, DOTS + SEP, room, PLACE);
+        (chips, bits, apart)
     }
 
-    /// The strip of the checkout at `root`; none unless its pull request is stacked, or what was picked there
-    /// went (its note, and the base to leave it by).
+    /// What a click on a strip's `part` does, by its label: `pr:2` (by place), `fold:1:5`, `base`, `base:0` (its
+    /// open menu's row), `fetch`.
+    pub(crate) fn stack_click(&mut self, root: String, at: At, part: &str, window: &Window, cx: &mut Context<Self>) {
+        let menu = match part.split_once(':') {
+            None if part == "base" => MenuOf::ReviewBase(at),
+            None if part == "others" => MenuOf::ReviewOthers(at),
+            None if part == "fetch" => {
+                self.dispatch(Action::StackFetch { root }, self.input, window, cx);
+                return;
+            }
+            Some(("base", row)) => return self.row_menu_choose(row.parse().ok(), window, cx),
+            Some(("fold", run)) => {
+                let run = run.split_once(':').and_then(|(from, to)| Some((from.parse().ok()?, to.parse().ok()?)));
+                let Some((from, to)) = run else { return };
+                MenuOf::ReviewStack(at, from, to)
+            }
+            Some(("pr", n)) => {
+                let chip = n.parse().ok().and_then(|n| self.model.stack_strip(&root).into_iter().nth(n));
+                if let Some(number) = chip.and_then(|chip| chip.number) {
+                    self.dispatch(Action::ChangesPr { root, number: Some(number) }, self.input, window, cx);
+                }
+                return;
+            }
+            _ => return,
+        };
+        self.open_row_menu(menu, true, window, cx);
+    }
+
+    /// The strip of the checkout at `root`; none unless its pull request is stacked, its tasks have others, or what
+    /// was picked there went (its note, and the base to leave it by).
     pub(crate) fn stack_strip(&self, root: &str, at: At, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let (chips, bits) = self.stack_bits(root, at);
+        let (chips, bits, apart) = self.stack_bits(root, at);
         let gone = self.model.change_pick(root).is_some_and(|pick| pick.gone);
-        if chips.is_empty() && !gone {
+        let others = self.model.strip_others(root).len();
+        if chips.is_empty() && !gone && others == 0 {
             return None;
         }
         let sep = |n: usize| (n > 0).then(|| div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›"));
@@ -145,7 +184,10 @@ impl Workspace {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_row_menu(MenuOf::ReviewBase(at), false, window, cx);
             }));
+        let others = (others > 0).then(|| self.others_button(root, at, chips.is_empty(), others, cx));
         let gone = gone.then(|| div().w_full().child(crate::changes::PICK_GONE));
+        let whole = (!chips.is_empty()).then(|| self.whole_turn(root, at, cx));
+        let behind = self.behind_row(root);
         let fetch = self.fetch_row(root, control(at, "fetch"), cx);
         let strip = div().relative().flex_none().w_full().px_2().py_1();
         let strip = strip.border_b_1().border_color(rgb(theme::BORDER)).text_xs().text_color(rgb(theme::MUTED));
@@ -165,15 +207,85 @@ impl Workspace {
         // Never a second row: a name wider than told is cut.
         let bits = div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap_1().children(bits);
         let place = place.map(|place| div().flex_none().child(place));
-        let row = div().flex().items_center().gap_1().child(bits).children(place).child(base);
+        let row = div().flex().items_center().gap_1().child(bits).children(others).children(place);
+        let (row, under) = match apart {
+            true => (row, Some(div().pt_1().flex().justify_between().children(whole).child(base))),
+            false => (row.children(whole).child(base), None),
+        };
         Some(
             strip
                 .child(laid.absolute().inset_0())
                 .child(row)
+                .children(under)
                 .children(gone)
+                .children(behind)
                 .children(fetch)
                 .children(self.rail_stack_menu(at, cx)),
         )
+    }
+
+    /// The pull requests the strip does not show, a menu: `+2 ▾`; with no strip, by the one that shows: `#991 ▾`.
+    fn others_button(
+        &self,
+        root: &str,
+        at: At,
+        alone: bool,
+        n: usize,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let shown = self.model.shown_pr(root).filter(|_| alone).map(|pr| format!("#{} ▾", pr.number));
+        let id = control(at, "others");
+        let button = div().id(ElementId::Name(id.clone().into())).relative().flex_none().px_1().rounded_sm().border_1();
+        button
+            .border_color(rgb(theme::BORDER_STRONG))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(theme::SELECTED)))
+            .child(shown.unwrap_or_else(|| format!("+{n} ▾")))
+            .child(self.controls.mark(id))
+            .tooltip(|_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip("The task's pull requests".into()))))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_row_menu(MenuOf::ReviewOthers(at), false, window, cx);
+            }))
+    }
+
+    /// `One | Whole`: one pull request, or the whole stack as one change; the one that shows lit.
+    fn whole_turn(&self, root: &str, at: At, cx: &mut Context<Self>) -> gpui::Div {
+        let on = self.model.change_pick(root).is_some_and(|pick| pick.whole);
+        let half = |whole: bool, name: &'static str, tip: &'static str| {
+            let (id, root) = (control(at, if whole { "whole" } else { "one" }), root.to_string());
+            let lit = on == whole;
+            div()
+                .id(ElementId::Name(id.clone().into()))
+                .relative()
+                .px_1p5()
+                .rounded_sm()
+                .cursor_pointer()
+                .text_color(rgb(if lit { theme::TEXT } else { theme::MUTED }))
+                .when(lit, |half| half.bg(rgb(theme::SELECTED)))
+                .hover(|s| s.text_color(rgb(theme::TEXT)))
+                .child(name)
+                .child(self.controls.mark(id))
+                .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let pick = Action::ChangesWhole { root: root.clone(), whole };
+                    this.dispatch(pick, this.input, window, cx);
+                    cx.notify();
+                }))
+        };
+        let turn = div().flex_none().flex().rounded_sm().border_1().border_color(rgb(theme::BORDER_STRONG));
+        turn.child(half(false, "One", "One pull request at a time (ga)")).child(half(
+            true,
+            "Whole",
+            "The whole stack as one change (ga)",
+        ))
+    }
+
+    /// Under a whole stack out of step: who lacks whose last commit.
+    pub(crate) fn behind_row(&self, root: &str) -> Option<gpui::Div> {
+        let behind = self.model.prs_behind(root);
+        let said: Vec<String> = behind.iter().map(|(over, under)| format!("#{over} is behind #{under}")).collect();
+        let said = format!("{}: a line with no number is in no pull request", said.join(", "));
+        (!behind.is_empty()).then(|| div().w_full().pt_1().text_color(rgb(theme::WARNING)).child(said))
     }
 
     /// Under a strip whose commits are not all on this Mac: how many, and the button that fetches them.
@@ -205,10 +317,13 @@ impl Workspace {
         Some(row.child(div().flex_none().child(missing)).child(button))
     }
 
-    /// The second display's menu of bases, or of the pull requests folded, under its strip: its window is not where the others are drawn.
+    /// The second display's menu of its strip, under it: its window is not where the others are drawn.
     fn rail_stack_menu(&self, at: At, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (menu, items) = self.model.row_menu().filter(|_| at == At::Rail)?;
-        if !matches!(menu.row, MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..)) {
+        if !matches!(
+            menu.row,
+            MenuOf::ReviewBase(At::Rail) | MenuOf::ReviewStack(At::Rail, ..) | MenuOf::ReviewOthers(At::Rail)
+        ) {
             return None;
         }
         let rows = items.iter().enumerate().map(|(index, item)| {
@@ -245,7 +360,7 @@ impl Workspace {
 
     /// A strip as the state gives it: each chip's place and rect, each `…`'s, the base's; never a number or a name.
     pub(crate) fn stack_json(&self, root: &str, at: At) -> serde_json::Value {
-        let (strip, bits) = self.stack_bits(root, at);
+        let (strip, bits, _) = self.stack_bits(root, at);
         if strip.is_empty() {
             return serde_json::Value::Null;
         }
@@ -271,6 +386,7 @@ impl Workspace {
         serde_json::json!({
             "chips": chips, "folds": folds, "base": { "picked": picked, "button": bounds("base") },
             "missing": missing, "fetch": bounds("fetch"),
+            "whole": self.model.whole_at(root).is_some(), "behind": self.model.prs_behind(root).len(),
         })
     }
 }

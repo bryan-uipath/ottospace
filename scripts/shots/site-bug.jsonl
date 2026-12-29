@@ -1,0 +1,31 @@
+# The site's bug demo, from the real app: a conversation, the page its agent acts on and a terminal; the agent's
+# cursor types a tempo (`typed`) and saves (`clicked`). Its pass is the stand-in's (`FAKE_SAY_PASS`).
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WINDOW":"1232x720","FAKE_SAY_PASS":"1"}}
+{"commit":"repos/echo","branch":"fix/save-tempo"}
+{"cmd":"task_new","line":"saving a loop puts the tempo back to 120. can you see it? >echo"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"serve":"page.html","as":"URL"}
+{"section":"tasks"}
+{"click":"close:2"}
+{"settle":500}
+{"cmd":"split","kind":"empty"}
+{"click":{"rect":"bounds.3"},"at":[0.1,0.5]}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"{URL}"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"settle":1100}
+{"cmd":"split","axis":"down"}
+{"settle":800}
+{"keep_reply":{"cmd":"app_read","pane":3,"pass":"{PASS}"},"at":"captured.tree.children.0.ref","as":"TEMPO"}
+{"keep_reply":{"cmd":"app_read","pane":3,"pass":"{PASS}"},"at":"captured.tree.children.1.ref","as":"SAVE"}
+{"cmd":"web_type","pane":3,"ref":"{TEMPO}","text":"96","status":"Saving a loop","pass":"{PASS}"}
+{"until":"act_rects.3.mark","is":"wash"}
+{"until":"act_rects.3.lit","is":1}
+{"shot":"typed"}
+{"cmd":"web_click","pane":3,"ref":"{SAVE}","status":"Saving a loop","pass":"{PASS}"}
+{"until":"act_rects.3.mark","is":"ring"}
+{"until":"act_rects.3.lit","is":1}
+{"shot":"clicked"}

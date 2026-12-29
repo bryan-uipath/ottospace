@@ -26,7 +26,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !test_run() {
-            self.controls.begin_stage(window);
             // ottospace's window, covered, draws no frame that would ask for the next output.
             self.output = false;
             self.chat_pages_sync();
@@ -58,7 +57,6 @@ impl Workspace {
             )
             .capture_any_mouse_down(cx.listener(|this, e, window, cx| {
                 this.press_first(e, window, cx);
-                this.side_rail.diff_take = !test_run();
                 ottospace_mac::wake::post();
             }));
         let buttons = [
@@ -164,7 +162,7 @@ impl Workspace {
         // SAFETY: GPUI's own view of a live window, on the main thread.
         let is_key = |view| unsafe { ottospace_mac::window::is_key(view) };
         let has = view.is_some_and(is_key);
-        let clicked = std::mem::take(&mut self.side_rail.diff_take);
+        let clicked = std::mem::take(&mut self.side_rail.code_take);
         let user = std::mem::take(&mut self.side_rail.stage_user);
         let main = crate::ns_view(window).is_some_and(is_key);
         // Another app has the keyboard: it is dictated into no more, as in ottospace's window.
