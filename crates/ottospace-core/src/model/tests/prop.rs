@@ -477,6 +477,10 @@ impl Gen<'_> {
                 ListRow::Agent(self.rng.pick(&keys)).into()
             }
             0 => ListRow::Task(self.task()).into(),
+            8 if self.rng.coin() => {
+                let apps: Vec<String> = self.m.applets.listed.iter().map(|app| app.id.clone()).collect();
+                ListRow::Applet(self.one_of(&apps, |_| "made-up".into())).into()
+            }
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
                 self.rng.one_in(2).then(|| self.pane()),
@@ -823,6 +827,7 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 if self.rng.coin() => Said::Did { what: self.name(WORDS) },
             11 if self.rng.coin() => Said::Windows {
                 windows: crate::limits::Window::new(300, self.rng.below(120) as f64, None).into_iter().collect(),
                 whole: self.rng.coin(),
@@ -1264,6 +1269,7 @@ impl Gen<'_> {
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
             runs: Vec::new(),
+            waits: None,
             notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
@@ -3770,8 +3776,10 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(19) {
+                Act::Review(match g.rng.below(21) {
                     18 => Step::RowDone,
+                    19 => Step::Brief,
+                    20 => Step::BriefDone,
                     14 => Step::Rows { on: g.rng.coin() },
                     15 | 16 => Step::Row { down: g.rng.coin() },
                     17 => Step::RowOpen,
@@ -5523,6 +5531,13 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(task.runs.is_sorted_by(|a, b| a.n < b.n), "task {}'s runs are out of order", task.id);
         ensure!(ids.len() == rows.len() && rows.len() >= task.runs.len(), "task {} shows a run twice or not", task.id);
     }
+    // What waits in a task for Send is kept with it, and nothing answered is.
+    for d in &m.dispatches {
+        let Some(task) = m.tasks.get(d.task) else { continue };
+        let kept = task.waits.as_ref().map(|waits| &waits.proposal);
+        let lasting = d.proposal.as_ref().filter(|p| super::ask_bar::lasts(p));
+        ensure!(kept == lasting, "task {} keeps {kept:?}, not {lasting:?}", d.task);
+    }
     // Another theme than the one in use is drawn only while Color Theme… is open.
     if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
         return Err("a theme's preview outlived its list".into());
@@ -6381,6 +6396,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
+            None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
@@ -10589,6 +10605,13 @@ impl Run {
                 Effect::TrashRoutine { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
                 }
+                // An app's: only the user's yes to "Delete this app?", no pane of it left to write its data.
+                Effect::AppletTrash { id } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed an app");
+                    let page = crate::model::web::Page::App { id: id.clone() };
+                    let open = m.panes.iter().any(|p| matches!(&p.kind, Kind::Page { page: of } if *of == page));
+                    ensure!(!open, "app {id} is trashed with a pane open");
+                }
                 Effect::Clone { remote, staging, dest, .. } => {
                     ensure!(user && matches!(action, Action::CloneChoose { .. }), "{origin:?}'s {action:?} cloned");
                     let dir = m.repo_dirs.clone.as_deref().unwrap_or("");
@@ -12481,6 +12504,7 @@ fn event_code(event: &Said) -> String {
             format!("Said::Exited {{ code: {code:?}, signal: {signal:?}, details: {details} }}")
         }
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
+        Said::Did { what } => format!("Said::Did {{ what: {what:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
         Said::Peer { name, text: t, msg } => {
@@ -13484,6 +13508,18 @@ fn a_page_past_the_end_ends_at_the_carets_line() {
         Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
         Action::ViewerScrolled { pane: 1, top: 127, most: 280, page: 16 }.sent_by(Origin::User),
         Action::ViewerKey { key: "ctrl-u".into() }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// An idea not kept, then a to-do of the same ask: the task keeps the newer for a restart (seed 252).
+#[test]
+fn what_waits_in_a_task_is_kept_as_it_is_now() {
+    let change = crate::todo::Change::Add { words: "a made-up to-do".into() };
+    replay(&[
+        Action::AskIdeaFiled { ask: 0, text: "a made-up idea".into(), filed: Err("no room".into()) }
+            .sent_by(Origin::System),
+        Action::AskTodoWritten { ask: 0, change, written: Err("no room".into()), undo: None }.sent_by(Origin::System),
     ])
     .unwrap();
 }

@@ -3467,13 +3467,10 @@ impl Workspace {
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
                 Effect::NoteTrash { path } => self.note_trash(path),
-                // A test run's made-up file is removed, never put in the user's Trash. Then read again.
+                Effect::AppletTrash { id } => self.applet_trash(id, window, cx),
+                // Then read again.
                 Effect::TrashRoutine { file } => {
-                    let done = match std::env::var_os("OTTOSPACE_E2E") {
-                        Some(_) => std::fs::remove_file(file).map_err(|err| err.to_string()),
-                        None => ottospace_mac::trash::trash(std::path::Path::new(file)),
-                    };
-                    match done {
+                    match projects::trash(std::path::Path::new(file)) {
                         Ok(()) => self.routines.read_now(),
                         // No path in the toast: its words reach socket replies.
                         Err(_) => self.broke("Couldn't move the routine to the Trash".into()),
@@ -12531,11 +12528,12 @@ impl Workspace {
                     MarkInput::Rename { .. }
                     | MarkInput::Workbook { .. }
                     | MarkInput::Tab { .. }
-                    | MarkInput::Task { .. },
+                    | MarkInput::Task { .. }
+                    // Its dialog's button says its key.
+                    | MarkInput::Applet { .. },
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
-                Some(MarkInput::Applet { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Project { set: Some(_), .. }) => ("", "↵ set · esc cancels"),
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
@@ -14072,6 +14070,8 @@ impl Render for Workspace {
                     .map(ax_debug::Overlay::render),
             )
             .children(self.render_inspector_outline())
+            // Under the toast: why a file made no app is read, and dismissed, with the dialog open.
+            .children(self.render_new_app(cx))
             // The toast, over the panes at the bottom right, clear of the overlays: it takes no room.
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))

@@ -282,6 +282,7 @@ impl Model {
                     self.machines_open.retain(|w| *w != worker);
                 } else if self.workers.iter().any(|w| w.id == worker) {
                     self.machines_open.push(worker);
+                    self.read_trees(worker, effects);
                 }
             }
             Action::MachineRepos { worker, repo } => self.fold_repos(worker, repo, effects),

@@ -54,12 +54,16 @@ impl Model {
     }
 
     fn rail_open_row(&self) -> Option<Step> {
-        self.rail_open().map(|open| Step::File { path: open.path.clone(), local: self.rail_is_local() })
+        self.rail_open().map(|open| match open.brief {
+            true => Step::Brief,
+            false => Step::File { path: open.path.clone(), local: self.rail_is_local() },
+        })
     }
 
     fn rail_row_of(&self, line: &Line) -> Option<Step> {
         match line {
             Line::Group { .. } => None,
+            Line::Brief { .. } => Some(Step::Brief),
             Line::Folder { path, local, .. } => Some(Step::Folder { path: path.clone(), local: *local }),
             Line::File { at, local, .. } => {
                 Some(Step::File { path: self.rail_files().get(*at)?.path.clone(), local: *local })
@@ -112,8 +116,11 @@ impl Model {
         let lines = self.rail_lines();
         let Some(row) = self.rail_row(&lines).and_then(|at| self.rail_row_of(&lines[at])) else { return };
         let folder = matches!(row, Step::Folder { .. });
-        if let Step::Folder { path, local } | Step::File { path, local } = row {
-            self.rail_step(Step::Done { path, folder, local }, effects);
+        match row {
+            Step::Folder { path, local } | Step::File { path, local } => {
+                self.rail_step(Step::Done { path, folder, local }, effects)
+            }
+            _ => self.rail_step(Step::BriefDone, effects),
         }
     }
 
@@ -123,7 +130,7 @@ impl Model {
         let Some(row) = self.rail_row(&lines).and_then(|at| self.rail_row_of(&lines[at])) else { return };
         self.rail_step(row.clone(), effects);
         let rows = &mut self.side_rail.reading.rows;
-        rows.back |= matches!(row, Step::File { .. });
+        rows.back |= matches!(row, Step::File { .. } | Step::Brief);
         rows.at = Some(row);
     }
 }
