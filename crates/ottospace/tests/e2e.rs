@@ -41944,6 +41944,13 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     let otto = Otto::launch_with("stack-comment", &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
     otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+    // Its strip and brief come once gh has said what each is on, over the files: before the click, or they move.
+    otto.wait_for("the stack", |o| {
+        let drawn = o.drawn();
+        let review = drawn["reviews"].as_object()?.values().next()?.clone();
+        let brief = review["rows"].as_array()?.iter().any(|row| row["row"] == "brief");
+        (brief && review["stack"]["chips"].as_array()?.len() == 4).then_some(())
+    });
     let row = otto.wait_for("the file", |o| {
         let drawn = o.drawn();
         let review = drawn["reviews"].as_object()?.iter().next()?;
@@ -41958,12 +41965,6 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
         drawn["viewers"].as_object().and_then(|all| all.values().find(|view| view["body"] == "diff").cloned())
     };
     otto.wait_for("its diff", |o| view(&look(o)));
-    // Known once gh has said what each is on.
-    otto.wait_for("the stack", |o| {
-        let drawn = o.drawn();
-        let review = drawn["reviews"].as_object()?.values().next()?.clone();
-        (review["stack"]["chips"].as_array()?.len() == 4).then_some(())
-    });
     otto.user_key("g a");
     otto.wait_for("the whole stack", |o| view(&look(o)).filter(|view| view["owners"].is_array()));
     let kept = |o: &Otto| o.call(json!({"cmd": "state"}))["state"]["diff_comments"].as_array().unwrap().clone();
