@@ -350,6 +350,8 @@ pub(crate) struct SideRail {
     staged: bool,
     /// Its window had the keyboard then; the app it took it from; the user acted since.
     pub(crate) stage_has: bool,
+    /// A pane is there, and its window or ottospace's own had the keyboard.
+    pub(crate) ours_has: bool,
     stage_from: Option<i32>,
     pub(crate) stage_user: bool,
     /// The code backdrop's city, on its way between its display and the map; none: at rest there.
@@ -806,6 +808,10 @@ impl Workspace {
             let says = div().px_4().py_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(says);
             return area.child(says).into_any_element();
         }
+        // An agent's cursor over a moved pane: where its header was is last frame's, read before it is cleared.
+        if at == CODE && self.model.stage().is_some() {
+            self.render_ghosts(window, cx);
+        }
         if LABELLED.contains(&at) {
             let open = LABELLED.iter().filter_map(|at| Some(self.side_rail.panels[*at].handle()?.window_id()));
             self.controls.begin_beside(window, &open.collect::<Vec<_>>());
@@ -844,7 +850,13 @@ impl Workspace {
             6 => this.rail_diff_key(event, window, cx),
             _ => this.rail_float_key(event, window, cx),
         });
-        root.track_focus(&self.focus).on_key_down(keys).into_any_element()
+        // A page moved there hears a key let go, as in ottospace's window.
+        let up = cx.listener(move |this, event: &gpui::KeyUpEvent, _, _| {
+            if at == CODE && this.model.stage_keys() {
+                this.web_key_up(event);
+            }
+        });
+        root.track_focus(&self.focus).on_key_down(keys).on_key_up(up).into_any_element()
     }
 
     /// Its windows whose controls sneak mode labels, while the user sees them: each and its top left on the
@@ -940,7 +952,7 @@ impl Workspace {
     }
 
     /// In a test run: the rail over the window, at its side.
-    pub(crate) fn render_side_rail(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_side_rail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !test_run() {
             return None;
         }

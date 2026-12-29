@@ -69,7 +69,9 @@ impl Model {
         let leaves = self.leaves_of(at);
         match named.map(|id| self.shown_of(id)) {
             Some(id) => (leaves.contains(&id) && self.asker_reaches(id)).then_some(id),
-            None => leaves.into_iter().find(|id| self.is_file_pane(*id) && self.asker_reaches(*id)),
+            // Not over the one on the rail's display: that would send it home.
+            None => (leaves.into_iter().filter(|id| self.stage() != Some(*id)))
+                .find(|id| self.is_file_pane(*id) && self.asker_reaches(*id)),
         }
     }
 
