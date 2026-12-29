@@ -26,13 +26,13 @@ const { box, roofs } = await page.evaluate(async () => {
   city.resize(); await city.glideTo(null, { ms: 0 });
   await new Promise(done => setTimeout(done, 1500));
   const img = host.querySelector('img'); img.style.transform = '';
-  const b = img.getBoundingClientRect(), k = 2590 / b.width;
+  const b = img.getBoundingClientRect(), k = img.getAttribute('width') / b.width;
   const paths = [...AGENTS.map(a => a.path), inCore + 'model/tests/prop.rs'];
   img.style.display = 'none';
   return { box: { x: b.x, y: b.y, width: b.width, height: b.height },
-    roofs: paths.map(p => { const q = city.project(p); return `${p}: { x: ${Math.round((q.x - b.x) * k)}, y: ${Math.round((q.y - b.y) * k)} }`; }) };
+    roofs: paths.map(p => { const q = city.project(p); if (!q.visible) throw Error(`${p} is not in the city: run site-src/build.sh first`); return `${p}: { x: ${Math.round((q.x - b.x) * k)}, y: ${Math.round((q.y - b.y) * k)} }`; }) };
 });
-console.log(JSON.stringify(box), '\n' + roofs.join('\n'));
+console.log(roofs.join('\n'));
 const whole = (await page.screenshot()).toString('base64');
 for (const width of [1600, 760]) {
   // Drawn on black: the box is a few points wider than the window.
