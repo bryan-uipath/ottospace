@@ -41253,7 +41253,10 @@ echo $! > "$D/run"
             std::thread::sleep(Duration::from_millis(100));
             (o.control_opt(id)? == was).then_some(was)
         });
-        otto.user_click(at(button, 0.5, 0.5));
+        let p = at(button, 0.5, 0.5);
+        // What shows on hover is under the pointer.
+        otto.mouse("move", p);
+        otto.user_click(p);
     };
     // Claude's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
     for is in ["signed_in", "github"] {
@@ -41295,9 +41298,11 @@ echo $! > "$D/run"
     let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
     assert_eq!(otto.control_opt("host-clone:0"), None, "closed: its Repos, and their +, are not on show");
     press("machine:0");
+    otto.mouse("move", at(otto.control("host-clone:0"), 0.5, 0.5));
     otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
     // The + on its row: the new-task box, that machine picked. A client's click opens none.
+    otto.mouse("move", at(otto.control("machine-task:0"), 0.5, 0.5));
     otto.click(at(otto.control("machine-task:0"), 0.5, 0.5), 1);
     assert!(otto.call(json!({"cmd": "state"}))["compose_choices"].is_null(), "a client's click opens no box");
     otto.user_click(at(otto.control("machine-task:0"), 0.5, 0.5));
@@ -41787,6 +41792,8 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     otto.wait_for("its agent ended", |o| (listed(o)?.first()?["says"] == "1 changed").then_some(()));
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     let remove = otto.wait_for("Remove… once it is done", ask);
+    // It shows on the row under the pointer.
+    otto.mouse("move", at(remove, 0.5, 0.5));
     otto.user_click(at(remove, 0.5, 0.5));
     assert!(made.exists(), "asked first");
     otto.user_click(at(otto.control("tree-remove:0"), 0.5, 0.5));
