@@ -31,7 +31,7 @@ const DOWN: f64 = 0.2;
 pub(crate) struct Keys {
     /// `here` (the card), `app` (the one in front), `pane` (a terminal of ours).
     at: &'static str,
-    /// Asks, or carries out what it holds: `↵`, `⌘↵`.
+    /// Asks, carries out what it holds, or makes an answer a task: `↵`, `⌘↵`.
     go: Option<&'static str>,
     /// Cancels, drops or closes: `esc`, `⌥esc`.
     close: Option<&'static str>,
@@ -189,6 +189,7 @@ impl Workspace {
             }
             Step::Proposal { .. } if self.ask.away => self.ask.send.then_some("⌘↵"),
             Step::Proposal { .. } => Some("↵"),
+            Step::Outcome { .. } if !away && self.model.ask_makes() => Some("↵"),
             Step::Asking { .. } | Step::Outcome { .. } => None,
         };
         Some(Keys { at, go, close: self.ask_close_key() })
@@ -202,7 +203,7 @@ impl Workspace {
             Step::Listening => ("ask".to_string(), "cancel"),
             Step::Asking { .. } => (String::new(), "cancel"),
             Step::Proposal { .. } => (verb, "drop"),
-            Step::Outcome { .. } => (String::new(), "close"),
+            Step::Outcome { .. } => ("make it a task".to_string(), "close"),
         };
         let said = [keys.go.map(|key| format!("{key} {go}")), keys.close.map(|key| format!("{key} {close}"))];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(" · ");
@@ -342,6 +343,10 @@ impl Workspace {
         // Once the panel is key the window is no more, so away holds while it does.
         self.ask.away = !window.is_window_active() && !test_run();
         self.ask.panel.keys = Some(Self::ask_panel_key);
+        // An app's pane has the keyboard: what is typed there is not seen.
+        if self.model.live.is_some() {
+            self.ask_elsewhere(Origin::User, window, cx);
+        }
         if let Some(enter) = self.ask.pressed.take() {
             self.dispatch(Action::AskBarKey { enter, chord: false }, Origin::User, window, cx);
         }
@@ -449,6 +454,13 @@ impl Workspace {
         let Some(enter) = self.ask_taken(key) else { return false };
         self.dispatch(Action::AskBarKey { enter, chord: false }, self.input, window, cx);
         true
+    }
+
+    /// The user typed or clicked elsewhere with the card up: ↵ is that place's from here on.
+    pub(crate) fn ask_elsewhere(&mut self, by: Origin, window: &Window, cx: &mut Context<Self>) {
+        if by == Origin::User && self.model.ask_elsewhere_due() {
+            self.dispatch(Action::AskBarElsewhere, by, window, cx);
+        }
     }
 
     /// ↵ (true) or Esc, if Ask's panel takes that key now.

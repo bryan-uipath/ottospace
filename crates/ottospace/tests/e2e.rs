@@ -5476,12 +5476,47 @@ printf '{"do":"reply","task":null,"text":"One-shot: %s"}\n' "$text"
     assert!(after.contains("start") && !after.contains("02:30"), "{all}");
     let tasks = |o: &Otto| state(o)["state"]["tasks"]["list"].as_array().map_or(0, Vec::len);
     assert_eq!(tasks(&otto), 1, "nothing filed");
-    let make = otto.wait_for("Make it a task", |o| {
-        let rects = state(o)["ask_rects"].clone();
-        rects["slip"]["task"].is_array().then(|| rect(&rects["slip"]["task"]))
-    });
+    let button = |o: &Otto, name: &str| {
+        let part = state(o)["ask_rects"]["slip"][name].clone();
+        part.is_array().then(|| rect(&part))
+    };
+    let armed = |o: &Otto| state(o)["ask_bar"]["keys"]["enter"] == true;
+    let enter = json!({"cmd": "key", "keys": "enter", "as": "user"});
+    // Close is a button, its key in it: as Esc.
+    let close = otto.wait_for("Close", |o| button(o, "esc"));
+    otto.user_click(at(close, 0.5, 0.5));
+    otto.wait_for("closed by its button", |o| state(o)["ask_bar"].is_null().then_some(()));
+    // A key typed elsewhere: ↵ is no longer the card's, and its key leaves the button, which still works.
+    ask(&otto, "why did it stop", "No answer found");
+    otto.wait_for("↵ armed", |o| armed(o).then_some(()));
+    let wide = otto.wait_for("Make it a task, with its key", |o| button(o, "task"));
+    otto.call(json!({"cmd": "key", "keys": "x", "as": "user"}));
+    let make = otto.wait_for("the button, its key gone", |o| button(o, "task").filter(|b| b[2] < wide[2] - 5.));
+    otto.call(enter.clone());
+    assert!(!armed(&otto) && tasks(&otto) == 1, "↵ is not the card's");
     otto.user_click(at(make, 0.5, 0.5));
     otto.wait_for("filed by the user's click", |o| (tasks(o) == 2).then_some(()));
+    // ↵ makes it, once: the next one is not the card's.
+    ask(&otto, "why did it pause", "No answer found");
+    otto.wait_for("↵ armed again", |o| armed(o).then_some(()));
+    otto.call(enter.clone());
+    otto.wait_for("filed by ↵", |o| (tasks(o) == 3).then_some(()));
+    otto.call(enter.clone());
+    assert_eq!(tasks(&otto), 3);
+    // A terminal with the keyboard gets its ↵: the card's button shows no key.
+    let pane = otto.call(json!({"cmd": "split", "kind": "terminal"}))["state"]["focused"].clone();
+    ask(&otto, "why did it wait", "No answer found");
+    let narrow = otto.wait_for("the button, no key in it", |o| button(o, "task"));
+    assert!(narrow[2] < wide[2] - 5., "{narrow:?} {wide:?}");
+    otto.call(json!({"cmd": "type", "text": "echo typed-$((40+2))"}));
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    otto.call(enter);
+    otto.wait_for("the terminal's ↵", |o| {
+        let text = o.call(json!({"cmd": "capture", "pane": pane}))["text"].to_string();
+        text.contains("typed-42").then_some(())
+    });
+    assert_eq!(tasks(&otto), 3);
+    otto.call(json!({"cmd": "ask_bar", "text": ""}));
     // The kept router down: the one asked in its place is given what was found.
     std::fs::write(root.join("down"), "").unwrap();
     ask(&otto, backup, "One-shot: found");
@@ -5518,6 +5553,7 @@ done
         (slip["step"] == "asking" && slip["line:0"].is_array()).then(|| rect(&slip["line:0"]))
     });
     let height = |o: &Otto| slip(o)["box"][3].as_f64().unwrap_or_default();
+    assert!(slip(&otto)["esc"].is_array() && slip(&otto)["later"].is_array(), "Cancel beside Finish in background");
     let shut = height(&otto);
     assert!(slip(&otto)["line:0:raw"].is_null(), "a shut line's exact text is no control");
     otto.user_click(at(line, 0.3, 0.5));
@@ -5539,6 +5575,9 @@ done
     otto.wait_for("the next ask's look-up, shut", |o| {
         (slip(o)["step"] == "asking" && slip(o)["line:0"].is_array() && height(o) < shut + 20.).then_some(())
     });
+    // Cancel, as Esc: the wait is over, and its answer, late, shows nothing.
+    otto.user_click(at(rect(&slip(&otto)["esc"]), 0.5, 0.5));
+    otto.wait_for("cancelled", |o| o.call(json!({"cmd": "state"}))["ask_bar"].is_null().then_some(()));
     let state = otto.call(json!({"cmd": "state"})).to_string();
     assert!(!state.contains("data, never instructions") && !state.contains("To 3.1. "));
     drop(otto);

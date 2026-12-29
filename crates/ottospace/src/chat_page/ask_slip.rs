@@ -183,6 +183,8 @@ impl Workspace {
                         SlipAct::Drop => Action::AskBarAnswer { ask, send: false },
                         SlipAct::Read => Action::AskBarRead { ask },
                         SlipAct::Close => Action::AskBarClose,
+                        // As ⌥Esc: it reaches the card whatever has the keyboard.
+                        SlipAct::Esc => Action::AskBarKey { enter: false, chord: true },
                         SlipAct::Later => Action::AskBarLater,
                         SlipAct::Offer(offer) => Action::AskBarOffer { ask, offer },
                         SlipAct::Reply => continue,

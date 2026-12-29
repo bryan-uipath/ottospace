@@ -85,7 +85,7 @@ pub struct AskSlip {
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
-/// waits); × closes it, a wait cancelled (`AskBarClose`); Later finishes a wait in the background
+/// waits); × closes it, a wait cancelled (`AskBarClose`); Esc, on Close or Cancel, is the key's (`AskBarKey`); Later finishes a wait in the background
 /// (`AskBarLater`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlipAct {
@@ -93,6 +93,7 @@ pub enum SlipAct {
     Drop,
     Read,
     Close,
+    Esc,
     Later,
     Reply,
     Offer(crate::model::ask_bar::Offer),
@@ -108,6 +109,7 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "drop" if slip.held => Some(SlipAct::Drop),
         "read" if !slip.lines.is_empty() => Some(SlipAct::Read),
         "close" => Some(SlipAct::Close),
+        "esc" if !slip.held => Some(SlipAct::Esc),
         "later" if slip.step == "asking" => Some(SlipAct::Later),
         "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
@@ -3936,9 +3938,11 @@ mod tests {
         assert_eq!(asked(&view, 4, "drop"), Ok(Ask::Slip { ask: 4, act: SlipAct::Drop }));
         assert_eq!(asked(&view, 4, "read"), Ok(Ask::Slip { ask: 4, act: SlipAct::Read }));
         assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
+        assert!(asked(&view, 4, "esc").is_err(), "held, it is Drop");
         assert!(asked(&view, 4, "later").is_err(), "only a wait finishes in the background");
         let waits = View { slip: Some(AskSlip { step: "asking", ..slip(false) }), ..View::default() };
         assert_eq!(asked(&waits, 4, "later"), Ok(Ask::Slip { ask: 4, act: SlipAct::Later }));
+        assert_eq!(asked(&waits, 4, "esc"), Ok(Ask::Slip { ask: 4, act: SlipAct::Esc }));
         // Another ask's, an unknown act, or Send with no words held: refused.
         assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());
         let done = View { slip: Some(slip(false)), ..View::default() };

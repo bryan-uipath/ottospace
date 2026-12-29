@@ -700,10 +700,10 @@
     if (s.offers.includes("open")) act("Open", "open");
     if (s.offers.includes("undo")) act("Undo", "undo");
     if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !s.choices.length);
-    if (!held && s.offers.includes("task")) act("Make it a task", "task");
+    if (!held && s.offers.includes("task")) act("Make it a task", "task", keys.go);
     if (asking) act("Finish in background", "later");
     if (listening && keys.go) hint(keys.go, "ask");
-    if (!held && keys.close) hint(keys.close, listening || asking ? "cancel" : "close");
+    if (!held) act(listening || asking ? "Cancel" : "Close", "esc", keys.close);
     if (!listening && !asking) f.appendChild(slipLife(s)[0]);
     slipCard.lastFlow = slipCard.appendChild(f);
     if (s.life) slipCard.appendChild(slipLife(s)[1]);

@@ -86,8 +86,8 @@ pub struct AskBar {
     /// The pointer is over it: its time stands still, `left` ms of it to go.
     pub(crate) over: bool,
     pub(crate) left: Option<u64>,
-    /// When its proposal first showed, set by the first tick that sees it: ↵ and ⌘↵ send it
-    /// `ARM_MS` on.
+    /// When its proposal or answer first showed, set by the first tick that sees it: ↵ and ⌘↵ send it,
+    /// ↵ makes the answer a task, `ARM_MS` on.
     pub(crate) shown: Option<u64>,
     /// The ask its proposal or outcome answers (`Asked::id`): the slip's Send and Drop name it.
     pub(crate) id: u64,
@@ -99,6 +99,8 @@ pub struct AskBar {
     pub(crate) at: u64,
     /// The user opened a line of it: a receipt then shows `READ_MS`, a proposal its time again.
     pub(crate) read: bool,
+    /// The user typed or clicked elsewhere since it was asked: ↵ is that place's (`ask_makes`).
+    pub(crate) elsewhere: bool,
     /// The tasks its question may mean (`Decision::Ask`).
     pub(crate) choices: Vec<TaskId>,
     /// What it made, once made: the card's Open.
@@ -186,7 +188,7 @@ impl AskBar {
         words && self.asked.is_none() && self.proposal.is_none() && self.went.is_none() && self.heard.is_some()
     }
 
-    /// Its proposal has shown long enough to be answered (`ARM_MS`).
+    /// Its proposal or answer has shown long enough to be answered (`ARM_MS`).
     fn armed(&self, now: u64) -> bool {
         self.shown.is_some_and(|at| at.saturating_add(ARM_MS) <= now)
     }
@@ -231,6 +233,8 @@ pub(crate) struct Asked {
     looks: dispatch::Looks,
     /// The user opened one of them: what it comes to shows as long as if opened then (`AskBar::read`).
     opened: bool,
+    /// As `AskBar::elsewhere`, while it waits.
+    elsewhere: bool,
 }
 
 /// What Ask's card shows now (`Model::ask_step`), one step of an ask at a time.
@@ -487,6 +491,7 @@ impl Model {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
             | Action::AskBarSubmit { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
@@ -537,6 +542,14 @@ impl Model {
                 self.ask_bar = None;
             }
             Action::AskBarHover { over } => self.ask_bar_hover(over),
+            Action::AskBarElsewhere => {
+                if let Some(bar) = self.ask_bar.as_mut() {
+                    match &mut bar.asked {
+                        Some(asked) => asked.elsewhere = true,
+                        None => bar.elsewhere = true,
+                    }
+                }
+            }
             Action::HereLoad { cpu, memory, settings } => {
                 (self.here_load, self.here_settings) = ((cpu, memory), settings);
             }
@@ -663,7 +676,8 @@ impl Model {
     }
 
     /// The keys Ask's panel takes: Esc while it listens or proposes; ↵ to ask the words heard
-    /// hands-free; ↵ or ⌘↵ to send a proposal shown `ARM_MS`. A line or a wait takes none. Under
+    /// hands-free; ↵ or ⌘↵ to send a proposal shown `ARM_MS`; ↵ to make an answer's words a task
+    /// (`ask_makes`), as long after. A receipt or a wait takes none. Under
     /// the curtain, or while other dictation or its command card has the keys, none. It holds the
     /// keyboard only while it listens: never through a wait or a proposal (⌘↵ there, and while it listens
     /// with the keyboard lost to another app).
@@ -677,18 +691,43 @@ impl Model {
         // Waiting, or a line shown: Esc closes it, unless a terminal, an app or a mode has the keys
         // (vim's Esc, a palette's); ⌥Esc does there. Over a conversation it is the card's: there it
         // would stop the agent's turn.
-        let free = match self.mode() {
-            super::Mode::Talk => self.agent.menu.is_none(),
-            super::Mode::Normal => self.keys_to_pane() && self.keyboard_terminal().is_none(),
-            _ => false,
-        };
         AskKeys {
-            escape: listening.is_some() || bar.proposal.is_some() || (!bar.empty() && free),
-            enter: listening == Some(Press::HandsFree) || armed,
+            escape: listening.is_some() || bar.proposal.is_some() || (!bar.empty() && self.ask_free()),
+            enter: listening == Some(Press::HandsFree) || armed || (self.ask_makes() && bar.armed(self.now)),
             send: armed,
             dismiss: listening.is_some() || !bar.empty(),
             hold: listening == Some(Press::HandsFree),
         }
+    }
+
+    /// Nothing but the card would miss a plain key: no terminal, app or mode has it.
+    fn ask_free(&self) -> bool {
+        match self.mode() {
+            super::Mode::Talk => self.agent.menu.is_none(),
+            super::Mode::Normal => self.keys_to_pane() && self.keyboard_terminal().is_none(),
+            _ => false,
+        }
+    }
+
+    /// ↵ is the answer card's Make it a task, once armed (`ARM_MS`): not where the user has typed or
+    /// clicked since they asked, nor over a message they began, which ↵ sends.
+    pub fn ask_makes(&self) -> bool {
+        let Some(bar) = self.ask_bar.as_ref().filter(|bar| bar.answers() && !bar.elsewhere) else { return false };
+        let typing = || {
+            let talk = self.talk.as_ref().filter(|_| self.mode() == super::Mode::Talk);
+            talk.is_some_and(|talk| self.unsent().iter().any(|row| row.of.as_ref() == Some(&talk.task)))
+        };
+        // An app's pane has keys ottospace does not see.
+        self.ask_listening().is_none() && bar.asked.is_none() && self.live.is_none() && self.ask_free() && !typing()
+    }
+
+    /// A key or click elsewhere would take ↵ from the card (`AskBarElsewhere`): not yet said.
+    pub fn ask_elsewhere_due(&self) -> bool {
+        let bar = self.ask_bar.as_ref().filter(|_| self.ask_listening().is_none());
+        bar.is_some_and(|bar| match &bar.asked {
+            Some(asked) => !asked.elsewhere,
+            None => bar.answers() && !bar.elsewhere,
+        })
     }
 
     /// ↵ or Esc on the panel, or ⌘↵ or ⌥Esc (`chord`) from any app, if it takes that key now (`ask_keys`).
@@ -708,7 +747,10 @@ impl Model {
             (Some(_), true) => self.dictate_stop(true, effects),
             // Its words dropped, and Ask with them.
             (Some(_), false) => self.act(Action::DictateCancel, effects),
-            (None, true) => self.ask_bar_confirm(effects),
+            (None, true) => match self.ask_bar.as_ref().filter(|bar| bar.answers()).map(|bar| bar.id) {
+                Some(ask) => self.ask_bar_offer(ask, Offer::Task, effects),
+                None => self.ask_bar_confirm(effects),
+            },
             (None, false) => self.ask_bar = None,
         }
     }
@@ -872,14 +914,14 @@ impl Model {
         self.ask_bar.as_ref().is_some_and(|bar| bar.over)
     }
 
-    /// Each tick: a proposal's time to arm starts (`ARM_MS`); a card whose time is up (`life_ms`)
-    /// closes, a proposal kept in a task that needs you. Not while it listens again, nor under
-    /// the pointer.
+    /// Each tick: a proposal's or an answer's time to arm starts (`ARM_MS`); a card whose time is up
+    /// (`life_ms`) closes, a proposal kept in a task that needs you. Not while it listens again, nor
+    /// under the pointer.
     pub(super) fn ask_bar_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
         self.ask_tasks_tick();
         let listening = self.ask_listening().is_some();
         let Some(bar) = self.ask_bar.as_mut().filter(|_| !listening) else { return };
-        if bar.proposal.is_some() {
+        if bar.proposal.is_some() || bar.answers() {
             bar.shown.get_or_insert(now);
         }
         let Some(life) = bar.life_ms().filter(|_| !bar.over) else { return };
@@ -931,10 +973,10 @@ impl Model {
         if let Some(asked) = bar.asked.as_ref() {
             return Some(self.next_second(asked.since));
         }
-        let arms = match (&bar.proposal, bar.shown) {
-            (Some(_), None) => Some(0),
-            (Some(_), Some(shown)) => Some(shown.saturating_add(ARM_MS)).filter(|at| *at > self.now),
-            _ => None,
+        let arms = match bar.shown {
+            _ if bar.proposal.is_none() && !bar.answers() => None,
+            None => Some(0),
+            Some(shown) => Some(shown.saturating_add(ARM_MS)).filter(|at| *at > self.now),
         };
         // The next whole second of its time left, which it says.
         let ends = bar.life_ms().filter(|_| !bar.over).map(|_| {
@@ -997,7 +1039,7 @@ impl Model {
             },
         };
         let (heard, at, context, ask) = (Some(asked.words), asked.since, asked.context, Some(ask));
-        let read = asked.opened;
+        let (read, elsewhere) = (asked.opened, asked.elsewhere);
         self.ask_bar = Some(AskBar {
             said,
             proposal,
@@ -1010,6 +1052,7 @@ impl Model {
             choices,
             ask,
             read,
+            elsewhere,
             ..AskBar::default()
         });
     }
@@ -2759,6 +2802,73 @@ mod tests {
         assert_eq!((m.ask_bar.is_none(), keys(&m)), (true, (false, false)), "closed");
     }
 
+    /// An answer on show, first seen at 1 s.
+    fn answer(m: &mut Model) {
+        submit(m, "could it pause music");
+        let id = m.ask_bar_asks;
+        routed(m, id, r#"{"do":"none","why":"Out of reach."}"#);
+        tick(m, 1_000);
+    }
+
+    #[test]
+    fn enter_makes_an_answer_a_task_once_and_only_armed() {
+        let mut m = with_task();
+        answer(&mut m);
+        assert_eq!(slip(&m).offers, ["reply", "task"]);
+        // It says so from the start, as Send, and takes it `ARM_MS` on.
+        assert_eq!((m.ask_makes(), keys(&m), m.ask_bar_due()), (true, (true, false), Some(1_000 + ARM_MS)));
+        assert_eq!(key(&mut m, true), []);
+        tick(&mut m, 1_000 + ARM_MS);
+        let own = m.ask_keys();
+        assert!(own.enter && !own.send && !own.hold, "no ⌘↵ from another app: {own:?}");
+        assert_eq!(m.update(Action::AskBarKey { enter: true, chord: true }.sent_by(Origin::User)), []);
+        assert_eq!(m.update(Action::AskBarKey { enter: true, chord: false }.sent_by(Origin::Socket)), []);
+        let filed = key(&mut m, true);
+        assert!(matches!(&filed[..], [Effect::AskFile { line, .. }] if line == "could it pause music"), "{filed:?}");
+        // Its receipt passes ↵ on.
+        tick(&mut m, 9_000);
+        tick(&mut m, 9_000 + ARM_MS);
+        assert_eq!((keys(&m).1, m.ask_makes(), key(&mut m, true)), (false, false, vec![]));
+    }
+
+    #[test]
+    fn enter_is_the_places_the_user_went_on_in() {
+        let armed = |m: &mut Model| {
+            answer(m);
+            tick(m, 1_000 + ARM_MS);
+            m.ask_keys().enter
+        };
+        let elsewhere = |m: &mut Model| m.update(Action::AskBarElsewhere.sent_by(Origin::User));
+        // Typed or clicked elsewhere: for good on this card; Esc and the button stay.
+        let mut m = with_task();
+        assert!(armed(&mut m) && m.ask_elsewhere_due());
+        elsewhere(&mut m);
+        tick(&mut m, 60_000);
+        assert_eq!((keys(&m), m.ask_makes(), m.ask_elsewhere_due()), ((true, false), false, false));
+        assert_eq!(key(&mut m, true), []);
+        assert_eq!(offer(&mut m, Offer::Task).len(), 1);
+        // While it was asked: the same. The next ask's is the card's again.
+        let mut m = with_task();
+        submit(&mut m, "could it pause music");
+        elsewhere(&mut m);
+        routed(&mut m, 1, r#"{"do":"none","why":"Out of reach."}"#);
+        tick(&mut m, 1_000);
+        tick(&mut m, 1_000 + ARM_MS);
+        assert!(!m.ask_keys().enter && armed(&mut m));
+        // Over a conversation it is the card's, unless a message is begun there.
+        let mut m = with_task();
+        m.update(Action::TaskTalk { id: 1 }.sent_by(Origin::User));
+        assert!(m.mode() == super::super::Mode::Talk && armed(&mut m));
+        let edit = crate::edit::Edit::Replace { range: None, text: "and".into() };
+        m.update(Action::FieldEdit { edit }.sent_by(Origin::User));
+        assert!(!m.ask_keys().enter && !m.ask_makes());
+        // A terminal with the keyboard keeps it.
+        let mut m = with_task();
+        let split = Action::Split { axis: super::super::Axis::Right, kind: super::super::Kind::Terminal };
+        m.update(split.sent_by(Origin::User));
+        assert!(m.keyboard_terminal().is_some() && !armed(&mut m) && !m.ask_makes());
+    }
+
     #[test]
     fn the_panel_holds_the_keyboard_only_while_say_anything_listens() {
         let hold = |m: &Model| m.ask_keys().hold;
@@ -4055,6 +4165,7 @@ mod tests {
             Action::AskBarClose,
             Action::AskBarLater,
             Action::AskBarHover { over: true },
+            Action::AskBarElsewhere,
             Action::AskBarSubmit { text: "open slack".into() },
         ] {
             assert_eq!(m.refusal(&action, Origin::Socket), Some(USERS_ALONE));

@@ -3845,6 +3845,7 @@ const MAKERS: &[Make] = &[
     },
     |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
+    |_| Action::AskBarElsewhere,
     |g| Action::HereLoad {
         cpu: g.rng.coin().then(|| g.rng.below(101) as u8),
         memory: g.rng.coin().then(|| g.rng.below(101) as u8),
