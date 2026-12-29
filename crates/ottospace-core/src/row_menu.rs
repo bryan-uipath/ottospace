@@ -182,6 +182,8 @@ pub enum Item {
     Desktop,
     /// A login shell on a machine.
     Terminal,
+    /// The user's editor on a machine, by its provider's command.
+    Editor,
     /// Let its agents do anything there, or ask again: its row confirms.
     FullAccess,
     AskFirst,
@@ -233,6 +235,7 @@ impl Item {
             Item::Variables => "variables",
             Item::Desktop => "desktop",
             Item::Terminal => "terminal",
+            Item::Editor => "editor",
             Item::FullAccess => "full_access",
             Item::AskFirst => "ask_first",
             Item::LockWorktree => "lock_worktree",
@@ -332,6 +335,7 @@ impl Item {
             Item::Variables => "Variables…",
             Item::Desktop => "Open desktop",
             Item::Terminal => "Open terminal",
+            Item::Editor => "Open editor",
             Item::FullAccess => "Full access…",
             Item::AskFirst => "Ask before acts…",
             Item::LockWorktree => "Lock worktree",
@@ -666,6 +670,7 @@ impl Model {
                     worker.is_some_and(|w| self.takes_new_task(w)).then_some(Item::MachineTask),
                     self.host_desktop(id).then_some(Item::Desktop),
                     self.host_runs(id).then_some(Item::Terminal),
+                    self.host_may(&Ask::Editor(id.clone())).then_some(Item::Editor),
                     self.host_adds(id).then_some(Item::AddRepo),
                     self.host_varies(id).then_some(Item::Variables),
                 ];
@@ -1262,6 +1267,7 @@ impl Model {
                 return Some(Action::PageOpen { page: crate::model::web::Page::Desktop { host: id.clone() } });
             }
             (MenuOf::Host(id), Item::Terminal) => return Some(Action::HostShell { host: id.clone() }),
+            (MenuOf::Host(id), Item::Editor) => return Some(Action::HostDo { ask: Ask::Editor(id.clone()) }),
             (MenuOf::Host(id), Item::AddRepo) => return Some(Action::HostClone { host: id.clone() }),
             (MenuOf::Host(id), Item::Variables) => {
                 return Some(Action::HostVars { host: id.clone(), does: crate::hosts::VarsDo::List });
@@ -1561,6 +1567,7 @@ impl Model {
             Action::TaskMove { task, to } => drop(self.task_move(task, to, effects)),
             Action::TaskBack { task } => self.task_back(task, effects),
             action @ (Action::HostAsk { .. }
+            | Action::HostDo { .. }
             | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostVars { .. }

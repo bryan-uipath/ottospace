@@ -40956,7 +40956,8 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
         "a-gone": {"list": ["/nowhere/vms"], "ssh": ["/nowhere/vms", "{id}", "{options}", "{command}"]},
         "lab": {"name": "Lab machines", "list": [vms, "list"], "items": "vms", "check": [vms, "check"],
             "ssh": [vms, "ssh", "{id}", "{options}", "{command}"],
-            "create": [vms, "create"], "delete": [vms, "delete", "{id}"], "desktop": {"port": 6080, "path": "/vnc.html"}},
+            "create": [vms, "create"], "delete": [vms, "delete", "{id}"], "editor": [vms, "edit", "{id}"],
+            "desktop": {"port": 6080, "path": "/vnc.html"}},
     });
     // This Mac's: one from GitHub, offered for the machine, and one with no remote, never.
     let (hello, local) = (vm.join("mac/hello"), vm.join("mac/local"));
@@ -40989,6 +40990,7 @@ fn the_machines_pane_sets_a_providers_machine_up_as_a_worker_over_ssh() {
         "vms",
         r#"[ "$1" = list ] && exec cat "$D/vms.json"
 [ "$1" = check ] && exit 0
+[ "$1" = edit ] && { echo "$2" >> "$D/edited"; exit; }
 if [ "$1" = create ] || [ "$1" = delete ]; then echo "$*" >> "$D/acts"; exec cp "$D/$1.json" "$D/vms.json"; fi
 [ "$2" = a-1 ] || { echo "no such machine" >&2; exit 1; }
 export HOME="$D/vm" OTTOSPACE_HOME="$D/w" OTTOSPACE_E2E=1 PATH="$D/bin:/usr/bin:/bin" SHELL=/bin/sh
@@ -41165,7 +41167,7 @@ echo $! > "$D/run"
     // One named, one picked from this Mac's while it goes: each closes the list, one after another.
     std::fs::write(vm.0.join("gh-hold"), "").unwrap();
     press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
     let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
     otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
     otto.user_key("m i s s i n g / x");
@@ -41238,9 +41240,17 @@ echo $! > "$D/run"
     otto.wait_for("its home", |_| vm.0.join("vm/in-shell").exists().then_some(()));
     otto.user_key("e x i t enter");
     otto.wait_for("the terminal closed", |o| (count(o) == terminals).then_some(()));
+    // The user's editor on it, by the provider's command: theirs alone too.
+    press("host-more:0");
+    let editor = otto.control("row-menu:3");
+    otto.click(at(editor, 0.5, 0.5), 1);
+    assert!(!vm.0.join("edited").exists(), "a client's click opens none");
+    otto.user_click(at(editor, 0.5, 0.5));
+    otto.wait_for("the editor", |_| (std::fs::read_to_string(vm.0.join("edited")).ok()? == "a-1\n").then_some(()));
+    otto.wait_for("its command ended", |o| (hosts(o)["opening"] == false).then_some(()));
     // Variables: what is copied goes there if it is NAME=value lines, and no state has a value.
     press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
     let vars = |o: &Otto| hosts(o)["vars"].clone();
     let settled = |what: &str, names: Value| {
         otto.wait_for(what, |o| (vars(o)["busy"] == false && vars(o)["names"] == names).then_some(()));
@@ -41257,7 +41267,7 @@ echo $! > "$D/run"
     machines();
     if vars(&otto).is_null() {
         press("host-more:0");
-        otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
+        otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
         settled("open again", json!([]));
     }
     let paste = otto.control("host-var-paste:0");
@@ -41274,7 +41284,7 @@ echo $! > "$D/run"
     assert_eq!(vars(&otto), Value::Null);
     // All of it given to its agents: the user's menu asks, then its worker says so itself.
     press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
     let yes = otto.control("host-access:0");
     otto.click(at(yes, 0.5, 0.5), 1);
     assert_eq!(hosts(&otto)["asked"], "access", "a client's click gives nothing");
@@ -41294,14 +41304,14 @@ echo $! > "$D/run"
     otto.wait_for("its link back", online);
     // Set up again, in its one row's menu: the same worker.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     let m = otto.wait_for("online again", online);
     assert_eq!(m["workers"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");
     // Removed: told over its link.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:8"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| (o.drawn()["machines"]["listening"] == false).then_some(()));
     otto.wait_for("the worker told", |_| {
@@ -41325,9 +41335,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: Open desktop, Open terminal, Add repo…, Variables…, Set up again…, ask first again, Remove…, then Delete….
+    // Its menu: Open desktop, Open terminal, Open editor, Add repo…, Variables…, Set up again…, ask first again, Remove…, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:8"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:9"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));

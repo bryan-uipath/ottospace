@@ -47,6 +47,8 @@ pub enum Ask {
     Delete(HostId),
     /// Agents there may do anything its account can, unasked; `false`: they ask again.
     Access(HostId, bool),
+    /// The user's editor opened on it: nothing to confirm, so never asked.
+    Editor(HostId),
     /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
     Remove(crate::workers::WorkerId),
     /// A worktree a task got there goes, what is not committed in it with it: its folder's alias and name.
@@ -231,6 +233,8 @@ pub struct Hosts {
     pub cloned: Option<(HostId, Vec<String>)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
+    /// The one the user's editor is being opened on.
+    pub opening: Option<HostId>,
     /// The variables on show, and how many asks of any so far.
     pub vars: Option<Vars>,
     pub var_asks: u64,
@@ -270,7 +274,7 @@ impl Hosts {
         let same = |key: &String| now.contains_key(key) && was.get(key) == now.get(key);
         self.of.retain(|key, _| same(key));
         self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => same(&id.provider),
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) | Ask::Editor(id) => same(&id.provider),
             Ask::Create(provider) => same(provider),
             // Its worker is the model's to look for (`remove_worker`).
             Ask::Remove(_) | Ask::Tree(..) => true,

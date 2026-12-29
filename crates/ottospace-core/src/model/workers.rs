@@ -90,8 +90,9 @@ impl Model {
                 set_up.into_iter().for_each(|host| self.ask_signed(host, effects));
             }
             Action::HostAsk { ask } => {
-                self.hosts.asked = ask.filter(|ask| self.host_may(ask));
+                self.hosts.asked = ask.filter(|ask| !matches!(ask, HostAsk::Editor(_)) && self.host_may(ask));
             }
+            Action::HostDo { ask: ask @ HostAsk::Editor(_) } if self.host_may(&ask) => self.host_do(ask, effects),
             // Only what the confirm on show says.
             Action::HostDo { ask } => {
                 if self.hosts.asked.as_ref() == Some(&ask) && self.host_may(&ask) {
@@ -113,6 +114,13 @@ impl Model {
                     HostAsk::Access(host, _) if self.hosts.granting.take_if(|at| *at == host).is_some() => {
                         // Its new greeting says what it allows now.
                         self.hosts.failed = result.err().map(|why| (host, format!("Access not changed: {why}")));
+                        return;
+                    }
+                    HostAsk::Editor(host) if self.hosts.opening.take_if(|at| *at == host).is_some() => {
+                        // Well: what another machine's row says of its own stays.
+                        if let Err(why) = result {
+                            self.hosts.failed = Some((host, format!("Editor not opened: {why}")));
+                        }
                         return;
                     }
                     _ => return,
@@ -653,6 +661,11 @@ impl Model {
                 // As a clone: it changes the same policy.
                 worker.is_some() && self.host_clones(id)
             }
+            HostAsk::Editor(id) => {
+                provider(&id.provider).is_some_and(|p| p.editor.is_some())
+                    && self.host_runs(id)
+                    && self.hosts.opening.is_none()
+            }
             HostAsk::Remove(id) => self.workers.iter().any(|w| w.id == *id),
             HostAsk::Tree(worker, alias, name) => self.tree_may_go(*worker, alias, name),
         }
@@ -683,6 +696,13 @@ impl Model {
                 self.hosts.begin(&host);
                 self.hosts.granting = Some(host.clone());
                 effects.push(Effect::HostAccess { host, full });
+            }
+            HostAsk::Editor(host) => {
+                let Some(by) = by(&host.provider) else { return };
+                // Nothing on it changes: what a clone there said stays.
+                self.hosts.failed = self.hosts.failed.take().filter(|(of, _)| *of != host);
+                self.hosts.opening = Some(host.clone());
+                effects.push(Effect::HostEditor { host, by });
             }
             HostAsk::Remove(worker) => self.remove_worker(worker, effects),
             HostAsk::Tree(worker, alias, name) => self.drop_tree(worker, alias, name, effects),
@@ -2740,6 +2760,51 @@ pub(super) mod tests {
         let state = serde_json::to_string(&m.panes).unwrap();
         assert!(state.contains("desktop") && !state.contains("lab"), "never which: {state}");
         assert!(!crate::agent_mode::grantable(&m.pane(pane).unwrap().kind), "no agent sees it");
+    }
+
+    /// Open editor: the user's, by the provider's command, one at a time; it asks nothing, and why it
+    /// failed is said.
+    #[test]
+    fn a_machines_editor_opens_by_its_providers_command() {
+        let mut m = Model::default();
+        let host = HostId { provider: "lab".into(), id: "up".into() };
+        m.workers.push(Worker { host: Some(host.clone()), link: Link::Lost { since: 0 }, ..atlas() });
+        show_machines(&mut m);
+        let read = |m: &mut Model, editor: &str| {
+            let ssh = r#""list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]"#;
+            let text = format!(r#"{{"workers": {{"providers": {{"lab": {{{ssh}{editor}}}}}}}}}"#);
+            m.update(Action::SettingsRead { text, written: false });
+        };
+        let ask = HostAsk::Editor(host.clone());
+        let open = Action::HostDo { ask: ask.clone() };
+        read(&mut m, "");
+        assert!(m.update(open.clone().sent_by(Origin::User)).is_empty(), "its provider names none");
+        read(&mut m, r#", "editor": ["code", "{id}"]"#);
+        assert!(m.update(open.clone().sent_by(Origin::Socket)).is_empty());
+        m.update(Action::HostAsk { ask: Some(ask.clone()) }.sent_by(Origin::User));
+        assert_eq!(m.hosts.asked, None, "nothing to confirm");
+        let menu = Action::RowMenu { row: MenuOf::Host(host.clone()), dots: None, keys: false };
+        m.update(menu.sent_by(Origin::User));
+        let at = m.row_menu().unwrap().1.iter().position(|item| *item == Item::Editor);
+        let done = m.update(Action::RowMenuChoose { index: at }.sent_by(Origin::User));
+        let Some(Effect::HostEditor { host: on, by }) = done.first() else { panic!("{done:?}") };
+        assert_eq!((on, by.editor_argv(&on.id)), (&host, Some(vec!["code".into(), "up".into()])));
+        assert!(m.update(open.clone().sent_by(Origin::User)).is_empty(), "one at a time");
+        let failed = Action::HostDone { ask: ask.clone(), result: Err("no code here".into()) };
+        m.update(failed.sent_by(Origin::System));
+        assert_eq!(m.hosts.failed, Some((host.clone(), "Editor not opened: no code here".into())));
+        assert_eq!(m.update(open.sent_by(Origin::User)).len(), 1);
+        assert!(m.hosts.failed.is_none() && m.hosts.opening.is_some());
+        // Neither its end nor the flag off and on again takes what is not its own.
+        let other = Some((HostId { provider: "lab".into(), id: "b".into() }, "Access not changed".to_string()));
+        m.hosts.failed = other.clone();
+        let flag = |on| Action::SetFeatures { features: Features::all().with(Feature::Workers, on) };
+        m.update(flag(false).sent_by(Origin::System));
+        m.update(flag(true).sent_by(Origin::System));
+        assert!(m.hosts.opening.is_some(), "one at a time still");
+        m.hosts.failed = other.clone();
+        m.update(Action::HostDone { ask, result: Ok(()) }.sent_by(Origin::System));
+        assert_eq!((&m.hosts.failed, &m.hosts.opening), (&other, &None));
     }
 
     /// Open terminal: the user's, from its menu, beside what is there, its link up or not; kept over no

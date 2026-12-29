@@ -2531,6 +2531,7 @@ tells it, if connected).
 | `check` | optional: fails, asking nothing, while you are signed out. Run before each link this Mac starts by itself, so no browser opens uninvited |
 | `ssh` | runs `{command}` on `{id}`; `{options}` are OpenSSH's (`-o`, `-R`), so it must pass them on |
 | `create` | optional: makes one and ends once it is made (40 minutes at most), asking nothing; its size and system are arguments here |
+| `editor` | optional: opens your editor on `{id}` and ends once it is open (10 minutes at most): `["code", "--remote", "ssh-remote+{id}"]` |
 | `desktop` | optional: where a machine serves its desktop as a web page (noVNC, say), on its own loopback: `{"port": 6080, "path": "/vnc.html?autoconnect=1&path={base}websockify"}`; `{base}` is where Taloplex serves it from, for a page that must be told |
 | `delete` | optional: deletes `{id}` for good and ends once it is gone (10 minutes at most), asking nothing: Taloplex has asked |
 
@@ -2582,6 +2583,9 @@ own; the desktop's own page has its clipboard.
 **Open terminal**, in the menu (⋯) of a machine set up: a login shell there, beside the focused pane and named after
 the machine, over its provider's `ssh`, also while its worker is offline. Only you open one; no agent or device reads it or types in
 it, unless you give agents See in its pane's menu. It is not kept when Taloplex quits.
+
+**Open editor**, in the same menu once the provider's settings have `editor`: runs that command for the machine, which opens your own editor on
+it (VS Code over SSH, say). Its row says so meanwhile, and why if it could not. Only you open one.
 
 **Variables** every task on a machine gets in its environment (a feed's token, a tool's sign-in): **Variables…**, in the
 menu (⋯) of a machine set up and connected, lists their names. Paste (what you copied) and Import .env… take `NAME=value` lines and send

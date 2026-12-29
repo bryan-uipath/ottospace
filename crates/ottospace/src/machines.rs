@@ -732,7 +732,9 @@ impl Workspace {
             (Login::GitHub, None) => "Signing in to GitHub… Asking for a code.".to_string(),
             (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
         });
-        rows.extend(signs.into_iter().chain(said).map(hint));
+        // Beside whatever else its row says or asks.
+        let opening = (hosts.opening.as_ref() == Some(id)).then(|| "Opening your editor…".to_string());
+        rows.extend(opening.into_iter().chain(signs).chain(said).map(hint));
         if free && hosts.cloning.as_ref() == Some(id) {
             rows.extend(self.render_clones(id, cx));
         }

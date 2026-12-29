@@ -1564,10 +1564,12 @@ impl Workspace {
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
                 Ask::Access(..) => "access",
+                Ask::Editor(_) => "editor",
                 Ask::Remove(_) => "remove",
                 Ask::Tree(..) => "tree",
             }),
             "deleting": h.deleting.is_some(),
+            "opening": h.opening.is_some(),
             // Whether its code is known, never the code.
             "signing": h.signing.as_ref().map(|s| s.code.is_some()),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),

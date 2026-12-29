@@ -1205,6 +1205,10 @@ pub struct Provider {
     /// Deletes `{id}` for good, and ends once it is gone. Asks nothing: the user has confirmed.
     #[serde(default)]
     pub delete: Option<Vec<String>>,
+    /// Opens the user's editor on `{id}`, and ends once it is open: `["code", "--remote", "ssh-remote+{id}"]`.
+    /// None: its menu has no Open editor.
+    #[serde(default)]
+    pub editor: Option<Vec<String>>,
     /// Where a machine serves its desktop as a web page. None: its menu has no Desktop.
     #[serde(default)]
     pub desktop: Option<Desktop>,
@@ -1246,6 +1250,10 @@ impl Default for Fields {
     }
 }
 
+fn with_id(argv: &[String], id: &str) -> Vec<String> {
+    argv.iter().map(|word| word.replace("{id}", id)).collect()
+}
+
 impl Provider {
     pub fn title<'a>(&'a self, key: &'a str) -> &'a str {
         self.name.as_deref().unwrap_or(key)
@@ -1268,7 +1276,12 @@ impl Provider {
 
     /// `delete` for the machine `id`.
     pub fn delete_argv(&self, id: &str) -> Option<Vec<String>> {
-        Some(self.delete.as_ref()?.iter().map(|word| word.replace("{id}", id)).collect())
+        Some(with_id(self.delete.as_ref()?, id))
+    }
+
+    /// `editor` for the machine `id`.
+    pub fn editor_argv(&self, id: &str) -> Option<Vec<String>> {
+        Some(with_id(self.editor.as_ref()?, id))
     }
 
     /// Why it cannot be used, or `None`.
@@ -1283,14 +1296,17 @@ impl Provider {
             ("ssh", Some(&self.ssh)),
             ("create", self.create.as_ref()),
             ("delete", self.delete.as_ref()),
+            ("editor", self.editor.as_ref()),
         ];
         for (name, argv) in argvs {
             if argv.is_some_and(|argv| argv.first().is_none_or(|program| !plain(program) || program.contains('{'))) {
                 return Some(format!("{key}.{name} is a program and its arguments: [\"vms\", \"list\"]"));
             }
         }
-        if self.delete.as_ref().is_some_and(|argv| !argv.iter().any(|word| word.contains("{id}"))) {
-            return Some(format!("{key}.delete needs {{id}}: which one"));
+        for (name, argv) in [("delete", &self.delete), ("editor", &self.editor)] {
+            if argv.as_ref().is_some_and(|argv| !argv.iter().any(|word| word.contains("{id}"))) {
+                return Some(format!("{key}.{name} needs {{id}}: which one"));
+            }
         }
         let odd = |c: char| !c.is_ascii_graphic();
         if self.desktop.as_ref().is_some_and(|d| d.port == 0 || !d.path.starts_with('/') || d.path.contains(odd)) {
@@ -2459,7 +2475,10 @@ mod tests {
         for desktop in [r#"{"port": 0}"#, r#"{"port": 1, "path": "vnc"}"#, r#"{"port": 1, "path": "/a b"}"#] {
             assert!(wrong(&format!(r#"{{"list": ["x"], "desktop": {desktop}, {ssh}}}"#)).contains("lab.desktop"));
         }
-        assert!(wrong(&format!(r#"{{"list": ["x"], "delete": ["vms", "delete"], {ssh}}}"#)).contains("{id}"));
+        for key in ["delete", "editor"] {
+            let needs = wrong(&format!(r#"{{"list": ["x"], "{key}": ["vms", "x"], {ssh}}}"#));
+            assert!(needs.contains(&format!("lab.{key} needs {{id}}")), "{needs}");
+        }
         // A command may name a secret: a client gets none, right or wrong.
         for list in [r#"["vms", "s3cret"]"#, r#"{"s3cret": 1}"#] {
             let text = format!(r#"{{"workers": {{"providers": {{"lab": {{"list": {list}, {ssh}}}}}}}}}"#);
