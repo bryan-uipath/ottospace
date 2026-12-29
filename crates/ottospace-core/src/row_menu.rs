@@ -149,6 +149,8 @@ pub enum Item {
     StopAgent,
     /// A task that waits to start by itself, at a time or for room: started now.
     StartNow,
+    /// A task not started: started on that paired machine.
+    StartOn(crate::workers::WorkerId),
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -296,6 +298,7 @@ impl Item {
             Item::CancelTask => "cancel_task",
             Item::StopAgent => "stop_agent",
             Item::StartNow => "start_now",
+            Item::StartOn(_) => "start_on",
             Item::Front(_) => "front",
             Item::CrumbPart(_) => "crumb_part",
             Item::CrumbFile(_) => "crumb_file",
@@ -393,6 +396,7 @@ impl Item {
             Item::CancelTask => "Cancel task",
             Item::StopAgent => "Stop agent",
             Item::StartNow => "Start now",
+            Item::StartOn(_) => "Start on a machine",
             Item::Front(_) => "Front",
             Item::CrumbPart(_) => "Part",
             Item::CrumbFile(_) => "File",
@@ -607,6 +611,7 @@ impl Model {
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
                 return (self.waits_to_start(*id).then_some(Item::StartNow).into_iter())
+                    .chain(self.starters(*id).into_iter().map(|w| Item::StartOn(w.id)))
                     .chain([Item::Rename])
                     .chain(self.briefable(*id).then_some(Item::Brief))
                     .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
@@ -926,6 +931,10 @@ impl Model {
                 let to = Self::menu_task(&menu.row).and_then(|id| self.movers(id).into_iter().nth(usize::from(at)));
                 to.map(|w| format!("Move to {}", w.name)).unwrap_or_default()
             }
+            Item::StartOn(worker) => {
+                let on = self.workers.iter().find(|w| w.id == worker);
+                on.map(|w| format!("Start on {}", w.name)).unwrap_or_default()
+            }
             // Its level, the task's own checked: `✓ P3 · default`.
             Item::Priority(level) if let MenuOf::ProjectPriority(path) = &menu.row => {
                 let own = self.projects.entry(path).and_then(|p| p.front.priority).unwrap_or(0);
@@ -1103,6 +1112,11 @@ impl Model {
     pub fn row_menu_why(&self, index: usize) -> Option<String> {
         if self.row_menu.as_ref().is_some_and(|menu| matches!(menu.row, MenuOf::Crumb(..))) {
             return None;
+        }
+        if let Some((menu, items)) = self.row_menu()
+            && let (Some(Item::StartOn(worker)), Some(id)) = (items.get(index), Self::menu_task(&menu.row))
+        {
+            return self.starts_on(id, *worker).err();
         }
         match self.row_menu_action(Some(index))? {
             Action::TaskMove { task, to } => self.move_fits(task, to).err(),
@@ -1332,7 +1346,10 @@ impl Model {
             // Its frontmatter set as the menu closes (`front_pick`).
             (MenuOf::Front(..), Item::Front(_)) => return Some(Action::RowMenuClose),
             // Taken as the menu closes (`row_menu_choose`).
-            (MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_), Item::Priority(_) | Item::StartNow)
+            (
+                MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_),
+                Item::Priority(_) | Item::StartNow | Item::StartOn(_),
+            )
             | (MenuOf::TaskProject(_) | MenuOf::HeadProject(_), Item::Project(..))
             | (MenuOf::Start(..), Item::Start(..)) => {
                 return Some(Action::RowMenuClose);
@@ -1414,6 +1431,11 @@ impl Model {
             && let Some(Item::StartNow) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.start_over(*id, effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
+            && let Some(Item::StartOn(worker)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.start_on(*id, *worker, effects);
         }
         if let Some(RowMenu { row: MenuOf::TaskProject(id) | MenuOf::HeadProject(id), selected, .. }) = &menu {
             if let Some(at) = index.or(*selected) {

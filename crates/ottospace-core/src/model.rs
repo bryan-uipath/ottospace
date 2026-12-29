@@ -7377,6 +7377,7 @@ pub mod stack;
 pub mod stack_fetch;
 pub mod stacks;
 pub mod start_picks;
+mod start_there;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
