@@ -2112,7 +2112,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   the dark and back into it. On the power adapter it turns slowly, never under Reduce Motion. Under it its `owner/name` (its folder's name with no GitHub remote) and its
   agents' counts, the name typed as its turn comes and taken back as it goes; no file, folder, task,
   change or pull request is named, and no agent says in words what it does or asks (its icon shows its tool). Every other display lists each repository with an agent, as a terminal
-  would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows. A key or click dims it with the prompt. While macOS
+  would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows, and `no repository` last for the agents in none Repos lists. An agent is `working`, `waiting` (its turn over, a background task or a wake to come: a hollow block, dimmed on the city) or needs you, so the rows add up to the status bar's. A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings Taloplex forward, so keys go

@@ -2,7 +2,7 @@
 //! lists them. `agents --all` is typed, its cursor goes, the rows come one by one, and the one cursor left
 //! blinks at the repository whose city shows. The decisions are here; the shell draws them.
 
-use super::face;
+use super::{Count, face};
 use crate::model::Model;
 
 /// What is typed over the rows.
@@ -10,7 +10,7 @@ pub const COMMAND: &str = "agents --all";
 /// The rows on a display: more are in pages, the page of the city's repository shown.
 pub const ROWS: usize = 8;
 /// The most agents a row draws a block each for.
-pub const BLOCKS: usize = 14;
+pub const BLOCKS: usize = 12;
 const TYPE_AT: u64 = 500;
 const KEY_MS: u64 = 70;
 /// From the last letter to the first row, and from a row to the next.
@@ -19,22 +19,23 @@ const ROW_MS: u64 = 110;
 /// The cursor is on this long, then off.
 pub const BLINK_MS: u64 = 530;
 
-/// A repository with an agent: its folder, its agents at work and those that wait.
+/// A repository with an agent, its agents counted; last, those in no listed repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    pub dir: String,
-    pub working: usize,
-    pub needs_you: usize,
+    /// Its folder. None: no listed repository.
+    pub dir: Option<String>,
+    pub count: Count,
     /// Its city is the one that shows.
     pub here: bool,
 }
 
 impl Row {
-    /// Its blocks: agents at work, then those that wait, `BLOCKS` in all; one that waits is never left out
-    /// for one at work.
-    pub fn blocks(&self) -> (usize, usize) {
-        let needs = self.needs_you.min(BLOCKS);
-        (self.working.min(BLOCKS - needs), needs)
+    /// Its blocks, `BLOCKS` in all: one that needs you is never left out for one at work, nor that for
+    /// one that waits.
+    pub fn blocks(&self) -> Count {
+        let needs_you = self.count.needs_you.min(BLOCKS);
+        let working = self.count.working.min(BLOCKS - needs_you);
+        Count { working, waiting: self.count.waiting.min(BLOCKS - needs_you - working), needs_you }
     }
 }
 
@@ -99,15 +100,12 @@ pub fn wake(since: u64, turn: u64, now: u64, still: bool) -> Option<u64> {
 
 impl Model {
     /// Every listed repository with an agent, in Repos' order, and `city`'s (whose city shows) even as its
-    /// last one stops.
+    /// last one stops. Then those in none, so the rows add up to the status bar's.
     pub fn curtain_board(&self, city: &str) -> Vec<Row> {
-        let row = |dir: &str| {
-            let shown = self.curtain_counted(dir);
-            let (working, needs_you, here) = (shown.working, shown.needs_you, dir == city);
-            Row { dir: dir.into(), working, needs_you, here }
-        };
+        let row = |dir: &str| Row { dir: Some(dir.into()), count: self.curtain_counted(dir).count, here: dir == city };
         let rows = self.repos.iter().map(|repo| row(&repo.path));
-        rows.filter(|row| row.here || (row.working, row.needs_you) != (0, 0)).collect()
+        let rows = rows.chain([Row { dir: None, count: self.curtain_elsewhere(), here: false }]);
+        rows.filter(|row| row.here || row.count != Count::default()).collect()
     }
 }
 
@@ -115,8 +113,12 @@ impl Model {
 mod tests {
     use super::*;
 
+    fn count(working: usize, waiting: usize, needs_you: usize) -> Count {
+        Count { working, waiting, needs_you }
+    }
+
     fn row(at: usize, here: bool) -> Row {
-        Row { dir: format!("/code/{at}"), working: 1, needs_you: 0, here }
+        Row { dir: Some(format!("/code/{at}")), count: count(1, 0, 0), here }
     }
 
     #[test]
@@ -151,7 +153,9 @@ mod tests {
         assert_eq!(page(&rows).len(), 3);
         assert_eq!(page(&rows[..ROWS]).len(), ROWS);
         assert!(page(&[]).is_empty());
-        assert_eq!(Row { working: 40, needs_you: 2, ..row(0, true) }.blocks(), (BLOCKS - 2, 2));
-        assert_eq!(Row { working: 3, needs_you: 40, ..row(0, true) }.blocks(), (0, BLOCKS));
+        let blocks = |n: Count| Row { count: n, ..row(0, true) }.blocks();
+        assert_eq!(blocks(count(40, 5, 2)), count(BLOCKS - 2, 0, 2));
+        assert_eq!(blocks(count(3, 40, 2)), count(3, BLOCKS - 5, 2));
+        assert_eq!(blocks(count(3, 5, 40)), count(0, 0, BLOCKS));
     }
 }

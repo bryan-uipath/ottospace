@@ -844,7 +844,12 @@ impl Model {
                 Who::Pane { pane, .. } => self.in_panes.iter().any(|at| at.pane == pane && quiet(at)),
                 _ => false,
             };
-            agents.retain(|agent| !agent.over && !idle(agent.who));
+            // One between turns that goes on by itself stays, dimmed; a done one goes.
+            let waiting = |who: Who| match who {
+                Who::Task(id) => self.tasks.live(id).is_some_and(|t| t.group() == Some(crate::tasks::Group::Running)),
+                _ => false,
+            };
+            agents.retain(|agent| (!agent.over || waiting(agent.who)) && !idle(agent.who));
             agents.iter_mut().for_each(|agent| (agent.line, agent.edited) = (None, None));
         }
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
@@ -1027,7 +1032,7 @@ impl Model {
     }
 
     /// Whether task `id` waits on the person, as `needs_you` counts it: under Needs you, not snoozed.
-    fn task_waits(&self, id: TaskId) -> bool {
+    pub(crate) fn task_waits(&self, id: TaskId) -> bool {
         !self.snoozed(id) && self.tasks.live(id).is_some_and(|t| t.group() == Some(crate::tasks::Group::NeedsYou))
     }
 
@@ -2987,7 +2992,7 @@ src/main.rs:9:loop
         let draw = |m: &mut Model| {
             m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         };
-        let shown = |m: &Model| m.curtain_shown().map(|c| (c.dir.to_string(), c.working, c.needs_you));
+        let shown = |m: &Model| m.curtain_shown().map(|c| (c.dir.to_string(), c.count.working, c.count.needs_you));
         let looks = |m: &mut Model, now: u64| {
             m.update(Action::Tick { now }.sent_by(Origin::System));
         };
@@ -3021,7 +3026,7 @@ src/main.rs:9:loop
         // Every one with an agent is on the board, the city's marked; one with none only while its city shows.
         let board = |m: &Model, city: &str| {
             let rows = m.curtain_board(city).into_iter();
-            rows.map(|row| (row.dir, row.working, row.here)).collect::<Vec<_>>()
+            rows.map(|row| (row.dir.unwrap_or_default(), row.count.working, row.here)).collect::<Vec<_>>()
         };
         let (app, web) = (("/code/app".to_string(), 1), ("/code/web".to_string(), 2));
         let on = |here: bool, (dir, working): &(String, usize)| (dir.clone(), *working, here);
@@ -3087,10 +3092,42 @@ src/main.rs:9:loop
                 cwd: None,
                 busy: false,
             }));
-            m.curtain_counted("/code/app").working
+            m.curtain_counted("/code/app").count.working
         };
         assert_eq!((counted(None), counted(Some(0))), (1, 1), "its session not known, or at work");
         assert_eq!(counted(Some(2 * crate::sessions::QUIET_MS)), 0);
+    }
+
+    /// Its rows add up to the status bar's counts: a task between turns waits on its background task, dimmed
+    /// on its city; one in no listed repository has a row of its own; a done one is in none.
+    #[test]
+    fn the_curtains_board_adds_up_to_the_status_bar() {
+        use crate::curtain::Count;
+        use crate::tasks::{Assign, State};
+        let mut m = task_in_app();
+        m.update(Action::SetRepos { repos: listed().repos });
+        let add = |m: &mut Model, state: State| {
+            let (title, assign) = ("made-up".into(), Assign::default());
+            m.update(Action::TaskAdd { title, priority: 3, state, tab: None, assign }.sent_by(Origin::Socket));
+        };
+        [State::NeedsYou, State::Running, State::Done].into_iter().for_each(|state| add(&mut m, state));
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
+        let check = |m: &Model, app: Count| {
+            let rows: Vec<_> = m.curtain_board("/code/app").into_iter().map(|row| (row.dir, row.count)).collect();
+            let away = Count { working: 0, waiting: 1, needs_you: 1 };
+            assert_eq!(rows, [(Some("/code/app".to_string()), app), (None, away)]);
+            let sum = |of: fn(&Count) -> usize| rows.iter().map(|(_, n)| of(n)).sum::<usize>();
+            let bar = m.agents();
+            assert_eq!((sum(|n| n.working + n.waiting), sum(|n| n.needs_you)), (bar.working, bar.needs_you));
+        };
+        events(&mut m, vec![Event::TurnStarted, call("r", Station::Files, "src/lib.rs"), end("r")]);
+        check(&m, Count { working: 1, ..Count::default() });
+        let runs = Event::Subtask { id: Some("k".into()), description: Text::new("made-up") };
+        events(&mut m, vec![runs, Event::TurnFinished { outcome: Outcome::Completed }]);
+        check(&m, Count { waiting: 1, ..Count::default() });
+        assert_eq!(m.curtain_counted("/code/app").parts(), (Some("1 waiting".into()), None));
+        let agents = m.city_at(At::Curtain).unwrap().agents;
+        assert!(agents.len() == 1 && agents[0].over && agents[0].line.is_none());
     }
 
     /// The Curtain's city names nothing: no line of what an agent does or asks, no change, no pull request,
@@ -3122,7 +3159,7 @@ src/main.rs:9:loop
         assert!(m.city_at(at).unwrap().agents[0].line.is_some(), "its own city says what it asks");
         m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         let shown = m.curtain_shown().unwrap();
-        assert_eq!((shown.dir, shown.working, shown.needs_you), ("/code/app", 0, 1));
+        assert_eq!((shown.dir, shown.count.working, shown.count.needs_you), ("/code/app", 0, 1));
         assert_eq!(shown.parts(), (None, Some("1 needs you".into())));
         let city = m.city_at(At::Curtain).unwrap();
         assert!(city.agents.iter().all(|a| a.needs && a.line.is_none() && a.edited.is_none()));

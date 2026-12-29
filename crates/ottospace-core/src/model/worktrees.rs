@@ -129,7 +129,7 @@ pub(crate) struct Swept {
 pub(super) type Placed<'a> = (&'a crate::tasks::Task, &'a str);
 
 /// A repository's checkouts: its own folder, then its worktrees.
-pub(super) fn paths(repo: &crate::repos::Repo) -> impl Iterator<Item = &str> {
+pub(crate) fn paths(repo: &crate::repos::Repo) -> impl Iterator<Item = &str> {
     std::iter::once(repo.path.as_str()).chain(repo.worktrees.iter().map(|worktree| worktree.path.as_str()))
 }
 

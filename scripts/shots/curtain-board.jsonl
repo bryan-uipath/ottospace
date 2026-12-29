@@ -44,6 +44,19 @@
 {"click": "talk:talk-start"}
 {"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
 {"settle": 1200}
+# One waiting on its background task, one in no repository.
+{"cmd": "task_new", "line": "watch the build >app"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:6", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
+{"cmd": "task_new", "line": "plan the week"}
+{"cmd": "section", "section": "tasks"}
+{"click": "task:7", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"cmd": "key", "keys": "cmd-shift-r", "as": "user"}
+{"settle": 1200}
 {"sleep_ms": 2500}
 {"cmd": "key", "keys": "cmd-shift-p", "as": "user"}
 {"sleep_ms": 500}

@@ -7858,7 +7858,7 @@ pub struct Model {
     dispatcher_mode: crate::settings::PermissionMode,
     /// Sessions the shell found, in the order listed. Shown through `sessions_bar` only.
     #[serde(skip)]
-    found: Vec<Found>,
+    pub(crate) found: Vec<Found>,
     /// Of the sessions last read (Tasks or Repos open), those at work: for the checkouts' dots.
     #[serde(skip)]
     at_work: Vec<Found>,
@@ -7871,7 +7871,7 @@ pub struct Model {
     pane_agents: Vec<sessions::PaneAgent>,
     /// Sessions whose runners run in our terminal panes (`session_waits`), as last read.
     #[serde(skip)]
-    in_panes: Vec<sessions::InPane>,
+    pub(crate) in_panes: Vec<sessions::InPane>,
     /// Sessions held by agents an earlier ottospace left running.
     #[serde(skip)]
     strays: Vec<sessions::Stray>,
