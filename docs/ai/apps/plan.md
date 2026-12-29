@@ -106,7 +106,8 @@ copy kept from then.
 **Home.** Bryan, 2026-12-29: "a 'Home Screen' where apps could contribute dashboards". It is Welcome, grown, not a second
 screen (decided). It still holds no pane ([spaces.md](../spaces.md), "Home"). From the top:
 
-1. **What needs you now**: three tasks at most, and the next meeting.
+1. **What needs you now**: three tasks at most, and the next meeting. (Decided 2026-12-29, over
+   [ux-simplification.md](../ux-simplification.md) 16, which cuts the list.)
 2. **Your widgets.** With nothing pinned: one line, Pin an app.
 3. What goes there (the key caps) and the lattice of tasks, both smaller than today.
 
@@ -218,7 +219,7 @@ Three of the last five start from something already in `~/code`. "Tried" means r
 | To review | Asked of you or assigned to you; then the authors you put first; then the rest of the last 14 days, 10 a repository. Smallest first in each. A filter: Assigned to me |
 | Mine | Ready to merge (approved, green, no conflict); needs you (red, conflicts, changes asked for, threads unanswered); waiting for a reviewer, and how long; drafts |
 
-- **The repositories are edited in the app** and kept in its store, each shown or hidden on both tabs. They are a part of the
+- **The repositories are edited in the app** and kept in its store, each shown or hidden on every tab. They are a part of the
   query, so no command or file is needed.
 - Select a pull request for its details, **Review** and **Open in GitHub**.
 - **Review** proposes a task at its head, with `xreview`. That skill fixes what it confirms on your own, and on another's
@@ -228,32 +229,65 @@ Three of the last five start from something already in `~/code`. "Tried" means r
 - Tried, by `gh api graphql` on a busy repository: 50 open pull requests with checks and reviews took 4 s. `mergeable` was
   `UNKNOWN` for 35 of them: GitHub works it out once asked. Ask again after a few seconds, and never show `UNKNOWN` as ready.
 
-**Its widget: PR review trends**, `wide`, eight weeks, your own numbers alone:
+**The review itself**, on another's pull request (decided). You read the change first; what `xreview` found waits until you want it.
 
-- reviews you gave, by week;
-- your time to a first review, from when it was asked of you;
-- how long your own waited for a first review, from when each was opened or left draft;
+1. The task's review opens: its list and diffs, at the pull request's head. `xreview` runs behind it, changing no file
+   there.
+2. It ends: the review list's header says `7 findings`, and nothing else happens. No focus moved, nothing scrolled, no
+   toast, sound or needs-you, no mark in a diff or its margins.
+3. You open them, when you are ready: a list, the worst first. ↵ goes to a finding's lines; Esc, back to the list; Esc
+   there, to the file and line you were reading.
+4. Each has its draft comment: keep it, edit it or drop it. A kept one is a draft on its lines, as one you wrote.
+5. **Submit review…** posts what you kept, as one review. Only you submit.
+
+- There today (`docs/reference.md`, "Diff comments", "Review changes"): with `pr_threads` and `pr_post` on, drafts on a
+  pull request's lines, kept on this Mac over new commits, and Submit review. `gp` makes a draft of words the agent gave
+  in a thread or of a note.
+- Nearest to it: the tour (`review_tour`). An agent's stops wait, unseen, until you start them. But it takes 12 at most,
+  and is refused unless the review is open.
+- To build:
+  - a call for the agent to hand in findings (file, lines, how bad, why, the draft comment), kept though the review is
+    closed;
+  - the count, the list, and the way back to where you were;
+  - `gp` on a finding; one whose lines are not in the diff is listed, with no draft to keep;
+  - a turn that ends with findings handed in is not needs-you (each turn's end is, today). A question it asks still is.
+- `xreview` itself changes too: it writes a table in its conversation today.
+
+**Reviews: am I the top reviewer?** A third tab, everyone's reviews in one repository over the last 7 days, both to
+pick. It takes the place of your `review-stats` script, so it has its columns, a row a person: total, approved, changes
+requested, commented, dismissed, and lines (added and removed, each pull request once).
+
+- **Ranked by** (proposed) the pull requests a person reviewed, each once, their own and bots left out. The script's
+  total is a column, to compare.
+- Tried on a busy repository, 7 days: 5,686 reviews, of which 3,523 were on the reviewer's own pull request (an answer
+  in a thread is a review to GitHub) and 1,532 were bots'. The orders differ: the first by total is not the first by
+  pull requests.
+- The script's way of reading holds: the last updated first, stopping past the window. It took 9 pages of 50, 900 KB,
+  36 s and 9 of the 5,000 points an hour, all of it reads. A page is 100 KB, within `otto.fetch`'s limits.
+- 36 s is too long to look at. So the app keeps what it read, and next time reads only down to what was updated since.
+- A pull request with over 100 reviews (2 of 450) needs its other pages; the script leaves them out.
+
+**Its widget: PR review trends**, `wide`:
+
+- your place over the last 7 days and the first three, by the same rule;
+- reviews you gave, by week, eight weeks;
+- how long your own waited for a first review, from when each was opened or left draft: the median, by week;
 - one line for today: "4 to review · 2 mergeable".
 
-The times are GitHub's own (`submittedAt`, `ReviewRequestedEvent`, `ReadyForReviewEvent`), so nothing collects while it
-is closed. Medians, not means.
+All four fit `wide`, just. If one must go it is the wait. The times are GitHub's own (`submittedAt`,
+`ReadyForReviewEvent`), so nothing collects while it is closed. Tried: eight weeks of one person's, given and got, was
+about ten pages of 50, 4 s for two. Kept, as above.
 
-- Tried: 50 you reviewed and 50 of yours, with those times, are 114 KB in 4 s; eight weeks was about five such pages of
-  each. The app reads them once, keeps them, then reads what changed.
-- **The second number may be thin:** 3 of those 50 had been asked of you by name. It says how many it counts, and shows a
-  dash for a week with none. One asked of you and never reviewed is counted apart, not left out.
-
-**Team review stats** (counts, velocity, time). By `otto.fetch`; what follows was tried with `gh pr list`. The widget
-above is one person's; this is everyone's, too much to read again each time, so it keeps a history. Both count a review
-the same way. Tried on a busy repository:
+**Team review stats, the rest** (velocity, time, longer than a week). Who reviewed how much is PR Dashboard's now. This
+is what needs a history: it keeps each read. By `otto.fetch`; what follows was tried with `gh pr list` on a busy
+repository:
 
 - One `gh pr list` with a `--jq` filter gives 300 pull requests with every review in about 20 s, an eighth of
   the unfiltered size.
 - 300 pull requests can be a week there. So the app keeps each read in its store, by pull request, and its
   history grows. Not opened for a week, it has a gap, and says so.
 - `latestReviews` leaves most reviews out: use `reviews`.
-- **A raw count would mislead:** it holds people's reviews on their own pull requests. Proposed: count a person
-  once a pull request, never on their own; medians for time to first review and to merge.
+- A review counts as in PR Dashboard; medians for time to first review and to merge.
 
 **Drawing: Excalidraw in ottospace.** The real package (0.18.1, MIT). Tried in headless Chrome under an
 app's limits (own origin, not secure, no network, strict policy): it loads and draws shapes made by code.
@@ -287,12 +321,13 @@ drop rows that are rooms. ottospace's own reader has not been run on Zoom yet.
    Design: point at an element, say it, see the draft, Undo, Keep. Its app is your spinner, brought in by hand.
 2. **Made in ottospace**: + with a sentence or a tool you have, the starter, the app skill.
 3. **The design system**: the variables, plain HTML, the classes, the prompt, the gallery.
-4. **Permissions, and `otto.fetch`**, the first to need one. PR Dashboard starts here: both tabs, the filter, its repositories.
+4. **Permissions, and `otto.fetch`**, the first to need one. PR Dashboard starts here: its three tabs, the filter, its
+   repositories.
 5. **`otto.open`**: Open in GitHub.
-6. **`otto.tasks.propose`** with a pull request: Review. PR Dashboard is whole. Another's head runs nothing first
-   ([api.md](api.md)).
+6. **`otto.tasks.propose`** with a pull request: Review; then its findings, kept aside until you open them. PR Dashboard
+   is whole. Another's head runs nothing first ([api.md](api.md)).
 7. **Widgets on Home**, PR review trends first.
-8. Team review stats, on `otto.fetch`; then `otto.source`, and `ff-matrix` as an app.
+8. The rest of the team review stats, on `otto.fetch`; then `otto.source`, and `ff-matrix` as an app.
 9. `otto.windows`: the spinner reads Zoom.
 10. Folders of files, `otto.ai.ask`, and Excalidraw.
 11. Point and talk in one gesture. (Before it, dictation works once the box has the keyboard.)
@@ -365,9 +400,5 @@ throwaway copy; then what you draw while designing would be lost at Keep. Discar
 
 1. **Commands an agent wrote, run on a timer after one approval.** Recommended, with the limits above.
    No: `ff-matrix` needs a call built in Rust.
-2. **What counts as a review?** Proposed: one a person for each pull request, never on their own.
-3. **What needs you, on Home.** [ux-simplification.md](../ux-simplification.md) (2026-11-14) cuts the home screen to two buttons
-   and the lattice, as its Needs-you list repeats the top row's badges. This plan keeps the list. Recommended: keep it, three at
-   most. Home is where you go to see what is next, and widgets alone would not say.
-4. **After `xreview` ends on a pull request, what next?** Your words stopped at "and then". It could end at the findings in the
-   conversation, or draft review comments for you to submit (`pr_post`).
+2. **What counts as a review, and so who is first?** Proposed: one a person for each pull request, never on their own,
+   no bots.

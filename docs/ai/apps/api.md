@@ -141,6 +141,7 @@ Only as you click, as `otto.open`.
   the repository is the branch's own), and an agent loads the project settings it finds. So: no hook or filter runs as
   it is made, and its agent loads no settings, hooks or MCP servers from it. Until that is built, another's pull request
   fails with `unavailable`.
+- What an `xreview` it starts finds, and when you see it: [plan.md](plan.md), "The review itself".
 - `repo` is one the Repos section lists; else it fails with `unavailable`, and the app says so.
 - The app's words fill the box as text: a `$skill`, `/path` or `>repo` in them is no tag. `skill` names one to load, shown as
   its chip, for you to take out. The box says which app wrote it.
