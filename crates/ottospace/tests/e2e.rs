@@ -26554,6 +26554,86 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     until("closed there", &|s| s["side_rail"]["code"] == false);
 }
 
+/// A terminal and a conversation moved to the rail's display and back, one at a time: the pane beside takes the
+/// room and a line says where it is, both take keys there, a conversation stays on show from another workspace.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_pane_moves_to_the_side_rails_display_and_comes_back_to_its_place() {
+    let extra = [("OTTOSPACE_REDUCE_MOTION".to_string(), "1".to_string())];
+    let (otto, root, _) = web_started("rail-stage", &[("turn1.jsonl", said("Planned."))], "side_rail", &extra);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| {
+            let s = state(o);
+            is(&s).then_some(s)
+        })
+    };
+    let press = |id: &str| otto.user_click(at(otto.wait_for(id, |o| o.control_opt(id)), 0.5, 0.5));
+    let displays = [
+        json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2}),
+        json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1}),
+    ];
+    otto.call(json!({"cmd": "displays_set", "displays": displays, "main": "built-in"}));
+    let talk = state(&otto)["state"]["focused"].as_u64().unwrap();
+    let shell = otto.user_key("cmd-d")["state"]["focused"].as_u64().unwrap();
+    assert_ne!(shell, talk);
+    let before =
+        until("both drawn", &|s| s["frames"][talk.to_string()].is_array() && s["frames"][shell.to_string()].is_array());
+    let frame = |s: &Value, pane: u64| rect(&s["frames"][pane.to_string()]);
+    // An app in front on the rail's display is over it: ottospace's own window is seen, as on a Mac.
+    let under = |front: bool| {
+        let window = json!({"id": 7, "pid": 70, "app": "com.example.mail", "name": "Mail", "title": "Mail",
+            "frame": {"x": 2000.0, "y": 100.0, "w": 600.0, "h": 400.0}, "front": front});
+        otto.call(json!({"cmd": "desktop_fixture", "windows": [window]}));
+    };
+    under(false);
+    // The terminal, by its key: it goes with the keyboard.
+    otto.user_key("cmd-ctrl-o");
+    let there =
+        until("the terminal there", &|s| s["side_rail"]["stage"] == shell && s["side_rail"]["code_front"] == true);
+    assert_eq!((&there["state"]["focused"], &there["side_rail"]["code"]), (&json!(shell), &json!(false)));
+    otto.user_key("e c h o space h e r e enter");
+    otto.call(json!({"cmd": "wait", "pane": shell, "pattern": "^here$"}));
+    under(true);
+    let line = until("ottospace's window seen", &|s| s["side_rail"]["code_front"] == false);
+    // ⌘D put it over the task's city, which takes its room.
+    let panes = before["state"]["panes"].as_array().unwrap();
+    let city = panes.iter().find(|p| p["kind"]["type"] == "city").unwrap()["id"].as_u64().unwrap();
+    assert!(frame(&line, city)[3] > frame(&before, city)[3] * 1.8, "the city takes the room: {}", line["frames"]);
+    assert_eq!(frame(&line, talk)[2], frame(&before, talk)[2]);
+    // Its line goes to it; Bring back there puts it in its place.
+    press("stage-go");
+    until("over the app again", &|s| s["side_rail"]["code_front"] == true);
+    press("stage-back");
+    let home = until("home", &|s| s["side_rail"]["stage"].is_null());
+    assert_eq!((frame(&home, talk), frame(&home, shell)), (frame(&before, talk), frame(&before, shell)));
+    // The conversation, from its terminal's place: the first goes home, one at a time.
+    otto.user_key("cmd-ctrl-o");
+    until("the terminal there again", &|s| s["side_rail"]["stage"] == shell);
+    under(false);
+    under(true);
+    page_field(&otto);
+    otto.user_key("cmd-ctrl-o");
+    let there = until("the conversation there", &|s| s["side_rail"]["stage"] == talk);
+    assert_eq!(there["state"]["focused"], talk);
+    page_field(&otto);
+    otto.user_key("h i");
+    until("typed there", &|s| s["drawer"]["native"]["chats"]["1"]["draft_chars"] == 2);
+    // Home in front: it stays, drawn by a page of its own.
+    otto.user_key("cmd-shift-p");
+    otto.user_key("g o space t o space w e l c o m e");
+    otto.user_key("enter");
+    let away = until("drawn from another workspace", &|s| {
+        s["frames"][talk.to_string()].is_array() && s["state"]["focused"] != talk
+    });
+    assert_eq!(away["side_rail"]["stage"], talk);
+    // One display: it is home.
+    otto.call(json!({"cmd": "displays_set", "displays": [displays[0]], "main": "built-in"}));
+    until("no rail", &|s| s["side_rail"].is_null() && s["frames"][talk.to_string()].is_null());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
 /// id: its file and its name differ.
 #[test]
