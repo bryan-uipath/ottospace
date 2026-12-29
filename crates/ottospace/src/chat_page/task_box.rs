@@ -59,6 +59,7 @@ impl Workspace {
             action,
             Action::ComposeSubmit { .. }
                 | Action::ComposeEnter
+                | Action::ComposeThere
                 | Action::ComposeComplete
                 | Action::ComposeAccept { .. }
                 | Action::ComposeMove { .. }
@@ -87,7 +88,9 @@ impl Workspace {
         let asked = m.capture.as_ref().is_some_and(|draft| draft.asked);
         match action {
             Action::ComposeEscape | Action::CloseCompose => Action::ComposeAside,
-            Action::ComposeEnter | Action::ComposeSubmit { .. } if asked => Action::CaptureDiscard { yes: false },
+            Action::ComposeEnter | Action::ComposeThere | Action::ComposeSubmit { .. } if asked => {
+                Action::CaptureDiscard { yes: false }
+            }
             action => action,
         }
     }
@@ -187,7 +190,7 @@ impl Workspace {
         });
         let when = read.compose_choices().and_then(|c| c.when);
         let images = m.compose_images();
-        let call = read.compose_call();
+        let (call, waits) = (read.compose_call(), read.waits());
         // How a brief comes is news, a line of the box's; the note is what it could not do.
         let briefs = m.brief_says();
         // Said in the note: the hint goes where there is no room.
@@ -201,7 +204,14 @@ impl Workspace {
             mic: self.dictate_mic_state(Spot::Compose),
             comment: true,
             start: Some(
-                if quick { "File ↵" } else { crate::new_task::start_label(when.as_deref(), call.is_some()) }.into(),
+                if quick {
+                    "File ↵"
+                } else if waits.is_some() {
+                    "Wait in line ↵"
+                } else {
+                    crate::new_task::start_label(when.as_deref(), call.is_some())
+                }
+                .into(),
             ),
             task: Some(TaskBox {
                 idle: false,
@@ -222,6 +232,7 @@ impl Workspace {
                     m.compose_spans().into_iter().map(|s| (u(s.range.start), u(s.range.end), s.mark)).collect()
                 },
                 call,
+                waits,
             }),
             ..Default::default()
         }
@@ -401,6 +412,7 @@ impl Workspace {
             Ask::Sheet => act(self, Action::ComposeSheet, window, cx),
             Ask::Tag(mark) => act(self, Action::ComposeTag { mark }, window, cx),
             Ask::Switch => act(self, Action::ComposeHere, window, cx),
+            Ask::There => drop(self.activate_drawer("compose-there", "", window, cx)),
             Ask::Comment => {
                 if let Err(why) = self.comment_start(Origin::User, false, window, cx) {
                     self.broke(why);

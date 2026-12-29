@@ -35,8 +35,14 @@ pub enum Step {
     Done { path: String, folder: bool, local: bool },
     /// The open diff's file, as its change is drawn.
     DoneShown,
-    /// The diff has the keyboard: its display's window took it, or gave it back.
+    /// Its display's window took the keyboard, or gave it back.
     Keys { on: bool },
+    /// The files have it, not the open diff (`rail_rows`); or the diff again.
+    Rows { on: bool },
+    /// `j`, `k` in the files.
+    Row { down: bool },
+    /// ↵ there: the row's file or folder opens.
+    RowOpen,
     /// The list of worktrees and repositories (`rail_places`), open or closed.
     Places { on: bool },
     /// Another checkout there: one of that list.
@@ -129,6 +135,7 @@ pub(super) struct Reading {
     /// The commit picked, of the change of a checkout; and their list folded.
     pub(super) commit: Option<(String, String)>,
     pub(super) commits_shut: bool,
+    pub(super) rows: super::rail_rows::Rows,
     /// The pull requests whose commits are folded, each with its checkout; none: those of none.
     pub(super) prs_shut: BTreeSet<(String, Option<u32>)>,
 }
@@ -150,6 +157,7 @@ impl Default for Reading {
             listed: false,
             commit: None,
             commits_shut: false,
+            rows: Default::default(),
             prs_shut: BTreeSet::new(),
         }
     }
@@ -169,7 +177,7 @@ fn area_of(base: &Base) -> Area {
     if base.base == UNCOMMITTED { Area::Uncommitted } else { Area::Branch }
 }
 
-fn area(local: bool) -> Area {
+pub fn area(local: bool) -> Area {
     if local { Area::Uncommitted } else { Area::Branch }
 }
 
@@ -228,7 +236,14 @@ impl Model {
     /// The shell read them; none: as they were. Another commit is checked out since: the branch's change is
     /// read again.
     pub(super) fn rail_local(&mut self, root: &str, head: Option<String>, files: Option<Vec<File>>, cut: bool) {
-        let Some((change, mut files)) = self.changes.get_mut(root).zip(files) else { return };
+        let Some(mut files) = files else {
+            // Too much for git to list, say: the commit it could is seen all the same.
+            if head.is_some() {
+                self.review_head(root, head, false);
+            }
+            return;
+        };
+        let Some(change) = self.changes.get_mut(root) else { return };
         let plain = |path: &str| !path.is_empty() && path.split('/').all(crate::explorer::listable);
         files.retain(|file| plain(&file.path));
         files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -349,7 +364,8 @@ impl Model {
 
     /// The rail's diff has the keyboard, and shows.
     pub fn rail_keys(&self) -> bool {
-        (self.side_rail.reading.keys || self.code_reads()) && self.rail_open().is_some()
+        let reading = &self.side_rail.reading;
+        (reading.keys || self.code_reads()) && !reading.rows.on && self.rail_open().is_some()
     }
 
     /// A comment on its diff is being typed.
@@ -685,11 +701,12 @@ impl Model {
             Step::Places { on } => return self.rail_places_open(on),
             Step::Show { path } => return self.rail_show(path),
             Step::Keep { on } => return self.rail_keep(on),
+            Step::Keys { on } => return self.rail_keys_told(on, effects),
             step => step,
         };
         let Some(root) = self.rail_page().and_then(|_| self.empty_folder(At::Rail)).map(String::from) else { return };
         match step {
-            Step::Places { .. } | Step::Show { .. } | Step::Keep { .. } => {}
+            Step::Places { .. } | Step::Show { .. } | Step::Keep { .. } | Step::Keys { .. } => {}
             Step::Callers { on } => self.rail_callers(on),
             Step::Links { show } => self.side_rail.reading.links = show,
             Step::Commit { id } => self.rail_commit_pick(id, effects),
@@ -705,10 +722,18 @@ impl Model {
             Step::Expand => {
                 if self.side_rail.reading.city {
                     let reading = &mut self.side_rail.reading;
-                    (reading.open, reading.pane, reading.keys) = (None, None, false);
+                    // Its files keep it, if it came by them.
+                    (reading.open, reading.pane, reading.keys) = (None, None, reading.keys && reading.rows.back);
                 }
             }
-            Step::File { path, local } => self.rail_file(area(local), &path, None),
+            Step::File { path, local } => {
+                self.rail_rows_clicked();
+                self.rail_file(area(local), &path, None)
+            }
+            Step::Rows { on: true } => self.rail_rows_start(),
+            Step::Rows { on: false } => self.rail_rows_clicked(),
+            Step::Row { down } => self.rail_row_move(down),
+            Step::RowOpen => self.rail_row_open(effects),
             Step::Folder { path, local } => {
                 let known = |line: &Line| matches!(line, Line::Folder { path: of, local: group, .. } if (of, *group) == (&path, local));
                 if self.rail_lines().iter().any(known) {
@@ -738,20 +763,24 @@ impl Model {
                     self.turn_done(tick);
                 }
             }
-            // Here it has them while nothing over it does (`code_reads`).
-            Step::Keys { on } if self.code_here() => {
-                if on && !self.rail_writing() {
-                    self.code_keys(effects);
-                }
-            }
-            Step::Keys { on } => {
-                // A comment there ends as the keyboard goes to ottospace's window, as one in a pane does.
-                if !on {
-                    self.rail_write_end(effects);
-                }
-                self.side_rail.reading.keys = on;
-            }
         }
+    }
+
+    /// The code view's window has the keyboard, or no longer; a checkout there or not.
+    fn rail_keys_told(&mut self, on: bool, effects: &mut Vec<Effect>) {
+        // Here it has them while nothing over it does (`code_reads`).
+        if self.code_here() {
+            if on && !self.rail_writing() {
+                self.code_keys(effects);
+            }
+            return;
+        }
+        // A comment there ends as the keyboard goes to ottospace's window, as one in a pane does.
+        if !on {
+            self.rail_write_end(effects);
+            self.rail_rows_end();
+        }
+        self.side_rail.reading.keys = on;
     }
 }
 
@@ -775,6 +804,9 @@ mod tests {
         let (root, base) = (APP.to_string(), Some("main".to_string()));
         let asked = m.changes_asked().iter().find(|(of, ..)| *of == APP).map(|(_, bases, _)| bases.to_vec());
         let asked = asked.expect("the backdrop asks its checkout's change");
+        // As the shell does, the commit it was read at first.
+        let head = m.changes[APP].local_head.clone().or(Some("1".into()));
+        m.update(Action::ReviewHead { root: root.clone(), head, listed: true }.sent_by(Origin::System));
         let read = Action::ReviewListed { root, asked, base, files: Some(files), cut: false, head: None };
         m.update(read.sent_by(Origin::System));
     }
@@ -820,6 +852,123 @@ mod tests {
 
     fn read(m: &mut Model, of: Reads, read: Read) -> Vec<Effect> {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
+    }
+
+    fn window_keys(m: &mut Model, on: bool) {
+        m.update(Action::SideRail(Act::Review(Step::Keys { on })).sent_by(Origin::System));
+    }
+
+    /// ⌃⌘C, as the shell sends it: the key's own step, then its files' keyboard.
+    fn code_key(m: &mut Model) {
+        let act = m.code_key();
+        m.update(Action::SideRail(act).sent_by(Origin::User));
+        if m.code_open() {
+            step(m, Step::Rows { on: true });
+            window_keys(m, true);
+        }
+    }
+
+    /// The row the keyboard is on, as its folder's or file's path.
+    fn row(m: &Model) -> Option<String> {
+        let lines = m.rail_lines();
+        Some(match &lines[m.rail_row(&lines)?] {
+            Line::Folder { path, .. } => path.clone(),
+            Line::File { at, .. } => m.rail_files()[*at].path.clone(),
+            Line::Group { .. } => "a heading".into(),
+        })
+    }
+
+    #[test]
+    fn its_files_are_gone_through_and_opened_by_keys() {
+        let mut m = reading();
+        assert_eq!((m.code_key(), row(&m)), (Act::Review(Step::Rows { on: true }), None), "in sight, without the keys");
+        code_key(&mut m);
+        assert_eq!((m.code_key(), row(&m).as_deref()), (Act::Code, Some("crates/app/src/a.rs")), "with them it closes");
+        (0..9).for_each(|_| drop(step(&mut m, Step::Row { down: false })));
+        assert_eq!(row(&m).as_deref(), Some("crates/app"), "no further up");
+        // A folder folds and unfolds where it is.
+        step(&mut m, Step::Row { down: true });
+        assert_eq!(row(&m).as_deref(), Some("crates/app/src"));
+        let whole = m.rail_lines().len();
+        step(&mut m, Step::RowOpen);
+        assert_eq!((m.rail_lines().len(), row(&m).as_deref()), (whole - 2, Some("crates/app/src")));
+        step(&mut m, Step::RowOpen);
+        // A file: its diff has the keyboard, Esc gives it back to its row.
+        step(&mut m, Step::Row { down: true });
+        step(&mut m, Step::Row { down: true });
+        assert_eq!(m.rail_escape(), None);
+        step(&mut m, Step::RowOpen);
+        assert_eq!((m.rail_diff().map(|(path, _)| path), m.rail_keys()), (Some("crates/app/src/b.rs"), true));
+        assert_eq!(row(&m), None);
+        let back = m.rail_escape().expect("to its row");
+        m.update(Action::SideRail(back).sent_by(Origin::User));
+        assert_eq!((row(&m).as_deref(), m.rail_keys(), m.rail_escape()), (Some("crates/app/src/b.rs"), false, None));
+        (0..9).for_each(|_| drop(step(&mut m, Step::Row { down: true })));
+        assert_eq!(row(&m).as_deref(), Some("z.md"), "no further down");
+        // Given back and taken again, it is on the row it was, not the open file's.
+        window_keys(&mut m, false);
+        assert_eq!(row(&m), None);
+        code_key(&mut m);
+        assert_eq!(row(&m).as_deref(), Some("z.md"));
+        // A click's Esc is not theirs: on a file, in the city, in the diff (the callers listed or not).
+        let file = Step::File { path: "z.md".into(), local: false };
+        for click in [Some(file), None] {
+            step(&mut m, Step::Rows { on: true });
+            step(&mut m, Step::Callers { on: true });
+            match click {
+                Some(click) => drop(step(&mut m, click)),
+                None => open(&mut m, "z.md"),
+            }
+            assert_eq!((m.rail_keys(), m.rail_escape(), m.rail_rows_came()), (true, None, false));
+        }
+        step(&mut m, Step::Rows { on: true });
+        step(&mut m, Step::Places { on: true });
+        step(&mut m, Step::Rows { on: false });
+        assert_eq!((m.rail_keys(), m.rail_escape()), (true, None));
+    }
+
+    #[test]
+    fn with_no_checkout_the_key_closes_it_all_the_same() {
+        let mut m = reading();
+        m.update(Action::SetRepos { repos: vec![] }.sent_by(Origin::System));
+        m.side_rail.reading.last.clear();
+        let mut m = Model { side_rail: m.side_rail.clone(), ..Model::default() };
+        let screen = |uid: &str, x| {
+            let frame = crate::ax::Frame::new(x, 0., 1920., 1080.);
+            crate::model::displays::Display { uid: uid.into(), frame, scale: 2., visible: None }
+        };
+        let displays = vec![screen("a", -1920.), screen("b", 0.)];
+        m.update(Action::SetDisplays { displays, main: Some("b".into()) }.sent_by(Origin::System));
+        assert!(m.side_rail_code_seen() && m.rail_page().is_none());
+        window_keys(&mut m, true);
+        assert_eq!((m.rail_window_keys(), m.code_key()), (true, Act::Code));
+        window_keys(&mut m, false);
+        assert!(!m.rail_window_keys());
+    }
+
+    #[test]
+    fn its_files_start_at_the_open_one_and_keep_the_keys_as_the_city_grows() {
+        let mut m = reading();
+        open(&mut m, "z.md");
+        window_keys(&mut m, true);
+        window_keys(&mut m, false);
+        code_key(&mut m);
+        assert_eq!((row(&m).as_deref(), m.keyboard_viewer()), (Some("z.md"), None));
+        // The file `]f` went to since is where Esc goes.
+        step(&mut m, Step::RowOpen);
+        m.rail_file_step(false);
+        m.update(Action::SideRail(m.rail_escape().unwrap()).sent_by(Origin::User));
+        assert_eq!(row(&m).as_deref(), Some("crates/app/tests/c.rs"));
+        step(&mut m, Step::Expand);
+        assert_eq!((m.rail_page(), row(&m).as_deref()), (Some(Page::City), Some("crates/app/tests/c.rs")));
+        // The list of checkouts is in their place: no key goes to a file unseen.
+        step(&mut m, Step::Places { on: true });
+        assert_eq!(row(&m), None);
+        // A client moves nothing there.
+        step(&mut m, Step::Places { on: false });
+        let was = row(&m);
+        m.update(Action::SideRail(Act::Review(Step::Row { down: true })).sent_by(Origin::Socket));
+        assert_eq!(row(&m), was);
     }
 
     /// The function the open diff's caret is in has its arcs, over the whole city too, until it is in another.
@@ -1578,6 +1727,24 @@ mod tests {
         assert_eq!(page(&m).1, Some("a.rs"));
     }
 
+    /// Too much uncommitted for git to list: another commit checked out is seen all the same, one not read is none.
+    #[test]
+    fn a_commit_is_seen_while_what_is_not_committed_cannot_be_listed() {
+        let mut m = reading();
+        listed(&mut m, vec![]);
+        local(&mut m, "1", vec![file("a.rs")]);
+        let look = |m: &mut Model, head: Option<&str>| {
+            let act = Act::Local { root: APP.into(), head: head.map(String::from), files: None, cut: false };
+            m.update(Action::SideRail(act).sent_by(Origin::System));
+            m.changes[APP].asking
+        };
+        let was = m.changes[APP].asking;
+        assert_eq!((look(&mut m, None), look(&mut m, Some("1"))), (was, was));
+        let again = look(&mut m, Some("2"));
+        assert_ne!(again, was, "the branch's change is read again");
+        assert_eq!((look(&mut m, Some("2")), m.changes[APP].local_files().len()), (again, 1), "once, the files kept");
+    }
+
     /// Its file is in both groups, or a comment is being typed on it: nothing of it goes before the commit is read.
     #[test]
     fn a_commit_keeps_the_open_diff_and_the_comment_typed_on_it() {
@@ -1724,7 +1891,7 @@ mod tests {
         assert!(m.changes[APP].asking > was);
         assert_eq!((m.rail_commits_asked(), m.rail_commits().len()), (None, 1));
         listed(&mut m, vec![file("a.rs")]);
-        assert!(m.rail_commits_asked().is_some());
+        assert_eq!(m.rail_commits_asked().unwrap().0.head.as_deref(), Some("1"), "to the commit the files are of");
     }
 
     /// One with no file is gone past; a strip of another diff opens the picked commit's all the same; and a

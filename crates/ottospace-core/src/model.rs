@@ -1351,6 +1351,13 @@ pub enum Action {
     TerminalOpen {
         task: TaskId,
     },
+    /// Task `task`'s agent's `open_app`: the app window `kind` in a pane of its own workspace, the
+    /// keyboard and the tab on show left as they were.
+    AppHost {
+        task: TaskId,
+        kind: Kind,
+        axis: Axis,
+    },
     /// The user's choice of web pane `pane`'s profile in its header (none: the default; a new
     /// name makes one). Its page opens again there.
     WebProfile {
@@ -1816,6 +1823,10 @@ pub enum Action {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
+    /// The user's Open terminal: a login shell on that machine, over its SSH.
+    HostShell {
+        host: crate::hosts::HostId,
+    },
     /// A machine's New task…: the new-task box, that machine picked in it. Only the user's.
     MachineNewTask {
         worker: crate::workers::WorkerId,
@@ -1861,6 +1872,13 @@ pub enum Action {
     HostVarsSaid {
         ask: u64,
         result: Option<Result<Vec<String>, String>>,
+    },
+    /// The worktrees on `worker` now (none: they could not be read), and why, or why one asked to go stayed
+    /// (`Effect::TreesRead`). The shell's alone.
+    TreesSaid {
+        worker: crate::workers::WorkerId,
+        list: Option<Vec<trees::Tree>>,
+        why: Option<String>,
     },
     /// The code GitHub asks for, as the open sign-in's terminal says it; `None`: it says it failed. The
     /// shell's alone.
@@ -2774,10 +2792,11 @@ pub enum Action {
         head: Option<String>,
     },
     /// The commit `head` is checked out at `root`: another than its change was read at, and that is read again (a
-    /// clean checkout or pull changes nothing else). `listed`: the change sent next was read at it. The shell's alone.
+    /// clean checkout or pull changes nothing else). `listed`: the change sent next was read at it; none: at one git
+    /// could not say, so the next seen reads it again. The shell's alone.
     ReviewHead {
         root: String,
-        head: String,
+        head: Option<String>,
         listed: bool,
     },
     /// A key in the focused review list.
@@ -3352,6 +3371,8 @@ pub enum Action {
     /// ↵ in the new-task box: takes the highlighted row of the dropdown, else adds the task
     /// and starts it (`ComposeSubmit { open: true }`).
     ComposeEnter,
+    /// ⌃↵: the task that would wait for room here starts on the machine the box offers (`box_waits`). Else as ↵.
+    ComposeThere,
     /// The shell started the agent a `StartAgent` asked for, at `at` (ms since 1970).
     /// `session`: the id it gave the new session, if the runner's CLI takes one.
     AgentStarted {
@@ -3525,6 +3546,8 @@ pub enum Action {
     },
     /// The side rail: the pointer near it, its pin, a drop (`side_rail`).
     SideRail(side_rail::Act),
+    /// A language server's: the hover, its repository turned on, what the shell heard (`language`).
+    Language(language::Step),
     /// The desktop's windows as the shell read them. Only the shell's (System).
     DesktopWindows {
         windows: Vec<desktop::Window>,
@@ -4574,6 +4597,7 @@ impl Action {
                 | Action::NewEmptyTab
                 | Action::EditSettings { .. }
                 | Action::HostSignIn { .. }
+                | Action::HostShell { .. }
                 | Action::OpenFile { .. }
                 | Action::RoutineView { .. }
                 | Action::RoutineDiff { .. }
@@ -4832,6 +4856,7 @@ impl Action {
             | Action::CallGo { .. }
             | Action::WebOpen { .. }
             | Action::TerminalOpen { .. }
+            | Action::AppHost { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebStep { .. }
@@ -4857,6 +4882,7 @@ impl Action {
             | Action::ComposeFolderClear
             | Action::ComposeWorktree { .. }
             | Action::ComposeHere
+            | Action::ComposeThere
             | Action::ComposeTag { .. }
             | Action::ComposeSheet
             | Action::ComposePicker { .. }
@@ -5045,6 +5071,7 @@ impl Action {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
@@ -5058,6 +5085,7 @@ impl Action {
             | Action::HostCloned { .. }
             | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -5110,6 +5138,7 @@ impl Action {
             | Action::FillEnded
             | Action::SetDisplays { .. }
             | Action::SideRail(_)
+            | Action::Language(_)
             | Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
@@ -5434,6 +5463,7 @@ impl Action {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
+            Action::Language(_) => Some(Feature::Language),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
@@ -5465,6 +5495,7 @@ impl Action {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
@@ -5477,6 +5508,7 @@ impl Action {
             | Action::HostCloned { .. }
             | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -5772,6 +5804,7 @@ impl Action {
             | Action::Open { .. }
             | Action::OpenOwned { .. }
             | Action::TerminalOpen { .. }
+            | Action::AppHost { .. }
             | Action::SplitBeside { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
@@ -5920,6 +5953,7 @@ impl Action {
             | Action::ComposeFolderClear
             | Action::ComposeWorktree { .. }
             | Action::ComposeHere
+            | Action::ComposeThere
             | Action::ComposeTag { .. }
             | Action::ComposeSheet
             | Action::ComposePicker { .. }
@@ -6256,6 +6290,9 @@ pub struct Card {
     pub agent_time: String,
     /// `2 tabs · 3 panes`.
     pub workspace: String,
+    /// Where it runs: a machine's name, or `this Mac`. None while no machine is paired.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     /// By model, its sub-agents' apart, over all its sessions.
     pub tokens: Vec<progress::Tokens>,
     /// Tokens in the context window of its newest session, and the window, when known.
@@ -6296,6 +6333,11 @@ pub enum Effect {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
+    /// The user's Open terminal: `pane`'s terminal runs a login shell there, in one step with its `Opened`.
+    HostShell {
+        pane: PaneId,
+        host: crate::hosts::HostId,
+    },
     /// Read where this Mac's listed repositories come from (`Action::HostOffers`).
     HostOffers,
     /// The user's choice in the clone dialog, cloned on that machine (`Action::HostCloned`).
@@ -6324,6 +6366,11 @@ pub enum Effect {
         host: crate::hosts::HostId,
         full: bool,
     },
+    /// The user's Open editor: the provider's `editor` run (`Action::HostDone`).
+    HostEditor {
+        host: crate::hosts::HostId,
+        by: Box<crate::settings::Provider>,
+    },
     /// The user's Delete: the provider's `delete` run (`Action::HostDone`).
     HostDelete {
         host: crate::hosts::HostId,
@@ -6339,6 +6386,12 @@ pub enum Effect {
         alias: String,
         dir: String,
         name: String,
+    },
+    /// Read the worktrees on `worker`, `gone` removed first (its alias, name, and files not committed as the user
+    /// saw them). `TreesSaid` answers.
+    TreesRead {
+        worker: crate::workers::WorkerId,
+        gone: Option<(String, String, u32)>,
     },
     /// Take job `job`'s work from `worker` into a new worktree of `repo` in `root`, named for `name`; `dir`: the
     /// checkout its commits are told from. `WorkBack` says how it went.
@@ -6456,6 +6509,22 @@ pub enum Effect {
     /// Write the apps pinned to the side rail (`rail_apps`).
     SaveRailApps {
         apps: Vec<String>,
+    },
+    /// Where is `file`: its repository and checkout (`language::Step::Placed`).
+    LanguagePlace {
+        file: String,
+    },
+    /// The user turned a language server on in `repo`: write it in the settings' `language_repos`.
+    SaveLanguageRepo {
+        repo: String,
+    },
+    /// Ask `repo`'s server, once it is ready, `want` of `byte` of `file` (`language::Step::Answer`, `Found`).
+    LanguageAsk {
+        ask: u64,
+        want: language::Want,
+        repo: String,
+        file: String,
+        byte: usize,
     },
     /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
     SaveDesktopGrant {
@@ -7399,11 +7468,14 @@ pub mod drafts;
 mod evidence;
 pub mod focus;
 pub mod inspector_pane;
+pub mod language;
+mod machine_room;
 pub mod pane_record;
 pub mod rail;
 pub mod rail_commits;
 pub mod rail_places;
 pub mod rail_review;
+pub mod rail_rows;
 pub mod rail_uses;
 pub mod remote;
 pub mod remote_agents;
@@ -7426,6 +7498,7 @@ mod start_there;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
+pub mod trees;
 pub mod web;
 pub use spaces::{Glyph, HOME, HOME_TAB, Owner, Space};
 
@@ -7435,6 +7508,7 @@ pub mod agent_front;
 mod apart;
 mod ax_mode;
 pub mod box_read;
+pub mod box_waits;
 pub mod btw;
 mod bug;
 pub mod call_rows;
@@ -7449,6 +7523,7 @@ mod clone;
 pub mod code_flip;
 pub mod comment;
 mod cookie_import;
+mod curtain_count;
 pub mod design;
 mod dictate;
 pub mod diff_comments;
@@ -7539,6 +7614,9 @@ pub struct Model {
     /// The rail on a display ottospace is not on (`side_rail`). Not in the state: a uid is in it.
     #[serde(skip)]
     pub(crate) side_rail: side_rail::SideRail,
+    /// Language servers and their hover (`language`). Not in the state: it is of the user's code.
+    #[serde(skip)]
+    pub(crate) language: language::Language,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8032,6 +8110,9 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
+    /// The worktrees on each, once its row was opened.
+    #[serde(skip)]
+    pub trees: std::collections::BTreeMap<crate::workers::WorkerId, trees::Trees>,
     /// The dispatcher's tasks on their way to be filed for Ask (`Effect::AskFile`, `AskRouted`): the
     /// user sent each.
     #[serde(skip)]
@@ -8054,6 +8135,8 @@ pub struct Model {
     /// Where workers reach this Mac (`workers` in `settings.json`), as last read or checked.
     #[serde(skip)]
     pub workers_reach: crate::settings::Workers,
+    /// The paired machines were read: one not in `workers` is gone, not still to come.
+    pub(crate) workers_read: bool,
     /// Tasks the user ran here (*Run here*) whose worker's conversation is still ending: each
     /// starts here once it has.
     #[serde(skip)]
@@ -8538,6 +8621,7 @@ impl Default for Model {
             displays: Vec::new(),
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
+            language: language::Language::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -8695,6 +8779,7 @@ impl Default for Model {
             pairing: None,
             hosts: Default::default(),
             machines_open: Vec::new(),
+            trees: Default::default(),
             ask_routes: Vec::new(),
             here_load: (None, None),
             here_settings: Default::default(),
@@ -8702,6 +8787,7 @@ impl Default for Model {
             next_route: 0,
             line_filed: None,
             workers_reach: Default::default(),
+            workers_read: false,
             runs_here: Vec::new(),
             acts: std::collections::BTreeMap::new(),
             acts_met: std::collections::BTreeSet::new(),
@@ -9067,6 +9153,7 @@ impl Model {
             }
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
             Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
+            Action::AppHost { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_APP),
             Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. }
                 if origin == Origin::Socket =>
             {
@@ -9874,6 +9961,7 @@ impl Model {
             Action::TalkFront { .. } | Action::TalkCycle { .. } => Some(spaces::FRONT_USERS),
             // And which workspace the new task the user writes goes to.
             Action::ComposeHere => Some(spaces::PIN_USERS),
+            Action::ComposeThere => Some(crate::workers::USERS_ALONE),
             // What the drawer shows is the user's choice: its rail, the transcript's mark.
             Action::RailSelect { .. } | Action::ListenShow { .. } | Action::ListenOpenPast { .. } => {
                 Some(rail::RAIL_USERS)
@@ -9969,6 +10057,7 @@ impl Model {
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
+            Action::Language(step) => Self::language_refusal(step, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it,
             // moves to it or closes it.
             Action::EditorOpen => Some(editor::USERS_ALONE),
@@ -10093,6 +10182,7 @@ impl Model {
             | Action::CloseCompose
             | Action::ComposeSubmit { .. }
             | Action::ComposeEnter
+            | Action::ComposeThere
             | Action::ComposeComplete
             | Action::ComposeEscape
             | Action::ComposeAside
@@ -10312,6 +10402,7 @@ impl Model {
             // The toast's "Open settings": the keyboard goes to the editor's tab.
             | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::SettingsDispatch { .. } => Some(true),
             _ => None,
         }
@@ -10530,6 +10621,7 @@ impl Model {
         self.settle_program_edits(origin, &mut effects);
         // After the overlays: an opened sidebar's list takes the keyboard, a viewer's count goes.
         self.settle_viewers(&mut effects);
+        self.settle_language(origin, &mut effects);
         self.settle_folds(&mut effects);
         self.settle_rail(&mut effects);
         self.settle_explorers(&mut effects);
@@ -10730,6 +10822,7 @@ impl Model {
         // alone while a box or a mode holds the keyboard: the view must not change under what
         // the user is doing. Not a refusal: the task is filed all the same.
         // ↵ with no row to take is "add and start".
+        let action = if matches!(action, Action::ComposeThere) { self.there_or_enter() } else { action };
         let action = match action {
             // In the quick box ↵ files a note: nothing starts.
             Action::ComposeEnter if self.enter() == Enter::Add => Action::ComposeSubmit { open: self.quick.is_none() },
@@ -10827,6 +10920,7 @@ impl Model {
                 | Action::NewEmptyTab
                 | Action::EditSettings { .. }
                 | Action::HostSignIn { .. }
+                | Action::HostShell { .. }
                 | Action::SelectTab { .. }
                 | Action::SelectVisibleTab { .. }
                 | Action::SpaceSelect { .. }
@@ -10927,6 +11021,7 @@ impl Model {
                 Some(running) if user => Action::TaskDoneAsked { id, running },
                 _ => Action::TaskDone { id },
             },
+            Action::ComposeThere if user => self.send_there(),
             action => action,
         };
         let (on_row, tick) = (self.workspaces_shown(), matches!(action, Action::Tick { .. }));
@@ -11230,6 +11325,7 @@ impl Model {
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::WebOpen { task, url, profile } => self.web_open(task, url, profile, effects),
             Action::TerminalOpen { task } => self.terminal_open(task, effects),
+            Action::AppHost { task, kind, axis } => self.app_open(task, kind, axis, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             Action::CookieImportListed { id, sources, source, sites, pane_site } => {
                 self.cookie_import_listed(id, sources, source, sites, pane_site)
@@ -11410,10 +11506,10 @@ impl Model {
                     _ if self.cancels(id) => Moved::Cancelled,
                     _ => Moved::Dismissed,
                 };
-                // Its Undo is a line in Tasks: with that closed, or under zen, a toast says where.
+                // Its Undo is a line in Tasks and Machines: with those closed, or under zen, a toast says where.
                 if self.by_user
                     && moved == Moved::Cancelled
-                    && (self.zen.is_some() || self.sidebar() != Some(Section::Tasks))
+                    && (self.zen.is_some() || !matches!(self.sidebar(), Some(Section::Tasks | Section::Machines)))
                     && let Some(task) = self.tasks.live(id)
                 {
                     effects.push(Effect::Told { text: format!("Cancelled, U in Tasks undoes it: {}", task.title) });
@@ -11773,6 +11869,8 @@ impl Model {
             Action::OpenCompose { .. } if self.by_user && self.compose_elsewhere() => self.compose_here(),
             Action::ComposeHere if self.compose_elsewhere() => self.compose_here(),
             Action::ComposeHere => {}
+            // `send_there` said why.
+            Action::ComposeThere => {}
             Action::OpenCompose { text } => self.open_box(text, true, effects),
             Action::QuickOpen { now, word, transcript } => self.quick_open(now, word, transcript, effects),
             Action::QuickPill { kind } => self.quick_pill_off(kind),
@@ -13779,6 +13877,7 @@ impl Model {
             Action::FillEnded => self.fill_ended(effects),
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
             Action::SideRail(act) => self.side_rail_act(act, effects),
+            Action::Language(step) => self.language_step(step, effects),
             // Carried out in `update`, with its origin.
             Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
@@ -13969,6 +14068,7 @@ impl Model {
             | Action::HostsSaid { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
@@ -13982,6 +14082,7 @@ impl Model {
             | Action::HostCloned { .. }
             | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -14187,6 +14288,8 @@ impl Model {
             (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
+            self.hosts.shells = was.shells;
+            self.hosts.opening = was.opening;
             (self.hosts.cloning, self.hosts.clone_said) = (was.cloning, was.clone_said);
             (self.hosts.varying, self.hosts.var_asks) = (was.varying, was.var_asks);
             // The one on its way goes on; none after it.
@@ -15446,6 +15549,7 @@ impl Model {
                     let program = info.and_then(|info| info.program.clone());
                     // As a mark of the pane is named: its directory, else `shell`.
                     let name = cwd.as_deref().and_then(marks::directory_name).unwrap_or("shell").to_string();
+                    let name = self.shell_title(pane.id).unwrap_or(name);
                     let place = cwd.as_deref().map(|cwd| short(self.home.as_deref(), cwd)).unwrap_or_default();
                     let detail = ["terminal", program.as_deref().unwrap_or("shell"), &place];
                     let detail = detail.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");
@@ -16083,7 +16187,7 @@ impl Model {
         let folder = self.compose_taken().filter(|_| own).map(|taken| taken.place.clone());
         // Only the user's own line picks a worker.
         let machine = (own && self.by_user && !self.compose_theirs).then(|| self.tagged_machine(&draft)).flatten();
-        let id = self.file(draft.title, draft.priority.unwrap_or(3), State::Captured);
+        let id = self.file(draft.title, draft.priority.unwrap_or(crate::tasks::default_priority()), State::Captured);
         self.tasks.set_machine(id, machine);
         // A repository only a worker has: kept by its alias, as this Mac has no path for it. Kept
         // with no worker picked too, so the line loses nothing. A worker's task keeps the alias
@@ -16687,6 +16791,7 @@ impl Model {
             || self.page_use_ends().is_some_and(|at| at <= now)
             || self.call_ends().is_some_and(|at| at <= now)
             || self.ideas_due().is_some_and(|at| at <= now)
+            || self.language_ends().is_some_and(|at| at <= now)
             || !self.spent_spaces().is_empty()
     }
 
@@ -16744,6 +16849,7 @@ impl Model {
             self.wake_due(),
             self.call_ends(),
             self.ideas_due(),
+            self.language_ends(),
         ]
         .into_iter()
         .flatten()
@@ -17232,7 +17338,7 @@ impl Model {
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
         // One waiting for room first, in its line.
-        let line = self.room_line();
+        let line = self.room_lines().concat();
         let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if place.heading != Heading::Later => (0, 0),
             None if let Some(at) = line.iter().position(|id| *id == place.task.id) => (0, at as u64),
@@ -17348,7 +17454,8 @@ impl Model {
         // Its pull request says more than an age: `#877 ✓` in place of `6h`, beside `wakes in 12m`.
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);
-        let worktree = self.worktree_label(task.id);
+        let machine = self.machine_of(task).map(String::from);
+        let worktree = self.worktree_label(task.id).filter(|_| machine.is_none());
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
         let more = cards.map_or(0, |cards| cards.len().saturating_sub(tasks::PENDING_LINES));
         let pending = cards.into_iter().flatten().take(tasks::PENDING_LINES).map(|card| match &card.ask {
@@ -17372,6 +17479,7 @@ impl Model {
             pr,
             glyph,
             worktree,
+            machine,
             pace: self.task_pace(task.id).map(|(_, pace)| pace),
             pending,
             more,
@@ -17381,14 +17489,27 @@ impl Model {
         }
     }
 
+    /// A placed task's row: when it comes back, or its place in line (`lines`), as its one fact.
+    fn place_row(&self, place: &TaskPlace, lines: &[Vec<TaskId>], now: u64) -> TaskRow {
+        let TaskPlace { heading, group, task } = *place;
+        let mut row = self.task_row(task, group, now);
+        if heading == Heading::Later && (task.snoozed_until().is_some() || self.snoozed(task.id)) {
+            // Captured and on hold keep their age: the heading says they wait.
+            row.fact = Some(tasks::when(self.back_at(task), now));
+        }
+        row.fact = Self::line_fact(lines, task.id).or(row.fact);
+        row
+    }
+
     /// The Tasks section's State view as drawn: Needs you, Running, Sleeping, Later (captured and
     /// on hold), Done (folded at first). A task is listed once. No empty headings.
     pub fn task_sections(&self, now: u64) -> Vec<TaskSection> {
         let mut sections: Vec<TaskSection> = Vec::new();
         let places = self.task_places();
         let folds = self.run_folds_of(&places);
-        let line = self.room_line();
-        for TaskPlace { heading, group, task } in places {
+        let lines = self.room_lines();
+        for place in places {
+            let TaskPlace { heading, task, .. } = place;
             if sections.last().is_none_or(|s| s.heading != heading) {
                 let collapsed = self.collapsed.contains(&heading);
                 sections.push(TaskSection { heading, count: 0, collapsed, rows: Vec::new(), cards: Vec::new() });
@@ -17396,12 +17517,7 @@ impl Model {
             let Some(section) = sections.last_mut() else { continue };
             section.count += 1;
             if !section.collapsed && !folds.hidden.contains(&task.id) {
-                let mut row = self.task_row(task, group, now);
-                if heading == Heading::Later && (task.snoozed_until().is_some() || self.snoozed(task.id)) {
-                    // Captured and on hold keep their age: the heading says they wait.
-                    row.fact = Some(tasks::when(self.back_at(task), now));
-                }
-                row.fact = Self::line_fact(&line, task.id).or(row.fact);
+                let mut row = self.place_row(&place, &lines, now);
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
             }
@@ -17528,6 +17644,10 @@ impl Model {
             started: task.started_at.map(|at| tasks::age(at, now)),
             agent_time: progress::duration(task.work.iter().map(|w| w.clock.ms).sum()),
             workspace: format!("{} · {}", plural(tabs, "tab"), plural(panes, "pane")),
+            machine: self
+                .machine_of(task)
+                .or_else(|| self.machines_offered().then_some(pickers::HERE))
+                .map(String::from),
             tokens: progress::merged(task.work.iter().flat_map(|w| &w.tokens)),
             context: last.and_then(|w| w.context),
             window: last.and_then(|w| w.window),
@@ -18650,6 +18770,7 @@ impl Model {
             self.side_rail.read_as(started);
             self.side_rail.layouts = crate::window_layout::read(started.window_layouts.as_ref(), &Default::default());
             self.desktop.grants = desktop::grants_read(started.desktop_grants.as_ref());
+            self.language.read_as(started);
             self.curtain_noted = started.curtain_noted.unwrap_or(false);
             self.vim = started.editor.vim;
             self.relative_numbers = started.editor.relative_numbers;
@@ -18708,6 +18829,7 @@ impl Model {
         self.side_rail.read_as(&settings);
         self.side_rail.layouts = crate::window_layout::read(settings.window_layouts.as_ref(), &self.side_rail.layouts);
         self.desktop.grants = desktop::grants_read(settings.desktop_grants.as_ref());
+        self.language.read_as(&settings);
         // The models are read only at start (`agent_models`).
         let (claude, codex) = (self.models_named.claude.clone(), self.models_named.codex.clone());
         let shows = settings.conversation_view.unwrap_or(crate::settings::DEFAULT_VIEW);
@@ -19808,6 +19930,7 @@ mod tests {
         Action::CityPrOpen { .. },
         Action::WebOpen { .. },
         Action::TerminalOpen { .. },
+        Action::AppHost { .. },
         Action::WebProfile { .. },
         Action::CookieImportOpen { .. },
         Action::CookieImportListed { .. },
@@ -19858,6 +19981,7 @@ mod tests {
         Action::ComposeFolderClear,
         Action::ComposeWorktree { .. },
         Action::ComposeHere,
+        Action::ComposeThere,
         Action::ComposeTag { .. },
         Action::ComposeSheet,
         Action::ComposePicker { .. },
@@ -20128,6 +20252,7 @@ mod tests {
         Action::FillEnded,
         Action::SetDisplays { .. },
         Action::SideRail(_),
+        Action::Language(_),
         Action::DesktopWindows { .. },
         Action::DesktopGrant { .. },
         Action::WindowPlace { .. },
@@ -20235,12 +20360,14 @@ mod tests {
         Action::HostsSaid { .. },
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
+        Action::HostShell { .. },
         Action::HostClone { .. },
         Action::HostUnclone { .. },
         Action::MachineNewTask { .. },
         Action::HostVars { .. },
         Action::HostVarsClose,
         Action::HostVarsSaid { .. },
+        Action::TreesSaid { .. },
         Action::HostSignHelp { .. },
         Action::HostDo { .. },
         Action::HostDone { .. },
@@ -20569,6 +20696,7 @@ mod tests {
             Action::CityPrOpen { repo: text(), number: 7, browser: false },
             Action::WebOpen { task: 1, url: "https://example.com/".into(), profile: None },
             Action::TerminalOpen { task: 1 },
+            Action::AppHost { task: 1, kind: app(1), axis: Right },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
             Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
@@ -20634,6 +20762,7 @@ mod tests {
             Action::ComposeFolderClear,
             Action::ComposeWorktree { new: None },
             Action::ComposeHere,
+            Action::ComposeThere,
             Action::ComposeTag { mark: '>' },
             Action::ComposeSheet,
             Action::ComposePicker { mark: Some('@') },
@@ -20859,7 +20988,7 @@ mod tests {
             Action::ExplorerIgnored { pane: 1 },
             Action::ReviewOpen { root: None },
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
-            Action::ReviewHead { root: "/w".into(), head: "1".into(), listed: false },
+            Action::ReviewHead { root: "/w".into(), head: Some("1".into()), listed: false },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ReviewDone { pane: 1, row: 0 },
@@ -20969,6 +21098,7 @@ mod tests {
             Action::FillEnded,
             Action::SetDisplays { displays: Vec::new(), main: None },
             Action::SideRail(side_rail::Act::Pin),
+            Action::Language(language::Step::Hover),
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
@@ -21087,6 +21217,7 @@ mod tests {
             Action::HostAsk { ask: None },
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
+            Action::HostShell { host: host.clone() },
             Action::HostClone { host: host.clone() },
             Action::HostUnclone { host: host.clone(), remote: crate::clone::Remote::new("octo", "app").unwrap() },
             Action::HostCloneSaid {
@@ -21103,6 +21234,7 @@ mod tests {
             Action::HostVars { host: host.clone(), does: crate::hosts::VarsDo::Remove(text()) },
             Action::HostVarsClose,
             Action::HostVarsSaid { ask: 1, result: Some(Err(text())) },
+            Action::TreesSaid { worker: crate::workers::WorkerId(1), list: None, why: Some(text()) },
             Action::HostDone { ask: crate::hosts::Ask::Create("p".into()), result: Err(text()) },
             Action::HostStepped { host, step: crate::hosts::Step::At(crate::hosts::Stage::Checking) },
             Action::WorkersRestore { workers: vec![sample_worker()], jobs: Vec::new() },
@@ -22283,6 +22415,7 @@ mod tests {
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
+                    | Action::HostShell { .. }
                     | Action::HostClone { .. }
                     | Action::HostUnclone { .. }
                     | Action::MachineNewTask { .. }
@@ -22302,6 +22435,7 @@ mod tests {
                     | Action::HostCloned { .. }
                     | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
+                    | Action::TreesSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
@@ -22344,6 +22478,7 @@ mod tests {
                     }
                     Action::TalkFront { .. } | Action::TalkCycle { .. } => Some(spaces::FRONT_USERS),
                     Action::ComposeHere => Some(spaces::PIN_USERS),
+                    Action::ComposeThere => Some(crate::workers::USERS_ALONE),
                     Action::RailSelect { .. } | Action::ListenShow { .. } | Action::ListenOpenPast { .. } => {
                         Some(rail::RAIL_USERS)
                     }
@@ -22389,6 +22524,7 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::Language(_) => Some(language::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
@@ -22671,6 +22807,7 @@ mod tests {
                     }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
+                    Action::AppHost { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_APP),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
                     }
@@ -23883,6 +24020,54 @@ mod tests {
         m.agent.default = Level::Off;
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         assert_eq!(m.focused.map(|pane| m.agent.level(pane)), Some(Level::See));
+    }
+
+    /// A task's agent's `open_app`: in its own workspace, on show or not, along the axis asked, the
+    /// user's keyboard, tab and live app left alone.
+    #[test]
+    fn a_tasks_open_app_hosts_the_window_in_its_own_workspace() {
+        let mut m = Model::default();
+        let (task, other) = (add_task(&mut m, "fix login", State::Running), add_task(&mut m, "pack", State::Running));
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: app(1), axis: Right, beside: None });
+        let users = m.focused.expect("the user's app");
+        m.update(Action::Enter { pane: users });
+        let was = (m.focused, m.active, m.live);
+        assert_eq!(was.2, Some(users));
+        let open = |m: &mut Model, task, window| {
+            let effects = m.update(Action::AppHost { task, kind: app(window), axis: Down }.sent_by(Origin::Socket));
+            let [Effect::Opened(pane)] = effects[..] else { panic!("{effects:?}") };
+            let tab = m.tab_of(pane).and_then(|id| m.tabs.iter().find(|t| t.id == id)).expect("its tab");
+            (pane, tab.space.clone())
+        };
+        // On show: split below, drawn, no key moved.
+        let (shown, space) = open(&mut m, task, 2);
+        assert_eq!((space, (m.focused, m.active, m.live)), (task_space(task), was));
+        assert!(matches!(&m.layout, Some(Node::Split { axis: Down, .. })), "{:?}", m.layout);
+        assert!(m.drawn_panes().contains(&shown));
+        // Another task's, off screen: behind, its row marked.
+        let (behind, space) = open(&mut m, other, 3);
+        assert_eq!((space, (m.focused, m.active, m.live)), (task_space(other), was));
+        assert!(!m.drawn_panes().contains(&behind) && m.opened_behind(other));
+        // A client's, never the user's place: no slot stays when its window goes.
+        assert!(m.not_placed.contains(&shown) && m.not_placed.contains(&behind));
+        // Only a window, only an agent's, only into a workspace that is there.
+        let panes = m.panes.len();
+        let act = |task, kind| Action::AppHost { task, kind, axis: Right };
+        m.update(act(task, Kind::Terminal).sent_by(Origin::Socket));
+        m.update(act(99, app(4)).sent_by(Origin::Socket));
+        m.update(act(task, app(4)).sent_by(Origin::User));
+        assert_eq!(m.panes.len(), panes);
+        assert_eq!(m.refusal(&act(task, app(4)), Origin::System), Some(crate::agent_mode::AGENTS_APP));
+        // Its workspace on show with no pane, no one else's keys: refused, or it would take them.
+        let empty = add_task(&mut m, "pay", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(empty) });
+        m.update(Action::ComposeEscape);
+        m.talk = None;
+        let tab = m.tabs[m.active].id;
+        assert_eq!(m.pane_open_check(empty), Err(crate::agent_mode::TAKES_KEYS.into()));
+        m.update(act(empty, app(5)).sent_by(Origin::Socket));
+        assert_eq!((m.panes.len(), m.focused, m.tabs[m.active].id), (panes, None, tab));
     }
 
     /// Another task's agent at a terminal it did not open reads it alone, in the workspace they share.
@@ -33930,6 +34115,7 @@ mod tests {
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
+                    | Action::HostShell { .. }
                     | Action::HostClone { .. }
                     | Action::HostUnclone { .. }
                     | Action::MachineNewTask { .. }
@@ -33949,6 +34135,7 @@ mod tests {
                     | Action::HostCloned { .. }
                     | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
+                    | Action::TreesSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
                     | Action::WorkersRestore { .. }
@@ -33991,6 +34178,7 @@ mod tests {
                     }
                     Action::TalkFront { .. } | Action::TalkCycle { .. } => Some(spaces::FRONT_USERS),
                     Action::ComposeHere => Some(spaces::PIN_USERS),
+                    Action::ComposeThere => Some(crate::workers::USERS_ALONE),
                     Action::RailSelect { .. } | Action::ListenShow { .. } | Action::ListenOpenPast { .. } => {
                         Some(rail::RAIL_USERS)
                     }
@@ -34036,6 +34224,7 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::Language(_) => Some(language::USERS_ALONE),
                     Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
@@ -34318,6 +34507,7 @@ mod tests {
                     }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
+                    Action::AppHost { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_APP),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
                     }

@@ -196,6 +196,10 @@ pub enum Command {
         before: bool,
         count: Option<u32>,
     },
+    /// `K`: what the word at the caret is (`language`).
+    Hover,
+    /// `gd`: to where the word at the caret is defined (`language`).
+    Definition,
     /// `r` and its character, `~`, `J`.
     Small {
         small: Small,
@@ -616,6 +620,7 @@ impl Vim {
             "_" if g => Motion::LastNonBlank,
             "m" if g => return Command::Comment,
             "s" if g => return Command::Crumbs,
+            "d" if g => return Command::Definition,
             "v" if g => return Command::Reselect,
             "i" if g => return Command::Insert { enter: Enter::Last, count },
             _ if g => return Command::Unbound,
@@ -636,6 +641,7 @@ impl Vim {
                 let turned = if by.is_lowercase() { by.to_ascii_uppercase() } else { by.to_ascii_lowercase() };
                 find_by(if key == ";" { by } else { turned }, to, true)
             }
+            "K" => return Command::Hover,
             "0" => Motion::LineStart,
             "^" => Motion::FirstNonBlank,
             "$" => Motion::LineEnd,

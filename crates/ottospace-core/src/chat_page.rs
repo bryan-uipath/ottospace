@@ -78,6 +78,8 @@ pub struct AskSlip {
     pub choices: Vec<(crate::tasks::TaskId, String)>,
     /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task; a message's New task), `open`, `undo`.
     pub offers: Vec<&'static str>,
+    /// The words of `here`'s button.
+    pub stay: &'static str,
     /// What Send does, as its button says it: `Start task`, `Send`.
     pub verb: &'static str,
     /// What it made, for its one reward: `go` (a task started), `idea`.
@@ -1803,6 +1805,8 @@ pub struct TaskBox {
     pub tags: Vec<(usize, usize, char)>,
     /// The call its line makes (`calls` flag): its steps under the field, its cost under the row.
     pub call: Option<crate::model::call_box::BoxCall>,
+    /// No room here: ↵ puts it in line, ⌃↵ starts it on the machine named.
+    pub waits: Option<crate::model::box_waits::Waits>,
 }
 
 /// A dropdown: its picker's mark and what ↵ will use; a click opens its list.
@@ -2624,6 +2628,8 @@ pub enum Ask {
     Tag(char),
     /// The Switch of a box that goes to another workspace.
     Switch,
+    /// Its *Start on* a machine, while it would wait here.
+    There,
     /// A chip's ×, by its id.
     Chip(String),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
@@ -2779,6 +2785,7 @@ impl Ask {
             | Ask::Sheet
             | Ask::Tag(_)
             | Ask::Switch
+            | Ask::There
             | Ask::Chip(_) => Reach::Act,
         }
     }
@@ -2984,7 +2991,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let shown = view.foot.as_ref().is_some_and(|foot| foot.picks.iter().any(|chip| chip.id == kind));
             if shown { Ok(Ask::StartPick(pick)) } else { Err(format!("no {kind} on show")) }
         }
-        Some(kind @ ("open" | "more" | "over" | "sheet" | "tag" | "switch" | "chip")) => {
+        Some(kind @ ("open" | "more" | "over" | "sheet" | "tag" | "switch" | "there" | "chip")) => {
             let foot = view.foot.as_ref().ok_or("no new-task box")?;
             box_ask(kind, &value, foot, foot.task.as_ref().ok_or("no new-task box")?)
         }
@@ -3158,6 +3165,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let foot = view.foot.as_ref();
             let head = view.head.as_ref();
             let known = |name: &str| {
+                // The open menu's box, or the @ list's: a native part it reaches makes room.
+                if name == "talk:menu" {
+                    return (view.menu.is_some() || foot.is_some_and(|foot| foot.mention.is_some())).then_some(());
+                }
                 if let Some(talk) = name.strip_prefix("talk:") {
                     let wakes = talk == "offer-wake" && view.working.as_ref().is_some_and(|w| w.wakes.is_some());
                     let footed = wakes || foot.is_some_and(|foot| foot_control(foot, talk));
@@ -3348,6 +3359,14 @@ fn box_ask(kind: &str, value: &Value, foot: &Foot, task: &TaskBox) -> Result<Ask
             key.chars().next().filter(|_| on).map(Ask::Tag).ok_or_else(|| "no such tag".into())
         }
         "switch" if task.goes.is_some() => Ok(Ask::Switch),
+        // The machine the user saw: another offered since is not it.
+        "there"
+            if value["on"]
+                .as_str()
+                .is_some_and(|on| task.waits.as_ref().is_some_and(|w| w.on.as_deref() == Some(on))) =>
+        {
+            Ok(Ask::There)
+        }
         "chip" => {
             let id = value["id"].as_str().ok_or("no chip")?;
             let on = task.chips.iter().any(|chip| chip.id == id);
@@ -3379,6 +3398,7 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
         "compose-attach" | "compose-sheet" | "compose-tags" => !task.idle,
         "compose-comment" => foot.comment,
         "compose-switch" => task.goes.is_some(),
+        "compose-there" => task.waits.as_ref().is_some_and(|waits| waits.on.is_some()),
         _ => task.chips.iter().any(|chip| chip.id == name),
     }
 }
@@ -3931,6 +3951,7 @@ mod tests {
             about: None,
             choices: vec![],
             offers: vec![],
+            stay: "Start here",
             verb: "",
             cheer: None,
         };
@@ -4155,6 +4176,16 @@ mod tests {
         assert_eq!(asked(json!({"t": "tag", "mark": "#"})), Ok(Ask::Tag('#')));
         assert!(asked(json!({"t": "tag", "mark": "p1"})).is_err(), "typed, not a mark");
         assert!(asked(json!({"t": "switch"})).is_err(), "it goes to the workspace on show");
+        assert!(asked(json!({"t": "there"})).is_err(), "there is room here");
+        for on in [None, Some("atlas".to_string())] {
+            let mut view = view.clone();
+            let offers = on.is_some();
+            let waits = Some(crate::model::box_waits::Waits { line: "1 running here".into(), on });
+            view.foot.as_mut().and_then(|foot| foot.task.as_mut()).unwrap().waits = waits;
+            let there =
+                |name: &str| ask(&json!({"t": "there", "on": name, "key": "box"}).to_string(), &view, "box").ok();
+            assert_eq!((there("atlas"), there("birch")), (offers.then_some(Ask::There), None));
+        }
         let chip = asked(json!({"t": "chip", "id": "compose-folder-clear"}));
         assert_eq!(chip, Ok(Ask::Chip("compose-folder-clear".into())));
         assert!(asked(json!({"t": "open"})).is_err(), "open already");
@@ -4180,6 +4211,7 @@ mod tests {
             "picker:&",
             "compose-pen",
             "compose-switch",
+            "compose-there",
             "place-box",
             "talk-done",
             "talk-image:1",
@@ -5064,6 +5096,8 @@ mod tests {
         let mut shown = view(&Transcript::default(), &look(&none, &none));
         let pick = |shown: &View, n: u64| ask(&json!({"t": "menu", "key": "1", "n": n}).to_string(), shown, "1");
         assert!(pick(&shown, 0).is_err(), "no menu");
+        let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(ask(&rects("talk:menu"), &shown, "1").is_err(), "no menu's box");
         let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false, colour: None, handover: false };
         shown.menu = Some(MenuView {
             head: "Model",
@@ -5074,7 +5108,7 @@ mod tests {
         assert!(matches!(pick(&shown, 1), Ok(Ask::Menu(1))));
         assert!(pick(&shown, 1).is_ok_and(|ask| ask.reach() == Reach::Act));
         assert!(pick(&shown, 2).is_err(), "no such row");
-        let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(ask(&rects("talk:menu"), &shown, "1").is_ok());
         assert!(ask(&rects("row-menu:1"), &shown, "1").is_ok());
         assert!(ask(&rects("row-menu:2"), &shown, "1").is_err());
     }

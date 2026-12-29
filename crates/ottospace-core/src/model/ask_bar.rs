@@ -31,8 +31,8 @@ pub const RECEIPT_MS: u64 = 4_000;
 /// How long a proposal shows before ↵ or ⌘↵ sends it: a key already on its way never does.
 pub const ARM_MS: u64 = 500;
 
-/// How long a proposal waits on the card: then a message or new work goes on in a task that needs
-/// you (`ask_bar_keep`), and any other is dropped.
+/// How long a proposal waits on the card: then a message, new work, an idea or a to-do goes on in a
+/// task that needs you (`ask_bar_keep`), and any other is dropped.
 pub const PROPOSAL_MS: u64 = 30_000;
 /// A proposal left while the user was in another app comes back with them for this long: then it is
 /// only said.
@@ -210,9 +210,11 @@ impl AskBar {
         self.said.is_none() && self.proposal.is_none() && self.asked.is_none()
     }
 
-    /// Its proposal outlives the card, in a task: a message or new work. "Open Slack" is stale by then.
+    /// Its proposal outlives the card, in a task: a message, new work, an idea or a to-do. "Open Slack" is
+    /// stale by then.
     fn keeps(&self) -> bool {
-        self.proposal.as_ref().and_then(Trust::of) == Some(Trust::Send)
+        use Decision::{Idea, Message, NewTask, Todo};
+        matches!(self.proposal, Some(Message { .. } | NewTask { .. } | Idea { .. } | Todo { .. }))
     }
 
     /// How long it shows: a proposal, or a receipt of something done. None: until the user closes it.
@@ -954,6 +956,11 @@ impl Model {
         }
     }
 
+    /// What `Start here` does: at this Mac's limit the task waits.
+    pub fn ask_stay_verb(&self) -> &'static str {
+        if self.no_room() { "Wait in line" } else { "Start here" }
+    }
+
     /// The card's proposal has a Start here (`stays_too`).
     fn card_stays(&self, bar: &AskBar) -> bool {
         let words = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
@@ -1022,7 +1029,7 @@ impl Model {
     }
 
     /// Each tick: a proposal's time to arm starts (`ARM_MS`); a card whose time is up (`life_ms`)
-    /// closes, a message or new work kept in a task that needs you. Not while it listens again, nor under
+    /// closes, what is not stale by then (`keeps`) in a task that needs you. Not while it listens again, nor under
     /// the pointer.
     pub(super) fn ask_bar_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
         self.ask_tasks_tick();
@@ -1085,9 +1092,23 @@ impl Model {
         self.ask_bar = Some(AskBar { until: None, shown: None, returned: true, ..*bar });
     }
 
-    /// The toast of a proposal kept in a task: what it does, and the key to it.
+    /// The toast of a proposal kept in a task: what it does, an idea's or a to-do's words, and the key to it.
     fn ask_waits(&self, proposal: &Decision) -> Effect {
-        Effect::Told { text: format!("{}? ⌘J", self.ask_proposal_what(proposal).0) }
+        let words = match proposal {
+            // Short: the toast is one line, its key last. A wide letter (水) counts as two.
+            Decision::Idea { text } | Decision::Todo { text } => {
+                let whole = crate::spoken::one_line(text);
+                let mut room = 24_usize;
+                let fits = |c: &char| {
+                    let wide = if c.is_ascii() { 1 } else { 2 };
+                    room.checked_sub(wide).map(|left| room = left).is_some()
+                };
+                let cut: String = whole.chars().take_while(fits).collect();
+                format!(" “{}{}”", cut.trim_end(), if cut == whole { "" } else { "…" })
+            }
+            _ => String::new(),
+        };
+        Effect::Told { text: format!("{}{words}? ⌘J", self.ask_proposal_what(proposal).0) }
     }
 
     /// `proposal` kept in `task`: said, and again as the user comes back.
@@ -1424,7 +1445,10 @@ impl Model {
                 self.projects.idea_saved(&path, title, self.now);
                 self.ask_went(ask, Went::Idea(path), "Idea kept".into(), effects);
             }
-            Err(why) => self.ask_not_kept(ask, &text, format!("Idea not kept: {why}"), why, effects),
+            Err(why) => {
+                let said = format!("Idea not kept: {why}");
+                self.ask_not_kept(ask, Decision::Idea { text }, said, why, effects);
+            }
         }
     }
 
@@ -1443,7 +1467,8 @@ impl Model {
             (Change::Add { words }, Err(why)) => {
                 // Its words too: the router may have written them.
                 let why = format!("{why}: “{words}”");
-                self.ask_not_kept(ask, &words, format!("To-do not added: {why}"), why, effects);
+                let said = format!("To-do not added: {why}");
+                self.ask_not_kept(ask, Decision::Todo { text: words }, said, why, effects);
             }
             (_, undone) => {
                 let said = undone.map_or_else(|why| format!("Still in your to-dos: {why}"), |_| "To-do removed".into());
@@ -1455,8 +1480,9 @@ impl Model {
         }
     }
 
-    /// What ask `ask` was to keep, `text`, was not: `said` on its card, its words in a task if that is gone.
-    fn ask_not_kept(&mut self, ask: u64, text: &str, said: String, why: String, effects: &mut Vec<Effect>) {
+    /// The idea or to-do ask `ask` was to keep, `note`, was not: `said` on its card; that gone, in a task,
+    /// to send again.
+    fn ask_not_kept(&mut self, ask: u64, note: Decision, said: String, why: String, effects: &mut Vec<Effect>) {
         // Kept without the dispatcher, it has no record yet: with one it can be made a task.
         let words = self.ask_bar.as_ref().and_then(|bar| bar.heard.clone()).unwrap_or_default();
         let asked = Asked { id: ask, words, since: self.now, ..Asked::default() };
@@ -1468,14 +1494,16 @@ impl Model {
             return;
         }
         effects.push(Effect::Told { text: said.clone() });
-        let moved = self.dispatches.iter().find(|d| d.id == ask).map(|d| d.task);
-        let task = moved.unwrap_or_else(|| {
-            let task = self.file(ask_quote(text), 3, State::NeedsYou);
+        let moved = self.dispatches.iter().find(|d| d.id == ask).map(|d| (d.task, d.words.clone()));
+        let (task, words) = moved.unwrap_or_else(|| {
+            let text = self.remote_say_shown(&note, USER).text;
+            let task = self.file(ask_quote(&text), 3, State::NeedsYou);
             self.tasks.mark_dispatched(task);
-            self.dispatches.push(Dispatch::new(task, text.into(), ask, self.now));
-            task
+            self.dispatches.push(Dispatch::new(task, text.clone(), ask, self.now));
+            (task, text)
         });
         self.ask_task_end(task, said, State::NeedsYou);
+        self.ask_again(task, note, dispatch::Asked { words, ..record });
     }
 
     /// The ask waiting, moved into a task of its own as its card goes (Finish in background): its
@@ -1561,8 +1589,15 @@ impl Model {
         match send {
             true => {
                 let words = self.dispatches.iter().find(|d| d.task == task).map(|d| d.words.clone());
+                let note = matches!(decision, Decision::Idea { .. } | Decision::Todo { .. });
+                let again = note.then(|| (decision.clone(), ask.clone()));
                 let decision = self.ask_sent(decision, &words.unwrap_or_default(), offered);
-                self.ask_task_carry(task, decision, ask, By::Sent, effects)
+                let refused = matches!(decision, Decision::Nothing { .. });
+                self.ask_task_carry(task, decision, ask, By::Sent, effects);
+                // Its words are kept for another Send.
+                if let Some((proposal, ask)) = again.filter(|_| refused) {
+                    self.ask_again(task, proposal, ask);
+                }
             }
             false => {
                 if let (Some(to), Did::Held { text, .. }) = (to, ask.did) {
@@ -1571,6 +1606,13 @@ impl Model {
                 }
                 self.ask_task_end(task, "Dropped: nothing sent".into(), State::Done)
             }
+        }
+    }
+
+    /// `proposal`, not done, waits in its task for another Send.
+    fn ask_again(&mut self, task: TaskId, proposal: Decision, ask: dispatch::Asked) {
+        if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
+            (d.proposal, d.ask) = (Some(proposal), Some(ask));
         }
     }
 
@@ -1689,8 +1731,13 @@ impl Model {
             _ => String::new(),
         };
         let repo = match decision {
-            // It works in the folder shared there, not a new worktree: said before the yes.
-            Decision::NewTask { machine: Some(machine), .. } => format!("{repo} on {machine}, in its checkout"),
+            // Where it works there, said before the yes.
+            Decision::NewTask { machine: Some(machine), repo: None, .. } => {
+                format!(" on {machine}, in its home folder")
+            }
+            Decision::NewTask { machine: Some(machine), .. } => {
+                format!("{repo} on {machine}, in a worktree if one can be made")
+            }
             _ => repo,
         };
         let what = match shown.action {
@@ -1798,6 +1845,7 @@ impl Model {
             about: None,
             choices: Vec::new(),
             offers: Vec::new(),
+            stay: self.ask_stay_verb(),
             verb: "",
             cheer: None,
         };
@@ -1840,8 +1888,11 @@ impl Model {
             Step::Proposal { words, decision } => {
                 let to;
                 let (status, verb) = match decision {
-                    Decision::NewTask { .. } if bar.offered => {
+                    Decision::NewTask { .. } if bar.offered && self.here_busy() => {
                         ("This Mac is busy. Start it on another?", "Start there")
+                    }
+                    Decision::NewTask { .. } if bar.offered && self.no_room() => {
+                        ("This Mac is at its limit. Start it on another?", "Start there")
                     }
                     Decision::NewTask { machine: Some(_), .. } => ("Start it on another machine?", "Start there"),
                     Decision::NewTask { later: true, .. } => ("File this task for later?", "File task"),
@@ -3359,6 +3410,69 @@ mod tests {
         let sent = m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
         assert!(sent.contains(&Effect::Told { text: "Sent to Rebase it".into() }), "{sent:?}");
         assert_eq!(state(&m, 2), Some((State::Done, true)));
+    }
+
+    /// The user's own words are never lost: kept from its task as from the card.
+    #[test]
+    fn an_idea_or_a_to_do_unanswered_waits_in_a_task_with_its_words() {
+        let idea = Decision::Idea { text: "a city with weather".into() };
+        let todo = Decision::Todo { text: "water the made-up plants before Friday".into() };
+        for (proposal, says, kept) in [
+            (idea, "Keep the idea “a city with weather”? ⌘J", "Keep the idea: “a city with weather”"),
+            (
+                todo,
+                "Add a to-do “water the made-up plants…”? ⌘J",
+                "Add a to-do: “water the made-up plants before Friday”",
+            ),
+        ] {
+            for away in [false, true] {
+                let mut m = with_task();
+                m.projects.on = true;
+                front(&mut m, !away);
+                submit(&mut m, "something said");
+                routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+                m.ask_bar.as_mut().unwrap().proposal = Some(proposal.clone());
+                tick(&mut m, 100_000);
+                assert!(m.ask_life().is_some_and(|life| life.keeps));
+                let gone = m.update(Action::Tick { now: 100_000 + PROPOSAL_MS }.sent_by(Origin::System));
+                let told = Effect::Told { text: says.into() };
+                assert!(gone.contains(&told), "{gone:?}");
+                assert_eq!((m.ask_bar.is_none(), state(&m, 2)), (true, Some((State::NeedsYou, true))));
+                assert_eq!(m.ask_preamble(2).unwrap().proposal.as_deref(), Some(kept));
+                // Said again as the user comes back.
+                assert_eq!(front(&mut m, true), if away { vec![told] } else { vec![] });
+                let sent = m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+                let writes = |e: &Effect| matches!(e, Effect::AskIdea { ask: 1, .. } | Effect::AskTodo { ask: 1, .. });
+                assert!(sent.iter().any(writes), "{sent:?}");
+                assert_eq!(state(&m, 2), Some((State::Done, true)));
+                // Not written: its words wait for another Send.
+                let written = match proposal.clone() {
+                    Decision::Idea { text } => Action::AskIdeaFiled { ask: 1, text, filed: Err("no room".into()) },
+                    Decision::Todo { text: words } => {
+                        let (change, written) = (Change::Add { words }, Err("no room".into()));
+                        Action::AskTodoWritten { ask: 1, change, written, undo: None }
+                    }
+                    other => unreachable!("{other:?}"),
+                };
+                m.update(written.sent_by(Origin::System));
+                let waits = |m: &Model| {
+                    assert_eq!(state(m, 2), Some((State::NeedsYou, true)));
+                    assert_eq!(m.ask_preamble(2).unwrap().proposal.as_deref(), Some(kept));
+                };
+                waits(&m);
+                // Nor with the notes gone; back, it is sent.
+                let send = || Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User);
+                m.projects.on = false;
+                assert!(!m.update(send()).iter().any(writes));
+                waits(&m);
+                m.projects.on = true;
+                assert!(m.update(send()).iter().any(writes));
+            }
+        }
+        // Wide letters take the room of two.
+        let wide = Decision::Todo { text: "水".repeat(30) };
+        let told = Effect::Told { text: format!("Add a to-do “{}…”? ⌘J", "水".repeat(12)) };
+        assert_eq!(with_task().ask_waits(&wide), told);
     }
 
     /// A window, a setting or a command is stale once left: dropped and said, no task of it.

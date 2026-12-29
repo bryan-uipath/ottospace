@@ -646,6 +646,11 @@ pub fn save_desktop_grant(app: &str, level: ottospace_core::agent_mode::Level) -
     save_settings(|text| ottospace_core::settings::with_desktop_grant(text, app, level))
 }
 
+/// Adds `repo` to `language_repos` in `settings.json` as the file is now.
+pub fn save_language_repo(repo: &str) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_language_repo(text, repo))
+}
+
 /// Sets `workers.interfaces` in `settings.json` as the file is now: a port set by hand stays.
 pub fn save_workers_interfaces(interfaces: &[String]) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_workers_interfaces(text, interfaces))

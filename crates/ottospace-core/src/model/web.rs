@@ -92,7 +92,7 @@ impl RendererEnd {
     }
 }
 
-/// Why a page of ours (a report, the conversation) is not shown: its renderer ended.
+/// Why a page (a web page, a report, the conversation) is not shown: its renderer ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageStop {
     pub end: RendererEnd,
@@ -145,6 +145,8 @@ impl PageStop {
                 format!("Renderer exited with status {WEBRTC_EXIT}: WebRTC's removal was not confirmed")
             }
             RendererEnd::Exited(code) => format!("Renderer exited with status {code}"),
+            // Chromium's `RESULT_CODE_KILLED_BAD_MESSAGE`: it broke a rule of what a page may ask.
+            RendererEnd::Killed(3) => "Chromium killed the renderer for a bad message (code 3)".into(),
             RendererEnd::Killed(code) => format!("Renderer was killed (code {code})"),
             RendererEnd::Crashed(signal) => format!("Renderer crashed (signal {signal})"),
             RendererEnd::OutOfMemory => "Renderer ran out of memory".into(),
@@ -445,7 +447,7 @@ impl Model {
             // `owner_place`: a workspace closing takes none, and one off screen is marked.
             Some(at) if self.owner_place(task, Some(at)).is_some() => Some(self.open_tab(at, kind, effects)),
             Some(_) => None,
-            None => self.open_beside_talk(task, kind, effects),
+            None => self.open_beside_talk(task, kind, crate::layout::Axis::Right, effects),
         };
         if let Some(id) = id {
             self.agent.opened.insert(id, task);
@@ -466,24 +468,29 @@ impl Model {
 
     /// A pane of `kind` a task's agent asked for, in its workspace (`owner_place`), never taking the
     /// keyboard; `None`: its workspace is gone.
-    pub(super) fn open_beside_talk(&mut self, task: TaskId, kind: Kind, effects: &mut Vec<Effect>) -> Option<PaneId> {
-        let right = crate::layout::Axis::Right;
+    pub(super) fn open_beside_talk(
+        &mut self,
+        task: TaskId,
+        kind: Kind,
+        axis: crate::layout::Axis,
+        effects: &mut Vec<Effect>,
+    ) -> Option<PaneId> {
         Some(match self.owner_place(task, None) {
             None => return None,
             Some(super::spaces::Place::Behind(at, from)) => {
-                self.open_in_background(at, kind, right, from, false, effects)
+                self.open_in_background(at, kind, axis, from, false, effects)
             }
             // On show: a split beside its conversation, as `open_file`'s; the keyboard stays where it was.
             // Not `open`: it would take the keyboard, end a mode or fill an empty pane.
             // A first pane no one's keys are in would take them: in a tab behind instead.
             Some(super::spaces::Place::Shown(None)) if self.focused.is_none() && self.keys_to_pane() => {
                 let at = self.push_tab_behind(self.task_space(task));
-                self.open_in_background(at, kind, right, None, false, effects)
+                self.open_in_background(at, kind, axis, None, false, effects)
             }
             Some(super::spaces::Place::Shown(from)) => {
                 let was = self.focused;
                 // Beside its conversation, else the focused pane (as `open_page`): never the whole tab.
-                let id = self.add(kind, from.or(was), right);
+                let id = self.add(kind, from.or(was), axis);
                 // A tab's first pane must be focused; the conversation keeps the keyboard (`talk.keys`).
                 self.focused = was.or(Some(id));
                 effects.push(Effect::Opened(id));
@@ -1069,6 +1076,8 @@ mod tests {
         }
         assert_eq!(PageStop { end: RendererEnd::Crashed(11) }.detail(), "Renderer crashed (signal 11)");
         assert_eq!(PageStop { end: RendererEnd::Exited(1) }.detail(), "Renderer exited with status 1");
+        assert_eq!(PageStop { end: RendererEnd::Killed(9) }.detail(), "Renderer was killed (code 9)");
+        assert!(PageStop { end: RendererEnd::Killed(3) }.detail().contains("bad message"));
         // Chromium on macOS gives the raw wait status: `_exit(77)` is 19712.
         assert_eq!(RendererEnd::exited(19712), RendererEnd::Exited(WEBRTC_EXIT));
         assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));

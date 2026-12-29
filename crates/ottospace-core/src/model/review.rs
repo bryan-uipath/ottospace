@@ -100,14 +100,12 @@ impl Model {
     }
 
     /// The commit checked out at `root` now; `listed`: the one its change, taken next, was read at.
-    pub(super) fn review_head(&mut self, root: &str, head: String, listed: bool) {
-        if self.review_head_known(root, &head) {
-            return;
-        }
-        let Some(change) = self.changes.get_mut(root).map(std::sync::Arc::make_mut) else { return };
+    pub(super) fn review_head(&mut self, root: &str, head: Option<String>, listed: bool) {
+        let Some(change) = self.changes.get_mut(root).filter(|change| change.local_head != head) else { return };
+        let change = std::sync::Arc::make_mut(change);
         match listed {
-            true => change.local_head = Some(head),
-            false => change.checked_out(Some(head)),
+            true => change.local_head = head,
+            false => change.checked_out(head),
         }
     }
 

@@ -695,7 +695,7 @@
       f.appendChild(slipCtl(b, s, name));
     };
     const hint = (key, label) => { const h = el("span", "keyhint"); h.appendChild(el("kbd", null, key)); h.appendChild(document.createTextNode(" " + label)); f.appendChild(h); };
-    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act("Start here", "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
+    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act(s.stay, "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
     for (const [task, name] of s.choices) act(name, "pick-" + task);
     if (s.offers.includes("open")) act("Open", "open");
     if (s.offers.includes("undo")) act("Undo", "undo");
@@ -932,7 +932,7 @@
   // The model's or effort's chip menu (mockup §8.4), opened upward over the transcript: nothing
   // moves. The one it runs on checked, the one picked for the next turn said, when a pick takes effect.
   function menuEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     const h = el("div", "h");
     h.appendChild(el("span", null, m.head));
     d.appendChild(h);
@@ -959,7 +959,7 @@
 
   // The composer's @ list (`foot.mention`), upward as the model menu: each agent's dot, name, what it runs.
   function mentionEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     m.rows.forEach((r, n) => {
       const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "talk:mention:" + n);
       i.dataset.mention = n;
@@ -1415,7 +1415,7 @@
       mid.appendChild(more);
     }
     row.appendChild(mid);
-    if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
+    if (f.start) { const b = ctl(el("span", "start" + (t.waits ? " quiet" : ""), f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
     // A line that calls several agents: what each step does.
     if (t.call) {
       const steps = inset.appendChild(ctl(el("div", "rounds"), "compose-call"));
@@ -1424,6 +1424,18 @@
     inset.appendChild(row);
     c.appendChild(inset);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
+    // No room here: what ↵ does, and the machine that would start it now.
+    if (t.waits) {
+      const w = el("div", "boxwaits");
+      w.appendChild(el("span", "w", t.waits.line));
+      if (t.waits.on) {
+        const b = ctl(el("span", "there"), "compose-there");
+        b.appendChild(el("span", "dot")); b.appendChild(el("span", "n", "Start on " + t.waits.on)); b.appendChild(el("kbd", null, "⌃↵"));
+        b.dataset.there = t.waits.on; b.title = "Starts it on " + t.waits.on + ", which takes no place here";
+        w.appendChild(b);
+      }
+      c.appendChild(w);
+    }
     // Each dropdown: what ↵ uses, muted while the default; those with no room behind "…" (`fitBox`).
     const picks = ctl(el("div", "picks"), "compose-tags");
     for (const p of t.picks) {
@@ -2346,7 +2358,8 @@
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
-    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]");
+    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]"), th = t.closest("[data-there]");
+    if (th) { e.preventDefault(); return post({ t: "there", on: th.dataset.there }); }
     if (act || q || b || cp || o || img || c || k || mi || mn || mo || ov || tg || ch) e.preventDefault();
     const ln = t.closest("a[data-link]");
     if (ln) { e.preventDefault(); return askLink(ln, { cmd: e.metaKey }); }

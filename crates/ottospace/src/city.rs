@@ -23,6 +23,7 @@ use gpui::{
     Point, RenderImage, ScrollDelta, ScrollWheelEvent, SharedString, TextRun, Window, WindowId, canvas, div, fill,
     point, prelude::*, px,
 };
+use ottospace_agents::driver::lock;
 use ottospace_core::Action;
 use ottospace_core::activity::{FileAct, Station};
 use ottospace_core::atlas::{self, Atlas};
@@ -1364,11 +1365,6 @@ impl Backoff {
     pub(crate) fn displays_changed(&mut self, now: Instant) {
         (self.doubled, self.next, self.displays) = (0, None, Some(now));
     }
-}
-
-/// Opens the GPU's lock or the backoff's, whatever panicked while another held it.
-fn lock<T>(locked: &Locked<T>) -> std::sync::MutexGuard<'_, T> {
-    locked.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// wgpu's words for the log: its first line, ASCII, at most 200 chars. They name backends,

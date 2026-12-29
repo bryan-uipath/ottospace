@@ -62,6 +62,9 @@ fn state_colour(worker: &Worker, now: u64) -> theme::Token {
 /// How many cores' dots a machine's row draws side by side: they fit the narrowest sidebar beside the CPU's figure.
 const CORES_WIDE: usize = 16;
 
+/// A machine's worktree buttons are numbered from its place times this: more than one lists.
+const TREES_EACH: usize = 1_000;
+
 /// A muted line under a heading: what is there when nothing is.
 fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(text.into()).into_any_element()
@@ -729,7 +732,9 @@ impl Workspace {
             (Login::GitHub, None) => "Signing in to GitHub… Asking for a code.".to_string(),
             (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
         });
-        rows.extend(signs.into_iter().chain(said).map(hint));
+        // Beside whatever else its row says or asks.
+        let opening = (hosts.opening.as_ref() == Some(id)).then(|| "Opening your editor…".to_string());
+        rows.extend(opening.into_iter().chain(signs).chain(said).map(hint));
         if free && hosts.cloning.as_ref() == Some(id) {
             rows.extend(self.render_clones(id, cx));
         }
@@ -862,6 +867,56 @@ impl Workspace {
         rows
     }
 
+    /// The worktrees tasks got on machine `at`, by repository: each with what only it holds, and Remove… once
+    /// its task is done.
+    fn render_trees(&self, worker: WorkerId, at: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let Some(trees) = self.model.trees.get(&worker) else { return Vec::new() };
+        let mut rows = Vec::new();
+        let list = trees.list.as_deref().unwrap_or_default();
+        if trees.list.is_none() && trees.reading {
+            rows.push(hint("Reading its worktrees…"));
+        }
+        let mut repo = "";
+        for (n, tree) in list.iter().enumerate() {
+            if tree.alias != repo {
+                repo = &tree.alias;
+                let count = list.iter().filter(|t| t.alias == repo).count();
+                let count = format!("{count} worktree{}", if count == 1 { "" } else { "s" });
+                let line = div().flex().items_center().gap_2().px_2().pt_1().text_xs();
+                let line = line.child(cut_text(repo.to_string()).flex_1()).child(row_meta(count));
+                rows.push(line.into_any_element());
+            }
+            let nth = at * TREES_EACH + n;
+            let asked = self.model.tree_asked(worker) == Some((&tree.alias, &tree.name));
+            let ask = Ask::Tree(worker, tree.alias.clone(), tree.name.clone());
+            let button = |kind, look, action, cx: &mut Context<Self>| self.machine_act(kind, nth, look, action, cx);
+            let line = div().flex().items_center().gap_2().pl_4().pr_2().text_xs();
+            let line = line.child(cut_text(tree.title().to_string()).flex_1().text_color(rgb(theme::MUTED)));
+            let line = line.child(row_meta(self.model.tree_words(worker, tree)));
+            let may = !asked && self.model.tree_may_go(worker, &tree.alias, &tree.name);
+            let more = Action::HostAsk { ask: Some(ask.clone()) };
+            let more = may.then(|| button("tree-ask", ghost_label("Remove…"), more, cx));
+            rows.push(line.children(more).into_any_element());
+            if asked {
+                rows.push(div().pl_2().child(hint(tree.goes())).into_any_element());
+                let keep = button("tree-keep", ghost_label("Keep"), Action::HostAsk { ask: None }, cx);
+                let yes = ui::Button::Danger("Remove".into());
+                let yes = button("tree-remove", yes, Action::HostDo { ask }, cx);
+                let line = div().flex().justify_end().gap_1().px_2().pb_1();
+                rows.push(line.child(keep).child(yes).into_any_element());
+            }
+        }
+        rows.extend(trees.why.as_deref().map(failed));
+        rows
+    }
+
+    /// The question of the worktree button numbered `nth` (`render_trees`).
+    pub(crate) fn tree_ask(&self, nth: usize) -> Option<Ask> {
+        let worker = self.model.workers.get(nth / TREES_EACH)?.id;
+        let tree = self.model.trees.get(&worker)?.list.as_ref()?.get(nth % TREES_EACH)?;
+        Some(Ask::Tree(worker, tree.alias.clone(), tree.name.clone()))
+    }
+
     /// A paired machine's + New task: the box with it picked. None while it is being deleted.
     fn new_task_button(&self, worker: WorkerId, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let at = self.model.workers.iter().position(|w| w.id == worker && self.model.takes_new_task(worker))?;
@@ -931,8 +986,10 @@ impl Workspace {
                 vec![dots.into_any_element()]
             };
             // A click opens its tasks under it, or closes them.
+            let open = self.model.machines_open.contains(&id);
             let row = sidebar_row(("machine", at), false)
                 .child(self.controls.mark(format!("machine:{at}")))
+                .child(ui::fold_mark(open).text_color(rgb(theme::MUTED)))
                 .child(crate::home::dot(state_colour(worker, now)))
                 .child(cut_text(worker.name.clone()).flex_1())
                 // Confirming, the state gives way so the name and both buttons fit.
@@ -968,17 +1025,17 @@ impl Workspace {
             let status = down.and_then(|h| self.model.hosts.find(h)).filter(|h| !h.ready);
             rows.extend(status.map(|h| hint(format!("Its provider says: {}.", h.status))));
             rows.extend(under);
-            if self.model.machines_open.contains(&id) {
-                let tasks = self.model.worker_tasks(id);
+            if open {
+                let tasks = self.model.tasks_there(id, now);
                 if tasks.is_empty() {
                     rows.push(hint("No tasks on it."));
                 }
-                for task in tasks {
-                    let group = task.shown().group().map_or("", |g| g.title());
-                    let line = div().flex().items_center().gap_2().pl_4().pr_2().text_xs();
-                    let line = line.child(cut_text(task.title.clone()).flex_1()).child(row_meta(group));
+                for row in tasks {
+                    let id = row.id;
+                    let Some(task) = self.model.tasks.get(id) else { continue };
+                    // As in Tasks: a click opens it, a right click its menu.
+                    rows.push(div().pl_3().child(self.task_row_body(task, &row, false, cx)).into_any_element());
                     // Only while the worker cannot have its job: a lost `Accepted` never runs it twice.
-                    let id = task.id;
                     let here = self.model.run_here(id).then(|| {
                         ui::button(("machine-run-here", id as usize), ghost_label("Run here"), ui::State::Rest)
                             .child(self.controls.mark(format!("machine-run-here:{id}")))
@@ -987,8 +1044,11 @@ impl Workspace {
                                 drop(this.dispatch(Action::RunHere { task: id }, this.input, window, cx));
                             }))
                     });
-                    rows.push(line.children(here).into_any_element());
+                    rows.extend(here.map(|b| div().flex().justify_end().px_2().child(b).into_any_element()));
                 }
+                rows.extend(self.render_trees(id, at, cx));
+            } else {
+                rows.extend(self.model.machine_counts(id).map(hint));
             }
         }
         // None paired: one card says what this is for, with Pair a worker…; else the heading's.
@@ -1037,7 +1097,7 @@ impl Workspace {
         // Remote UIs: none can pair yet, so no heading for an empty list.
         self.render_networks(&mut children, cx);
         let list = div().id("machines").flex_1().flex().flex_col().p_2().gap(px(2.)).overflow_y_scroll();
-        let list = list.track_scroll(&self.list_scroll).children(children);
+        let list = list.track_scroll(&self.list_scroll).children(self.task_undo_line(cx)).children(children);
         self.bars.tracked("machines", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 }

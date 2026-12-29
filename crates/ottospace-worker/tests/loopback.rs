@@ -17,7 +17,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
-use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Work};
+use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Tree, Work};
 use ottospace_link::pairing::{Notice, PairingWindow, Pin, PinState};
 use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
 use ottospace_link::{Error, Keypair, Session};
@@ -411,6 +411,7 @@ impl World {
             effort: Some("high".into()),
             told: Some("--Be brief.".into()),
             work: None,
+            own: None,
         });
         conn.until(|m| matches!(m, ToMain::Accepted { .. }), 10);
     }
@@ -658,6 +659,7 @@ fn pairing_a_job_reconnect_and_resume() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     });
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Conflict, .. }), 10);
     // Stopped, then resumed: its session again, by the job, never a session id from the main.
@@ -746,6 +748,7 @@ fn full_access_asks_nothing_and_needs_no_repository() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     };
     conn.send(&start("j1", 2));
     let turn = |conn: &mut Conn| {
@@ -821,6 +824,7 @@ fn a_start_outside_the_policy_is_rejected() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     };
     conn.send(&start("app", 0));
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Stale, .. }), 10);
@@ -1299,6 +1303,101 @@ fn pack(dir: &Path, commit: &str, base: &str) -> Vec<u8> {
     child.wait_with_output().unwrap().stdout
 }
 
+/// Two tasks of one title sent at once: a branch and worktree each, the shared checkout as it was.
+/// In a folder that is no repository: that folder, and why.
+#[test]
+fn each_task_works_in_a_worktree_of_its_own() {
+    let mut w = World::new("trees");
+    w.pair();
+    w.grant(60_000);
+    w.run();
+    let mut conn = w.accept();
+    let start = |job: &str| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: 1,
+        effort: None,
+        told: None,
+        work: None,
+        own: Some("Fix: the thing".into()),
+    };
+    let stop = |conn: &mut Conn, job: &str| {
+        conn.send(&ToWorker::Stop { job: JobId(job.into()) });
+        conn.until(|m| matches!(m, ToMain::Exited { job: of, .. } if of.0 == job), 20);
+    };
+    conn.send(&start("own-0000"));
+    let noted =
+        |m: &ToMain, said: &str| matches!(m, ToMain::Ev { event: Event::Note { text }, .. } if text.contains(said));
+    conn.until(|m| noted(m, "not a git repository"), 20);
+    stop(&mut conn, "own-0000");
+
+    git(&w.work, &["init", "-q", "-b", "main"]);
+    git(&w.work, &["config", "core.autocrlf", "false"]);
+    std::fs::write(w.work.join("a.txt"), "one\n").unwrap();
+    git(&w.work, &["add", "a.txt"]);
+    git(&w.work, &["commit", "-q", "-m", "base"]);
+    std::fs::write(w.work.join("a.txt"), "theirs\n").unwrap();
+    conn.send(&start("own-0001"));
+    conn.send(&start("own-0002"));
+    let (mut said, mut landed) = (Vec::new(), Vec::new());
+    while said.len() < 2 {
+        said.extend(conn.until(|m| noted(m, "on the branch"), 20).into_iter().filter_map(|m| match m {
+            ToMain::Ev { event: Event::Note { text }, .. } => Some(text),
+            ToMain::Landed { branch, .. } => {
+                landed.push(branch);
+                None
+            }
+            _ => None,
+        }));
+    }
+    said.sort();
+    landed.sort();
+    assert_eq!(landed, ["ottospace/fix-the-thing", "ottospace/fix-the-thing-2"]);
+    let on = |branch: &str| format!("It works in a worktree of its own there, on the branch ottospace/{branch}.");
+    assert_eq!(said, [on("fix-the-thing-2"), on("fix-the-thing")]);
+    for name in ["fix-the-thing", "fix-the-thing-2"] {
+        let made = w.work.join(".ottospace/worktrees").join(name);
+        assert_eq!(std::fs::read_to_string(made.join("a.txt")).unwrap(), "one\n");
+    }
+    assert_eq!(git(&w.work, &["branch", "--show-current"]), "main");
+    assert_eq!(std::fs::read_to_string(w.work.join("a.txt")).unwrap(), "theirs\n");
+
+    // Listed with who works there; one goes only once its agent ended, and as it was seen.
+    let ask = |conn: &mut Conn, msg: ToWorker| -> (Vec<Tree>, Option<String>) {
+        conn.send(&msg);
+        let said = conn.until(|m| matches!(m, ToMain::Trees { .. }), 20).pop();
+        let Some(ToMain::Trees { mut trees, why }) = said else { panic!("{said:?}") };
+        trees.sort_by(|a, b| a.name.cmp(&b.name));
+        (trees, why)
+    };
+    let drop = |name: &str, changes| ToWorker::DropTree { alias: "app".into(), name: name.into(), changes };
+    stop(&mut conn, "own-0001");
+    std::fs::write(w.work.join(".ottospace/worktrees/fix-the-thing/new.txt"), "new\n").unwrap();
+    let (trees, why) = ask(&mut conn, ToWorker::ReadTrees);
+    let short: Vec<_> = trees.iter().map(|t| (t.name.as_str(), t.busy, t.changes, t.commits)).collect();
+    assert_eq!(short, [("fix-the-thing", false, Some(1), 0), ("fix-the-thing-2", true, Some(0), 0)]);
+    assert_eq!((trees[0].alias.as_str(), trees[0].job.clone()), ("app", Some(JobId("own-0001".into()))));
+    assert_eq!((trees[0].branch.as_deref(), why), (Some("ottospace/fix-the-thing"), None));
+    for (name, changes, said) in
+        [("fix-the-thing-2", 0, "an agent works there"), ("fix-the-thing", 0, "changed"), ("../..", 0, "not there")]
+    {
+        let (trees, why) = ask(&mut conn, drop(name, changes));
+        assert_eq!(trees.len(), 2, "{name}");
+        assert!(why.as_deref().is_some_and(|why| why.contains(said)), "{name}: {why:?}");
+    }
+    let (trees, why) = ask(&mut conn, drop("fix-the-thing", 1));
+    assert_eq!((trees.len(), why), (1, None));
+    assert!(!w.work.join(".ottospace/worktrees/fix-the-thing").exists());
+    // Its agent cannot go on there: it says why.
+    conn.send(&ToWorker::Resume { job: JobId("own-0001".into()) });
+    conn.until(|m| noted(m, "moved or deleted"), 20);
+    stop(&mut conn, "own-0002");
+}
+
 /// A moved task's work: the commits in common, the pack in parts, then its agent in a worktree of its own
 /// with the changes not committed there either. The shared checkout stays as it was.
 #[test]
@@ -1346,6 +1445,7 @@ fn a_moved_tasks_work_lands_in_its_own_worktree() {
         effort: None,
         told: None,
         work,
+        own: None,
     };
     let work = Work { name: "Fix: the thing".into(), commit: commit.clone(), head: head.clone() };
     let refused = |m: &ToMain| matches!(m, ToMain::Rejected { reason: Rejection::Work { .. }, .. });
