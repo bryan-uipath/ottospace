@@ -30,7 +30,7 @@ saved. So a set never saved goes by its nearest: a place may stay empty, a windo
 
 ## Seeing it
 
-Right-click the icon: the map, each window a click places, by its title, and what is left alone. The same core function as the click draws
+Right-click the icon: the map, each window a click places, by its title, and what is not in the layout. The same core function as the click draws
 it. The pointer on a row lights that window.
 
 **The projector** (Bryan: "almost like the sidebar is a projector shining a virtual blueprint with the positions"): while that panel is

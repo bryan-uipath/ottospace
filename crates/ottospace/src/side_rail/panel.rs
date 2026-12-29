@@ -86,7 +86,7 @@ impl Workspace {
             _ if plan.places.is_empty() => "No window open. A click on the icon opens one.",
             _ if plan.saved.is_some() => "A click puts these where you saved them.",
             _ if plan.left.is_empty() => "A click on the icon fills the display.",
-            _ => "Fills the display. Arrange them, then save.",
+            _ => "No layout yet. Arrange windows, then save.",
         };
         let words = div().h(px(MENU_WORDS as f32)).flex_none().px_1().flex().flex_col().gap(px(2.));
         let words = words.child(div().flex_none().h(px(20.)).child(crate::cut_text(name).text_sm()));
@@ -253,7 +253,9 @@ fn left_alone(plan: &Plan) -> Option<impl IntoElement + use<>> {
         lines.push(format!("and {} more", n - named));
     }
     let line = |text| div().h(px(MENU_LEFT as f32)).flex_none().px_1().text_xs().child(crate::cut_text(text));
-    let head = div().h(px(MENU_HEAD as f32)).flex_none().px_1().pt(px(6.)).text_xs().child("Left alone");
+    // Nothing saved, a click places one window: the rest wait for a save.
+    let why = if plan.saved.is_some() { "Not in this layout" } else { "Also open, placed once you save" };
+    let head = div().h(px(MENU_HEAD as f32)).flex_none().px_1().pt(px(6.)).text_xs().child(why);
     let list = div().flex_none().flex().flex_col().text_color(rgb(theme::MUTED));
     (n > 0).then(|| list.child(head).children(lines.into_iter().map(line)))
 }
