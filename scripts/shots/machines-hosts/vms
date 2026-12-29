@@ -15,6 +15,13 @@ case "$*" in *"gh auth login"*)
   echo "! First copy your one-time code: 1A2B-3C4D"
   exec sleep 60 ;;
 esac
+# Open editor: getting the machine ready.
+[ "$1" = edit ] && exec sleep 60
+# Open terminal: a prompt.
+case "$*" in *'{SHELL:-/bin/sh}'*)
+  printf 'me@atlas:~$ ls\napp  web\nme@atlas:~$ '
+  exec sleep 60 ;;
+esac
 # A clone there, held at 45% (the machines-clone scenario).
 case "$*" in *'"$b" clone'*)
   echo "ran: gh repo clone octo/web"

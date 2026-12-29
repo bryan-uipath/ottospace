@@ -1,6 +1,8 @@
 #!/bin/sh
 # A stand-in for gh: logged in; the stack's pull requests, each at its branch's commit, another's.
 # Its threads are the lines of `threads-<number>` beside it: id|side|line|its text in the diff|who|words. A review sent to it is kept beside it, a request a line (`posted`).
+# As GitHub in a busy repository: asked for 100 with their checks, it gives up.
+case "$*" in *"--limit 100 "*statusCheckRollup*) echo 'HTTP 504: 504 Gateway Timeout' >&2; exit 1 ;; esac
 [ "$1" = auth ] && exit 0
 here=$(dirname "$0")
 head() { cat "$here/head-$1"; }

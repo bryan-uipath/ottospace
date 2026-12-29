@@ -9,7 +9,7 @@ use crate::runner::RunnerId;
 
 /// A paired worker, by its pinned key: the shell derives it, so it is the same after a restart.
 /// Below 2^53: a JavaScript client reads it as a number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WorkerId(pub u64);
 
@@ -60,7 +60,10 @@ pub struct Job {
     /// The work it goes on with, moved there first (`Moved`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<Work>,
-    /// The branch that work is on there, as the worker said.
+    /// Names the branch and worktree of its own it asks for there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<String>,
+    /// The branch it is on there, as the worker said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     pub stage: JobState,
@@ -425,10 +428,12 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
@@ -443,10 +448,12 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
@@ -465,6 +472,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostCloned { .. }
             | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }
@@ -481,6 +489,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostCloned { .. }
             | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
+            | Action::TreesSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
             | Action::WorkersRestore { .. }

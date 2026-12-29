@@ -5,12 +5,14 @@
 use serde::{Deserialize, Serialize};
 
 /// The most open pull requests of a repository that are listed.
-pub const MOST_OPEN: usize = 100;
+pub const MOST_OPEN: usize = 1000;
+/// How many of the newest have their checks, review and merge read with them (`with_checks`): GitHub is slow to
+/// say them, and gives up (504) at 100 of a busy repository. As many as its city shows.
+pub const MOST_CHECKED: usize = crate::model::city::MAX_PRS;
 /// Why a client's click opens no pull request: a link opens in the user's browser.
 pub const USERS_ALONE: &str = "only the user opens a pull request";
-/// The most of gh's answer read, in bytes, and the most pull requests kept of a repository.
+/// The most of gh's answer read, in bytes.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
-pub const MAX_PRS: usize = 100;
 /// How often a repository's pull requests are read while the Repos section is open, and at most
 /// how often opening the section reads them again (ms).
 pub const EVERY_MS: u64 = 5 * 60 * 1000;
@@ -131,6 +133,8 @@ pub enum Look {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Checks {
+    /// Not asked for, or gh did not answer: unknown, never "none".
+    NotRead,
     None,
     Passing,
     Running,
@@ -140,6 +144,7 @@ pub enum Checks {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Review {
+    NotRead,
     None,
     Approved,
     ChangesRequested,
@@ -187,6 +192,7 @@ impl Pr {
         let checks = match () {
             _ if failed > 0 => Checks::Failing,
             _ if outcomes.contains(&Outcome::Running) => Checks::Running,
+            _ if self.status_check_rollup.is_none() => Checks::NotRead,
             _ if outcomes.is_empty() => Checks::None,
             _ => Checks::Passing,
         };
@@ -194,6 +200,8 @@ impl Pr {
             Some("APPROVED") => Review::Approved,
             Some("CHANGES_REQUESTED") => Review::ChangesRequested,
             Some("REVIEW_REQUIRED") => Review::Required,
+            // Read with the checks.
+            _ if self.status_check_rollup.is_none() => Review::NotRead,
             _ => Review::None,
         };
         let merge = match (self.mergeable.as_deref(), self.merge_state_status.as_deref()) {
@@ -222,6 +230,7 @@ impl Pr {
         let failing: Vec<String> =
             self.outcomes().filter(|(_, o)| *o == Outcome::Fail).map(|(c, _)| shown(c.name(), 40)).collect();
         let checks = match s.checks {
+            Checks::NotRead => "not read".to_string(),
             Checks::None => "none".to_string(),
             Checks::Passing => "passing".to_string(),
             Checks::Running => "running".to_string(),
@@ -236,6 +245,7 @@ impl Pr {
             }
         };
         let review = match s.review {
+            Review::NotRead => "not read",
             Review::None => "none required",
             Review::Approved => "approved",
             Review::ChangesRequested => "changes requested",
@@ -301,14 +311,50 @@ pub(crate) fn shown(text: &str, most: usize) -> String {
     crate::ax::truncate(text.trim(), most)
 }
 
-/// gh's answer: at most `MAX_PRS` pull requests, or why it does not read.
+/// gh's answer: at most `MOST_OPEN` pull requests, or why it does not read.
 pub fn parse(text: &str) -> Result<Vec<Pr>, String> {
     if text.len() > MAX_BYTES {
         return Err("gh's answer is too long".into());
     }
     let mut prs: Vec<Pr> = serde_json::from_str(text).map_err(|_| "gh's answer does not read".to_string())?;
-    prs.truncate(MAX_PRS);
+    prs.truncate(MOST_OPEN);
     Ok(prs)
+}
+
+/// `open` with each one's checks, review and merge, from a read of those (`checked`), by number.
+pub fn with_checks(open: &mut [Pr], checked: &[Pr]) {
+    for read in checked {
+        if let Some(pr) = open.iter_mut().find(|pr| pr.number == read.number) {
+            (pr.mergeable, pr.merge_state_status) = (read.mergeable.clone(), read.merge_state_status.clone());
+            pr.review_decision = read.review_decision.clone();
+            // Read, and none: not the unread's `None`.
+            pr.status_check_rollup = Some(read.status_check_rollup.clone().unwrap_or_default());
+        }
+    }
+}
+
+/// The checks to show: those read `now`, and of the `last` ones each whose read `failed`, open at the same commit
+/// still. One no longer read (past the newest, its checkout gone) goes: old checks are not said as today's.
+pub fn checks_kept(last: &[Pr], mut now: Vec<Pr>, open: &[Pr], failed: impl Fn(&Pr) -> bool) -> Vec<Pr> {
+    let same = |old: &Pr| open.iter().any(|pr| pr.number == old.number && pr.head_ref_oid == old.head_ref_oid);
+    let kept = last.iter().filter(|old| failed(old) && same(old) && !now.iter().any(|pr| pr.number == old.number));
+    let kept: Vec<Pr> = kept.cloned().collect();
+    now.extend(kept);
+    now
+}
+
+/// The branches on GitHub of `branches`' own pull requests that are not among those `checked`: a worktree's shows
+/// its checks however old it is. By git's names, never gh's.
+pub fn unchecked(open: &[Pr], branches: &[Branch], checked: &[Pr]) -> Vec<String> {
+    let mut names: Vec<String> = (branches.iter())
+        .filter_map(|branch| {
+            let pr = pick(open, branch).filter(|pr| !checked.iter().any(|read| read.number == pr.number))?;
+            if ours(pr, branch) { Some(branch.name.clone()) } else { branch.upstream.clone() }
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// `open` with who opened each and its files, from a read of those alone (`files`), by number.
@@ -586,6 +632,43 @@ mod tests {
     }
 
     #[test]
+    fn a_checkouts_own_pull_request_has_its_checks_however_old() {
+        let at = |number, head: &str, oid: &str| Pr {
+            number,
+            head_ref_name: Some(head.into()),
+            head_ref_oid: Some(oid.into()),
+            head_repository_owner: Some(Login { login: "o".into() }),
+            head_repository: Some(Named { name: "app".into() }),
+            ..Pr::default()
+        };
+        let mut open = vec![at(900, "new", "a"), at(12, "old", "b"), at(11, "me/fix", "c"), at(10, "nobodys", "d")];
+        let on = |name: &str, upstream: Option<&str>, oid: &str| Branch {
+            name: name.into(),
+            slug: Some("o/app".into()),
+            upstream: upstream.map(String::from),
+            oid: Some(oid.into()),
+            ..Branch::default()
+        };
+        let branches =
+            [on("new", None, "a"), on("old", None, "b"), on("robin", Some("me/fix"), "c"), on("none", None, "e")];
+        let newest = vec![at(900, "new", "a")];
+        assert_eq!(unchecked(&open, &branches, &newest), ["me/fix", "old"]);
+        let read = Pr { status_check_rollup: Some(vec![run("COMPLETED", Some("FAILURE"))]), ..at(12, "old", "b") };
+        // Of the last ones: a failed read's stays, not another commit's, nor one no longer asked for.
+        let last = [read, at(11, "me/fix", "before"), at(10, "nobodys", "d"), at(9, "shut", "f")];
+        let failed = |pr: &Pr| pr.number != 10;
+        let kept = checks_kept(&last, newest.clone(), &open, failed);
+        assert_eq!(kept.iter().map(|pr| pr.number).collect::<Vec<_>>(), [900, 12]);
+        assert_eq!(checks_kept(&last, vec![at(12, "old", "b")], &open, failed).len(), 1, "read again: the new one");
+        with_checks(&mut open, &kept);
+        assert_eq!(open[1].summary().look, Look::Failing);
+        let said: Vec<String> = open.iter().map(|pr| pr.card().checks).collect();
+        assert_eq!(said, ["none", "failing: ci", "not read", "not read"]);
+        let unread = open[2].summary();
+        assert_eq!((unread.checks, unread.review, unread.look), (Checks::NotRead, Review::NotRead, Look::Open));
+    }
+
+    #[test]
     fn the_rows_mark_goes_by_precedence() {
         let pass = || vec![run("COMPLETED", Some("SUCCESS"))];
         let fail = || vec![run("COMPLETED", Some("SUCCESS")), run("COMPLETED", Some("FAILURE"))];
@@ -671,8 +754,8 @@ mod tests {
         assert_eq!(prs[0].summary().look, Look::Draft);
         assert!(parse("not json").is_err());
         assert!(parse(&" ".repeat(MAX_BYTES + 1)).is_err());
-        let many = format!("[{}]", vec![r#"{"number":1}"#; MAX_PRS + 5].join(","));
-        assert_eq!(parse(&many).unwrap().len(), MAX_PRS);
+        let many = format!("[{}]", vec![r#"{"number":1}"#; MOST_OPEN + 5].join(","));
+        assert_eq!(parse(&many).unwrap().len(), MOST_OPEN);
     }
 
     #[test]

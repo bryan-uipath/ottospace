@@ -23,7 +23,7 @@
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
   const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
   const headBox = document.getElementById("head");
-  const noteBox = document.getElementById("dnote"), asksBox = document.getElementById("asks");
+  const asksBox = document.getElementById("asks");
   const slipBox = document.getElementById("slip");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
@@ -529,24 +529,12 @@
     return el("div");
   }
 
-  // ---- A dispatcher's ask: its Send, Drop and Undo; one that only arranged is a line under the rows (`note`) ----
+  // ---- A dispatcher's ask: its Send and Drop ----
 
   // The answers whose mark was drawn: it plays once, as it lands.
   const sealed = new Set();
   const dispatchCtl = (e, d, act) => { e.dataset.dispatch = act; e.dataset.dask = d; return ctl(e, "chat-dispatch:" + key + ":" + act); };
-  function drawPre(p) {
-    noteBox.textContent = "";
-    if (p && p.note) {
-      const n = el("div", "rule said");
-      const s = el("span");
-      s.appendChild(el("b", null, "↳ "));
-      s.appendChild(document.createTextNode(p.note.text));
-      if (p.note.undo) { s.appendChild(document.createTextNode(" ")); s.appendChild(dispatchCtl(el("button", "act undo", p.note.undo), p.note.id, p.note.undo.toLowerCase())); }
-      n.appendChild(s);
-      noteBox.appendChild(n);
-    }
-  }
-  for (const box of [stream, noteBox]) box.addEventListener("mousedown", e => {
+  stream.addEventListener("mousedown", e => {
     const t = e.button === 0 && e.target.closest("[data-dispatch]");
     if (!t) return;
     e.preventDefault();
@@ -695,13 +683,12 @@
       f.appendChild(slipCtl(b, s, name));
     };
     const hint = (key, label) => { const h = el("span", "keyhint"); h.appendChild(el("kbd", null, key)); h.appendChild(document.createTextNode(" " + label)); f.appendChild(h); };
-    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act("Start here", "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
+    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act(s.stay, "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
     for (const [task, name] of s.choices) act(name, "pick-" + task);
     if (s.offers.includes("open")) act("Open", "open");
     if (s.offers.includes("undo")) act("Undo", "undo");
-    if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !s.choices.length);
+    if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !asking && !s.choices.length);
     if (!held && s.offers.includes("task")) act("Make it a task", "task", keys.go);
-    if (asking) act("Finish in background", "later");
     if (listening && keys.go) hint(keys.go, "ask");
     if (!held) act(listening || asking ? "Cancel" : "Close", "esc", keys.close);
     if (!listening && !asking) f.appendChild(slipLife(s)[0]);
@@ -932,7 +919,7 @@
   // The model's or effort's chip menu (mockup §8.4), opened upward over the transcript: nothing
   // moves. The one it runs on checked, the one picked for the next turn said, when a pick takes effect.
   function menuEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     const h = el("div", "h");
     h.appendChild(el("span", null, m.head));
     d.appendChild(h);
@@ -959,7 +946,7 @@
 
   // The composer's @ list (`foot.mention`), upward as the model menu: each agent's dot, name, what it runs.
   function mentionEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     m.rows.forEach((r, n) => {
       const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "talk:mention:" + n);
       i.dataset.mention = n;
@@ -1415,7 +1402,7 @@
       mid.appendChild(more);
     }
     row.appendChild(mid);
-    if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
+    if (f.start) { const b = ctl(el("span", "start" + (t.waits ? " quiet" : ""), f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
     // A line that calls several agents: what each step does.
     if (t.call) {
       const steps = inset.appendChild(ctl(el("div", "rounds"), "compose-call"));
@@ -1424,6 +1411,18 @@
     inset.appendChild(row);
     c.appendChild(inset);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
+    // No room here: what ↵ does, and the machine that would start it now.
+    if (t.waits) {
+      const w = el("div", "boxwaits");
+      w.appendChild(el("span", "w", t.waits.line));
+      if (t.waits.on) {
+        const b = ctl(el("span", "there"), "compose-there");
+        b.appendChild(el("span", "dot")); b.appendChild(el("span", "n", "Start on " + t.waits.on)); b.appendChild(el("kbd", null, "⌃↵"));
+        b.dataset.there = t.waits.on; b.title = "Starts it on " + t.waits.on + ", which takes no place here";
+        w.appendChild(b);
+      }
+      c.appendChild(w);
+    }
     // Each dropdown: what ↵ uses, muted while the default; those with no room behind "…" (`fitBox`).
     const picks = ctl(el("div", "picks"), "compose-tags");
     for (const p of t.picks) {
@@ -2082,7 +2081,7 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; slipBox.textContent = ""; noteBox.textContent = ""; asksBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; slipBox.textContent = ""; asksBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -2181,7 +2180,6 @@
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch || patch.proof_thumbs) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
-    if ("pre" in patch) drawPre(patch.pre);
     if ("asks" in patch) drawAsks(patch.asks);
     if ("slip" in patch) drawSlip(patch.slip);
     const anchored = kept && rows.get(anchor.id);
@@ -2241,7 +2239,7 @@
       placeTip();
       const clip = scroll.getBoundingClientRect();
       // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
-      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...(asksBox.firstChild ? [asksBox, ...asksBox.querySelectorAll("[data-control]")] : []), ...foot.querySelectorAll("[data-control]"), latestEl];
+      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...(asksBox.firstChild ? [asksBox, ...asksBox.querySelectorAll("[data-control]")] : []), ...foot.querySelectorAll("[data-control]"), latestEl];
       for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
@@ -2346,7 +2344,8 @@
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
-    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]");
+    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]"), th = t.closest("[data-there]");
+    if (th) { e.preventDefault(); return post({ t: "there", on: th.dataset.there }); }
     if (act || q || b || cp || o || img || c || k || mi || mn || mo || ov || tg || ch) e.preventDefault();
     const ln = t.closest("a[data-link]");
     if (ln) { e.preventDefault(); return askLink(ln, { cmd: e.metaKey }); }

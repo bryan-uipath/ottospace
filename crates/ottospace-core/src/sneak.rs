@@ -59,6 +59,7 @@ pub fn in_compose(id: &str) -> bool {
         "compose-comment",
         "compose-sheet",
         "compose-start",
+        "compose-there",
         "compose-switch",
         "compose-folder-clear",
         "page-reload:box",
@@ -376,6 +377,7 @@ mod tests {
             "compose-image:0",
             "compose-folder-clear",
             "compose-switch",
+            "compose-there",
         ];
         assert!(box_ids.iter().all(|id| in_compose(id)));
         // `p1` is an example, not a control; a chat's image is no box's.

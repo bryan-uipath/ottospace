@@ -1041,6 +1041,8 @@ impl Model {
             | Kind::Inspector { .. }
             // Restored as an empty pane: it draws the same city, with its hints.
             | Kind::City => RecordKind::Empty,
+            // On a machine: a shell of this Mac's is not it.
+            Kind::Terminal if self.shell_host(pane.id).is_some() => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));
@@ -1063,7 +1065,7 @@ impl Model {
         };
         // Where the shell is now, as the shell crate read it; else where it started.
         let now = cwds.iter().find(|(id, _)| *id == pane.id).map(|(_, cwd)| cwd.clone());
-        let cwd = now.or_else(|| pane.cwd.clone()).filter(|_| pane.kind == Kind::Terminal);
+        let cwd = now.or_else(|| pane.cwd.clone()).filter(|_| kind == RecordKind::Terminal);
         // A web page's address, on disk alone (never in the state): an empty pane's `web`, which a
         // build without web panes reads as an empty pane. None known (a new pane's): none.
         let (web, profile) = match &pane.kind {

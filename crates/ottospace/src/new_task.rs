@@ -38,7 +38,7 @@ pub fn tag_color(mark: char) -> theme::Token {
 const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires until you arm it.";
 impl Workspace {
     /// The box's keys. ↵ takes the dropdown's highlighted row, else adds the task and starts
-    /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌥⌘N switches between this checkout
+    /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌃↵, while it would wait here, starts it on the machine offered; ⌥⌘N switches between this checkout
     /// and a new worktree, where offered; Tab takes a row; ↑ ↓ (⌃P ⌃N) move over a list's rows while one shows, else a
     /// row of the text; ⌃G edits the line in the user's editor; Esc closes the dropdown,
     /// then the box. The rest edit the line. ⌘ shortcuts the line does not use
@@ -61,6 +61,8 @@ impl Workspace {
                 let edit = ottospace_core::edit::Edit::Replace { range: None, text: "\n".into() };
                 Action::FieldEdit { edit }
             }
+            // No room here: on the machine the box offers. Else as ↵.
+            "enter" if m.control => Action::ComposeThere,
             "enter" => Action::ComposeEnter,
             // Held down, Esc is one press: its repeat must not answer the draft's "Discard?".
             "escape" if event.is_held => return cx.stop_propagation(),

@@ -457,20 +457,19 @@ mod tests {
         assert_eq!(effects, [Effect::WriteSetting { key: "terminal".into(), value }]);
     }
 
-    /// Moved to the background while it waits, its setting and its close wait for a yes there too.
+    /// Its setting and its close wait for a yes.
     #[test]
-    fn a_moved_ask_writes_and_closes_nothing_unasked() {
+    fn an_ask_writes_and_closes_nothing_unasked() {
         for answer in [r#"{"do":"setting","key":"hide_dock","value":true}"#, r#"{"do":"command","id":"close_pane"}"#] {
             let mut m = with("{}");
             m.update(Action::AskBarSubmit { text: "made-up words".into() }.sent_by(Origin::User));
-            m.update(Action::AskBarLater.sent_by(Origin::User));
             let effects = m.update(
                 Action::AskBarRouted { id: 1, answer: Ok(answer.into()), given: Default::default() }
                     .sent_by(Origin::System),
             );
             let done = |e: &Effect| matches!(e, Effect::WriteSetting { .. } | Effect::RunCommand { .. });
             assert!(!effects.iter().any(done), "{effects:?}");
-            assert!(m.dispatches[0].proposal.is_some(), "{answer}");
+            assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()), "{answer}");
         }
     }
 
@@ -538,6 +537,8 @@ mod tests {
             "features",
             "dispatcher",
             "desktop_grants",
+            "language_repos",
+            "editor.language_servers",
             "remote",
             "city_exclude",
             "nope",

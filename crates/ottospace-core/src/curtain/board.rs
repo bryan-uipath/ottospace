@@ -2,15 +2,16 @@
 //! lists them. `agents --all` is typed, its cursor goes, the rows come one by one, and the one cursor left
 //! blinks at the repository whose city shows. The decisions are here; the shell draws them.
 
-use super::face;
+use super::{Count, face};
 use crate::model::Model;
+use crate::repos::Repo;
 
 /// What is typed over the rows.
 pub const COMMAND: &str = "agents --all";
 /// The rows on a display: more are in pages, the page of the city's repository shown.
 pub const ROWS: usize = 8;
 /// The most agents a row draws a block each for.
-pub const BLOCKS: usize = 14;
+pub const BLOCKS: usize = 12;
 const TYPE_AT: u64 = 500;
 const KEY_MS: u64 = 70;
 /// From the last letter to the first row, and from a row to the next.
@@ -19,29 +20,33 @@ const ROW_MS: u64 = 110;
 /// The cursor is on this long, then off.
 pub const BLINK_MS: u64 = 530;
 
-/// A repository with an agent: its folder, its agents at work and those that wait.
+/// A repository with an agent, its agents counted; last, those in no listed repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
-    pub dir: String,
-    pub working: usize,
-    pub needs_you: usize,
+    /// Its folder. None: no listed repository.
+    pub dir: Option<String>,
+    pub count: Count,
     /// Its city is the one that shows.
     pub here: bool,
 }
 
 impl Row {
-    /// Its blocks: agents at work, then those that wait, `BLOCKS` in all; one that waits is never left out
-    /// for one at work.
-    pub fn blocks(&self) -> (usize, usize) {
-        let needs = self.needs_you.min(BLOCKS);
-        (self.working.min(BLOCKS - needs), needs)
+    /// Its blocks, `BLOCKS` in all: one that needs you is never left out for one at work, nor that for
+    /// one that waits.
+    pub fn blocks(&self) -> Count {
+        let needs_you = self.count.needs_you.min(BLOCKS);
+        let working = self.count.working.min(BLOCKS - needs_you);
+        Count { working, waiting: self.count.waiting.min(BLOCKS - needs_you - working), needs_you }
     }
 }
 
-/// The rows that show, of `rows`: the page the city's repository is on.
-pub fn page(rows: &[Row]) -> &[Row] {
-    let on = rows.iter().position(|row| row.here).unwrap_or(0) / ROWS;
-    rows.chunks(ROWS).nth(on).unwrap_or_default()
+/// The rows that show, of `rows`: the page the city's repository is on, and on each the one of no repository
+/// (no city comes to it).
+pub fn page(rows: &[Row]) -> Vec<&Row> {
+    let (listed, none): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|row| row.dir.is_some());
+    let most = ROWS - none.len().min(1);
+    let on = listed.iter().position(|row| row.here).unwrap_or(0) / most;
+    listed.chunks(most).nth(on).unwrap_or_default().iter().copied().chain(none).collect()
 }
 
 /// The board at a moment.
@@ -99,15 +104,13 @@ pub fn wake(since: u64, turn: u64, now: u64, still: bool) -> Option<u64> {
 
 impl Model {
     /// Every listed repository with an agent, in Repos' order, and `city`'s (whose city shows) even as its
-    /// last one stops.
+    /// last one stops. Then those in none, so the rows add up to the status bar's.
     pub fn curtain_board(&self, city: &str) -> Vec<Row> {
-        let row = |dir: &str| {
-            let shown = self.curtain_counted(dir);
-            let (working, needs_you, here) = (shown.working, shown.needs_you, dir == city);
-            Row { dir: dir.into(), working, needs_you, here }
-        };
-        let rows = self.repos.iter().map(|repo| row(&repo.path));
-        rows.filter(|row| row.here || (row.working, row.needs_you) != (0, 0)).collect()
+        let tally = self.curtain_tally();
+        let row = |(repo, count): (&Repo, Count)| Row { dir: Some(repo.path.clone()), count, here: repo.path == city };
+        let rows = self.repos.iter().zip(tally.repos).map(row);
+        let rows = rows.chain([Row { dir: None, count: tally.elsewhere, here: false }]);
+        rows.filter(|row| row.here || row.count != Count::default()).collect()
     }
 }
 
@@ -115,8 +118,12 @@ impl Model {
 mod tests {
     use super::*;
 
+    fn count(working: usize, waiting: usize, needs_you: usize) -> Count {
+        Count { working, waiting, needs_you }
+    }
+
     fn row(at: usize, here: bool) -> Row {
-        Row { dir: format!("/code/{at}"), working: 1, needs_you: 0, here }
+        Row { dir: Some(format!("/code/{at}")), count: count(1, 0, 0), here }
     }
 
     #[test]
@@ -151,7 +158,12 @@ mod tests {
         assert_eq!(page(&rows).len(), 3);
         assert_eq!(page(&rows[..ROWS]).len(), ROWS);
         assert!(page(&[]).is_empty());
-        assert_eq!(Row { working: 40, needs_you: 2, ..row(0, true) }.blocks(), (BLOCKS - 2, 2));
-        assert_eq!(Row { working: 3, needs_you: 40, ..row(0, true) }.blocks(), (0, BLOCKS));
+        let none = Row { dir: None, ..row(0, false) };
+        let full: Vec<Row> = (0..ROWS).map(|at| row(at, at == 0)).chain([none.clone()]).collect();
+        assert_eq!((page(&full).len(), page(&full).last()), (ROWS, Some(&&none)), "on every page");
+        let blocks = |n: Count| Row { count: n, ..row(0, true) }.blocks();
+        assert_eq!(blocks(count(40, 5, 2)), count(BLOCKS - 2, 0, 2));
+        assert_eq!(blocks(count(3, 40, 2)), count(3, BLOCKS - 5, 2));
+        assert_eq!(blocks(count(3, 5, 40)), count(0, 0, BLOCKS));
     }
 }

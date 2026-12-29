@@ -173,6 +173,9 @@ pub struct TaskRow {
     pub glyph: Glyph,
     /// The worktree it works in, while its workspace's tasks work in more than one (`app-2`).
     pub worktree: Option<String>,
+    /// The machine it is on, in place of `worktree`; none: this Mac.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     /// Its heavy work runs slower, or at full speed by the user's push (`full_speed`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pace: Option<crate::full_speed::Pace>,
@@ -880,7 +883,7 @@ pub fn material_file(id: TaskId, file: &str) -> Option<(&str, u32)> {
     materials_dir(id, word).map(|_| (dir, number.parse().ok())).and_then(|(dir, n)| Some((dir, n?)))
 }
 
-fn default_priority() -> u8 {
+pub(crate) fn default_priority() -> u8 {
     3
 }
 
@@ -1372,7 +1375,7 @@ impl Tasks {
         }
     }
 
-    /// The dispatcher's (an ask moved into it), not yet done: listed under Dispatcher.
+    /// The dispatcher's (an ask kept in it), not yet done: listed under Dispatcher.
     pub fn mark_dispatched(&mut self, id: TaskId) {
         if let Some(task) = self.get_mut(id) {
             task.dispatched = true;
@@ -1701,14 +1704,6 @@ impl Tasks {
     pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.get_mut(id) {
             task.put_later(Some(Later::back_at(until)));
-        }
-    }
-
-    /// A device's or the dispatcher's snooze taken back: woken only while it is still the one that
-    /// ends at `until`. No move of the user's, so their Undo stays theirs.
-    pub fn wake_unsaid(&mut self, id: TaskId, until: u64) {
-        if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() == Some(until)) {
-            task.unsnooze();
         }
     }
 

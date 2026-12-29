@@ -10,16 +10,17 @@ use std::net::{Shutdown, TcpStream};
 use std::os::fd::AsRawFd;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ottospace_agents::driver::Driver;
+use ottospace_agents::driver::{Driver, lock};
 use ottospace_agents::{self as agents, Input, Process};
 use ottospace_core::activity::Station;
+use ottospace_core::paths::inside;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::workers::HOME_ALIAS;
 use ottospace_link::frame::Decoder;
@@ -44,7 +45,7 @@ use crate::home::{self, Home};
 use crate::journal::Journal;
 use crate::keys::Store;
 use crate::load::{self, Load};
-use crate::moves::{Move, Stage};
+use crate::moves::{Making, Move, Stage};
 use crate::paths;
 use crate::signin;
 #[cfg(unix)]
@@ -70,6 +71,12 @@ const NO_REPOSITORY: &str = "it works in the home folder there, not in a reposit
 /// Whether a main's list of commits is one.
 fn offerable(commits: &[String]) -> bool {
     commits.len() <= msg::MAX_OFFER && commits.iter().all(|id| ottospace_core::review::commit_id(id))
+}
+
+/// The folder of the worktree `name` in the shared `path`, as `Job::cwd` says it.
+fn tree_at(path: &str, name: &str) -> String {
+    let at = land::rel(name).split('/').fold(PathBuf::from(path), |at, part| at.join(part));
+    at.to_string_lossy().into_owned()
 }
 
 /// A landed worktree no job began in, taken away. On a thread: git may take a while.
@@ -123,6 +130,14 @@ pub(crate) enum In {
         n: u64,
         found: Result<Vec<String>, String>,
     },
+    /// A new task's own worktree is made in `path`, the shared folder, or why not.
+    Made {
+        main: Key,
+        job: JobId,
+        n: u64,
+        path: String,
+        dir: Result<String, String>,
+    },
     /// Move `n`'s work landed (its folder, from `path`, the shared one), or not.
     Landed {
         main: Key,
@@ -135,6 +150,12 @@ pub(crate) enum In {
         main: Key,
         n: u64,
         work: Result<(Snapshot, Vec<u8>, usize), String>,
+    },
+    /// The worktrees in each shared folder (alias, path), and why the one asked to go stayed.
+    Trees {
+        main: Key,
+        found: Vec<(String, String, land::Found)>,
+        why: Option<String>,
     },
 }
 
@@ -203,6 +224,10 @@ struct Worker<'h> {
     /// Each main's task moving here, one at a time, and how many there were.
     moves: BTreeMap<Key, Move>,
     moved: u64,
+    /// New tasks' own worktrees being made.
+    making: BTreeMap<(Key, JobId), Making>,
+    /// Mains whose worktrees are read on a thread, one at a time each, and the folder one removes first.
+    reading: BTreeMap<Key, Option<String>>,
     /// The lifeline's read end, put on each guard's fd 3. Its write end is held, never written.
     #[cfg_attr(windows, allow(dead_code, reason = "Windows has no lifeline: the Job Object is it"))]
     lifeline: Lifeline,
@@ -300,6 +325,8 @@ impl<'h> Worker<'h> {
             live: BTreeMap::new(),
             conns: BTreeMap::new(),
             moves: BTreeMap::new(),
+            making: BTreeMap::new(),
+            reading: BTreeMap::new(),
             moved: 0,
             lifeline,
             nonce: home::random(),
@@ -349,10 +376,6 @@ impl<'h> Worker<'h> {
         let locked = (self.screen)();
         self.lock_changed(locked);
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The runner CLIs on this machine's `PATH`, by program name.
@@ -593,7 +616,9 @@ impl Worker<'_> {
                 }
             }
             In::Landed { main, n, path, dir } => self.landed(main, n, path, dir),
+            In::Made { main, job, n, path, dir } => self.made(main, job, n, path, dir),
             In::Taken { main, n, work } => self.taken(main, n, work),
+            In::Trees { main, found, why } => self.said_trees(main, found, why),
             In::Control(req, reply) => {
                 let _ = reply.send(self.control(req));
             }
@@ -687,8 +712,8 @@ impl Worker<'_> {
         let now = home::now();
         match msg {
             ToWorker::Welcome { .. } => {}
-            ToWorker::Start { job, runner, model, alias, mode, prompt, policy_rev, effort, told, work } => {
-                let spec = Spec { runner, model, alias, mode, prompt, policy_rev, effort, told, work };
+            ToWorker::Start { job, runner, model, alias, mode, prompt, policy_rev, effort, told, work, own } => {
+                let spec = Spec { runner, model, alias, mode, prompt, policy_rev, effort, told, work, own };
                 self.start(main, job, spec);
             }
             ToWorker::Offer { job, alias, policy_rev, commits } => self.offered(main, job, &alias, policy_rev, commits),
@@ -730,6 +755,11 @@ impl Worker<'_> {
                 }
                 self.input(main, &job, Input::ReadLimits);
             }
+            ToWorker::ReadTrees => self.read_trees(main, None, None),
+            ToWorker::DropTree { alias, name, changes } => match self.droppable(main, &alias, &name) {
+                Ok((path, cwd)) => self.read_trees(main, Some((path, name, changes, cwd)), None),
+                Err(why) => self.read_trees(main, None, Some(why)),
+            },
             ToWorker::Interrupt { job } => self.input(main, &job, Input::Interrupt),
             ToWorker::Stop { job } => {
                 self.stop(main, &job);
@@ -839,12 +869,129 @@ impl Worker<'_> {
         match stopped {
             true => self.reject(main, job.clone(), Rejection::Work { why: "stopped before it started".into() }),
             // Every check of a `Start` again: the policy may have changed meanwhile.
-            false => self.start_in(main, job.clone(), *spec, Some((path.clone(), dir.clone()))),
+            false => self.start_in(main, job.clone(), *spec, Some((path.clone(), Some(dir.clone())))),
         }
         match self.jobs.get(&main, &job) {
             Some(_) => self.send(main, &ToMain::Landed { job, branch: land::branch_at(&dir) }),
             None => discard(path, dir),
         }
+    }
+
+    /// A new task's worktree is made: the job starts there, or in the shared folder if none could be. Which is
+    /// said as one of its events, so again after a lost connection.
+    fn made(&mut self, main: Key, job: JobId, n: u64, path: String, dir: Result<String, String>) {
+        let key = (main, job.clone());
+        // Another number, or none: its main was removed meanwhile.
+        let ours = self.making.get(&key).is_some_and(|m| m.n == n);
+        let Some(Making { spec, stopped, .. }) = ours.then(|| self.making.remove(&key)).flatten() else {
+            return dir.into_iter().for_each(|dir| discard(path.clone(), dir));
+        };
+        if stopped {
+            // Kept as ended: the same `Start` again never runs it.
+            if self.accept(main, job.clone(), spec, path.clone(), None) {
+                self.not_started(main, job, false, "stopped before it started");
+            }
+        } else {
+            // Every check of a `Start` again: the policy may have changed meanwhile.
+            self.start_in(main, job.clone(), spec, Some((path.clone(), dir.clone().ok())));
+            if self.live.get(&key).is_some_and(|live| live.driver.is_some()) {
+                let text = match &dir {
+                    Ok(dir) => {
+                        let branch = land::branch_at(dir);
+                        self.send(main, &ToMain::Landed { job: job.clone(), branch: branch.clone() });
+                        format!("It works in a worktree of its own there, on the branch {branch}.")
+                    }
+                    Err(why) => format!("It works in the shared folder itself, with no worktree of its own: {why}."),
+                };
+                return self.emit(main, &job, msg::Event::Note { text });
+            }
+        }
+        // It never began.
+        dir.into_iter().for_each(|dir| discard(path.clone(), dir));
+    }
+
+    /// The folder of the worktree `name`, and the shared one it is in, if it may go now.
+    fn droppable(&self, main: Key, alias: &str, name: &str) -> Result<(String, String), String> {
+        let folder = self.policy.folder(alias).filter(|f| f.alias != HOME_ALIAS).ok_or("its folder is not shared")?;
+        if !folder.write {
+            return Err(READ_ONLY.into());
+        }
+        if !still_granted(&folder.path) || !self.home.may_grant(&folder.path) {
+            return Err("that folder was moved or deleted there".into());
+        }
+        if self.making.values().any(|m| m.spec.alias.eq_ignore_ascii_case(alias)) {
+            return Err("a task is starting there: try again".into());
+        }
+        if self.moves.values().any(|m| m.path == folder.path && matches!(m.stage, Stage::Landing { .. })) {
+            return Err("a task is landing there: try again".into());
+        }
+        if self.anothers(main, &folder.path, name) {
+            return Err("it is another main's".into());
+        }
+        let cwd = tree_at(&folder.path, name);
+        if self.works_in(&cwd) {
+            return Err("an agent works there".into());
+        }
+        let there = |(main, on): (&Key, &Move)| self.jobs.get(main, &on.job).is_some_and(|j| j.cwd() == cwd);
+        if self.moves.iter().any(there) {
+            return Err("its work is on its way back: try again".into());
+        }
+        Ok((folder.path.clone(), cwd))
+    }
+
+    /// Whether the worktree `name` in `path` was last another paired main's.
+    fn anothers(&self, main: Key, path: &str, name: &str) -> bool {
+        let last = self.jobs.last_in(path, &land::rel(name));
+        last.is_some_and(|j| j.main != main && lock(&self.shared).mains.contains_key(&j.main))
+    }
+
+    /// Whether an agent works in the folder `at`, by whichever shared folder it came.
+    fn works_in(&self, at: &str) -> bool {
+        self.jobs.running().any(|j| inside(at, &j.cwd()))
+    }
+
+    /// Its worktrees read on a thread, one removed first (its shared folder, name, changes and own folder).
+    /// Asked again meanwhile: the answer on its way is the answer.
+    fn read_trees(&mut self, main: Key, gone: Option<(String, String, u32, String)>, why: Option<String>) {
+        if self.reading.contains_key(&main) {
+            return;
+        }
+        let folders = self.policy.folders.iter().filter(|f| still_granted(&f.path) && self.home.may_grant(&f.path));
+        let skip = |path: &str| {
+            let name = |dir: &String| dir.rsplit('/').next().is_some_and(|name| self.anothers(main, path, name));
+            self.jobs.dirs(path).into_iter().filter(name).collect::<Vec<String>>()
+        };
+        let folders: Vec<_> = folders.map(|f| (f.alias.clone(), f.path.clone(), skip(&f.path))).collect();
+        self.reading.insert(main, gone.as_ref().map(|(.., cwd)| cwd.clone()));
+        let tx = self.tx.clone();
+        let read = std::thread::Builder::new().spawn(move || {
+            let gone = gone.and_then(|(path, name, changes, _)| land::remove(Path::new(&path), &name, changes).err());
+            let mut found = Vec::new();
+            for (alias, path, skip) in folders {
+                let made = land::made(Path::new(&path), &skip, msg::MAX_TREES - found.len());
+                found.extend(made.into_iter().map(|tree| (alias.clone(), path.clone(), tree)));
+            }
+            let _ = tx.send(In::Trees { main, found, why: why.or(gone) });
+        });
+        if let Err(e) = read {
+            self.reading.remove(&main);
+            self.send(main, &ToMain::Trees { trees: Vec::new(), why: Some(e.to_string()) });
+        }
+    }
+
+    /// Said to `main`, another paired main's left out.
+    fn said_trees(&mut self, main: Key, found: Vec<(String, String, land::Found)>, why: Option<String>) {
+        self.reading.remove(&main);
+        let mut trees = Vec::new();
+        for (alias, path, land::Found { name, branch, changes, commits }) in found {
+            if self.anothers(main, &path, &name) {
+                continue;
+            }
+            let busy = self.works_in(&tree_at(&path, &name));
+            let job = self.jobs.last_in(&path, &land::rel(&name)).filter(|j| j.main == main).map(|j| j.id.clone());
+            trees.push(msg::Tree { alias, name, branch, job, busy, changes, commits });
+        }
+        self.send(main, &ToMain::Trees { trees, why });
     }
 
     /// `main` asks for `job`'s move: one half sent either way gives way, said if it was another's.
@@ -991,20 +1138,21 @@ impl Worker<'_> {
     }
 
     fn start(&mut self, main: Key, job: JobId, spec: Spec) {
-        // Its work is landing: it starts once it has. Another's under its id is refused, as below.
-        if let Some(Move { job: of, stage: Stage::Landing { spec: landing, .. }, .. }) = self.moves.get(&main)
-            && *of == job
-        {
-            return match **landing == spec {
-                true => {}
-                false => self.reject(main, job, Rejection::Conflict),
-            };
+        // Its worktree is on its way: it starts once it is there. Another under its id is refused, as below.
+        let pending = match self.moves.get(&main) {
+            Some(Move { job: of, stage: Stage::Landing { spec, .. }, .. }) if *of == job => Some(&**spec),
+            _ => self.making.get(&(main, job.clone())).map(|making| &making.spec),
+        };
+        match pending.map(|pending| *pending == spec) {
+            Some(true) => return,
+            Some(false) => return self.reject(main, job, Rejection::Conflict),
+            None => {}
         }
         self.start_in(main, job, spec, None);
     }
 
-    /// `landed`: a moved task's work, in this shared folder and the worktree made in it.
-    fn start_in(&mut self, main: Key, job: JobId, spec: Spec, landed: Option<(String, String)>) {
+    /// `landed`: this shared folder, and the worktree made in it for the job (none could be: it works in the folder).
+    fn start_in(&mut self, main: Key, job: JobId, spec: Spec, landed: Option<(String, Option<String>)>) {
         // A retry (its `Accepted` lost) gets the job's status, whatever the policy says now.
         if let Some(j) = self.jobs.get(&main, &job) {
             return match (j.spec == spec, j.state) {
@@ -1031,10 +1179,14 @@ impl Worker<'_> {
             return self.reject(main, job, no(READ_ONLY));
         }
         let dir = match (&spec.work, landed) {
-            (None, _) => None,
             // The alias names another folder since: what landed is not in it.
-            (Some(_), Some((at, _))) if at != path => return self.reject(main, job, Rejection::Stale),
-            (Some(_), Some((_, dir))) => Some(dir),
+            (_, Some((at, _))) if at != path => return self.reject(main, job, Rejection::Stale),
+            (_, Some((_, dir))) => dir,
+            // A folder no longer as granted: `launch` says so, and no git runs there.
+            (None, None) => match spec.own.clone().filter(|_| spec.alias != HOME_ALIAS && still_granted(&path)) {
+                Some(name) if self.home.may_grant(&path) => return self.make(main, job, spec, path, name),
+                _ => None,
+            },
             (Some(work), None) => {
                 // Only into the folder its commits were asked of.
                 let n = match self.moves.get(&main) {
@@ -1048,9 +1200,9 @@ impl Worker<'_> {
                 let Some(pack) = pack else {
                     return self.reject(main, job, no("its work did not arrive whole"));
                 };
-                let (tx, work, at) = (self.tx.clone(), work.clone(), path.clone());
+                let (tx, work, at, taken) = (self.tx.clone(), work.clone(), path.clone(), self.jobs.dirs(&path));
                 let landing = std::thread::Builder::new().spawn(move || {
-                    let dir = land::land(Path::new(&at), &work, pack);
+                    let dir = land::land(Path::new(&at), &work, pack, &taken);
                     let _ = tx.send(In::Landed { main, n, path: at, dir });
                 });
                 return match landing {
@@ -1062,6 +1214,13 @@ impl Worker<'_> {
                 };
             }
         };
+        if self.accept(main, job.clone(), spec, path, dir) {
+            self.launch(main, job, false);
+        }
+    }
+
+    /// Journals a new job: whether it is one, to run now.
+    fn accept(&mut self, main: Key, job: JobId, spec: Spec, path: String, dir: Option<String>) -> bool {
         let bind = Bind { path, dir, session: home::uuid(), token: home::hex(&home::random::<16>()) };
         match self.jobs.start(main, job.clone(), spec, bind, home::now()) {
             Start::Conflict => self.reject(main, job, Rejection::Conflict),
@@ -1069,12 +1228,34 @@ impl Worker<'_> {
             Start::New(record) => {
                 // Journalled before it runs: a crash after this finds it and ends what it left.
                 if self.journal.append(&record).is_err() {
-                    return self.reject(main, job, Rejection::Policy);
+                    self.reject(main, job, Rejection::Policy);
+                    return false;
                 }
                 self.jobs.apply(&record);
-                self.launch(main, job, false);
+                return true;
             }
         }
+        false
+    }
+
+    /// Its worktree, made on a thread: the job starts once it is, or once none could be (`made`).
+    fn make(&mut self, main: Key, job: JobId, spec: Spec, path: String, name: String) {
+        self.moved += 1;
+        let n = self.moved;
+        let made = |dir| In::Made { main, job: job.clone(), n, path: path.clone(), dir };
+        if self.policy.folder(&spec.alias).is_none_or(|f| !f.write) {
+            let _ = self.tx.send(made(Err(READ_ONLY.into())));
+        } else {
+            let (tx, of, at, taken) = (self.tx.clone(), job.clone(), path.clone(), self.jobs.dirs(&path));
+            let making = std::thread::Builder::new().spawn(move || {
+                let dir = land::fresh(Path::new(&at), &name, &taken);
+                let _ = tx.send(In::Made { main, job: of, n, path: at, dir });
+            });
+            if let Err(e) = making {
+                let _ = self.tx.send(made(Err(e.to_string())));
+            }
+        }
+        self.making.insert((main, job), Making { n, spec, stopped: false });
     }
 
     fn again(&mut self, main: Key, job: JobId, state: State) {
@@ -1116,10 +1297,12 @@ impl Worker<'_> {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
             return self.not_started(main, job, resume, "that folder was moved or deleted here");
         }
-        // A moved task's worktree, by no link out of the shared folder.
+        // Its own worktree, by no link out of the shared folder.
         let cwd = j.cwd();
         self.stale(&cwd);
-        if j.dir.is_some() && !still_granted(&cwd) {
+        // Nor one being removed.
+        let going = self.reading.values().flatten().any(|at| inside(at, &cwd));
+        if going || (j.dir.is_some() && !still_granted(&cwd)) {
             return self.not_started(main, job, resume, "its worktree was moved or deleted here");
         }
         let now = home::now();
@@ -1517,6 +1700,9 @@ impl Worker<'_> {
         {
             *stopped = true;
         }
+        if let Some(making) = self.making.get_mut(&(main, job.clone())) {
+            making.stopped = true;
+        }
         let Some(token) = self.jobs.get(&main, job).filter(|j| j.state == State::Accepted).map(|j| j.token.clone())
         else {
             return Vec::new();
@@ -1595,10 +1781,13 @@ impl Worker<'_> {
             .map(|((_, j), _)| j.clone())
             .collect();
         let ram = load::ram();
+        // A test run's own figure: how busy the machine it runs on is decides nothing in it.
+        let given = std::env::var("OTTOSPACE_E2E_LOAD").ok().filter(|_| Home::test_run());
+        let given = given.and_then(|percent| percent.parse().ok());
         let v = msg::Vitals {
-            cpu: self.load.cpu,
+            cpu: given.unwrap_or(self.load.cpu),
             cores: self.load.cores.clone(),
-            memory: ottospace_core::load::share(ram.0, ram.1),
+            memory: given.unwrap_or_else(|| ottospace_core::load::share(ram.0, ram.1)),
             ram,
             disk: shared_disk(&self.policy),
             on_battery: false,
@@ -1618,6 +1807,7 @@ impl Worker<'_> {
         }
         self.approvals.forget(&main);
         self.moves.remove(&main);
+        self.making.retain(|(m, _), _| *m != main);
         self.live.retain(|(m, _), _| *m != main);
         let journalled = self.journal.append(&record).map_err(|e| format!("journal: {e}"));
         self.jobs.apply(&record);
@@ -1750,6 +1940,7 @@ impl Worker<'_> {
                 let landing = self.moves.iter().filter(|(_, m)| matches!(m.stage, Stage::Landing { .. }));
                 let targets: Vec<(Key, JobId)> = running
                     .chain(landing.map(|(main, m)| (*main, m.job.clone())))
+                    .chain(self.making.keys().cloned())
                     .filter(|(m, j)| job.as_ref().is_none_or(|want| j.0 == *want) && of.is_none_or(|of| *m == of))
                     .collect();
                 if targets.is_empty() {
@@ -2015,6 +2206,7 @@ mod tests {
             effort: None,
             told: None,
             work: Some(work),
+            own: None,
         };
         let landing = |w: &mut Worker, n| {
             let stage = Stage::Landing { spec: Box::new(spec.clone()), stopped: false };
@@ -2040,6 +2232,82 @@ mod tests {
         w.moves.clear();
         w.landed(main, 2, app.clone(), Ok(".ottospace/worktrees/x".into()));
         assert!(w.jobs.get(&main, &job).is_none(), "its main went");
+    }
+
+    /// Its own worktree on its way: the same `Start` waits, another under its id is refused, Stop or its main
+    /// gone starts nothing. A second task's is made meanwhile.
+    #[test]
+    fn a_stop_while_its_worktree_is_made_starts_nothing() {
+        let scratch =
+            crate::paths::Scratch(std::env::temp_dir().join(format!("ottospace-worker-own-{}", std::process::id())));
+        let app = scratch.0.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let app = ottospace_moves::disk::real(&app).unwrap();
+        let home = Home::at(scratch.0.join("home"));
+        std::fs::create_dir_all(scratch.0.join("home")).unwrap();
+        let journal = Journal::open(&home).unwrap();
+        let mut policy = Policy::default();
+        policy.folders.push(ottospace_worker_core::policy::Folder {
+            alias: "app".into(),
+            path: app.clone(),
+            write: true,
+            bypass: false,
+        });
+        let (tx, rx) = mpsc::channel();
+        let mut w = Worker::new(&home, shared(), policy, journal, Lifeline::default(), screen, tx);
+        let main = [1; 32];
+        let id = |name: &str| JobId(name.into());
+        let spec = Spec {
+            runner: "claude".into(),
+            model: None,
+            alias: "app".into(),
+            mode: None,
+            prompt: "hi".into(),
+            policy_rev: w.policy.rev,
+            effort: None,
+            told: None,
+            work: None,
+            own: Some("x".into()),
+        };
+        let made = |w: &mut Worker, name: &str, n| {
+            w.made(main, id(name), n, app.clone(), Ok(".ottospace/worktrees/x".into()));
+        };
+        for name in ["j", "k", "l"] {
+            w.start(main, id(name), spec.clone());
+        }
+        assert_eq!((w.making.len(), w.moved), (3, 3), "at once");
+        w.start(main, id("j"), spec.clone());
+        w.start(main, id("j"), Spec { prompt: "other".into(), ..spec.clone() });
+        assert_eq!((w.making.len(), w.moved), (3, 3), "still the first");
+        made(&mut w, "j", 9);
+        assert_eq!(w.making.len(), 3, "another number is not this one's");
+        w.stop(main, &id("j"));
+        made(&mut w, "j", 1);
+        // The console's Stop finds it too.
+        w.control(Req::Stop { job: Some("k".into()), main: None });
+        made(&mut w, "k", 2);
+        assert_eq!(w.making.len(), 1);
+        // Asked again, its answer lost: it stays stopped.
+        for name in ["j", "k"] {
+            w.start(main, id(name), spec.clone());
+            let job = w.jobs.get(&main, &id(name)).unwrap();
+            assert!(matches!(job.state, State::Exited { .. }) && job.dir.is_none(), "{name}");
+        }
+        assert_eq!(w.moved, 3);
+        // Read only: no git, and why.
+        w.policy.folders[0].write = false;
+        w.policy.shell = ottospace_worker_core::policy::Shell::Off;
+        w.start(main, id("m"), spec.clone());
+        let Some(In::Made { dir: Err(why), .. }) = rx.try_iter().find(|i| matches!(i, In::Made { n: 4, .. })) else {
+            panic!("said at once")
+        };
+        assert_eq!(why, READ_ONLY);
+        w.forget(main).unwrap();
+        assert!(w.making.is_empty());
+        made(&mut w, "l", 3);
+        for name in ["j", "k", "l"] {
+            assert!(w.jobs.get(&main, &id(name)).is_none(), "{name}");
+        }
     }
 
     /// An ended job's work goes only where nothing else is at work, while its folder is still granted; asked
@@ -2076,6 +2344,7 @@ mod tests {
                 effort: None,
                 told: None,
                 work: None,
+                own: None,
             };
             let (path, session, token) = (app.clone(), "s".into(), "t".into());
             w.jobs.apply(&Record::Accepted { main, job: id(name), spec, path, dir: None, session, token, at: 1 });
