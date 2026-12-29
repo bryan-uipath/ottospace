@@ -7291,6 +7291,14 @@ impl Workspace {
             }
             return Ok(());
         }
+        if let Some(task) = task {
+            self.model.pane_open_check(task)?;
+            // In front, the user may be typing in it: hosted, it would vanish, then `follow_front_app`
+            // would take them to its pane.
+            if ax::is_frontmost(target.window.pid()) {
+                return Err(format!("{name} is in front, the user may be in it: try again later"));
+            }
+        }
         let hosted = Hosted::new(target)?;
         if let Some(task) = task {
             let action = Action::AppHost { task, kind: hosted.kind(), axis };

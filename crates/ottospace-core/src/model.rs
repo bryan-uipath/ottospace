@@ -23877,6 +23877,15 @@ mod tests {
         m.update(act(task, app(4)).sent_by(Origin::User));
         assert_eq!(m.panes.len(), panes);
         assert_eq!(m.refusal(&act(task, app(4)), Origin::System), Some(crate::agent_mode::AGENTS_APP));
+        // Its workspace on show with no pane, no one else's keys: refused, or it would take them.
+        let empty = add_task(&mut m, "pay", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(empty) });
+        m.update(Action::ComposeEscape);
+        m.talk = None;
+        let tab = m.tabs[m.active].id;
+        assert_eq!(m.pane_open_check(empty), Err(crate::agent_mode::TAKES_KEYS.into()));
+        m.update(act(empty, app(5)).sent_by(Origin::Socket));
+        assert_eq!((m.panes.len(), m.focused, m.tabs[m.active].id), (panes, None, tab));
     }
 
     /// Another task's agent at a terminal it did not open reads it alone, in the workspace they share.

@@ -2848,8 +2848,15 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
     let on_show = |s: &Value| [s["state"]["active"].clone(), s["state"]["focused"].clone()];
     let was = on_show(&state());
+    // In front, the user may be typing in it: refused, its window left.
+    bring_forward(canary.child.id(), "the canary");
+    let refused = act(json!({"cmd": "open_app", "name": CANARY, "pass": pass}));
+    assert!(refused["error"].as_str().is_some_and(|e| e.contains("is in front")), "{refused}");
+    bring_forward(otto.child.id(), "ottospace");
     for ask in ["opens it", "finds it in its pane"] {
         let opened = act(json!({"cmd": "open_app", "name": CANARY, "pass": pass}));
+        // Past a tick, which follows a hosted app that came forward.
+        std::thread::sleep(Duration::from_millis(500));
         assert_eq!((&opened["ok"], on_show(&state())), (&json!(true), was.clone()), "{ask}: {opened}");
         let own = act(json!({"cmd": "workspace", "pass": pass}));
         let tabs = own["tabs"].as_array().cloned().unwrap_or_default();

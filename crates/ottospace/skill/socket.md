@@ -912,7 +912,8 @@ ottospace ctl '{"cmd":"leave"}'
 
 `open_app` hosts a running app's main window in a pane. From a task's agent (its pass) the pane is in
 that task's workspace, and the user's keyboard and the tab on show stay as they were; an app already
-in a pane stays there (`workspace` lists it, maybe under `elsewhere`). With no pass it splits the
+in a pane stays there (`workspace` lists it, maybe under `elsewhere`). It is refused while that app is in front (start it with `open -g`), or while the
+user is in that workspace with no pane open: try again later. With no pass it splits the
 focused pane and takes the focus, or goes to the pane that has the app. An app that is not running is
 an error: `open_app` starts none. `enter` gives that app the keyboard;
 `leave` takes it back.

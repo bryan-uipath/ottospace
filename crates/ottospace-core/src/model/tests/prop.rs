@@ -8690,9 +8690,12 @@ impl Run {
             Action::OpenFile { owner: Some(_), .. }
                 | Action::OpenPage { owner: Some(_), .. }
                 | Action::OpenOwned { .. }
+                | Action::AppHost { .. }
         );
-        let owned = owned || matches!(action, Action::AppHost { .. });
         ensure!(!owned || *m.space() == space_before, "{origin:?}'s {action:?} changed the workspace on show");
+        // Its app's window moves no focus either.
+        let kept = tab_now == tab_before && (laid_before.1.is_none() || m.focused == laid_before.1);
+        ensure!(!matches!(action, Action::AppHost { .. }) || kept, "{origin:?}'s {action:?} moved the focus");
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();

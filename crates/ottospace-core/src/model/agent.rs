@@ -525,12 +525,16 @@ impl Model {
         }
     }
 
-    /// Whether task `task`'s agent may open one more terminal (`terminal_open`): not as the first pane of
-    /// its workspace while the user is there and nothing else has their keys, which it would take.
+    /// Whether task `task`'s agent may open a pane (`open_app`, `terminal_open`): not the first of its
+    /// workspace while the user is there and nothing else has their keys, which it would take.
+    pub fn pane_open_check(&self, task: TaskId) -> Result<(), String> {
+        let takes = self.focused.is_none() && self.keys_to_pane() && *self.space() == self.task_space(task);
+        (!takes).then_some(()).ok_or_else(|| agent_mode::TAKES_KEYS.into())
+    }
+
+    /// Whether task `task`'s agent may open one more terminal (`terminal_open`), by `pane_open_check` too.
     pub fn terminal_open_check(&self, task: TaskId) -> Result<(), String> {
-        if self.focused.is_none() && self.keys_to_pane() && *self.space() == self.task_space(task) {
-            return Err(agent_mode::TAKES_KEYS.into());
-        }
+        self.pane_open_check(task)?;
         let most = agent_mode::TERMINALS_MOST;
         let open = self.agent.terminals.values().filter(|by| **by == task).count();
         (open < most).then_some(()).ok_or_else(|| {
@@ -560,7 +564,7 @@ impl Model {
     /// `AppHost`: an app's window in the task's workspace, as `web_open`'s page: the keyboard stays.
     pub(crate) fn app_open(&mut self, task: TaskId, kind: Kind, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
         // The user opens apps with their own keys and clicks: this is an agent's.
-        if !self.by_user && matches!(kind, Kind::App { .. }) {
+        if !self.by_user && matches!(kind, Kind::App { .. }) && self.pane_open_check(task).is_ok() {
             self.open_beside_talk(task, kind, axis, effects);
         }
     }
