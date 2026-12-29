@@ -164,6 +164,8 @@ pub struct Claude {
     tally: Tally,
     /// The main agent's calls that set or end a wake, not answered yet: at most `MOST_WAKES`.
     wakes: Vec<(String, WakeCall)>,
+    /// A thought's `thinking_tokens` was said, and nothing whole has come since.
+    thinking: bool,
 }
 
 /// A call whose result says when the agent wakes. Seen in 2.1.356: `ScheduleWakeup`'s
@@ -316,8 +318,14 @@ impl Claude {
         if let Some(output) = self.tally.read(record) {
             emit.push(Event::Usage { context: None, window: None, cost_micro_usd: None, output: Some(output) });
         }
+        if matches!(kind, Some("assistant" | "user" | "result")) {
+            self.thinking = false;
+        }
         match kind {
             Some("system") => match record["subtype"].as_str() {
+                // The same check, over; the same thought, longer: said at its start.
+                Some("permission_check_status") if record["status"] == "done" => {}
+                Some("thinking_tokens") if std::mem::replace(&mut self.thinking, true) => {}
                 Some("init") => emit.push(Event::Started {
                     session: session_of(&record["session_id"]),
                     model: model_of(&record["model"]),

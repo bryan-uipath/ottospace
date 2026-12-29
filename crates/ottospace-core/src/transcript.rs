@@ -249,7 +249,11 @@ pub enum Event {
     Unknown {
         kind: String,
     },
-    /// One of the user's hooks ran (`system.hook_started`): the dial's Hooks station.
+    /// The runner did or noticed something that is no row of its own (`Did`): `Git state changed`.
+    Did {
+        what: String,
+    },
+    /// One of the user's hooks ran (`system.hook_started`): the dial's Hooks station, and a `Did`.
     Hook,
     /// A watched session's file says a message was sent there: its words stay in the file.
     MessageElsewhere,
@@ -610,6 +614,20 @@ pub enum NoteKind {
     Answered { answered: usize, of: usize },
     /// "(unknown output) <kind>": a line no rule reads, `times` of its kind since the user's last message.
     Unknown { times: usize },
+}
+
+/// What the runner did since a message of the user's (`Event::Did`), each with how many times: the
+/// chat's one Runner activity row, after all else the message led to. Not an `Item`: it would
+/// split a run of calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Did {
+    /// As an item's: `Item::id`, `rev`, `born`.
+    pub id: u64,
+    pub rev: u64,
+    pub born: u64,
+    /// The message's item. `None`: before any.
+    pub after: Option<u64>,
+    pub kinds: Vec<(String, usize)>,
 }
 
 /// How an agent ended, kept on the divider of the resume that followed: for its hover.
@@ -1141,6 +1159,10 @@ pub struct Transcript {
     pub replied: bool,
     /// How many lines were not understood.
     pub unread: usize,
+    /// What its runner did, by the user's message, oldest first.
+    did: Vec<Did>,
+    /// The user's last message, by its item.
+    asked: Option<u64>,
     /// The user asked its process to stop: its end is theirs, not an error.
     pub stopping: bool,
     /// What its dial draws (`dial`).
@@ -1307,6 +1329,9 @@ impl Transcript {
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
         let rev = self.stamp();
+        if matches!(entry, Entry::User { .. }) {
+            self.asked = Some(self.next);
+        }
         self.items.push_back(Item { id: self.next, rev, born: rev, entry });
         self.next += 1;
         self.trim();
@@ -1318,6 +1343,30 @@ impl Transcript {
             if let Some(gone) = self.items.pop_front() {
                 self.bytes = self.bytes.saturating_sub(gone.entry.bytes());
                 self.dropped += 1;
+                // All that came before this message is gone: so is what the runner did then.
+                if matches!(gone.entry, Entry::User { .. }) {
+                    self.did.retain(|did| did.after >= Some(gone.id));
+                }
+            }
+        }
+    }
+
+    pub fn did(&self) -> &[Did] {
+        &self.did
+    }
+
+    /// Counts `what` on the row of the user's last message, made at the first.
+    fn note_did(&mut self, what: String) {
+        let (rev, after) = (self.stamp(), self.asked);
+        if self.did.last().is_none_or(|did| did.after != after) {
+            self.did.push(Did { id: self.next, rev, born: rev, after, kinds: Vec::new() });
+            self.next += 1;
+        }
+        if let Some(did) = self.did.last_mut() {
+            did.rev = rev;
+            match did.kinds.iter_mut().find(|(of, _)| *of == what) {
+                Some((_, times)) => *times += 1,
+                None => did.kinds.push((what, 1)),
             }
         }
     }
@@ -2195,7 +2244,11 @@ impl Transcript {
                 self.glances.clear();
                 self.activity.clear_holds();
             }
-            Event::Hook => self.activity.hook(at),
+            Event::Did { what } => self.note_did(what),
+            Event::Hook => {
+                self.activity.hook(at);
+                self.note_did("Hook ran".into());
+            }
             Event::Recorded { at } => {
                 self.recorded = Some(at);
                 // Any record with a time, a reply's too, is as far as a file's open calls count.
@@ -3179,6 +3232,30 @@ mod tests {
         t.send("again", 4);
         t.fold(Event::Unknown { kind: "beat".into() }, 5);
         assert!(texts(&t).contains(&row(1, "beat")), "a new message, a new row");
+    }
+
+    /// What the runner did is counted by the user's message, apart from the items, and goes with them.
+    #[test]
+    fn what_the_runner_did_is_counted_by_message() {
+        let did = |what: &str| Event::Did { what: what.into() };
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        for event in [did("Git state changed"), Event::Hook, did("Git state changed")] {
+            let before = t.revision;
+            t.fold(event, 1);
+            assert!(t.revision > before, "drawn again");
+        }
+        assert_eq!(t.items().len(), 1, "no item");
+        t.send("again", 2);
+        t.fold(did("Thought"), 3);
+        let kinds = |t: &Transcript| t.did().iter().map(|did| did.kinds.clone()).collect::<Vec<_>>();
+        let first = vec![("Git state changed".to_string(), 2), ("Hook ran".to_string(), 1)];
+        assert_eq!(kinds(&t), [first, vec![("Thought".to_string(), 1)]]);
+        // The second message is dropped too: the first's row went, its own stays.
+        for _ in 0..MAX_ITEMS {
+            t.fold(Event::Unknown { kind: format!("k{}", t.next) }, 4);
+        }
+        assert_eq!(kinds(&t), [vec![("Thought".to_string(), 1)]]);
     }
 
     /// A cut request is not allowed until opened in full; each is answered once; a second

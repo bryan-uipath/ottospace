@@ -823,6 +823,7 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 if self.rng.coin() => Said::Did { what: self.name(WORDS) },
             11 if self.rng.coin() => Said::Windows {
                 windows: crate::limits::Window::new(300, self.rng.below(120) as f64, None).into_iter().collect(),
                 whole: self.rng.coin(),
@@ -12468,6 +12469,7 @@ fn event_code(event: &Said) -> String {
             format!("Said::Exited {{ code: {code:?}, signal: {signal:?}, details: {details} }}")
         }
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
+        Said::Did { what } => format!("Said::Did {{ what: {what:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
         Said::Peer { name, text: t, msg } => {

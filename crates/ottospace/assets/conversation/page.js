@@ -302,6 +302,18 @@
     return d;
   }
 
+  // What the runner did that is no row of its own: a count, each kind under it.
+  function activity(r) {
+    const d = el("details", "group activity");
+    d.open = held.has(String(r.id)) ? held.get(String(r.id)).open : r.open;
+    d.dataset.group = r.id;
+    const s = ctl(d.appendChild(el("summary")), "chat-group:" + key + ":" + r.id);
+    s.appendChild(el("span", "chev", "›"));
+    s.appendChild(el("span", "what", "Runner activity · " + r.count));
+    for (const line of r.did) d.appendChild(el("div", "note", line));
+    return d;
+  }
+
   // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
   // the pane; refused, why.
   function uses(r) {
@@ -519,6 +531,7 @@
       case "message": return ctl(message(r), "chat-message:" + key + ":" + r.id);
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
+      case "activity": return activity(r);
       case "call": return call(r);
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
       case "notice": return r.divider ? el("div", "rule", r.text) : el("div", r.move ? "notice move " + r.move.at : "notice", r.text);
