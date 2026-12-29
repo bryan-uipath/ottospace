@@ -10343,6 +10343,12 @@ impl Workspace {
                             })
                             .when(!renaming, |d| d.children(task_title_cells(task, self.model.briefing().names)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
+                            // The machine it is on; none: this Mac. A long name gives way to the title.
+                            .children(
+                                row.machine
+                                    .clone()
+                                    .map(|name| muted().flex_none().max_w(px(110.)).truncate().child(name)),
+                            )
                             // Its builds run slower now, or at full speed by the user's push.
                             .children(row.pace.map(|pace| muted().flex_none().child(pace.word())))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))

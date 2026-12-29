@@ -41484,6 +41484,10 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     otto.wait_for("its branch, said", |_| {
         rig.chat()["transcript"]["entries"].as_array()?.iter().any(noted).then_some(())
     });
+    // Its row in Tasks says where it runs.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = otto.drawn()["tasks_bar"]["sections"][0]["rows"][0].clone();
+    assert_eq!((&row["id"], &row["machine"]), (&json!(1), &json!("atlas")), "{row}");
     // Its row in Machines lists it while it is not done, and its shared folder's free disk.
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(otto.drawn()["machines"]["workers"][0]["tasks"], 1);

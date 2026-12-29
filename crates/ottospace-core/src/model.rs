@@ -6253,6 +6253,9 @@ pub struct Card {
     pub agent_time: String,
     /// `2 tabs · 3 panes`.
     pub workspace: String,
+    /// Where it runs: a machine's name, or `this Mac`. None while no machine is paired.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     /// By model, its sub-agents' apart, over all its sessions.
     pub tokens: Vec<progress::Tokens>,
     /// Tokens in the context window of its newest session, and the window, when known.
@@ -17357,7 +17360,8 @@ impl Model {
         // Its pull request says more than an age: `#877 ✓` in place of `6h`, beside `wakes in 12m`.
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);
-        let worktree = self.worktree_label(task.id);
+        let machine = self.machine_of(task).map(String::from);
+        let worktree = self.worktree_label(task.id).filter(|_| machine.is_none());
         let cards = self.chat(&Subject::Task(task.id)).map(|chat| &chat.transcript.cards);
         let more = cards.map_or(0, |cards| cards.len().saturating_sub(tasks::PENDING_LINES));
         let pending = cards.into_iter().flatten().take(tasks::PENDING_LINES).map(|card| match &card.ask {
@@ -17381,6 +17385,7 @@ impl Model {
             pr,
             glyph,
             worktree,
+            machine,
             pace: self.task_pace(task.id).map(|(_, pace)| pace),
             pending,
             more,
@@ -17537,6 +17542,8 @@ impl Model {
             started: task.started_at.map(|at| tasks::age(at, now)),
             agent_time: progress::duration(task.work.iter().map(|w| w.clock.ms).sum()),
             workspace: format!("{} · {}", plural(tabs, "tab"), plural(panes, "pane")),
+            machine: (self.features.on(crate::features::Feature::Workers) && !self.workers.is_empty())
+                .then(|| self.machine_of(task).unwrap_or(pickers::HERE).to_string()),
             tokens: progress::merged(task.work.iter().flat_map(|w| &w.tokens)),
             context: last.and_then(|w| w.context),
             window: last.and_then(|w| w.window),

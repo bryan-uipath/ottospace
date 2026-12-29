@@ -1094,6 +1094,13 @@ impl Model {
         on && self.workers.iter().any(|w| w.shares(name))
     }
 
+    /// The name of the paired worker `task` is on; none: this Mac, or the flag is off.
+    pub(crate) fn machine_of(&self, task: &crate::tasks::Task) -> Option<&str> {
+        let on = self.features.on(crate::features::Feature::Workers);
+        let id = task.machine.filter(|_| on)?;
+        self.workers.iter().find(|w| w.id == id).map(|w| w.name.as_str())
+    }
+
     /// The paired worker a `%name` tag names, whatever the case; none with the flag off.
     pub(crate) fn worker_named(&self, name: &str) -> Option<&Worker> {
         let on = self.features.on(crate::features::Feature::Workers);
@@ -1306,6 +1313,23 @@ pub(super) mod tests {
         let mut m = Model::default();
         m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
         m
+    }
+
+    /// A task's row names the machine it is on, not a worktree here; its card names this Mac too, once one is paired.
+    #[test]
+    fn a_tasks_row_and_card_say_the_machine_it_is_on() {
+        let mut m = paired();
+        let there = on_atlas(&mut m, crate::workers::JobState::Running);
+        let here = m.file("mine".into(), 3, crate::tasks::State::Captured);
+        let machine = |m: &Model, id| {
+            let rows = m.task_sections(2_000).into_iter().flat_map(|section| section.rows);
+            (rows.filter(|row| row.id == id).find_map(|row| row.machine), m.card(id, 2_000).unwrap().machine)
+        };
+        assert_eq!(machine(&m, there), (Some("atlas".into()), Some("atlas".into())));
+        assert_eq!(machine(&m, here), (None, Some("this Mac".into())));
+        let off = Features::all().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!((machine(&m, there), machine(&m, here)), ((None, None), (None, None)), "the flag off");
     }
 
     /// `machines` lists this Mac, then each worker: its load while up, its started tasks, its
