@@ -1061,9 +1061,12 @@ impl Workspace {
         if sent.rect("talk:menu").is_some_and(|[_, top, ..]| top < foot) {
             return None;
         }
+        // The list's room: from under the dot's own line down to the message box.
+        const DOT: f32 = 28.;
+        let room = sent.rect("talk:composer").map_or(f32::MAX, |[_, top, ..]| top - y - DOT);
         drop(sent);
         let added = self.model.chat(subject)?.added.clone()?;
-        let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
+        let dot = self.context_dot(subject, &crate::talk::key(subject), &added, room, cx);
         // Opened, its list drops over the transcript on the drawer's ground, as a menu does; shut,
         // over a city behind (`city_behind`), the header's own see-through ground.
         let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();

@@ -28510,9 +28510,21 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.user_click(at(copy, 0.5, 0.5));
     let copied = |o: &Otto| (o.call(json!({"cmd": "state"}))["copied"] == "plan the week >app").then_some(());
     otto.wait_for("its words copied", copied);
-    // The dot's list opens on a click, and shuts again.
+    // The dot's list opens on a click, and shuts again; the strip beside its words opens none.
+    assert!(to_dot()[2] < 200., "{:?}", to_dot());
     otto.user_click(at(to_dot(), 0.5, 0.5));
     otto.wait_for("its list", |o| (chat(o)["context"]["open"] == true).then_some(()));
+    // In its pane, and above the message box, a draft of many lines too: past its room it scrolls.
+    let fits = |o: &Otto| {
+        let (list, composer) = (o.control_opt("chat-context-list:1")?, o.control_opt("talk:composer")?);
+        (within(list, body) && list[3] <= 240.5 && list[1] + list[3] <= composer[1]).then_some(list[3])
+    };
+    let tall = otto.wait_for("a list that fits", fits);
+    otto.user_click(at(otto.control("talk:composer"), 0.5, 0.3));
+    otto.user_key(&"a shift-enter ".repeat(12));
+    otto.wait_for("a shorter list", |o| fits(o).filter(|now| *now < tall));
+    otto.user_key("cmd-a backspace");
+    otto.wait_for("its room back", |o| fits(o).filter(|now| *now == tall));
     // Never over a menu of the foot's, however short: gone while it is open, then back.
     let drawn = |o: &Otto| o.controls().iter().any(|(id, _)| id == "chat-context:1");
     assert!(drawn(&otto));
