@@ -8,13 +8,13 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::runner::RunnerId;
+use crate::skills::clean;
 
 /// The most factory files read of a folder, and the most nodes one has: a folder and a file are input.
 pub const MAX_FACTORIES: usize = 50;
 pub const MAX_NODES: usize = 30;
-/// The most problems one file says, and the longest name or problem kept, in characters.
+/// The most problems one file says.
 const MAX_PROBLEMS: usize = 20;
-const MAX_TEXT: usize = 200;
 /// Where a repository keeps its own, inside it.
 pub const IN_REPO: &str = ".ottospace/factories";
 
@@ -328,11 +328,6 @@ impl Factories {
         listed.sort_by_key(|f| (f.group().map(str::to_string), f.name.to_lowercase(), f.file.clone()));
         (self.on, self.listed) = (on, listed);
     }
-}
-
-/// Text read from a file, for a row: no control characters, at most `MAX_TEXT`.
-fn clean(text: &str) -> String {
-    crate::ax::truncate(&crate::spoken::one_line(text), MAX_TEXT)
 }
 
 #[cfg(test)]
