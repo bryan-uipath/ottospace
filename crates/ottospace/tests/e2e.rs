@@ -5804,6 +5804,29 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     otto.user_click(at(rect(&slip(&otto)["undo"]), 0.5, 0.5));
     otto.wait_for("the to-do taken back", |o| (state_said(o) == "To-do removed").then_some(()));
     assert_eq!(noted(), "# To do\n\n- [ ] made-up bread\n");
+    // A running app's name misheard: brought forward with no yes.
+    let window = json!({"id": 9, "pid": 9, "app": "com.made.up", "name": "Madeup", "frame": {"x": 0, "y": 0, "w": 400, "h": 300}, "title": "", "front": false});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window]}));
+    std::fs::write(
+        &router,
+        "#!/bin/sh\ncat >/dev/null\necho '{\"do\":\"windows\",\"act\":\"open\",\"apps\":[\"Madeup\"]}'\n",
+    )
+    .unwrap();
+    otto.call(json!({"cmd": "ask_bar", "text": "bring Maydup back"}));
+    otto.wait_for("the app opened", |o| (state_said(o) == "Opened Madeup").then_some(()));
+    // A setting left unanswered (`PROPOSAL_MS`) in another app: its card is back as the user is.
+    std::fs::write(
+        &router,
+        "#!/bin/sh\ncat >/dev/null\necho '{\"do\":\"setting\",\"key\":\"hide_dock\",\"value\":true}'\n",
+    )
+    .unwrap();
+    otto.call(json!({"cmd": "ask_front", "front": false}));
+    otto.call(json!({"cmd": "ask_bar", "text": "hide the dock"}));
+    at_step(&otto, "held");
+    std::thread::sleep(Duration::from_secs(30));
+    otto.wait_for("the card gone", |o| o.call(json!({"cmd": "state"}))["ask_bar"].is_null().then_some(()));
+    otto.call(json!({"cmd": "ask_front", "front": true}));
+    at_step(&otto, "held");
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -21140,13 +21163,13 @@ fn the_page_model_menu_switches_under_a_proof_row() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The page draws a subtask's notes, the lines no rule reads (a click lists their kinds) and, an
+/// The page draws a subtask's notes, the lines no rule reads and, an
 /// agent stopped then resumed, one divider. Scrolled up, "↓ Jump to latest" shows over the stream
 /// (the composer stays put) and the user's click goes back to the newest; at the foot it is gone.
 /// The page's Stop stops the turn alone. The state counts them, never a word.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work() {
+fn the_page_draws_notes_unknown_output_and_a_divider_and_its_stop_and_jump_to_latest_work() {
     let rows = row_fixtures(Path::new("/made/up/repos/app")).remove(0).1;
     let mut lines: Vec<String> = rows.lines().map(str::to_string).collect();
     lines.pop();
@@ -21169,15 +21192,22 @@ fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_wor
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
 
-    // Notes and the unread lines; the user's click lists their kinds.
+    // Notes.
     let drawn = otto.wait_for("the page's notes", |o| {
         let p = page(o);
         (p["ready"] == true && p["rows"]["notes"].as_u64() >= Some(3)).then_some(p)
     });
     assert_eq!(drawn["rows"]["dividers"], 0, "{drawn}");
-    assert!(drawn["foot"]["unread"].as_u64() >= Some(1), "{drawn}");
-    otto.user_click(at(otto.wait_for("the unread lines", |o| o.control_opt("talk:chat-unread")), 0.5, 0.5));
-    otto.wait_for("their kinds", |o| (page(o)["foot"]["unread_open"] == true).then_some(()));
+    // A line no rule reads is a note where it came, and its kind is logged.
+    let entries = chat(&otto)["transcript"]["entries"].as_array().cloned().unwrap_or_default();
+    assert!(entries.iter().any(|e| e["note"] == "unknown" && e["times"] == 1), "{entries:?}");
+    let logged = otto.wait_for("the log's line", |_| {
+        let log = std::fs::read_to_string(home.join("home/log")).ok()?;
+        log.lines().find(|line| line.contains("unknown_output")).map(str::to_string)
+    });
+    for field in [r#""level":"WARN""#, r#""kind":"system.made_up_kind""#, r#""task":1"#] {
+        assert!(logged.contains(field), "{field}: {logged}");
+    }
 
     // At the foot: no Jump to latest. Scrolled up: it shows over the stream, nothing moves.
     std::thread::sleep(Duration::from_millis(600));
@@ -26306,10 +26336,29 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     otto.user_key("escape");
     let after = until("the panes back", &|s| s["code_button"]["here"] == false && s["code_button"]["on"] == false);
     assert_eq!(after["state"]["panes"], panes);
+    // By keys alone: its files, a file's diff, and back a step at a time. The first row is their folder, under it the first file.
+    otto.user_key("cmd-ctrl-c");
+    until("its files with the keyboard", &|s| s["rail_review"]["row"] == 1 && s["rail_review"]["page"] == "city");
+    let row = |keys: &str| otto.user_key(keys)["rail_review"]["row"].clone();
+    assert_eq!((row("j j j"), row("k"), row("up up up"), row("down down")), (json!(4), json!(3), json!(0), json!(2)));
+    assert!(!otto.controls().iter().any(|(id, _)| id == "side-rail:file-41"), "every file fits");
+    row(&"j ".repeat(60).trim());
+    otto.wait_for("the last row in view", |o| o.controls().into_iter().find(|(id, _)| id == "side-rail:file-42"));
+    otto.user_key("enter");
+    until("its diff with the keyboard", &|s| {
+        let review = &s["rail_review"];
+        review["open"] == "src/new.rs" && review["keys"] == true && review["row"].is_null()
+    });
+    otto.user_key("escape");
+    until("its row again", &|s| s["rail_review"]["row"] == 42 && s["rail_review"]["open"] == "src/new.rs");
+    otto.user_key("escape");
+    until("the city alone again", &|s| s["rail_review"]["page"] == "city" && s["rail_review"]["row"] == 42);
+    otto.user_key("escape");
+    until("the panes back again", &|s| s["code_button"]["on"] == false);
     // It lists what the Changes section did: that is not on the left rail, and its key opens this.
     assert!(!otto.controls().iter().any(|(id, _)| id == "rail:changes"));
     otto.user_key("cmd-shift-g");
-    until("the code view, by the key", &|s| s["code_button"]["here"] == true);
+    until("the code view, by the key", &|s| s["code_button"]["here"] == true && !s["rail_review"]["row"].is_null());
     otto.user_key("cmd-shift-g");
     until("the panes again", &|s| s["code_button"]["here"] == false);
     // A second display: the same button is the side rail's.
@@ -26320,6 +26369,18 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     until("the code view there", &|s| {
         s["side_rail"]["code"] == true && s["code_button"]["on"] == true && s["code_button"]["here"] == false
     });
+    // Open there already, ⌃⌘C gives its files the keyboard; again, with it, closes it.
+    assert!(otto.drawn()["rail_review"]["row"].is_null());
+    otto.user_key("cmd-ctrl-c");
+    until("its files with the keyboard there", &|s| {
+        s["side_rail"]["code"] == true && !s["rail_review"]["row"].is_null()
+    });
+    otto.user_key("k enter");
+    until("its diff there", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["open"] == "src/f39.rs");
+    otto.user_key("escape");
+    until("its row there", &|s| !s["rail_review"]["row"].is_null() && s["rail_review"]["open"] == "src/f39.rs");
+    otto.user_key("cmd-ctrl-c");
+    until("closed there", &|s| s["side_rail"]["code"] == false);
 }
 
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
@@ -34420,6 +34481,28 @@ fn with_web_panes_a_typed_file_path_opens_and_a_refused_address_says_why() {
     let reply = otto.user_key("/ t m p / a . h t m l enter");
     let web = reply["state"]["focused"].as_u64().unwrap();
     assert_eq!(otto.drawn()["titles"][web.to_string()], "a.html");
+}
+
+/// The user's ⌘L on a web page: its address, all selected; again, all of what is typed. On a terminal,
+/// and by a client, no address.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn with_web_panes_cmd_l_edits_the_address_all_selected() {
+    let otto = Otto::launch("web-cmd-l");
+    let term = otto.call(json!({"cmd": "split", "kind": "terminal"}))["state"]["focused"].as_u64().unwrap();
+    otto.user_key("cmd-b");
+    let web = otto.user_key("/ t m p / a . h t m l enter")["state"]["focused"].as_u64().unwrap();
+    // `file:///tmp/a.html`: its length alone, an address is never in the state.
+    let reply = otto.user_key("cmd-l");
+    assert_eq!((&reply["field"]["of"], &reply["field"]["selection"]), (&json!("address"), &json!([0, 18])), "{reply}");
+    // Typing replaces it; ⌘L again selects what is typed.
+    assert_eq!(otto.user_key("/ t m p / b")["field"]["selection"], json!([6, 6]));
+    assert_eq!(otto.user_key("cmd-l")["field"]["selection"], json!([0, 6]));
+    otto.user_key("/ t m p / c . h t m l enter");
+    assert_eq!(otto.drawn()["titles"][web.to_string()], "c.html");
+    assert!(otto.call(json!({"cmd": "key", "keys": "cmd-l"}))["field"].is_null(), "a client's");
+    otto.call(json!({"cmd": "focus", "pane": term}));
+    assert!(otto.user_key("cmd-l")["field"].is_null(), "a terminal's");
 }
 
 /// The user's ⌘B while a conversation has the keyboard: a web page opens, its address to type.

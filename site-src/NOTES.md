@@ -14,7 +14,7 @@ Needs Node, Python 3, the `wasm32-unknown-unknown` target and wasm-bindgen 0.2.1
 | `city.js` | Shows a still, then swaps in `city-wasm.js`; goes back to the still if WebGL is lost |
 | `city-wasm/` | The app's renderer for WebGL2: `build.rs` copies `city_gpu.rs` and `city_text.rs` and stops if a line it swaps has changed (CI checks that it compiles: `site-city.yml`); `data.py` writes this repository's paths, line counts and commit times and types (no subject or author) |
 | `check/` | `shot.mjs` (pictures, errors, overflow), `poke.mjs` (clicks every button), `type.mjs` (types in each demo; the call's tabs), `scroll.mjs` (the city's largest step), `readme.mjs` (takes README's pictures) |
-| `../site/city-*.jpg`, `share.jpg` | The still under the city, and the link preview: pictures of the live city, taken by hand. Newer history moves the buildings: after a rebuild take them again, and set `ROOFS` in `city.js` |
+| `../site/city-*.jpg`, `share.jpg` | The still under the city, and the link preview: pictures of the live city, by `check/stills.mjs`. Newer history moves the buildings: after a rebuild take them again, set `ROOFS` in `city.js` to what it prints, and build again |
 
 - Conversations are the app's own `page.html`, `page.js` and CSS, in an iframe, fed made-up events. Reports use the app's report CSS.
 - The city holds its place and turns only with the scroll (`TURN` in `site.js`); on a phone it scrolls away with the first screen.

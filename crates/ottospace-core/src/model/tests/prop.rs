@@ -3743,7 +3743,10 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(14) {
+                Act::Review(match g.rng.below(18) {
+                    14 => Step::Rows { on: g.rng.coin() },
+                    15 | 16 => Step::Row { down: g.rng.coin() },
+                    17 => Step::RowOpen,
                     10 | 11 => Step::Commit {
                         id: g.rng.pick(&[None, Some(1), Some(2), Some(9)]).map(|n: u32| n.to_string().repeat(40)),
                     },
@@ -3877,6 +3880,7 @@ const MAKERS: &[Make] = &[
     |g| Action::AskBarHover { over: g.rng.coin() },
     |_| Action::AskBarElsewhere,
     |g| Action::AskBarDrawn { at: g.rng.coin().then(|| g.rng.below(5_000) as u64) },
+    |g| Action::AskFront { front: g.rng.coin() },
     |g| Action::HereLoad {
         cpu: g.rng.coin().then(|| g.rng.below(101) as u8),
         memory: g.rng.coin().then(|| g.rng.below(101) as u8),

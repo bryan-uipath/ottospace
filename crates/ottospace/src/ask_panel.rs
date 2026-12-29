@@ -206,7 +206,7 @@ impl Workspace {
                 if away { self.ask.send.then_some("⌘↵") } else { (!closing).then_some("↵") }
             }
             Step::Proposal { .. } if self.ask.away => self.ask.send.then_some("⌘↵"),
-            Step::Proposal { .. } => Some("↵"),
+            Step::Proposal { .. } => self.model.ask_enter_sends().then_some("↵"),
             Step::Outcome { .. } if !away && self.model.ask_makes() => Some("↵"),
             Step::Asking { .. } | Step::Outcome { .. } => None,
         };
@@ -359,7 +359,10 @@ impl Workspace {
     pub(crate) fn ask_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
         // In front the window's own keys reach it (`ask_key`); a test run takes none from the user.
         // Once the panel is key the window is no more, so away holds while it does.
-        self.ask.away = !window.is_window_active() && !test_run();
+        let away = !window.is_window_active() && !test_run();
+        if away != std::mem::replace(&mut self.ask.away, away) {
+            self.dispatch(Action::AskFront { front: !away }, Origin::System, window, cx);
+        }
         self.ask.panel.keys = Some(Self::ask_panel_key);
         // Words and clicks go elsewhere unseen: an app's pane or a dialog has them, or other dictation runs.
         if self.model.ask_covered() {

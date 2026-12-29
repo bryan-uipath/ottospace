@@ -279,6 +279,8 @@ By one gate (`control::test_refusal`).
   listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
   double tap says anything (Ask, `SayToggle`), without bringing the window forward. The state's
   `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ opens Ask.
+- `ask_front` (`"front"`): ottospace's window in front, or another app, as Ask is told: a proposal
+  unanswered meanwhile comes back. A test run's own window counts as in front.
 - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
   Outside a test run only the user opens their microphone; a test run never
   opens one (`OTTOSPACE_DICTATE_FIXTURE`).
@@ -330,7 +332,7 @@ By one gate (`control::test_refusal`).
   is lit, and `rows`: `name`, `working`, `needs_you`, `here` for the city's; null with none). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change), `commit_prs` (the whole stack's headings over them: `number`, null for those of none, `commits`, `shut`),
-  `open` (the diff's file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
+  `open` (the diff's file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
   null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `stack` (as a review list's). Controls: `side-rail:stack:pr:<n>` (by place),
   `side-rail:stack:base`, `side-rail:stack:base:<i>` (a row of either menu), `side-rail:stack:others` (the task's other pull requests), `side-rail:stack:fold:<n>:<m>` (a `…`, by its first and last place), `side-rail:stack:fetch` (Fetch stack: a test run's fetches from a folder alone, `url.<folder>.insteadOf`), `side-rail:places` (the

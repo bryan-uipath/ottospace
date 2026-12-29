@@ -394,7 +394,7 @@ DEMOS.call = el => {
 
 // ---- 5. Review ----
 DEMOS.review = el => {
-  const core = 'crates/ottospace-core/src/';
+  const core = 'crates/taloplex-core/src/';
   const F = [
     { path: core + 'model.rs', dir: core, n: 'model.rs', a: 4, r: 1, stop: { at: 5, title: 'A snoozed question is no longer next', text: '⌘J took the first question in the list, snoozed or not. It now skips the ones you put off until later.' },
       lines: [[' ', 410, '    /// The question ⌘J opens next.'], [' ', 411, '    pub fn next_needs(&self) -> Option<TaskId> {'], ['−', 412, '        self.asks.first().map(|ask| ask.task)'], ['+', 412, '        let now = self.now;'], ['+', 413, '        self.asks.iter()'], ['+', 414, '            .find(|ask| !ask.snoozed(now))'], ['+', 415, '            .map(|ask| ask.task)'], [' ', 416, '    }'], [' ', 417, ''], [' ', 418, '    pub fn needs_count(&self) -> usize {'], [' ', 419, '        self.asks.len()'], [' ', 420, '    }']] },
@@ -407,7 +407,7 @@ DEMOS.review = el => {
   win.where(badge('teal', null), 'Skip snoozed questions'); win.counts({ run: 1 });
   $('.ctl', win.app).innerHTML = ic('stack') + `<button aria-label="Back to the tour’s stop">${ic('city-follow')}</button>`;
   const chat = new Chat($('iframe', win.app), { badge: 'SS', number: 'T40', title: 'Skip snoozed questions', repo: 'taloplex', branch: 'skip-snoozed', onfocus: () => win.focus('chat') });
-  chat.set({ rows: [you('⌘J should skip a question I snoozed'), say(P('Done, in one place: ', C('next_needs'), ' now passes over a snoozed question. The status bar still counts it.')), group('Changed it, and tested it', [call('edit', 'Edit', 'model.rs', { file: true, added: 4, removed: 1 }), call('edit', 'Edit', 'model/tests/prop.rs', { file: true, added: 4 }), call('edit', 'Edit', 'reference.md', { file: true, added: 1, removed: 1 }), call('shell', 'Bash', 'The core’s tests', { code: 'cargo test -p ottospace-core', time: '19s' })], { time: '38s', open: true }), say('The tour is ready: three places worth your eyes.')], used: ['you', 'model', 'files', 'shell'] });
+  chat.set({ rows: [you('⌘J should skip a question I snoozed'), say(P('Done, in one place: ', C('next_needs'), ' now passes over a snoozed question. The status bar still counts it.')), group('Changed it, and tested it', [call('edit', 'Edit', 'model.rs', { file: true, added: 4, removed: 1 }), call('edit', 'Edit', 'model/tests/prop.rs', { file: true, added: 4 }), call('edit', 'Edit', 'reference.md', { file: true, added: 1, removed: 1 }), call('shell', 'Bash', 'The core’s tests', { code: 'cargo test -p taloplex-core', time: '19s' })], { time: '38s', open: true }), say('The tour is ready: three places worth your eyes.')], used: ['you', 'model', 'files', 'shell'] });
   let n = 0, seen = new Set(), here = false, ended = false, notes = {};
   const over = $('.over', win.app);
   const beam = () => {
