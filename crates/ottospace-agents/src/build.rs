@@ -17,9 +17,9 @@ variables that follow the theme: --otto-ground, --otto-raised, --otto-well, --ot
 --otto-radius-sm and -md. Plain HTML (button, input, select, textarea, table, headings, links) is already styled as \
 the app around it; so are these classes: otto-primary, otto-ghost and otto-danger on a button; otto-row (a list's row, \
 its fact in <small>), otto-section (a group's heading), otto-chip, otto-notice, otto-tabs (buttons, the chosen one \
-aria-pressed), otto-toolbar, otto-empty, otto-stat (<b> number, <span> label, <small> change), otto-spark (an <svg> \
-line). Use them before writing styles of your own, unless the user asks for another look; the body has no padding. It \
-can load nothing from outside: images and fonts only as data: URLs.";
+aria-pressed), otto-toolbar, otto-empty, otto-stat (<b> number, <span> label, <small> change), otto-spark (an \
+<svg viewBox preserveAspectRatio=none> with a <polyline>). Use them before writing styles of your own, unless the user \
+asks for another look; the body has no padding. It can load nothing from outside: images and fonts only as data: URLs.";
 
 /// The builder on `model`, run in the draft's folder. No settings files are read: a user's allow rule
 /// would let it out of the folder. `None`: `model` is no model name.

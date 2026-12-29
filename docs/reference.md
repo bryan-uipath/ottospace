@@ -2417,7 +2417,7 @@ A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The th
 variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
 `accent`, `ok`, `warn`, `error`; the states' `needs-you`, `running`, `sleeping`), changed in place with it.
 
-An app looks like ottospace until it says otherwise, with nothing to import: any style of its own wins.
+An app looks like ottospace until it says otherwise, with nothing to import: what a style of its own sets on an element wins.
 
 | | |
 |---|---|
@@ -2426,7 +2426,7 @@ An app looks like ottospace until it says otherwise, with nothing to import: any
 | On a `button` | `otto-primary` (one a page), `otto-ghost`, `otto-danger` |
 | Lists | `otto-row` (its fact in `<small>`; a `button` or an `a` lights under the pointer), `otto-section` (a heading, its count in `<small>`; on a `summary` it folds), `otto-empty` |
 | Bars | `otto-toolbar`, `otto-tabs` (buttons, the chosen one `aria-pressed="true"`) |
-| Facts | `otto-chip`, `otto-notice` (its level: `border-left-color`), `otto-stat` (`<b>` the number, `<span>` its label, `<small>` its change), `otto-spark` (an `<svg>` with a `<polyline>`) |
+| Facts | `otto-chip`, `otto-notice` (its level: `border-left-color`), `otto-stat` (`<b>` the number, `<span>` its label, `<small>` its change), `otto-spark` (an `<svg viewBox preserveAspectRatio="none">` with a `<polyline>`) |
 
 What an app keeps is in
 `~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open

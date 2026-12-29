@@ -1,90 +1,89 @@
 /* How an app looks until it says otherwise: plain HTML as the shell's own controls (`crates/ottospace/src/ui`), then a few
-   classes. In a layer, so any rule of the app's own wins. Colours and sizes are `applets::css`'s and `applets::sizes`'. */
-@layer otto {
-  /* A `Secondary` button; `otto-primary`, `otto-ghost` and `otto-danger` are its other kinds. No height: an app's padding holds. */
-  button, input, select, textarea, ::file-selector-button { box-sizing: border-box; margin: 0; font-family: inherit; font-size: var(--otto-text-xs); color: var(--otto-text); }
-  :where(button, input:is([type=button], [type=submit], [type=reset])), ::file-selector-button {
-    min-height: var(--otto-control); padding: 0 var(--otto-space-1-5); border: 1px solid var(--otto-border-strong);
-    border-radius: var(--otto-radius-sm); background: var(--otto-raised); cursor: pointer;
-  }
-  :where(:is(button, input:is([type=button], [type=submit], [type=reset])):enabled):hover { background: var(--otto-selected); }
-  :where(:is(button, input:is([type=button], [type=submit], [type=reset])):enabled):active { background: var(--otto-border-strong); }
-  .otto-primary { border-color: transparent; background: var(--otto-accent); color: var(--otto-on-accent); font-weight: 600; }
-  .otto-primary:enabled:hover { opacity: .9; }
-  .otto-primary:enabled:active { opacity: .8; }
-  .otto-ghost, .otto-danger { border-color: transparent; background: none; }
-  ::file-selector-button { margin-inline-end: var(--otto-space-2); }
-  :is(.otto-ghost, .otto-danger):enabled:hover { background: var(--otto-selected); }
-  :is(.otto-ghost, .otto-danger):enabled:active { background: var(--otto-border-strong); }
-  .otto-ghost { color: var(--otto-muted); }
-  .otto-ghost:enabled:is(:hover, :active) { color: var(--otto-text); }
-  .otto-danger { color: var(--otto-danger); }
-
-  :where(input:not([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=image]), select, textarea) {
-    min-height: calc(var(--otto-control) + var(--otto-space-1)); padding: 0 var(--otto-space-2);
-    border: 1px solid var(--otto-border-strong); border-radius: var(--otto-radius-md); background-color: var(--otto-ground);
-  }
-  textarea { padding: var(--otto-space-1-5) var(--otto-space-2); }
-  ::placeholder { color: var(--otto-muted); }
-  :root { accent-color: var(--otto-accent); }
-  :where(input:is([type=checkbox], [type=radio])) { width: 14px; height: 14px; accent-color: var(--otto-text); }
-
-  h1, h2, h3, h4 { margin: 0 0 var(--otto-space-2); font-size: var(--otto-text-sm); font-weight: 600; line-height: 1.3; }
-  h1 { font-size: 18px; }
-  h2 { font-size: 16px; }
-  a { color: var(--otto-accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  table { border-collapse: collapse; font-size: var(--otto-text-xs); }
-  th, td { padding: var(--otto-space-1-5) var(--otto-space-2); border-bottom: 1px solid var(--otto-border); text-align: start; }
-  th { color: var(--otto-muted); font-weight: 400; }
-
-  /* The keys are on it. */
-  :focus-visible { outline: 2px solid var(--otto-focus); outline-offset: -2px; }
-  :is(a, input:is([type=checkbox], [type=radio], [type=range])):focus-visible { outline-offset: 1px; }
-  ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
-  ::-webkit-scrollbar-thumb { border: 1px solid transparent; border-radius: 4px; background: var(--otto-border-strong) padding-box; }
-  ::-webkit-scrollbar-thumb:hover { background-color: var(--otto-thumb-hover); }
-  ::-webkit-scrollbar-thumb:active { background-color: var(--otto-thumb-held); }
-
-  /* A list's row: what it is, then one fact at its right in `small`. Only one that does something (a `button`, an `a`) lights. */
-  .otto-row, .otto-section { box-sizing: border-box; display: flex; align-items: center; width: 100%; min-height: calc(var(--otto-control) + var(--otto-space-1-5)); padding: 0 var(--otto-space-2); border: 1px solid transparent; border-radius: var(--otto-radius-md); background: none; text-align: start; }
-  .otto-row { gap: var(--otto-space-2); font-size: var(--otto-text-row); color: var(--otto-text); text-decoration: none; }
-  .otto-row > small { margin-inline-start: auto; font-size: var(--otto-text-xs); color: var(--otto-muted); }
-  :is(button:enabled, a).otto-row:is(:hover, :active), .otto-row:is([aria-selected=true], [aria-current]) { background: var(--otto-selected); text-decoration: none; }
-  :is(.otto-row, .otto-section):focus-visible { outline-width: 1px; outline-offset: -1px; background: var(--otto-selected); }
-  /* A group's heading, its count in `small`; a `summary` folds its `details`. */
-  .otto-section { gap: var(--otto-space-1-5); margin: 0; font-size: var(--otto-text-xs); font-weight: 400; color: var(--otto-muted); }
-  .otto-section > small { font-size: inherit; }
-  .otto-section > small::before { content: "· "; }
-  summary.otto-section { cursor: pointer; }
-  summary.otto-section::before { content: ""; width: 8px; height: 8px; background: currentColor; clip-path: polygon(25% 10%, 75% 50%, 25% 90%); }
-  details[open] > summary.otto-section::before { rotate: 90deg; }
-  summary.otto-section:hover { background: var(--otto-selected); color: var(--otto-text); }
-
-  .otto-chip { box-sizing: border-box; display: inline-block; max-width: 260px; height: var(--otto-control); padding: 0 var(--otto-space-2); overflow: hidden; border-radius: calc(var(--otto-control) / 2); background: var(--otto-selected); font-size: var(--otto-text-xs); line-height: var(--otto-control); white-space: nowrap; text-overflow: ellipsis; vertical-align: middle; }
-  /* Its left edge says how it stands: `border-left-color`. */
-  .otto-notice { display: flex; align-items: center; gap: var(--otto-space-2); padding: var(--otto-space-1-5) var(--otto-space-3); border: 1px solid var(--otto-border-strong); border-left: 3px solid var(--otto-accent); border-radius: var(--otto-radius-md); background: var(--otto-raised); font-size: var(--otto-text-xs); }
-  /* Buttons, one chosen: a dialog's `segments`. */
-  .otto-tabs { display: inline-flex; gap: var(--otto-space-0-5); padding: var(--otto-space-0-5); border: 1px solid var(--otto-border); border-radius: 7px; background: var(--otto-well); }
-  .otto-tabs > button { padding: 0 9px; border-color: transparent; border-radius: 5px; background: none; color: var(--otto-muted); }
-  .otto-tabs > button:hover { color: var(--otto-text); }
-  .otto-tabs > button:is([aria-selected=true], [aria-pressed=true], [aria-current]) { border-color: var(--otto-border-strong); background: var(--otto-selected); color: var(--otto-text); }
-  .otto-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--otto-space-2); padding: var(--otto-space-2) var(--otto-space-3); border-bottom: 1px solid var(--otto-border); }
-  /* Nothing to show: one short line, and one action. */
-  .otto-empty { display: flex; flex-direction: column; align-items: center; gap: var(--otto-space-3); padding: calc(var(--otto-space-4) * 2) var(--otto-space-4); font-size: var(--otto-text-row); color: var(--otto-muted); text-align: center; }
-  .otto-empty > * { margin: 0; }
-  .otto-empty > :is(h1, h2, h3) { color: var(--otto-text); }
-  /* A number in `b`, its label in `span`, its change in `small`. */
-  .otto-stat { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 var(--otto-space-1-5); font-size: var(--otto-text-xs); color: var(--otto-muted); }
-  .otto-stat > b { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--otto-text); }
-  .otto-stat > small { font-size: inherit; }
-  .otto-stat > span { grid-area: 2 / 1 / auto / -1; }
-  /* An `svg` with a `polyline`, stretched to its box. */
-  .otto-spark { display: block; width: 100%; height: 24px; overflow: visible; fill: none; stroke: var(--otto-accent); stroke-width: 1.5; }
-  .otto-spark > * { vector-effect: non-scaling-stroke; }
-
-  :is(button, input, select, textarea):disabled { opacity: .4; cursor: default; }
-  /* The rows and bars above are `flex`: still hidden when asked. */
-  [hidden] { display: none; }
+   classes. Its head (`web::app_head`) puts it in a layer, so any rule of the app's own wins. No `min-height` on plain HTML:
+   an app's smaller `height` would lose to it. Colours and sizes are `applets::css`'s and `applets::sizes`'. */
+/* A `Secondary` button; `otto-primary`, `otto-ghost` and `otto-danger` are its other kinds. */
+button, input, select, textarea, ::file-selector-button { box-sizing: border-box; margin: 0; font-family: inherit; font-size: var(--otto-text-xs); line-height: 1.25; color: var(--otto-text); }
+:where(button, input:is([type=button], [type=submit], [type=reset])), ::file-selector-button {
+  padding: max(0px, (var(--otto-control) - 2px - 1lh) / 2) var(--otto-space-1-5); border: 1px solid var(--otto-border-strong);
+  border-radius: var(--otto-radius-sm); background: var(--otto-raised); cursor: pointer;
 }
+.otto-ghost, .otto-danger { border-color: transparent; background: none; }
+:where(:is(button, input:is([type=button], [type=submit], [type=reset])):enabled):hover { background: var(--otto-selected); }
+:where(:is(button, input:is([type=button], [type=submit], [type=reset])):enabled):active { background: var(--otto-border-strong); }
+.otto-primary { border-color: transparent; background: var(--otto-accent); color: var(--otto-on-accent); font-weight: 600; }
+.otto-primary:enabled:hover { opacity: .9; }
+.otto-primary:enabled:active { opacity: .8; }
+::file-selector-button { margin-inline-end: var(--otto-space-2); }
+.otto-ghost { color: var(--otto-muted); }
+.otto-ghost:enabled:is(:hover, :active) { color: var(--otto-text); }
+.otto-danger { color: var(--otto-danger); }
+
+:where(input:not([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], [type=range], [type=color], [type=file], [type=image]), select, textarea) {
+  padding: max(0px, (var(--otto-control) + var(--otto-space-1) - 2px - 1lh) / 2) var(--otto-space-2);
+  border: 1px solid var(--otto-border-strong); border-radius: var(--otto-radius-md); background-color: var(--otto-ground);
+}
+/* Chromium adds a pixel over and under a `select`'s words. */
+select { padding-block: max(0px, (var(--otto-control) + var(--otto-space-1) - 4px - 1lh) / 2); }
+textarea { padding: var(--otto-space-1-5) var(--otto-space-2); }
+::placeholder { color: var(--otto-muted); }
+:root { accent-color: var(--otto-text); }
+:where(input:is([type=checkbox], [type=radio])) { width: 14px; height: 14px; }
+
+h1, h2, h3, h4 { margin: 0 0 var(--otto-space-2); font-size: var(--otto-text-sm); font-weight: 600; line-height: 1.3; }
+h1 { font-size: 18px; }
+h2 { font-size: 16px; }
+a { color: var(--otto-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+table { border-collapse: collapse; font-size: var(--otto-text-xs); }
+th, td { padding: var(--otto-space-1-5) var(--otto-space-2); border-bottom: 1px solid var(--otto-border); }
+th { text-align: inherit; color: var(--otto-muted); font-weight: 400; }
+
+/* The keys are on it. */
+:focus-visible { outline: 2px solid var(--otto-focus); outline-offset: -2px; }
+:is(a, input:is([type=checkbox], [type=radio], [type=range])):focus-visible { outline-offset: 1px; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { border: 1px solid transparent; border-radius: 4px; background: var(--otto-border-strong) padding-box; }
+::-webkit-scrollbar-thumb:hover { border-width: 0; background-color: var(--otto-thumb-hover); }
+::-webkit-scrollbar-thumb:active { border-width: 0; background-color: var(--otto-thumb-held); }
+
+/* A list's row: what it is, then one fact at its right in `small`. Only one that does something (a `button`, an `a`) lights. */
+.otto-row, .otto-section { box-sizing: border-box; display: flex; align-items: center; width: 100%; min-height: calc(var(--otto-control) + var(--otto-space-1-5)); padding: 0 var(--otto-space-2); border: 1px solid transparent; border-radius: var(--otto-radius-md); background: none; text-align: start; }
+.otto-row { gap: var(--otto-space-2); font-size: var(--otto-text-row); color: var(--otto-text); text-decoration: none; }
+.otto-row > small { flex: none; margin-inline-start: auto; font-size: var(--otto-text-xs); color: var(--otto-muted); }
+:is(button:enabled, a).otto-row:is(:hover, :active), .otto-row:is([aria-selected=true], [aria-current]:not([aria-current=false])) { background: var(--otto-selected); text-decoration: none; }
+:is(.otto-row, .otto-section):focus-visible { outline-width: 1px; outline-offset: -1px; background: var(--otto-selected); }
+/* A group's heading, its count in `small`; a `summary` folds its `details`. */
+.otto-section { gap: var(--otto-space-1-5); margin: 0; font-size: var(--otto-text-xs); font-weight: 400; color: var(--otto-muted); }
+.otto-section > small { font-size: inherit; color: var(--otto-muted); }
+.otto-section > small::before { content: "· "; }
+summary.otto-section { cursor: pointer; }
+summary.otto-section::before { content: ""; width: 8px; height: 8px; background: var(--otto-muted); clip-path: polygon(25% 10%, 75% 50%, 25% 90%); }
+details[open] > summary.otto-section::before { rotate: 90deg; }
+summary.otto-section:is(:hover, :focus-visible) { background: var(--otto-selected); color: var(--otto-text); }
+
+.otto-chip { box-sizing: border-box; display: inline-block; max-width: 260px; height: var(--otto-control); padding: 0 var(--otto-space-2); overflow: hidden; border-radius: calc(var(--otto-control) / 2); background: var(--otto-selected); font-size: var(--otto-text-xs); line-height: var(--otto-control); white-space: nowrap; text-overflow: ellipsis; vertical-align: middle; }
+/* Its left edge says how it stands: `border-left-color`. */
+.otto-notice { display: flex; align-items: center; gap: var(--otto-space-2); padding: var(--otto-space-1-5) var(--otto-space-3); border: 1px solid var(--otto-border-strong); border-left: 3px solid var(--otto-accent); border-radius: var(--otto-radius-md); background: var(--otto-raised); font-size: var(--otto-text-xs); }
+/* Buttons, one chosen: a dialog's `segments`. */
+.otto-tabs { display: inline-flex; gap: var(--otto-space-0-5); padding: var(--otto-space-0-5); border: 1px solid var(--otto-border); border-radius: 7px; background: var(--otto-well); }
+.otto-tabs > button { padding-inline: 9px; border-color: transparent; border-radius: 5px; background: none; color: var(--otto-muted); }
+.otto-tabs > button:enabled:hover { color: var(--otto-text); }
+.otto-tabs > button:is([aria-selected=true], [aria-pressed=true], [aria-current]:not([aria-current=false])) { border-color: var(--otto-border-strong); background: var(--otto-selected); color: var(--otto-text); }
+.otto-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--otto-space-2); padding: var(--otto-space-2) var(--otto-space-3); border-bottom: 1px solid var(--otto-border); }
+/* Nothing to show: one short line, and one action. */
+.otto-empty { display: flex; flex-direction: column; align-items: center; gap: var(--otto-space-3); padding: calc(var(--otto-space-4) * 2) var(--otto-space-4); font-size: var(--otto-text-row); color: var(--otto-muted); text-align: center; }
+.otto-empty > * { margin: 0; }
+.otto-empty > :is(h1, h2, h3) { color: var(--otto-text); }
+/* A number in `b`, its label in `span`, its change in `small`. */
+.otto-stat { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 var(--otto-space-1-5); font-size: var(--otto-text-xs); color: var(--otto-muted); }
+.otto-stat > b { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--otto-text); }
+.otto-stat > small { font-size: inherit; }
+.otto-stat > span { grid-area: 2 / 1 / auto / -1; }
+/* An `svg` with a `viewBox`, `preserveAspectRatio="none"` (it fills its box) and a `polyline`. */
+.otto-spark { display: block; width: 100%; height: 24px; overflow: visible; fill: none; stroke: var(--otto-accent); stroke-width: 1.5; }
+.otto-spark > * { vector-effect: non-scaling-stroke; }
+
+:is(button, input, select, textarea):disabled { opacity: .4; cursor: default; }
+/* The rows and bars above are `flex`: still hidden when asked. */
+[hidden]:where(:not([hidden=until-found])) { display: none; }

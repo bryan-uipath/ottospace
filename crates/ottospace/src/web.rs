@@ -172,7 +172,7 @@ fn app_head(theme: &ottospace_core::theme::Theme, load: Option<u64>) -> String {
     let sizes = ottospace_core::applets::sizes();
     format!(
         "<!doctype html><meta charset=utf-8>{load}<script>{otto}</script><style id=otto-theme>{css}</style>\
-         <style>{sizes}{PARTS}</style>"
+         <style>@layer otto {{ {sizes}{PARTS} }}</style>"
     )
 }
 
@@ -4455,17 +4455,8 @@ mod tests {
         for used in PARTS.split("var(").skip(1).filter_map(|rest| rest.split([')', ',']).next()) {
             assert!(head.contains(&format!("{used}:")), "{used}");
         }
-        assert!(!PARTS.contains("!important") && !PARTS.contains("rgb") && !PARTS.contains('<'));
-        let hex = |rest: &str| rest.bytes().take_while(u8::is_ascii_hexdigit).count() >= 3;
-        assert!(!PARTS.split('#').skip(1).any(hex), "a colour by value");
-        let rules = PARTS.split_once("@layer otto {").and_then(|(_, rules)| rules.trim_end().strip_suffix('}'));
-        let depth = rules.unwrap().chars().try_fold(0, |depth, c| match c {
-            '{' => Some(depth + 1),
-            '}' if depth == 0 => None,
-            '}' => Some(depth - 1),
-            _ => Some(depth),
-        });
-        assert_eq!(depth, Some(0), "every rule is in the layer");
+        assert!(!PARTS.contains("!important") && !PARTS.contains("rgb") && !PARTS.contains(['<', '#']));
+        assert!(head.contains("<style>@layer otto { :root{--otto-space-0-5:2px;"), "all of it in the layer");
     }
 
     #[test]
