@@ -147,7 +147,7 @@ fn read_change(
         ask.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]).arg(format!("{base}^{{commit}}"));
         crate::child::run(ask, DIFF_TIME, 4096).is_ok_and(|said| said.ok)
     };
-    // Another pull request's commit, only if this checkout has it: never fetched.
+    // A commit only if this checkout has it: never fetched.
     let head = match head {
         None => "HEAD".to_string(),
         Some(id) if commit_id(id) && has(id) => id.to_string(),
@@ -258,12 +258,8 @@ impl Workspace {
             self.review_reader.heads = Heads { read: None, last: Some(Instant::now()) };
             for (root, head) in came {
                 if !self.model.review_head_known(&root, &head) {
-                    self.dispatch(
-                        Action::ReviewHead { root, head: Some(head), listed: false },
-                        Origin::System,
-                        window,
-                        cx,
-                    );
+                    let seen = Action::ReviewHead { root, head: Some(head), listed: false };
+                    self.dispatch(seen, Origin::System, window, cx);
                 }
             }
         }
