@@ -125,7 +125,8 @@ sends requests as the signed-in user. So it is never implied by act.
   loaded again once it passes (a GET); a form sent to one is stopped. Of
   `file:`, only the file the pane shows reloads. A frame's step is never loaded again: its request, a
   form or a redirect too, is held on Chromium's IO thread until its name is looked up (`Framed`; at most
-  32 at once), then sent or refused. One a service worker answers sends nothing, so is not looked up.
+  32 at once), then sent or refused. Left: one a service
+  worker answers is not looked up, and what that worker fetches is not checked.
 - A task's script (`web_eval`) is its act too, as it is sent and as it answers: a navigation after it is
   checked, even just after the user's ↻. From then on a click in that pane is no longer
   the user's word (the script may have changed what it does, there or in a page Back brings

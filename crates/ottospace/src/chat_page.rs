@@ -587,7 +587,7 @@ fn page_notice(
 }
 
 impl Workspace {
-    /// A page of ours that stopped, in its place (`pane`; None: the drawer's), `subject` its conversation: what
+    /// A page that stopped, in its place (`pane`; None: the drawer's), `subject` its conversation: what
     /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
     pub(crate) fn page_stop_body(
         &self,
@@ -705,7 +705,7 @@ impl Workspace {
         }
     }
 
-    /// Why the page of ours at `pane` (None: the drawer's conversation) stopped, if it did.
+    /// Why the page at `pane` (None: the drawer's conversation) stopped, if it did.
     pub(crate) fn page_stop_at(&self, pane: Option<PaneId>) -> Option<PageStop> {
         match pane {
             None => self.web.chat_stopped(ChatHost::Talk).or_else(|| self.chat_page_silent()),

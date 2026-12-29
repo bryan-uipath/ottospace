@@ -19690,7 +19690,8 @@ fn a_held_pages_frames_load_once_their_name_is_looked_up_in_chromium() {
          frame('made', 'http://framed.test:{port}/made');\
          const sent = frame('sent', 'about:blank'); sent.contentWindow.location.replace('http://framed.test:{port}/sent');\
          frame('form'); document.getElementById('form').submit();\
-         frame('lan', 'http://lan.test:{port}/lan'); frame('hop', 'http://framed.test:{port}/hop');</script>"
+         const object = document.createElement('object'); object.data = 'http://lan.test:{port}/object';\
+         document.body.append(object); frame('lan', 'http://lan.test:{port}/lan'); frame('hop', 'http://framed.test:{port}/hop');</script>"
     );
     let (otto, page, pass, root) = tasks_page("web-frame-names", outer.leak());
     let said = "log: /form /made /sent";
@@ -19725,10 +19726,7 @@ fn a_tasks_tools_on_a_crashed_page_say_it_crashed_in_chromium() {
         stops.into_iter().find(|stop| stop["pane"] == page)
     };
     assert_eq!(stops(&otto), None);
-    // This run's renderers alone: the app's own children.
-    let app = otto.child.id().to_string();
-    let killed = Command::new("/usr/bin/pkill").args(["-9", "-P", &app, "-f", "type=renderer"]).status().unwrap();
-    assert!(killed.success(), "no renderer to kill");
+    kill_renderers(&otto);
     let stop = otto.wait_for("the crash seen", stops);
     assert_eq!((&stop["stop"], &stop["reload"]), (&json!("crashed"), &json!(true)), "{stop}");
     for request in [
@@ -19737,10 +19735,20 @@ fn a_tasks_tools_on_a_crashed_page_say_it_crashed_in_chromium() {
         json!({"cmd": "web_console"}),
         json!({"cmd": "web_eval", "expression": "1"}),
         json!({"cmd": "web_wait", "query": "made-up page"}),
+        json!({"cmd": "web_wait", "quiet": true}),
+        json!({"cmd": "web_network"}),
+        json!({"cmd": "web_steps", "steps": [{"do": "requests"}]}),
+        json!({"cmd": "workspace"}),
         json!({"cmd": "web_steps", "steps": [{"do": "read", "target": {"name": "made-up page"}}]}),
     ] {
-        let said = ask(request.clone()).to_string();
-        assert!(said.contains("the page crashed") && said.contains("web_go"), "{request}: {said}");
+        // One read and one wait a second of a pane: asked again after that.
+        let said = otto.wait_for("its turn", |_| {
+            let said = ask(request.clone()).to_string();
+            std::thread::sleep(Duration::from_millis(200));
+            (!said.contains("less than a second ago")).then_some(said)
+        });
+        let marked = request["cmd"] == "workspace" && said.contains("\"crashed\"");
+        assert!(marked || said.contains("the page crashed") && said.contains("web_go"), "{request}: {said}");
         assert!(said.contains("Renderer"), "why: {request}: {said}");
     }
     let went = ask(json!({"cmd": "web_go", "url": first["captured"]["url"]}));
