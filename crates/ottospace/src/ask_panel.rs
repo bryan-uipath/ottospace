@@ -101,16 +101,22 @@ impl Workspace {
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.dispatch(action.clone(), Origin::User, window, cx);
+                    this.dispatch(action.clone(), this.input, window, cx);
                     cx.notify();
                 }),
             )
         };
+        // Its buttons, each with the key that presses it now, as the page's.
+        let (go, close) = self.ask_keys_now().map_or((None, None), |keys| (keys.go, keys.close));
+        let keyed = |label: &str, key: Option<&str>| key.map_or(label.into(), |key| format!("{label} {key}"));
         let body = match step {
             Step::Listening => {
                 let on = self.model.dictation.as_ref()?;
                 let row = self.dictate_listening_row(on, false);
-                div().flex().flex_col().gap_1().child(row).children(self.ask_hint().map(muted))
+                let back = Action::AskBarKey { enter: false, chord: true };
+                let foot = div().flex().items_center().gap_1().children(self.ask_hint().map(muted));
+                let foot = foot.child(link("ask-cancel", keyed("Cancel", close), None, back));
+                div().flex().flex_col().gap_1().child(row).child(foot)
             }
             // What it does, for how long, the words it has.
             Step::Asking { words, secs, said } => {
@@ -125,9 +131,11 @@ impl Workspace {
                     Some(Mark::AskPillLater),
                     Action::AskBarLater,
                 );
-                let close = link("ask-pill-close", "×".into(), Some(Mark::AskPillClose), Action::AskBarClose);
-                let head = div().flex().items_center().gap_2().child(line).children(secs).child(close);
-                let foot = div().flex().justify_between().children(self.ask_hint().map(muted)).child(later);
+                let shut = link("ask-pill-close", "×".into(), Some(Mark::AskPillClose), Action::AskBarClose);
+                let head = div().flex().items_center().gap_2().child(line).children(secs).child(shut);
+                let foot = div().flex().justify_between();
+                let foot =
+                    foot.child(link("ask-cancel", keyed("Cancel", close), None, Action::AskBarClose)).child(later);
                 div().flex().flex_col().gap_1().child(head).children(you_said(Some(words))).child(foot)
             }
             Step::Proposal { words, decision } => {
@@ -167,10 +175,6 @@ impl Workspace {
             }
             Step::Outcome { words, said, here } => {
                 let how = here.then(|| muted("Done here, no dispatcher".into()));
-                // Its buttons, each with the key that presses it now, as the page's.
-                let keys = self.ask_keys_now();
-                let (go, close) = keys.map_or((None, None), |keys| (keys.go, keys.close));
-                let keyed = |label: &str, key: Option<&str>| key.map_or(label.into(), |key| format!("{label} {key}"));
                 let task = self.model.ask_slip().filter(|slip| slip.offers.contains(&"task")).map(|slip| {
                     let offer = Action::AskBarOffer { ask: slip.id, offer: Offer::Task };
                     link("ask-make", keyed("Make it a task", go), None, offer)
@@ -214,13 +218,12 @@ impl Workspace {
         let keys = self.ask_keys_now()?;
         let verb = self.model.ask_slip().map(|slip| slip.verb.to_lowercase()).unwrap_or_default();
         let (go, close) = match self.model.ask_step()? {
-            Step::Listening => ("ask".to_string(), "cancel"),
-            Step::Asking { .. } => (String::new(), "cancel"),
-            Step::Proposal { .. } => (verb, "drop"),
-            // Its keys are in its buttons.
-            Step::Outcome { .. } => return None,
+            Step::Proposal { .. } => (verb, keys.close),
+            // Its other keys are in its buttons, as all of these steps'.
+            Step::Listening => ("ask".to_string(), None),
+            Step::Asking { .. } | Step::Outcome { .. } => return None,
         };
-        let said = [keys.go.map(|key| format!("{key} {go}")), keys.close.map(|key| format!("{key} {close}"))];
+        let said = [keys.go.map(|key| format!("{key} {go}")), close.map(|key| format!("{key} drop"))];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         (!said.is_empty()).then_some(said)
     }
@@ -358,9 +361,8 @@ impl Workspace {
         // Once the panel is key the window is no more, so away holds while it does.
         self.ask.away = !window.is_window_active() && !test_run();
         self.ask.panel.keys = Some(Self::ask_panel_key);
-        // Words go elsewhere unseen: an app's pane has the keyboard, or other dictation runs.
-        let dictates = self.model.dictation.as_ref().is_some_and(|on| on.target != Target::Ask);
-        if self.model.live.is_some() || dictates {
+        // Words and clicks go elsewhere unseen: an app's pane or a dialog has them, or other dictation runs.
+        if self.model.ask_covered() {
             self.ask_elsewhere(Origin::User, window, cx);
         }
         // An answer's ↵ arms once it is painted, in front.

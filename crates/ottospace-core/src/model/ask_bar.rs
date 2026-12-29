@@ -726,12 +726,17 @@ impl Model {
         open.is_some_and(|bar| bar.answers() && !bar.elsewhere) && self.enter_idle()
     }
 
-    /// A plain ↵ does nothing now, whatever has the keyboard.
-    fn enter_idle(&self) -> bool {
-        // A dialog or a menu over any mode, and an app's pane, whose keys ottospace does not see.
+    /// Keys and clicks go to a dialog, a menu, the message editor, an app's pane or other dictation, over any mode:
+    /// not all are seen.
+    pub fn ask_covered(&self) -> bool {
         let boxed = self.holds_keyboard() || self.row_menu().is_some() || self.focus_edit.is_some();
-        let boxed = boxed || self.slot_dialog.is_some() || self.cookie_import.is_some();
-        if boxed || self.live.is_some() || !self.ask_free() {
+        let boxed = boxed || self.slot_dialog.is_some() || self.cookie_import.is_some() || self.editor_keys();
+        boxed || self.live.is_some() || self.dictation.as_ref().is_some_and(|on| on.target != Target::Ask)
+    }
+
+    /// A plain ↵ does nothing now, whatever has the keyboard.
+    pub fn enter_idle(&self) -> bool {
+        if self.ask_covered() || !self.ask_free() {
             return false;
         }
         if self.mode() == super::Mode::Talk {
@@ -2990,9 +2995,14 @@ mod tests {
         assert!(armed(&mut m));
         // This week's focus, asked for over it: its ↵.
         m.update(Action::FocusEditOpen.sent_by(Origin::User));
-        assert!(m.focus_edit.is_some() && m.mode() == super::super::Mode::Talk);
+        assert!(m.focus_edit.is_some() && m.mode() == super::super::Mode::Talk && m.ask_covered());
         assert!(!m.ask_keys().enter && !m.ask_makes());
         m.focus_edit = None;
+        assert!(m.ask_makes());
+        // The editor kept up over it, begun for another conversation's message.
+        m.update(Action::EditorOpen.sent_by(Origin::User));
+        assert!(m.editor_keys() && m.ask_covered() && !m.ask_makes() && !m.enter_idle());
+        m.editing = None;
         assert!(m.ask_makes());
         // A line break alone is a message begun.
         let edit = crate::edit::Edit::Replace { range: None, text: "\n".into() };

@@ -7804,8 +7804,8 @@ impl Workspace {
             self.dictate_card_spent = true;
             return cx.stop_propagation();
         }
-        // Its own ↵, too soon, went nowhere: the next one is still the card's.
-        if key.key != "enter" || key.modifiers != Modifiers::default() || !self.model.ask_makes() {
+        // A ↵ that does nothing there goes nowhere: the next one may still be the card's.
+        if key.key != "enter" || key.modifiers != Modifiers::default() || !self.model.enter_idle() {
             self.ask_elsewhere(self.input, window, cx);
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
