@@ -10,7 +10,7 @@ use gpui::{AnyElement, Context, Corner, Div, MouseDownEvent, Window, anchored, d
 use ottospace_core::complete::MAX_ROWS;
 use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
-use ottospace_core::model::language::{Hover, Place, Revision, Shows, Spot, Step, Want, Wanted};
+use ottospace_core::model::language::{Doing, Hover, Place, Revision, Shows, Spot, Step, Want, Wanted};
 use ottospace_core::settings::expand_home;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
@@ -41,6 +41,7 @@ struct Running {
     files: BTreeMap<String, Revision>,
     /// The question it is on: its number for it, the model's, and where.
     asked: Option<(u64, u64, Want, Position)>,
+    at: Doing,
     /// Why it cannot be spoken to, said once it has ended.
     broken: Option<String>,
 }
@@ -121,7 +122,7 @@ impl Running {
         let server = Server::start(command, folders.clone(), TYPESCRIPT.options(), ottospace_mac::wake::post)
             .map_err(|error| format!("{program}: {error}"))?;
         let (program, files) = (wanted.program.clone(), BTreeMap::new());
-        Ok(Self { server, program, folders, files, asked: None, broken: None })
+        Ok(Self { server, program, folders, files, asked: None, at: Doing::Starting, broken: None })
     }
 
     /// The files open, their text and their checkouts, as the model has them.
@@ -247,9 +248,13 @@ impl Workspace {
                         ended.push(repo.clone());
                         steps.push(Step::Ended { repo: repo.clone(), why });
                     }
-                    // Its long work is said with Rust's: TypeScript's reads as it answers.
-                    Event::Ready | Event::Working(_) => {}
+                    Event::Ready | Event::Working(None) => running.at = Doing::Ready,
+                    Event::Working(Some(what)) => running.at = Doing::Working(clean(what.text())),
                 }
+            }
+            // Compared, not told once: the model may have dropped it and wanted it again since.
+            if self.model.language_at(repo).is_some_and(|at| *at != running.at) {
+                steps.push(Step::At { repo: repo.clone(), at: running.at.clone() });
             }
         }
         ended.iter().for_each(|repo| drop(self.languages.running.remove(repo)));

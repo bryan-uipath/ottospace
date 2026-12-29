@@ -33568,7 +33568,15 @@ fn a_word_is_explained_by_the_users_language_server() {
         state["language"]["hover"].get(key).cloned()
     };
     assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "cmd-y"}).to_string())["ok"], false, "a client's");
-    otto.user_key("cmd-y");
+    // The status bar says it is off; a click there asks.
+    let status = |o: &Otto, want: &str| {
+        let bar = o.drawn()["status_bar"]["language"].clone();
+        (bar["state"] == want).then_some(bar)
+    };
+    let off = otto.wait_for("off", |o| status(o, "off"));
+    assert_eq!(off["text"], "TypeScript: off");
+    assert!(rect(&off["rect"])[2] > 40., "{off}");
+    otto.user_click(at(otto.control("status:language"), 0.5, 0.5));
     let asked = otto.wait_for("the question", |o| hover(o, "trust"));
     assert!(asked.as_str().is_some_and(|repo| repo.ends_with("/harbour")), "{asked}");
     assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string())["ok"], false, "a client's");
@@ -33576,6 +33584,7 @@ fn a_word_is_explained_by_the_users_language_server() {
     otto.user_click(at(otto.control("language:on"), 0.5, 0.5));
     let text = otto.wait_for("the answer", |o| hover(o, "text"));
     assert!(text.as_str().is_some_and(|text| text.contains("const tide")), "{text}");
+    assert_eq!(otto.wait_for("ready", |o| status(o, "ready"))["text"], "TypeScript");
     let saved =
         || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(saved()["language_repos"], json!([asked]));

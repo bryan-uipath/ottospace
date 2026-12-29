@@ -3831,12 +3831,12 @@ const MAKERS: &[Make] = &[
     |g| g.desktop_windows(),
     |g| {
         use crate::model::completion::Offer;
-        use crate::model::language::{Place, Spot, Step};
+        use crate::model::language::{Doing, Place, Spot, Step};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(14) {
+        Action::Language(match g.rng.below(15) {
             0 | 1 => Step::Hover,
             2 => Step::TurnOn,
             3 => Step::Placed { file, place },
@@ -3864,6 +3864,7 @@ const MAKERS: &[Make] = &[
                 let spot = Spot { file: file.clone(), line, column, utf16: g.rng.coin() };
                 Step::Offered { ask, said: Ok(vec![offer("a", None), offer("let", Some(spot))]) }
             }
+            13 => Step::At { repo, at: if g.rng.coin() { Doing::Ready } else { Doing::Working("Indexing".into()) } },
             _ => Step::Answer { ask, said: Ok(g.rng.coin().then(|| "text".into())) },
         })
     },

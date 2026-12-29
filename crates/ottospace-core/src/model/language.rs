@@ -54,6 +54,11 @@ pub enum Step {
         repo: String,
         why: String,
     },
+    /// What `repo`'s server is at now.
+    At {
+        repo: String,
+        at: Doing,
+    },
     /// The answer to `Effect::LanguageAsk`: markdown, none when it knows nothing there, or why it failed.
     Answer {
         ask: u64,
@@ -126,10 +131,50 @@ pub struct Place {
     pub checkout: String,
 }
 
+/// What a server that runs is at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Doing {
+    #[default]
+    Starting,
+    Ready,
+    /// Long work, in its own words: `Indexing`.
+    Working(String),
+}
+
+/// The server of the file the user is in, as the status bar says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    /// None runs, and why.
+    Off(&'static str),
+    Runs(Doing),
+    /// It ended by itself, and why.
+    Stopped(String),
+}
+
+impl Status {
+    /// `TypeScript`, once it only waits to be asked; else what it is at too.
+    pub fn text(&self) -> String {
+        let at = match self {
+            Status::Runs(Doing::Ready) => return "TypeScript".into(),
+            Status::Off(_) => "off",
+            Status::Runs(Doing::Starting) => "starting…",
+            Status::Runs(Doing::Working(what)) => what,
+            Status::Stopped(_) => "stopped",
+        };
+        format!("TypeScript: {at}")
+    }
+
+    /// A click asks of the word at the caret, which starts it, or says what stands in the way.
+    pub fn starts(&self) -> bool {
+        matches!(self, Status::Off(_) | Status::Stopped(_))
+    }
+}
+
 /// A server that runs.
 #[derive(Clone, Debug, PartialEq)]
 struct Server {
     repo: String,
+    at: Doing,
     /// Since when no file of its is open.
     idle: Option<u64>,
 }
@@ -204,8 +249,8 @@ pub(crate) struct Language {
     places: BTreeMap<String, Option<Option<Place>>>,
     /// The one used last first.
     servers: Vec<Server>,
-    /// The repositories whose server ended by itself: it starts again at the next question there, never before.
-    ended: BTreeSet<String>,
+    /// The repositories whose server ended by itself, and why: it starts again at the next question there, never before.
+    ended: BTreeMap<String, String>,
     /// The viewer the user is in: its repository's server starts once the file is placed. Never a client's
     /// doing, or time's.
     entered: Option<PaneId>,
@@ -311,9 +356,13 @@ impl Model {
                 servers.remove(at);
                 let of = |file: &String| matches!(places.get(file), Some(Some(Some(place))) if place.repo == repo);
                 if let Some(hover) = hover.as_mut().filter(|hover| hover.shows == Shows::Waiting && of(&hover.file)) {
-                    hover.shows = Shows::Failed(why);
+                    hover.shows = Shows::Failed(why.clone());
                 }
-                ended.insert(repo);
+                ended.insert(repo, why);
+            }
+            Step::At { repo, at } => {
+                let server = self.language.servers.iter_mut().find(|server| server.repo == repo);
+                server.into_iter().for_each(|server| server.at = at.clone());
             }
             Step::Answer { ask, said } => {
                 let asked = |hover: &&mut Hover| hover.ask == ask && hover.shows == Shows::Waiting;
@@ -339,6 +388,29 @@ impl Model {
                 }
             }
         }
+    }
+
+    /// What `repo`'s server was last said to be at.
+    pub fn language_at(&self, repo: &str) -> Option<&Doing> {
+        self.language.servers.iter().find(|server| server.repo == repo).map(|server| &server.at)
+    }
+
+    /// The server of the focused file, if one reads such a file and where it is, is known.
+    pub fn language_status(&self) -> Option<Status> {
+        let file = read(self.viewer(self.status_pane()?.id)?).filter(|_| self.features.on(Feature::Language))?;
+        let language = &self.language;
+        if language.typescript.is_none() {
+            return Some(Status::Off("no server is named in editor.language_servers"));
+        }
+        let Some(place) = language.places.get(file)?.as_ref()? else {
+            return Some(Status::Off("this file is in no repository"));
+        };
+        if !language.repos.contains(&place.repo) {
+            return Some(Status::Off("not turned on in this repository"));
+        }
+        let ended = language.ended.get(&place.repo).map(|why| Status::Stopped(why.clone()));
+        let runs = self.language_at(&place.repo).map(|at| Status::Runs(at.clone()));
+        Some(runs.or(ended).unwrap_or(Status::Off("not running")))
     }
 
     /// True if a server may be asked of viewer `pane`'s text.
@@ -552,8 +624,11 @@ impl Model {
         let Some(repo) = front else { return };
         match servers.iter().position(|server| server.repo == repo) {
             Some(at) => servers[..=at].rotate_right(1),
-            None if language.entered.is_some() && language.entered == keyboard && !language.ended.contains(&repo) => {
-                servers.insert(0, Server { repo, idle: None });
+            None if language.entered.is_some()
+                && language.entered == keyboard
+                && !language.ended.contains_key(&repo) =>
+            {
+                servers.insert(0, Server { repo, at: Doing::Starting, idle: None });
             }
             None => {}
         }
@@ -583,7 +658,7 @@ impl Model {
         // One that ended starts again: the user asks.
         ended.remove(repo);
         if !served(repo) {
-            servers.insert(0, Server { repo: repo.clone(), idle: None });
+            servers.insert(0, Server { repo: repo.clone(), at: Doing::Starting, idle: None });
             servers.truncate(MOST);
         }
         let (repo, file, byte) = (repo.clone(), hover.file.clone(), hover.at.1);
@@ -781,6 +856,41 @@ mod tests {
         assert_eq!(repos(&m), [""; 0]);
         key(&mut m, "cmd-y", Origin::User);
         assert_eq!((shows(&m), repos(&m).len()), (Some(&Shows::Waiting), 1));
+    }
+
+    #[test]
+    fn the_status_is_of_the_file_in_front_and_what_stands_in_its_servers_way() {
+        let says = |m: &Model| m.language_status().map(|status| (status.text(), status.starts()));
+        let said = |text: &str, starts: bool| Some((text.to_string(), starts));
+        let mut m = Model::default();
+        open(&mut m, "/code/app/a.ts");
+        assert_eq!(says(&m), said("TypeScript: off", true), "none is named");
+        let mut m = with(&[]);
+        let file = "/code/app/a.ts";
+        open(&mut m, file);
+        assert_eq!(says(&m), None, "until it is placed");
+        placed(&mut m, file, APP, APP);
+        assert_eq!(m.language_status(), Some(Status::Off("not turned on in this repository")));
+        key(&mut m, "cmd-y", Origin::User);
+        step(&mut m, Step::TurnOn, Origin::User);
+        assert_eq!(says(&m), said("TypeScript: starting…", false));
+        let at = |m: &mut Model, at: Doing| step(m, Step::At { repo: APP.into(), at }, Origin::System);
+        at(&mut m, Doing::Working("Indexing".into()));
+        assert_eq!(says(&m), said("TypeScript: Indexing", false));
+        at(&mut m, Doing::Ready);
+        assert_eq!(says(&m), said("TypeScript", false));
+        // One no server reads says nothing.
+        open(&mut m, "/code/app/a.md");
+        assert_eq!(says(&m), None);
+        open(&mut m, "/code/app/b.ts");
+        placed(&mut m, "/code/app/b.ts", APP, APP);
+        step(&mut m, Step::Ended { repo: APP.into(), why: "it was killed".into() }, Origin::System);
+        assert_eq!(m.language_status(), Some(Status::Stopped("it was killed".into())));
+        key(&mut m, "cmd-y", Origin::User);
+        assert_eq!(says(&m), said("TypeScript: starting…", false), "asked, it starts anew");
+        let features = crate::features::Features::all().with(Feature::Language, false);
+        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
+        assert_eq!(says(&m), None, "the flag off");
     }
 
     #[test]
