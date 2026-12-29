@@ -218,7 +218,10 @@ come first.
    may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then (⌘↵ while it
    listens too), and ⌘⌘ always listens at once: over an ask waiting or a proposal, for more of it, both
    asked as one on ↵, Esc going back to it. A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
-   one unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying so. Ask takes no key while other
+   a message or new task unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying
+   so; any other (a window, a setting, a command) is stale by then: dropped, a notice saying what was not done. Unanswered while another app
+   was in front (`Action::AskFront`), it is asked again as the user comes back, within 10 minutes (`BACK_MS`; later the
+   notice alone, nothing if done since), ↵ and Esc its only where they do nothing else; a kept one's notice is said again. Ask takes no key while other
    dictation or its command card has them. A receipt (sent, filed, snoozed) closes by
    itself in 4 s (`RECEIPT_MS`, timed by the first tick that sees it); an answer, a question or a
    failure stays until closed. The card says which (`Model::ask_life`: its words, and a bar), and the
@@ -241,14 +244,15 @@ come first.
    message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
-   Each ask's time, router and count of look-ups go to the event log (`ask_routed`), and what each ⌘⌘ did
+   Each ask's time, router and counts of look-ups and of what was found go to the event log (`ask_routed`), and what each ⌘⌘ did
    (`say_pressed`), never its words.
 
    **ottospace itself** (`model/ask_here.rs`). The router is told the settings Ask may change, each with its
    value now, the commands it may run and the apps with a window; it answers `setting`, `command` or
    `windows`. A setting is `setting_ask`'s list and a few more (`MORE`), never one that grants, names a
    program or folder, or is private: always a proposal, written on ↵. Windows go the way of the same words
-   typed (`desktop_act`), at once: Undo takes them back; an app the words do not name waits. A command of
+   typed (`desktop_act`), at once: Undo takes them back; an app the words do not name waits, unless
+   it runs and is only brought forward (`Model::app_runs`: a name misheard harms nothing; placed too, or a "no" in the words, it waits). A command of
    `QUICK` runs at once, one of `ASKED` (it closes, stops or covers) on ↵, any other never. A toggle that
    stands as asked is said, not toggled. A device's `say` gets none of these. In the background too, what
    waits for ↵ waits in its task. A yes changes the file as it is then, and the card says it saved once the
@@ -268,9 +272,33 @@ come first.
    bytes of it at most, saying what it left out. Never given: a pane, a capture, a call's members, what a call's
    agents came to while they work apart, or what a quick note's agent wrote (it may name a meeting). Eight
    an ask at most, inside the ask's own 30 s. A router that failed after looking something up is
-   replaced by a one-shot that saw none of it: its block shows none.
+   replaced by a one-shot that saw none of it: its block shows none (what the search found, below, both are given).
 
    A look-up counts as a say towards the router's end (its context grows with both).
+
+   **What is searched first** (`model/ask_search.rs`). A router seldom looks before it files a question as new
+   work, so the core looks: pure, over what the model holds, before the ask is sent. The ask's words but the
+   empty ones ("the", "what", "task"), by their stems, against each task a look-up may tell of: its title and
+   2,000 bytes of each text its brief tells, nothing the brief keeps back. A task that shares two words and half
+   of them is close: up to 5 titles go with the ask. A brief goes only when the user asks something or speaks of
+   a task (`question.rs`) and the match is strong: two of the words side by side in it too, three of them and two
+   thirds of all, or both of two in its title; "fix", "add" and the like count for none of these. Two briefs, 8,000
+   bytes in all, fenced as `brief`'s; more than four tasks that match alike: titles alone. It must
+   match in what the brief will show, its credentials hidden and its cut made. "What time does the
+   database backup run" and "the one about the token cache" bring one; "split the pane right", "open slack" and
+   "fix the login" none. All that is given is in the ask itself, so the one-shot asked in a failed router's place
+   has it too. A brief given so is a brief read (`Looks::read_brief`), titles are not. A line each: `Found
+   <title>`, `Searched the tasks`. In release 600 tasks of 7 KB each take 1 to 3 ms, on the main thread. A device's
+   say is not searched for: its router is told no more than before.
+
+   **A question starts nothing** (`question.rs`, `say_decided`). `new_task` for the user's question is `No answer`
+   (`Did::NoAnswer`) with Make it a task, on the card or in its task in the background. On the card ↵ makes it
+   too, as on any answer, but only where a plain ↵ does nothing else (`Model::ask_makes`: an empty pane, a
+   conversation with nothing to send or answer), armed 500 ms after it is painted in front (`AskBarDrawn`), and no
+   more once the user types or clicks elsewhere (`AskBarElsewhere`). A request in a question's form ("can you", "what about", "why don't we") starts as before; what may be either ("is there a way to", a
+   question and an order, words said to a question that asks back) is a proposal. By the words' form, in English: other
+   languages read as requests but for a `?`, which waits for ↵. On a device a question's new task, and one that may be
+   a question's, comes back as a proposal, no longer carried out at once.
 
    **After a brief, it asks.** A brief is others' words (an agent's handoff, a pasted report). Once an ask read
    one, whatever it answers waits for ↵ on the card (`ask_decide`), the user's own words too: `Split the pane
@@ -279,9 +307,13 @@ come first.
    does nothing, so it is just shown. Claude's router is not kept after one, nor after such a reply: a plain ask's
    has never been told it.
 
-   Each is a line of the block, in its order, with its time, and opens to exactly what it was told: `Listed
-   the tasks`, `Read the brief of <title>`, or `Asked for something it was not given`. A tool the CLI itself
-   refuses (it has no Bash to call) never reaches the server and leaves no line.
+   Each is a line, in its order, with its time: `Listed the tasks`, `Read the brief of <title>`, or `Asked for
+   something it was not given`; on the card as it comes, while the dispatcher still answers (`AskBarLooked`), then
+   in the block. A line opens to plain words, a brief's parts by name or a list's tasks a row each (how it stands, its title, its repository), what was
+   left out said under them; `Exact text the dispatcher was given`, one click further, is that text, fence and
+   all. The words of a part are set in under its first line, there and for the dispatcher: none planted in it
+   passes for the next part; a look-up kept by a version that did not is shown as its exact text. A tool the CLI itself refuses (it has no Bash to call) never reaches the server and
+   leaves no line; more than eight are told once it has answered.
 
    Measured (Claude Code 2.1.358, a stand-in for the model's API, so the CLI's time alone; median, min to
    max; 20 routers each way): an ask that looks nothing up, its router warmed 3 s before: 11 ms (10 to 19)
@@ -310,7 +342,7 @@ come first.
    **Its block in the conversation.** In the web build each run that sent a task its words is a block
    right above the message it sent (`Model::dispatch_rows`, a `board::Board` as a call's): a step bar,
    then a line for each thing that happened, with its time from when it was heard. A click opens a line
-   to its exact text; nothing nests deeper. What the user said is a line of the block, never a You card:
+   to its exact text, a look-up to plain words with that beside them; nothing nests deeper. What the user said is a line of the block, never a You card:
    that is always what the agent received. The lines: the words heard (what the dispatcher was given
    under them), a local match done while it waited, its reason or its own words (its exact answer under
    them), then what was done. Its reason (`"why"`, asked for with every decision, `say.rs`) is a model's:

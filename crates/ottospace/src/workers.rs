@@ -1139,6 +1139,7 @@ impl Workspace {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
                 hosts::News::Signed(host, ask, claude, github) => Action::HostSigned { host, ask, claude, github },
                 hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
+                hosts::News::CloneSaid(host, remote, line) => Action::HostCloneSaid { host, remote, line },
                 hosts::News::Vars(ask, result) => Action::HostVarsSaid { ask, result: Some(result) },
                 hosts::News::Done(ask, result) => Action::HostDone { ask, result },
                 hosts::News::SetUp(host, ssh, news) => {
@@ -1507,6 +1508,8 @@ impl Workspace {
             "signing": h.signing.as_ref().map(|s| s.code.is_some()),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
             "cloning": h.cloning.as_ref().and_then(|id| self.model.host_known(id)).map(|a| a.name),
+            "clone_said": [h.clone_said.command, h.clone_said.line],
+            "clones": h.clones.iter().map(|r| r.slug()).collect::<Vec<_>>(),
             "failed": h.failed.as_ref().map(|(_, why)| why),
             // Names alone: no value is ever here.
             "vars": h.vars.as_ref().map(|v| serde_json::json!({ "names": v.names, "busy": v.busy, "why": v.why })),
@@ -1517,6 +1520,7 @@ impl Workspace {
                 None => "not connected".into(),
             }).collect::<Vec<_>>(),
             "unclonable": h.unclonable.as_ref().map(|(_, why)| why),
+            "cloned": h.cloned.as_ref().map(|(_, names)| names),
         })
     }
 }

@@ -1,0 +1,30 @@
+# The code view in the left Changes section's place (⌘⇧G): no Changes on the left rail, and the task's other
+# pull request a menu by the files (`#5 ▾`), then #6 picked. From `changes-prs`' stand-in gh.
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_TASK_SUMMARY": "{ROOT}/brief", "OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "side_rail,pr_threads,pr_post"}}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
+{"write": "repos/notes/src/store.rs", "text": "pub struct Store {\n    pub next: u32,\n}\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/docs/store.md", "text": "# The store\n\nA made-up store of notes.\n"}
+{"write": "repos/notes/README.md", "text": "# Notes\n\nSee docs/store.md.\n"}
+{"commit": "repos/notes", "branch": "docs"}
+{"write": "repos/notes/src/store.rs", "text": "pub struct Store {\n    pub next: u32,\n}\n\nimpl Store {\n    pub fn take(&mut self) -> u32 {\n        self.next += 1;\n        self.next - 1\n    }\n}\n"}
+{"commit": "repos/notes", "branch": "store-take", "from": "main"}
+{"cmd": "split", "kind": "empty"}
+{"cmd": "task_new", "line": "Add the store's take and its docs >notes"}
+{"section": "tasks"}
+{"click": "task:1", "at": [0.3, 0.3]}
+{"click": "talk:talk-start"}
+{"until": "drawer.native.chats.1.summary.state", "is": "ready"}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "rail"}
+{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"settle": 4000}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "code"}
+{"click": "side-rail:stack:others"}
+{"settle": 500}
+{"shot": "menu"}
+{"cmd": "key", "keys": "down down enter", "as": "user"}
+{"settle": 2500}
+{"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
+{"shot": "other"}

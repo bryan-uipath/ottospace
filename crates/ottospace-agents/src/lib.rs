@@ -465,7 +465,7 @@ pub enum Event {
 
 /// `Unknown` kinds the runners send that are known and read on purpose by nothing: status lines
 /// (`docs/ai/agent-runners.md`, "Lines no rule reads"); and the user's hooks, by
-/// `is_quiet`. Every other `Unknown` is a line not understood, and the drawer counts it.
+/// `is_quiet`. Every other `Unknown` is a line not understood: a row in the chat, and logged.
 const QUIET: &[&str] = &[
     "system.status",
     // A permission check under way and over (`checking`, `done`): it decides nothing shown. A
@@ -482,10 +482,27 @@ const QUIET: &[&str] = &[
     "system.session_metadata",
     "system.post_turn_summary",
     "system.thinking_tokens",
+    // A call still runs, said each 30 s: its row counts the time itself.
+    "tool_progress",
     "thread.status.changed",
     "account.updated",
     "remoteControl.status.changed",
     "mcpServer.startupStatus.updated",
+    "skills.changed",
+    "thread.name.updated",
+    "thread.settings.updated",
+    // Codex's pieces of an item, which comes whole (`item/completed`), and its hooks.
+    "item.commandExecution.outputDelta",
+    "item.fileChange.outputDelta",
+    "item.mcpToolCall.progress",
+    "item.plan.delta",
+    "item.reasoning.textDelta",
+    "item.reasoning.summaryTextDelta",
+    "item.reasoning.summaryPartAdded",
+    "turn.diff.updated",
+    "turn.plan.updated",
+    "hook.started",
+    "hook.completed",
 ];
 
 /// True if an `Unknown` kind is read by nothing on purpose: one of `QUIET`, or any `system`
@@ -748,6 +765,10 @@ mod tests {
         let quiet = kinds.clone().map(|kind| kind.as_deref().map(is_quiet));
         assert_eq!(quiet, [Some(true), Some(true), Some(true), Some(false)], "{kinds:?}");
         assert!(!is_quiet("control.hook_callback"), "a request, not a system line");
+        // As 2.1.358 says it, 30 s into a call.
+        let beat = r#"{"type":"tool_progress","tool_use_id":"toolu_1-heartbeat-0","tool_name":"Bash","parent_tool_use_id":"toolu_1","elapsed_time_seconds":30,"heartbeat":true}"#;
+        assert_eq!(claude.read(beat).events, [Event::Unknown { kind: "tool_progress".into() }]);
+        assert!(is_quiet("tool_progress"));
     }
 
     #[test]

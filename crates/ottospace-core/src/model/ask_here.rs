@@ -277,8 +277,8 @@ impl Model {
     }
 
     /// Whether `decision`, one of ottospace itself, is done with no yes first: apps the user named, moved
-    /// (Undo takes it back) or opened; a `quick` command. A setting never.
-    pub(super) fn ask_here_applies(decision: &Decision, whole: &str) -> bool {
+    /// (Undo takes it back) or started; one that runs, brought forward; a `quick` command. A setting never.
+    pub(super) fn ask_here_applies(&self, decision: &Decision, whole: &str) -> bool {
         // "Chrome" names Google Chrome; "Microsoft Word" does not name Microsoft Teams.
         let maker = |word: &&str| ["microsoft", "google", "adobe", "apple"].contains(&word.to_lowercase().as_str());
         let named = |app: &String| {
@@ -288,7 +288,11 @@ impl Model {
         let back =
             || super::remote_say::lower_words(whole).iter().any(|w| ["undo", "back", "revert"].contains(&w.as_str()));
         match decision {
-            Decision::Windows(Intent::Open { app, .. }) => super::remote_say::of_words(app, whole),
+            // Misheard too ("Autospace"): to bring forward what runs harms nothing. Placed, it is as moved.
+            Decision::Windows(Intent::Open { app, region }) => {
+                let no = || super::remote_say::lower_words(whole).iter().any(|w| super::remote_say::is_no(w));
+                super::remote_say::of_words(app, whole) || region.is_none() && self.app_runs(app) && !no()
+            }
             Decision::Windows(Intent::Place { app, .. }) => named(app),
             Decision::Windows(Intent::Tile { apps }) => apps.iter().all(|app| named(app)),
             Decision::Windows(Intent::Undo) => back(),
@@ -587,9 +591,23 @@ mod tests {
         assert!(matches!(decision, Decision::Windows(Intent::Tile { .. })) && at_once, "{decision:?}");
         let gone = r#"{"do":"windows","act":"place","apps":["Zoom"],"side":"left"}"#;
         assert!(matches!(asked(&m, "zoom left", gone).0, Decision::Nothing { .. }));
-        // An app the user did not name opens only on a yes.
+        // One that runs comes forward though misheard; one to start waits for a yes, unless named.
         let open = r#"{"do":"windows","act":"open","apps":["Slack"]}"#;
-        assert_eq!((asked(&m, "open slack please", open).1, asked(&m, "open my chat", open).1), (true, false));
+        assert!(asked(&m, "open slack please", open).1 && asked(&m, "bring slag back", open).1);
+        assert!(!asked(&m, "don't bring slag back", open).1);
+        let placed = r#"{"do":"windows","act":"open","apps":["Slack"],"side":"full"}"#;
+        assert!(!asked(&m, "bring slag back", placed).1);
+        let zoom = crate::settings::Installed { name: "Zoom".into(), path: "/Applications/Zoom.app".into() };
+        let running = vec!["/Applications/ottospace.app".to_string()];
+        m.update(Action::SetInstalled { apps: vec![zoom], running }.sent_by(Origin::System));
+        let open = r#"{"do":"windows","act":"open","apps":["Zoom"]}"#;
+        assert_eq!((asked(&m, "open zoom", open).1, asked(&m, "open my calls", open).1), (true, false));
+        // Held on the card, the socket's state carries it.
+        let held = serde_json::to_value(asked(&m, "open my calls", open).0).unwrap();
+        assert_eq!(held, serde_json::json!({"do": "windows", "act": "open", "app": "Zoom", "region": null}));
+        // No window of its own listed: known by its bundle.
+        let open = r#"{"do":"windows","act":"open","apps":["ottospace"]}"#;
+        assert!(asked(&m, "can you bring Autospace back to the foreground?", open).1);
         // Nor is one moved.
         let full = r#"{"do":"windows","act":"place","apps":["Slack"],"side":"full"}"#;
         assert_eq!((asked(&m, "slack full screen", full).1, asked(&m, "what is next?", full).1), (true, false));

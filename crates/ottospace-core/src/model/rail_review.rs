@@ -51,6 +51,8 @@ pub enum Step {
     Commit { id: Option<String> },
     /// The list of them open, or folded.
     Commits { on: bool },
+    /// In the whole stack, the heading over a pull request's commits, or over those of none: folded, or open.
+    CommitsPr { number: Option<u32> },
 }
 
 /// A line of the files, as drawn.
@@ -127,6 +129,8 @@ pub(super) struct Reading {
     /// The commit picked, of the change of a checkout; and their list folded.
     pub(super) commit: Option<(String, String)>,
     pub(super) commits_shut: bool,
+    /// The pull requests whose commits are folded, each with its checkout; none: those of none.
+    pub(super) prs_shut: BTreeSet<(String, Option<u32>)>,
 }
 
 impl Default for Reading {
@@ -146,6 +150,7 @@ impl Default for Reading {
             listed: false,
             commit: None,
             commits_shut: false,
+            prs_shut: BTreeSet::new(),
         }
     }
 }
@@ -210,7 +215,7 @@ impl Model {
         let change = self.city_change(At::Rail).filter(|_| self.rail_commit().is_none())?;
         let file = change.local_files().iter().find(|file| file.path == path)?;
         let root = self.empty_folder(At::Rail)?.to_string();
-        Some(Base { root, base: UNCOMMITTED.into(), from: file.from.clone(), head: None })
+        Some(Base { root, base: UNCOMMITTED.into(), from: file.from.clone(), head: None, layers: Vec::new() })
     }
 
     /// The checkout whose uncommitted files the shell reads, again and again: the code view's while it is open,
@@ -236,12 +241,8 @@ impl Model {
             return;
         }
         let change = std::sync::Arc::make_mut(change);
-        if change.local.is_some() && change.local_head != head {
-            // With no base there is nothing to read again.
-            change.moved = !change.asked.is_empty();
-            change.asked.clear();
-        }
-        (change.local, change.local_head) = (now, head);
+        change.checked_out(head);
+        change.local = now;
         change.relight();
     }
 
@@ -693,6 +694,7 @@ impl Model {
             Step::Links { show } => self.side_rail.reading.links = show,
             Step::Commit { id } => self.rail_commit_pick(id, effects),
             Step::Commits { on } => self.side_rail.reading.commits_shut = !on,
+            Step::CommitsPr { number } => self.rail_commits_fold(root, number),
             Step::City { on } | Step::Tree { on } => {
                 let reading = &mut self.side_rail.reading;
                 let kept = if matches!(step, Step::City { .. }) { &mut reading.city } else { &mut reading.tree };
@@ -757,6 +759,7 @@ impl Model {
 mod tests {
     use super::*;
     use crate::model::diff_comments::DiffComment;
+    use crate::model::rail_commits::CommitLine;
     use crate::model::side_rail::Act;
     use crate::model::{Action, Origin};
     use crate::review::Status;
@@ -1612,12 +1615,21 @@ mod tests {
     fn commit(n: usize, files: &[&str]) -> crate::review::Commit {
         let id = |n: usize| n.to_string().repeat(40);
         let files = files.iter().map(|path| File { seen: format!("{n}"), ..file(path) }).collect();
-        crate::review::Commit { id: id(n), parent: id(n - 1), subject: format!("commit {n}"), at: 1, files, cut: false }
+        crate::review::Commit {
+            id: id(n),
+            parent: id(n - 1),
+            subject: format!("commit {n}"),
+            at: 1,
+            files,
+            cut: false,
+            pr: None,
+        }
     }
 
     fn commits(m: &mut Model, commits: Vec<crate::review::Commit>) {
-        let (root, .., asking) = m.rail_commits_asked().expect("they are asked for");
-        let act = Act::Commits { root: root.into(), asking, commits: Some(commits), cut: false };
+        let (of, asking) = m.rail_commits_asked().expect("they are asked for");
+        let by_pr = !of.layers.is_empty();
+        let act = Act::Commits { root: of.root, asking, commits: Some(commits), cut: false, by_pr };
         m.update(Action::SideRail(act).sent_by(Origin::System));
         assert_eq!(m.rail_commits_asked(), None, "once");
     }
@@ -1757,6 +1769,7 @@ mod tests {
             head_ref_name: Some(head.into()),
             base_ref_name: Some(base.into()),
             head_ref_oid: oid(number),
+            url: Some(format!("https://github.com/o/app/pull/{number}")),
             head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
             head_repository: Some(crate::prs::Named { name: "app".into() }),
             ..Default::default()
@@ -1765,7 +1778,8 @@ mod tests {
         repos[0].branch = Some("top".into());
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         let (path, name, slug) = (APP.into(), "top".into(), Some("o/app".into()));
-        let branches = vec![crate::prs::Branch { path, name, slug, tracked: false, oid: None, prs: None }];
+        let branches =
+            vec![crate::prs::Branch { path, name, slug, tracked: false, upstream: None, oid: None, prs: None }];
         let prs = vec![pr(1, "low", "main"), pr(2, "top", "low")];
         m.update(Action::SetPrs { repo: APP.into(), branches, prs }.sent_by(Origin::System));
         let answer = |m: &mut Model, files: Vec<File>| {
@@ -1813,13 +1827,60 @@ mod tests {
         answer(&mut m, vec![file("z.md")]);
         assert_eq!(lines(&m), ["uncommitted 1 3", "0 a.rs", "committed 1 3", "0 z.md"]);
         assert_eq!((m.rail_is_local(), m.rail_reads().unwrap().base.base.as_str()), (true, UNCOMMITTED));
+        // The whole stack, and one commit picked, between two pull requests' own: that commit's alone. No numbers, and
+        // a comment there is offered to none of them.
+        m.update(Action::ChangesWhole { root: APP.into(), whole: true }.sent_by(Origin::User));
+        answer(&mut m, vec![file("z.md")]);
+        open(&mut m, "z.md");
+        let layers = |m: &Model| m.viewer(RAIL).unwrap().base.as_ref().unwrap().layers.len();
+        assert_eq!(layers(&m), 2);
+        commits(&mut m, vec![commit(2, &["z.md"]), commit(1, &["z.md"])]);
+        step(&mut m, Step::Commit { id: oid(2) });
+        let of = m.rail_reads().unwrap().base;
+        assert_eq!((Some(of.base), of.head, layers(&m)), (oid(1), oid(2), 0));
+        assert_eq!((m.viewer_prs(RAIL), m.comment_spots(RAIL, None)), (Vec::new(), Vec::new()));
+        // Each pull request's under its heading, the top one's first, over them those of none.
+        std::sync::Arc::make_mut(m.changes.get_mut(APP).unwrap()).commits_of = None;
+        assert_eq!(m.rail_commits_asked().unwrap().0.layers.len(), 2);
+        let of = |n: usize, pr: Option<u32>| crate::review::Commit { pr, ..commit(n, &["z.md"]) };
+        commits(&mut m, vec![of(1, Some(1)), of(4, Some(2)), of(3, Some(1)), of(5, None), of(2, Some(2))]);
+        let says = |m: &Model| -> Vec<String> {
+            let line = |line| match line {
+                CommitLine::All => "all".into(),
+                CommitLine::Pr { number, commits, shut, picked, .. } => {
+                    let marks = [if shut { "+" } else { "" }, if picked { "*" } else { "" }].concat();
+                    format!("#{} {commits}{marks}", number.unwrap_or(0))
+                }
+                CommitLine::Commit(at) => m.rail_commits()[at].subject.clone(),
+            };
+            m.rail_commit_lines().into_iter().map(line).collect()
+        };
+        let all = ["all", "#0 1", "commit 5", "#2 2", "commit 4", "commit 2", "#1 2", "commit 1", "commit 3"];
+        assert_eq!(says(&m), all);
+        // Folded, the one picked is said by its heading; gone to by key, the heading opens.
+        assert_eq!(m.rail_commit().map(|commit| commit.subject.as_str()), Some("commit 2"));
+        step(&mut m, Step::CommitsPr { number: Some(2) });
+        step(&mut m, Step::CommitsPr { number: Some(1) });
+        step(&mut m, Step::CommitsPr { number: Some(9) });
+        assert_eq!(says(&m), ["all", "#0 1", "commit 5", "#2 2+*", "#1 2+"]);
+        assert_eq!(m.rail_commit_next(false), oid(1).as_deref(), "on into the one under it");
+        step(&mut m, Step::Commit { id: oid(1) });
+        assert_eq!(says(&m), ["all", "#0 1", "commit 5", "#2 2+", "#1 2", "commit 1", "commit 3"]);
+        // All made again since, not pushed: of none of them, and said so.
+        std::sync::Arc::make_mut(m.changes.get_mut(APP).unwrap()).commits_of = None;
+        commits(&mut m, vec![of(4, None), of(3, None)]);
+        assert_eq!(says(&m), ["all", "#0 2", "commit 4", "commit 3"]);
+        // Back to one: its commits are others.
+        m.update(Action::ChangesWhole { root: APP.into(), whole: false }.sent_by(Origin::User));
+        assert!(m.rail_commit().is_none() && m.rail_commits().is_empty());
         // Pushed to: the commit picked stays while it is read again.
         m.update(Action::ChangesPr { root: APP.into(), number: Some(1) }.sent_by(Origin::User));
         answer(&mut m, vec![file("a.rs")]);
         commits(&mut m, vec![commit(1, &["a.rs"])]);
         step(&mut m, Step::Commit { id: Some("1".repeat(40)) });
         let (path, name, slug) = (APP.into(), "top".into(), Some("o/app".into()));
-        let branches = vec![crate::prs::Branch { path, name, slug, tracked: false, oid: None, prs: None }];
+        let branches =
+            vec![crate::prs::Branch { path, name, slug, tracked: false, upstream: None, oid: None, prs: None }];
         let prs = vec![crate::prs::Pr { head_ref_oid: oid(5), ..pr(1, "low", "main") }, pr(2, "top", "low")];
         m.update(Action::SetPrs { repo: APP.into(), branches, prs }.sent_by(Origin::System));
         assert_eq!((m.changes[APP].head.clone(), m.rail_commits_asked()), (oid(5), None));

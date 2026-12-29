@@ -201,6 +201,7 @@ mod sneak_apps;
 mod speech_compare;
 mod speech_helper;
 mod stack_fetch;
+mod stack_owners;
 mod stack_strip;
 mod stall;
 mod status_bar;
@@ -1131,6 +1132,8 @@ actions!(
     ottospace,
     [TalkFocus, TalkToggle, TalkWide, SidebarToggle, SidebarPin, TalkGo, StopAgent, EditMessage, DialToggle]
 );
+// ⌘L on a web page: its address.
+actions!(ottospace, [AddressKey]);
 // A tab of no task, and the tab on show taken out of its task or moved to another.
 actions!(ottospace, [MoveTabToTask]);
 // App menu.
@@ -1230,6 +1233,8 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-i", NewIdeaBelow, None),
         KeyBinding::new("cmd-ctrl-i", NewIdeaWorkspace, None),
         KeyBinding::new("cmd-l", TalkFocus, None),
+        // Bound last, so asked first: a focused page's address, else `TalkFocus` (whose key the menu shows).
+        KeyBinding::new("cmd-l", AddressKey, None),
         KeyBinding::new("cmd-shift-r", TalkToggle, None),
         KeyBinding::new("cmd-alt-r", TalkWide, None),
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
@@ -1298,8 +1303,8 @@ struct Workspace {
     editor_frames: Rc<Cell<u64>>,
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
-    /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
-    diffs_held: std::collections::HashMap<PaneId, (String, u32, String)>,
+    /// Each diff being read again (`viewer::diff_again`), as it was.
+    diffs_held: std::collections::HashMap<PaneId, viewer::HeldDiff>,
     /// How wide each stack strip was last drawn, by its control: what fits on its row.
     strips_wide: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// Lines to be at the top of their views once their new rows are taken.
@@ -1905,6 +1910,18 @@ fn ns_view(window: &Window) -> Option<*mut std::ffi::c_void> {
     }
 }
 
+/// The models (read only at start) and the default agent a task starts with, as the settings say.
+fn set_agents() -> Action {
+    let (named, live) = (config::get().settings.agent_models.clone().unwrap_or_default(), config::live());
+    Action::SetAgents {
+        claude: named.claude,
+        codex: named.codex,
+        default: live.default_agent.clone(),
+        effort: live.default_effort.clone(),
+        shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
+    }
+}
+
 impl Workspace {
     fn new(
         hosting: bool,
@@ -1951,6 +1968,11 @@ impl Workspace {
             cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = this.update(cx, |this, cx| {
                     this.key_arrived(&event.keystroke);
+                    // A plain ↵ or Esc may be Ask's card's: `key_down` knows.
+                    let plain = event.keystroke.modifiers == Modifiers::default();
+                    if !plain || !matches!(event.keystroke.key.as_str(), "enter" | "escape") {
+                        this.ask_elsewhere(this.input, window, cx);
+                    }
                     // After the whole dispatch: a key no binding logged went to a key handler.
                     let workspace = cx.entity();
                     cx.defer(move |cx| workspace.update(cx, |this, _| this.key_taken("handler")));
@@ -2328,6 +2350,8 @@ impl Workspace {
         if let Some(action) = call_mode::from_settings(&config::get().settings, &model.call_mode) {
             model.update(action.sent_by(Origin::System));
         }
+        let limits = config::get().settings.max_running_tasks.unwrap_or_default();
+        model.update(Action::MaxRunning { limits }.sent_by(Origin::System));
         let layers = ottospace_core::city_layers::Layers::from_settings(&config::get().settings);
         model.update(Action::CityLayers { layers }.sent_by(Origin::System));
         let range = config::get().settings.sessions_range.unwrap_or_default();
@@ -2408,6 +2432,8 @@ impl Workspace {
         // Before the first tick: a job asked at start must follow `briefer.md`.
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
         model.update(Action::SetSavedAgents { saved: tags::saved_agents(), dir }.sent_by(Origin::System));
+        // And a task in line is looked at by the first: who starts it is as it was armed.
+        model.update(set_agents().sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
         let task_store = task_store::TaskStore::new(model.tasks.all()); // what was read needs no writing back
         let mut this = Self {
@@ -3267,6 +3293,7 @@ impl Workspace {
                     });
                     self.terminals.remove(&pane.id); // drop ends its shell
                     self.forget_viewer(pane.id);
+                    self.diffs_held.remove(&pane.id);
                     if let Some(hosted) = self.hosted.remove(&pane.id) {
                         hosted.release();
                     }
@@ -3646,7 +3673,7 @@ impl Workspace {
                 // Carried out with its pane's `Opened`, before the shell starts.
                 Effect::HostClone { host, remote } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
-                        self.workers.hosts.clone_on(host.clone(), remote.slug(), provider.clone());
+                        self.workers.hosts.clone_on(host.clone(), remote.clone(), provider.clone());
                     }
                 }
                 Effect::HostOffers => self.cloner.offer(),
@@ -3718,6 +3745,7 @@ impl Workspace {
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
                     agents.extend(call_mode::from_settings(settings, &self.model.call_mode));
+                    agents.push(Action::MaxRunning { limits: settings.max_running_tasks.unwrap_or_default() });
                     let layers = ottospace_core::city_layers::Layers::from_settings(settings);
                     agents.push(Action::CityLayers { layers });
                     config::set_live(settings.as_ref().clone())
@@ -5794,6 +5822,10 @@ impl Workspace {
                     }
                     None
                 }
+                Request::AskFront { front } => {
+                    self.dispatch(Action::AskFront { front }, Origin::System, window, cx);
+                    None
+                }
                 // A test run only: modifier changes, as the user's in another app.
                 Request::ModifierFlags { changes } => {
                     self.modifier_changes(changes, window, cx);
@@ -6059,16 +6091,7 @@ impl Workspace {
             if !hidden.is_empty() {
                 self.dispatch(Action::SetHiddenSessions { hidden }, Origin::System, window, cx);
             }
-            // Told with it, once: the models (read only at start) and the default agent a task starts with.
-            let named = config::get().settings.agent_models.clone().unwrap_or_default();
-            let agents = Action::SetAgents {
-                claude: named.claude,
-                codex: named.codex,
-                default: live.default_agent.clone(),
-                effort: live.default_effort.clone(),
-                shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
-            };
-            self.dispatch(agents, Origin::System, window, cx);
+            self.dispatch(set_agents(), Origin::System, window, cx);
             // Then what each CLI offers now, in the background.
             self.dispatch(Action::RecheckModels { told: false }, Origin::System, window, cx);
         }
@@ -6220,7 +6243,7 @@ impl Workspace {
         if let Some(confirm) = &self.model.confirm {
             let why = match () {
                 _ if confirm.destroys() => ottospace_core::repos::DELETE_USERS,
-                _ if confirm.review.is_some() => ottospace_core::model::pr_post::USERS_ALONE,
+                _ if !confirm.review.is_empty() => ottospace_core::model::pr_post::USERS_ALONE,
                 _ => CONFIRM_UP,
             };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
@@ -7786,10 +7809,16 @@ impl Workspace {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
-        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing.
-        if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
+        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing. A ↵
+        // held since before it was the card's stays its pane's.
+        let held = event.is_held && key.key == "enter";
+        if !held && key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
             self.dictate_card_spent = true;
             return cx.stop_propagation();
+        }
+        // A ↵ that does nothing there goes nowhere: the next one may still be the card's.
+        if key.key != "enter" || key.modifiers != Modifiers::default() || !self.model.enter_idle() {
+            self.ask_elsewhere(self.input, window, cx);
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
         if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
@@ -8095,6 +8124,7 @@ impl Workspace {
         if self.input == Origin::User {
             self.chat_page_unpress();
         }
+        self.ask_elsewhere(self.input, window, cx);
         // A press outside a row's open menu closes it, and is no press on what is there.
         if self.row_menu_press(event, window, cx) || self.agent_menu_press(event, window, cx) {
             return cx.stop_propagation();
@@ -8917,6 +8947,23 @@ impl Workspace {
         self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
         self.tell_compose_context(cx);
         self.dispatch(Action::ProjectNewTask { path }, self.input, window, cx);
+    }
+
+    /// The box is about to open: the repositories as they are now, for `>name`; what is open, for `^name`.
+    pub(crate) fn read_for_box(&mut self, cx: &mut Context<Self>) {
+        self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
+        self.tell_compose_context(cx);
+    }
+
+    /// A machine's + New task: the box with it picked (`Action::MachineNewTask`), as ⌘N reads the repositories first.
+    pub(crate) fn machine_new_task(
+        &mut self,
+        worker: ottospace_core::workers::WorkerId,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.read_for_box(cx);
+        self.dispatch(Action::MachineNewTask { worker }, self.input, window, cx);
     }
 
     /// "Done · <task>"'s New task here: as ⌘N, but the user's alone (the core refuses a client's).
@@ -10284,6 +10331,8 @@ impl Workspace {
                             })
                             .when(!renaming, |d| d.children(task_title_cells(task, self.model.briefing().names)))
                             .children(row.worktree.clone().map(|name| muted().flex_none().child(name)))
+                            // Its builds run slower now, or at full speed by the user's push.
+                            .children(row.pace.map(|pace| muted().flex_none().child(pace.word())))
                             .children(row.fact.clone().map(|fact| muted().flex_none().child(fact)))
                             .children(pr.map(|(marker, _)| marker.flex_none())),
                     )
@@ -13225,6 +13274,10 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &SneakMode, window, cx| this.toggle_sneak(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
+            .on_action(cx.listener(|this, _: &AddressKey, window, cx| match this.model.address_key(this.input) {
+                Some(action) => drop(this.dispatch(action, this.input, window, cx)),
+                None => cx.propagate(),
+            }))
             .on_action(cx.listener(|this, _: &TalkFocus, window, cx| {
                 let on = !this.model.talk.as_ref().is_some_and(|talk| talk.keys);
                 this.dispatch(Action::TalkKeys { on }, this.input, window, cx);
@@ -13436,13 +13489,14 @@ impl Workspace {
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
+                // Where the code view is on, it lists them.
+                if !this.model.sections().contains(&Section::Changes) {
+                    return this.show_code(window, cx);
+                }
                 this.dispatch(Action::ToggleSection { section: Section::Changes }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowCode, window, cx| {
-                // Held down, it does not flicker.
-                if this.input == Origin::User && !ottospace_mac::window::key_repeating() {
-                    this.code_press(window, cx);
-                }
+                this.show_code(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::MovePane, window, cx| this.stage_press(window, cx)))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
@@ -13947,7 +14001,7 @@ impl Render for Workspace {
             .children(self.render_slot_dialog(cx))
             .children(self.render_pairing_dialog(cx))
             .children(self.render_week_focus(cx))
-            .children(self.model.sneak.as_ref().map(sneak::labels))
+            .children(self.model.sneak.as_ref().map(|sneak| sneak::labels(sneak, None)))
             .children(self.model.picker.as_ref().map(|picker| self.render_picker(picker, cx)))
             .children(self.model.palette.as_ref().map(|palette| self.render_palette(palette, cx)))
             .children(self.model.clone.as_ref().map(|dialog| self.render_clone(dialog, cx)))

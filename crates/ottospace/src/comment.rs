@@ -16,6 +16,7 @@ use ottospace_core::ax_mode::{self, Family};
 use ottospace_core::block::{self, Listed};
 use ottospace_core::capture::Source;
 use ottospace_core::model::comment::ScreenWindow;
+use ottospace_core::model::rail_review::RAIL;
 use ottospace_core::model::web::Page;
 use ottospace_core::talk::Subject;
 use ottospace_core::tasks::Pasted;
@@ -488,8 +489,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The frontmost window, dialog or panel under `at` (ottospace's own main window too, never another
-    /// of its own), with its app, title and whether the window rules leave it alone. Another app's
+    /// The frontmost window, dialog or panel under `at` (ottospace's own main window and those of the second
+    /// display too, never another of its own), with its app, title and whether the window rules leave it alone. Another app's
     /// facts are read once while the pointer stays on it, off this thread: none meanwhile.
     fn window_under(&mut self, at: [f64; 2], window: &Window, cx: &mut Context<Self>) -> Option<ScreenWindow> {
         let own = std::process::id() as i32;
@@ -510,7 +511,13 @@ impl Workspace {
         };
         listed.retain(|w| w.layer == 0 || !self.comments.passed.contains(&w.id));
         let displays: Vec<Frame> = self.model.displays().iter().map(|display| display.usable()).collect();
-        let found = block::front_at(&listed, at, own, main, &displays);
+        let (beside, through) = self.side_rail_numbers(cx);
+        listed.retain(|w| !through.contains(&w.id));
+        let picked: Vec<u32> = main.into_iter().chain(beside).collect();
+        let found = block::front_at(&listed, at, own, &picked, &displays);
+        // The code backdrop is under its display's menu bar and Dock: a point on those is not on it.
+        let backdrop = |w: &Listed| w.pid == own && w.layer <= 0 && main != Some(w.id);
+        let found = found.filter(|w| !backdrop(w) || displays.iter().any(|d| d.contains(at[0], at[1])));
         let same = |k: &ScreenWindow| found.is_some_and(|f| k.id == f.id && k.frame == f.frame);
         // Off it, its facts are read again on the way back: its title may have changed.
         if !self.comments.known.as_ref().is_some_and(same) {
@@ -530,7 +537,9 @@ impl Workspace {
                 identifier: None,
             };
             let ignored = rules::ignores(&config::live().windows, &facts);
-            let source = Source::App { name: "ottospace".into(), bundle: None, title: String::new() };
+            // Told apart from the main window in the brief.
+            let title = if main == Some(found.id) { "" } else { "The second display" };
+            let source = Source::App { name: "ottospace".into(), bundle: None, title: title.into() };
             let (id, frame, family) = (found.id, found.frame, Family::AppKit);
             let under = ScreenWindow { id, pid: own, frame, source, ignored, family, live: true, own: true };
             self.comments.known = Some(under.clone());
@@ -599,7 +608,10 @@ impl Workspace {
         let frame = self.comments.known.as_ref().filter(|k| k.id == id).map_or(Frame::default(), |k| k.frame);
         let listed = Listed { id, pid, layer: 0, frame };
         let fixture = match own {
-            Some(known) => Some(Some(self.own_tree(known.frame, window))),
+            Some(known) => Some(Some(match self.side_rail_numbered(id, cx) {
+                Some((of, code)) => self.beside_tree(known.frame, of, code),
+                None => self.own_tree(known.frame, window),
+            })),
             None => self.comments.fixture.as_ref().map(|windows| {
                 let w = windows.iter().find(|w| w.id == id)?;
                 Some(w.filled.clone().filter(|_| filled).unwrap_or_else(|| w.tree.clone()))
@@ -706,17 +718,7 @@ impl Workspace {
     fn own_tree(&self, frame: Frame, window: &Window) -> Node {
         // Window points from the content's top left; the window's frame may hold a title bar above.
         let top = frame.h - f64::from(f32::from(window.viewport_size().height));
-        let part = |role: &str, b: Bounds<Pixels>, value: Option<String>, description: Option<String>| {
-            let [x, y, w, h] = rect(b).map(f64::from);
-            let frame = Some(Frame::new(frame.x + x, frame.y + top + y, w, h));
-            Node {
-                role: role.into(),
-                value: value.filter(|v| !v.trim().is_empty()),
-                description,
-                frame,
-                ..Node::default()
-            }
-        };
+        let part = |role: &str, b, value, description| own_part([frame.x, frame.y + top], role, b, value, description);
         // Panes, then controls, then what panes show: of two the same size, the one listed first holds
         // the other (a pane's own control round its rows).
         let (mut parts, mut inside) = (Vec::new(), Vec::new());
@@ -777,10 +779,43 @@ impl Workspace {
         // An app's pane is no control round its page's parts: they would never be the one picked.
         let page = self.comments.parts.as_ref().map(|(pane, _)| format!("pane:{pane}"));
         for (id, b) in self.controls.drawn_with("").into_iter().filter(|(id, _)| page.as_ref() != Some(id)) {
-            parts.push(part("AXButton", b, None, Some(format!("control {}", bug::control_id(&id)))));
+            parts.push(own_control([frame.x, frame.y + top], &id, b));
+        }
+        // The second display's code view, where this window draws it: its diff's rows.
+        let code = self.model.code_here() || std::env::var_os("OTTOSPACE_E2E").is_some();
+        if code {
+            inside.extend(self.rail_diff_rows([frame.x, frame.y + top], shows));
         }
         parts.extend(inside);
         block::nest(Node { role: "AXWindow".into(), frame: Some(frame), ..Node::default() }, parts)
+    }
+
+    /// The tree of the second display's window `of`, as `own_tree`: its controls, and the code view's (`code`)
+    /// diff by its rows. `frame`: the window's, global points.
+    fn beside_tree(&self, frame: Frame, of: gpui::WindowId, code: bool) -> Node {
+        let at = [frame.x, frame.y];
+        let mut parts = Vec::new();
+        // All of it, where nothing smaller is: its city has no parts.
+        if let Some(room) = self.model.side_rail_code_room().filter(|_| code) {
+            let of = |x: f64| px(x as f32);
+            let room = Bounds::new(gpui::point(of(room.x), of(room.y)), gpui::size(of(room.w), of(room.h)));
+            // Or the pane moved there.
+            let id = self.model.stage().map_or("side-rail:code-view".into(), |pane| format!("pane:{pane}"));
+            parts.push(own_control(at, &id, room));
+        }
+        parts.extend(self.controls.drawn_beside(of).into_iter().map(|(id, b)| own_control(at, &id, b)));
+        if code {
+            parts.extend(self.rail_diff_rows(at, |_| true));
+        }
+        block::nest(Node { role: "AXWindow".into(), frame: Some(frame), ..Node::default() }, parts)
+    }
+
+    /// The rows of the code view's diff that `shows` lets through, while it is drawn. `at`: its window's top left,
+    /// global points.
+    fn rail_diff_rows(&self, at: [f64; 2], shows: impl Fn(&Bounds<Pixels>) -> bool) -> Vec<Node> {
+        let rows = if self.rail_diff_drawn() { self.viewer_parts(RAIL) } else { Vec::new() };
+        let rows = rows.into_iter().filter(|(_, b, _)| shows(b));
+        rows.map(|(role, b, text)| own_part(at, role, b, Some(text), None)).collect()
     }
 
     /// `Effect::CommentShot`: one picture of window `id` (ScreenCaptureKit, that window alone),
@@ -1028,10 +1063,27 @@ impl Workspace {
     }
 }
 
-/// ottospace's own main window, by its window-server id.
-fn own_window(window: &Window) -> Option<u32> {
+/// A window of ottospace's, by its window-server id.
+pub(crate) fn own_window(window: &Window) -> Option<u32> {
     let id = ns_view(window).map(|view| unsafe { ottospace_mac::window::number(view) })?;
     u32::try_from(id).ok().filter(|id| *id > 0)
+}
+
+/// A part of ottospace's own window, for its tree: `b` in the window, whose content's top left is `at`.
+fn own_part(at: [f64; 2], role: &str, b: Bounds<Pixels>, value: Option<String>, description: Option<String>) -> Node {
+    let [x, y, w, h] = rect(b).map(f64::from);
+    Node {
+        role: role.into(),
+        value: value.filter(|v| !v.trim().is_empty()),
+        description,
+        frame: Some(Frame::new(at[0] + x, at[1] + y, w, h)),
+        ..Node::default()
+    }
+}
+
+/// A control of ottospace's own window, by its id without text.
+fn own_control(at: [f64; 2], id: &str, b: Bounds<Pixels>) -> Node {
+    own_part(at, "AXButton", b, None, Some(format!("control {}", bug::control_id(id))))
 }
 
 /// How much of a window's title, subrole and identifier its app told.

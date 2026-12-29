@@ -85,7 +85,7 @@ pub struct AskSlip {
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
-/// waits); × closes it, a wait cancelled (`AskBarClose`); Later finishes a wait in the background
+/// waits); × closes it, a wait cancelled (`AskBarClose`); Esc, on Close or Cancel, is the key's (`AskBarKey`); Later finishes a wait in the background
 /// (`AskBarLater`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlipAct {
@@ -93,6 +93,7 @@ pub enum SlipAct {
     Drop,
     Read,
     Close,
+    Esc,
     Later,
     Reply,
     Offer(crate::model::ask_bar::Offer),
@@ -108,6 +109,7 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "drop" if slip.held => Some(SlipAct::Drop),
         "read" if !slip.lines.is_empty() => Some(SlipAct::Read),
         "close" => Some(SlipAct::Close),
+        "esc" if !slip.held => Some(SlipAct::Esc),
         "later" if slip.step == "asking" => Some(SlipAct::Later),
         "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
@@ -121,11 +123,18 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
     }
 }
 
+/// A line drawn of `lines`: `2`, or its exact text's head, `2:raw`.
+fn line_part(lines: &[crate::board::Line], name: &str) -> bool {
+    let (n, raw) = name.strip_suffix(":raw").map_or((name, false), |n| (n, true));
+    let line = n.parse::<usize>().ok().and_then(|n| lines.get(n));
+    line.is_some_and(|line| !raw || line.raw.is_some())
+}
+
 /// The slip's parts it reports, never controls: its card (`ask-slip`, the panel's height), the words
 /// heard while it listens, and each line drawn (`ask-slip:line:0`).
 fn slip_part(slip: &AskSlip, part: &str) -> bool {
     match part.strip_prefix("line:") {
-        Some(n) => n.parse::<usize>().is_ok_and(|n| n < slip.lines.len()),
+        Some(n) => line_part(&slip.lines, n),
         None => match part {
             "heard" => slip.step == "listening",
             "life" => slip.life.is_some(),
@@ -642,7 +651,10 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
             }
         }
         Entry::Note { note, text } => {
-            let text = note_words(text.text());
+            let mut text = note_words(text.text());
+            if let NoteKind::Unknown { times } = note {
+                text = times_words(&text, *times);
+            }
             Row::Note { id, lead: note_lead(*note, text.is_empty()), text }
         }
         Entry::AutoDenied { tool, label, reason, .. } => {
@@ -1143,6 +1155,16 @@ pub fn denied_line(reason: &str, tool: &str, label: &str) -> String {
     format!("Denied without asking ({reason}): {}", tool_line(tool, label))
 }
 
+/// A line no rule reads, by its kind: `made_up_kind`, or `made_up_kind × 3`.
+fn times_words(kind: &str, times: usize) -> String {
+    if times > 1 { format!("{kind} × {times}") } else { kind.into() }
+}
+
+/// As a phone's one line says it: `(unknown output) made_up_kind × 3`.
+pub(crate) fn unknown_line(kind: &str, times: usize) -> String {
+    format!("{} {}", note_lead(NoteKind::Unknown { times }, false), times_words(kind, times))
+}
+
 /// The fixed words before a note's own, e.g. "Subtask done:".
 pub fn note_lead(note: NoteKind, empty: bool) -> String {
     match note {
@@ -1154,6 +1176,7 @@ pub fn note_lead(note: NoteKind, empty: bool) -> String {
         NoteKind::Notification => "Claude Code:".into(),
         NoteKind::Answered { answered, of } if empty => format!("You answered {answered} of {of}."),
         NoteKind::Answered { answered, of } => format!("You answered {answered} of {of} ·"),
+        NoteKind::Unknown { .. } => "(unknown output)".into(),
     }
 }
 
@@ -1717,10 +1740,6 @@ pub struct Foot {
     pub start: Option<String>,
     /// Under the last reply: a usage limit's way on.
     pub offer: Option<Offer>,
-    /// Lines from the agent no rule reads: how many, and their kinds for the hover.
-    pub unread: Option<(usize, String)>,
-    /// Their kinds shown under it: the user's click opened them.
-    pub unread_open: bool,
     /// The new-task box's own parts (its page, `docs/ai/web-new-task.md`); none in a conversation.
     pub task: Option<TaskBox>,
     /// The `@` dropdown over the composer (`Model::mention_menu`), while it shows.
@@ -2547,8 +2566,6 @@ pub enum Ask {
         n: usize,
         cmd: bool,
     },
-    /// The unread count's click: its kinds shown or hidden.
-    Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
     /// A button of a waiting draft's, setting's or move's row, as drawn (`MessageRow::asks`).
@@ -2747,7 +2764,6 @@ impl Ask {
             | Ask::Offer(_)
             | Ask::Keys
             | Ask::ImageRemove(_)
-            | Ask::Unread
             | Ask::Head(_)
             | Ask::RowAsk { .. }
             | Ask::Dispatch { .. }
@@ -2940,7 +2956,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "comment" | "model" | "effort" | "mode" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "effort" | "mode" | "start" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
@@ -2949,7 +2965,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "effort" => foot.effort.is_some(),
                 "mode" => foot.mode_switch,
                 "start" => foot.start.is_some(),
-                "unread" => foot.unread.is_some(),
                 _ => foot.draft.is_some(),
             };
             if !shown {
@@ -2962,7 +2977,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "effort" => Ask::Effort,
                 "mode" => Ask::Mode,
                 "start" => Ask::Start,
-                "unread" => Ask::Unread,
                 _ => Ask::Keys,
             })
         }
@@ -3213,14 +3227,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let act = rest.strip_prefix(key)?.strip_prefix(':')?;
                     return dispatch_act(view, None, act).map(|_| ());
                 }
-                // A block's line: `chat-line:<key>:<id>:<n>`.
+                // A block's line: `chat-line:<key>:<id>:<n>`, `:raw` its exact text.
                 if let Some(rest) = name.strip_prefix("chat-line:") {
                     let (id, n) = place(rest)?;
                     let lines = view.rows.iter().find_map(|row| match row {
-                        Row::Board { id: of, board, .. } if *of == id => Some(board.lines.len()),
+                        Row::Board { id: of, board, .. } if *of == id => Some(&board.lines),
                         _ => None,
                     });
-                    return (n.parse::<usize>().ok()? < lines?).then_some(());
+                    return line_part(lines?, &n).then_some(());
                 }
                 if let Some(rest) = name.strip_prefix("chat-io-copy:") {
                     let (id, part) = place(rest)?;
@@ -3382,7 +3396,6 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "offer-resume" => foot.offer.is_some_and(|o| o.resume.is_some()),
         "offer-resume-cancel" => foot.offer.is_some_and(|o| o.resuming.is_some()),
-        "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
         "brief" => brief.is_some(),
         "handoff-toggle" => foot.handoff.is_some(),
@@ -3929,9 +3942,11 @@ mod tests {
         assert_eq!(asked(&view, 4, "drop"), Ok(Ask::Slip { ask: 4, act: SlipAct::Drop }));
         assert_eq!(asked(&view, 4, "read"), Ok(Ask::Slip { ask: 4, act: SlipAct::Read }));
         assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
+        assert!(asked(&view, 4, "esc").is_err(), "held, it is Drop");
         assert!(asked(&view, 4, "later").is_err(), "only a wait finishes in the background");
         let waits = View { slip: Some(AskSlip { step: "asking", ..slip(false) }), ..View::default() };
         assert_eq!(asked(&waits, 4, "later"), Ok(Ask::Slip { ask: 4, act: SlipAct::Later }));
+        assert_eq!(asked(&waits, 4, "esc"), Ok(Ask::Slip { ask: 4, act: SlipAct::Esc }));
         // Another ask's, an unknown act, or Send with no words held: refused.
         assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());
         let done = View { slip: Some(slip(false)), ..View::default() };
@@ -3945,6 +3960,13 @@ mod tests {
             assert_eq!(rects(&view, id), !id.ends_with("1") && !id.ends_with("heard"), "{id}");
         }
         assert!(!rects(&done, "ask-slip:send") && !rects(&View::default(), "ask-slip"));
+        // A look-up told in plain words has its exact text too.
+        let told = crate::board::Line { raw: Some("| a".into()), ..Default::default() };
+        let looked = AskSlip { step: "asking", lines: vec![told, Default::default()], ..slip(false) };
+        let looked = View { slip: Some(looked), ..View::default() };
+        for (part, on) in [("0", true), ("1", true), ("2", false), ("0:raw", true), ("1:raw", false), ("raw", false)] {
+            assert_eq!(rects(&looked, &format!("ask-slip:line:{part}")), on, "{part}");
+        }
         // Listening before a word: its Heard line is drawn, empty.
         let quiet = AskSlip { step: "listening", heard: String::new(), lines: Vec::new(), ..slip(false) };
         let quiet = View { slip: Some(quiet), ..View::default() };
@@ -4220,7 +4242,6 @@ mod tests {
         let picked = |t: &str| ask(&json!({"t": t, "key": "1"}).to_string(), &waits, "1");
         assert_eq!(picked("start-agent"), Ok(Ask::StartPick(StartPick::Agent)));
         assert!(picked("start-repo").is_err(), "not offered");
-        assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");
         // A copy in parts: each in range, at most `MAX_COPY_PARTS`; `of` 0 says too much.
         let copied =
             |part: u64, of: u64| asked(json!({"t": "copied", "serial": 3, "part": part, "of": of, "text": "b"}));
