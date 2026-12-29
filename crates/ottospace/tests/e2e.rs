@@ -32175,7 +32175,10 @@ fn pull_request(name: &str, features: &str) -> (std::path::PathBuf, std::path::P
     ];
     let otto = Otto::launch_with(name, &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
-    // Not its key: with `side_rail` that is the code view's.
+    // With `side_rail` the code view is in its place: the test opens that.
+    if features.contains("side_rail") {
+        return (root, app, otto);
+    }
     otto.call(json!({"cmd": "section", "section": "changes", "as": "user"}));
     let row = otto.wait_for("the changed file", |o| {
         let bar = o.drawn()["changes_bar"].clone();
@@ -32341,7 +32344,6 @@ fn a_review_is_posted_from_the_second_displays_diff() {
         otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
     };
     let threads = |s: &Value| s["state"]["diff_comments"].as_array().map_or(0, Vec::len);
-    until("four threads", &|s| threads(s) == 4);
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
     let right = json!({"uid": "right", "frame": [1512, 0, 1920, 1080], "scale": 1});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
@@ -32351,6 +32353,7 @@ fn a_review_is_posted_from_the_second_displays_diff() {
     until("the code view there", &|s| s["side_rail"]["code"] == true && !s["city"]["picture"].is_null());
     press("side-rail:file-1");
     until("its diff there", &|s| s["rail_review"]["drawn"] == true && s["rail_review"]["keys"] == true);
+    until("four threads", &|s| threads(s) == 4);
     otto.user_key("g g 1 1 j g m S E C R E T enter escape");
     let kept = until("a draft", &|s| threads(s) == 5);
     assert!(!kept.to_string().contains("SECRET"), "words in the state");

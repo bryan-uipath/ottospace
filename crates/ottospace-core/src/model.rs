@@ -11685,6 +11685,8 @@ impl Model {
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
             // Nor Machines with the `workers` flag off.
             Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
+            // Nor Changes where the code view is in its place.
+            Action::ToggleSection { section: Section::Changes } if self.features.on(Feature::SideRail) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);

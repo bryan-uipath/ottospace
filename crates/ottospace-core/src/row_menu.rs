@@ -682,12 +682,8 @@ impl Model {
                 return folded.filter_map(|chip| chip.number).map(Item::Pr).collect();
             }
             MenuOf::ReviewOthers(_) => {
-                let root = self.menu_checkout(of);
-                return root
-                    .into_iter()
-                    .flat_map(|root| self.strip_others(root))
-                    .map(|pr| Item::Pr(pr.number))
-                    .collect();
+                let Some(root) = self.menu_checkout(of) else { return Vec::new() };
+                return self.strip_others(root).iter().map(|pr| Item::Pr(pr.number)).collect();
             }
             MenuOf::ChangesPr => {
                 let Some(root) = self.changes_root() else { return Vec::new() };
@@ -1116,14 +1112,9 @@ impl Model {
 
     /// Whether `item` is drawn faded: in Changes, a stacked pull request that is not the task's.
     pub fn menu_faded(&self, item: Item) -> bool {
-        if self
-            .row_menu
-            .as_ref()
-            .is_some_and(|menu| matches!(menu.row, MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_)))
-        {
-            return false;
-        }
-        matches!(item, Item::Pr(number) if !self.changes_root().is_some_and(|root| self.pr_task(root, number)))
+        let changes = self.row_menu.as_ref().is_some_and(|menu| menu.row == MenuOf::ChangesPr);
+        changes
+            && matches!(item, Item::Pr(number) if !self.changes_root().is_some_and(|root| self.pr_task(root, number)))
     }
 
     /// Why the item at `index` of the open menu does nothing now: drawn dimmed, with this.

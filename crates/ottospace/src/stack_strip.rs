@@ -317,7 +317,7 @@ impl Workspace {
         Some(row.child(div().flex_none().child(missing)).child(button))
     }
 
-    /// The second display's menu of bases, or of the pull requests folded, under its strip: its window is not where the others are drawn.
+    /// The second display's menu of its strip, under it: its window is not where the others are drawn.
     fn rail_stack_menu(&self, at: At, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (menu, items) = self.model.row_menu().filter(|_| at == At::Rail)?;
         if !matches!(
@@ -361,7 +361,7 @@ impl Workspace {
     /// A strip as the state gives it: each chip's place and rect, each `…`'s, the base's; never a number or a name.
     pub(crate) fn stack_json(&self, root: &str, at: At) -> serde_json::Value {
         let (strip, bits, _) = self.stack_bits(root, at);
-        if strip.is_empty() && self.model.strip_others(root).is_empty() {
+        if strip.is_empty() {
             return serde_json::Value::Null;
         }
         let bounds = |part: &str| self.controls.bounds(&control(at, part)).map(crate::rect);
@@ -385,7 +385,7 @@ impl Workspace {
         };
         serde_json::json!({
             "chips": chips, "folds": folds, "base": { "picked": picked, "button": bounds("base") },
-            "others": bounds("others"), "missing": missing, "fetch": bounds("fetch"),
+            "missing": missing, "fetch": bounds("fetch"),
             "whole": self.model.whole_at(root).is_some(), "behind": self.model.prs_behind(root).len(),
         })
     }

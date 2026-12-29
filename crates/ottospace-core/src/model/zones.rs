@@ -302,6 +302,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::Feature;
     use crate::model::{Axis, Kind, Mode, Origin};
 
     fn user(m: &mut Model, dir: Dir) -> Target {
@@ -413,9 +414,7 @@ mod tests {
         m.skills.on = true;
         m.calendar.on = true;
         // Without Machines, and with no code view in place of Changes: four tools.
-        let off = |m: &Model, feature| m.features.with(feature, false);
-        m.features = off(&m, crate::features::Feature::Workers);
-        m.features = off(&m, crate::features::Feature::SideRail);
+        m.features = m.features.with(Feature::Workers, false).with(Feature::SideRail, false);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::RailRoom { cells });
         m
@@ -425,8 +424,10 @@ mod tests {
     fn changes_is_on_the_rail_only_without_the_code_view() {
         let mut m = rail_of(0);
         assert!(m.sections().contains(&Section::Changes));
-        m.features = m.features.with(crate::features::Feature::SideRail, true);
+        m.features = m.features.with(Feature::SideRail, true);
         assert!(!m.sections().contains(&Section::Changes));
+        m.update(Action::ToggleSection { section: Section::Changes });
+        assert_ne!(m.sidebar(), Some(Section::Changes), "nor opened by a request");
     }
 
     #[test]
