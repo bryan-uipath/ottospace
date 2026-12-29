@@ -1845,7 +1845,7 @@ mod tests {
         typed(&mut m, "Words", 1_000);
         assert!(!m.viewer_unsaved(id));
         assert!(written(m.update(Action::IdeasSave.sent_by(Origin::System))).is_some(), "at once");
-        // Drawn by another way in, a click on its row still opens it to type in.
+        // Its Preview on show, a click on its row still opens it to type in.
         let mut m = Model::default();
         m.projects.ideas_dir = Some("/n/raw/ideas".into());
         m.projects.idea_saved(IDEA, Some("City".into()), 1);
@@ -1858,6 +1858,7 @@ mod tests {
             owner: None,
             tab: false,
         });
+        m.update(Action::ViewerEdit { pane: None });
         assert_eq!(m.viewers[&m.focused.unwrap()].shows, Shows::Markdown);
         let effects = m.update(Action::ProjectOpen { path: IDEA.into(), axis: Axis::Right });
         let id = m.focused.unwrap();

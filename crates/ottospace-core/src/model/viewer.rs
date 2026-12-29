@@ -1343,12 +1343,7 @@ impl Model {
         if beside {
             self.show_tab_of(id, effects);
             let after = self.open(Kind::File { path: path.clone() }, Axis::Right, Some(id), effects);
-            // Its source: drawn markdown takes no typing.
-            let mut view = Viewer::at(&path, None, None);
-            if view.shows == Shows::Markdown {
-                view.shows = Shows::Code;
-            }
-            self.viewers.insert(after, view);
+            self.viewers.insert(after, Viewer::at(&path, None, None));
             return effects.push(Effect::ViewFile { pane: after });
         }
         self.show_tab_of(id, effects);
@@ -1427,8 +1422,8 @@ impl Model {
         if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
             open.kind = Kind::File { path: path.to_string() };
             let mut view = Viewer::new(path, top, None);
-            if source && view.shows == Shows::Markdown {
-                view.shows = Shows::Code;
+            if !source && viewer::shows(path) == Shows::Markdown {
+                view.shows = Shows::Markdown;
             }
             self.viewers.insert(pane, view);
             effects.push(Effect::Opened(pane));
@@ -1482,7 +1477,7 @@ mod tests {
         let id = m.focused.unwrap_or_default();
         assert_eq!((file(&m, id).as_deref(), m.panes.len()), (Some(DOC), 2));
         assert!(effects.contains(&Effect::Opened(id)) && effects.contains(&Effect::ViewFile { pane: id }));
-        assert_eq!(m.viewer(id).map(|v| (v.shows, v.top, v.read.clone())), Some((Shows::Markdown, 0, Read::Reading)));
+        assert_eq!(m.viewer(id).map(|v| (v.shows, v.top, v.read.clone())), Some((Shows::Code, 0, Read::Reading)));
         open(&mut m, "/w/app/shot.png", None, false);
         assert_eq!(m.focused.and_then(|id| m.viewer(id)).map(|v| v.shows), Some(Shows::Image));
         // Only an absolute path, and only beside a pane that is there.
@@ -1623,6 +1618,7 @@ mod tests {
         // Drawn markdown at a line: its source, read again.
         open(&mut m, DOC, Some(terminal), true);
         let doc = m.panes.last().map(|pane| pane.id).unwrap_or_default();
+        m.update(Action::ViewerEdit { pane: Some(doc) });
         read(&mut m, doc, DOC, 30);
         let effects = open_at(&mut m, DOC, Some(terminal), true, (12, 12));
         assert_eq!(effects, vec![Effect::ViewFile { pane: doc }]);
@@ -1685,6 +1681,8 @@ mod tests {
         let mut m = Model::default();
         open(&mut m, DOC, None, false);
         let id = m.focused.unwrap_or_default();
+        // Its Preview: back as that.
+        m.update(Action::ViewerEdit { pane: Some(id) });
         m.update(Action::ViewerScrolled { pane: id, top: 42, most: 100, page: 20 }.sent_by(Origin::System));
         let layout = m.layout_file(&[], &[], 0);
         let kept = &layout.tabs[0].tab.panes[0].kind;
@@ -1697,7 +1695,8 @@ mod tests {
                 .sent_by(Origin::System),
         );
         let pane = r.panes.first().map(|pane| pane.id).unwrap_or_default();
-        assert_eq!((file(&r, pane).as_deref(), r.viewer(pane).map(|v| v.top)), (Some(DOC), Some(42)));
+        let shown = r.viewer(pane).map(|v| (v.shows, v.top));
+        assert_eq!((file(&r, pane).as_deref(), shown), (Some(DOC), Some((Shows::Markdown, 42))));
         assert!(effects.contains(&Effect::ViewFile { pane }), "{effects:?}");
         // Turned to its source, to type into: back as its source.
         m.update(Action::ViewerEdit { pane: Some(id) });
@@ -1764,6 +1763,7 @@ mod tests {
         let code = m.focused.unwrap_or_default();
         open(&mut m, DOC, Some(from), false);
         let doc = m.focused.unwrap_or_default();
+        m.update(Action::ViewerEdit { pane: Some(doc) });
         m.update(Action::OpenDiff { path: SRC.into(), beside: Some(from) });
         let diff = m.focused.unwrap_or_default();
         // Code being read or read is typed into in place, no Edit; drawn markdown and a diff
@@ -1804,6 +1804,11 @@ mod tests {
         let mut m = Model::default();
         open(&mut m, DOC, None, false);
         let id = m.focused.unwrap_or_default();
+        // It opens to type into, its Preview offered: the user's alone.
+        assert_eq!([m.viewer_edit_shown(id), m.viewer_preview_shown(id)], [false, true]);
+        m.update(Action::ViewerEdit { pane: Some(id) }.sent_by(Origin::Socket));
+        assert_eq!(m.viewer(id).map(|v| v.shows), Some(Shows::Code));
+        m.update(Action::ViewerEdit { pane: Some(id) });
         let shell = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::System));
         let disk = |m: &mut Model| {
             read(m, id, DOC, 40);
@@ -1875,7 +1880,6 @@ mod tests {
         let id = m.focused.unwrap_or_default();
         let tabs = |memory| RoutineTabs { name: "r".into(), file: DOC.into(), notes: "/n/r.md".into(), memory };
         m.viewers.get_mut(&id).unwrap().routine = Some(tabs(false));
-        keys(&mut m, &["ctrl-g"]);
         read(&mut m, id, DOC, 1);
         let text = Action::ViewerText { pane: id, path: DOC.into(), file: DOC.into(), text: "a\n".into(), stamp: None };
         m.update(text.sent_by(Origin::System));

@@ -461,18 +461,18 @@ pub(crate) struct Landing {
 }
 
 impl Viewer {
+    /// A view of `path`, to type into: a markdown file's source, which Preview draws.
     pub fn new(path: &str, top: u32, opener: Option<PaneId>) -> Self {
-        Viewer { shows: shows(path), top, opener, ..Viewer::default() }
-    }
-
-    /// A diff view of `path`'s change (`review`), since the last commit or from `base`: its
-    /// source, never markdown drawn.
-    pub fn diff(path: &str, opener: Option<PaneId>, base: Option<crate::review::Base>) -> Self {
         let shows = match shows(path) {
             Shows::Markdown => Shows::Code,
             other => other,
         };
-        Viewer { shows, opener, diff: true, base, ..Viewer::default() }
+        Viewer { shows, top, opener, ..Viewer::default() }
+    }
+
+    /// A diff view of `path`'s change (`review`), since the last commit or from `base`.
+    pub fn diff(path: &str, opener: Option<PaneId>, base: Option<crate::review::Base>) -> Self {
+        Viewer { diff: true, base, ..Viewer::new(path, 0, opener) }
     }
 
     /// The page of a review's brief: drawn markdown, of no file.
@@ -606,12 +606,9 @@ impl Viewer {
         self.select.map(|[a, b]| [a.min(b), a.max(b)])
     }
 
-    /// A new view of `path` at `at`: a markdown file shows its source, so the lines can be marked.
+    /// A new view of `path` at `at`.
     pub fn at(path: &str, at: Option<Lines>, opener: Option<PaneId>) -> Self {
         let mut view = Viewer::new(path, 0, opener);
-        if at.is_some() && view.shows == Shows::Markdown {
-            view.shows = Shows::Code;
-        }
         view.mark(at);
         view
     }
@@ -1027,10 +1024,10 @@ mod tests {
         let view = Viewer::at("/a/x.rs", Lines::new(40, 42), None);
         assert_eq!((view.top, view.marked, view.shows), (36, Lines::new(40, 42), Shows::Code));
         assert_eq!(Viewer::at("/a/x.rs", Lines::new(2, 2), None).top, 0, "near the top: from the top");
-        // Markdown opened at a line shows its source; without one, drawn.
+        // Markdown opens as its source, at a line or not.
         assert_eq!(
             (Viewer::at("/a/x.md", Lines::new(1, 1), None).shows, Viewer::at("/a/x.md", None, None).shows),
-            (Shows::Code, Shows::Markdown)
+            (Shows::Code, Shows::Code)
         );
         // Read: past the end is the last line, an empty file has none.
         let mut view = Viewer { read: Read::Shown { lines: 10 }, most: Some(4), ..Viewer::default() };

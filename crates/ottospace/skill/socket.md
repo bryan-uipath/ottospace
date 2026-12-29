@@ -335,7 +335,7 @@ ottospace ctl '{"cmd":"open_file","path":"/Users/me/code/app/notes.md","tab":tru
 ```
 
 `open_file` shows a file in a viewer pane beside `beside` (default: the focused pane; an empty
-one is filled): markdown drawn, code and text with line numbers, a PNG, JPEG, GIF, WebP, BMP or
+one is filled): code, text and markdown's source with line numbers (the user's Preview draws it), a PNG, JPEG, GIF, WebP, BMP or
 TIFF as a picture (fitted; the user zooms and pans it; an animation plays while on show). `path` is absolute and must be a regular file; anything else is refused. The viewer
 reads at most 5 MB, reads the file again when it changes on disk, and never writes it. The state
 has `{"type":"file","path":...}` as the pane's `kind` and `state.viewers` by pane: `shows`
@@ -370,7 +370,7 @@ HEVC decoder, so such a video stays blank.
 a few lines below the top, and `state.viewers` has `marked` (`{"first":40,"last":52}`). A line
 past the end marks the last line; a range written backwards is the same lines; line 0 is
 refused. A viewer of that file already in the tab moves there and marks them instead of a new
-one opening. A markdown file opened at a line shows its source (`shows`: `code`). The mark stays
+one opening. Drawn markdown turns to its source (`shows`: `code`). The mark stays
 until the viewer is asked for other lines or another file, or Esc in it.
 
 The user's File Explorer (⌘O, the palette, a Repos row's menu) is a pane of kind

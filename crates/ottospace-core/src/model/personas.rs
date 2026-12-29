@@ -310,11 +310,8 @@ impl Model {
             }
         };
         // Its source, never markdown drawn: the frontmatter is what it runs, and lines take comments.
-        if let Some(view) = self.viewers.get_mut(&id)
-            && view.shows != crate::viewer::Shows::Code
-        {
-            view.shows = crate::viewer::Shows::Code;
-            effects.push(Effect::ViewFile { pane: id });
+        if self.viewers.get(&id).is_some_and(crate::viewer::Viewer::drawn) {
+            self.viewer_turn(id, crate::viewer::Shows::Code, effects);
         }
     }
 
