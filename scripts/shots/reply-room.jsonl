@@ -1,6 +1,7 @@
 # A reply to an idle task (P4) while as many tasks run as may (`max_running_tasks`, 1 here) and a P2 waits: what the
 # box says before ↵, then the reply in line behind the P2, its task under Later. chat-page-queue's stand-in `claude`.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}
+{"write":"home/settings.json","first":true,"text":"{\"repos\": [\"{ROOT}/repos/app\"], \"conversation_view\": \"native\", \"session_dirs\": {\"claude\": [\"{ROOT}/sessions/claude\"]}, \"restore_layout\": false, \"max_running_tasks\": {\"working\": 1}}"}
 {"cmd":"split","kind":"empty"}
 {"cmd":"task_new","line":"tidy the changelog >app p4"}
 {"section":"tasks"}

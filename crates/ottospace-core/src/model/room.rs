@@ -1,5 +1,6 @@
 //! At most so many tasks run at once (`max_running_tasks`, `docs/ai/max-running.md`): one the user
-//! starts over that waits under Later, and starts by itself once there is room (`later_start`).
+//! starts over that waits under Later, and starts by itself once there is room (`later_start`). So does the
+//! user's reply to a task whose agent rests.
 
 use std::collections::BTreeSet;
 
@@ -44,7 +45,8 @@ impl Model {
         let closing = self.tasks.list.iter().map(|task| task.id);
         let closing = closing.filter(|id| self.call_phase(*id) == Some(Phase::Closing));
         // Those that ran at the last quit go on once their sessions are read.
-        let resumed = self.resume_left.iter().chain(&self.resume_reads).copied().filter(|id| !paused(id));
+        let resumed = self.resume_left.iter().chain(&self.resume_reads).chain(&self.finish.resume).copied();
+        let resumed = resumed.filter(|id| !paused(id));
         // A resume whose session is still read is on its way too.
         let starting = self.starting.iter().map(|(of, _)| of).chain(&self.awaiting).filter_map(Subject::task);
         let all = self.agents.iter().filter_map(Subject::task).filter(works).chain(starting);
@@ -117,12 +119,10 @@ impl Model {
         let chat = self.chat(subject);
         let busy = chat.is_some_and(|chat| chat.transcript.busy()) || self.is_ending(subject) || self.agent_works(id);
         let moves = self.handing(id).is_some() || self.starting.iter().any(|(of, _)| of == subject);
-        let on = self.tasks.get(id).and_then(|task| task.machine);
-        let before = || self.room_line(on).into_iter().filter(|of| *of != id).count();
-        let full = || self.room_on(on).is_some_and(|room| room <= before());
-        // One that only the user's Resume brings back (its worktree is gone) does not wait.
-        let starts = || self.talk_live(subject) || self.agent_would(subject).is_some();
-        !busy && !moves && starts() && (chat.is_some_and(|chat| chat.lined) || full())
+        // One that only the user may start (`agent_start`), or nothing can, does not wait.
+        let theirs = self.tasks.get(id).is_some_and(|task| task.loads && task.machine.is_none());
+        let starts = || self.talk_live(subject) || (!theirs && self.agent_would(subject).is_some());
+        !busy && !moves && starts() && (chat.is_some_and(|chat| chat.lined) || self.full_before(id))
     }
 
     /// `subject`'s queue waits in line from here on.
@@ -144,9 +144,11 @@ impl Model {
     pub(super) fn reply_go(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
         let subject = Subject::Task(id);
         self.unline(&subject);
-        if !self.talk_live(&subject) {
-            self.read_before_resume(&subject, false, effects);
+        // Its own worktree went meanwhile: back first, as Resume (`readded`).
+        if !self.talk_live(&subject) && self.regain_worktree(id, effects) {
+            return;
         }
+        self.read_before_resume(&subject, false, effects);
         if self.talk_live(&subject) {
             return self.send_queued(&subject, effects);
         }
@@ -154,7 +156,22 @@ impl Model {
         match self.agent_start(&subject) {
             Some(start) => self.launch(subject, start, brief, effects),
             // Nothing here to start: the message waits for the user's ↵, under Needs you.
-            None => self.chat_mut(&subject).into_iter().for_each(|chat| chat.held = true),
+            None => self.reply_holds(&subject),
+        }
+    }
+
+    /// What waits for `subject`'s agent waits for the user's ↵ instead.
+    pub(super) fn reply_holds(&mut self, subject: &Subject) {
+        let waits = !self.queue_of(subject).is_empty();
+        if let Some(chat) = self.chat_mut(subject).filter(|_| waits) {
+            chat.held = true;
+        }
+    }
+
+    /// The user put `subject` off, or stopped it: its reply in line does not start it again.
+    pub(super) fn reply_off(&mut self, subject: &Subject) {
+        if self.chat(subject).is_some_and(|chat| chat.lined) {
+            self.reply_holds(subject);
         }
     }
 
@@ -195,11 +212,14 @@ impl Model {
 
     /// Whether task `id`, started now, would be that one.
     pub(super) fn over_limit(&self, id: TaskId) -> bool {
+        self.later.read && self.full_before(id) && self.agent_start(&Subject::Task(id)).is_some()
+    }
+
+    /// No place for task `id` where it runs. In that line already (Start on, from another), it is not before itself.
+    fn full_before(&self, id: TaskId) -> bool {
         let on = self.tasks.get(id).and_then(|task| task.machine);
-        // In that line already (Start on, from another), it is not before itself.
         let before = || self.room_line(on).into_iter().filter(|of| *of != id).count();
-        let full = self.later.read && self.room_on(on).is_some_and(|room| room <= before());
-        full && self.agent_start(&Subject::Task(id)).is_some()
+        self.room_on(on).is_some_and(|room| room <= before())
     }
 
     /// The user's start of task `id` over the limit: filed under Later, armed, where it was asked for.
@@ -730,6 +750,114 @@ pub(super) mod tests {
             assert!(tick(&mut m, 1_100).is_empty(), "turn {turn}");
             assert!(m.chat(&of).is_some_and(|chat| chat.held) && m.queue_of(&of).len() == 1);
         }
+    }
+
+    /// A stop with nothing waiting holds nothing: the next reply waits for room. One that held a message keeps it.
+    #[test]
+    fn a_stop_before_a_reply_lets_none_past_the_limit() {
+        for waited in [false, true] {
+            let (mut m, asks, works) = one_asks();
+            let of = Subject::Task(asks);
+            m.update(
+                Action::AgentEvents { task: of.clone(), events: vec![Event::TurnStarted], at: 1_050 }
+                    .sent_by(Origin::System),
+            );
+            if waited {
+                says(&mut m, asks, "stopped", false);
+            }
+            m.update(Action::TaskTalk { id: asks }.sent_by(Origin::User));
+            m.update(Action::TalkInterrupt.sent_by(Origin::User));
+            ends(&mut m, asks);
+            assert!(m.chat(&of).is_some_and(|chat| chat.held));
+            if waited {
+                m.by_user = true;
+                assert!(m.send_message(&of, "a review".into(), &mut Vec::new()));
+                m.by_user = false;
+            } else {
+                assert!(!sent(&says(&mut m, asks, "go on", false), asks));
+            }
+            assert_eq!(m.room_line(None), if waited { vec![] } else { vec![asks] });
+            ends(&mut m, works);
+            assert_eq!(sent(&tick(&mut m, 1_100), asks), !waited);
+        }
+    }
+
+    /// `one_asks`, its P4's agent ended, a reply to it in line.
+    fn ended_in_line() -> (Model, TaskId, TaskId) {
+        let (mut m, asks, works) = one_asks();
+        let id = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
+        m.tasks.link(asks, crate::sessions::Link { runner: "claude".into(), id, state: None });
+        m.update(Action::AgentExited { task: Subject::Task(asks) }.sent_by(Origin::System));
+        says(&mut m, asks, "go on", false);
+        assert_eq!(m.room_line(None), [asks]);
+        (m, asks, works)
+    }
+
+    #[test]
+    fn a_reply_in_line_to_an_ended_agent_is_taken_back_and_outlives_other_conversations() {
+        let (mut m, asks, _) = ended_in_line();
+        for n in 0..40 {
+            m.keep_chat(&Subject::Task(1_000 + n));
+        }
+        assert_eq!(m.room_line(None), [asks]);
+        let id = m.queue_of(&Subject::Task(asks))[0].id;
+        m.update(Action::QueueRemove { id }.sent_by(Origin::User));
+        assert!(m.queue_of(&Subject::Task(asks)).is_empty() && m.room_line(None).is_empty());
+    }
+
+    /// Its session found at work elsewhere: the reply waits for the user, never neither sent nor held.
+    #[test]
+    fn a_reply_whose_agent_does_not_start_is_held() {
+        let (mut m, asks, works) = ended_in_line();
+        ends(&mut m, works);
+        let effects = tick(&mut m, 1_100);
+        let (runner, id) = m.session_of(&Subject::Task(asks)).unwrap();
+        assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { .. })));
+        m.tasks
+            .link(asks, crate::sessions::Link { runner: runner.clone(), id: id.clone(), state: Some(State::Running) });
+        m.update(Action::SessionRead { runner, id, found: None, past: Vec::new() }.sent_by(Origin::System));
+        assert!(m.chat(&Subject::Task(asks)).is_some_and(|chat| chat.held && !chat.lined));
+    }
+
+    /// Only the user starts one whose folder came back from a machine with settings of its own.
+    #[test]
+    fn a_reply_only_the_user_may_start_the_agent_of_never_waits() {
+        let (mut m, asks, _) = ended_in_line();
+        let of = Subject::Task(asks);
+        m.unline(&of);
+        assert!(m.reply_waits(&of));
+        m.tasks.get_mut(asks).unwrap().loads = true;
+        assert!(!m.reply_waits(&of));
+    }
+
+    #[test]
+    fn a_task_put_off_takes_its_reply_out_of_the_line() {
+        for n in 0..4 {
+            let (mut m, asks, works) = one_asks();
+            says(&mut m, asks, "go on", false);
+            let act = match n {
+                0 => Action::TaskHold { id: asks },
+                1 => Action::RowHold { id: asks },
+                2 => Action::TaskSnooze { id: asks, until: 90_000 },
+                _ => Action::RowSnooze { id: asks, until: 90_000 },
+            };
+            m.update(act.sent_by(Origin::User));
+            ends(&mut m, works);
+            assert!(m.room_line(None).is_empty() && !sent(&tick(&mut m, 1_100), asks), "{n}");
+            assert_eq!(m.queue_of(&Subject::Task(asks)).len(), 1);
+        }
+    }
+
+    /// A phone's message goes at once, what waited in line before it.
+    #[test]
+    fn a_devices_message_waits_for_no_room() {
+        let (mut m, asks, _) = one_asks();
+        says(&mut m, asks, "go on", false);
+        let all = super::super::remote::Grants { read: true, answer: true, start: true, control: true };
+        let act = Action::RemoteMessage { task: asks, text: "and this".into() };
+        let effects = m.update(act.sent_by(Origin::Remote(all)));
+        assert!(sent(&effects, asks), "{effects:?}");
+        assert!(m.room_line(None).is_empty() && m.queue_of(&Subject::Task(asks)).len() == 1);
     }
 
     /// Done, or its message taken back: out of the line, nothing sent.

@@ -80,10 +80,6 @@ impl Handing {
     }
 }
 
-fn chat_lined(chat: Option<&Chat>) -> bool {
-    chat.is_some_and(|chat| chat.lined)
-}
-
 /// A card as the user saw it: whose, in which run of its agent (`Chat::run`), and its ticket. A
 /// ticket alone is another agent's too, and a later run's: each counts its own from the start.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -659,6 +655,8 @@ impl Model {
             && !handing.armed
         {
             (handing.armed, handing.from) = (true, last);
+            // The handover goes now, room or not.
+            self.unline(subject);
         }
     }
 
@@ -1308,7 +1306,7 @@ impl Model {
     }
 
     /// The next queued message, if the conversation is idle: live, no turn, no card, not stopping,
-    /// and not held by the user's stop. Each is a turn of its own; the next waits for its end.
+    /// not in line for room, and not held by the user's stop. Each is a turn of its own; the next waits for its end.
     pub(super) fn send_queued(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
         // A move needs no message to go on.
@@ -1346,9 +1344,9 @@ impl Model {
         self.chat_state(subject);
     }
 
-    /// `chat` may give way to another: no agent, nor words waiting for a worktree being made.
+    /// `chat` may give way to another: no agent, nor words waiting for a worktree being made, or for room.
     fn spare(&self, chat: &Chat) -> bool {
-        !chat.transcript.live && !chat.subject.task().is_some_and(|id| self.worktree_making(id))
+        !chat.transcript.live && !chat.lined && !chat.subject.task().is_some_and(|id| self.worktree_making(id))
     }
 
     /// A chat for `subject`, made if it has none: the oldest with no agent gives way past `KEPT`.
@@ -1436,9 +1434,9 @@ impl Model {
     }
 
     /// `text` to `subject`'s agent as the user's message, as ↵ in its composer sends it: now if it
-    /// is idle, else queued. False: not sent (the queue is full).
+    /// is idle, else queued, in line with no room. False: not sent (the queue is full).
     pub(super) fn send_message(&mut self, subject: &Subject, text: String, effects: &mut Vec<Effect>) -> bool {
-        if self.by_user && self.reply_waits(subject) {
+        if self.by_user && !self.stopped(subject) && self.reply_waits(subject) {
             return self.line_up(subject, text, Vec::new(), effects);
         }
         let now = self.now;
@@ -1488,6 +1486,11 @@ impl Model {
             chat.held = false;
         }
         self.send_queued(subject, effects);
+    }
+
+    /// Messages wait that the user's stop held: only their empty ↵ lets them go.
+    fn stopped(&self, subject: &Subject) -> bool {
+        self.chat(subject).is_some_and(|chat| chat.held) && !self.queue_of(subject).is_empty()
     }
 
     /// The user's reply with no room for its agent's turn: queued, in line by its task's priority. False: not
@@ -2276,11 +2279,11 @@ impl Model {
                 let blank = text.trim().is_empty();
                 if matches!(action, Action::TalkSendNow) {
                     // ⌘↵: past the line, with those in it.
-                    if !self.limited(&subject) || (blank && !chat_lined(self.chat(&subject))) {
+                    if !self.limited(&subject) || (blank && !self.chat(&subject).is_some_and(|chat| chat.lined)) {
                         return;
                     }
-                    self.unline(&subject);
                     if blank {
+                        self.unline(&subject);
                         return self.talk_to(subject, true, effects);
                     }
                 } else if !blank && self.reply_waits(&subject) {
@@ -2302,8 +2305,9 @@ impl Model {
                     }
                     self.handover_arm(&subject);
                     self.clear_draft(&subject);
+                    // Out of the line only now: a full queue keeps its place.
                     if let Some(chat) = self.chat_mut(&subject) {
-                        chat.held = false;
+                        (chat.lined, chat.held) = (false, false);
                     }
                 } else if let Some(chat) = self.chat_mut(&subject) {
                     (chat.queued, chat.draft) = (Some(text), Field::lines(MAX_DRAFT));
@@ -2335,8 +2339,7 @@ impl Model {
                     return self.chat_act(Action::TalkSendNow, effects);
                 }
                 let handing = subject.task().is_some_and(|id| self.handing(id).is_some() || self.move_holds(id));
-                let held = self.chat(&subject).is_some_and(|chat| chat.held);
-                if !busy && !handing && !held && self.reply_waits(&subject) {
+                if !busy && !handing && !self.stopped(&subject) && self.reply_waits(&subject) {
                     return self.line_up_draft(&subject, text, effects);
                 }
                 if busy || handing || !self.queue_of(&subject).is_empty() {
@@ -2408,7 +2411,7 @@ impl Model {
                 self.queue_send_all(&subject, false, effects);
             }
             act @ (Action::QueueRemove { id } | Action::QueueEdit { id }) => {
-                let Some(subject) = self.shown_chat().map(|chat| chat.subject.clone()) else { return };
+                let Some(subject) = self.shown_draft_chat().map(|chat| chat.subject.clone()) else { return };
                 let Some(index) = self.queue_of(&subject).iter().position(|queued| queued.id == id) else { return };
                 let Queued { text, images, draft, .. } = self.queue_of(&subject)[index].clone();
                 match act {
