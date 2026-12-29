@@ -353,7 +353,7 @@ impl Workspace {
                 Standing::New => ("", theme::MUTED),
                 Standing::Waiting => ("next · ↵ takes it off", theme::MUTED),
                 Standing::Cloning => ("◌ cloning…", theme::TEXT),
-                Standing::There => ("✓ there", theme::MUTED),
+                Standing::There => ("✓ already there", theme::MUTED),
             };
             let row = dialog::filter_row(("clone", i), i == dialog.selected)
                 .child(crate::cut_text(remote.slug()).flex_1())

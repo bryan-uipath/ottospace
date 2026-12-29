@@ -221,6 +221,8 @@ pub struct Hosts {
     /// The machine last asked to clone, and each that failed there, a line each: until the next is asked
     /// for with none on its way, or that machine is changed.
     pub unclonable: Option<(HostId, String)>,
+    /// The machine last cloned on and what landed there, by name: as long as `unclonable`.
+    pub cloned: Option<(HostId, Vec<String>)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
     /// The variables on show, and how many asks of any so far.
@@ -299,10 +301,18 @@ impl Hosts {
         }
     }
 
+    pub(crate) fn landed(&mut self, host: HostId, name: String) {
+        match &mut self.cloned {
+            Some((at, names)) if *at == host => names.push(name),
+            cloned => *cloned = Some((host, vec![name])),
+        }
+    }
+
     /// `host` is changed: what failed of it before is said no more.
     pub(crate) fn begin(&mut self, host: &HostId) {
         self.failed = None;
         self.unclonable = self.unclonable.take().filter(|(at, _)| at != host);
+        self.cloned = self.cloned.take().filter(|(at, _)| at != host);
     }
 }
 
