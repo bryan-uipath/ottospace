@@ -804,9 +804,9 @@ impl Task {
         self.dir().or(self.notes.as_ref())
     }
 
-    /// Where it works, if not a repository: e.g. the routines folder, for a routine's run.
+    /// The folder it works in, no repository's: e.g. the routines folder, for a routine's run.
     pub fn own_folder(&self) -> Option<&String> {
-        self.folder.as_ref().or(self.notes.as_ref().filter(|_| self.repo.is_none()))
+        self.folder.as_ref().or(self.notes.as_ref())
     }
 }
 

@@ -8200,11 +8200,11 @@ pub struct Model {
     /// is closed): waiting on `SessionRead`, which says where it started and if it is in use.
     #[serde(skip)]
     awaiting: Vec<Subject>,
-    /// What `SessionRead` said of a session (`None`: no listed checkout has it), by runner and id.
+    /// What `SessionRead` said of a session (`None`: not found), by runner and id.
     #[serde(skip)]
     read_sessions: Vec<(String, String, Option<Found>)>,
-    /// Home sessions read in use, and when: no listing says when they are free, so what was read is
-    /// forgotten after `HOME_BUSY_MS` and Resume, offered again, reads anew.
+    /// Sessions of home or a task's own folder read in use, and when: no listing says when they are
+    /// free, so what was read is forgotten after `HOME_BUSY_MS` and Resume, offered again, reads anew.
     #[serde(skip)]
     home_busy: Vec<(String, String, u64)>,
     /// Sessions whose agent in the drawer ended, and when (`now` then): its last writes were ours.
@@ -13776,7 +13776,8 @@ impl Model {
                 let idle = used == Some(false);
                 // No listing reads a session of home or a task's own folder again: in use is believed for
                 // a while, idle leaves no mark.
-                let own = self.session_folder(&self.read_sessions[0].0, &self.read_sessions[0].1).cloned();
+                let own =
+                    self.session_folder(&self.read_sessions[0].0, &self.read_sessions[0].1).map(|(_, dir)| dir.clone());
                 self.home_busy.retain(|(r, i, _)| (r, i) != (&self.read_sessions[0].0, &self.read_sessions[0].1));
                 let apart = |f: &&mut Found| [&self.home, &own].into_iter().flatten().any(|dir| *dir == f.cwd);
                 if let Some(found) = self.read_sessions[0].2.as_mut().filter(apart) {
@@ -14663,7 +14664,7 @@ impl Model {
     }
 
     /// What is known of a session: as listed, else as `SessionRead` said (`Some(None)`: read,
-    /// and no listed checkout has it, nor home). `None`: not known.
+    /// and not found). `None`: not known.
     pub(crate) fn facts(&self, runner: &str, id: &str) -> Option<Option<&Found>> {
         if let Some(found) = self.found.iter().find(|s| s.runner == runner && s.id == id) {
             return Some(Some(found));
@@ -14718,12 +14719,13 @@ impl Model {
         }
     }
 
-    /// The folder, not a repository, that the task whose session this is works in.
-    pub fn session_folder(&self, runner: &str, id: &str) -> Option<&String> {
-        self.tasks.adopter(runner, id)?.own_folder()
+    /// The task whose session this is and the folder of its own it works in, not a repository.
+    pub fn session_folder(&self, runner: &str, id: &str) -> Option<(TaskId, &String)> {
+        let task = self.tasks.adopter(runner, id)?;
+        Some((task.id, task.own_folder()?))
     }
 
-    /// Home sessions read in use a while ago: not known now.
+    /// Sessions of `home_busy` read in use a while ago: not known now.
     fn forget_home_busy(&mut self, now: u64) {
         let (kept, old): (Vec<_>, Vec<_>) = std::mem::take(&mut self.home_busy)
             .into_iter()
@@ -30714,7 +30716,7 @@ mod tests {
         let asked = || {
             let mut m = Model::default();
             m.update(Action::RestoreTasks { tasks: vec![serde_json::from_str(&kept).expect("kept")], floor: 7 });
-            assert_eq!(m.session_folder("claude", IDLE).map(String::as_str), Some("/r"));
+            assert_eq!(m.session_folder("claude", IDLE), Some((7, &"/r".to_string())));
             let effects = m.update(Action::TaskTalk { id: 7 });
             let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: true };
             assert!(effects.contains(&read), "{effects:?}");

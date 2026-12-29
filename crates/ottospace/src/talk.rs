@@ -348,7 +348,10 @@ impl Workspace {
         if crate::config::session_dirs().is_none() {
             return Some(Action::SessionRead { runner, id, found: None, past: Vec::new() });
         }
-        let own = self.model.session_folder(&runner, &id).map(std::path::PathBuf::from);
+        // Looked for in its task's own folder only where a resume may go on: else found, then refused.
+        let own = self.model.session_folder(&runner, &id);
+        let own = own.filter(|(task, dir)| self.resumes_in(Some(*task), dir).is_ok());
+        let own = own.map(|(_, dir)| std::path::PathBuf::from(dir));
         let (send, read) = std::sync::mpsc::channel();
         self.drawer.session_reads.push((runner.clone(), id.clone(), read));
         std::thread::spawn(move || {
