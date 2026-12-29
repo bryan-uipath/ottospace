@@ -19156,6 +19156,12 @@ impl Model {
         self.checkout_prs(path).map(|(_, branch)| branch)
     }
 
+    /// The repository, by its folder, whose list the pull requests of the checkout at `path` are in.
+    pub fn pr_repo(&self, path: &str) -> Option<&str> {
+        let has = |branches: &[crate::prs::Branch]| branches.iter().any(|branch| branch.path == path);
+        self.prs.iter().find(|(.., branches)| has(branches)).map(|(repo, ..)| repo.as_str())
+    }
+
     /// Reject stale PRs after a branch switch without cloning every checkout for each row.
     fn checkout_prs(&self, path: &str) -> Option<(&[crate::prs::Pr], &crate::prs::Branch)> {
         let (prs, branch) = self
