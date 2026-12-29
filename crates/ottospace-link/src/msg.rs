@@ -379,7 +379,8 @@ pub enum ToMain {
         ask: u64,
         why: String,
     },
-    /// The branch a `Start`'s work is on there, made for it: after its `Accepted`.
+    /// The branch a `Start`'s work, or a new task with a worktree of its own, is on there, made for it: after its
+    /// `Accepted`.
     Landed {
         job: JobId,
         branch: String,

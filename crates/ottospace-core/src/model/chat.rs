@@ -5643,7 +5643,6 @@ pub(in crate::model) mod tests {
             full: false,
             moves: false,
             gives: true,
-            owns: true,
             os: atlas.os,
             arch: atlas.arch,
             runners: atlas.runners,

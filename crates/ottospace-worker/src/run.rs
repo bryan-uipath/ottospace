@@ -897,7 +897,9 @@ impl Worker<'_> {
             if self.live.get(&key).is_some_and(|live| live.driver.is_some()) {
                 let text = match &dir {
                     Ok(dir) => {
-                        format!("It works in a worktree of its own there, on the branch {}.", land::branch_at(dir))
+                        let branch = land::branch_at(dir);
+                        self.send(main, &ToMain::Landed { job: job.clone(), branch: branch.clone() });
+                        format!("It works in a worktree of its own there, on the branch {branch}.")
                     }
                     Err(why) => format!("It works in the shared folder itself, with no worktree of its own: {why}."),
                 };

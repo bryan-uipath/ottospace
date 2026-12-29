@@ -60,8 +60,9 @@ impl BoxRead<'_> {
         };
         let agent = draft.agent.as_deref();
         let can = self.workers.iter().filter(|w| self.worker_takes(w, repo.as_deref(), agent).is_ok());
-        let can = can.filter_map(|w| Some((self.machine_room(w)?, w)));
-        Some((can.min_by_key(|(full, _)| *full)?.1, repo))
+        // Never two agents in one checkout.
+        let can = can.filter(|w| repo.as_deref().is_none_or(|repo| !self.works_in(w.id, repo)));
+        Some((self.most_room(can)?, repo))
     }
 
     /// The line names files of this Mac's: in its title as found, or not looked up yet; in its body, as typed.
@@ -225,7 +226,10 @@ mod tests {
         m.tasks.get_mut(id).unwrap().state = State::Running;
         assert_eq!(offered(&mut m, "three >app").as_deref(), Some("birch"));
         m.workers[1].link = Link::Lost { since: 0 };
-        assert_eq!(offered(&mut m, "three >app").as_deref(), Some("atlas"));
+        assert_eq!(offered(&mut m, "three >app"), None, "two agents in one checkout");
+        let job = crate::model::sending::tests::job(crate::workers::JobState::Running, Some("ottospace/two"));
+        m.tasks.get_mut(id).unwrap().job = Some(job);
+        assert_eq!(offered(&mut m, "three >app").as_deref(), Some("atlas"), "it has a worktree of its own");
     }
 
     #[test]

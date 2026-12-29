@@ -41658,6 +41658,11 @@ fn a_new_task_with_no_room_here_starts_on_the_machine_its_box_offers() {
     let fixtures = [("turn1.jsonl", turn)];
     let rig = Rig::with_env("machines-no-room", &fixtures, json!({"workers": true}), "terminal", &env);
     let otto = rig.otto();
+    // A repository there: each task has a worktree of its own.
+    let work = rig.wdir.join("work");
+    git(&work, &["init", "-q"]);
+    let who = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    git(&work, &[&who[..], &["commit", "-q", "--allow-empty", "-m", "base"]].concat());
     // In its checkout: `app` is no git repository, to make a worktree of.
     let here = rig.file("o n e space > a p p space cmd-alt-n");
     assert!(here["machine"].is_null(), "{here}");

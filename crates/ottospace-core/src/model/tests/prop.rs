@@ -632,7 +632,6 @@ impl Gen<'_> {
                 offline_limit,
                 moves,
                 gives: self.rng.coin(),
-                owns: self.rng.coin(),
                 limits: self.rng.coin(),
                 full: self.rng.coin(),
             }
@@ -718,27 +717,15 @@ impl Gen<'_> {
             host: self.rng.coin().then(|| self.host_id()),
             moves: false,
             gives: true,
-            owns: true,
             full: false,
         };
-        if let WorkerSays::Hello {
-            os,
-            arch,
-            runners,
-            aliases,
-            policy_rev,
-            offline_limit,
-            moves,
-            gives,
-            owns,
-            limits,
-            full,
-        } = self.said()
+        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, gives, limits, full } =
+            self.said()
         {
             worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
-            (worker.gives, worker.owns, worker.limits, worker.full) = (gives, owns, limits, full);
+            (worker.gives, worker.limits, worker.full) = (gives, limits, full);
         }
         worker
     }

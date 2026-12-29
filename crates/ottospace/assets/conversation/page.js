@@ -695,7 +695,7 @@
       f.appendChild(slipCtl(b, s, name));
     };
     const hint = (key, label) => { const h = el("span", "keyhint"); h.appendChild(el("kbd", null, key)); h.appendChild(document.createTextNode(" " + label)); f.appendChild(h); };
-    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act("Start here", "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
+    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act(s.stay, "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
     for (const [task, name] of s.choices) act(name, "pick-" + task);
     if (s.offers.includes("open")) act("Open", "open");
     if (s.offers.includes("undo")) act("Undo", "undo");

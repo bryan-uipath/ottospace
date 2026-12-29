@@ -402,9 +402,11 @@ impl Jobs {
         }
         match msg {
             M::Accepted { .. } => j.answered = true,
-            // Drawn on its move's row.
+            // Drawn on its move's row; of a new task, its checkout there is free for another.
             M::Landed { branch, .. } => {
-                if j.record.work.is_some() && ottospace_core::repos::check_branch(&branch).is_ok() {
+                if (j.record.work.is_some() || j.record.own.is_some())
+                    && ottospace_core::repos::check_branch(&branch).is_ok()
+                {
                     j.record.branch = Some(branch);
                     self.changes.push((j.task, Some(j.record.clone())));
                 }

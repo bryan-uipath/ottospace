@@ -289,7 +289,6 @@ impl Model {
                         offline_limit,
                         moves,
                         gives,
-                        owns,
                         limits,
                         full,
                     } => {
@@ -301,7 +300,7 @@ impl Model {
                         let aliases = aliases.take(workers::MAX_ALIASES).collect();
                         (w.os, w.arch, w.runners, w.aliases, w.policy_rev) = (os, arch, runners, aliases, policy_rev);
                         (w.offline_limit, w.moves, w.gives, w.limits) = (offline_limit, moves, gives, limits);
-                        (w.link, w.vitals, w.owns) = (Link::Up, None, owns);
+                        (w.link, w.vitals) = (Link::Up, None);
                         let host = w.host.clone();
                         let there = |t: &crate::tasks::Task| t.machine == Some(worker);
                         for chat in &mut self.chats {
@@ -1299,7 +1298,6 @@ pub(super) mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            owns: true,
             full: false,
             limits: false,
             host: None,
@@ -1533,7 +1531,10 @@ pub(super) mod tests {
         let at_once =
             m.remote_say_decide(&answer("atlas", "app"), "build it on atlas", &ask, super::super::ask_bar::USER);
         assert!(!at_once.1, "{at_once:?}");
-        assert_eq!(m.ask_proposal_what(&checked).0, "Start task: Build it in app on atlas, in a worktree of its own");
+        assert_eq!(
+            m.ask_proposal_what(&checked).0,
+            "Start task: Build it in app on atlas, in a worktree if one can be made"
+        );
         // Carried out on the user's Send: filed by the shell, then routed once.
         let mut effects = Vec::new();
         m.ask_bar_carry_for_test(checked, &mut effects);
@@ -1603,14 +1604,11 @@ pub(super) mod tests {
         ] {
             assert_eq!(went(&m, kept), None, "{kept}");
         }
-        // An older one's task is in that checkout already: never two agents in one.
+        // One of its tasks is in that checkout already: never two agents in one.
         let id = m.tasks.add("Made-up".into(), 3, crate::tasks::State::Triaged);
         m.tasks.get_mut(id).expect("made").repo = Some("/code/app".into());
         m.tasks.set_machine(id, Some(WorkerId(9)));
-        assert_eq!(went(&m, "fix the build").as_deref(), Some("atlas"), "each in a worktree of its own");
-        m.workers[0].owns = false;
         assert_eq!(went(&m, "fix the build"), None, "its checkout is taken");
-        m.workers[0].owns = true;
         m.tasks.set_state(id, crate::tasks::State::Done);
         let ask = Context { machines: true, ..Context::default() };
         // A proposal for another reason says the machine too, before the yes.
@@ -1689,7 +1687,7 @@ pub(super) mod tests {
         assert_eq!((slip.held, slip.offers), (true, vec!["here"]));
         assert_eq!(
             slip.lines.last().map(|l| l.text.as_str()),
-            Some("Start task: fix the build in app on atlas, in a worktree of its own")
+            Some("Start task: fix the build in app on atlas, in a worktree if one can be made")
         );
         assert_eq!(here(&mut m), [], "not armed: a click on its way");
         armed(&mut m);
@@ -1760,6 +1758,11 @@ pub(super) mod tests {
         let mut m = routed("");
         let slip = m.ask_slip().expect("a card");
         assert_eq!((slip.status.as_str(), slip.offers), ("Start it on another machine?", vec!["here"]));
+        assert!(
+            slip.lines.iter().any(|l| l.text.ends_with("clean up on atlas, in its home folder")),
+            "{:?}",
+            slip.lines
+        );
         let sent = m.update(Action::AskBarConfirm.sent_by(Origin::User));
         assert_eq!(filed(&mut m, sent).0, Some(WorkerId(9)), "busy, but asked for");
         let mut m = routed(r#","repo":"infra""#);
@@ -1783,9 +1786,7 @@ pub(super) mod tests {
         };
         let full = || {
             let mut m = paired();
-            let repo =
-                crate::repos::Repo { name: "app".into(), path: "/code/app".into(), branch: None, worktrees: vec![] };
-            m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+            m.update(Action::SetRepos { repos: vec![repo("app")] }.sent_by(Origin::System));
             let (cores, ram, disk) = (vec![], None, None);
             m.workers[0].vitals =
                 Some(Vitals { cpu: 12, cores, memory: 40, ram, disk, on_battery: false, jobs: 0, at: 5 });
@@ -1794,14 +1795,22 @@ pub(super) mod tests {
             m.agents.push(Subject::Task(here));
             let there = m.tasks.add("there".into(), 3, crate::tasks::State::Running);
             m.tasks.set_machine(there, Some(WorkerId(9)));
-            m.tasks.get_mut(there).expect("filed").repo = Some("/code/app".into());
+            let task = m.tasks.get_mut(there).expect("filed");
+            task.repo = Some("/code/app".into());
+            task.job =
+                Some(super::super::sending::tests::job(crate::workers::JobState::Running, Some("ottospace/there")));
             m
         };
         let offer = Some("This Mac is at its limit. Start it on another?".to_string());
-        assert_eq!(asks(&mut full()), offer, "a second task in one repository: each has its own worktree");
         let mut m = full();
-        m.workers[0].owns = false;
-        assert_ne!(asks(&mut m), offer, "an older one's would share a checkout");
+        assert_eq!(asks(&mut m), offer, "a second task in one repository: the first has its own worktree");
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line here"));
+        m.limits.working = 2;
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Start here"));
+        let mut m = full();
+        let there = m.tasks.list.iter_mut().find(|t| t.machine.is_some()).expect("filed");
+        there.job.as_mut().expect("its job").branch = None;
+        assert_ne!(asks(&mut m), offer, "none could be made for it: they would share a checkout");
         let mut m = full();
         m.workers_reach.max_running_tasks = [("atlas".to_string(), 1)].into();
         assert_ne!(asks(&mut m), offer, "at its own limit");
@@ -2008,7 +2017,6 @@ pub(super) mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            owns: true,
             limits: false,
         };
         // Another worker's word for it is refused, whole.
@@ -2519,7 +2527,6 @@ pub(super) mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            owns: true,
             limits: true,
         };
         m.workers.push(Worker { host: Some(id("up")), ..atlas() });
@@ -2948,7 +2955,6 @@ pub(super) mod tests {
                 offline_limit: 0,
                 moves: true,
                 gives: true,
-                owns: true,
                 limits: true,
             };
             Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)))
@@ -3410,7 +3416,6 @@ pub(super) mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            owns: true,
             limits: false,
         };
         m.update(said(hello));

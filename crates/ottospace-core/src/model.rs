@@ -20496,7 +20496,6 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            owns: true,
             full: false,
             limits: false,
             host: None,

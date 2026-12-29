@@ -956,6 +956,11 @@ impl Model {
         }
     }
 
+    /// What `Start here` does: at this Mac's limit the task waits.
+    pub fn ask_stay_verb(&self) -> &'static str {
+        if self.no_room() { "Wait in line here" } else { "Start here" }
+    }
+
     /// The card's proposal has a Start here (`stays_too`).
     fn card_stays(&self, bar: &AskBar) -> bool {
         let words = bar.context.whole(bar.heard.as_deref().unwrap_or_default());
@@ -1726,10 +1731,12 @@ impl Model {
             _ => String::new(),
         };
         let repo = match decision {
-            // Where it works there, said before the yes: an older worker has only the folder shared.
+            // Where it works there, said before the yes.
+            Decision::NewTask { machine: Some(machine), repo: None, .. } => {
+                format!(" on {machine}, in its home folder")
+            }
             Decision::NewTask { machine: Some(machine), .. } => {
-                let owns = self.workers.iter().any(|w| w.name == *machine && w.owns);
-                format!("{repo} on {machine}, in {}", if owns { "a worktree of its own" } else { "its checkout" })
+                format!("{repo} on {machine}, in a worktree if one can be made")
             }
             _ => repo,
         };
@@ -1838,6 +1845,7 @@ impl Model {
             about: None,
             choices: Vec::new(),
             offers: Vec::new(),
+            stay: self.ask_stay_verb(),
             verb: "",
             cheer: None,
         };
@@ -1880,11 +1888,11 @@ impl Model {
             Step::Proposal { words, decision } => {
                 let to;
                 let (status, verb) = match decision {
-                    Decision::NewTask { .. } if bar.offered && !self.here_busy() && self.no_room() => {
-                        ("This Mac is at its limit. Start it on another?", "Start there")
-                    }
-                    Decision::NewTask { .. } if bar.offered => {
+                    Decision::NewTask { .. } if bar.offered && self.here_busy() => {
                         ("This Mac is busy. Start it on another?", "Start there")
+                    }
+                    Decision::NewTask { .. } if bar.offered && self.no_room() => {
+                        ("This Mac is at its limit. Start it on another?", "Start there")
                     }
                     Decision::NewTask { machine: Some(_), .. } => ("Start it on another machine?", "Start there"),
                     Decision::NewTask { later: true, .. } => ("File this task for later?", "File task"),
