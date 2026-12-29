@@ -31,7 +31,8 @@ pub const RECEIPT_MS: u64 = 4_000;
 /// How long a proposal shows before ↵ or ⌘↵ sends it: a key already on its way never does.
 pub const ARM_MS: u64 = 500;
 
-/// How long a proposal waits on the card: then it goes on in a task that needs you (`ask_bar_keep`).
+/// How long a proposal waits on the card: then a message or new work goes on in a task that needs
+/// you (`ask_bar_keep`), and any other is dropped.
 pub const PROPOSAL_MS: u64 = 30_000;
 
 /// How long the card still shows, as it says it: `closes in 3 s`.
@@ -202,6 +203,11 @@ impl AskBar {
     /// Nothing in it yet: opened, nothing asked, said or proposed.
     pub(super) fn empty(&self) -> bool {
         self.said.is_none() && self.proposal.is_none() && self.asked.is_none()
+    }
+
+    /// Its proposal outlives the card, in a task: a message or new work. "Open Slack" is stale by then.
+    fn keeps(&self) -> bool {
+        self.proposal.as_ref().and_then(Trust::of) == Some(Trust::Send)
     }
 
     /// How long it shows: a proposal, or a receipt of something done. None: until the user closes it.
@@ -379,7 +385,8 @@ pub struct Preamble {
 }
 
 /// What a local match makes of the words.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(tag = "act", rename_all = "snake_case")]
 pub enum Intent {
     Open { app: String, region: Option<Region> },
     Place { app: String, region: Region },
@@ -440,18 +447,52 @@ fn led<'a>(words: &'a str, said: &[&str]) -> Option<&'a str> {
     paused.then_some(bare).filter(|idea| !idea.is_empty())
 }
 
-/// The words as an intent, if a local match knows them: `open slack on the left`,
-/// `tile slack and zoom`, `put zoom right`, `zoom full`, `undo`. Case and a trailing `.` ignored.
+/// What is asked, less its courtesies: `hey, can you open slack, please?` is `open slack`.
+fn plainly(words: &str) -> &str {
+    const LEAD: &[&str] = &["hey", "ok", "okay", "please", "can you", "could you", "would you", "will you"];
+    const PAUSE: [char; 5] = [' ', ',', '.', '!', '?'];
+    let mut words = words.trim().trim_matches(PAUSE);
+    while let Some(rest) = LEAD.iter().find_map(|lead| words.strip_prefix(lead).filter(|rest| rest.starts_with(PAUSE)))
+    {
+        words = rest.trim_start_matches(PAUSE);
+    }
+    words.strip_suffix(" please").unwrap_or(words).trim_end_matches(PAUSE)
+}
+
+/// The app the words bring forward: `bring slack back to the front`, `show me my slack window`.
+fn brought(words: &str) -> Option<&str> {
+    const TO: &[&str] = &[" to the foreground", " to the front", " to front", " forward", " up", " back"];
+    let app = match words.strip_prefix("bring ") {
+        Some(rest) => {
+            // Before its name or after: "bring back slack".
+            let mut app = ["back ", "up ", "forward "].iter().find_map(|to| rest.strip_prefix(to)).unwrap_or(rest);
+            while let Some(rest) = TO.iter().find_map(|to| app.strip_suffix(to)) {
+                app = rest;
+            }
+            Some(app).filter(|app| *app != rest)?
+        }
+        None => ["show me ", "show ", "switch to "].iter().find_map(|lead| words.strip_prefix(lead))?,
+    };
+    let app = ["my ", "the "].iter().find_map(|its| app.strip_prefix(its)).unwrap_or(app);
+    let app = [" window", " app"].iter().find_map(|kind| app.strip_suffix(kind)).unwrap_or(app).trim();
+    (!app.is_empty()).then_some(app)
+}
+
+/// The words as an intent, if a local match knows them: `open slack on the left`, `bring slack back`,
+/// `tile slack and zoom`, `put zoom right`, `zoom full`, `undo`. Case and courtesies ignored.
 /// Apps are names as typed; `Model::ask_bar_submit` finds their windows.
 pub(crate) fn intent(words: &str) -> Option<Intent> {
-    let words = words.trim().trim_end_matches(['.', '!']).to_lowercase();
-    let words = words.as_str();
+    let words = words.to_lowercase();
+    let words = plainly(&words);
     if words == "undo" || words == "undo that" {
         return Some(Intent::Undo);
     }
     if let Some(rest) = words.strip_prefix("open ") {
         let (app, region) = region_at_end(rest.trim());
         return (!app.is_empty()).then(|| Intent::Open { app: app.into(), region });
+    }
+    if let Some(app) = brought(words) {
+        return Some(Intent::Open { app: app.into(), region: None });
     }
     let rest = words.strip_prefix("put ").or_else(|| words.strip_prefix("move ")).unwrap_or(words);
     if let Some(list) = rest.strip_prefix("tile ") {
@@ -470,6 +511,11 @@ pub(crate) fn intent(words: &str) -> Option<Intent> {
         (app, Some(region)) if !app.is_empty() && !app.contains(' ') => Some(Intent::Place { app: app.into(), region }),
         _ => None,
     }
+}
+
+/// The name of the app at `path`: `/Applications/Slack.app` is `Slack`.
+fn bundle_name(path: &str) -> Option<&str> {
+    std::path::Path::new(path).file_stem()?.to_str()
 }
 
 /// The window an app's name stands for: its front window, else its first.
@@ -971,7 +1017,12 @@ impl Model {
         }
         let Some(life) = bar.life_ms().filter(|_| !bar.over) else { return };
         if *bar.until.get_or_insert(now.saturating_add(life)) <= now {
-            self.ask_bar_keep(effects);
+            if bar.keeps() {
+                self.ask_bar_keep(effects);
+            } else if let Some(proposal) = bar.proposal.take() {
+                let what = self.ask_proposal_what(&proposal).0;
+                effects.push(Effect::Told { text: format!("Not done, no answer: {what}") });
+            }
             self.ask_bar = None;
         }
     }
@@ -993,7 +1044,7 @@ impl Model {
         let life = bar.life_ms()?;
         let left = bar.left.or(bar.until.map(|until| until.saturating_sub(self.now))).unwrap_or(life);
         let secs = |ms: u64| ms.div_ceil(1_000);
-        Some(Life { left: secs(left), of: secs(life), paused: bar.over, keeps: bar.proposal.is_some() })
+        Some(Life { left: secs(left), of: secs(life), paused: bar.over, keeps: bar.keeps() })
     }
 
     /// When the panel's line closes it, or its proposal arms or is dropped, next: now, for one no
@@ -1964,6 +2015,12 @@ impl Model {
         }
     }
 
+    /// Whether `app` runs: it has a window, or its bundle does run.
+    pub(super) fn app_runs(&self, app: &str) -> bool {
+        let named = |path: &String| bundle_name(path).is_some_and(|name| name.eq_ignore_ascii_case(app));
+        window_of(&self.desktop.windows, app).is_some() || self.installed.1.iter().any(named)
+    }
+
     /// The desktop action an intent is, and what the panel says of it; none when a window it
     /// names is not there.
     pub(super) fn ask_bar_action(&self, intent: Intent) -> Option<(Action, String)> {
@@ -1973,11 +2030,10 @@ impl Model {
             // Only an app ottospace knows: installed, running or with a window. Else the words are
             // the dispatcher's ("open the PR Sam sent").
             Intent::Open { app, region } => {
-                // Running ones by their bundle's name: `/Applications/Slack.app` is `Slack`.
                 let (installed, running) = &self.installed;
-                let bundle = |path: &String| std::path::Path::new(path).file_stem()?.to_str().map(str::to_string);
-                let names = (installed.iter().map(|i| i.name.clone())).chain(running.iter().filter_map(bundle));
-                let listed = names.into_iter().find(|n| n.eq_ignore_ascii_case(&app));
+                let running = running.iter().filter_map(|path| bundle_name(path));
+                let mut names = installed.iter().map(|i| i.name.as_str()).chain(running);
+                let listed = names.find(|n| n.eq_ignore_ascii_case(&app)).map(str::to_string);
                 let shown = window_of(windows, &app).map(|w| w.name.clone()).or(listed)?;
                 Some((Action::AppOpen { app, region }, format!("Opened {shown}")))
             }
@@ -2031,8 +2087,27 @@ mod tests {
         assert_eq!(intent("put zoom to the right"), place("zoom", Region::Right));
         assert_eq!(intent("Zoom full screen"), place("zoom", Region::Full));
         assert_eq!(intent("undo"), Some(Intent::Undo));
+        for words in [
+            "Hey, can you bring Slack back to the foreground, please?",
+            "bring back slack",
+            "bring my Slack window to the front",
+            "show me Slack.",
+            "switch to slack",
+            "could you open slack?",
+        ] {
+            assert_eq!(intent(words), open("slack", None), "{words}");
+        }
         // Anything else is the dispatcher's.
-        for words in ["what did Sam ask me in Slack?", "open", "tile", "tile zoom and slack left", "bright"] {
+        for words in [
+            "what did Sam ask me in Slack?",
+            "open",
+            "tile",
+            "tile zoom and slack left",
+            "bright",
+            "bring slack into the plan",
+            "bring back",
+            "please",
+        ] {
             assert_eq!(intent(words), None, "{words}");
         }
     }
@@ -3208,6 +3283,22 @@ mod tests {
         assert_eq!(state(&m, 2), Some((State::Done, true)));
     }
 
+    /// A window, a setting or a command is stale once left: dropped and said, no task of it.
+    #[test]
+    fn a_change_of_ottospace_unanswered_is_dropped_and_said() {
+        let mut m = with_task();
+        submit(&mut m, "hide the dock");
+        routed(&mut m, 1, r#"{"do":"setting","key":"hide_dock","value":true}"#);
+        let tasks = m.tasks.list.len();
+        tick(&mut m, 100_000);
+        assert_eq!(m.ask_life(), Some(Life { left: 30, of: 30, paused: false, keeps: false }));
+        let dropped = m.update(Action::Tick { now: 100_000 + PROPOSAL_MS }.sent_by(Origin::System));
+        let said =
+            |e: &Effect| matches!(e, Effect::Told { text } if text.starts_with("Not done, no answer: hide_dock"));
+        assert!(dropped.iter().any(said), "{dropped:?}");
+        assert_eq!((&m.ask_bar, m.tasks.list.len(), m.dispatches.len()), (&None, tasks, 0));
+    }
+
     /// A brief is others' words, which may steer it: what it answers after one waits for a yes, said plainly
     /// with why, on the card and in the background. A plain ask, or one that only listed the tasks, does not.
     #[test]
@@ -3235,8 +3326,8 @@ mod tests {
         let left = r#"{"do":"windows","act":"place","apps":["Slack"],"side":"left"}"#;
         let asks = [
             ("split this one to the right", r#"{"do":"command","id":"split_right"}"#, "Split the pane right?"),
-            ("open slack please", r#"{"do":"windows","act":"open","apps":["Slack"]}"#, "Open Slack?"),
-            ("could you move slack left", left, "Move Slack to the left?"),
+            ("open slack for me", r#"{"do":"windows","act":"open","apps":["Slack"]}"#, "Open Slack?"),
+            ("move my slack left", left, "Move Slack to the left?"),
             ("snooze this for 2 hours", r#"{"do":"snooze","task":1,"minutes":120}"#, "Snooze “Rebase it” for 2 hours?"),
             ("hurry up", r#"{"do":"message","task":1,"text":"hurry up"}"#, "Send to “Rebase it”?"),
             ("fix the made-up login", task, "Start this task?"),

@@ -218,7 +218,8 @@ come first.
    may be typing it): ⌘↵ sends a proposal and ⌥Esc closes the card, hot keys held just then (⌘↵ while it
    listens too), and ⌘⌘ always listens at once: over an ask waiting or a proposal, for more of it, both
    asked as one on ↵, Esc going back to it. A proposal's ↵ and ⌘↵ wait 500 ms after it shows (`ask_bar::ARM_MS`), and
-   one unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying so. Ask takes no key while other
+   a message or new task unanswered 30 s (`PROPOSAL_MS`) moves to Needs you (`Model::ask_bar_keep`), a notice saying
+   so; any other (a window, a setting, a command) is stale by then: dropped, a notice saying what was not done. Ask takes no key while other
    dictation or its command card has them. A receipt (sent, filed, snoozed) closes by
    itself in 4 s (`RECEIPT_MS`, timed by the first tick that sees it); an answer, a question or a
    failure stays until closed. The card says which (`Model::ask_life`: its words, and a bar), and the
@@ -248,7 +249,8 @@ come first.
    value now, the commands it may run and the apps with a window; it answers `setting`, `command` or
    `windows`. A setting is `setting_ask`'s list and a few more (`MORE`), never one that grants, names a
    program or folder, or is private: always a proposal, written on ↵. Windows go the way of the same words
-   typed (`desktop_act`), at once: Undo takes them back; an app the words do not name waits. A command of
+   typed (`desktop_act`), at once: Undo takes them back; an app the words do not name waits, unless
+   it runs and is only brought forward (`Model::app_runs`: a name misheard harms nothing). A command of
    `QUICK` runs at once, one of `ASKED` (it closes, stops or covers) on ↵, any other never. A toggle that
    stands as asked is said, not toggled. A device's `say` gets none of these. In the background too, what
    waits for ↵ waits in its task. A yes changes the file as it is then, and the card says it saved once the

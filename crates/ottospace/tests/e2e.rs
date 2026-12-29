@@ -5804,6 +5804,16 @@ fn asks_card_is_the_pages_slip_at_each_step() {
     otto.user_click(at(rect(&slip(&otto)["undo"]), 0.5, 0.5));
     otto.wait_for("the to-do taken back", |o| (state_said(o) == "To-do removed").then_some(()));
     assert_eq!(noted(), "# To do\n\n- [ ] made-up bread\n");
+    // A running app's name misheard: brought forward with no yes.
+    let window = json!({"id": 9, "pid": 9, "app": "com.made.up", "name": "Madeup", "frame": {"x": 0, "y": 0, "w": 400, "h": 300}, "title": "", "front": false});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window]}));
+    std::fs::write(
+        &router,
+        "#!/bin/sh\ncat >/dev/null\necho '{\"do\":\"windows\",\"act\":\"open\",\"apps\":[\"Madeup\"]}'\n",
+    )
+    .unwrap();
+    otto.call(json!({"cmd": "ask_bar", "text": "bring Maydup back"}));
+    otto.wait_for("the app opened", |o| (state_said(o) == "Opened Madeup").then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
