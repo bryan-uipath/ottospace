@@ -40599,12 +40599,12 @@ done
         });
         otto.user_click(at(dots, 0.5, 0.5));
         otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
-        assert_eq!(otto.drawn()["state"]["confirm"]["applet"], true, "its name is not said");
+        assert_eq!(look()["state"]["confirm"]["applet"], true, "its name is not said");
     };
     delete(&otto);
     otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
     otto.user_key("enter");
-    assert_eq!(otto.drawn()["state"]["confirm"]["applet"], true);
+    assert_eq!(look()["state"]["confirm"]["applet"], true);
     otto.user_key("escape");
     assert!(home.join("apps/wheel").is_dir(), "Esc keeps it");
     delete(&otto);
