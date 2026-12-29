@@ -1884,6 +1884,7 @@ const MAKERS: &[Make] = &[
         Action::WebOpen { task: g.task(), url: g.rng.pick(&urls).to_string(), profile: g.rng.pick(&names) }
     },
     |g| Action::TerminalOpen { task: g.task() },
+    |g| Action::AppHost { task: g.task(), kind: g.kind(), axis: g.axis() },
     |g| Action::WebPopOut { pane: g.pane() },
     |g| Action::CookieImportOpen { pane: g.pane() },
     |g| {
@@ -8731,8 +8732,12 @@ impl Run {
             Action::OpenFile { owner: Some(_), .. }
                 | Action::OpenPage { owner: Some(_), .. }
                 | Action::OpenOwned { .. }
+                | Action::AppHost { .. }
         );
         ensure!(!owned || *m.space() == space_before, "{origin:?}'s {action:?} changed the workspace on show");
+        // Its app's window moves no focus either.
+        let kept = tab_now == tab_before && (laid_before.1.is_none() || m.focused == laid_before.1);
+        ensure!(!matches!(action, Action::AppHost { .. }) || kept, "{origin:?}'s {action:?} moved the focus");
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.
         let tabs_now: Vec<u32> = m.tabs.iter().map(|tab| tab.id).collect();

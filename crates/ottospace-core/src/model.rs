@@ -1347,6 +1347,13 @@ pub enum Action {
     TerminalOpen {
         task: TaskId,
     },
+    /// Task `task`'s agent's `open_app`: the app window `kind` in a pane of its own workspace, the
+    /// keyboard and the tab on show left as they were.
+    AppHost {
+        task: TaskId,
+        kind: Kind,
+        axis: Axis,
+    },
     /// The user's choice of web pane `pane`'s profile in its header (none: the default; a new
     /// name makes one). Its page opens again there.
     WebProfile {
@@ -4827,6 +4834,7 @@ impl Action {
             | Action::CallGo { .. }
             | Action::WebOpen { .. }
             | Action::TerminalOpen { .. }
+            | Action::AppHost { .. }
             | Action::WebProfile { .. }
             | Action::WebPopOut { .. }
             | Action::WebStep { .. }
@@ -5769,6 +5777,7 @@ impl Action {
             | Action::Open { .. }
             | Action::OpenOwned { .. }
             | Action::TerminalOpen { .. }
+            | Action::AppHost { .. }
             | Action::SplitBeside { .. }
             | Action::Adopt { .. }
             | Action::NewWindowCame { .. }
@@ -9083,6 +9092,7 @@ impl Model {
             }
             Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
             Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
+            Action::AppHost { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_APP),
             Action::ActStarted { .. } | Action::ActEnded { .. } | Action::ActKept { .. }
                 if origin == Origin::Socket =>
             {
@@ -11252,6 +11262,7 @@ impl Model {
             Action::WebProfile { pane, profile } => self.web_profile(pane, profile),
             Action::WebOpen { task, url, profile } => self.web_open(task, url, profile, effects),
             Action::TerminalOpen { task } => self.terminal_open(task, effects),
+            Action::AppHost { task, kind, axis } => self.app_open(task, kind, axis, effects),
             Action::CookieImportOpen { pane } => self.cookie_import_open(pane, effects),
             Action::CookieImportListed { id, sources, source, sites, pane_site } => {
                 self.cookie_import_listed(id, sources, source, sites, pane_site)
@@ -19817,6 +19828,7 @@ mod tests {
         Action::CityPrOpen { .. },
         Action::WebOpen { .. },
         Action::TerminalOpen { .. },
+        Action::AppHost { .. },
         Action::WebProfile { .. },
         Action::CookieImportOpen { .. },
         Action::CookieImportListed { .. },
@@ -20579,6 +20591,7 @@ mod tests {
             Action::CityPrOpen { repo: text(), number: 7, browser: false },
             Action::WebOpen { task: 1, url: "https://example.com/".into(), profile: None },
             Action::TerminalOpen { task: 1 },
+            Action::AppHost { task: 1, kind: app(1), axis: Right },
             Action::WebProfile { pane: 1, profile: Some(text()) },
             Action::CookieImportOpen { pane: 1 },
             Action::CookieImportListed { id: 1, sources: Vec::new(), source: 0, sites: vec![text()], pane_site: None },
@@ -22684,6 +22697,7 @@ mod tests {
                     }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
+                    Action::AppHost { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_APP),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
                     }
@@ -23896,6 +23910,54 @@ mod tests {
         m.agent.default = Level::Off;
         m.update(Action::Open { kind: Kind::Terminal, axis: Right, beside: None });
         assert_eq!(m.focused.map(|pane| m.agent.level(pane)), Some(Level::See));
+    }
+
+    /// A task's agent's `open_app`: in its own workspace, on show or not, along the axis asked, the
+    /// user's keyboard, tab and live app left alone.
+    #[test]
+    fn a_tasks_open_app_hosts_the_window_in_its_own_workspace() {
+        let mut m = Model::default();
+        let (task, other) = (add_task(&mut m, "fix login", State::Running), add_task(&mut m, "pack", State::Running));
+        m.update(Action::SpaceOpen { space: task_space(task) });
+        m.update(Action::Open { kind: app(1), axis: Right, beside: None });
+        let users = m.focused.expect("the user's app");
+        m.update(Action::Enter { pane: users });
+        let was = (m.focused, m.active, m.live);
+        assert_eq!(was.2, Some(users));
+        let open = |m: &mut Model, task, window| {
+            let effects = m.update(Action::AppHost { task, kind: app(window), axis: Down }.sent_by(Origin::Socket));
+            let [Effect::Opened(pane)] = effects[..] else { panic!("{effects:?}") };
+            let tab = m.tab_of(pane).and_then(|id| m.tabs.iter().find(|t| t.id == id)).expect("its tab");
+            (pane, tab.space.clone())
+        };
+        // On show: split below, drawn, no key moved.
+        let (shown, space) = open(&mut m, task, 2);
+        assert_eq!((space, (m.focused, m.active, m.live)), (task_space(task), was));
+        assert!(matches!(&m.layout, Some(Node::Split { axis: Down, .. })), "{:?}", m.layout);
+        assert!(m.drawn_panes().contains(&shown));
+        // Another task's, off screen: behind, its row marked.
+        let (behind, space) = open(&mut m, other, 3);
+        assert_eq!((space, (m.focused, m.active, m.live)), (task_space(other), was));
+        assert!(!m.drawn_panes().contains(&behind) && m.opened_behind(other));
+        // A client's, never the user's place: no slot stays when its window goes.
+        assert!(m.not_placed.contains(&shown) && m.not_placed.contains(&behind));
+        // Only a window, only an agent's, only into a workspace that is there.
+        let panes = m.panes.len();
+        let act = |task, kind| Action::AppHost { task, kind, axis: Right };
+        m.update(act(task, Kind::Terminal).sent_by(Origin::Socket));
+        m.update(act(99, app(4)).sent_by(Origin::Socket));
+        m.update(act(task, app(4)).sent_by(Origin::User));
+        assert_eq!(m.panes.len(), panes);
+        assert_eq!(m.refusal(&act(task, app(4)), Origin::System), Some(crate::agent_mode::AGENTS_APP));
+        // Its workspace on show with no pane, no one else's keys: refused, or it would take them.
+        let empty = add_task(&mut m, "pay", State::Running);
+        m.update(Action::SpaceOpen { space: task_space(empty) });
+        m.update(Action::ComposeEscape);
+        m.talk = None;
+        let tab = m.tabs[m.active].id;
+        assert_eq!(m.pane_open_check(empty), Err(crate::agent_mode::TAKES_KEYS.into()));
+        m.update(act(empty, app(5)).sent_by(Origin::Socket));
+        assert_eq!((m.panes.len(), m.focused, m.tabs[m.active].id), (panes, None, tab));
     }
 
     /// Another task's agent at a terminal it did not open reads it alone, in the workspace they share.
@@ -34333,6 +34395,7 @@ mod tests {
                     }
                     Action::WebOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_OPEN),
                     Action::TerminalOpen { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_TERMINAL),
+                    Action::AppHost { .. } if origin == Origin::System => Some(crate::agent_mode::AGENTS_APP),
                     Action::PaneRecordStart { .. } | Action::PaneRecordStop { .. } => {
                         pane_record::refusal(action, origin)
                     }
