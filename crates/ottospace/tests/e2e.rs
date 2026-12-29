@@ -15511,7 +15511,7 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
     otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
     // Picked at its draw, or at the next look once the agent is seen.
-    let city = json!({"name": "Made-Up/App", "working": 1, "needs_you": 0, "typed": 11, "dark": 0.0});
+    let city = json!({"name": "Made-Up/App", "working": 1, "waiting": 0, "needs_you": 0, "typed": 11, "dark": 0.0});
     otto.wait_for("its repository's city, out of the dark, its name typed", |o| (shown(o) == city).then_some(()));
     let drawn = |o: &Otto| Some(state(o)["city"].clone()).filter(|c| c["on"] == "curtain" && !c["picture"].is_null());
     let picture = otto.wait_for("its picture", drawn);
@@ -15548,7 +15548,7 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
 }
 
 /// The other displays' board (`OTTOSPACE_CURTAIN_BOARD` draws it in the window): the command typed, then each
-/// repository with an agent, one cursor at a time, the last blinking.
+/// repository with an agent and those in none, one cursor at a time, the last blinking.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_curtains_board_lists_each_repository_with_an_agent() {
@@ -15573,9 +15573,11 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
         otto.call(json!({"cmd": "open_repo", "path": repo}));
         otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
     }
+    otto.call(json!({"cmd": "task_add", "title": "made-up", "state": "needs_you"}));
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
-    let row = |name: &str, here: bool| json!({"name": name, "working": 1, "needs_you": 0, "here": here});
-    let rows = json!([row("Made-Up/app", true), row("Made-Up/web", false)]);
+    let row = |name: &str, here: bool| json!({"name": name, "working": 1, "waiting": 0, "needs_you": 0, "here": here});
+    let none = json!({"name": null, "working": 0, "waiting": 0, "needs_you": 1, "here": false});
+    let rows = json!([row("Made-Up/app", true), row("Made-Up/web", false), none]);
     otto.wait_for("both listed, none for the one with no agent", |o| {
         let board = board(o);
         (board["rows"] == rows && board["typing"] == false && board["typed"] == 12).then_some(())
@@ -15583,7 +15585,7 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
     for lit in [false, true] {
         otto.wait_for("its cursor blinks", |o| (board(o)["cursor"] == lit).then_some(()));
     }
-    let moved = json!([row("Made-Up/app", false), row("Made-Up/web", true)]);
+    let moved = json!([row("Made-Up/app", false), row("Made-Up/web", true), none]);
     let (began, longest) = (Instant::now(), Duration::from_secs(30));
     while board(&otto)["rows"] != moved {
         assert!(began.elapsed() < longest, "its cursor goes with the city: {}", board(&otto));

@@ -7474,6 +7474,7 @@ mod clone;
 pub mod code_flip;
 pub mod comment;
 mod cookie_import;
+mod curtain_count;
 pub mod design;
 mod dictate;
 pub mod diff_comments;
