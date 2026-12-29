@@ -33506,8 +33506,7 @@ fn a_words_definition_is_gone_to_and_back_from() {
     otto.wait_for("the caret at `sail`", |o| (caret(o) == (2, Some(21))).then_some(()));
     otto.user_key("ctrl--");
     assert_eq!(caret(&otto), (2, Some(0)));
-    // A ⌘-click on `tide`, in another file, far down it; the keyboard in the terminal beside.
-    otto.call(json!({"cmd": "focus", "pane": 1}));
+    // A ⌘-click on `tide`, in another file, far down it.
     let drawn = otto.drawn();
     let (lines, first) = (rect(&drawn["viewers"]["2"]["lines_rect"]), rect(&drawn["viewers"]["2"]["caret_rect"]));
     assert!(first[0] > lines[0]);
@@ -33517,6 +33516,8 @@ fn a_words_definition_is_gone_to_and_back_from() {
         let [x, y] = [first[0] + cell * 6.5, first[1] + first[3] / 2.];
         otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "modifiers": ["cmd"], "as": "user"}));
     };
+    // The keyboard in the terminal beside, where no caret is drawn in the editor.
+    otto.call(json!({"cmd": "focus", "pane": 1}));
     click("down");
     click("up");
     let at = 200 * "// é\n".len() as u64 + 6;
