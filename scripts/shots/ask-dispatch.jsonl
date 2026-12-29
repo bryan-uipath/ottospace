@@ -44,5 +44,7 @@
 {"cmd":"key","keys":"cmd-j","as":"user"}
 {"settle":600}
 {"cmd":"key","keys":"cmd-j","as":"user"}
+{"settle":600}
+{"cmd":"key","keys":"cmd-j","as":"user"}
 {"settle":1400}
 {"shot":"task"}
