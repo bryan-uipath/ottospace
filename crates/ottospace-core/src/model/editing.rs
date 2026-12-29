@@ -697,12 +697,11 @@ impl Model {
                 open(self)?
             }
         };
-        let Some(view) = self.viewers.get_mut(&id).filter(|view| view.caret.is_none()) else { return Some(id) };
         // Drawn markdown until now: read again, as text.
-        if std::mem::replace(&mut view.shows, Shows::Code) != Shows::Code {
-            effects.push(Effect::ViewFile { pane: id });
-            view.read = Read::Reading;
+        if self.viewers.get(&id).is_some_and(Viewer::drawn) {
+            self.viewer_turn(id, Shows::Code, effects);
         }
+        let Some(view) = self.viewers.get_mut(&id).filter(|view| view.caret.is_none()) else { return Some(id) };
         if let Some(doc) = self.buffers.get(&path) {
             view.read = Read::Shown { lines: counted(&doc.buffer) };
             (view.file, view.caret) = (Some(path), Some(Caret::default()));
@@ -858,9 +857,9 @@ impl Model {
             }
             return;
         }
-        let Some(view) = self.viewers.get_mut(&pane).filter(|view| shows && super::caret::takes_caret(view)) else {
-            return;
-        };
+        // A Preview's too, of the text it keeps: a change on disk is asked about there as well.
+        let takes = |view: &&mut Viewer| super::caret::takes_caret(view) || (view.drawn() && view.file.is_some());
+        let Some(view) = self.viewers.get_mut(&pane).filter(|view| shows && takes(view)) else { return };
         let joins = view.file.as_deref() != Some(file);
         view.file = Some(file.to_string());
         let (doc, fresh) = match self.buffers.remove(file) {
@@ -904,7 +903,7 @@ impl Model {
             view.dirty = doc.buffer.dirty();
         }
         // The pane that read it: a caret, kept within.
-        if let Some(view) = self.viewers.get_mut(&pane) {
+        if let Some(view) = self.viewers.get_mut(&pane).filter(|view| !view.drawn()) {
             view.caret = Some(view.caret.as_ref().map_or_else(Caret::default, |c| c.within(&doc.buffer)));
         }
         self.buffers.insert(file.to_string(), doc);
@@ -966,8 +965,8 @@ impl Model {
     /// The file under viewer `pane`'s unsaved changes is gone or no longer text: they are kept,
     /// with its read as it was, and the foot asks. True: so kept.
     pub(super) fn viewer_lost(&mut self, pane: PaneId, read: &Read) -> bool {
-        let Some((view, doc)) = self.view_doc(pane) else { return false };
-        if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() || (view.caret.is_none() && !view.drawn()) {
+        let Some((_, doc)) = self.view_doc(pane) else { return false };
+        if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() {
             return false;
         }
         // Gone: Keep mine makes it again. Else its stamp is learnt from Keep mine's first try.

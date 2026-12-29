@@ -34092,9 +34092,16 @@ fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_in_its_pane() {
     });
     assert_eq!((view(&typed, 2)["dirty"].as_bool(), pane_ids(&typed)), (Some(true), vec![1, 2]));
     assert!(!std::fs::read_to_string(&file).unwrap().starts_with("# hi"), "not saved by Preview");
+    // ⌘S in Preview saves it. Undone and saved again, the file is as it was.
+    let saved = |o: &Otto| (view(&o.call(json!({"cmd": "state"})), 2)["dirty"] != true).then_some(());
+    let was = std::fs::read_to_string(&file).unwrap();
+    otto.user_key("cmd-s");
+    otto.wait_for("saved from Preview", |_| std::fs::read_to_string(&file).ok().filter(|t| t.starts_with("# hi")));
+    otto.wait_for("the dot gone", saved);
     otto.user_key("ctrl-g");
-    otto.user_key("cmd-z cmd-z cmd-z cmd-z cmd-z");
-    otto.wait_for("undone", |o| (view(&o.call(json!({"cmd": "state"})), 2)["dirty"] != true).then_some(()));
+    otto.user_key("cmd-z cmd-z cmd-z cmd-z cmd-z cmd-s");
+    otto.wait_for("undone", |_| std::fs::read_to_string(&file).ok().filter(|t| *t == was));
+    otto.wait_for("the dot gone again", saved);
     otto.user_key("ctrl-g");
     viewer_read(&otto, 2, line_count(&file));
     let plain = otto.wait_for("drawn again", |o| {
