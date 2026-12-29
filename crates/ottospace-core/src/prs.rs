@@ -347,11 +347,11 @@ pub struct Branch {
     pub slug: Option<String>,
     /// True if the branch has a remote of its own (`branch.<name>.remote`), false for `origin` by default.
     pub tracked: bool,
-    /// Its name on that remote where another (`branch.<name>.merge`): `fresh-walrus` pushed as `me/fix`.
+    /// Its name on that remote where another (`branch.<name>.merge`), not the default branch: `fresh-walrus` pushed as `me/fix`.
     pub upstream: Option<String>,
     /// Its commit (`git rev-parse HEAD`).
     pub oid: Option<String>,
-    /// Every pull request of its name, and its upstream's, open, merged or closed (`gh pr list --head`), for
+    /// Every pull request of its name, open, merged or closed (`gh pr list --head`), and its upstream's open ones, for
     /// a linked worktree. None: not read, or the read failed: unknown, never "none".
     pub prs: Option<Vec<Pr>>,
 }
@@ -373,12 +373,13 @@ impl Pr {
     }
 }
 
-/// The pull request of `branch`, if one is surely its: of that branch name, from the repository
-/// the branch pushes to (a branch with no remote of its own: only a pull request from `origin`
-/// itself, not a fork's). Two such: the one whose head is the checkout's commit; else none.
-/// A fork's pull request of the same branch name is never a checkout's.
+/// The pull request of `branch`, if one is surely its (`ours`). Two such: the one whose head is the checkout's
+/// commit; else none. None of its name: its upstream's (`of_upstream`), at the checkout's commit.
 pub fn pick<'a>(prs: &'a [Pr], branch: &Branch) -> Option<&'a Pr> {
-    let candidates: Vec<&Pr> = prs.iter().filter(|pr| ours(pr, branch)).collect();
+    let mut candidates: Vec<&Pr> = prs.iter().filter(|pr| ours(pr, branch)).collect();
+    if candidates.is_empty() {
+        candidates = prs.iter().filter(|pr| of_upstream(pr, branch) && at_head(pr, branch)).collect();
+    }
     match candidates[..] {
         [one] => Some(one),
         _ => {
@@ -389,19 +390,25 @@ pub fn pick<'a>(prs: &'a [Pr], branch: &Branch) -> Option<&'a Pr> {
 }
 
 /// Whether `pr` is of `branch`: of its name, from the repository it pushes to (a branch with no
-/// remote of its own: only one from `origin` itself, not a fork's); or of its upstream's, at its commit.
+/// remote of its own: only one from `origin` itself, not a fork's).
 pub fn ours(pr: &Pr, branch: &Branch) -> bool {
-    let Some(slug) = branch.slug.as_deref() else { return false };
-    let from = pr.head_slug().is_some_and(|head| head == slug);
-    let named =
-        pr.head_ref_name.as_deref() == Some(branch.name.as_str()) || (of_upstream(pr, branch) && at_head(pr, branch));
-    named && from && (branch.tracked || !pr.is_cross_repository)
+    pr.head_ref_name.as_deref() == Some(branch.name.as_str()) && from_its_repository(pr, branch)
 }
 
 /// Whether `pr` is of `branch`'s upstream, of another name. That may be the branch it was made from (`git worktree
-/// add -b child origin/parent`), so it is the checkout's own only at its commit.
+/// add -b child origin/parent`): its merged one never says that this one is done.
 fn of_upstream(pr: &Pr, branch: &Branch) -> bool {
-    branch.upstream.is_some() && pr.head_ref_name == branch.upstream
+    branch.upstream.is_some() && pr.head_ref_name == branch.upstream && from_its_repository(pr, branch)
+}
+
+fn from_its_repository(pr: &Pr, branch: &Branch) -> bool {
+    let Some(slug) = branch.slug.as_deref() else { return false };
+    pr.head_slug().is_some_and(|head| head == slug) && (branch.tracked || !pr.is_cross_repository)
+}
+
+/// Whether its upstream has a pull request open, at any commit: this checkout's work may be meant for it.
+fn upstream_open(branch: &Branch) -> bool {
+    branch.prs.iter().flatten().any(|pr| pr.open() && of_upstream(pr, branch))
 }
 
 /// Whether a linked worktree's branch has nothing left to merge, by its own read: no open pull
@@ -409,12 +416,10 @@ fn of_upstream(pr: &Pr, branch: &Branch) -> bool {
 /// e.g. merged at HEAD → true; merged, then a local commit → false; closed unmerged → false.
 pub fn nothing_to_merge(branch: &Branch) -> bool {
     let Some(prs) = &branch.prs else { return false };
-    // Commits over its upstream's open pull request: they may be meant for it.
-    if prs.iter().any(|pr| pr.open() && of_upstream(pr, branch)) {
-        return false;
-    }
     let ours: Vec<&Pr> = prs.iter().filter(|pr| ours(pr, branch)).collect();
-    !ours.iter().any(|pr| pr.open()) && (ours.is_empty() || ours.iter().any(|pr| pr.merged() && at_head(pr, branch)))
+    !upstream_open(branch)
+        && !ours.iter().any(|pr| pr.open())
+        && (ours.is_empty() || ours.iter().any(|pr| pr.merged() && at_head(pr, branch)))
 }
 
 /// The merged mark's hover: each of the branch's own pull requests, newest first, titles cleaned
@@ -455,7 +460,7 @@ pub(crate) fn merged(branch: &Branch) -> Option<&Pr> {
 /// Whether a linked worktree's own pull request merged at its commit, and none of its is open.
 /// e.g. #721 merged at HEAD → true; merged, then a local commit → false; never had one → false.
 pub(crate) fn merged_at_head(branch: &Branch) -> bool {
-    merged(branch).is_some_and(|pr| at_head(pr, branch))
+    !upstream_open(branch) && merged(branch).is_some_and(|pr| at_head(pr, branch))
 }
 
 /// `owner/name` of a github.com remote's URL, lower case: `git@github.com:o/r.git`,
@@ -755,9 +760,19 @@ mod tests {
         assert_eq!(number(&[from(1, "org", false, "aaa")]), Some(1));
         assert_eq!(number(&[from(1, "org", false, "x")]), None, "another commit: may be its parent's");
         assert_eq!(number(&[from(1, "mallory", true, "aaa")]), None, "a fork's");
-        let done = |pr: Pr, state: &str| nothing_to_merge(&branch(Some(vec![Pr { state: Some(state.into()), ..pr }])));
-        assert!(!done(from(1, "org", false, "aaa"), "OPEN") && !done(from(1, "org", false, "x"), "OPEN"));
-        assert!(done(from(1, "org", false, "aaa"), "MERGED"));
+        let own = |pr: Pr| Pr { head_ref_name: Some("swift-robin".into()), ..pr };
+        let both = [from(1, "org", false, "aaa"), own(from(2, "org", false, "x"))];
+        assert_eq!(number(&both), Some(2), "its own name first");
+        let as_ = |pr: Pr, state: &str| Pr { state: Some(state.into()), ..pr };
+        let is = |of: fn(&Branch) -> bool, prs: &[Pr]| of(&branch(Some(prs.to_vec())));
+        // Its upstream's open one, at any commit, keeps the worktree; a fork's does not.
+        for oid in ["aaa", "x"] {
+            let prs = [as_(from(1, "org", false, oid), "OPEN"), as_(own(from(2, "org", false, "aaa")), "MERGED")];
+            assert!(!is(nothing_to_merge, &prs) && !is(merged_at_head, &prs), "{oid}");
+            let fork = [as_(from(1, "mallory", true, oid), "OPEN"), prs[1].clone()];
+            assert!(is(nothing_to_merge, &fork) && is(merged_at_head, &fork), "{oid}");
+        }
+        assert!(!is(merged_at_head, &[as_(from(1, "org", false, "aaa"), "MERGED")]), "just made from it");
         let config = "branch.swift-robin.remote origin\nbranch.swift-robin.merge refs/heads/me/fix\nbranch.a.merge refs/heads/a\n";
         assert_eq!(upstream("swift-robin", config).as_deref(), Some("me/fix"));
         assert_eq!((upstream("a", config), upstream("b", config)), (None, None));

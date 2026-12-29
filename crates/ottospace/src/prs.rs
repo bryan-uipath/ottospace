@@ -171,11 +171,11 @@ pub fn command(gh: &Path) -> Command {
     command
 }
 
-/// Every pull request of branch `name`, open, merged or closed, by gh in the repository's
+/// The pull requests of branch `name` in `state` (`all`: open, merged or closed), by gh in the repository's
 /// folder. None if gh did not answer, or its answer does not read.
-fn branch_prs(gh: &Path, repo: &str, name: &str) -> Option<Vec<Pr>> {
+fn branch_prs(gh: &Path, repo: &str, name: &str, state: &str) -> Option<Vec<Pr>> {
     let fields = "number,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,url,title";
-    listed(gh, repo, &["--head", name, "--state", "all", "--limit", "30"], fields)
+    listed(gh, repo, &["--head", name, "--state", state, "--limit", "30"], fields)
 }
 
 /// `gh pr list` of `args` in the repository's folder, these `fields` of each.
@@ -192,17 +192,20 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
     let git = |dir: &str, args: &[&str]| {
         let mut command = crate::child::git_read(Path::new(dir));
         command.args(args);
-        crate::child::run(command, TIMEOUT, 256 * 1024).ok().filter(|said| said.ok).map(|said| said.out)
+        crate::child::run(command, TIMEOUT, 1024 * 1024).ok().filter(|said| said.ok).map(|said| said.out)
     };
     let config = git(&job.repo, &["config", "--get-regexp", r"^(branch\..*\.(remote|merge)|remote\..*\.url)$"])
         .unwrap_or_default();
+    // Most worktrees are made from the default branch: a pull request of it is none of theirs.
+    let default = git(&job.repo, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).unwrap_or_default();
+    let default = default.trim().strip_prefix("origin/");
     let mut branches: Vec<Branch> = job
         .checkouts
         .iter()
         .map(|(path, name)| {
             let (slug, tracked) = prs::push_slug(name, &config);
             let oid = git(path, &["rev-parse", "HEAD"]).map(|out| out.trim().to_string());
-            let upstream = prs::upstream(name, &config);
+            let upstream = prs::upstream(name, &config).filter(|to| Some(to.as_str()) != default);
             Branch { path: path.clone(), name: name.clone(), slug, tracked, upstream, oid, prs: None }
         })
         .collect();
@@ -226,10 +229,10 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
     // Each linked worktree's branch, all its pull requests (`prs::nothing_to_merge`): a failed
     // read is none, unknown, never "no pull request".
     for branch in branches.iter_mut().filter(|branch| branch.path != job.repo) {
-        branch.prs = branch_prs(gh, &job.repo, &branch.name);
+        branch.prs = branch_prs(gh, &job.repo, &branch.name, "all");
         if let Some(upstream) = &branch.upstream {
-            let more = branch_prs(gh, &job.repo, upstream);
-            branch.prs = branch.prs.take().zip(more).map(|(own, more)| own.into_iter().chain(more).collect());
+            let more = branch_prs(gh, &job.repo, upstream, "open");
+            branch.prs = branch.prs.take().zip(more).map(|(own, more)| [own, more].concat());
         }
     }
     Ok((open, branches))
