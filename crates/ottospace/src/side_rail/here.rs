@@ -6,6 +6,8 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, point, px, svg,
 };
 use ottospace_core::ax::{Shortcut, Source, Target};
+use ottospace_core::changes::Area;
+use ottospace_core::list::{ListKey, list_key};
 use ottospace_core::model::city::At;
 use ottospace_core::model::rail_review::{Line, Step};
 use ottospace_core::model::rail_uses::Show;
@@ -37,6 +39,52 @@ impl Workspace {
             self.side_rail_press(Press::Code, window, cx);
         } else {
             self.dispatch(Action::SideRail(Act::Code), self.input, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// ⌃⌘C: the code view, its files with the keyboard; in its own window, which has it, it closes.
+    pub(crate) fn code_key(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.model.code_key() == Act::Code {
+            self.code_press(window, cx);
+        }
+        if self.model.code_open() {
+            self.rail_step(Step::Rows { on: true }, window, cx);
+            self.side_rail.rows_take = self.rail_window_take(window, cx);
+            self.rail_row_shown(cx);
+        }
+    }
+
+    /// A key while its files have the keyboard: `j` `k` or the arrows, ↵ or space. False: not theirs.
+    pub(crate) fn rail_rows_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        held: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.model.rail_rows_keys() || key.modifiers.modified() {
+            return false;
+        }
+        match list_key(&key.key, false) {
+            Some(ListKey::Move(delta)) => self.rail_step(Step::Row { delta }, window, cx),
+            Some(ListKey::Open { .. }) if held => return true,
+            Some(ListKey::Open { .. }) => self.rail_step(Step::RowOpen, window, cx),
+            _ => return false,
+        }
+        self.rail_row_shown(cx);
+        true
+    }
+
+    /// The row the keyboard is on in view; its diff read ahead, as under the pointer.
+    fn rail_row_shown(&mut self, cx: &mut Context<Self>) {
+        let lines = self.model.rail_lines();
+        let Some(at) = self.model.rail_row(&lines) else { return };
+        self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
+        if let Line::File { at, local, .. } = lines[at] {
+            let path = self.model.rail_files().get(at).map(|file| file.path.clone());
+            let area = if local { Area::Uncommitted } else { Area::Branch };
+            path.into_iter().for_each(|path| self.rail_ahead(area, path));
         }
         cx.notify();
     }
@@ -205,7 +253,8 @@ impl Workspace {
     /// a ⌘ key, to its shortcut.
     pub(crate) fn code_here_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        let took = self.model.keyboard_viewer().is_some() && self.viewer_key(event, window, cx);
+        let took = self.rail_rows_key(key, event.is_held, window, cx)
+            || self.model.keyboard_viewer().is_some() && self.viewer_key(event, window, cx);
         if !took && key.key == "escape" && !key.modifiers.modified() && !event.is_held {
             let act = self.model.code_escape();
             self.dispatch(Action::SideRail(act), self.input, window, cx);

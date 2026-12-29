@@ -247,7 +247,7 @@ impl Workspace {
     }
 
     /// File `path`'s diff read before its click; with too many on their way, once one is done.
-    fn rail_ahead(&mut self, area: Area, path: String) {
+    pub(super) fn rail_ahead(&mut self, area: Area, path: String) {
         let (of, change) = (self.model.rail_reads_of(area, &path), self.model.rail_change_id());
         let open = self.model.rail_reads();
         let diff = &mut self.side_rail.diff;
@@ -311,6 +311,7 @@ impl Workspace {
             })),
             "diff": view.map(|view| &view.read),
             "keys": self.model.rail_keys(),
+            "row": self.model.rail_row(&self.model.rail_lines()),
             "stack": self.model.empty_folder(At::Rail).map(|root| self.stack_json(root, At::Rail)),
             "drawn": self.side_rail.diff.rows.is_some(),
         }))
@@ -541,10 +542,16 @@ impl Workspace {
                 self.side_rail.diff.listed = shown;
             }
         }
+        let on = self.model.rail_row(&lines);
         let rows = {
             let lines = lines.clone();
             cx.processor(move |this: &mut Self, range: std::ops::Range<usize>, _, cx| {
-                let row = |at: usize| this.rail_row(at, &lines[at], &files, open.as_ref(), cx).into_any_element();
+                let row = |at: usize| {
+                    let row = this.rail_row(at, &lines[at], &files, open.as_ref(), cx);
+                    // The keyboard's.
+                    let ring = || div().absolute().inset_0().rounded_sm().border_1().border_color(rgb(theme::PRIMARY));
+                    row.relative().children((on == Some(at)).then(ring)).into_any_element()
+                };
                 range.map(row).collect()
             })
         };
@@ -563,7 +570,7 @@ impl Workspace {
         files: &[File],
         open: Option<&(String, bool)>,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    ) -> gpui::Stateful<gpui::Div> {
         let tree = self.model.rail_tree();
         let (path, depth, done, local) = match line {
             Line::Group { local, files, added, removed } => return rail_group(at, *local, *files, *added, *removed),

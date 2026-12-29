@@ -8007,7 +8007,10 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        // The rail's diff has its keys from its own window; in a test run there is but this one.
+        // The code view's files and its diff have their keys from its own window; in a test run there is but this one.
+        if ask_panel::test_run() && self.rail_rows_key(&event.keystroke, event.is_held, window, cx) {
+            return cx.stop_propagation();
+        }
         let elsewhere =
             !ask_panel::test_run() && self.model.keyboard_viewer() == Some(ottospace_core::model::rail_review::RAIL);
         if self.model.keyboard_viewer().is_some() && !elsewhere && self.viewer_key(event, window, cx) {
@@ -13455,7 +13458,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::commands::ShowCode, window, cx| {
                 // Held down, it does not flicker.
                 if this.input == Origin::User && !ottospace_mac::window::key_repeating() {
-                    this.code_press(window, cx);
+                    this.code_key(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {

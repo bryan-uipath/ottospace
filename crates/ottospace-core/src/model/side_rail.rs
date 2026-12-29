@@ -655,6 +655,8 @@ impl Model {
                 }
             }
             Act::Code => {
+                self.side_rail.reading.keys = false;
+                self.rail_rows_end();
                 if self.side_rail().is_some() {
                     // Under an app it comes over it; closed only while it is what the user sees.
                     let here = self.desktop.windows.iter().any(|w| self.side_rail_has(w.frame));

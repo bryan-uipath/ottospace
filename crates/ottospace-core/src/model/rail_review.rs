@@ -35,8 +35,14 @@ pub enum Step {
     Done { path: String, folder: bool, local: bool },
     /// The open diff's file, as its change is drawn.
     DoneShown,
-    /// The diff has the keyboard: its display's window took it, or gave it back.
+    /// Its display's window took the keyboard, or gave it back.
     Keys { on: bool },
+    /// The files have it, not the open diff (`rail_rows`); or the diff again.
+    Rows { on: bool },
+    /// `j`, `k` in the files: down, or up.
+    Row { delta: i32 },
+    /// ↵ there: the row's file or folder opens.
+    RowOpen,
     /// The list of worktrees and repositories (`rail_places`), open or closed.
     Places { on: bool },
     /// Another checkout there: one of that list.
@@ -127,6 +133,7 @@ pub(super) struct Reading {
     /// The commit picked, of the change of a checkout; and their list folded.
     pub(super) commit: Option<(String, String)>,
     pub(super) commits_shut: bool,
+    pub(super) rows: super::rail_rows::Rows,
 }
 
 impl Default for Reading {
@@ -146,6 +153,7 @@ impl Default for Reading {
             listed: false,
             commit: None,
             commits_shut: false,
+            rows: Default::default(),
         }
     }
 }
@@ -348,7 +356,8 @@ impl Model {
 
     /// The rail's diff has the keyboard, and shows.
     pub fn rail_keys(&self) -> bool {
-        (self.side_rail.reading.keys || self.code_reads()) && self.rail_open().is_some()
+        let reading = &self.side_rail.reading;
+        (reading.keys || self.code_reads()) && !reading.rows.on && self.rail_open().is_some()
     }
 
     /// A comment on its diff is being typed.
@@ -703,10 +712,17 @@ impl Model {
             Step::Expand => {
                 if self.side_rail.reading.city {
                     let reading = &mut self.side_rail.reading;
-                    (reading.open, reading.pane, reading.keys) = (None, None, false);
+                    // Its files keep it, if it came by them.
+                    (reading.open, reading.pane, reading.keys) = (None, None, reading.keys && reading.rows.back);
                 }
             }
-            Step::File { path, local } => self.rail_file(area(local), &path, None),
+            Step::File { path, local } => {
+                self.side_rail.reading.rows.on = false;
+                self.rail_file(area(local), &path, None)
+            }
+            Step::Rows { on } => self.rail_rows_step(on),
+            Step::Row { delta } => self.rail_row_move(delta),
+            Step::RowOpen => self.rail_row_open(effects),
             Step::Folder { path, local } => {
                 let known = |line: &Line| matches!(line, Line::Folder { path: of, local: group, .. } if (of, *group) == (&path, local));
                 if self.rail_lines().iter().any(known) {
@@ -746,6 +762,7 @@ impl Model {
                 // A comment there ends as the keyboard goes to ottospace's window, as one in a pane does.
                 if !on {
                     self.rail_write_end(effects);
+                    self.rail_rows_end();
                 }
                 self.side_rail.reading.keys = on;
             }
@@ -817,6 +834,89 @@ mod tests {
 
     fn read(m: &mut Model, of: Reads, read: Read) -> Vec<Effect> {
         m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System))
+    }
+
+    fn window_keys(m: &mut Model, on: bool) {
+        m.update(Action::SideRail(Act::Review(Step::Keys { on })).sent_by(Origin::System));
+    }
+
+    /// ⌃⌘C, as the shell sends it: the key's own step, then its files' keyboard.
+    fn code_key(m: &mut Model) {
+        let act = m.code_key();
+        m.update(Action::SideRail(act).sent_by(Origin::User));
+        if m.code_open() {
+            step(m, Step::Rows { on: true });
+            window_keys(m, true);
+        }
+    }
+
+    /// The row the keyboard is on, as its folder's or file's path.
+    fn row(m: &Model) -> Option<String> {
+        let lines = m.rail_lines();
+        Some(match &lines[m.rail_row(&lines)?] {
+            Line::Folder { path, .. } => path.clone(),
+            Line::File { at, .. } => m.rail_files()[*at].path.clone(),
+            Line::Group { .. } => "a heading".into(),
+        })
+    }
+
+    #[test]
+    fn its_files_are_gone_through_and_opened_by_keys() {
+        let mut m = reading();
+        assert_eq!((m.code_key(), row(&m)), (Act::Review(Step::Rows { on: true }), None), "in sight, without the keys");
+        code_key(&mut m);
+        assert_eq!((m.code_key(), row(&m).as_deref()), (Act::Code, Some("crates/app/src/a.rs")), "with them it closes");
+        step(&mut m, Step::Row { delta: -9 });
+        assert_eq!(row(&m).as_deref(), Some("crates/app"), "no further up");
+        // A folder folds and unfolds where it is.
+        step(&mut m, Step::Row { delta: 1 });
+        assert_eq!(row(&m).as_deref(), Some("crates/app/src"));
+        let whole = m.rail_lines().len();
+        step(&mut m, Step::RowOpen);
+        assert_eq!((m.rail_lines().len(), row(&m).as_deref()), (whole - 2, Some("crates/app/src")));
+        step(&mut m, Step::RowOpen);
+        // A file: its diff has the keyboard, Esc gives it back to its row.
+        step(&mut m, Step::Row { delta: 2 });
+        assert_eq!(m.rail_escape(), None);
+        step(&mut m, Step::RowOpen);
+        assert_eq!((m.rail_diff().map(|(path, _)| path), m.rail_keys()), (Some("crates/app/src/b.rs"), true));
+        assert_eq!(row(&m), None);
+        let back = m.rail_escape().expect("to its row");
+        m.update(Action::SideRail(back).sent_by(Origin::User));
+        assert_eq!((row(&m).as_deref(), m.rail_keys(), m.rail_escape()), (Some("crates/app/src/b.rs"), false, None));
+        step(&mut m, Step::Row { delta: 99 });
+        assert_eq!(row(&m).as_deref(), Some("z.md"), "no further down");
+        // Given back, the next click's Esc is not theirs.
+        window_keys(&mut m, false);
+        assert_eq!(row(&m), None);
+        open(&mut m, "z.md");
+        window_keys(&mut m, true);
+        assert_eq!((m.rail_keys(), m.rail_escape()), (true, None));
+    }
+
+    #[test]
+    fn its_files_start_at_the_open_one_and_keep_the_keys_as_the_city_grows() {
+        let mut m = reading();
+        open(&mut m, "z.md");
+        window_keys(&mut m, true);
+        window_keys(&mut m, false);
+        code_key(&mut m);
+        assert_eq!((row(&m).as_deref(), m.keyboard_viewer()), (Some("z.md"), None));
+        // The file `]f` went to since is where Esc goes.
+        step(&mut m, Step::RowOpen);
+        m.rail_file_step(false);
+        m.update(Action::SideRail(m.rail_escape().unwrap()).sent_by(Origin::User));
+        assert_eq!(row(&m).as_deref(), Some("crates/app/tests/c.rs"));
+        step(&mut m, Step::Expand);
+        assert_eq!((m.rail_page(), row(&m).as_deref()), (Some(Page::City), Some("crates/app/tests/c.rs")));
+        // The list of checkouts is in their place: no key goes to a file unseen.
+        step(&mut m, Step::Places { on: true });
+        assert_eq!(row(&m), None);
+        // A client moves nothing there.
+        step(&mut m, Step::Places { on: false });
+        let was = row(&m);
+        m.update(Action::SideRail(Act::Review(Step::Row { delta: 1 })).sent_by(Origin::Socket));
+        assert_eq!(row(&m), was);
     }
 
     /// The function the open diff's caret is in has its arcs, over the whole city too, until it is in another.

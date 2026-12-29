@@ -3710,7 +3710,10 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(13) {
+                Act::Review(match g.rng.below(17) {
+                    13 => Step::Rows { on: g.rng.coin() },
+                    14 | 15 => Step::Row { delta: g.rng.pick(&[1, -1, 3, i32::MIN]) },
+                    16 => Step::RowOpen,
                     10 | 11 => Step::Commit {
                         id: g.rng.pick(&[None, Some(1), Some(2), Some(9)]).map(|n: u32| n.to_string().repeat(40)),
                     },
@@ -4831,6 +4834,10 @@ fn check_run_folds(m: &Model) -> Result<(), String> {
 }
 
 fn check_comment(m: &Model) -> Result<(), String> {
+    // The code view's keyboard is its files' or its diff's, never both.
+    if m.rail_rows_keys() && m.rail_keys() {
+        return Err("the code view's files and its diff both have the keyboard".into());
+    }
     let Some(comment) = &m.comment else { return Ok(()) };
     let under = comment.under.as_ref();
     if let Some(outline) = &comment.outline {

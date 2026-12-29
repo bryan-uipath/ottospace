@@ -26099,6 +26099,25 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     otto.user_key("escape");
     let after = until("the panes back", &|s| s["code_button"]["here"] == false && s["code_button"]["on"] == false);
     assert_eq!(after["state"]["panes"], panes);
+    // By keys alone: its files, a file's diff, and back a step at a time. The first row is their folder, under it the first file.
+    otto.user_key("cmd-ctrl-c");
+    until("its files with the keyboard", &|s| s["rail_review"]["row"] == 1 && s["rail_review"]["page"] == "city");
+    let row = |keys: &str| otto.user_key(keys)["rail_review"]["row"].clone();
+    assert_eq!((row("j j j"), row("k"), row("up up up"), row("down down")), (json!(4), json!(3), json!(0), json!(2)));
+    assert!(!otto.controls().iter().any(|(id, _)| id == "side-rail:file-41"), "every file fits");
+    row(&"j ".repeat(60).trim());
+    otto.wait_for("the last row in view", |o| o.controls().into_iter().find(|(id, _)| id == "side-rail:file-42"));
+    otto.user_key("enter");
+    until("its diff with the keyboard", &|s| {
+        let review = &s["rail_review"];
+        review["open"] == "src/new.rs" && review["keys"] == true && review["row"].is_null()
+    });
+    otto.user_key("escape");
+    until("its row again", &|s| s["rail_review"]["row"] == 42 && s["rail_review"]["open"] == "src/new.rs");
+    otto.user_key("escape");
+    until("the city alone again", &|s| s["rail_review"]["page"] == "city" && s["rail_review"]["row"] == 42);
+    otto.user_key("escape");
+    until("the panes back again", &|s| s["code_button"]["on"] == false);
     // A second display: the same button is the side rail's.
     let right = json!({"uid": "right", "frame": [1512, 0, 1920, 1080], "scale": 1});
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
@@ -26107,6 +26126,16 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     until("the code view there", &|s| {
         s["side_rail"]["code"] == true && s["code_button"]["on"] == true && s["code_button"]["here"] == false
     });
+    // Open there already, ⌃⌘C gives its files the keyboard; again, with it, closes it.
+    assert!(otto.drawn()["rail_review"]["row"].is_null());
+    otto.user_key("cmd-ctrl-c");
+    until("its files with the keyboard there", &|s| {
+        s["side_rail"]["code"] == true && !s["rail_review"]["row"].is_null()
+    });
+    otto.user_key("k enter");
+    until("its diff there", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["open"] == "src/f39.rs");
+    otto.user_key("cmd-ctrl-c");
+    until("closed there", &|s| s["side_rail"]["code"] == false);
 }
 
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle

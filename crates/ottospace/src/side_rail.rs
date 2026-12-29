@@ -308,6 +308,8 @@ pub(crate) struct SideRail {
     diff_take: bool,
     /// The code view was clicked, no matter where: it is to take it, unless ottospace is in front.
     code_take: bool,
+    /// ⌃⌘C: its files are to have it, whoever is in front.
+    rows_take: bool,
     /// Its diff was open at the last tick.
     diff_was: bool,
     /// The grid or an app's menu has the keyboard, as `keys`, and whether it was the code view's; and it is to
@@ -1155,12 +1157,20 @@ impl Workspace {
 
     /// The rail's diff or a file of it was clicked: it has the keyboard, without bringing ottospace forward.
     pub(super) fn rail_take(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.model.rail_rows_keys() {
+            self.rail_step(Step::Rows { on: false }, window, cx);
+        }
+        self.side_rail.diff_take = self.rail_window_take(window, cx);
+    }
+
+    /// The code view gets the keyboard: true if its own window is to take it, at the next tick.
+    fn rail_window_take(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
         let here = self.model.code_here();
         if test_run() || here {
             self.dispatch(Action::SideRail(Act::Review(Step::Keys { on: true })), Origin::System, window, cx);
         }
-        self.side_rail.diff_take = !test_run() && !here;
         ottospace_mac::wake::post();
+        !test_run() && !here
     }
 
     /// Each tick: the diff's window takes the keyboard as it is clicked, and gives it back at Esc; the core is told
@@ -1181,8 +1191,11 @@ impl Workspace {
         let closed = std::mem::replace(&mut self.side_rail.diff_was, open) && !open;
         // A click anywhere in it from another app: for ⌘;, though no diff is open. Waits for its window to open.
         let clicked = view.is_some() && std::mem::take(&mut self.side_rail.code_take);
-        self.side_rail.code_take &= self.model.side_rail().is_some_and(|rail| rail.code);
-        let takes = takes && open || clicked && !ottospace_front();
+        let asked = view.is_some() && std::mem::take(&mut self.side_rail.rows_take);
+        let shown = self.model.side_rail().is_some_and(|rail| rail.code);
+        self.side_rail.code_take &= shown;
+        self.side_rail.rows_take &= shown;
+        let takes = takes && open || asked || clicked && !ottospace_front();
         // A click may have made it the key window by itself: the app before it is still in front.
         if let Some(view) = view.filter(|_| takes && (!has || self.side_rail.diff_keys.is_none())) {
             // SAFETY: as above.
@@ -1191,8 +1204,8 @@ impl Workspace {
             self.side_rail.float_keys = None;
             has = true;
         }
-        // Esc, or its diff gone; or a click made it the key window by itself.
-        if has && (gives || closed || !open && self.side_rail.diff_keys.is_none()) {
+        // Esc, or its diff gone, not opened from its files; or a click made it the key window by itself.
+        if has && (gives || closed && !self.model.rail_rows_came() || !open && self.side_rail.diff_keys.is_none()) {
             return self.rail_give(view, window, cx);
         }
         // Another app has it for now: a comment half typed waits for the user to come back.
@@ -1204,8 +1217,8 @@ impl Workspace {
             // Closed with it: back to the app before, if that is in front still.
             self.keys_back(None, from);
         }
-        if self.model.rail_keys() != (has && open) {
-            self.rail_keys_told(has && open, window, cx);
+        if self.model.rail_window_keys() != has {
+            self.rail_keys_told(has, window, cx);
         }
     }
 
@@ -1308,12 +1321,21 @@ impl Workspace {
         if menu && plain && self.row_menu_key(&event.keystroke.key, window, cx) {
             return;
         }
+        if self.rail_rows_key(&event.keystroke, event.is_held, window, cx) {
+            return cx.stop_propagation();
+        }
         let field = self.rail_field_keys();
         if field == Some(true) {
             return self.mark_key(event, window, cx);
         }
         let ends = field.is_none() || !self.model.rail_writing() && !self.model.viewer_takes("escape");
         if event.keystroke.key == "escape" && ends {
+            if let Some(back) = self.model.rail_escape() {
+                if !event.is_held {
+                    self.dispatch(Action::SideRail(back), self.input, window, cx);
+                }
+                return cx.notify();
+            }
             self.side_rail.diff_give |= !event.is_held;
             return ottospace_mac::wake::post();
         }
@@ -1328,6 +1350,14 @@ impl Workspace {
             return self.toggle_sneak(window, cx);
         }
         self.shortcut_leaves_sneak(keystroke, window, cx);
+        // Taloplex's own there: ⌃⌘C again closes it.
+        let ours = gpui::Modifiers { control: true, ..gpui::Modifiers::command() };
+        if keystroke.key == "c" && keystroke.modifiers == ours {
+            if !ottospace_mac::window::key_repeating() {
+                self.code_key(window, cx);
+            }
+            return;
+        }
         let Some(field) = self.rail_field_keys() else { return };
         let alone = keystroke.modifiers == gpui::Modifiers::command();
         match keystroke.key.as_str() {
@@ -1399,7 +1429,7 @@ impl Workspace {
     /// Next, after what `dispatch_in_main` sent: ottospace forward, to show what was opened.
     pub(crate) fn side_rail_main_forward(&mut self, cx: &mut Context<Self>) {
         // A click's own take of the keyboard, not yet carried out, would have it back.
-        (self.side_rail.diff_take, self.side_rail.code_take) = (false, false);
+        (self.side_rail.diff_take, self.side_rail.code_take, self.side_rail.rows_take) = (false, false, false);
         let (main, ws) = (self.main_window, cx.entity());
         cx.defer(move |cx| {
             let _ = main.update(cx, |_, window, cx| ws.update(cx, |ws, cx| ws.side_rail_to_main(window, cx)));

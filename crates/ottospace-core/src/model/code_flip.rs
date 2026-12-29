@@ -91,6 +91,7 @@ impl Model {
     fn code_back(&mut self) {
         let space = self.space().clone();
         self.side_rail.here.retain(|of| *of != space);
+        self.rail_rows_end();
     }
 
     /// The keyboard to the code view: from a live app, a list, a conversation.
@@ -107,8 +108,11 @@ impl Model {
         self.code_here() && !self.keys && (comment() || self.mode() == Mode::Code)
     }
 
-    /// Esc in it: from a file to the whole city, else back to the panes.
+    /// Esc in it: from a diff to the files it was opened from, from a file to the whole city, else back to the panes.
     pub fn code_escape(&self) -> Act {
+        if let Some(back) = self.rail_escape() {
+            return back;
+        }
         let map = super::rail_review::Page::Files { map: true };
         match self.rail_page() == Some(map) {
             true => Act::Review(super::rail_review::Step::Expand),
@@ -280,6 +284,25 @@ mod tests {
         let act = m.code_escape();
         user(&mut m, Action::SideRail(act));
         assert_eq!((m.rail_page(), m.code_escape()), (Some(Page::City), Act::Code));
+    }
+
+    #[test]
+    fn its_files_have_the_keys_and_esc_goes_back_to_them_first() {
+        let (mut m, _) = laptop();
+        let step = |m: &mut Model, step: Step| user(m, Action::SideRail(Act::Review(step)));
+        assert_eq!(m.code_key(), Act::Code);
+        flip(&mut m);
+        assert!(m.rail_rows_keys() && m.code_key() == Act::Code);
+        step(&mut m, Step::RowOpen);
+        assert_eq!((m.rail_diff().map(|(path, _)| path), m.keyboard_viewer()), (Some("src/a.rs"), Some(RAIL)));
+        for (page, rows) in [(Page::Files { map: true }, true), (Page::City, true)] {
+            let act = m.code_escape();
+            user(&mut m, Action::SideRail(act));
+            assert_eq!((m.rail_page(), m.rail_rows_keys()), (Some(page), rows));
+        }
+        assert_eq!(m.code_escape(), Act::Code);
+        user(&mut m, Action::PaletteOpen);
+        assert!(!m.rail_rows_keys(), "the palette is over them");
     }
 
     #[test]
