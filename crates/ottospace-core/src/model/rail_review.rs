@@ -797,6 +797,9 @@ mod tests {
         let (root, base) = (APP.to_string(), Some("main".to_string()));
         let asked = m.changes_asked().iter().find(|(of, ..)| *of == APP).map(|(_, bases, _)| bases.to_vec());
         let asked = asked.expect("the backdrop asks its checkout's change");
+        // As the shell does, the commit it was read at first.
+        let head = m.changes[APP].local_head.clone().or(Some("1".into()));
+        m.update(Action::ReviewHead { root: root.clone(), head, listed: true }.sent_by(Origin::System));
         let read = Action::ReviewListed { root, asked, base, files: Some(files), cut: false, head: None };
         m.update(read.sent_by(Origin::System));
     }
@@ -1863,7 +1866,7 @@ mod tests {
         assert!(m.changes[APP].asking > was);
         assert_eq!((m.rail_commits_asked(), m.rail_commits().len()), (None, 1));
         listed(&mut m, vec![file("a.rs")]);
-        assert!(m.rail_commits_asked().is_some());
+        assert_eq!(m.rail_commits_asked().unwrap().0.head.as_deref(), Some("1"), "to the commit the files are of");
     }
 
     /// One with no file is gone past; a strip of another diff opens the picked commit's all the same; and a

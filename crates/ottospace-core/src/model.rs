@@ -2784,10 +2784,11 @@ pub enum Action {
         head: Option<String>,
     },
     /// The commit `head` is checked out at `root`: another than its change was read at, and that is read again (a
-    /// clean checkout or pull changes nothing else). `listed`: the change sent next was read at it. The shell's alone.
+    /// clean checkout or pull changes nothing else). `listed`: the change sent next was read at it; none: at one git
+    /// could not say, so the next seen reads it again. The shell's alone.
     ReviewHead {
         root: String,
-        head: String,
+        head: Option<String>,
         listed: bool,
     },
     /// A key in the focused review list.
@@ -20919,7 +20920,7 @@ mod tests {
             Action::ExplorerIgnored { pane: 1 },
             Action::ReviewOpen { root: None },
             Action::ReviewListed { root: "/w".into(), asked: vec![], base: None, files: None, cut: false, head: None },
-            Action::ReviewHead { root: "/w".into(), head: "1".into(), listed: false },
+            Action::ReviewHead { root: "/w".into(), head: Some("1".into()), listed: false },
             Action::ReviewKey { key: "down".into() },
             Action::ReviewClick { pane: 1, row: 0 },
             Action::ReviewDone { pane: 1, row: 0 },
