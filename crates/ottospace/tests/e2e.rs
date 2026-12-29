@@ -40767,6 +40767,10 @@ done
             (now["state"]["compose"] == "" && now["compose_applet"] == true).then_some(())
         });
     };
+    // With none yet, its one row is the +.
+    otto.user_click(at(otto.control("applets-empty:add"), 0.5, 0.5));
+    otto.wait_for("the box, from the row", |_| (state()["compose_applet"] == true).then_some(()));
+    otto.user_key("escape");
     opened();
     otto.user_key("escape");
     assert_eq!((&state()["compose_applet"], &state()["state"]["sidebar"]), (&json!(false), &json!("apps")));
