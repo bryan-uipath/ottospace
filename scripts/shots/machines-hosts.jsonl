@@ -25,6 +25,7 @@
 {"shot": "menu"}
 {"cmd": "key", "keys": "escape", "as": "user"}
 {"settle": 300}
+{"hover": "machine-task:0"}
 {"click": "machine-task:0"}
 {"settle": 600}
 {"shot": "new-task"}
@@ -34,6 +35,7 @@
 {"click": "machine:0"}
 {"settle": 300}
 {"shot": "open"}
+{"hover": "host-clone:0"}
 {"click": "host-clone:0"}
 {"settle": 600}
 {"shot": "add-repo"}

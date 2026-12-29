@@ -357,10 +357,15 @@ pub(crate) fn fold_mark(open: bool) -> Svg {
 /// How far each level of a nested list is set in: about a chevron and its gap.
 pub(crate) const NEST: f32 = 14.;
 
+/// A tree row's left padding `depth` levels down.
+pub(crate) fn indent(depth: usize) -> f32 {
+    theme::SPACE_2 + NEST * depth as f32
+}
+
 /// A row `depth` levels down in a nested list (0: not set in). Its fill still spans the list. A leaf takes its
 /// heading's depth: its mark is under the chevron. e.g. a machine's Repos (1), `app` (2), a worktree of it (2).
 pub(crate) fn nested(row: Stateful<Div>, depth: usize) -> Stateful<Div> {
-    row.pl(px(theme::SPACE_2 + NEST * depth as f32))
+    row.pl(px(indent(depth)))
 }
 
 /// A row's chevron in its column, so names line up.
