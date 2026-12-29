@@ -132,7 +132,7 @@ impl Workspace {
                     asks,
                 ))
         };
-        let shown = board::page(rows).iter().take(look.rows).enumerate().map(|(at, row)| line(at, row));
+        let shown = board::page(rows).into_iter().take(look.rows).enumerate().map(|(at, row)| line(at, row));
         let sum = |of: fn(&Count) -> usize| rows.iter().map(|row| of(&row.count)).sum::<usize>();
         let (working, waiting, needs) = (sum(|n| n.working), sum(|n| n.waiting), sum(|n| n.needs_you));
         let repos = rows.iter().filter(|row| row.dir.is_some()).count();

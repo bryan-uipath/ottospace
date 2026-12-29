@@ -4,6 +4,7 @@
 
 use super::{Count, face};
 use crate::model::Model;
+use crate::repos::Repo;
 
 /// What is typed over the rows.
 pub const COMMAND: &str = "agents --all";
@@ -39,10 +40,13 @@ impl Row {
     }
 }
 
-/// The rows that show, of `rows`: the page the city's repository is on.
-pub fn page(rows: &[Row]) -> &[Row] {
-    let on = rows.iter().position(|row| row.here).unwrap_or(0) / ROWS;
-    rows.chunks(ROWS).nth(on).unwrap_or_default()
+/// The rows that show, of `rows`: the page the city's repository is on, and on each the one of no repository
+/// (no city comes to it).
+pub fn page(rows: &[Row]) -> Vec<&Row> {
+    let (listed, none): (Vec<&Row>, Vec<&Row>) = rows.iter().partition(|row| row.dir.is_some());
+    let most = ROWS - none.len().min(1);
+    let on = listed.iter().position(|row| row.here).unwrap_or(0) / most;
+    listed.chunks(most).nth(on).unwrap_or_default().iter().copied().chain(none).collect()
 }
 
 /// The board at a moment.
@@ -102,9 +106,10 @@ impl Model {
     /// Every listed repository with an agent, in Repos' order, and `city`'s (whose city shows) even as its
     /// last one stops. Then those in none, so the rows add up to the status bar's.
     pub fn curtain_board(&self, city: &str) -> Vec<Row> {
-        let row = |dir: &str| Row { dir: Some(dir.into()), count: self.curtain_counted(dir).count, here: dir == city };
-        let rows = self.repos.iter().map(|repo| row(&repo.path));
-        let rows = rows.chain([Row { dir: None, count: self.curtain_elsewhere(), here: false }]);
+        let tally = self.curtain_tally();
+        let row = |(repo, count): (&Repo, Count)| Row { dir: Some(repo.path.clone()), count, here: repo.path == city };
+        let rows = self.repos.iter().zip(tally.repos).map(row);
+        let rows = rows.chain([Row { dir: None, count: tally.elsewhere, here: false }]);
         rows.filter(|row| row.here || row.count != Count::default()).collect()
     }
 }
@@ -153,6 +158,9 @@ mod tests {
         assert_eq!(page(&rows).len(), 3);
         assert_eq!(page(&rows[..ROWS]).len(), ROWS);
         assert!(page(&[]).is_empty());
+        let none = Row { dir: None, ..row(0, false) };
+        let full: Vec<Row> = (0..ROWS).map(|at| row(at, at == 0)).chain([none.clone()]).collect();
+        assert_eq!((page(&full).len(), page(&full).last()), (ROWS, Some(&&none)), "on every page");
         let blocks = |n: Count| Row { count: n, ..row(0, true) }.blocks();
         assert_eq!(blocks(count(40, 5, 2)), count(BLOCKS - 2, 0, 2));
         assert_eq!(blocks(count(3, 40, 2)), count(3, BLOCKS - 5, 2));
