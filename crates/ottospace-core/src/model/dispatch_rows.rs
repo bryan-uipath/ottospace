@@ -67,6 +67,7 @@ pub(super) fn steps(did: &Did, last: Step) -> Vec<Step> {
         Did::Said { asks: true, .. } => ("Asks you", StepState::Wait, false),
         Did::Dropped { .. } => ("Dropped", StepState::No, false),
         Did::Not { .. } => ("Not done", StepState::No, false),
+        Did::NoAnswer => ("No answer", StepState::No, false),
     };
     let mut steps = vec![Step::new("Heard", StepState::Done), Step::new(name, state)];
     match did {
@@ -124,7 +125,7 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
     if ask.read && !ask.looks.read_brief() && !asks.is_empty() {
         lines.push(line("read", "The answer you replied to read a brief".into(), asks, 0));
     }
-    for look in &ask.looks.list {
+    for look in ask.looks.found.iter().chain(&ask.looks.list) {
         let (icon, text, quiet) = match &look.sought {
             Sought::Tasks { found, left: 0 } => ("robot", "Listed the tasks".to_string(), format!("{found} found")),
             Sought::Tasks { found, left } => {
@@ -134,6 +135,11 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
                 let of = if name.is_empty() { format!("task {task}") } else { clean(name) };
                 ("read", format!("Read the brief of {of}"), asks.into())
             }
+            Sought::Found { task, name } => {
+                let of = if name.is_empty() { format!("task {task}") } else { clean(name) };
+                ("read", format!("Found {of}"), asks.into())
+            }
+            Sought::Matched { found } => ("robot", "Searched the tasks".into(), format!("{found} with close words")),
             Sought::Refused { why } => ("robot", "Asked for something it was not given".into(), clean(why)),
         };
         let mut l = line(icon, text, &quiet, look.at);
@@ -201,6 +207,11 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
             exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
             lines.push(l);
         }
+        Did::NoAnswer => {
+            let mut l = line("robot", "It had no answer. Nothing was started.".into(), "", ask.took);
+            exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
+            lines.push(l);
+        }
         Did::Not { why: refused } => {
             // Its own reason, or one ottospace gives: a dispatcher that never answered has none.
             let own = ask.why.as_deref() == Some(refused);
@@ -223,7 +234,7 @@ fn block(ask: &Asked, to: &str, last: Step, lines: Vec<Line>, held: Option<Held>
     let (meta, time) = match &ask.did {
         Did::Held { .. } => ("needs you", String::new()),
         Did::Dropped { .. } => ("dropped", String::new()),
-        Did::Not { .. } => ("not done", String::new()),
+        Did::Not { .. } | Did::NoAnswer => ("not done", String::new()),
         _ if ask.own => ("your words", at(ask.took)),
         _ => ("its words, you sent them", at(ask.took)),
     };
