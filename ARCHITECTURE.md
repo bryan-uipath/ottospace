@@ -39,7 +39,7 @@ name. Speaking each CLI's protocol is `ottospace-agents`' job, one `Wire` per ru
 | `crates/ottospace-mac` | macOS calls: AX window control, SCK lookup, display geometry, HID clicks, crash recovery |
 | `crates/ottospace-sessions` | Reads Claude Code and Codex session files, read-only: sessions of a directory, events, snapshot. See `docs/ai/sessions.md` |
 | `crates/ottospace-agents` | Speaks to Claude Code (`claude -p`, stream-json) and Codex (`codex app-server`) in their structured modes: starts, sends, reads events; the native conversation runs on it. See `docs/ai/agent-runners.md` |
-| `crates/ottospace-routines` | Reads routine files (ottobot's skill format) in `~/.ottospace/routines`, read-only, and each cron's next fire. See `docs/ai/routines.md` |
+| `crates/ottospace-routines` | Reads routine files (ottobot's skill format) in `~/.ottospace/routines`, read-only, and each cron's next fire. See `docs/ai/routines.md`. Also factory files, `docs/ai/factories.md` |
 | `crates/ottospace-link` | Remote workers' link: frames, Noise handshakes, pairing rules, wire messages. Pure; the app depends on it. See `docs/ai/remote-workers/plan.md` |
 | `crates/ottospace-remote` | Remote devices' dev transport (`remote` flag): plain HTTP and WebSocket on the addresses the shell gives, the token in each path, the change feed, a phone's page. No TLS, model or files |
 | `crates/ottospace-moves` | A moved task's work: taken from a checkout and landed in a repository, by git. The app and the worker use it. See `docs/ai/remote-workers/plan.md` §11 |

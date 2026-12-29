@@ -182,8 +182,6 @@ pub(crate) struct Sent {
     card: String,
     /// The first push of the card on show as it looks now (`Chat::card_look`): drawn once that push is.
     carded: (u64, Option<(CardId, bool)>),
-    /// The dispatcher's ask's JSON as sent (`DispatchNote`).
-    pre: String,
     /// What waits for the user, its JSON as sent (`FootRow`).
     asks: String,
     view: Option<View>,
@@ -1421,13 +1419,8 @@ impl Workspace {
         let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
-        // A dispatcher's ask that only arranged this task: a line under it.
-        let note = subject.task().and_then(|task| self.model.dispatch_note(task));
-        let pre_json = json!({ "note": note });
-        let pre_text = pre_json.to_string();
         let clear = self.chat_clear(host, subject);
-        let signature =
-            self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{pre_text}{clear}{quiet}"));
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}{quiet}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -1507,7 +1500,6 @@ impl Workspace {
         view.card = card;
         view.ask = ask;
         view.menu = menu;
-        view.dispatch_note = note;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
         if reset {
             sent.rows.clear();
@@ -1515,7 +1507,6 @@ impl Workspace {
             sent.foot.clear();
             sent.head.clear();
             sent.card.clear();
-            sent.pre.clear();
             sent.asks.clear();
             sent.pictures.clear();
             sent.thumbs.clear();
@@ -1603,10 +1594,6 @@ impl Workspace {
         if sent.head != head_text {
             patch["head"] = head_json;
             sent.head = head_text;
-        }
-        if sent.pre != pre_text {
-            patch["pre"] = pre_json;
-            sent.pre = pre_text;
         }
         let asks_json = serde_json::to_value(&view.asks).unwrap_or(Value::Null);
         let asks_text = asks_json.to_string();
@@ -2547,17 +2534,10 @@ impl Workspace {
             Ask::RowAsk { id, act } => {
                 self.dispatch(act.action(id), self.input, window, cx);
             }
-            Ask::Dispatch { ask, act } => {
+            Ask::Dispatch { act, .. } => {
                 let held = self.sent_at(host).and_then(|sent| chat_page::held(sent.view.as_ref()?));
-                let action = match act {
-                    DispatchAct::Undo | DispatchAct::Redo => {
-                        Some(Action::AskUndo { ask, redo: act == DispatchAct::Redo })
-                    }
-                    DispatchAct::Send | DispatchAct::Drop => {
-                        held.map(|held| Action::AskTaskAnswer { task: held.task, send: act == DispatchAct::Send })
-                    }
-                };
-                if let Some(action) = action {
+                if let Some(held) = held {
+                    let action = Action::AskTaskAnswer { task: held.task, send: act == DispatchAct::Send };
                     self.dispatch(action, Origin::User, window, cx);
                 }
             }
@@ -2749,11 +2729,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
         _ => None,
     });
     let dispatched: Vec<Value> = dispatched.collect();
-    let note = sent.view.as_ref().and_then(|view| view.dispatch_note.as_ref()).map(|n| json!({ "undo": n.undo }));
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
         "dispatched": test.then_some(dispatched),
-        "dispatch_note": note,
         "on": on,
         "ready": sent.ready,
         // Its cover says it is loading.
