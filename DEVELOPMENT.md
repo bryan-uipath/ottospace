@@ -17,8 +17,8 @@ Requirements:
 Build and run:
 
 ```sh
-git clone https://github.com/bryan-uipath/ottospace
-cd ottospace
+git clone https://github.com/bryan-uipath/taloplex
+cd taloplex
 brew install cmake ninja
 scripts/web-bundle   # first run downloads CEF 158 (~135 MB)
 open target/web/ottospace.app
@@ -374,7 +374,7 @@ What each job runs, and what is not in CI: [AGENTS.md](AGENTS.md).
 
 A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust:
 
-1. Download [`ottospace-worker-windows-x86_64.zip`](https://github.com/bryan-uipath/ottospace/releases/download/worker-windows-latest/ottospace-worker-windows-x86_64.zip)
+1. Download [`ottospace-worker-windows-x86_64.zip`](https://github.com/bryan-uipath/taloplex/releases/download/worker-windows-latest/ottospace-worker-windows-x86_64.zip)
    (main's latest build; `SHA256SUMS-worker-windows` beside it) and unzip it to a folder of its own,
    e.g. `%LOCALAPPDATA%\Programs\ottospace-worker`. Keep the two `.exe` files together.
 2. Run `ottospace-worker-window.exe`. It is unsigned: SmartScreen asks first (More info, Run
@@ -434,7 +434,7 @@ osi 8 and older update from them. Never delete them.
 
 ## The site
 
-`site/` is the static site at <https://bryan-uipath.github.io/ottospace/>: `index.html` (the
+`site/` is the static site at <https://bryan-uipath.github.io/taloplex/>: `index.html` (the
 landing page), `docs.html` (quickstart and reference) and `shots/` (README's pictures of the
 site's demos, taken by `node site-src/check/readme.mjs`). The home page is built, its outputs committed: change `site-src/`, run
 `site-src/build.sh`, then its checks ([site-src/NOTES.md](site-src/NOTES.md)). README is the same page in Markdown, section by section:

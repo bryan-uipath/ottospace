@@ -27,8 +27,8 @@ stay, so nothing migrates. Registering the name is on hold.
 
 ## Left
 
-1. Rename the GitHub repository. The README's and site's install line needs it. GitHub redirects the old
-   address until a new repository takes that name; the old Pages address stops.
+1. `install.sh` and `osi` still ask the repository's old address, which redirects: never create a new
+   `bryan-uipath/ottospace`. The repository has been `bryan-uipath/taloplex` since 2026-12-29.
 2. The guide's and docs' commands from `ottospace` to `taloplex`, once `osi` 10 is installed everywhere.
 3. The site's city, `share.jpg` and `shots/` still say ottospace.
 4. Before the name is used outside: register it, and check the name and helmet for trademarks.
