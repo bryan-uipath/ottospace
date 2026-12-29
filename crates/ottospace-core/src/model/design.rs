@@ -335,6 +335,11 @@ impl Model {
         Ok(Make { start: Start::said(words), name: (!name.is_empty()).then_some(name), model, repo })
     }
 
+    /// The box still says what `make` was made of: it is done, its words no typing to open the app behind.
+    pub(super) fn applet_asks(&self, make: &Make) -> bool {
+        self.compose_applet.is_some() && self.applet_asked().is_ok_and(|asked| asked == *make)
+    }
+
     /// ↵ in a new app's box: it is made. What the box says stays until its app is there: one that fails loses none of it.
     pub(super) fn applet_submit(&mut self, effects: &mut Vec<Effect>) {
         let make = match self.applet_asked() {
@@ -355,8 +360,7 @@ impl Model {
         }
         let Some(app) = app.filter(|_| self.applets.on) else { return };
         // The box that asked for it is done.
-        let asked = self.compose_applet.is_some() && self.applet_asked().is_ok_and(|asked| asked == make);
-        if asked {
+        if self.applet_asks(&make) {
             (self.compose, self.mark_input) = (None, None);
             self.compose_reset();
         }
@@ -903,6 +907,8 @@ mod tests {
         m.update(Action::AppletMade { app: Some(made), make: start.into() }.sent_by(Origin::System));
         assert!(m.compose.is_none() && matches!(m.mark_input, Some(MarkInput::Design { .. })));
         assert_eq!(m.design.as_ref().map(|d| d.app.as_str()), Some("wheel"));
+        // From Home: its workspace is the one on show.
+        assert!(m.design.as_ref().is_some_and(|design| m.shown_panes().contains(&design.pane)));
     }
 
     #[test]

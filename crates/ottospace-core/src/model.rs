@@ -10491,7 +10491,9 @@ impl Model {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
             on_show: *self.space() == Owner::Home,
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
-            typing: origin != Origin::User && (self.chat_keys() || self.composing() || self.code_here()),
+            typing: origin != Origin::User
+                && (self.chat_keys() || self.composing() || self.code_here())
+                && !matches!(&sent.action, Action::AppletMade { make, .. } if self.applet_asks(make)),
         };
         // A count of keys is no input: it ends no mode and changes nothing on show.
         if let Some(uses) = self.key_use_step(&sent) {
