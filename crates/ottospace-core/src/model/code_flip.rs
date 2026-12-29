@@ -90,8 +90,11 @@ impl Model {
 
     fn code_back(&mut self) {
         let space = self.space().clone();
+        // With a second display the code view there is not this one.
+        if self.side_rail.here.contains(&space) {
+            self.rail_rows_end();
+        }
         self.side_rail.here.retain(|of| *of != space);
-        self.rail_rows_end();
     }
 
     /// The keyboard to the code view: from a live app, a list, a conversation.

@@ -39,8 +39,8 @@ pub enum Step {
     Keys { on: bool },
     /// The files have it, not the open diff (`rail_rows`); or the diff again.
     Rows { on: bool },
-    /// `j`, `k` in the files: down, or up.
-    Row { delta: i32 },
+    /// `j`, `k` in the files.
+    Row { down: bool },
     /// ↵ there: the row's file or folder opens.
     RowOpen,
     /// The list of worktrees and repositories (`rail_places`), open or closed.
@@ -172,7 +172,7 @@ fn area_of(base: &Base) -> Area {
     if base.base == UNCOMMITTED { Area::Uncommitted } else { Area::Branch }
 }
 
-fn area(local: bool) -> Area {
+pub fn area(local: bool) -> Area {
     if local { Area::Uncommitted } else { Area::Branch }
 }
 
@@ -693,11 +693,12 @@ impl Model {
             Step::Places { on } => return self.rail_places_open(on),
             Step::Show { path } => return self.rail_show(path),
             Step::Keep { on } => return self.rail_keep(on),
+            Step::Keys { on } => return self.rail_keys_told(on, effects),
             step => step,
         };
         let Some(root) = self.rail_page().and_then(|_| self.empty_folder(At::Rail)).map(String::from) else { return };
         match step {
-            Step::Places { .. } | Step::Show { .. } | Step::Keep { .. } => {}
+            Step::Places { .. } | Step::Show { .. } | Step::Keep { .. } | Step::Keys { .. } => {}
             Step::Callers { on } => self.rail_callers(on),
             Step::Links { show } => self.side_rail.reading.links = show,
             Step::Commit { id } => self.rail_commit_pick(id, effects),
@@ -717,11 +718,12 @@ impl Model {
                 }
             }
             Step::File { path, local } => {
-                self.side_rail.reading.rows.on = false;
+                self.rail_rows_clicked();
                 self.rail_file(area(local), &path, None)
             }
-            Step::Rows { on } => self.rail_rows_step(on),
-            Step::Row { delta } => self.rail_row_move(delta),
+            Step::Rows { on: true } => self.rail_rows_start(),
+            Step::Rows { on: false } => self.rail_rows_clicked(),
+            Step::Row { down } => self.rail_row_move(down),
             Step::RowOpen => self.rail_row_open(effects),
             Step::Folder { path, local } => {
                 let known = |line: &Line| matches!(line, Line::Folder { path: of, local: group, .. } if (of, *group) == (&path, local));
@@ -752,21 +754,24 @@ impl Model {
                     self.turn_done(tick);
                 }
             }
-            // Here it has them while nothing over it does (`code_reads`).
-            Step::Keys { on } if self.code_here() => {
-                if on && !self.rail_writing() {
-                    self.code_keys(effects);
-                }
-            }
-            Step::Keys { on } => {
-                // A comment there ends as the keyboard goes to ottospace's window, as one in a pane does.
-                if !on {
-                    self.rail_write_end(effects);
-                    self.rail_rows_end();
-                }
-                self.side_rail.reading.keys = on;
-            }
         }
+    }
+
+    /// The code view's window has the keyboard, or no longer; a checkout there or not.
+    fn rail_keys_told(&mut self, on: bool, effects: &mut Vec<Effect>) {
+        // Here it has them while nothing over it does (`code_reads`).
+        if self.code_here() {
+            if on && !self.rail_writing() {
+                self.code_keys(effects);
+            }
+            return;
+        }
+        // A comment there ends as the keyboard goes to ottospace's window, as one in a pane does.
+        if !on {
+            self.rail_write_end(effects);
+            self.rail_rows_end();
+        }
+        self.side_rail.reading.keys = on;
     }
 }
 
@@ -866,17 +871,18 @@ mod tests {
         assert_eq!((m.code_key(), row(&m)), (Act::Review(Step::Rows { on: true }), None), "in sight, without the keys");
         code_key(&mut m);
         assert_eq!((m.code_key(), row(&m).as_deref()), (Act::Code, Some("crates/app/src/a.rs")), "with them it closes");
-        step(&mut m, Step::Row { delta: -9 });
+        (0..9).for_each(|_| drop(step(&mut m, Step::Row { down: false })));
         assert_eq!(row(&m).as_deref(), Some("crates/app"), "no further up");
         // A folder folds and unfolds where it is.
-        step(&mut m, Step::Row { delta: 1 });
+        step(&mut m, Step::Row { down: true });
         assert_eq!(row(&m).as_deref(), Some("crates/app/src"));
         let whole = m.rail_lines().len();
         step(&mut m, Step::RowOpen);
         assert_eq!((m.rail_lines().len(), row(&m).as_deref()), (whole - 2, Some("crates/app/src")));
         step(&mut m, Step::RowOpen);
         // A file: its diff has the keyboard, Esc gives it back to its row.
-        step(&mut m, Step::Row { delta: 2 });
+        step(&mut m, Step::Row { down: true });
+        step(&mut m, Step::Row { down: true });
         assert_eq!(m.rail_escape(), None);
         step(&mut m, Step::RowOpen);
         assert_eq!((m.rail_diff().map(|(path, _)| path), m.rail_keys()), (Some("crates/app/src/b.rs"), true));
@@ -884,14 +890,47 @@ mod tests {
         let back = m.rail_escape().expect("to its row");
         m.update(Action::SideRail(back).sent_by(Origin::User));
         assert_eq!((row(&m).as_deref(), m.rail_keys(), m.rail_escape()), (Some("crates/app/src/b.rs"), false, None));
-        step(&mut m, Step::Row { delta: 99 });
+        (0..9).for_each(|_| drop(step(&mut m, Step::Row { down: true })));
         assert_eq!(row(&m).as_deref(), Some("z.md"), "no further down");
-        // Given back, the next click's Esc is not theirs.
+        // Given back and taken again, it is on the row it was, not the open file's.
         window_keys(&mut m, false);
         assert_eq!(row(&m), None);
-        open(&mut m, "z.md");
-        window_keys(&mut m, true);
+        code_key(&mut m);
+        assert_eq!(row(&m).as_deref(), Some("z.md"));
+        // A click's Esc is not theirs: on a file, in the city, in the diff (the callers listed or not).
+        let file = Step::File { path: "z.md".into(), local: false };
+        for click in [Some(file), None] {
+            step(&mut m, Step::Rows { on: true });
+            step(&mut m, Step::Callers { on: true });
+            match click {
+                Some(click) => drop(step(&mut m, click)),
+                None => open(&mut m, "z.md"),
+            }
+            assert_eq!((m.rail_keys(), m.rail_escape(), m.rail_rows_came()), (true, None, false));
+        }
+        step(&mut m, Step::Rows { on: true });
+        step(&mut m, Step::Places { on: true });
+        step(&mut m, Step::Rows { on: false });
         assert_eq!((m.rail_keys(), m.rail_escape()), (true, None));
+    }
+
+    #[test]
+    fn with_no_checkout_the_key_closes_it_all_the_same() {
+        let mut m = reading();
+        m.update(Action::SetRepos { repos: vec![] }.sent_by(Origin::System));
+        m.side_rail.reading.last.clear();
+        let mut m = Model { side_rail: m.side_rail.clone(), ..Model::default() };
+        let screen = |uid: &str, x| {
+            let frame = crate::ax::Frame::new(x, 0., 1920., 1080.);
+            crate::model::displays::Display { uid: uid.into(), frame, scale: 2., visible: None }
+        };
+        let displays = vec![screen("a", -1920.), screen("b", 0.)];
+        m.update(Action::SetDisplays { displays, main: Some("b".into()) }.sent_by(Origin::System));
+        assert!(m.side_rail_code_seen() && m.rail_page().is_none());
+        window_keys(&mut m, true);
+        assert_eq!((m.rail_window_keys(), m.code_key()), (true, Act::Code));
+        window_keys(&mut m, false);
+        assert!(!m.rail_window_keys());
     }
 
     #[test]
@@ -915,7 +954,7 @@ mod tests {
         // A client moves nothing there.
         step(&mut m, Step::Places { on: false });
         let was = row(&m);
-        m.update(Action::SideRail(Act::Review(Step::Row { delta: 1 })).sent_by(Origin::Socket));
+        m.update(Action::SideRail(Act::Review(Step::Row { down: true })).sent_by(Origin::Socket));
         assert_eq!(row(&m), was);
     }
 

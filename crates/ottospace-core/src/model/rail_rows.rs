@@ -4,7 +4,6 @@
 use super::rail_review::{Line, Step};
 use super::side_rail::Act;
 use super::{Effect, Model};
-use crate::changes::Area;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Rows {
@@ -12,15 +11,8 @@ pub(super) struct Rows {
     pub(super) on: bool,
     /// The keyboard came by them: Esc in the diff goes back to them.
     pub(super) back: bool,
-    /// The row it was on last.
-    at: Option<Row>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-struct Row {
-    path: String,
-    folder: bool,
-    local: bool,
+    /// The row it was on last, as what a click on it does: `Step::File` or `Step::Folder`.
+    at: Option<Step>,
 }
 
 impl Model {
@@ -54,25 +46,23 @@ impl Model {
         if !self.rail_rows_keys() {
             return None;
         }
-        let rows: Vec<Option<Row>> = lines.iter().map(|line| self.rail_row_of(line)).collect();
-        let place = |of: &Row| rows.iter().position(|row| row.as_ref() == Some(of));
+        let place = |of: &Step| lines.iter().position(|line| self.rail_row_of(line).as_ref() == Some(of));
         let last = self.side_rail.reading.rows.at.as_ref().and_then(place);
-        let first = || lines.iter().position(|line| matches!(line, Line::File { .. }));
-        let first = || first().or_else(|| rows.iter().position(Option::is_some));
-        last.or_else(|| place(&self.rail_open_row()?)).or_else(first)
+        last.or_else(|| place(&self.rail_open_row()?))
+            .or_else(|| lines.iter().position(|line| matches!(line, Line::File { .. })))
+            .or_else(|| lines.iter().position(|line| !matches!(line, Line::Group { .. })))
     }
 
-    fn rail_open_row(&self) -> Option<Row> {
-        let local = self.rail_is_local();
-        self.rail_open().map(|open| Row { path: open.path.clone(), folder: false, local })
+    fn rail_open_row(&self) -> Option<Step> {
+        self.rail_open().map(|open| Step::File { path: open.path.clone(), local: self.rail_is_local() })
     }
 
-    fn rail_row_of(&self, line: &Line) -> Option<Row> {
+    fn rail_row_of(&self, line: &Line) -> Option<Step> {
         match line {
             Line::Group { .. } => None,
-            Line::Folder { path, local, .. } => Some(Row { path: path.clone(), folder: true, local: *local }),
+            Line::Folder { path, local, .. } => Some(Step::Folder { path: path.clone(), local: *local }),
             Line::File { at, local, .. } => {
-                Some(Row { path: self.rail_files().get(*at)?.path.clone(), folder: false, local: *local })
+                Some(Step::File { path: self.rail_files().get(*at)?.path.clone(), local: *local })
             }
         }
     }
@@ -83,17 +73,15 @@ impl Model {
         back.then_some(Act::Review(Step::Rows { on: true }))
     }
 
-    pub(super) fn rail_rows_step(&mut self, on: bool) {
-        if on {
-            // What is in their place gives way, and the open file is where they start.
-            self.side_rail.reading.listed = false;
-            self.rail_places_open(false);
-            if let Some(row) = self.rail_open_row() {
-                self.side_rail.reading.rows.at = Some(row);
-            }
-            self.side_rail.reading.rows.back = true;
-        }
-        self.side_rail.reading.rows.on = on;
+    /// The keyboard to the files: from the open diff to its row, from elsewhere to the last one.
+    pub(super) fn rail_rows_start(&mut self) {
+        let from = if self.rail_keys() { self.rail_open_row() } else { None };
+        // What is in their place gives way.
+        self.rail_places_open(false);
+        let reading = &mut self.side_rail.reading;
+        reading.listed = false;
+        (reading.rows.on, reading.rows.back) = (true, true);
+        reading.rows.at = from.or(reading.rows.at.take());
     }
 
     /// The keyboard went elsewhere: the next Esc is not theirs.
@@ -102,30 +90,30 @@ impl Model {
         (rows.on, rows.back) = (false, false);
     }
 
-    /// `j` or `k`: over the groups' headings, to the last or first row and no further.
-    pub(super) fn rail_row_move(&mut self, delta: i32) {
-        let lines = self.rail_lines();
-        let Some(at) = self.rail_row(&lines) else { return };
-        let ahead: Vec<Row> = match delta > 0 {
-            true => lines[at + 1..].iter().filter_map(|line| self.rail_row_of(line)).collect(),
-            false => lines[..at].iter().rev().filter_map(|line| self.rail_row_of(line)).collect(),
-        };
-        let steps = delta.unsigned_abs() as usize;
-        let to = ahead.into_iter().take(steps).last().or_else(|| self.rail_row_of(&lines[at]));
-        self.side_rail.reading.rows.at = to;
+    /// The user clicked a file or its diff: that has the keyboard, and they start there next.
+    pub(super) fn rail_rows_clicked(&mut self) {
+        self.side_rail.reading.rows = Rows::default();
     }
 
-    /// ↵: a folder folds or unfolds; a file's diff opens with the keyboard.
+    /// `j` or `k`: the next row down or up, over the groups' headings; at an end, it stays.
+    pub(super) fn rail_row_move(&mut self, down: bool) {
+        let lines = self.rail_lines();
+        let Some(at) = self.rail_row(&lines) else { return };
+        let row = |line: &Line| self.rail_row_of(line);
+        let next = match down {
+            true => lines[at + 1..].iter().find_map(row),
+            false => lines[..at].iter().rev().find_map(row),
+        };
+        self.side_rail.reading.rows.at = next.or_else(|| row(&lines[at]));
+    }
+
+    /// ↵: as a click on the row, but Esc comes back to it.
     pub(super) fn rail_row_open(&mut self, effects: &mut Vec<Effect>) {
         let lines = self.rail_lines();
         let Some(row) = self.rail_row(&lines).and_then(|at| self.rail_row_of(&lines[at])) else { return };
-        self.side_rail.reading.rows.at = Some(row.clone());
-        let Row { path, folder, local } = row;
-        if folder {
-            return self.rail_step(Step::Folder { path, local }, effects);
-        }
-        self.rail_file(if local { Area::Uncommitted } else { Area::Branch }, &path, None);
+        self.rail_step(row.clone(), effects);
         let rows = &mut self.side_rail.reading.rows;
-        (rows.on, rows.back) = (false, true);
+        rows.back |= matches!(row, Step::File { .. });
+        rows.at = Some(row);
     }
 }

@@ -1235,7 +1235,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-alt-r", TalkWide, None),
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
         KeyBinding::new("cmd-shift-g", crate::commands::ShowChanges, None),
-        KeyBinding::new("cmd-ctrl-c", crate::commands::ShowCode, None),
+        KeyBinding::new(crate::side_rail::CODE_KEY, crate::commands::ShowCode, None),
         KeyBinding::new("cmd-enter", TalkGo, None),
         KeyBinding::new("cmd-shift-a", DialToggle, None),
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
@@ -13456,8 +13456,7 @@ impl Workspace {
                 this.dispatch(Action::ToggleSection { section: Section::Changes }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowCode, window, cx| {
-                // Held down, it does not flicker.
-                if this.input == Origin::User && !ottospace_mac::window::key_repeating() {
+                if this.input == Origin::User {
                     this.code_key(window, cx);
                 }
             }))

@@ -6,10 +6,9 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, point, px, svg,
 };
 use ottospace_core::ax::{Shortcut, Source, Target};
-use ottospace_core::changes::Area;
 use ottospace_core::list::{ListKey, list_key};
 use ottospace_core::model::city::At;
-use ottospace_core::model::rail_review::{Line, Step};
+use ottospace_core::model::rail_review::{Line, Step, area};
 use ottospace_core::model::rail_uses::Show;
 use ottospace_core::{Action, Origin, theme};
 
@@ -24,6 +23,9 @@ const WHOLE: f32 = 150.;
 const ICON: f32 = 32.;
 /// The header keeps this for a workspace's place and title, or the button is its icon alone.
 const HEADER: f32 = 640.;
+
+/// The code view's key, in its own window too.
+pub(crate) const CODE_KEY: &str = "cmd-ctrl-c";
 
 impl Workspace {
     /// The room the top row's Code button takes of `free`: words and all, only where the header keeps its own.
@@ -45,12 +47,16 @@ impl Workspace {
 
     /// ⌃⌘C: the code view, its files with the keyboard; in its own window, which has it, it closes.
     pub(crate) fn code_key(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Held down, it does not flicker.
+        if ottospace_mac::window::key_repeating() {
+            return;
+        }
         if self.model.code_key() == Act::Code {
             self.code_press(window, cx);
         }
         if self.model.code_open() {
             self.rail_step(Step::Rows { on: true }, window, cx);
-            self.side_rail.rows_take = self.rail_window_take(window, cx);
+            self.rail_window_take(window, cx);
             self.rail_row_shown(cx);
         }
     }
@@ -67,7 +73,7 @@ impl Workspace {
             return false;
         }
         match list_key(&key.key, false) {
-            Some(ListKey::Move(delta)) => self.rail_step(Step::Row { delta }, window, cx),
+            Some(ListKey::Move(delta)) => self.rail_step(Step::Row { down: delta > 0 }, window, cx),
             Some(ListKey::Open { .. }) if held => return true,
             Some(ListKey::Open { .. }) => self.rail_step(Step::RowOpen, window, cx),
             _ => return false,
@@ -77,16 +83,14 @@ impl Workspace {
     }
 
     /// The row the keyboard is on in view; its diff read ahead, as under the pointer.
-    fn rail_row_shown(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn rail_row_shown(&mut self, cx: &mut Context<Self>) {
         let lines = self.model.rail_lines();
         let Some(at) = self.model.rail_row(&lines) else { return };
         self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
         if let Line::File { at, local, .. } = lines[at] {
             let path = self.model.rail_files().get(at).map(|file| file.path.clone());
-            let area = if local { Area::Uncommitted } else { Area::Branch };
-            path.into_iter().for_each(|path| self.rail_ahead(area, path));
+            path.into_iter().for_each(|path| self.rail_ahead(area(local), path));
         }
-        cx.notify();
     }
 
     /// A sneak label of the rail or its code view: what its control's click does.
@@ -249,7 +253,7 @@ impl Workspace {
         Some(div().absolute().inset_0().child(view).into_any_element())
     }
 
-    /// A key while the code view is in the panes' place: its diff's; Esc goes back a step. None goes further but
+    /// A key while the code view is in the panes' place: its files' or its diff's; Esc goes back a step. None goes further but
     /// a ⌘ key, to its shortcut.
     pub(crate) fn code_here_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;

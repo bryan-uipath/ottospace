@@ -549,8 +549,7 @@ impl Workspace {
                 let row = |at: usize| {
                     let row = this.rail_row(at, &lines[at], &files, open.as_ref(), cx);
                     // The keyboard's.
-                    let ring = || div().absolute().inset_0().rounded_sm().border_1().border_color(rgb(theme::PRIMARY));
-                    row.relative().children((on == Some(at)).then(ring)).into_any_element()
+                    row.relative().children((on == Some(at)).then(|| ui::ring(0., 4.))).into_any_element()
                 };
                 range.map(row).collect()
             })
