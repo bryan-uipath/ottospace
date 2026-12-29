@@ -2510,9 +2510,10 @@ offline, and under it its CPU, how many cores and a dot for each (as the status 
 lost with jobs running, how long they go on before it stops them (its offline limit), and its tasks, counted
 (`1 needs you · 2 running`). A click on the
 row lists its tasks not done in place of the counts, in the Tasks section's rows and order (a click opens one, a
-right click its menu), and, by repository, the worktrees tasks got there: each one's branch, who has it (an agent `at
+right click its menu); another click hides them. **Repos** under it (**Folders** on one paired by hand) opens to the
+repositories it shares, and each of those to the worktrees tasks got there: each one's branch, who has it (an agent `at
 work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…** on one whose task is
-done asks, then removes it there; its branch stays while it has such commits. Another click hides them. Open or closed, it is so again after a restart. **+ New task** on it, also New task… in its menu, opens the new-task
+done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. **+ New task** on it, also New task… in its menu, opens the new-task
 box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
 tells it, if connected).
 

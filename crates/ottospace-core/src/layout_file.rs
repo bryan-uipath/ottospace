@@ -71,6 +71,9 @@ pub struct Layout {
     /// The Machines section's workers whose rows show their tasks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines_open: Vec<crate::workers::WorkerId>,
+    /// Those whose Repos are open (null), and the repositories open in them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
     /// The window filled its display (`Action::FillDisplay`): it does again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fill: bool,
@@ -388,6 +391,10 @@ impl Layout {
         if self.machines_open.len() > MAX_FOLDED {
             return Some("it opens too many machines");
         }
+        let named = |repo: &Option<String>| repo.as_deref().is_none_or(folded_name);
+        if self.machine_repos_open.len() > MAX_FOLDED || !self.machine_repos_open.iter().all(|(_, repo)| named(repo)) {
+            return Some("it opens too many machines' repositories, or one by what is not a name");
+        }
         if self.cameras.len() > MAX_CAMERAS || !self.cameras.iter().all(|camera| folded_path(&camera.folder)) {
             return Some("it keeps too many cameras, or one of what is not a path");
         }
@@ -640,6 +647,11 @@ impl Model {
             repos_folded,
             agents_folded,
             machines_open: self.machines_open.iter().take(MAX_FOLDED).copied().collect(),
+            machine_repos_open: (self.machine_repos_open.iter())
+                .filter(|(_, repo)| repo.as_deref().is_none_or(folded_name))
+                .take(MAX_FOLDED)
+                .cloned()
+                .collect(),
             fill,
             cameras,
             last_comment: Some(self.next_comment).filter(|last| *last > 0),
@@ -705,6 +717,11 @@ impl Model {
         for id in &layout.machines_open {
             if !self.machines_open.contains(id) {
                 self.machines_open.push(*id);
+            }
+        }
+        for open in &layout.machine_repos_open {
+            if !self.machine_repos_open.contains(open) {
+                self.machine_repos_open.push(open.clone());
             }
         }
         // A camera out of its clamps (a file edited by hand) is not kept.

@@ -2312,6 +2312,10 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairConfirm,
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
+    |g| Action::MachineRepos {
+        worker: g.worker_id(),
+        repo: g.rng.coin().then(|| g.rng.pick(&["app", "web", "gone"]).into()),
+    },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
     |g| Action::HostsRead { provider: g.rng.pick(&["lab", "lab", "gone"]).into() },
     |g| Action::HostsSaid {
@@ -5348,6 +5352,10 @@ fn check_workers(m: &Model) -> Result<(), String> {
     for (at, id) in m.machines_open.iter().enumerate() {
         ensure!(!m.workers_read || m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s row open, not paired");
         ensure!(!m.machines_open[..at].contains(id), "worker {id:?}'s row open twice");
+    }
+    for (at, open) in m.machine_repos_open.iter().enumerate() {
+        ensure!(!m.workers_read || m.workers.iter().any(|w| w.id == open.0), "{open:?} open, its worker not paired");
+        ensure!(!m.machine_repos_open[..at].contains(open), "{open:?} open twice");
     }
     for (id, trees) in &m.trees {
         ensure!(m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s worktrees kept, not paired");
@@ -9483,7 +9491,7 @@ impl Run {
                 }
                 // A worktree goes at the user's yes alone, no agent in it.
                 Effect::TreesRead { worker, gone: None } => {
-                    ensure!(m.machines_open.contains(worker), "{origin:?}'s {action:?} read {worker:?}'s, closed")
+                    ensure!(m.repos_open(*worker, None), "{origin:?}'s {action:?} read {worker:?}'s, closed")
                 }
                 Effect::TreesRead { worker, gone: Some((alias, name, _)) } => {
                     let asked = crate::hosts::Ask::Tree(*worker, alias.clone(), name.clone());

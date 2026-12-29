@@ -41754,7 +41754,7 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     );
 }
 
-/// A machine's row, opened, lists the worktree its task got, with what only it holds; once the task is done the
+/// A machine's Repos open to its repositories, one to the worktree its task got, with what only it holds; once the task is done the
 /// user removes it there, after a question.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -41782,7 +41782,11 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     }
     assert_eq!(otto.drawn()["row_menu"]["items"][0]["item"], "rename");
     otto.user_key("escape");
+    // Its Repos are a fold of their own: they open to `app`, and it to its worktrees.
     let listed = |o: &Otto| o.drawn()["machines"]["workers"][0]["worktrees"]["list"].as_array().cloned();
+    assert_eq!((listed(otto), otto.control_opt("machine-repo:0")), (None, None), "closed: not read");
+    otto.user_click(at(otto.control("machine-repos:0"), 0.3, 0.5));
+    otto.user_click(at(otto.control("machine-repo:0"), 0.3, 0.5));
     let tree = otto.wait_for("its worktree", |o| listed(o)?.first().cloned());
     assert_eq!(
         json!([tree["repo"], tree["name"], tree["branch"], tree["changes"], tree["commits"], tree["task"]]),
@@ -41800,6 +41804,16 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     otto.user_click(at(otto.control("tree-remove:0"), 0.5, 0.5));
     otto.wait_for("it gone", |o| listed(o)?.is_empty().then_some(()));
     assert!(!made.exists());
+    otto.user_click(at(otto.control("machine-repos:0"), 0.3, 0.5));
+    otto.wait_for("its Repos closed", |o| o.control_opt("machine-repo:0").is_none().then_some(()));
+    // Shared by a name no tag can say: only counted, but its box is there to open.
+    let policy = rig.wdir.join("policy.json");
+    let named = json!({"folders": [{"alias": "2048", "path": work, "write": true}], "main_approves_shell": true});
+    std::fs::write(&policy, named.to_string()).unwrap();
+    assert!(rig.worker(&["policy", policy.to_str().unwrap()]).output().unwrap().status.success(), "granted");
+    let folders = |o: &Otto| o.call(json!({"cmd": "machines"}))["machines"][1]["folders"].clone();
+    otto.wait_for("its new name", |o| (folders(o) == json!([])).then_some(()));
+    assert!(otto.control_opt("machine-repos:0").is_some());
 }
 
 /// A task filed for later goes to a paired worker by *Start on atlas* in its row's menu: it runs there, in the folder
