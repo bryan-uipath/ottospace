@@ -101,6 +101,10 @@ impl Model {
             self.reveal(zen, effects);
             if self.shown_panes().contains(&zen) {
                 self.focused = Some(zen);
+                // Nor does a conversation brought up behind it keep the keyboard.
+                if self.talk.as_ref().is_some_and(|talk| self.talk_pane(&talk.task) != Some(zen)) {
+                    self.talk.iter_mut().for_each(|talk| talk.keys = false);
+                }
                 if before.as_ref().is_some_and(|b| b.live == Some(zen)) {
                     self.live = Some(zen);
                     effects.retain(|effect| *effect != Effect::Parked(zen));
