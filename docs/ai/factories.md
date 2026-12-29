@@ -57,6 +57,7 @@ nodes:
 
 All of a file's problems are said at once, each with its node.
 
+- A `*`, in a comment too: a YAML alias could make gigabytes of a small file from a clone.
 - A key it does not know: never ignored, so a typo is no silent default.
 - A node that is not exactly one of `routine`, `queue`, `agent`, `gate`; an agent without exactly one of `to`, `on`.
 - A name that is not there: a node, a routine, a saved agent, an agent with no runner.

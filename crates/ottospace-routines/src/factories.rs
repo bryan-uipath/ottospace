@@ -160,6 +160,12 @@ fn read_in(dir: &Path, repo: Option<&str>, known: &Known) -> Vec<Factory> {
 
 /// One file's text; `own`: the repository whose own folder it is in.
 fn parse(text: &str, own: Option<&str>, known: &Known) -> Factory {
+    // A YAML alias (`*name`) repeats what it names: a few of them make gigabytes of a small file, which a
+    // clone can bring. No key takes a `*`, so any is refused, before the parser.
+    if text.contains('*') {
+        let why = "a * is not read, in a comment neither: YAML aliases could fill the memory";
+        return Factory { problems: vec![why.into()], ..Factory::default() };
+    }
     let mut problems = Vec::new();
     let file: File = match serde_norway::from_str(text) {
         Ok(file) => file,
@@ -313,6 +319,16 @@ nodes:
     fn wrong(from: &str, to: &str) -> Vec<String> {
         assert!(from.is_empty() || APP.contains(from), "{from}");
         parse(&APP.replacen(from, to, 1), None, &known()).problems
+    }
+
+    #[test]
+    fn an_alias_is_refused_before_it_is_expanded() {
+        // 100 of 100 of 100…: 10^16 values, were it expanded.
+        let level = |n: usize| format!("  n{n}: &n{n} [{}]\n", vec![format!("*n{}", n - 1); 100].join(","));
+        let bomb: String = (1..9).map(level).collect();
+        let text = format!("version: 1\nname: app\nnodes:\n  n0: &n0 x\n{bomb}");
+        let problems = parse(&text, None, &known()).problems;
+        assert!(problems.len() == 1 && problems[0].starts_with("a * is not read"), "{problems:?}");
     }
 
     #[test]
