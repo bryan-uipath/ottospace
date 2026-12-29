@@ -5,7 +5,7 @@ use crate::clone::Standing;
 use crate::compose::Draft;
 use crate::hosts::{Ask as HostAsk, Gh, HostId, Login, Stage, Step, VarsDo};
 use crate::talk::Subject;
-use crate::tasks::{Heading, MAX_TAG, TaskId, TaskRow};
+use crate::tasks::{MAX_TAG, TaskId, TaskRow};
 use crate::workers::{
     self, Ask, Choice, Disk, Link, Listed, ListedTask, Os, PairStep, Pairing, Said, Worker, WorkerId,
 };
@@ -1015,11 +1015,8 @@ impl Model {
     /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
     pub fn tasks_there(&self, worker: WorkerId, now: u64) -> Vec<TaskRow> {
         let lines = self.room_lines();
-        let mut rows: Vec<TaskRow> =
-            self.places_there(worker).map(|place| self.place_row(&place, &lines, now)).collect();
-        // Under its machine already.
-        rows.iter_mut().for_each(|row| row.machine = None);
-        rows
+        // No machine: under its own already.
+        self.places_there(worker).map(|at| TaskRow { machine: None, ..self.place_row(&at, &lines, now) }).collect()
     }
 
     fn places_there(&self, worker: WorkerId) -> impl Iterator<Item = super::TaskPlace<'_>> {
@@ -1028,21 +1025,19 @@ impl Model {
 
     /// What a closed row says of its tasks: `1 needs you · 2 running · 1 later`. None: it has none.
     pub fn machine_counts(&self, worker: WorkerId) -> Option<String> {
-        let mut counts: Vec<(Heading, usize)> = Vec::new();
-        for place in self.places_there(worker) {
-            match counts.last_mut() {
-                Some((heading, n)) if *heading == place.heading => *n += 1,
-                _ => counts.push((place.heading, 1)),
-            }
-        }
-        let said = counts.iter().map(|(heading, n)| format!("{n} {}", heading.title().to_lowercase()));
-        Some(said.collect::<Vec<_>>().join(" · ")).filter(|said| !said.is_empty())
+        let places: Vec<_> = self.places_there(worker).collect();
+        let runs = places.chunk_by(|a, b| a.heading == b.heading);
+        let said = runs.map(|run| format!("{} {}", run.len(), run[0].heading.title().to_lowercase()));
+        (!places.is_empty()).then(|| said.collect::<Vec<_>>().join(" · "))
     }
 
-    /// Whether `task`'s row is drawn in the Machines section: its machine's row is open.
-    pub(crate) fn machine_lists(&self, task: TaskId) -> bool {
-        let of = self.tasks.get(task).filter(|task| task.undone()).and_then(|task| task.machine);
-        self.sidebar() == Some(super::Section::Machines) && of.is_some_and(|of| self.machines_open.contains(&of))
+    /// Whether task `id`'s row is on show: in the open section's list, or under its machine's open row.
+    pub(crate) fn task_listed(&self, id: TaskId) -> bool {
+        if self.sidebar() != Some(super::Section::Machines) {
+            return self.list_rows().contains(&crate::list::ListRow::Task(id));
+        }
+        let of = self.tasks.get(id).filter(|task| task.undone()).and_then(|task| task.machine);
+        of.is_some_and(|of| self.machines_open.contains(&of))
     }
 
     /// The tasks on `worker` not done, oldest first.
@@ -1949,6 +1944,17 @@ pub(super) mod tests {
         assert!(!menu(&mut m, runs), "its row is closed");
         m.update(Action::MachineOpen { worker: at }.sent_by(Origin::User));
         assert!(menu(&mut m, runs) && !menu(&mut m, done) && !menu(&mut m, here));
+        // Its name is typed there, and goes with its row.
+        let naming = |m: &Model| matches!(m.mark_input, Some(crate::marks::MarkInput::Task { .. }));
+        let rename = |m: &mut Model| {
+            m.row_menu_open(MenuOf::Row(ListRow::Task(runs)), None, false);
+            let at = m.row_menu().unwrap().1.iter().position(|item| *item == Item::Rename).unwrap();
+            m.update(Action::RowMenuChoose { index: Some(at) }.sent_by(Origin::User));
+        };
+        rename(&mut m);
+        assert!(naming(&m));
+        m.update(Action::MachineOpen { worker: at }.sent_by(Origin::User));
+        assert!(!naming(&m), "its row is closed");
     }
 
     /// *Run here*: the user's alone, offered only while the worker cannot have the job (its

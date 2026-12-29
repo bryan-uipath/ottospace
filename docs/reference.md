@@ -2648,7 +2648,7 @@ The state's `machines` gives `listening`, `networks` (each interface's `name`, `
 `reachable` (a checked one is up), the `pairing` step, how many characters are `typed` and
 each worker's `name`, `state`, `cpu`, `memory`, `disk` (`free`, `total` bytes), `lease_left` (ms), `open`, `tasks` (a count) and `counts` (`1 needs you · 2 running`):
 never the code or the digits.
-`ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists the same for agents, this Mac first.
+`ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists them for agents, this Mac first.
 
 ### Changes
 

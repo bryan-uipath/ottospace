@@ -41594,7 +41594,8 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     std::fs::write(made.join("new.txt"), "new").unwrap();
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     // Closed: its tasks counted; open: its row, as in Tasks.
-    assert_eq!(otto.drawn()["machines"]["workers"][0]["counts"], "1 needs you");
+    let counts = |o: &Otto| o.drawn()["machines"]["workers"][0]["counts"].clone();
+    otto.wait_for("its turn over", |o| (counts(o) == "1 needs you").then_some(()));
     assert_eq!(otto.control_opt("task:1"), None);
     otto.user_click(at(otto.control("machine:0"), 0.3, 0.5));
     let p = at(otto.control("task:1"), 0.3, 0.3);

@@ -8706,6 +8706,13 @@ impl Workspace {
         self.model.undo_offer.filter(|offer| tasks(offer.moved))
     }
 
+    /// "Dismissed · Undo" over the task rows of Tasks and Machines.
+    fn task_undo_line(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let notice = self.task_offer()?;
+        let line = self.undo_line("task-undo", notice.moved.title());
+        Some(line.on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx))))
+    }
+
     /// ⌘J: the next task that needs you.
     fn next_task(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::Tick { now: now_ms() }, self.input, window, cx);
@@ -10282,10 +10289,7 @@ impl Workspace {
                 .on_click(cx.listener(|this, _, window, cx| this.new_task(window, cx)));
             div().flex().flex_col().gap_2().child(div().px_2().pt_1().text_sm().child(title)).child(new)
         });
-        let notice = self.task_offer().map(|notice| {
-            self.undo_line("task-undo", notice.moved.title())
-                .on_click(cx.listener(|this, _, window, cx| this.click_undo(window, cx)))
-        });
+        let notice = self.task_undo_line(cx);
         let sessions = self.render_sessions(listed, cx);
         let hidden = self.hidden_line(cx);
         let list = div().id("tasks").flex_1().flex().flex_col().gap_1().p_2().overflow_y_scroll();
@@ -10313,13 +10317,7 @@ impl Workspace {
         })
     }
 
-    pub(crate) fn task_row_body(
-        &self,
-        task: &Task,
-        row: &TaskRow,
-        selected: bool,
-        cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
+    fn task_row_body(&self, task: &Task, row: &TaskRow, selected: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = task.id;
         // Its pull request's mark, at its right: the words sit left of it, so it stays there to click.
         let at = row.pr.and_then(|_| self.model.task_worktree(id)).map(String::from);

@@ -1095,7 +1095,7 @@ impl Workspace {
         // Remote UIs: none can pair yet, so no heading for an empty list.
         self.render_networks(&mut children, cx);
         let list = div().id("machines").flex_1().flex().flex_col().p_2().gap(px(2.)).overflow_y_scroll();
-        let list = list.track_scroll(&self.list_scroll).children(children);
+        let list = list.track_scroll(&self.list_scroll).children(self.task_undo_line(cx)).children(children);
         self.bars.tracked("machines", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 }

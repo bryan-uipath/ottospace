@@ -6379,10 +6379,7 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed tab name is too long");
         }
         Some(MarkInput::Task { task, text }) => {
-            ensure!(
-                m.list_rows().contains(&crate::list::ListRow::Task(*task)),
-                "a name is typed for task {task}, whose row is gone"
-            );
+            ensure!(m.task_listed(*task), "a name is typed for task {task}, whose row is gone");
             ensure!(text.text().chars().count() <= marks::MAX_NAME, "a typed task name is too long");
         }
         Some(MarkInput::Worktree { repo, text }) => {
@@ -6615,8 +6612,8 @@ fn check(m: &Model) -> Result<(), String> {
     // A row's menu is of a row the open section lists, on one of its items.
     if let Some((menu, items)) = m.row_menu() {
         let listed = match &menu.row {
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.task_listed(*id),
             MenuOf::Row(row) => m.list_rows().contains(row),
-            MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.list_rows().contains(&ListRow::Task(*id)),
             // The header's ⋯: of the conversation on show.
             MenuOf::Task(id) | MenuOf::HeadProject(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
@@ -9170,8 +9167,7 @@ impl Run {
             let gone =
                 gone || matches!(&mark_input, Some(MarkInput::Tab { tab, .. }) if !m.tabs.iter().any(|t| t.id == *tab));
             // A task's name being typed goes with its row (`settle_task_name`).
-            let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Task { task, .. }) if !m.list_rows().contains(&crate::list::ListRow::Task(*task)));
+            let gone = gone || matches!(&mark_input, Some(MarkInput::Task { task, .. }) if !m.task_listed(*task));
             // A comment being typed goes with its selection (`settle_diff_comments`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Comment { pane, .. }) if m.viewers.get(pane).is_none_or(|v| v.select.is_none()));
