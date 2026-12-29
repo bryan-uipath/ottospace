@@ -11382,6 +11382,93 @@ fn comment_mode_takes_a_block_of_any_window_as_the_boxs_pill() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// The second display's code view: comment mode takes a line of its diff, and a bug report has a picture of it to
+/// mark, filed as a picture of its own. A test run's one window draws it, and stands for its window.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_second_displays_code_view_is_commented_on_and_reported() {
+    let root = user_folder("beside-bug", "{}");
+    let app = root.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    let commit = || {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "made up"]);
+    };
+    std::fs::write(app.join("src/a.rs"), "one\n").unwrap();
+    commit();
+    git(&app, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("src/a.rs"), "made-up change\n".repeat(40)).unwrap();
+    commit();
+    let app = app.canonicalize().unwrap();
+    let settings = json!({"repos": [app], "restore_layout": false, "worktrees_dir": root.join("worktrees"),
+        "developer": {"ottospace_repo": app}});
+    std::fs::write(root.join("settings.json"), settings.to_string()).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", root.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("beside-bug", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let press = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        click_with(&otto, [x + w / 2., y + h / 2.], &[], true)
+    };
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
+    };
+    press("side-rail:code");
+    press("side-rail:file-1");
+    until("a.rs's diff there", &|s| s["rail_review"]["drawn"] == true);
+
+    // Comment mode: the diff's line under the pointer, not the whole view.
+    let [x, y, w, _] = otto.control("side-rail:diff-done");
+    otto.user_click(at(otto.control("side-rail:comment"), 0.5, 0.5));
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    // Pointed again until its rows are drawn, as a real pointer is looked at each tick.
+    let outline = otto.wait_for("the line under the pointer", |_| {
+        let outline = input(json!({"at": [x + w / 2. - 300., y + 120.]}))["state"]["comment"]["outline"].clone();
+        (outline["role"] == "AXRow").then_some(outline)
+    });
+    assert_eq!(outline["frame"]["h"], 18.0, "one line: {outline}");
+    input(json!({"key": "escape"}));
+
+    // A report: the second display's picture shown and marked.
+    otto.call(json!({"cmd": "bug_start"}));
+    let open = until("the report", &|s| s["bug"]["report"].is_object());
+    assert_eq!(open["bug"]["report"]["on_beside"], false);
+    assert!(open["bug"]["report"]["beside"].is_object(), "its picture: {}", open["bug"]);
+    let bar = |id: &str| {
+        let shown = until(id, &|s| s["bug"]["controls"][id].is_array());
+        otto.user_click(at(rect(&shown["bug"]["controls"][id]), 0.5, 0.5))
+    };
+    bar("bug:beside");
+    bar("bug:whole");
+    let marked = until("a mark on it", &|s| s["bug"]["report"]["marks"][0]["beside"] == true);
+    assert_eq!(marked["bug"]["report"]["on_beside"], true);
+    otto.user_key("c u t enter");
+    bar("bug:later");
+    let kept = otto.wait_for("its pictures", |_| {
+        let task = std::fs::read_dir(root.join("materials")).ok()?.flatten().next()?.path();
+        task.join("report.second-display.annotated.png").is_file().then_some(task)
+    });
+    assert!(kept.join("report.annotated.png").is_file() && kept.join("report.second-display.png").is_file());
+    let brief = std::fs::read_to_string(kept.join("brief.md")).unwrap();
+    assert!(brief.contains("on the second display, all of it: \"cut\""), "{brief}");
+    assert!(brief.contains("control side-rail:file-1"), "{brief}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Comment mode over ottospace's own window: a viewed file's line under the pointer is outlined
 /// as a row, ↑ widens it to the file's list, and a click takes that line alone, its text and the
 /// file's name in the brief, never in the state.
