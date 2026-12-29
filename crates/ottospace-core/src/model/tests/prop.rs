@@ -3125,7 +3125,7 @@ const MAKERS: &[Make] = &[
             Some(root) if g.rng.coin() => root.clone(),
             _ => g.name(DIRS),
         };
-        Action::ReviewHead { root, head: g.rng.below(3).to_string(), listed: g.rng.coin() }
+        Action::ReviewHead { root, head: g.rng.coin().then(|| g.rng.below(3).to_string()), listed: g.rng.coin() }
     },
     |g| {
         let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];

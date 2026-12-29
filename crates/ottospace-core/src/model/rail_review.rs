@@ -236,7 +236,14 @@ impl Model {
     /// The shell read them; none: as they were. Another commit is checked out since: the branch's change is
     /// read again.
     pub(super) fn rail_local(&mut self, root: &str, head: Option<String>, files: Option<Vec<File>>, cut: bool) {
-        let Some((change, mut files)) = self.changes.get_mut(root).zip(files) else { return };
+        let Some(mut files) = files else {
+            // Too much for git to list, say: the commit it could is seen all the same.
+            if head.is_some() {
+                self.review_head(root, head, false);
+            }
+            return;
+        };
+        let Some(change) = self.changes.get_mut(root) else { return };
         let plain = |path: &str| !path.is_empty() && path.split('/').all(crate::explorer::listable);
         files.retain(|file| plain(&file.path));
         files.sort_by(|a, b| a.path.cmp(&b.path));
@@ -797,6 +804,9 @@ mod tests {
         let (root, base) = (APP.to_string(), Some("main".to_string()));
         let asked = m.changes_asked().iter().find(|(of, ..)| *of == APP).map(|(_, bases, _)| bases.to_vec());
         let asked = asked.expect("the backdrop asks its checkout's change");
+        // As the shell does, the commit it was read at first.
+        let head = m.changes[APP].local_head.clone().or(Some("1".into()));
+        m.update(Action::ReviewHead { root: root.clone(), head, listed: true }.sent_by(Origin::System));
         let read = Action::ReviewListed { root, asked, base, files: Some(files), cut: false, head: None };
         m.update(read.sent_by(Origin::System));
     }
@@ -1717,6 +1727,24 @@ mod tests {
         assert_eq!(page(&m).1, Some("a.rs"));
     }
 
+    /// Too much uncommitted for git to list: another commit checked out is seen all the same, one not read is none.
+    #[test]
+    fn a_commit_is_seen_while_what_is_not_committed_cannot_be_listed() {
+        let mut m = reading();
+        listed(&mut m, vec![]);
+        local(&mut m, "1", vec![file("a.rs")]);
+        let look = |m: &mut Model, head: Option<&str>| {
+            let act = Act::Local { root: APP.into(), head: head.map(String::from), files: None, cut: false };
+            m.update(Action::SideRail(act).sent_by(Origin::System));
+            m.changes[APP].asking
+        };
+        let was = m.changes[APP].asking;
+        assert_eq!((look(&mut m, None), look(&mut m, Some("1"))), (was, was));
+        let again = look(&mut m, Some("2"));
+        assert_ne!(again, was, "the branch's change is read again");
+        assert_eq!((look(&mut m, Some("2")), m.changes[APP].local_files().len()), (again, 1), "once, the files kept");
+    }
+
     /// Its file is in both groups, or a comment is being typed on it: nothing of it goes before the commit is read.
     #[test]
     fn a_commit_keeps_the_open_diff_and_the_comment_typed_on_it() {
@@ -1863,7 +1891,7 @@ mod tests {
         assert!(m.changes[APP].asking > was);
         assert_eq!((m.rail_commits_asked(), m.rail_commits().len()), (None, 1));
         listed(&mut m, vec![file("a.rs")]);
-        assert!(m.rail_commits_asked().is_some());
+        assert_eq!(m.rail_commits_asked().unwrap().0.head.as_deref(), Some("1"), "to the commit the files are of");
     }
 
     /// One with no file is gone past; a strip of another diff opens the picked commit's all the same; and a
