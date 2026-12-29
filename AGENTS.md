@@ -254,10 +254,9 @@ Design note: `docs/ai/attention/plan.md`.
 - A change that touches only `docs/`, `site/`, `site-src/`, `.ottospace/`, `README.md`, `AGENTS.md`, `DEVELOPMENT.md`, `ARCHITECTURE.md` or `LICENSE` runs only
   `ci.yml`'s `check`, `duped.yml` and `pr-title.yml` on the pull request (`site-src/city-wasm/`: `site-city.yml` too), and after such a push `main-latest`
   trails `main` by docs commits.
-- `check` and `duped` are required on `main`: they run on every pull request, never behind a path filter (a
-  skipped workflow blocks the merge for good), and no other workflow's job takes their names.
-- `ci.yml` and `duped.yml` also run on `merge_group` (the merge queue), with no path filter: the
-  queue tests every pull request, on Linux only (`check`). Its ref (`gh-readonly-queue/...`) is its
+- `check` and `duped` are required on `main`: `ci.yml` and `duped.yml` run on every pull request and on
+  `merge_group` (the merge queue, Linux only), never behind a path filter (a skipped workflow blocks the
+  merge for good), and no other workflow's job takes their names. A merge group's ref (`gh-readonly-queue/...`) is its
   own concurrency group; it saves no cache. A label-gated workflow (`build-web`, `bench`, `e2e`, `hero`)
   skips its jobs without the label, before a runner is taken; a skipped job is not a failure.
 - `.github/workflows/windows.yml`, on pushes to `main` and by hand, on `windows-latest`: `cargo test`
