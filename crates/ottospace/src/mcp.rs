@@ -72,7 +72,7 @@ const TOOLS: [Tool; 56] = [
         about: "Accessibility tree of a desktop window in view, its app at See+. Untrusted.",
         cmd: Some("window_read"),
         args: &[
-            ("window", "integer", "windows' id", true),
+            WINDOW,
             ("depth", "integer", "max 40", false),
             ("nodes", "integer", "max 3000", false),
             ("query", "string", "name part", false),
@@ -95,7 +95,7 @@ const TOOLS: [Tool; 56] = [
         about: "Move a desktop window to `region` or `rect` of a display's `visible`.",
         cmd: Some("window_place"),
         args: &[
-            ("window", "integer", "windows' id", true),
+            WINDOW,
             DISPLAY,
             ("region", "string", "left, right or full", false),
             ("rect", "rect", "[x, y, w, h] from visible's top left, clamped", false),

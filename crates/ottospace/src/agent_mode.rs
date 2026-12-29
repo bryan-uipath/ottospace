@@ -1641,6 +1641,9 @@ impl Workspace {
         }
         let acts = |pane: &PaneId| self.model.agent.panes.get(pane).is_some_and(|grant| grant.level >= Level::Act);
         self.looks.refs.retain(|(pane, _), _| acts(pane));
+        let desktop = self.model.desktop().windows();
+        let acts = |id: u32| desktop.iter().any(|w| w.id == id && self.model.desktop_level(&w.app) >= Level::Act);
+        self.looks.window_refs.retain(|(id, _), _| acts(*id));
         self.gate_app_acts();
         let gone: Vec<(PaneId, TaskId)> =
             self.looks.folders.keys().filter(|(pane, task)| !self.may_look(*pane, *task)).copied().collect();

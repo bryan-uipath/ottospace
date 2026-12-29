@@ -2871,12 +2871,17 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     // At See and act: refused while the user is in the window; once they are in another app, pressed where it
     // is, its cursor's panel over it, and nothing comes forward.
     std::fs::write(home.join("settings.json"), settings("act").to_string()).expect("write settings");
-    fn checkbox(node: &Value) -> Option<u64> {
-        let own = (node["title"] == "Canary press").then(|| node["ref"].as_u64()).flatten();
-        own.or_else(|| node["children"].as_array()?.iter().find_map(checkbox))
-    }
-    let find = || act(json!({"cmd": "window_read", "window": window, "query": "Canary press", "pass": pass}));
-    let on = wait_for("its checkbox's ref", || checkbox(&find()["captured"]["tree"]));
+    let find = |node: &Value, hit: &dyn Fn(&Value) -> bool| -> Option<u64> {
+        fn walk(node: &Value, hit: &dyn Fn(&Value) -> bool) -> Option<u64> {
+            if hit(node) {
+                return node["ref"].as_u64();
+            }
+            node["children"].as_array()?.iter().find_map(|child| walk(child, hit))
+        }
+        walk(node, hit)
+    };
+    let read = || act(json!({"cmd": "window_read", "window": window, "query": "Canary press", "pass": pass}));
+    let on = wait_for("its checkbox's ref", || find(&read()["captured"]["tree"], &|n| n["title"] == "Canary press"));
     let press =
         || act(json!({"cmd": "window_press", "window": window, "ref": on, "status": "Trying it", "pass": pass}));
     let user_in =
@@ -2939,15 +2944,6 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let children = tree["captured"]["tree"]["children"].as_array().cloned().unwrap_or_default();
     assert!(children.iter().any(|node| node["title"] == "Canary button"), "{tree}");
     // At See and act the task presses "Canary press" and sets the field by their refs: no keyboard taken.
-    let find = |node: &Value, hit: &dyn Fn(&Value) -> bool| -> Option<u64> {
-        fn walk(node: &Value, hit: &dyn Fn(&Value) -> bool) -> Option<u64> {
-            if hit(node) {
-                return node["ref"].as_u64();
-            }
-            node["children"].as_array()?.iter().find_map(|child| walk(child, hit))
-        }
-        walk(node, hit)
-    };
     let window = &tree["captured"]["tree"];
     let check =
         find(window, &|n| n["title"] == "Canary press").unwrap_or_else(|| panic!("a ref on the checkbox: {tree}"));

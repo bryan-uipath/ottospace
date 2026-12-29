@@ -395,11 +395,12 @@ impl Workspace {
         self.looks.window_acting.insert(id, gate.clone());
         let (at, typed) = (target.at, value.clone());
         let (usable, displays) = (self.usable_displays(), self.model.display_areas());
+        let (skip, _) = self.desktop_skip_titled();
         let acted = cx.background_executor().spawn(async move {
             let act = value.as_deref().map_or(ax_press::Act::Press, ax_press::Act::Set);
             // Finding the control took a moment: the screen is asked again, last.
             let still = |now: Frame| {
-                let front = ottospace_mac::on_screen::front_window(&[]).map(|w| (w.id, w.pid, w.frame));
+                let front = ottospace_mac::on_screen::front_window(&skip).map(|w| (w.id, w.pid, w.frame));
                 let shows = |seen: desktop::Seen| {
                     let at = Frame { x: now.x - seen.frame.x, y: now.y - seen.frame.y, ..now };
                     !front.is_some_and(|front| desktop::users(front, (id, pid, seen.frame)))
