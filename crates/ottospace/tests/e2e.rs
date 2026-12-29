@@ -28423,6 +28423,9 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     // The dot's list opens on a click, and shuts again.
     otto.user_click(at(to_dot(), 0.5, 0.5));
     otto.wait_for("its list", |o| (chat(o)["context"]["open"] == true).then_some(()));
+    // As wide as its pane at most, and short enough to leave the message box: past that it scrolls.
+    let list = otto.control("chat-context-list:1");
+    assert!(list[0] + list[2] <= body[0] + body[2] && list[3] <= 241., "{list:?} in {body:?}");
     // Never over a menu of the foot's, however short: gone while it is open, then back.
     let drawn = |o: &Otto| o.controls().iter().any(|(id, _)| id == "chat-context:1");
     assert!(drawn(&otto));

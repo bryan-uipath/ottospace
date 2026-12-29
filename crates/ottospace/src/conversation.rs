@@ -1419,10 +1419,13 @@ impl Workspace {
             let routine = added
                 .authoring
                 .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
-            let rows = div().flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
+            // No taller than this: past it the list scrolls, and never covers the message box.
+            let rows = div().id("chat-context-list").relative().w_full().min_w_0().max_h(px(240.)).overflow_y_scroll();
+            let rows = rows.child(self.controls.mark(format!("chat-context-list:{key}")));
+            let rows = rows.flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
             rows.children(brief).children(skills).children(folder).children(routine)
         });
-        div().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
+        div().w_full().min_w_0().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
     }
 
     pub(crate) fn toggle_row(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
