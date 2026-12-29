@@ -117,7 +117,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘T | New tab in the focused pane, empty: ⌘E picks what goes in it; what the pane showed is kept behind it. On Welcome: a new, empty workspace |
 | ⌘1 … ⌘9 | Select a tab of the focused pane |
 | ⌘⇧] / ⌘⇧[ or ⌃Tab / ⌃⇧Tab | Next / previous tab of the focused pane |
-| ⌃- / ⌃= (or ⌃+, ⌃⇧-) | Back / forward through the spaces visited, as a browser's history: the last 10, closed ones dropped. Go Back, Go Forward in the palette. ‹ on the top row goes back; a right click or a hold lists them, nearest first; › beside it goes forward |
+| ⌃- / ⌃= (or ⌃+, ⌃⇧-) | Back / forward through the spaces visited, as a browser's history: the last 10, closed ones dropped. In a file a definition led to (F12), ⌃- goes back to where it was asked first. Go Back, Go Forward in the palette. ‹ on the top row goes back; a right click or a hold lists them, nearest first; › beside it goes forward |
 | ⌘⌃W | Hide the selected task: it leaves the top row and nothing in it stops; its row in Tasks, or go-to (⌘P), opens it again. On a workspace: close it, Undo on a toast for six seconds. Not Home |
 | ⌘⇧W | Close the tab and its panes |
 | ⌘⇧\\ | Zoom out to every tab of the workspace or task on show, as tiles on a grid; again, or Esc, back to the tab you came from. Arrows or H J K L select a tile, ↵ or a click goes into it. See [Zoom out](#zoom-out) |
@@ -1490,6 +1490,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   own server's, whose `tsc` you name in `editor.language_servers`. It runs as you, so the first time in a repository it
   asks: ↵ turns it on there, for its worktrees too (`language_repos`). It starts with a file of that repository, ends
   five minutes after the last closes, and two run at most. Design: `docs/ai/language-support/plan.md`.
+- **Where a word is defined** (the same flag and server): F12, vim's `gd`, or a ⌘-click on it. In another file, that opens as
+  a tab in this one's place, or is gone to if this tab shows it already. ⌃- comes back while you are in the file it led to;
+  vim's ⌃O too, from the line it led to or with no jump left in the file. The answer moves nothing once the caret has moved.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
   `crontab -e`, or ⌃G in an agent's CLI, run in one of Taloplex's terminals. A terminal opened with the flag on
   has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your
@@ -2088,7 +2091,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in Taloplex's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed (design: docs/ai/full-speed.md) |
-| `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is (vim's `K` too), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first hover there (design: docs/ai/language-support/plan.md) |
+| `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is (vim's `K` too) and where it is defined (F12, `gd`, ⌘-click), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the

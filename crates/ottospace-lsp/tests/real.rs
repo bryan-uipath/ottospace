@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ottospace_lsp::client::{Event, address, hover_text};
+use ottospace_lsp::client::{Event, address, definition, hover_text};
 use ottospace_lsp::known::{Known, RUST, TYPESCRIPT};
 use ottospace_lsp::position::position;
 use ottospace_lsp::server::Server;
@@ -33,9 +33,22 @@ impl Drop for Project {
     }
 }
 
-/// Edits `file` to `text`, then hovers `word` until the answer has `want`: a server answers with
-/// nothing while it still reads the project.
+/// Edits `file` to `text`, then hovers `word` until the answer has `want`.
 fn hovers(known: &Known, program: &str, project: &Project, file: &str, text: &str, word: &str, want: &str) {
+    let has = |hover: &Value| hover_text(hover).is_some_and(|text| text.starts_with("```") && text.contains(want));
+    asks(known, program, project, [file, text, word], "textDocument/hover", has);
+}
+
+/// Edits `file` to `text`, then asks `method` of `word` until the answer is `right`: a server answers with
+/// nothing while it still reads the project.
+fn asks(
+    known: &Known,
+    program: &str,
+    project: &Project,
+    [file, text, word]: [&str; 3],
+    method: &str,
+    right: impl Fn(&Value) -> bool,
+) {
     let program = std::env::var(program).unwrap_or_else(|_| panic!("name the server's program in {program}"));
     let mut command = Command::new(program);
     command.args(known.args).current_dir(&project.0);
@@ -50,18 +63,18 @@ fn hovers(known: &Known, program: &str, project: &Project, file: &str, text: &st
     let place = json!({ "line": at.line, "character": at.character });
     loop {
         let params = json!({ "textDocument": { "uri": address(&file) }, "position": place });
-        let asked = server.ask("textDocument/hover", params).unwrap();
-        let hover: Value = loop {
+        let asked = server.ask(method, params).unwrap();
+        let answer: Value = loop {
             match next() {
                 Event::Answer { id, result } if id == asked => break result.unwrap_or_default(),
                 Event::Exited { stderr, .. } => panic!("it ended: {}", stderr.text()),
                 _ => {}
             }
         };
-        if hover_text(&hover).is_some_and(|text| text.starts_with("```") && text.contains(want)) {
+        if right(&answer) {
             break;
         }
-        assert!(Instant::now() < until, "last hover: {hover}");
+        assert!(Instant::now() < until, "last answer: {answer}");
         std::thread::sleep(Duration::from_millis(100));
     }
     server.stop();
@@ -74,6 +87,19 @@ fn typescript_hovers_text_that_is_not_saved() {
     let project = Project::new("ts", &[("tsconfig.json", "{}"), ("a.ts", "export {};\n")]);
     let text = "export {};\nconst é = '😀'; const count = [1].length;\n";
     hovers(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, "a.ts", text, "count", "const count: number");
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7"]
+fn typescript_says_where_a_word_is_defined() {
+    let files = [("tsconfig.json", "{}"), ("a.ts", ""), ("b c.ts", "// é\nexport const tide = 1;\n")];
+    let project = Project::new("ts-definition", &files);
+    let there = project.0.join("b c.ts");
+    let right = |answer: &Value| {
+        definition(answer).is_some_and(|(path, at)| (path == there) && (at.line, at.character) == (1, 13))
+    };
+    let text = "import * as b from './b c';\nb.tide;\n";
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide;"], "textDocument/definition", right);
 }
 
 #[test]

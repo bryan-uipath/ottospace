@@ -8,13 +8,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use gpui::{AnyElement, Context, Corner, MouseDownEvent, Window, anchored, div, point, prelude::*, px};
 use ottospace_core::model::Origin;
-use ottospace_core::model::language::{Place, Revision, Shows, Step, Wanted};
+use ottospace_core::model::language::{Place, Revision, Shows, Spot, Step, Want, Wanted};
 use ottospace_core::settings::expand_home;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
-use ottospace_lsp::client::{Event, address, hover_text};
+use ottospace_lsp::client::{Event, address, definition, hover_text};
 use ottospace_lsp::known::TYPESCRIPT;
-use ottospace_lsp::position::position;
+use ottospace_lsp::position::{Encoding, position};
 use ottospace_lsp::server::Server;
 use serde_json::json;
 
@@ -34,7 +34,7 @@ struct Running {
     /// What it has open.
     files: BTreeMap<String, Revision>,
     /// The question it is on: its number for it, and the model's.
-    asked: Option<(u64, u64)>,
+    asked: Option<(u64, u64, Want)>,
     /// Why it cannot be spoken to, said once it has ended.
     broken: Option<String>,
 }
@@ -42,6 +42,7 @@ struct Running {
 /// A question held until its server is ready.
 struct Question {
     ask: u64,
+    want: Want,
     repo: String,
     file: String,
     byte: usize,
@@ -70,6 +71,15 @@ fn place(file: &str) -> Option<Place> {
     let repo = common.as_deref().and_then(Path::parent).unwrap_or(&checkout);
     let text = |path: &Path| path.to_string_lossy().into_owned();
     Some(Place { repo: text(repo), checkout: text(&checkout) })
+}
+
+/// The place a definition's answer names.
+fn spot(answer: &serde_json::Value, utf16: bool) -> Option<Spot> {
+    let (file, at) = definition(answer)?;
+    let [line, column] = [at.line, at.character].map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    // As a viewer's: one through a link is of the same file.
+    let file = file.canonicalize().unwrap_or(file);
+    Some(Spot { file: file.to_str()?.to_string(), line, column, utf16 })
 }
 
 impl Running {
@@ -121,7 +131,11 @@ impl Running {
             "textDocument": { "uri": address(Path::new(&question.file)) },
             "position": { "line": at.line, "character": at.character },
         });
-        self.asked = self.server.ask("textDocument/hover", params).map(|id| (id, question.ask));
+        let method = match question.want {
+            Want::Hover => "textDocument/hover",
+            Want::Definition => "textDocument/definition",
+        };
+        self.asked = self.server.ask(method, params).map(|id| (id, question.ask, question.want));
         self.asked.is_some()
     }
 }
@@ -137,9 +151,9 @@ impl Workspace {
                     ottospace_mac::wake::post();
                 });
             }
-            Effect::LanguageAsk { ask, repo, file, byte } => {
+            Effect::LanguageAsk { ask, want, repo, file, byte } => {
                 let (repo, file) = (repo.clone(), file.clone());
-                self.languages.held = Some(Question { ask: *ask, repo, file, byte: *byte });
+                self.languages.held = Some(Question { ask: *ask, want: *want, repo, file, byte: *byte });
             }
             _ => {}
         }
@@ -181,9 +195,13 @@ impl Workspace {
             while let Ok(event) = running.server.events().try_recv() {
                 match event {
                     Event::Answer { id, result } => {
-                        let Some((_, ask)) = running.asked.take_if(|(asked, _)| *asked == id) else { continue };
-                        let said = result.map(|said| hover_text(&said)).map_err(|why| why.text().to_string());
-                        steps.push(Step::Answer { ask, said });
+                        let Some((_, ask, want)) = running.asked.take_if(|(asked, ..)| *asked == id) else { continue };
+                        let result = result.map_err(|why| why.text().to_string());
+                        let utf16 = running.server.encoding() == Some(Encoding::Utf16);
+                        steps.push(match want {
+                            Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
+                            Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
+                        });
                     }
                     Event::Broken(why) => running.broken = Some(why.text().to_string()),
                     Event::Exited { code, stderr, .. } => {
@@ -222,6 +240,7 @@ impl Workspace {
             Shows::Setup => words("Name TypeScript 7's `tsc` in settings: editor.language_servers.typescript.".into()),
             Shows::NoRepo => words("This file is in no repository: a server starts only in one you turned on.".into()),
             Shows::Placing | Shows::Waiting => words("Asking TypeScript…".into()),
+            Shows::Nothing if hover.want == Want::Definition => words("No definition found.".into()),
             Shows::Nothing => words("Nothing is known here.".into()),
             Shows::Failed(why) => words(format!("TypeScript's server: {}", clean(why))),
             Shows::Trust { repo } => {

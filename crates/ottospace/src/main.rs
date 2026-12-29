@@ -2863,6 +2863,12 @@ impl Workspace {
     /// `origin`: who sent the action. The person's own keys and clicks pass `self.input`.
     /// ⌃- / ⌃=: back or forward a space. With nowhere to go the key goes on: a terminal's ⌃- is undo.
     fn go_history(&mut self, steps: i32, window: &Window, cx: &mut Context<Self>) {
+        // From a definition gone to: back to where it was asked first.
+        if steps == -1 && self.model.language_back() {
+            let back = ottospace_core::model::language::Step::Back;
+            self.dispatch(Action::Language(back), self.input, window, cx);
+            return;
+        }
         if self.model.history_target(steps).is_none() {
             return cx.propagate();
         }

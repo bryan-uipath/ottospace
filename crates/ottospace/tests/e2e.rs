@@ -33477,6 +33477,62 @@ fn a_word_is_explained_by_the_users_language_server() {
     });
 }
 
+/// A word's definition (`language`): ⌘-click and F12 go to it, in a file not open yet too, the caret on it and
+/// in sight; ⌃- comes back. A client's F12 asks nothing.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_words_definition_is_gone_to_and_back_from() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let home = user_folder("definition", "{}");
+    std::fs::create_dir_all(home.join("harbour/.git")).unwrap();
+    let repo = home.join("harbour").canonicalize().unwrap();
+    let settings = json!({
+        "restore_layout": false,
+        "editor": {"language_servers": {"typescript": tsc}},
+        "language_repos": [repo],
+    });
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    let (file, far) = (repo.join("sail.ts"), repo.join("tides.ts"));
+    std::fs::write(&file, "sail(tide);\nfunction sail() {}\n").unwrap();
+    std::fs::write(&far, format!("{}const tide = 1;\n{}", "// é\n".repeat(200), "// é\n".repeat(200))).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
+    let (otto, _) = editor_viewer_with("definition", &file, 2, &env);
+    // The focused viewer and its caret.
+    let caret = |o: &Otto| {
+        let state = o.call(json!({"cmd": "state"}));
+        let pane = state["state"]["focused"].as_u64().unwrap();
+        (pane, view(&state, pane)["cursor"].as_u64())
+    };
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "f12"}).to_string())["ok"], false, "a client's");
+    otto.user_key("f12");
+    otto.wait_for("the caret at `sail`", |o| (caret(o) == (2, Some(21))).then_some(()));
+    otto.user_key("ctrl--");
+    assert_eq!(caret(&otto), (2, Some(0)));
+    // A ⌘-click on `tide`, in another file, far down it.
+    let drawn = otto.drawn();
+    let (lines, first) = (rect(&drawn["viewers"]["2"]["lines_rect"]), rect(&drawn["viewers"]["2"]["caret_rect"]));
+    assert!(first[0] > lines[0]);
+    // The editor's letters are 12 points: narrower than a terminal's `cell`.
+    let cell = 7.22;
+    let click = |action: &str| {
+        let [x, y] = [first[0] + cell * 6.5, first[1] + first[3] / 2.];
+        otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "modifiers": ["cmd"], "as": "user"}));
+    };
+    // The keyboard in the terminal beside, where no caret is drawn in the editor.
+    otto.call(json!({"cmd": "focus", "pane": 1}));
+    click("down");
+    click("up");
+    let at = 200 * "// é\n".len() as u64 + 6;
+    let there = otto.wait_for("the other file's `tide`", |o| Some(caret(o)).filter(|(_, at_)| *at_ == Some(at)));
+    assert_ne!(there.0, 2);
+    otto.wait_for("the caret in sight", |o| {
+        let v = o.drawn()["viewers"][there.0.to_string()].clone();
+        rect_opt(&v["caret_rect"]).zip(rect_opt(&v["lines_rect"])).filter(|(at, lines)| rect_inside(*at, *lines))
+    });
+    otto.user_key("ctrl--");
+    assert_eq!(caret(&otto), (2, Some(6)), "on the character clicked");
+}
+
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with
 /// counts land in sight; `i` types behind a bar, Esc back; `v` selects both ends; `/` searches. A
 /// client's letter moves nothing.
