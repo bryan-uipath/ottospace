@@ -199,6 +199,7 @@ impl World {
         c.env("AGENTS_FAKES", agents).env("OTTOSPACE_SIGN_IN", self.dir.0.join("fake/sign-in.json"));
         // A sign-in in the worker's own environment: never passed on to a job.
         c.env("CLAUDE_CODE_OAUTH_TOKEN", "parent-token").env("ANTHROPIC_API_KEY", "parent-key");
+        c.env("OPENAI_API_KEY", "parent-key-codex");
         if self.kids {
             c.env("FAKE_KIDS", "1").env("FAKE_SHED", "1");
         }
@@ -781,7 +782,7 @@ fn full_access_asks_nothing_and_needs_no_repository() {
 fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
     let (mut w, conn) = World::started("auto", 3_600_000, false);
     let access = |w: &World, args: &[&str]| w.command(&[&["access"], args].concat()).output().unwrap().status.success();
-    assert!(!access(&w, &["auto", "codex"]) && !access(&w, &["auto", "nobody"]));
+    assert!(!access(&w, &["auto", "nobody"]));
     assert!(access(&w, &["auto", "claude"]));
     drop(conn);
     let mut conn = w.accept();
@@ -829,6 +830,98 @@ fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
     drop(conn);
     let mut conn = w.accept();
     conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j3"), 10);
+}
+
+/// Codex runs on the worker's own sign-in and an empty config, its thread held to its level: each file of a
+/// patch is decided, and a session it named itself is the one resumed.
+#[cfg(unix)]
+#[test]
+fn codex_runs_held_to_its_level_and_goes_on_with_its_own_session() {
+    let (w, mut conn) = World::started("codex", 3_600_000, false);
+    let start = |job: &str, rev| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "codex".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: rev,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    let ended =
+        |conn: &mut Conn, job: &str| conn.until(|m| matches!(m, ToMain::Exited { job: j, .. } if j.0 == job), 10);
+    // Signed out: said, never run on the user's own sign-in.
+    conn.send(&start("j0", 1));
+    ended(&mut conn, "j0");
+    assert!(!w.dir.0.join("fake/codex_home").exists());
+
+    let own = w.home().join("worker/runners/codex");
+    std::fs::write(own.join("auth.json"), "{}").unwrap();
+    // What a job with full access could leave for the next.
+    std::fs::write(own.join("config.toml"), "approval_policy = \"never\"").unwrap();
+    std::fs::create_dir_all(own.join("rules")).unwrap();
+    std::fs::write(own.join("rules/default.rules"), "prefix_rule(pattern=[\"rm\"], decision=\"allow\")").unwrap();
+    let fx = w.dir.0.join("fixtures/codex");
+    std::fs::create_dir_all(&fx).unwrap();
+    let write = |name: &str, lines: &[serde_json::Value]| {
+        let lines: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(fx.join(name), lines).unwrap();
+    };
+    let opened = |approval: &str| {
+        serde_json::json!({"id": 1, "result": {"thread": {"id": SESSION}, "model": "m", "approvalPolicy": approval,
+            "approvalsReviewer": "user", "sandbox": {"type": "workspaceWrite", "writableRoots": [],
+            "networkAccess": false, "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}}})
+    };
+    let patch = |id: u32, path: &str| {
+        let item = format!("i{id}");
+        [
+            serde_json::json!({"method": "item/started", "params": {"threadId": SESSION, "turnId": "t", "item": {
+                "type": "fileChange", "id": item, "status": "inProgress",
+                "changes": [{"path": path, "kind": {"type": "add"}, "diff": "hi"}]}}}),
+            serde_json::json!({"id": 70 + id, "method": "item/fileChange/requestApproval", "params": {
+                "itemId": item, "threadId": SESSION, "turnId": "t", "startedAtMs": 1}}),
+        ]
+    };
+    let turn = serde_json::json!({"id": 2, "result": {"turn": {"id": "t"}}});
+    let (outside, inside) = (patch(1, OUTSIDE), patch(2, w.work.join("a.txt").to_str().unwrap()));
+    write("turn1.jsonl", &[&[turn], &outside[..], &inside[..]].concat());
+    // A thread not opened as asked runs no turn.
+    write("thread.jsonl", &[opened("never")]);
+    conn.send(&start("j1", 1));
+    conn.until(|m| matches!(m, ToMain::Ev { event: Event::TurnFinished { .. }, .. }), 10);
+    let sent = || std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap();
+    assert!(!sent().contains("turn/start"), "{}", sent());
+
+    write("thread.jsonl", &[opened("untrusted")]);
+    conn.send(&start("j2", 1));
+    conn.until(|m| matches!(m, ToMain::Ev { event: Event::AutoDenied { .. }, .. }), 10);
+    let asked = conn.until(|m| matches!(m, ToMain::Pending { pending, .. } if !pending.is_empty()), 10);
+    let Some(ToMain::Pending { pending, .. }) = asked.last() else { unreachable!() };
+    assert!(pending.len() == 1 && pending[0].detail.contains("a.txt"), "{pending:?}");
+    let last = sent().lines().rfind(|l| l.contains("thread/start")).unwrap().to_string();
+    let params = serde_json::from_str::<serde_json::Value>(&last).unwrap()["params"].clone();
+    assert_eq!(
+        (params["approvalPolicy"].as_str(), params["sandbox"].as_str()),
+        (Some("untrusted"), Some("workspace-write"))
+    );
+    assert_eq!(params["config"]["projects"][w.work.to_str().unwrap()]["trust_level"], "untrusted");
+    let read = |name: &str| std::fs::read_to_string(w.dir.0.join("fake").join(name)).unwrap();
+    assert_eq!((read("codex_home").as_str(), read("codex_holds").as_str()), (own.to_str().unwrap(), "auth.json\n"));
+    assert!(!read("child_env").contains("parent-key-codex"), "no sign-in of the worker's environment");
+
+    conn.send(&ToWorker::Stop { job: JobId("j2".into()) });
+    ended(&mut conn, "j2");
+    conn.send(&ToWorker::Resume { job: JobId("j2".into()) });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sent().contains("thread/resume") {
+        assert!(Instant::now() < deadline, "resumed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let resumed = sent().lines().rfind(|l| l.contains("thread/resume")).unwrap().to_string();
+    assert!(resumed.contains(SESSION) && resumed.contains("\"approvalPolicy\":\"untrusted\""), "{resumed}");
 }
 
 /// The user's variables reach a task begun after them, by its environment alone: never a listing or the log.

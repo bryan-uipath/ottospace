@@ -2604,6 +2604,11 @@ every task there. The row then asks which, and says what each means:
 | Auto | Claude's own auto mode: it runs what it judges safe; what it still asks comes to you. No folder holds it: such a command reaches all the account can |
 | Full access | any command, any file and the machine's sign-ins, unasked: it can install tools and clone what it needs. For a machine kept for agents |
 
+Codex's own line there (**Codex's access…**) says the same of Codex, whose Auto is narrower: its sandbox lets it read any file and write
+in its task's folder alone, with no network; more than that, a commit too, comes to you. Codex there signs in once, by a code:
+`~/.local/share/ottospace/ottospace-worker login codex` in **Open terminal**; your own Codex sign-in there is not used. One runner's
+Full access reaches the other's sign-in: they share the account.
+
 A question an agent has is still asked. With full access a task needs no repository: `%atlas check the disk` starts in the
 machine's home folder, `%atlas fix it >app` in `app`. Only you change it, here or there (`ottospace-worker access
 ask|auto|full`), never an agent; less than it had stops the tasks running there. With Auto or Full access an agent can read all that machine

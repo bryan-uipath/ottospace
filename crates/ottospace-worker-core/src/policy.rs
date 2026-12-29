@@ -27,6 +27,9 @@ pub const SHELL_HERE: &str = "shell: each command asked here";
 pub const FULL: &str = "FULL ACCESS: does anything this account can, unasked";
 /// With `Access::Auto`: no folder holds what it runs.
 pub const AUTO: &str = "AUTO: runs what it judges safe unasked, in any folder of this account";
+/// Codex's: its sandbox holds what it writes.
+pub const AUTO_HELD: &str =
+    "AUTO: reads any file and writes in its task's folder, agents' instructions there too, unasked, with no network";
 /// The one runner a worker had before levels: a policy saved with `full` alone gave it to that one.
 const FIRST: &str = "claude";
 
@@ -445,6 +448,7 @@ impl Policy {
         let runners = ottospace_core::runner::RunnerId::ALL.map(|r| r.name());
         let given = runners.iter().filter_map(|r| match self.level(r) {
             Access::Ask => None,
+            Access::Auto if *r == "codex" => Some(format!("{r}: {AUTO_HELD}")),
             Access::Auto => Some(format!("{r}: {AUTO}")),
             Access::Full => Some(format!("{r}: {FULL}")),
         });
@@ -734,7 +738,7 @@ mod tests {
             p.decide(&request, main, Host::default())
         };
         assert_eq!((start(&p, "claude"), start(&p, "codex")), (Decision::Allow, Decision::Deny(Why::Alias)));
-        assert_eq!(p.lines()[..2], [format!("claude: {FULL}"), format!("codex: {AUTO}")]);
+        assert_eq!(p.lines()[..2], [format!("claude: {FULL}"), format!("codex: {AUTO_HELD}")]);
         // The last to have all of it takes the home folder with it.
         p.set_level("claude", Access::Ask, home());
         assert_eq!((p.level("claude"), p.level("codex"), &p.full), (Access::Ask, Access::Auto, &None));

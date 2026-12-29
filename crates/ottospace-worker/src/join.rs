@@ -118,7 +118,7 @@ pub(crate) fn whole() -> Result<Folder, String> {
 pub(crate) fn access(home: &Home, to: &str, name: &str) -> Result<(), String> {
     let level = Access::named(to).ok_or("access is ask, auto or full")?;
     let runner = crate::run::runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
-    if level == Access::Auto && runner.spec().confined.is_none_or(|c| c.auto.is_none()) {
+    if level == Access::Auto && runner.spec().confined.is_none_or(|c| !c.has_auto()) {
         return Err(format!("{name} has no auto mode here"));
     }
     let mut policy = control::current(home)?;
