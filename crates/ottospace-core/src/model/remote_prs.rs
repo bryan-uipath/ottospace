@@ -276,6 +276,16 @@ mod tests {
         assert_ne!(topic(&m), read);
     }
 
+    /// The phone's page looks a pull request's checks up by the words `GET prs` gives.
+    #[test]
+    fn the_phones_page_knows_each_word_for_checks() {
+        let page = include_str!("../../../ottospace-remote/src/page/app.js");
+        for state in [CheckState::Passing, CheckState::Failing, CheckState::Pending] {
+            let word = serde_json::to_value(state).unwrap();
+            assert!(page.contains(&format!("['{}', ['Checks ", word.as_str().unwrap())), "{word}");
+        }
+    }
+
     #[test]
     fn an_open_one_only_its_branch_read_found_is_left_out_and_a_forks_names_are_cleaned() {
         let mut m = listed();

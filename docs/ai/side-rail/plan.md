@@ -177,7 +177,7 @@ diff beside them, in one column as ottospace's own diffs.
 | PR | What | State |
 |---|---|---|
 | 1. Reading | A changed file or lit building opens its diff there. The map has ✕ (hide) and Expand; hidden, a City button beside Tree and List brings it back. Tree first. Both remembered | Building |
-| 2. Keys and the beam | `j`/`k`, Space (read, next), `t`, Esc; "changed since you read it"; held when the workspace changes, with Switch or Stay; the beam from the building to its diff | Next |
+| 2. Keys and the beam | `j`/`k`, Space (read, next) and Esc: built. `t`; "changed since you read it"; held when the workspace changes, with Switch or Stay; the beam from the building to its diff | Next |
 | 3. Comments and threads | A line's comment to its agent or the pull request; replies; resolve | |
 | 4. Sign off | Submit from there: Comment, Approve or Request changes, with a note on the whole change | |
 

@@ -39,6 +39,9 @@
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"settle":2500}
 {"shot":"diff"}
+{"cmd":"key","keys":"space","as":"user"}
+{"settle":2500}
+{"shot":"space"}
 {"cmd":"key","keys":"escape","as":"user"}
 {"until":"rail_review.page","is":"city"}
 {"cmd":"key","keys":"escape","as":"user"}

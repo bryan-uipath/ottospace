@@ -43,6 +43,8 @@ pub enum Step {
     Row { down: bool },
     /// ↵ there: the row's file or folder opens.
     RowOpen,
+    /// Space there: the row's file, or every file of its folder, read; or no longer.
+    RowDone,
     /// The list of worktrees and repositories (`rail_places`), open or closed.
     Places { on: bool },
     /// Another checkout there: one of that list.
@@ -462,15 +464,20 @@ impl Model {
         trees_of(files).into_iter().flat_map(|(_, lines)| lines).filter_map(at).collect()
     }
 
-    /// The file after the open one not read yet, or with none open the first with lines: most likely the next.
+    /// The file after the open one not read yet, round from the end to the start, or with none open the first with
+    /// lines: most likely the next.
     pub fn rail_next(&self) -> Option<(Area, &str)> {
         let (open, (root, files)) = (self.rail_open(), self.rail_change()?);
-        let order = self.rail_order(&files).into_iter().map(|at| files[at]);
-        let after =
-            order.skip_while(|(area, file)| open.is_some_and(|open| (*area, &file.path) != (open.area, &open.path)));
-        let mut after = after.skip(usize::from(open.is_some()));
+        let mut order: Vec<_> = self.rail_order(&files).into_iter().map(|at| files[at]).collect();
+        // One no longer of the change: from the first.
+        let here = |(area, file): &(Area, &File)| open.is_some_and(|of| (*area, &file.path) == (of.area, &of.path));
+        if let Some(at) = order.iter().position(here) {
+            order.rotate_left(at);
+            order.remove(0);
+        }
         let lines = |file: &File| open.is_some() || !file.binary && file.added + file.removed > 0;
-        after
+        order
+            .into_iter()
             .find(|(area, file)| lines(file) && !self.done.contains(&Self::rail_tick(root, *area, file)))
             .map(|(area, file)| (area, file.path.as_str()))
     }
@@ -494,6 +501,26 @@ impl Model {
     fn rail_shown_tick(&self) -> Option<Done> {
         let open = self.rail_open()?;
         Some((open.root.clone(), open.area, open.path.clone(), open.seen.clone()?))
+    }
+
+    /// The same, while its rows are the change as listed now: moved since, they are read again first.
+    fn rail_shown_now(&self) -> Option<Done> {
+        self.rail_shown_tick().filter(|(_, area, path, seen)| self.rail_seen(*area, path) == *seen)
+    }
+
+    /// Space in the open diff: its file is read, and on to the next not read yet (`rail_next`). It never clears one.
+    /// Not drawn yet, or not as listed now: it waits. Its change gone, or one strip's commits alone: on, nothing read.
+    pub(super) fn rail_reads_on(&mut self) {
+        let Some((open, view)) = self.rail_open().zip(self.viewer(RAIL)) else { return };
+        let whole = self.rail_base(open.area, &open.path);
+        if whole.is_some() && (open.pinned.is_none() || view.base == whole) {
+            let drawn = !matches!(view.read, Read::Reading | Read::Unreadable | Read::Missing);
+            let Some(tick) = self.rail_shown_now().filter(|_| drawn) else { return };
+            self.done.insert(tick);
+        }
+        if let Some((area, path)) = self.rail_next().map(|(area, path)| (area, path.to_string())) {
+            self.rail_file(area, &path, None);
+        }
     }
 
     /// The open diff, as drawn, is read.
@@ -734,6 +761,7 @@ impl Model {
             Step::Rows { on: false } => self.rail_rows_clicked(),
             Step::Row { down } => self.rail_row_move(down),
             Step::RowOpen => self.rail_row_open(effects),
+            Step::RowDone => self.rail_row_done(effects),
             Step::Folder { path, local } => {
                 let known = |line: &Line| matches!(line, Line::Folder { path: of, local: group, .. } if (of, *group) == (&path, local));
                 if self.rail_lines().iter().any(known) {
@@ -757,9 +785,7 @@ impl Model {
                 }
             }
             Step::DoneShown => {
-                // Its change moved, the rows drawn are not it: they are read again.
-                let tick = self.rail_shown_tick().filter(|(_, area, path, seen)| self.rail_seen(*area, path) == *seen);
-                if let Some(tick) = tick {
+                if let Some(tick) = self.rail_shown_now() {
                     self.turn_done(tick);
                 }
             }
@@ -1604,6 +1630,77 @@ mod tests {
         listed(&mut m, vec![File { seen: "2".into(), ..file(id) }]);
         step(&mut m, Step::DoneShown);
         assert_eq!((m.rail_shown_done(), m.rail_done()), (false, 0));
+    }
+
+    /// Space in a diff: read, and the next not read, in a closed folder too, round to the start; at the last one,
+    /// it stays. Again on a read one, it stays read.
+    #[test]
+    fn space_marks_the_diff_read_and_opens_the_next_not_read() {
+        let mut m = reading();
+        let drawn = |m: &mut Model| {
+            let of = m.rail_reads().unwrap();
+            read(m, of, diff(90));
+        };
+        let space = |m: &mut Model, origin| drop(m.update(Action::ViewerKey { key: "space".into() }.sent_by(origin)));
+        let shown = |m: &Model| m.rail_diff().map(|(path, _)| path.to_string());
+        step(&mut m, Step::Keys { on: true });
+        let files = m.rail_files().len();
+        open(&mut m, "z.md");
+        space(&mut m, Origin::User);
+        assert_eq!((m.rail_done(), shown(&m).as_deref()), (0, Some("z.md")), "nothing drawn yet");
+        drawn(&mut m);
+        space(&mut m, Origin::Socket);
+        assert_eq!(m.rail_done(), 0, "only the user reads");
+        step(&mut m, Step::Folder { path: "crates/app".into(), local: false });
+        for done in 1..=files {
+            drawn(&mut m);
+            let was = shown(&m);
+            space(&mut m, Origin::User);
+            assert_eq!((m.rail_done(), shown(&m) != was), (done, done < files));
+        }
+        space(&mut m, Origin::User);
+        assert_eq!(m.rail_done(), files, "read, it stays so");
+    }
+
+    /// What was not seen is not read: git could not say it, a strip's commits alone, or its change is gone.
+    #[test]
+    fn space_marks_nothing_read_that_was_not_shown_whole() {
+        let space = |m: &mut Model| drop(m.update(Action::ViewerKey { key: "space".into() }.sent_by(Origin::User)));
+        let shown = |m: &Model| m.rail_diff().map(|(path, _)| path.to_string());
+        let mut m = reading();
+        step(&mut m, Step::Keys { on: true });
+        open(&mut m, "z.md");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, Read::Unreadable);
+        space(&mut m);
+        assert_eq!((m.rail_done(), shown(&m).as_deref()), (0, Some("z.md")));
+        listed(&mut m, vec![file("a.rs"), file("b.rs")]);
+        space(&mut m);
+        assert_eq!((m.rail_done(), shown(&m).as_deref()), (0, Some("a.rs")), "gone from the change: on to the first");
+        let hunk = Some(Hunk { row: 0, base: "1".repeat(40), head: "2".repeat(40) });
+        m.update(Action::CityDiff { at: At::Rail, id: "a.rs".into(), hunk }.sent_by(Origin::User));
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        space(&mut m);
+        assert_eq!((m.rail_done(), shown(&m).as_deref()), (0, Some("b.rs")), "one strip's commits");
+    }
+
+    /// Space on a row of the files: it alone, or its whole folder; again, no longer.
+    #[test]
+    fn space_on_a_row_marks_it_read_or_not() {
+        let mut m = reading();
+        step(&mut m, Step::Keys { on: true });
+        step(&mut m, Step::City { on: false });
+        step(&mut m, Step::Rows { on: true });
+        (0..9).for_each(|_| drop(step(&mut m, Step::Row { down: false })));
+        step(&mut m, Step::RowDone);
+        let folder = m.rail_done();
+        assert!(folder > 0 && matches!(m.rail_lines()[0], Line::Folder { done: true, .. }));
+        step(&mut m, Step::RowDone);
+        assert_eq!(m.rail_done(), 0);
+        (0..9).for_each(|_| drop(step(&mut m, Step::Row { down: true })));
+        step(&mut m, Step::RowDone);
+        assert!(m.rail_done() == 1 && m.rail_rows_keys(), "the keyboard stays on it");
     }
 
     /// A strip's diff is of its commits until the file changes again; code moved to another file is looked

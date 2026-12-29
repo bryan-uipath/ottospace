@@ -26448,7 +26448,24 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
         review["open"] == "src/new.rs" && review["keys"] == true && review["row"].is_null()
     });
     otto.user_key("escape");
-    until("its row again", &|s| s["rail_review"]["row"] == 42 && s["rail_review"]["open"] == "src/new.rs");
+    let last = |s: &Value| s["rail_review"]["row"] == 42 && s["rail_review"]["open"] == "src/new.rs";
+    until("its row again", &last);
+    // Space marks the row read. In the diff it goes on to the next not read, round to the first.
+    let read = |s: &Value| s["rail_review"]["read"].clone();
+    assert_eq!((read(&otto.user_key("space")), read(&otto.user_key("space"))), (json!(1), json!(0)));
+    otto.user_key("enter");
+    until("its diff read", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["diff"]["status"] == "diff");
+    otto.user_key("space");
+    until("the first not read", &|s| read(s) == 1 && s["rail_review"]["open"] == "src/a.rs");
+    otto.user_key("escape");
+    until("that one's row", &|s| s["rail_review"]["row"] == 1);
+    row(&"j ".repeat(60).trim());
+    otto.user_key("enter");
+    until("the last file's diff again", &|s| {
+        s["rail_review"]["keys"] == true && s["rail_review"]["open"] == "src/new.rs"
+    });
+    otto.user_key("escape");
+    until("the last row again", &last);
     otto.user_key("escape");
     until("the city alone again", &|s| s["rail_review"]["page"] == "city" && s["rail_review"]["row"] == 42);
     otto.user_key("escape");
@@ -28590,9 +28607,21 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     otto.user_click(at(copy, 0.5, 0.5));
     let copied = |o: &Otto| (o.call(json!({"cmd": "state"}))["copied"] == "plan the week >app").then_some(());
     otto.wait_for("its words copied", copied);
-    // The dot's list opens on a click, and shuts again.
+    // The dot's list opens on a click, and shuts again; the strip beside its words opens none.
+    assert!(to_dot()[2] < 200., "{:?}", to_dot());
     otto.user_click(at(to_dot(), 0.5, 0.5));
     otto.wait_for("its list", |o| (chat(o)["context"]["open"] == true).then_some(()));
+    // In its pane, and above the message box, a draft of many lines too: past its room it scrolls.
+    let fits = |o: &Otto| {
+        let (list, composer) = (o.control_opt("chat-context-list:1")?, o.control_opt("talk:composer")?);
+        (within(list, body) && list[3] <= 240.5 && list[1] + list[3] <= composer[1]).then_some(list[3])
+    };
+    let tall = otto.wait_for("a list that fits", fits);
+    otto.user_click(at(otto.control("talk:composer"), 0.5, 0.3));
+    otto.user_key(&"a shift-enter ".repeat(12));
+    otto.wait_for("a shorter list", |o| fits(o).filter(|now| *now < tall));
+    otto.user_key("cmd-a backspace");
+    otto.wait_for("its room back", |o| fits(o).filter(|now| *now == tall));
     // Never over a menu of the foot's, however short: gone while it is open, then back.
     let drawn = |o: &Otto| o.controls().iter().any(|(id, _)| id == "chat-context:1");
     assert!(drawn(&otto));
