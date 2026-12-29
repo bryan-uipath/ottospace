@@ -22,7 +22,7 @@ use ottospace_agents::{self as agents, Input, Process};
 use ottospace_core::activity::Station;
 use ottospace_core::paths::inside;
 use ottospace_core::runner::RunnerId;
-use ottospace_core::workers::HOME_ALIAS;
+use ottospace_core::workers::{Access, HOME_ALIAS};
 use ottospace_link::frame::Decoder;
 use ottospace_link::msg::{self, Hello, JobId, Rejection, Ticket, ToMain, ToWorker};
 use ottospace_link::pairing::PinState;
@@ -285,6 +285,7 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         policy_rev: 0,
         offline_limit: 0,
         full: false,
+        access: BTreeMap::new(),
     };
     let dialing = mains.keys().copied().collect();
     let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeMap::new(), dialing }));
@@ -800,8 +801,15 @@ impl Worker<'_> {
     }
 
     /// What the policy says of a job starting in `alias`: `None`, it may.
-    fn unstartable(&self, main: Key, alias: &str, mode: Option<&str>, policy_rev: u64) -> Option<Rejection> {
-        let request = Request::Start { alias, mode, policy_rev, data: &self.home.data() };
+    fn unstartable(
+        &self,
+        main: Key,
+        runner: &str,
+        alias: &str,
+        mode: Option<&str>,
+        policy_rev: u64,
+    ) -> Option<Rejection> {
+        let request = Request::Start { runner, alias, mode, policy_rev, data: &self.home.data() };
         match self.policy.decide(&request, Origin::Main(main), self.host) {
             Decision::Allow => None,
             Decision::Deny(Why::Alias) => Some(Rejection::Alias),
@@ -812,18 +820,20 @@ impl Worker<'_> {
 
     /// A task's work to come: only where a job may write, as it adds a branch and a worktree there.
     fn offered(&mut self, main: Key, job: JobId, alias: &str, policy_rev: u64, commits: Vec<String>) {
-        if let Some(reason) = self.unstartable(main, alias, None, policy_rev) {
+        let no = |why: &str| Rejection::Work { why: why.into() };
+        // The home folder is no repository, whatever a runner may do there.
+        if alias == HOME_ALIAS {
+            return self.reject(main, job, no(NO_REPOSITORY));
+        }
+        // Its runner is not known yet: a shared folder is any runner's.
+        if let Some(reason) = self.unstartable(main, "", alias, None, policy_rev) {
             return self.reject(main, job, reason);
         }
-        let no = |why: &str| Rejection::Work { why: why.into() };
         // One git a main: many `Offer`s never start many.
         if self.moves.get(&main).is_some_and(|m| m.stage.busy()) {
             return self.reject(main, job, no("another task is moving there: try again"));
         }
         self.give_way(main, &job);
-        if alias == HOME_ALIAS {
-            return self.reject(main, job, no(NO_REPOSITORY));
-        }
         let Some(folder) = self.policy.folder(alias) else { return self.reject(main, job, Rejection::Alias) };
         if !folder.write {
             return self.reject(main, job, no(READ_ONLY));
@@ -1160,7 +1170,7 @@ impl Worker<'_> {
                 (false, _) => self.reject(main, job, Rejection::Conflict),
             };
         }
-        if let Some(reason) = self.unstartable(main, &spec.alias, spec.mode.as_deref(), spec.policy_rev) {
+        if let Some(reason) = self.unstartable(main, &spec.runner, &spec.alias, spec.mode.as_deref(), spec.policy_rev) {
             return self.reject(main, job, reason);
         }
         if runner(&spec.runner).is_none() {
@@ -1271,6 +1281,7 @@ impl Worker<'_> {
         }
         let Some(j) = self.jobs.get(&main, &job) else { return self.reject(main, job, Rejection::Conflict) };
         let request = Request::Start {
+            runner: &j.spec.runner,
             alias: &j.spec.alias,
             mode: j.spec.mode.as_deref(),
             policy_rev: self.policy.rev,
@@ -1292,7 +1303,8 @@ impl Worker<'_> {
     fn launch(&mut self, main: Key, job: JobId, resume: bool) {
         let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
         // Nor one that now holds, or is in, the user's runner config (moved since it was granted).
-        let whole = j.spec.alias == HOME_ALIAS && self.policy.full.is_some();
+        let level = self.policy.level(&j.spec.runner);
+        let whole = j.spec.alias == HOME_ALIAS && level == Access::Full;
         if !still_granted(&j.path) || !(whole || self.home.may_grant(&j.path)) {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
             return self.not_started(main, job, resume, "that folder was moved or deleted here");
@@ -1317,6 +1329,9 @@ impl Worker<'_> {
                 // reach past `Policy::decide`.
                 let c = r.spec().confined?;
                 let mut args: Vec<String> = c.args.iter().map(|f| f.to_string()).collect();
+                // Full access is told to the runner as asking: the answers are this worker's (`Policy::decide`).
+                let mode = c.auto.filter(|_| level == Access::Auto).unwrap_or(c.ask);
+                args.extend(mode.iter().map(|f| f.to_string()));
                 args.extend([c.tools_flag.to_string(), self.tools(&j, c).join(",")]);
                 args.extend(ottospace_core::agents::effort_args(r, j.spec.effort.as_deref()));
                 args.extend(j.spec.told.iter().flat_map(|text| ottospace_core::agents::told_args(r, text)));
@@ -1431,7 +1446,7 @@ impl Worker<'_> {
     /// only when the policy could let one through. Each request is still decided as it comes.
     fn tools(&self, j: &Job, c: ottospace_core::runner::Confined) -> Vec<&'static str> {
         let open = |tool| {
-            let request = Request::Tool { alias: &j.spec.alias, bound: &j.path, tool };
+            let request = Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
             !matches!(self.policy.decide(&request, Origin::Main(j.main), self.host), Decision::Deny(_))
         };
         let mut tools: Vec<&'static str> = c.files.iter().chain(c.asks).copied().collect();
@@ -1539,14 +1554,14 @@ impl Worker<'_> {
             if station == Station::Apps {
                 self.read_lock();
             }
-            let request = Request::Tool { alias: &j.spec.alias, bound: &j.path, tool };
+            let request = Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
             fold((self.policy.decide(&request, Origin::Main(main), self.host), None));
         }
         // Every request's input is looked at for paths, whatever its station. Not under full access, where a
         // command reaches any file unasked.
-        let named = match self.policy.full {
-            Some(_) => paths::Files::None,
-            None => paths::files(&tool, &full, station == Station::Files),
+        let named = match self.policy.level(&j.spec.runner) {
+            Access::Full => paths::Files::None,
+            _ => paths::files(&tool, &full, station == Station::Files),
         };
         match named {
             paths::Files::Unchecked => fold((Decision::Deny(Why::OutsideFolder), None)),
@@ -1570,7 +1585,8 @@ impl Worker<'_> {
                         }
                         Some(p) => {
                             let tool = Tool::Files { path: &p, write };
-                            let request = Request::Tool { alias: &j.spec.alias, bound: &j.path, tool };
+                            let request =
+                                Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
                             (self.policy.decide(&request, Origin::Main(main), self.host), None)
                         }
                     };
@@ -1859,7 +1875,9 @@ impl Worker<'_> {
     fn hello_changed(&mut self) {
         let mut s = lock(&self.shared);
         s.hello.aliases = self.policy.folders.iter().map(|f| f.alias.clone()).collect();
-        s.hello.full = self.policy.full.is_some();
+        s.hello.access = self.policy.access.iter().map(|(r, a)| (r.clone(), a.id().to_string())).collect();
+        // An older main knows this alone, and one runner.
+        s.hello.full = self.policy.level("claude") == Access::Full;
         s.hello.apps = self.policy.apps.clone();
         s.hello.policy_rev = self.policy.rev;
         s.hello.offline_limit = self.policy.offline_limit;
@@ -1986,10 +2004,9 @@ impl Worker<'_> {
                         if next.only_adds(&self.policy) {
                             self.approvals.rebase(next.rev);
                         }
-                        let narrowed = self.policy.full.is_some() && next.full.is_none();
-                        self.policy = next;
+                        let was = std::mem::replace(&mut self.policy, next);
                         self.hello_changed();
-                        let survivors = self.policy_changed(narrowed);
+                        let survivors = self.policy_changed(&was);
                         // Connected mains hear the new aliases and revision on their next `Hello`.
                         for (_, conn) in std::mem::take(&mut self.conns) {
                             let _ = conn.stream.shutdown(Shutdown::Both);
@@ -2026,18 +2043,31 @@ impl Worker<'_> {
     }
 
     /// Answers raised under the old policy are stale: each is denied, and the runner told. A
-    /// running job whose folder is no longer granted as it was bound is stopped; with full access taken
-    /// back (`narrowed`), every one: what it began unasked goes on otherwise.
+    /// running job whose folder is no longer granted as it was bound is stopped; with its runner's
+    /// level lower than it `was`, too, or one that runs unasked when the shell or the network was.
     /// Those that could not be.
-    fn policy_changed(&mut self, narrowed: bool) -> Vec<i32> {
+    fn policy_changed(&mut self, was: &Policy) -> Vec<i32> {
         // Nor does work go whose folder is no longer granted.
         let of = self.moves.iter().filter(|(main, on)| self.granted(**main, &on.job).is_err());
         let of = of.map(|(main, _)| *main).collect();
         self.unmove(of, "its folder is no longer shared there, or is read only");
+        // The shell or the network let nothing through now: a job that runs unasked would not hear of it.
+        let shut = |j: &Job| {
+            let open = |policy: &Policy, tool| {
+                let request = Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
+                !matches!(policy.decide(&request, Origin::Main(j.main), self.host), Decision::Deny(_))
+            };
+            [Tool::Shell, Tool::Network].into_iter().any(|tool| open(was, tool) && !open(&self.policy, tool))
+        };
         let unbound: Vec<(Key, JobId)> = self
             .jobs
             .running()
-            .filter(|j| narrowed || self.policy.folder(&j.spec.alias).is_none_or(|f| f.path != j.path))
+            .filter(|j| {
+                let level = was.level(&j.spec.runner);
+                self.policy.level(&j.spec.runner) < level
+                    || (level != Access::Ask && shut(j))
+                    || self.policy.folder(&j.spec.alias).is_none_or(|f| f.path != j.path)
+            })
             .map(|j| (j.main, j.id.clone()))
             .collect();
         let mut survivors = Vec::new();
@@ -2160,6 +2190,7 @@ mod tests {
     fn shared() -> Arc<Mutex<Shared>> {
         let hello = Hello {
             full: false,
+            access: BTreeMap::new(),
             pairing: [0; 32],
             pin: PinState::Pending,
             version: msg::VERSION,
@@ -2394,10 +2425,12 @@ mod tests {
         w.stale(&app);
         assert!(w.moves.is_empty());
         giving(&mut w);
-        w.policy_changed(false);
+        let was = w.policy.clone();
+        w.policy_changed(&was);
         assert!(w.moves.contains_key(&main));
         w.policy.folders[0].write = false;
-        w.policy_changed(false);
+        let was = w.policy.clone();
+        w.policy_changed(&was);
         assert!(w.moves.is_empty());
         assert_eq!(said(&w, "j"), READ_ONLY);
         w.policy.folders.clear();

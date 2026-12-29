@@ -16,7 +16,7 @@ use gpui::{
 };
 use ottospace_link::pairing::WINDOW_MS;
 use ottospace_worker_core::control::{Req, State};
-use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, alias_for, folds};
+use ottospace_worker_core::policy::{AUTO, FULL, Folder, Policy, SHELL_BY_MAIN, Shell, alias_for, folds};
 
 use crate::window::client::Asked;
 use crate::window::look::Kind;
@@ -673,14 +673,14 @@ impl Panel {
         let title = if editing { "Policy (edited, not saved)" } else { "Policy" };
         let mut out = section("Grants").child(div().text_sm().child(format!("{title}, revision {}", p.rev)));
         let full = p.full.is_some();
-        if full {
-            out =
-                out.child(row().child(div().flex_1().min_w(px(0.)).child(ottospace_worker_core::policy::FULL)).child(
-                    button("ask-first", "Ask first").on_click(cx.listener(|this, _, _, cx| {
-                        this.edit(|p| p.full = None);
-                        cx.notify();
-                    })),
-                ));
+        let given: Vec<String> = p.lines().into_iter().filter(|l| l.ends_with(FULL) || l.ends_with(AUTO)).collect();
+        if !given.is_empty() {
+            out = out.child(row().child(div().flex_1().min_w(px(0.)).children(given)).child(
+                button("ask-first", "Ask first").on_click(cx.listener(|this, _, _, cx| {
+                    this.edit(|p| p.ask_first());
+                    cx.notify();
+                })),
+            ));
         } else if p.folders.is_empty() {
             out = out.child("No folders: the Mac can start nothing.");
         }

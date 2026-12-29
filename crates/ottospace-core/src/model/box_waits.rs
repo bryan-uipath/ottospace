@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn a_machine_given_whole_starts_it_in_the_workspaces_repository_not_its_home() {
         let mut m = busy(1);
-        m.workers[0].full = true;
+        m.workers[0].set_full(true);
         // The workspace on show is `app`'s.
         assert_eq!(m.box_shared_place().0.as_deref(), Some("/r/app"));
         assert_eq!(offered(&mut m, "two").as_deref(), Some("atlas"));

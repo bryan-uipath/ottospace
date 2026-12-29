@@ -113,6 +113,11 @@ pub enum EffortArg {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Confined {
     pub args: &'static [&'static str],
+    /// With `args`: every tool is asked.
+    pub ask: &'static [&'static str],
+    /// With `args`, in place of `ask`: its own auto mode, which asks only what it does not judge safe. `None`:
+    /// it has none, or none known to hold so confined.
+    pub auto: Option<&'static [&'static str]>,
     /// The environment variable naming its config folder: set to one the caller owns, so the
     /// user's (their settings, plugins, skills, login) is not read. Logged in there on its own.
     pub config_env: &'static str,
@@ -374,19 +379,19 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     // `--disable-slash-commands` ("all skills and commands"). Probed 2026-12-18 with a folder
     // holding all of those and an agent: its `init` listed none, and no hook ran.
     confined: Some(Confined {
-        args: &[
-            "--setting-sources",
-            "",
+        args: &["--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands"],
+        ask: &[
             "--permission-mode",
             "default",
-            "--strict-mcp-config",
             "--settings",
             // `ask` on Bash: `default` mode otherwise runs a command it judges read-only unasked,
             // past the worker's shell decision and path checks; on the web tools: a fetch of a
             // host it preapproves (documentation sites) likewise, past the main's network approval.
             r#"{"disableAllHooks":true,"permissions":{"ask":["Bash","WebFetch","WebSearch"]}}"#,
-            "--disable-slash-commands",
         ],
+        // Probed 2026-12-29 (2.1.358): so started, `init` says `auto`, and a command it judges safe runs
+        // unasked, outside its folder too. With `ask`'s rules in the settings each is asked all the same.
+        auto: Some(&["--permission-mode", "auto", "--settings", r#"{"disableAllHooks":true}"#]),
         config_env: "CLAUDE_CONFIG_DIR",
         // Probed 2026-12-19 (2.1.353, macOS): the Keychain item `Claude Code-credentials`, account
         // the login name, holds `claudeAiOauth` (and MCP servers' tokens); a config folder holding
@@ -506,7 +511,7 @@ mod tests {
     #[test]
     fn a_confined_claude_loads_no_settings_servers_or_hooks() {
         let confined = RunnerId::Claude.spec().confined.unwrap();
-        let flags = confined.args;
+        let flags = [confined.args, confined.ask].concat();
         assert_eq!(confined.config_env, "CLAUDE_CONFIG_DIR");
         assert!(flags.contains(&"--disable-slash-commands"));
         let after = |f: &str| flags.iter().position(|x| *x == f).map(|i| flags[i + 1]);
@@ -517,6 +522,10 @@ mod tests {
         assert_eq!(settings["disableAllHooks"], true);
         let asked = serde_json::json!(["Bash", "WebFetch", "WebSearch"]);
         assert_eq!(settings["permissions"]["ask"], asked, "no command or fetch unasked");
+        // Auto: the same, but for its mode and those rules.
+        let auto = confined.auto.unwrap();
+        assert_eq!(auto[..2], ["--permission-mode", "auto"]);
+        assert_eq!(auto[3], r#"{"disableAllHooks":true}"#);
         assert_eq!(RunnerId::Codex.spec().confined, None, "not known: refused on a worker");
     }
 
