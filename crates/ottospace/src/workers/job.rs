@@ -822,6 +822,24 @@ mod tests {
         }
     }
 
+    /// Its worktree is made before it is answered: words and Esc wait for that, in order; a Stop does not.
+    #[test]
+    fn what_is_said_before_the_answer_waits_for_it() {
+        let mut jobs = Jobs::default();
+        let remote = jobs.start(WorkerId(1), 1, kept("j", JobState::Sent));
+        on_disk(&mut jobs);
+        jobs.hello(WorkerId(1), 1, msg::VERSION);
+        remote.send(Input::Send { text: "docs only".into(), images: Vec::new() }).unwrap();
+        remote.send(Input::Interrupt).unwrap();
+        jobs.take_asked();
+        let out = jobs.outgoing(WorkerId(1), true);
+        assert!(matches!(&out[..], [ToWorker::Start { .. }]), "{out:?}");
+        assert!(jobs.outgoing(WorkerId(1), false).is_empty());
+        jobs.heard(WorkerId(1), ToMain::Accepted { job: JobId("j".into()) });
+        let out = jobs.outgoing(WorkerId(1), false);
+        assert!(matches!(&out[..], [ToWorker::Send { .. }, ToWorker::Interrupt { .. }]), "{out:?}");
+    }
+
     #[test]
     fn a_limits_read_goes_to_a_worker_that_knows_it_and_its_answer_to_the_conversation() {
         for (version, sent) in [(msg::LIMITS - 1, 0), (msg::LIMITS, 1)] {

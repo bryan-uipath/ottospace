@@ -2187,6 +2187,7 @@ mod tests {
         assert_eq!(w.moved, 3);
         // Read only: no git, and why.
         w.policy.folders[0].write = false;
+        w.policy.shell = ottospace_worker_core::policy::Shell::Off;
         w.start(main, id("m"), spec.clone());
         let Some(In::Made { dir: Err(why), .. }) = rx.try_iter().find(|i| matches!(i, In::Made { n: 4, .. })) else {
             panic!("said at once")
