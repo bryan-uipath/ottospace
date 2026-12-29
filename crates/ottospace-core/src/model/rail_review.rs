@@ -236,12 +236,8 @@ impl Model {
             return;
         }
         let change = std::sync::Arc::make_mut(change);
-        if change.local.is_some() && change.local_head != head {
-            // With no base there is nothing to read again.
-            change.moved = !change.asked.is_empty();
-            change.asked.clear();
-        }
-        (change.local, change.local_head) = (now, head);
+        change.checked_out(head);
+        change.local = now;
         change.relight();
     }
 

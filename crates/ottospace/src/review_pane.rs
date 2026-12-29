@@ -4,7 +4,7 @@
 //! path in the state outside a test run.
 
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
 use ottospace_core::model::city::At;
@@ -20,6 +20,8 @@ const DIFF_TIME: Duration = Duration::from_secs(10);
 const DIFF_BYTES: u64 = 8 << 20;
 /// How long git may take to count each file's commits: past it, the change shows without them.
 const COMMITS_TIME: Duration = Duration::from_secs(1);
+/// How often the commit each checkout is at is read: a checkout or pull in a clean tree says nothing else.
+const HEADS_EVERY: Duration = Duration::from_secs(5);
 /// One row, in points.
 const ROW: f32 = 22.;
 
@@ -71,6 +73,38 @@ pub struct Reader {
     reads: Receiver<Read>,
     /// The asks sent, by number (`Model::changes_asked`).
     sent: std::collections::HashSet<u64>,
+    heads: Heads,
+}
+
+/// Reads the commit checked out in each checkout a change is held of, on a thread of its own: no diff holds it up.
+struct Heads {
+    /// The checkouts, and the folders Repos lists.
+    asks: Sender<(Vec<String>, Vec<String>)>,
+    /// Each checkout's git could say.
+    reads: Receiver<Vec<(String, String)>>,
+    /// When, and of which.
+    last: Option<(Instant, Vec<String>)>,
+    waits: bool,
+}
+
+impl Heads {
+    fn new() -> Self {
+        let (asks, inbox) = std::sync::mpsc::channel::<(Vec<String>, Vec<String>)>();
+        let (done, reads) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for (of, roots) in inbox {
+                let head = |root: String| {
+                    let top = crate::explorer_pane::listed_top(&root, &roots)?;
+                    Some((root, crate::child::git_head(&top)?))
+                };
+                if done.send(of.into_iter().filter_map(head).collect()).is_err() {
+                    return;
+                }
+                ottospace_mac::wake::post();
+            }
+        });
+        Self { asks, reads, last: None, waits: false }
+    }
 }
 
 impl Reader {
@@ -88,7 +122,7 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { jobs, reads, sent: Default::default() }
+        Self { jobs, reads, sent: Default::default(), heads: Heads::new() }
     }
 }
 
@@ -202,11 +236,33 @@ impl Workspace {
                 let _ = reader.jobs.send(Job { root: root.into(), bases, head, roots: roots.clone() });
             }
         }
+        self.take_review_heads(window, cx);
         let came: Vec<Read> = self.review_reader.reads.try_iter().collect();
         for Read { root, asked, head, base, files, cut } in came {
             self.dispatch(Action::ReviewListed { root, asked, base, files, cut, head }, Origin::System, window, cx);
             cx.notify();
         }
+    }
+
+    /// The commit each checkout is at, to the core: read when one joins, then every `HEADS_EVERY`.
+    fn take_review_heads(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let heads = &mut self.review_reader.heads;
+        let came = heads.reads.try_recv().ok();
+        heads.waits &= came.is_none();
+        for (root, head) in came.into_iter().flatten() {
+            self.dispatch(Action::ReviewHead { root, head }, Origin::System, window, cx);
+        }
+        let heads = &mut self.review_reader.heads;
+        let asks = self.model.changes_asks();
+        let due = heads.last.as_ref().is_none_or(|(at, of)| {
+            at.elapsed() >= HEADS_EVERY || !asks.iter().map(|(root, _)| *root).eq(of.iter().map(String::as_str))
+        });
+        if heads.waits || !due || asks.is_empty() {
+            return;
+        }
+        let of: Vec<String> = asks.iter().map(|(root, _)| root.to_string()).collect();
+        heads.last = Some((Instant::now(), of.clone()));
+        heads.waits = heads.asks.send((of, self.model.checkout_roots())).is_ok();
     }
 
     /// A key while the focused review list has the keyboard. True: it was the list's.

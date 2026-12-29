@@ -94,6 +94,14 @@ impl Model {
         self.review_followed(&root, effects);
     }
 
+    /// The commit checked out at `root` now.
+    pub(super) fn review_head(&mut self, root: &str, head: String) {
+        let head = Some(head);
+        if let Some(change) = self.changes.get_mut(root).filter(|change| change.local_head != head) {
+            std::sync::Arc::make_mut(change).checked_out(head);
+        }
+    }
+
     /// A key in the focused review list: ↑ ↓ (`k` `j`) move, ↵ opens the file's diff (or turns
     /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's, `]s` `[s` the
     /// pull request over it in its stack or under it, `ga` the whole stack or one; `gt` asks for the tour or takes it, `]t` `[t` its stops, Esc ends it.

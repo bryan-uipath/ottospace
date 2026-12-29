@@ -712,7 +712,7 @@ pub struct Change {
     pub asking: u64,
     /// The checkout's uncommitted files, one a path, once read for the code view; `true`: more than are kept.
     pub local: Option<(Vec<File>, bool)>,
-    /// The commit checked out then.
+    /// The commit checked out, as last read.
     pub(crate) local_head: Option<String>,
     /// Another commit is checked out since `listing` was read: it is being read again.
     pub(crate) moved: bool,
@@ -747,6 +747,17 @@ impl Default for Change {
 }
 
 impl Change {
+    /// `head` is checked out now: another than was read before, and the change is asked again.
+    pub(crate) fn checked_out(&mut self, head: Option<String>) {
+        let known = self.local.is_some() || self.local_head.is_some();
+        if known && self.local_head != head {
+            // With no base there is nothing to read again.
+            self.moved = !self.asked.is_empty();
+            self.asked.clear();
+        }
+        self.local_head = head;
+    }
+
     /// Whether it was read from its pull request's base, not a fallback.
     pub fn from_pr(&self) -> bool {
         let Listing::Read { base, .. } = &self.listing else { return false };

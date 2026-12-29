@@ -3086,6 +3086,13 @@ const MAKERS: &[Make] = &[
         Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin(), head: None }
     },
     |g| {
+        let root = match g.m.changes.keys().next() {
+            Some(root) if g.rng.coin() => root.clone(),
+            _ => g.name(DIRS),
+        };
+        Action::ReviewHead { root, head: g.rng.below(3).to_string() }
+    },
+    |g| {
         let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];
         Action::ReviewKey { key: keys[g.rng.below(keys.len())].into() }
     },
@@ -18565,6 +18572,28 @@ fn a_call_members_end_leaves_no_keyboard_behind() {
         Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 }.sent_by(Origin::System),
         Action::TaskCard { id: 3, ticket: Some(1) }.sent_by(Origin::User),
         Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A client's ⌘L in zen gave the keyboard to a conversation in a tab behind the zen pane (seed 164, with
+/// `ReviewHead`'s maker).
+#[test]
+fn a_clients_talk_keys_leave_the_keyboard_on_the_zen_pane() {
+    replay(&[
+        Action::TaskAdd {
+            title: "ana".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Zen.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::User),
+        Action::CloseCompose.sent_by(Origin::System),
+        Action::TalkKeys { on: true }.sent_by(Origin::Socket),
     ])
     .unwrap();
 }

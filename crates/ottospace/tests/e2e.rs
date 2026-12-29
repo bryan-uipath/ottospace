@@ -41679,6 +41679,46 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     assert!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null());
 }
 
+/// The commit moved in a clean tree (a pull request's head checked out): the section lists its files, not opened again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_changes_section_follows_a_commit_checked_out_in_a_clean_tree() {
+    let root = support::temp(&format!("ottospace-e2e-changes-moved-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("a.rs"), "made-up a\n").unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "pr"]);
+    std::fs::write(app.join("b.rs"), "made-up b\n").unwrap();
+    std::fs::write(app.join("c.rs"), "made-up c\n").unwrap();
+    commit("two");
+    git(&app, &["checkout", "-q", "-b", "feature", "main"]);
+    let app = app.canonicalize().unwrap();
+    let app_s = app.to_str().unwrap();
+    let env = [("OTTOSPACE_REPOS", app_s), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("changes-moved", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app_s}));
+    otto.user_key("cmd-shift-g");
+    let listed = |n: usize| {
+        move |o: &Otto| {
+            let bar = o.call(json!({"cmd": "state"}))["changes_bar"].clone();
+            (bar["branch"] == "read" && bar["rows"].as_array()?.len() == n).then_some(())
+        }
+    };
+    otto.wait_for("nothing changed", listed(0));
+    // The commit it is at was read by then.
+    std::thread::sleep(Duration::from_secs(1));
+    git(&app, &["checkout", "-q", "--detach", "pr"]);
+    otto.wait_for("the commit's two files", listed(2));
+    git(&app, &["switch", "-q", "-C", "feature", "main"]);
+    otto.wait_for("none again", listed(0));
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_whole() {
