@@ -155,7 +155,7 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | A0 | Done: the spike above | |
 | A1 | `ottospace-lsp`: start, sync, stop. Several folders to one server. Built | a fake server: late, crashed, wrong, UTF-16 |
 | A2 | **Hover, for TypeScript**: the server's path in settings, trust, the memory limit. Built: ⌘Y and `K`; ⌘ held over a word is not | e2e with the fake; pictures |
-| A3 | **Go to definition**, and back by the jumps vim's keys have | e2e |
+| A3 | **Go to definition**: F12, `gd`, ⌘-click; back by ⌃- and ⌃O. Built. No way forward again; the first place where several are named | e2e with the fake; pictures |
 | A3b | **Rust**, on the same: one server for a repository's worktrees | memory with two worktrees |
 | A4 | **Completion** on ⌃Space: filter, accept, undo. No snippets, no auto-import | core property test; typing latency unchanged |
 | A5 | **Document highlights**: the word's other places, once the caret rests | e2e; no frames at rest |
