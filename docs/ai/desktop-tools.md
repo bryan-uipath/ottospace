@@ -419,8 +419,9 @@ come first.
    first answer after a long time in the background took over a second: a first read may find no window.
 2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
-3. **Act**: `window_press`, `window_set` (built, 2026-12-29). The control uncovered, the user not in that window,
-   one task a window, checked again right before the press; the task's ghost cursor over the window
+3. **Act**: `window_press`, `window_set` (built, 2026-12-29). The control whole and uncovered (the Dock, a
+   menu and a notification cover it too), the user not in that window or in one of its app's over it (a sheet is a
+   window of its own), one task a window (its turn outlasts another's read), checked again right before the press; the task's ghost cursor over the window
    ([ghost-cursor.md](ghost-cursor.md#over-a-desktop-window)). Clicking into the window takes it back. A flag of its
    own, `desktop_act`: an app set to See and act while that only saw does not start being acted on
    because reading was turned on. **Still to come**: a Stop on the window, risky presses to ⌘J.

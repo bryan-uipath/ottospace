@@ -724,7 +724,7 @@ impl Workspace {
         let acted = cx.background_executor().spawn(async move {
             let act = value.as_deref().map_or(ottospace_mac::ax_press::Act::Press, ottospace_mac::ax_press::Act::Set);
             let (role, at) = (target.role.as_str(), target.at);
-            ottospace_mac::ax_press::act(host.0, host.1, &target.path, (role, at), act, || gate.load(Ordering::SeqCst))
+            ottospace_mac::ax_press::act(host.0, host.1, &target.path, (role, at), act, |_| gate.load(Ordering::SeqCst))
         });
         cx.spawn_in(window, async move |this, cx| {
             let acted = acted.await;

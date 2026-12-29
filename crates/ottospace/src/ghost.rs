@@ -52,16 +52,16 @@ pub(crate) struct Ghosts {
     unplaced: RefCell<HashSet<PaneId>>,
 }
 
-/// A desktop window's cursor: a click-through panel over all of it, open while the cursor shows. A run that
+/// A desktop window's cursor: a click-through panel over the clear part of it, open while the cursor shows. A run that
 /// moves no real window draws it in ottospace's own (`render_ghost_windows`).
 #[derive(Default)]
 struct OverWindow {
     id: u32,
     panel: Panel,
-    /// Where the window was last seen, while its cursor shows.
+    /// The part of the window it is drawn in (`Model::window_part`), while it shows.
     frame: Option<Frame>,
-    /// The cursor and its words as last drawn: at rest nothing is drawn again.
-    last: Option<(Ghost, String)>,
+    /// That part's top left in the window, the cursor and its words as last drawn: at rest nothing is drawn again.
+    last: Option<(Point, Ghost, String)>,
     tag: Option<TagMotion>,
     drawn: serde_json::Value,
 }
@@ -69,11 +69,12 @@ struct OverWindow {
 /// How often a window with a cursor is looked for: moved, covered or gone, its cursor follows.
 const WINDOW_TICK: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// The spots of a cursor over a desktop window, `wide` points across: it comes from the top right, and
-/// rests on the title bar.
-fn window_spots(wide: f32) -> Spots {
-    let top = |x: f32| Point { x, y: 14. };
-    Spots { robot: top(wide - 24.), header: top(wide / 2.), corner: corner(wide) }
+/// The spots of a cursor in the part of a desktop window from `part`, `wide` points across: it comes from the
+/// top right, and rests at the top.
+fn window_spots(part: Point, wide: f32) -> Spots {
+    let spot = |p: Point| Point { x: part.x + p.x, y: part.y + p.y };
+    let top = |x: f32| spot(Point { x, y: 14. });
+    Spots { robot: top(wide - 24.), header: top(wide / 2.), corner: spot(corner(wide)) }
 }
 
 /// Its tag, centred under it, just fits beside the page's edge.
@@ -356,14 +357,16 @@ impl Workspace {
             let id = self.ghosts.windows[at].id;
             // Past its fade nothing is asked of the screen. Covered for a moment, it may come back.
             let act = self.model.window_acts.get(&id);
-            let live = act.filter(|act| act::ghost(act, now, calm, window_spots(0.)).is_some());
+            let live = act.filter(|act| act::ghost(act, now, calm, window_spots(Point { x: 0., y: 0. }, 0.)).is_some());
             any |= live.is_some();
-            let seen = live.and_then(|_| self.seen(id)).filter(|seen| self.model.window_shows(seen));
-            let frame = seen.map(|seen| seen.frame);
-            let last = live.zip(frame).and_then(|(act, frame)| {
-                let ghost = act::ghost(act, now, calm, window_spots(frame.w as f32))?;
-                Some((ghost, format!("{:?}{}", act.said(now), act.doing("window"))))
+            let shown = live.and_then(|act| {
+                let seen = self.seen(id, false)?;
+                let part = self.model.window_part(&seen, act)?;
+                let from = Point { x: (part.x - seen.frame.x) as f32, y: (part.y - seen.frame.y) as f32 };
+                let ghost = act::ghost(act, now, calm, window_spots(from, part.w as f32))?;
+                Some((part, (from, ghost, format!("{:?}{}", act.said(now), act.doing("window")))))
             });
+            let (frame, last) = shown.unzip();
             let over = &mut self.ghosts.windows[at];
             let redraw = over.last != last;
             let changed = redraw || over.frame != frame;
@@ -417,17 +420,19 @@ impl Workspace {
         shown.into_iter().filter_map(layer).collect()
     }
 
-    /// The cursor of slot `at` over its window at `frame` of what draws it.
+    /// The cursor of slot `at` over its window, whose part it is drawn in is at `frame` of what draws it.
     fn ghost_window(&mut self, at: usize, frame: Frame, window: &mut Window) -> Option<AnyElement> {
         let [x, y, w, h] = [frame.x, frame.y, frame.w, frame.h].map(|v| v as f32);
         let whole = Bounds::new(point(px(x), px(y)), gpui::size(px(w), px(h)));
-        let spots = window_spots(w);
-        let address = self::at(whole.origin, spots.header);
+        let from = self.ghosts.windows[at].last.as_ref()?.0;
+        let spots = window_spots(from, w);
+        // Acts are placed from the window's top left: up and left of a part's.
+        let page = Bounds::new(whole.origin - point(px(from.x), px(from.y)), whole.size);
+        let address = self::at(page.origin, spots.header);
         let motion = self.ghosts.windows[at].tag.take();
         let act = self.model.window_acts.get(&self.ghosts.windows[at].id)?;
         let time = (crate::now_ms(), crate::dial::calm());
-        let cursor =
-            self.cursor(act, "window", time, spots, &Placed { whole, page: whole, address }, motion, window)?;
+        let cursor = self.cursor(act, "window", time, spots, &Placed { whole, page, address }, motion, window)?;
         if cursor.moving {
             self.ghosts.next_frame(true, window);
         }
@@ -604,7 +609,7 @@ fn mark_layer(
             }
         }
         // Just inside the page's edge.
-        (Mark::Whole, _) => marks.push(outline(place.page, -3., act_colour.opacity(0.04))),
+        (Mark::Whole, _) => marks.push(outline(place.page.intersect(&place.whole), -3., act_colour.opacity(0.04))),
         (Mark::KeyCap, Some(b)) => marks.extend([round(b, fill), chip("⌨")]),
         (Mark::Address, _) => {
             marks.push(round(Bounds::centered_at(place.address, gpui::size(px(160.), px(18.))), fill))

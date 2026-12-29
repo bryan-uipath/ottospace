@@ -85,9 +85,8 @@ impl Model {
             return last.touch(at);
         }
         let last = self.window_acts.remove(&window);
-        let id = last.as_ref().map_or(0, |last| last.id + 1);
         let hello = last.as_ref().is_none_or(|last| last.task != task);
-        let mut act = next(last, hello, (id, task), (what, false), (target, typed), status, at);
+        let mut act = next(last, hello, (0, task), (what, false), (target, typed), status, at);
         act.end(ok, at);
         self.window_acts.insert(window, act);
     }
