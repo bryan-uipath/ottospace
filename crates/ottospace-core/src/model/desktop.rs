@@ -16,7 +16,7 @@ use crate::tasks::{Caller, TaskId};
 pub const SHELLS_ALONE: &str = "only Taloplex reads the desktop's windows";
 /// Why anyone but the user may not grant an app.
 pub const USERS_ALONE: &str = "only the user grants an app";
-/// After See and act in an app's menu: no tool acts on the desktop's apps yet.
+/// After See and act in an app's menu while `desktop_act` is off.
 pub(crate) const ACT_LATER: &str = " (only sees, for now)";
 /// Why an agent may not arrange: `desktop_arrange` is off.
 pub const ARRANGE_OFF: &str = "arranging windows is off in settings (desktop_arrange)";
@@ -42,6 +42,10 @@ pub const NOT_IN_VIEW: &str = "that window is not in view: it is covered, minimi
 /// Why `window_read` with no task's pass is refused.
 pub const NO_PASS: &str =
     "only a task's agent reads a window: run it from the agent Taloplex started for the task (its pass)";
+/// Why `window_press` and `window_set` are refused: the user is in the window.
+pub const USER_IN: &str = "the user is in that window: only they act there. Wait, or ask them to leave it to you";
+/// Why they are refused: something is over the control.
+pub const COVERED: &str = "that control is covered or off screen: ask the user to bring it into view";
 /// How much of a window must show for the user to have it in view: half.
 const IN_VIEW: f64 = 0.5;
 
@@ -152,13 +156,32 @@ pub enum UseStep {
     Served,
     /// As it started or as it ended: why.
     Refused(String),
+    /// An act that reached the app: where it was aimed in the window, what it set, what its agent says it
+    /// is doing, and why it failed, if it did.
+    Acted {
+        target: Option<crate::Rect>,
+        typed: Option<String>,
+        status: Option<String>,
+        failed: Option<String>,
+    },
 }
 
 /// Whether half or more of a window shows on `displays`, under the windows over it.
 fn in_view(seen: &Seen, displays: &[Frame]) -> bool {
-    let whole = seen.frame;
-    if whole.w <= 0. || whole.h <= 0. {
-        return false;
+    share_shown(seen.frame, seen, displays) >= IN_VIEW
+}
+
+/// Whether the control at `at` in the window, its part within the window, shows whole: nothing over it.
+pub fn uncovered(seen: &Seen, at: Frame, displays: &[Frame]) -> bool {
+    let control = Frame::new(seen.frame.x + at.x, seen.frame.y + at.y, at.w, at.h).clip(&seen.frame);
+    // A hair under 1: the cells' sum is rounded.
+    share_shown(control, seen, displays) >= 0.999
+}
+
+/// How much of `whole` (a part of the window `seen`) shows on `displays`, 0 to 1.
+fn share_shown(whole: Frame, seen: &Seen, displays: &[Frame]) -> f64 {
+    if !(whole.w > 0. && whole.h > 0.) {
+        return 0.;
     }
     // The window cut in cells by every edge over it: each cell is wholly covered or not.
     let cuts = |from: f64, to: f64, edges: fn(&Frame) -> [f64; 2]| {
@@ -179,7 +202,7 @@ fn in_view(seen: &Seen, displays: &[Frame]) -> bool {
             }
         }
     }
-    shown >= whole.w * whole.h * IN_VIEW
+    shown / (whole.w * whole.h)
 }
 
 /// An arrangement's windows as they were, and whether the user made it.
@@ -398,9 +421,8 @@ impl Model {
                 "{name} is Off for agents: ask the user to choose See for it (the robot in the status bar)"
             ));
         }
-        let displays: Vec<Frame> = self.displays.iter().map(|d| d.frame).collect();
         // Under the Curtain the user sees no window.
-        if self.curtain.is_some() || !seen.is_some_and(|seen| in_view(seen, &displays)) {
+        if !seen.is_some_and(|seen| self.window_shows(seen)) {
             return Err(NOT_IN_VIEW.into());
         }
         Ok(task)
@@ -416,7 +438,56 @@ impl Model {
         Ok(task)
     }
 
-    /// A task's read of a desktop window: its start is stamped, its end a row in the conversation.
+    /// Whether the user sees desktop window `id` where `seen` says: its cursor is drawn over it only then.
+    pub fn window_shows(&self, seen: &Seen) -> bool {
+        self.curtain.is_none() && in_view(seen, &self.display_frames())
+    }
+
+    /// The displays' frames.
+    pub fn display_frames(&self) -> Vec<Frame> {
+        self.displays.iter().map(|d| d.frame).collect()
+    }
+
+    /// Why nothing acts on desktop window `id` now, wherever in it: `desktop_act` off, its app below See and
+    /// act, or the user in it.
+    pub fn window_barred(&self, id: u32) -> Option<String> {
+        let Some(window) = self.desktop.windows.iter().find(|w| w.id == id) else { return Some(NO_WINDOW.into()) };
+        if !self.features.on(Feature::DesktopAct) {
+            return Some(Feature::DesktopAct.off().into());
+        }
+        if self.desktop_level(&window.app) < Level::Act {
+            let name = crate::capture::plain(&window.name, 60);
+            return Some(format!(
+                "{name} only lets agents see: ask the user to choose See and act for it (the robot in the status bar)"
+            ));
+        }
+        window.front.then(|| USER_IN.into())
+    }
+
+    /// The task that may act at `at` (in the window's points) on desktop window `id` at `now`, else why not:
+    /// `window_may`, its app at See and act, the user not in it, the control uncovered, and no other
+    /// task's cursor still there from an act: one task a window.
+    pub fn window_act_may(
+        &self,
+        caller: Caller,
+        id: u32,
+        seen: Option<&Seen>,
+        at: Frame,
+        now: u64,
+    ) -> Result<TaskId, String> {
+        let task = self.window_may(caller, id, seen)?;
+        if let Some(why) = self.window_barred(id) {
+            return Err(why);
+        }
+        let others = self.window_acts.get(&id).filter(|act| act.task != task && act.kind.acts());
+        if others.is_some_and(|act| act.leaves().is_none_or(|leaves| now < leaves)) {
+            return Err("another task is acting in that window: try again in a few seconds".into());
+        }
+        let shows = seen.is_some_and(|seen| uncovered(seen, at, &self.display_frames()));
+        if shows { Ok(task) } else { Err(COVERED.into()) }
+    }
+
+    /// A task's use of a desktop window: its start is stamped, its end a row in the conversation.
     fn window_used(&mut self, task: TaskId, window: u32, what: AppUse, step: UseStep, at: u64) {
         let refused = match step {
             UseStep::Started => {
@@ -424,8 +495,15 @@ impl Model {
                 self.desktop.read.insert(window, at);
                 return;
             }
-            UseStep::Served => None,
+            UseStep::Served => {
+                self.window_acted(window, task, what, (None, None, None), true, at);
+                None
+            }
             UseStep::Refused(why) => Some(why),
+            UseStep::Acted { target, typed, status, failed } => {
+                self.window_acted(window, task, what, (target, typed, status), failed.is_none(), at);
+                failed
+            }
         };
         let name = self.desktop.windows.iter().find(|w| w.id == window).map(|w| crate::capture::plain(&w.name, 60));
         let app = name.filter(|name| !name.is_empty()).unwrap_or_else(|| agent_mode::NO_NAME.into());
@@ -935,6 +1013,74 @@ mod tests {
         assert!(may(&m, task, &[]).is_err_and(|why| why.contains("app_read")));
     }
 
+    /// At See and act, only on an uncovered control, never where the user is, one task a window.
+    #[test]
+    fn a_task_acts_on_an_uncovered_control_of_an_app_at_act() {
+        let mut m = model();
+        let whole = Frame::new(0., 100., 600., 400.);
+        let button = Frame::new(500., 20., 60., 20.);
+        let may = |m: &Model, task, over: &[Frame], now| {
+            let seen = Seen { frame: whole, over: over.to_vec() };
+            m.window_act_may(Caller::Task(task), 1, Some(&seen), button, now)
+        };
+        let grant = |level| Action::DesktopGrant { app: "com.example.slack".into(), level }.sent_by(Origin::User);
+        m.update(grant(Level::See));
+        assert!(may(&m, 1, &[], 0).is_err_and(|why| why.contains("Slack only lets agents see")));
+        m.update(grant(Level::Act));
+        assert_eq!(may(&m, 1, &[], 0), Ok(1));
+        // Its flag off: an app at Act only sees, and its menu says so.
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopAct, false) });
+        assert_eq!(may(&m, 1, &[], 0), Err(Feature::DesktopAct.off().into()));
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopAct, true) });
+        // Mostly in view, a corner of the button covered; a control past the window's edge shows none.
+        assert_eq!(may(&m, 1, &[Frame::new(550., 0., 300., 900.)], 0), Err(COVERED.into()));
+        assert_eq!(may(&m, 1, &[Frame::new(0., 0., 200., 900.)], 0), Ok(1));
+        let seen = Seen { frame: whole, over: Vec::new() };
+        let out = Frame::new(700., 20., 60., 20.);
+        assert_eq!(m.window_act_may(Caller::Task(1), 1, Some(&seen), out, 0), Err(COVERED.into()));
+        // Task 1 acted: task 2 waits until its cursor has gone.
+        let target = Some(crate::Rect { x: 500., y: 20., w: 60., h: 20. });
+        let step = UseStep::Acted { target, typed: None, status: Some("Sending it".into()), failed: None };
+        m.update(
+            Action::WindowUsed { task: 1, window: 1, what: AppUse::Press, step, at: 1_000 }.sent_by(Origin::System),
+        );
+        assert_eq!(m.window_acts.get(&1).map(|act| (act.task, act.target)), Some((1, target)));
+        assert_eq!(may(&m, 1, &[], 1_100), Ok(1));
+        assert!(may(&m, 2, &[], 1_100).is_err_and(|why| why.contains("another task")));
+        assert_eq!(may(&m, 2, &[], 60_000), Ok(2));
+        // The user goes into it.
+        let mut windows = m.desktop.windows.clone();
+        windows.iter_mut().for_each(|w| w.front = w.id == 1);
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(may(&m, 1, &[], 1_100), Err(USER_IN.into()));
+        // Off: its cursor goes too.
+        m.update(grant(Level::Off));
+        assert!(m.window_acts.is_empty());
+    }
+
+    /// A read outlines the window, after an act only once that act's mark went.
+    #[test]
+    fn a_window_read_shows_the_tasks_cursor_there() {
+        let mut m = model();
+        let app = "com.example.slack".to_string();
+        m.update(Action::DesktopGrant { app, level: Level::Act }.sent_by(Origin::User));
+        let used = |what, step, at| Action::WindowUsed { task: 1, window: 1, what, step, at }.sent_by(Origin::System);
+        let kind = |m: &Model| m.window_acts.get(&1).map(|act| act.kind);
+        m.update(used(AppUse::Read, UseStep::Started, 900));
+        assert_eq!(kind(&m), None);
+        m.update(used(AppUse::Read, UseStep::Served, 1_000));
+        assert_eq!(kind(&m), Some(AppUse::Read));
+        let failed = Some("the control moved".to_string());
+        let step = UseStep::Acted { target: None, typed: Some("secret".into()), status: None, failed };
+        m.update(used(AppUse::Set, step, 3_000));
+        let act = m.window_acts[&1].clone();
+        assert_eq!((act.doing("window").as_str(), act.typed), ("filling in failed", None));
+        m.update(used(AppUse::Read, UseStep::Served, 3_100));
+        assert_eq!(kind(&m), Some(AppUse::Set), "its mark still shows");
+        m.update(used(AppUse::Read, UseStep::Served, 9_000));
+        assert_eq!(m.window_acts[&1].doing("window"), "read this window");
+    }
+
     /// Each read is a row in the task's conversation, as it ended, and one a second a window; one refused at its start counts for none.
     #[test]
     fn a_window_read_is_told_in_the_conversation_and_paced() {
@@ -989,7 +1135,7 @@ mod tests {
         // Slack: its levels, then See.
         m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
         assert_eq!(m.row_menu_of(), Some(&MenuOf::DesktopApp("com.example.slack".into())));
-        assert_eq!(labels(&m), ["✓ Off", "See", "See and act (only sees, for now)"]);
+        assert_eq!(labels(&m), ["✓ Off", "See", "See and act"]);
         assert_eq!(m.refusal(&Action::RowMenuChoose { index: Some(2) }, Origin::Socket), Some(USERS_ALONE));
         let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
         assert!(effects.contains(&Effect::SaveDesktopGrant { app: "com.example.slack".into(), level: Level::See }));

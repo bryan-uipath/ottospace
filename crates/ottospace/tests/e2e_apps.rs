@@ -2801,7 +2801,7 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", &home_s),
-            ("OTTOSPACE_FEATURES", "desktop_apps"),
+            ("OTTOSPACE_FEATURES", "desktop_apps,desktop_act"),
             ("OTTOSPACE_REPOS", &repo_s),
             ("OTTOSPACE_AGENTS_DIR", &bin_s),
             ("FAKE_DIR", &record_s),
@@ -2868,6 +2868,39 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     assert_eq!((&tree["pane"], &tree["id"]), (&Value::Null, &json!(window)), "{tree}");
     assert_eq!(tree["captured"]["tree"]["role"], "AXButton", "{tree}");
     assert_eq!(canary.call(json!({"cmd": "state"}))["windows"][0]["frame"], frame, "it moved");
+    // At See and act: refused while the user is in the window; once they are in another app, pressed where it
+    // is, its cursor's panel over it, and nothing comes forward.
+    let refs = act(json!({"cmd": "window_read", "window": window, "pass": pass}));
+    assert!(refs["error"].is_string() || refs["ok"] == true, "{refs}");
+    std::fs::write(home.join("settings.json"), settings("act").to_string()).expect("write settings");
+    fn button(node: &Value) -> Option<u64> {
+        let own = (node["title"] == "Canary button").then(|| node["ref"].as_u64()).flatten();
+        own.or_else(|| node["children"].as_array()?.iter().find_map(button))
+    }
+    let on = wait_for("its button's ref", || button(&read()["captured"]["tree"]));
+    let press =
+        || act(json!({"cmd": "window_press", "window": window, "ref": on, "status": "Trying it", "pass": pass}));
+    let user_in =
+        wait_for("the user in it", || press()["error"].as_str().filter(|e| e.contains("user is in")).map(String::from));
+    assert_eq!(canary.call(json!({"cmd": "state"}))["pressed"], false, "{user_in}");
+    let finder = std::process::Command::new("/usr/bin/pgrep").args(["-x", "Finder"]).output().expect("pgrep");
+    let finder: u32 = String::from_utf8_lossy(&finder.stdout).trim().parse().expect("Finder's pid");
+    bring_forward(finder, "Finder");
+    let pressed = press();
+    assert_eq!((&pressed["done"], &pressed["id"]), (&json!("press"), &json!(window)), "{pressed}");
+    let id = window.to_string();
+    let ghost = wait_for("its cursor's panel", || {
+        Some(state()["window_act_rects"][&id].clone()).filter(|g| g["mark"] == "ring")
+    });
+    let (tip, target) = (&ghost["cursor"], rect(&ghost["target"]).expect("its target"));
+    let inside = |at: usize| tip[at].as_f64().is_some_and(|v| v >= target[at] && v <= target[at] + target[at + 2]);
+    assert!(inside(0) && inside(1) && ghost["number"] == "T1", "{ghost}");
+    wait_for("the canary's button on", || canary.call(json!({"cmd": "state"}))["pressed"].as_bool().filter(|on| *on));
+    // Its own panel over the window does not count as covering it: pressed again, off.
+    let again = press();
+    assert_eq!(again["done"], "press", "{again}");
+    wait_for("the canary's button off", || (canary.call(json!({"cmd": "state"}))["pressed"] == false).then_some(()));
+    assert_eq!(front_app().0, finder, "nothing came forward");
     std::fs::write(home.join("settings.json"), settings("off").to_string()).expect("write settings");
     bring_forward(otto.child.id(), "ottospace");
     // Its open_app while the user is on Welcome: the window in the task's workspace, the user left

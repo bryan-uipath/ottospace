@@ -5129,6 +5129,14 @@ impl Workspace {
                     self.serve_window_read(id, pass, ((depth, nodes), pick), reply, window, cx);
                     continue;
                 }
+                Request::WindowPress { window: id, node, status } => {
+                    self.serve_window_act(id, node, None, status, pass, reply, window, cx);
+                    continue;
+                }
+                Request::WindowSet { window: id, node, value, status } => {
+                    self.serve_window_act(id, node, Some(value), status, pass, reply, window, cx);
+                    continue;
+                }
                 Request::WindowPlace { window: id, display, region, rect } => {
                     let action = match control::region(region, rect) {
                         Ok(Some(region)) => Ok(Action::WindowPlace { window: id, display, region }),
@@ -5708,10 +5716,20 @@ impl Workspace {
                     self.dispatch(Action::Open { kind, axis: Axis::Right, beside: None }, origin, window, cx);
                     None
                 }
-                Request::ActFixture { pane, target: [x, y, w, h], text, status } => {
+                Request::ActFixture { pane, window: on, target: [x, y, w, h], text, status } => {
                     let what = if text.is_some() { AppUse::Set } else { AppUse::Press };
-                    match caller {
-                        ottospace_core::tasks::Caller::Task(task) => {
+                    match (caller, on) {
+                        (ottospace_core::tasks::Caller::Task(task), Some(id)) => {
+                            let target = Some(ottospace_core::Rect { x, y, w, h });
+                            let step = ottospace_core::model::desktop::UseStep::Acted {
+                                target,
+                                typed: text,
+                                status,
+                                failed: None,
+                            };
+                            self.window_told(task, id, what, step, window, cx);
+                        }
+                        (ottospace_core::tasks::Caller::Task(task), None) => {
                             let act = (task, self.ghosts.next_act());
                             let tells = agent_mode::Tells { what, right: false, typed: text, status };
                             self.ghost_act(
@@ -7107,6 +7125,9 @@ impl Workspace {
                 let drawn = self.ghosts.drawn.borrow();
                 drawn.iter().map(|(pane, ghost)| (pane.to_string(), ghost.clone())).collect::<BTreeMap<_, _>>()
             }),
+            // Test runs only: the same of each desktop window's cursor, by the window's id, in the points of what
+            // draws it: its panel, or this window in a run that shows no real one.
+            "window_act_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| self.ghosts.windows_drawn()),
             // Test runs only: where each app pane's accessibility icon was drawn, by pane. Null
             // outside a test run.
             "ax_mode_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
@@ -13808,6 +13829,7 @@ impl Render for Workspace {
         }
         // Where the robots, headers and pages were is last frame's: read before it is cleared.
         self.render_ghosts(window, cx);
+        let over_windows = self.render_ghost_windows(window);
         self.controls.begin(window);
         self.chip_line.set(None);
         // Before anything is drawn this frame: where the drawer and the rail were is last frame's.
@@ -14107,6 +14129,7 @@ impl Render for Workspace {
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
             // Ask's card, in a test run (outside one, its panel).
             .children(self.render_ask(cx))
+            .children(over_windows)
             // The side rail, in a test run (outside one, its panel).
             .children(self.render_side_rail(window, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.

@@ -27077,7 +27077,7 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
     assert_eq!(labels(&otto), ["Mail · Off", "Notes · Off"]);
     let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
     otto.user_click(item(&otto, 1));
-    assert_eq!(labels(&otto), ["✓ Off", "See", "See and act (only sees, for now)"]);
+    assert_eq!(labels(&otto), ["✓ Off", "See", "See and act (only sees, for now)"], "`desktop_act` is off");
     otto.user_click(item(&otto, 1));
     otto.wait_for("granted", |o| Some(o.drawn()["status_bar"]["apps"]["granted"].clone()).filter(|g| g == 1));
     let listed = otto.call(json!({"cmd": "windows"}));
@@ -27148,6 +27148,63 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
         let none = read(json!({"cmd": "window_read", "window": 1, "query": "nowhere", "pass": pass}));
         (!none.is_empty() && !none.contains("less than a second")).then_some(())
     });
+}
+
+/// A task's act on a desktop window in no pane shows its ghost cursor there, on the control, saying what it
+/// is doing; covered, it hides; shown again, it is back; gone after a while. `act_fixture`: nothing is pressed.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_cursor_shows_over_a_desktop_window_it_acts_on() {
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps,desktop_act")];
+    let (_root, record, env) = native_setup("window-cursor", &[], &extra);
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = Otto::launch_with("window-cursor", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        let text = std::fs::read_to_string(record.join("pass")).ok()?;
+        text.ends_with('\n').then(|| text.trim().to_string())
+    });
+    let display = json!({"uid": "a", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "a"}));
+    let window = |id: u32, name: &str| {
+        let frame = json!({"x": 100.0, "y": 100.0, "w": 600.0, "h": 400.0});
+        let app = format!("com.example.{}", name.to_lowercase());
+        json!({"id": id, "pid": id * 10, "app": app, "name": name, "frame": frame, "title": "", "front": false})
+    };
+    let (notes, mail) = (window(1, "Notes"), window(2, "Mail"));
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [notes, mail]}));
+    let robot = otto.wait_for("the robot", |o| rect_opt(&o.drawn()["status_bar"]["apps"]["rect"]));
+    let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
+    otto.user_click(at(robot, 0.5, 0.5));
+    otto.user_click(item(&otto, 1));
+    assert_eq!(otto.drawn()["row_menu"]["items"][2]["label"], "See and act");
+    otto.user_click(item(&otto, 2));
+    otto.wait_for("granted", |o| (o.drawn()["status_bar"]["apps"]["granted"] == 1).then_some(()));
+    // No ref read: nothing to press, and it says so.
+    let unread = otto.raw(&json!({"cmd": "window_press", "window": 1, "ref": 1, "pass": pass}).to_string());
+    assert!(unread["error"].as_str().is_some_and(|e| e.contains("window_read window 1 first")), "{unread}");
+    let press =
+        json!({"cmd": "act_fixture", "window": 1, "target": [200, 150, 120, 30], "status": "Sending it", "pass": pass});
+    otto.call(press.clone());
+    let cursor =
+        |o: &Otto| Some(o.drawn()["window_act_rects"]["1"].clone()).filter(|g| g["mark"] == "ring" && g["lit"] == 1.0);
+    let ghost = otto.wait_for("its cursor", cursor);
+    assert_eq!(
+        (&ghost["cursor"], &ghost["number"], &ghost["status"]),
+        (&json!([360.0, 265.0]), &json!("T1"), &json!(true)),
+        "{ghost}"
+    );
+    // Mail over it: hidden within a look or two, then back.
+    let shown = |o: &Otto| !o.drawn()["window_act_rects"]["1"].is_null();
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [mail, notes]}));
+    otto.wait_for("hidden", |o| (!shown(o)).then_some(()));
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [notes, mail]}));
+    otto.call(press);
+    otto.wait_for("back", |o| shown(o).then_some(()));
+    otto.wait_for("gone by itself", |o| (!shown(o)).then_some(()));
 }
 
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a

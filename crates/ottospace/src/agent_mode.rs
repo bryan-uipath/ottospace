@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, svg};
-use ottospace_core::agent_mode::{self, AppUse, Level, Turn, WebReach, menu_key};
+use ottospace_core::agent_mode::{self, AppUse, Level, ReadOf, Turn, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::web_steps::Button;
@@ -191,6 +191,9 @@ pub(crate) struct Looks {
     refs: HashMap<(PaneId, TaskId), ((i32, u32), Vec<agent_mode::AppTarget>)>,
     next_ref: u64,
     acting: HashMap<PaneId, Acting>,
+    /// The same of each desktop window in no pane (`window_read`, `window_press`): its process and controls.
+    window_refs: HashMap<(u32, TaskId), (i32, Vec<agent_mode::AppTarget>)>,
+    pub(crate) window_acting: HashMap<u32, Arc<AtomicBool>>,
     /// The reads and looks that wait their turn, each with its ticket, in the order asked.
     line: Vec<(PaneId, AppUse, u64)>,
     next_ticket: u64,
@@ -206,7 +209,32 @@ struct Acting {
 impl Default for Looks {
     fn default() -> Self {
         let (folders, refs, acting) = (HashMap::new(), HashMap::new(), HashMap::new());
-        Self { folders, robot: None, refs, next_ref: 1, acting, line: Vec::new(), next_ticket: 0 }
+        let (window_refs, window_acting) = (HashMap::new(), HashMap::new());
+        let (line, next_ticket) = (Vec::new(), 0);
+        Self { folders, robot: None, refs, next_ref: 1, acting, window_refs, window_acting, line, next_ticket }
+    }
+}
+
+impl Looks {
+    /// Each control of window `id` (of `pid`) that `task` may act on gets a new `ref`, kept as its last read.
+    pub(crate) fn window_read(&mut self, id: u32, task: TaskId, pid: i32, frame: Frame, tree: &mut Tree) {
+        let refs = agent_mode::app_refs(&mut tree.root, frame, self.next_ref);
+        self.next_ref += refs.len() as u64;
+        self.window_refs.insert((id, task), (pid, refs));
+    }
+
+    /// The process of window `id` and the control `reference` names in `task`'s last read of it.
+    pub(crate) fn window_target(
+        &self,
+        (id, task): (u32, TaskId),
+        reference: u64,
+        what: AppUse,
+        value: Option<&str>,
+    ) -> Result<(i32, agent_mode::AppTarget), String> {
+        let last = self.window_refs.get(&(id, task));
+        let refs = last.map(|(_, refs)| refs.as_slice());
+        let target = agent_mode::app_target(refs, ReadOf::Window(id), reference, what, value)?;
+        Ok((last.map_or(0, |(pid, _)| *pid), target.clone()))
     }
 }
 
@@ -673,7 +701,7 @@ impl Workspace {
             }
             let last = self.looks.refs.get(&(pane, task));
             let refs = last.map(|(_, refs)| refs.as_slice());
-            let target = agent_mode::app_target(refs, pane, reference, what, value.as_deref())?;
+            let target = agent_mode::app_target(refs, ReadOf::Pane(pane), reference, what, value.as_deref())?;
             let host = host.ok_or_else(|| "no window in this pane yet".to_string())?;
             if last.is_some_and(|(read, _)| *read != host) {
                 return Err(format!("the window in pane {pane} changed since your read: app_read it again"));
@@ -696,7 +724,7 @@ impl Workspace {
         let acted = cx.background_executor().spawn(async move {
             let act = value.as_deref().map_or(ottospace_mac::ax_press::Act::Press, ottospace_mac::ax_press::Act::Set);
             let (role, at) = (target.role.as_str(), target.at);
-            ottospace_mac::ax_press::act(host.0, host.1, &target.path, (role, at), act, &gate)
+            ottospace_mac::ax_press::act(host.0, host.1, &target.path, (role, at), act, || gate.load(Ordering::SeqCst))
         });
         cx.spawn_in(window, async move |this, cx| {
             let acted = acted.await;
@@ -1125,6 +1153,11 @@ impl Workspace {
                 && host == Some(acting.host);
             if !open {
                 acting.gate.store(false, Ordering::SeqCst);
+            }
+        }
+        for (id, gate) in &self.looks.window_acting {
+            if self.model.curtain.is_some() || self.model.window_barred(*id).is_some() {
+                gate.store(false, Ordering::SeqCst);
             }
         }
     }

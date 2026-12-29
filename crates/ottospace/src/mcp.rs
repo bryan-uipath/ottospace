@@ -36,7 +36,9 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 54] = [
+const WINDOW: (&str, &str, &str, bool) = ("window", "integer", "windows' id", true);
+
+const TOOLS: [Tool; 56] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -75,6 +77,18 @@ const TOOLS: [Tool; 54] = [
             ("nodes", "integer", "max 3000", false),
             ("query", "string", "name part", false),
         ],
+    },
+    Tool {
+        name: "window_press",
+        about: "Press control `ref` of your last `window_read`, uncovered (See and act).",
+        cmd: Some("window_press"),
+        args: &[WINDOW, REF, STATUS],
+    },
+    Tool {
+        name: "window_set",
+        about: "Set field `ref`'s value; never a password.",
+        cmd: Some("window_set"),
+        args: &[WINDOW, REF, ("value", "string", "max 4000 chars", true), STATUS],
     },
     Tool {
         name: "window_place",
