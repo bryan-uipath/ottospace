@@ -40728,7 +40728,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
 }
 
 /// An app written with the names before (`otto`, `--otto-…`): its calls, its colours through a theme changed under it,
-/// and a name it sets itself, which the page's ground takes.
+/// a colour it sets itself, which the page's ground takes, and a `taloplex` of its own.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn apps_section_runs_an_app_in_the_old_names_through_a_theme_change() {
@@ -40738,19 +40738,20 @@ fn apps_section_runs_an_app_in_the_old_names_through_a_theme_change() {
     std::fs::create_dir_all(&app).unwrap();
     std::fs::write(app.join("app.json"), r#"{"name": "Made-up old"}"#).unwrap();
     let page = r##"<!doctype html><style>:root { --otto-ground: rgb(1, 2, 3) } p { color: var(--otto-muted) }</style><p>A</p>
+    <script>const taloplex = "its own";</script>
     <script type=module>
         const colour = (of, name) => getComputedStyle(document.querySelector(of))[name];
         const say = () => otto.store.set("shows", {
             kind: otto.theme.kind, ground: colour("body", "backgroundColor"), words: colour("p", "color"),
             read: getComputedStyle(document.documentElement).getPropertyValue("--otto-text"),
-            same: otto === taloplex,
+            same: otto === window.taloplex, own: taloplex, failed,
         });
+        const failed = await otto.store.get(null).catch(e => e.message);
         otto.on("theme", say);
         await say();
         await otto.ready();
     </script>"##;
     std::fs::write(app.join("index.html"), page).unwrap();
-    std::fs::write(home.join("settings.json"), "{}").unwrap();
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "apps")];
     let otto = Otto::launch_with("old-app", &env);
     otto.call(json!({"cmd": "section", "section": "apps"}));
@@ -40762,7 +40763,8 @@ fn apps_section_runs_an_app_in_the_old_names_through_a_theme_change() {
     });
     otto.user_click(at(rect(&row), 0.3, 0.5));
     let shows = |kind: &str, words: &str, read: &str| {
-        let want = json!({"kind": kind, "ground": "rgb(1, 2, 3)", "words": words, "read": read, "same": true});
+        let want = json!({"kind": kind, "ground": "rgb(1, 2, 3)", "words": words, "read": read, "same": true,
+            "own": "its own", "failed": "otto: bad_input"});
         otto.wait_for(&format!("the app in {want}"), |_| {
             let text = std::fs::read_to_string(home.join("app-data/made-up-old/store.json")).ok()?;
             let kept: Value = serde_json::from_str(&text).ok()?;
