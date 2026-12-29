@@ -19628,6 +19628,8 @@ fn a_tasks_web_steps_run_in_order_in_chromium() {
 fn tasks_page(name: &str, body: &'static str) -> (Otto, u64, String, PathBuf) {
     let port = page_server(body);
     let (root, record, mut env) = native_setup(name, &[], &[("FAKE_SAY_PASS", "1")]);
+    // Names to look up first, as ones on the internet: this Mac's, and one past a page's reach.
+    env.push(("OTTOSPACE_E2E_WEB_NAMES".into(), "framed.test=127.0.0.1,lan.test=10.255.255.1".into()));
     env.push(("OTTOSPACE_FEATURES".into(), "web_devtools".into()));
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = Otto::launch_with(name, &pairs);
@@ -19642,6 +19644,112 @@ fn tasks_page(name: &str, body: &'static str) -> (Otto, u64, String, PathBuf) {
     let url = format!("http://127.0.0.1:{port}/");
     let page = otto.call(json!({"cmd": "web_open", "pass": pass, "url": url}))["pane"].as_u64().unwrap();
     (otto, page, pass, root)
+}
+
+/// Frames of a page a task holds, at a name not looked up yet: one made with its address, one that had a page
+/// and is sent on (a hidden sign-in's: Chromium killed the page, bad IPC 213), one that sends a form. Each
+/// loads once the name passes; one at a name past the page's reach, or redirected to it, is never asked for.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_held_pages_frames_load_once_their_name_is_looked_up_in_chromium() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let kept = kept.clone();
+            // A thread each: Chromium may open a connection it sends nothing on.
+            std::thread::spawn(move || {
+                let (mut line, mut first) = (String::new(), String::new());
+                let mut reader = BufReader::new(&stream);
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    if first.is_empty() {
+                        first = line.rsplit_once(' ').map(|(asked, _)| asked.to_string()).unwrap_or_default();
+                    }
+                    line.clear();
+                }
+                kept.lock().unwrap().push(first.clone());
+                let (status, extra) = match first.as_str() {
+                    "GET /hop" => ("302 Found", format!("Location: http://lan.test:{port}/hopped\r\n")),
+                    _ => ("200 OK", String::new()),
+                };
+                let body = "<script>parent.postMessage(location.pathname, '*')</script>";
+                let head = format!("HTTP/1.1 {status}\r\n{extra}Content-Type: text/html\r\nConnection: close\r\n");
+                let _ = write!(&stream, "{head}Content-Length: {}\r\n\r\n{body}", body.len());
+            });
+        }
+    });
+    let outer = format!(
+        "<p id=log>log:</p><form id=form method=post target=form action='http://framed.test:{port}/form'></form>\
+         <script>const came = new Set(); onmessage = e => {{ came.add(e.data);\
+         document.getElementById('log').textContent = 'log: ' + [...came].sort().join(' '); }};\
+         const frame = (name, src) => {{ const f = document.createElement('iframe'); f.name = name; f.hidden = true;\
+         if (src) f.src = src; document.body.append(f); return f; }};\
+         frame('made', 'http://framed.test:{port}/made');\
+         const sent = frame('sent', 'about:blank'); sent.contentWindow.location.replace('http://framed.test:{port}/sent');\
+         frame('form'); document.getElementById('form').submit();\
+         frame('lan', 'http://lan.test:{port}/lan'); frame('hop', 'http://framed.test:{port}/hop');</script>"
+    );
+    let (otto, page, pass, root) = tasks_page("web-frame-names", outer.leak());
+    let said = "log: /form /made /sent";
+    let wait = json!({"cmd": "web_wait", "pane": page, "pass": pass, "query": said, "timeout_ms": 20000});
+    let waited = otto.raw(&wait.to_string());
+    assert_eq!(waited["ok"], true, "{waited}, asked {:?}", seen.lock().unwrap());
+    otto.wait_for("the redirect asked", |_| seen.lock().unwrap().iter().any(|asked| asked == "GET /hop").then_some(()));
+    std::thread::sleep(Duration::from_secs(1));
+    let mut asked = seen.lock().unwrap().clone();
+    asked.retain(|asked| !asked.is_empty());
+    asked.sort();
+    assert_eq!(asked, ["GET /hop", "GET /made", "GET /sent", "POST /form"], "each once, none past the reach");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A web page whose renderer is killed: each of a task's tools says it crashed and that `web_go` loads it
+/// again, the pane says so to the user, and after a `web_go` the page is read as before.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_tasks_tools_on_a_crashed_page_say_it_crashed_in_chromium() {
+    let (otto, page, pass, root) = tasks_page("web-crashed", "<h1>made-up page</h1>");
+    let ask = |mut request: Value| {
+        (request["pane"], request["pass"]) = (json!(page), json!(pass));
+        otto.raw(&request.to_string())
+    };
+    let shown = json!({"cmd": "web_wait", "query": "made-up page", "timeout_ms": 20000});
+    let first = ask(shown.clone());
+    assert_eq!(first["ok"], true, "{first}");
+    let stops = |o: &Otto| {
+        let stops = o.call(json!({"cmd": "state"}))["page_stops"].as_array().cloned().unwrap_or_default();
+        stops.into_iter().find(|stop| stop["pane"] == page)
+    };
+    assert_eq!(stops(&otto), None);
+    // This run's renderers alone: the app's own children.
+    let app = otto.child.id().to_string();
+    let killed = Command::new("/usr/bin/pkill").args(["-9", "-P", &app, "-f", "type=renderer"]).status().unwrap();
+    assert!(killed.success(), "no renderer to kill");
+    let stop = otto.wait_for("the crash seen", stops);
+    assert_eq!((&stop["stop"], &stop["reload"]), (&json!("crashed"), &json!(true)), "{stop}");
+    for request in [
+        json!({"cmd": "app_read"}),
+        json!({"cmd": "app_look"}),
+        json!({"cmd": "web_console"}),
+        json!({"cmd": "web_eval", "expression": "1"}),
+        json!({"cmd": "web_wait", "query": "made-up page"}),
+        json!({"cmd": "web_steps", "steps": [{"do": "read", "target": {"name": "made-up page"}}]}),
+    ] {
+        let said = ask(request.clone()).to_string();
+        assert!(said.contains("the page crashed") && said.contains("web_go"), "{request}: {said}");
+        assert!(said.contains("Renderer"), "why: {request}: {said}");
+    }
+    let went = ask(json!({"cmd": "web_go", "url": first["captured"]["url"]}));
+    assert_eq!(went["ok"], true, "{went}");
+    let again = ask(shown);
+    assert_eq!(again["ok"], true, "{again}");
+    assert_eq!(stops(&otto), None, "no crash now");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 /// One `web_steps` right-clicks an element with a menu of its own and clicks an item of it; the ghost

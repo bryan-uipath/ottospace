@@ -132,6 +132,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   (`chromium-relaunch`; a test run only quits).
 - `OTTOSPACE_E2E_WEB_SPACES` (`127.0.0.1:38931=public`, read only under `OTTOSPACE_E2E`): that server's pages
   are the internet's to Chromium, so their requests to this Mac ask first (Local Network Access).
+- `OTTOSPACE_E2E_WEB_NAMES` (`framed.test=127.0.0.1,lan.test=10.255.255.1`, read only under `OTTOSPACE_E2E`):
+  made-up names, and what looking each up answers for a step of a task's page (`web::look_up`). Chromium finds each on
+  this Mac, so a test's server sees a request that should have been refused.
 - `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `macos.yml` and `reliability.yml` alone): the runner cannot
   draw the page at 60 Hz, so its two timing tests measure against a short transcript's scroll there
   (`slow_page`). Unset, 60 Hz's limits hold.
@@ -142,7 +145,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   renderer skips taking WebRTC out, as an eval that runs nothing would. Unconfirmed, it quits before
   the page's first script with status 77 (`WEBRTC_EXIT`), and the page says it stopped for safety
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
-  unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
+  unmarked page would draw. The state's `page_stops` lists each page whose renderer ended
   (`pane`, null the drawer's; `stop`: `webrtc`, `crashed` or `silent`; `reload`; `end`), never its address.
 - `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page, and Ask's, are not opened
   while it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.

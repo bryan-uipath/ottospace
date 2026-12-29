@@ -462,6 +462,8 @@ mod cef_pages {
     #[derive(Default)]
     struct Guard {
         reach: Option<WebReach>,
+        /// `reach`, for its frames' requests, held on Chromium's IO thread (`Framed`).
+        frames: FramesReach,
         /// The user's last address or ‹ › ↻, their last click or key in the page; the task's last act
         /// (`Pages::devtools`).
         ui_at: Option<std::time::Instant>,
@@ -477,8 +479,8 @@ mod cef_pages {
         cleared: Option<String>,
         /// Names whose answers passed, at that reach, and when: a step to one goes at once.
         hosts: Vec<(String, WebReach, std::time::Instant)>,
-        /// Steps held for their names' lookups (each numbered; a frame's by its id), at most
-        /// `HELD`; one lookup at a time, oldest first (`asking`: its number).
+        /// The page's own steps held for their names' lookups (each numbered), at most `HELD`; one
+        /// lookup at a time, oldest first (`asking`: its number).
         held: Vec<Held>,
         asking: Option<u64>,
         count: u64,
@@ -513,9 +515,9 @@ mod cef_pages {
         number: u64,
         url: String,
         host: String,
-        /// A frame within the page: its identifier, loaded alone once its name passes.
-        frame: Option<String>,
     }
+
+    type FramesReach = std::sync::Arc<std::sync::Mutex<Option<WebReach>>>;
 
     /// The most steps held for lookups at once: past it, a step to an unchecked name is stopped.
     const HELD: usize = 8;
@@ -534,17 +536,16 @@ mod cef_pages {
         }
 
         /// A step to `url`: go (0) or stop (1, Chromium's answer). A GET to a name not
-        /// checked lately stops and is looked up; its answers passing, the page (or that frame) goes
-        /// there (`Pages::looked`). `frame`: a frame within the page's identifier; none, the page's.
+        /// checked lately stops and is looked up; its answers passing, the page goes there
+        /// (`Pages::looked`). Not `main`, a frame within the page: it goes, its request held (`Framed`).
         fn step(
             &mut self,
             url: &str,
-            frame: Option<String>,
+            main: bool,
             redirect: bool,
             (get, gesture): (bool, bool),
         ) -> ::std::os::raw::c_int {
             use ottospace_core::ax_web::{Hop, Lately, NEVER, hop, users_hop};
-            let main = frame.is_none();
             let now = std::time::Instant::now();
             let ago = |at: Option<std::time::Instant>| at.map(|at| now - at);
             let lately = Lately { ui: ago(self.ui_at), input: ago(self.user_at), task: ago(self.task_at) };
@@ -581,13 +582,14 @@ mod cef_pages {
                 _ if users || cleared => None,
                 Hop::Go => None,
                 Hop::Stop(why) => Some(why),
+                Hop::Look(_) if !main => None,
                 Hop::Look(host) => {
                     self.hosts.retain(|(_, _, at)| now - *at < HOST_CHECKED);
                     let known = self.hosts.iter().any(|(h, r, _)| *h == host && *r == reach);
                     match (known, get && self.held.len() < HELD) {
                         (true, _) => None,
                         (false, true) => {
-                            self.look(url, host, frame);
+                            self.look(url, host);
                             return 1;
                         }
                         // The user's sign-in: stopped, it would be a dead button. Its response's address
@@ -604,9 +606,9 @@ mod cef_pages {
         }
 
         /// A step held for its name's lookup, off the main thread, one at a time.
-        fn look(&mut self, url: &str, host: String, frame: Option<String>) {
+        fn look(&mut self, url: &str, host: String) {
             self.count += 1;
-            self.held.push(Held { number: self.count, url: url.to_string(), host, frame });
+            self.held.push(Held { number: self.count, url: url.to_string(), host });
             self.ask();
         }
 
@@ -615,9 +617,7 @@ mod cef_pages {
             let (number, host, looked) = (next.number, next.host.clone(), self.looked.clone());
             self.asking = Some(number);
             std::thread::spawn(move || {
-                use std::net::ToSocketAddrs;
-                let found =
-                    (host.as_str(), 0).to_socket_addrs().map(|f| f.map(|a| a.ip()).collect()).unwrap_or_default();
+                let found = look_up(&host);
                 if let Ok(mut slot) = looked.lock() {
                     *slot = Some((number, found));
                 }
@@ -734,6 +734,23 @@ mod cef_pages {
     #[derive(Clone)]
     struct Host;
 
+    /// A test's made-up names and what looking each up answers (`OTTOSPACE_E2E_WEB_NAMES`).
+    fn test_names() -> Vec<(String, std::net::IpAddr)> {
+        let names = std::env::var_os("OTTOSPACE_E2E").and_then(|_| std::env::var("OTTOSPACE_E2E_WEB_NAMES").ok());
+        let names = names.unwrap_or_default();
+        let named = |name: &str| name.split_once('=').and_then(|(host, ip)| Some((host.to_string(), ip.parse().ok()?)));
+        names.split(',').filter_map(named).collect()
+    }
+
+    /// `host`'s addresses (it may take long: never on the main thread, nor Chromium's).
+    fn look_up(host: &str) -> Vec<std::net::IpAddr> {
+        use std::net::ToSocketAddrs;
+        match test_names().into_iter().find(|(name, _)| name == host) {
+            Some((_, ip)) => vec![ip],
+            None => (host, 0).to_socket_addrs().map(|found| found.map(|a| a.ip()).collect()).unwrap_or_default(),
+        }
+    }
+
     wrap_app! {
         struct HostApp { pumper: BrowserProcessHandler }
 
@@ -770,6 +787,12 @@ mod cef_pages {
                     {
                         let name: CefString = "ip-address-space-overrides".into();
                         line.append_switch_with_value(Some(&name), Some(&spaces.as_str().into()));
+                    }
+                    // A test's made-up names: Chromium finds each on this Mac.
+                    let rules: Vec<_> = test_names().iter().map(|(host, _)| format!("MAP {host} 127.0.0.1")).collect();
+                    if !rules.is_empty() {
+                        let name: CefString = "host-resolver-rules".into();
+                        line.append_switch_with_value(Some(&name), Some(&rules.join(",").as_str().into()));
                     }
                 }
             }
@@ -1896,6 +1919,17 @@ mod cef_pages {
         }
     }
 
+    /// `painter`'s renderer ended: kept as its page's stop, and logged as `page`'s.
+    fn ended(painter: &Painter, page: &str, status: TerminationStatus, code: i32) {
+        let stop = PageStop { end: renderer_end(status, code) };
+        painter.frame.borrow_mut().stopped = Some(stop);
+        // Names and numbers only: never the page's address or content.
+        let fields = serde_json::json!({ "page": page, "stop": stop.kind(), "end": stop.end });
+        crate::event_log::event("page_stopped", fields);
+        // No paint follows: the workspace draws the stop now.
+        super::PAINTED.ring();
+    }
+
     wrap_request_handler! {
         struct Local { allowed: String, report: bool, images: bool, desk: bool, painter: Painter }
 
@@ -1909,19 +1943,13 @@ mod cef_pages {
                 error_code: ::std::os::raw::c_int,
                 _error_string: Option<&CefString>,
             ) {
-                let stop = PageStop { end: renderer_end(status, error_code) };
-                self.painter.frame.borrow_mut().stopped = Some(stop);
-                // Names and numbers only: never the page's address or content.
                 let page = match self.report {
                     _ if super::is_app(&self.allowed) => "app",
                     _ if self.desk => "desktop",
                     true => "report",
                     false => "conversation",
                 };
-                let fields = serde_json::json!({ "page": page, "stop": stop.kind(), "end": stop.end });
-                crate::event_log::event("page_stopped", fields);
-                // No paint follows: the workspace draws the stop now.
-                super::PAINTED.ring();
+                ended(&self.painter, page, status, error_code);
             }
 
             // A link the user followed out of a page of ours opens in the browser; the page stays.
@@ -1964,10 +1992,74 @@ mod cef_pages {
         }
     }
 
+    /// Frames' lookups under way, over every page, and the most at once: past it, a frame's request is refused.
+    static LOOKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    const LOOKING_MOST: usize = 32;
+
+    wrap_resource_request_handler! {
+        struct Framed { reach: FramesReach }
+
+        impl ResourceRequestHandler {
+            // A frame's navigation in a page a task holds, on Chromium's IO thread, a redirect's target too:
+            // sent once its name's answers pass at the page's reach. Held, never stopped and loaded again as
+            // the page's own step is: `load_url` in a frame has Chromium kill the page (bad IPC message,
+            // reason 213: CEF names the address's origin as the asker), or is lost if the frame never loaded.
+            fn on_before_resource_load(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                request: Option<&mut Request>,
+                callback: Option<&mut Callback>,
+            ) -> ReturnValue {
+                use ottospace_core::ax_web::{Hop, agent_resolved, hop};
+                use std::sync::atomic::Ordering::Relaxed;
+                let now = |reach: &FramesReach| reach.lock().map_or(Some(WebReach::Public), |reach| *reach);
+                let (Some(request), Some(callback)) = (request, callback) else { return ReturnValue::CANCEL };
+                let Some(reach) = now(&self.reach) else { return ReturnValue::CONTINUE };
+                let host = match hop(&CefString::from(&request.url()).to_string(), reach) {
+                    Hop::Go => return ReturnValue::CONTINUE,
+                    Hop::Stop(_) => return ReturnValue::CANCEL,
+                    Hop::Look(host) => host,
+                };
+                if LOOKING.fetch_add(1, Relaxed) >= LOOKING_MOST {
+                    LOOKING.fetch_sub(1, Relaxed);
+                    return ReturnValue::CANCEL;
+                }
+                let (callback, reach) = (callback.clone(), self.reach.clone());
+                std::thread::spawn(move || {
+                    let found = look_up(&host);
+                    LOOKING.fetch_sub(1, Relaxed);
+                    // The reach as it is now: narrowed meanwhile, or the page held no more.
+                    match now(&reach).is_none_or(|reach| agent_resolved(&found, reach).is_ok()) {
+                        true => callback.cont(),
+                        false => callback.cancel(),
+                    }
+                });
+                ReturnValue::CONTINUE_ASYNC
+            }
+        }
+    }
+
     wrap_request_handler! {
-        struct Certs { painter: Painter }
+        struct Certs { painter: Painter, frames: FramesReach }
 
         impl RequestHandler {
+            // A web page's renderer ended: its pane and a task's tools say so, until it goes somewhere.
+            fn on_render_process_terminated(
+                &self,
+                _browser: Option<&mut Browser>,
+                status: TerminationStatus,
+                error_code: ::std::os::raw::c_int,
+                _error_string: Option<&CefString>,
+            ) {
+                ended(&self.painter, "web", status, error_code);
+            }
+
+            // A document is there: a navigation under way as the renderer ended came through.
+            fn on_document_available_in_main_frame(&self, _browser: Option<&mut Browser>) {
+                self.painter.frame.borrow_mut().stopped = None;
+            }
+
             // Each step of a page a task holds, checked at its profile's reach (`Guard::step`).
             fn on_before_browse(
                 &self,
@@ -1977,13 +2069,32 @@ mod cef_pages {
                 user_gesture: ::std::os::raw::c_int,
                 is_redirect: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
-                // A frame within the page, by its identifier; none, the page itself.
-                let frame = frame.filter(|frame| frame.is_main() == 0).map(|frame| CefString::from(&frame.identifier()).to_string());
+                let main = frame.is_none_or(|frame| frame.is_main() != 0);
                 let (url, get) = request.map_or((String::new(), true), |request| {
                     let method = CefString::from(&request.method()).to_string();
                     (CefString::from(&request.url()).to_string(), method.eq_ignore_ascii_case("GET"))
                 });
-                self.painter.frame.borrow_mut().guard.step(&url, frame, is_redirect != 0, (get, user_gesture != 0))
+                let mut painted = self.painter.frame.borrow_mut();
+                let stops = painted.guard.step(&url, main, is_redirect != 0, (get, user_gesture != 0));
+                if main && stops == 0 {
+                    painted.stopped = None;
+                }
+                stops
+            }
+
+            // On Chromium's IO thread: `painter` is the main thread's, never touched here.
+            fn resource_request_handler(
+                &self,
+                _browser: Option<&mut Browser>,
+                _frame: Option<&mut cef::Frame>,
+                request: Option<&mut Request>,
+                is_navigation: ::std::os::raw::c_int,
+                _is_download: ::std::os::raw::c_int,
+                _request_initiator: Option<&CefString>,
+                _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+            ) -> Option<ResourceRequestHandler> {
+                let framed = is_navigation != 0 && request?.resource_type() == ResourceType::SUB_FRAME;
+                framed.then(|| Framed::new(self.frames.clone()))
             }
 
             // A dev server's own certificate (self-signed, `vite --https`) on this Mac passes where the
@@ -2674,7 +2785,7 @@ mod cef_pages {
             CHAT.with_borrow(|chat| chat.get(&host).and_then(|page| page.frame.borrow().stopped))
         }
 
-        /// Why pane `pane`'s page of ours is not shown: its renderer ended (`Local`).
+        /// Why pane `pane`'s page is not shown: its renderer ended (`Local`, `Certs`).
         pub(crate) fn stopped(&self, pane: PaneId) -> Option<PageStop> {
             let Pages::Running(pages) = self else { return None };
             pages.get(&pane).and_then(|page| page.frame.borrow().stopped)
@@ -3049,6 +3160,9 @@ mod cef_pages {
             {
                 let guard = &mut page.frame.borrow_mut().guard;
                 (guard.reach, guard.opened) = (reach, opened);
+                if let Ok(mut frames) = guard.frames.lock() {
+                    *frames = reach;
+                }
             }
         }
 
@@ -3090,22 +3204,13 @@ mod cef_pages {
                 // Held no more (Off): the page is the user's again, and goes nowhere by itself.
                 let (Some(held), Some(reach)) = (held, guard.reach) else { continue };
                 if let Err(why) = ottospace_core::ax_web::agent_resolved(&found, reach) {
-                    if held.frame.is_none() {
-                        guard.refused = Some(why);
-                    }
+                    guard.refused = Some(why);
                     continue;
                 }
                 guard.passed(held.host, reach);
-                if held.frame.is_none() {
-                    guard.cleared = Some(held.url.clone());
-                }
+                guard.cleared = Some(held.url.clone());
                 drop(frame);
-                let id = held.frame.map(|id| CefString::from(id.as_str()));
-                let target = match &id {
-                    Some(id) => page.browser.frame_by_identifier(Some(id)),
-                    None => page.browser.main_frame(),
-                };
-                if let Some(target) = target {
+                if let Some(target) = page.browser.main_frame() {
                     target.load_url(Some(&held.url.as_str().into()));
                 }
             }
@@ -4229,6 +4334,7 @@ mod cef_pages {
         let settings = BrowserSettings { windowless_frame_rate: 60, background_color, ..Default::default() };
         let painter = Painter { frame: frame.clone() };
         let app = local.as_ref().is_some_and(|(url, _)| super::is_app(url));
+        let frames = frame.borrow().guard.frames.clone();
         let mut client = PageClient::new(
             PainterHandler::new(painter.clone()),
             Lives::new(Host, tools, local.is_some(), app || desk),
@@ -4238,7 +4344,7 @@ mod cef_pages {
             Files::new(painter.clone()),
             Some(match local.clone() {
                 Some((url, images)) => Local::new(url, !chat && !app && !desk, images, desk, painter.clone()),
-                None => Certs::new(painter.clone()),
+                None => Certs::new(painter.clone(), frames),
             }),
             Permissions::new(painter, local.is_none() && !tools),
         );

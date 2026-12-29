@@ -20,7 +20,7 @@ use ottospace_core::model::chat::CardId;
 use ottospace_core::model::dispatch_rows::run_of;
 use ottospace_core::model::lanes::BOARD;
 use ottospace_core::model::start_picks::StartPick;
-use ottospace_core::model::web::{PageStop, RendererEnd};
+use ottospace_core::model::web::{PageStop, RendererEnd, WebStep};
 use ottospace_core::model::{Kind, PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
@@ -724,9 +724,14 @@ impl Workspace {
 
     /// The user's Reload (its click, its sneak label `page-reload:<pane|talk>`): of the stop there now.
     pub(crate) fn page_reload_press(&mut self, pane: Option<PaneId>, window: &Window, cx: &mut Context<Self>) {
-        if let Some(stop) = self.page_stop_at(pane) {
-            drop(self.dispatch(Action::PageReload { pane, stop }, self.input, window, cx));
-        }
+        let Some(stop) = self.page_stop_at(pane) else { return };
+        // A web page's is its ↻: its history stays.
+        let web = pane.filter(|id| self.model.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. })));
+        let action = match web {
+            Some(pane) => Action::WebStep { pane, step: WebStep::Reload },
+            None => Action::PageReload { pane, stop },
+        };
+        drop(self.dispatch(action, self.input, window, cx));
     }
 
     /// The drawer's conversation's page has not drawn it in `SILENT_WAIT`: it never opened, or hangs.
@@ -736,7 +741,7 @@ impl Workspace {
         silent.then_some(PageStop { end: RendererEnd::Silent })
     }
 
-    /// Each page of ours that stopped, for the socket: its pane (null: the drawer's conversation; `box`: the new-task box),
+    /// Each page that stopped, for the socket: its pane (null: the drawer's conversation; `box`: the new-task box),
     /// `stop` (`webrtc`, `crashed`), whether Reload is offered, and how its renderer ended. Never its address.
     pub(crate) fn page_stops(&self) -> Value {
         // The drawer's conversation may be shown in its pane: that pane's.

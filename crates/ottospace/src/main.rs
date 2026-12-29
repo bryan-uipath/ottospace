@@ -5118,6 +5118,7 @@ impl Workspace {
                     let message = match self.model.workspace_view(caller, pane).map(serde_json::to_value) {
                         Ok(Ok(mut view)) => {
                             view["ok"] = true.into();
+                            self.mark_crashed(&mut view);
                             view.to_string()
                         }
                         Ok(Err(err)) => control::error(&err.to_string()),
@@ -11295,10 +11296,13 @@ impl Workspace {
         } else if let Kind::Review { root } = &pane.kind {
             self.review_body(id, root, cx)
         } else if let Kind::Web { url, .. } = &pane.kind {
-            let body = self.web_body(id, url, cx);
-            match self.render_local_ask(id, cx) {
-                Some(card) => div().relative().size_full().child(body).child(card).into_any_element(),
-                None => body,
+            match (self.web.stopped(id), self.render_local_ask(id, cx)) {
+                (Some(stop), _) => self.page_stop_body(Some(id), None, stop, cx),
+                (None, Some(card)) => {
+                    let body = self.web_body(id, url, cx);
+                    div().relative().size_full().child(body).child(card).into_any_element()
+                }
+                (None, None) => self.web_body(id, url, cx),
             }
         } else if let Kind::Page { page: ottospace_core::model::web::Page::Desktop { host } } = &pane.kind {
             self.desktop_body(id, host, cx)

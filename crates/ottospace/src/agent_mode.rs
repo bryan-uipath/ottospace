@@ -131,6 +131,8 @@ impl<T: Into<String>> From<T> for Undone {
 
 /// How a DevTools step the page did not do starts its error.
 const PAGE_FAILED: &str = "the page did not do";
+/// And what one on a page whose renderer ended says (`Workspace::crashed`).
+const CRASHED: &str = "the page crashed";
 const INSPECTED: &str = "this page's DevTools is open: run it in their Console";
 /// A right-click the page did not take, and how long Chromium's ask for a menu is waited for.
 const NO_MENU: &str = "the page showed no menu of its own; the browser's menu is never opened for an agent";
@@ -1422,6 +1424,24 @@ impl Workspace {
         .detach();
     }
 
+    /// What a task's tool says of pane `pane`'s page once its renderer ended: why, and the way on.
+    fn crashed(&self, pane: PaneId) -> Option<String> {
+        let stop = self.web.stopped(pane)?;
+        Some(format!("{CRASHED} ({}): web_go loads it again", stop.detail()))
+    }
+
+    /// Each pane of `workspace`'s reply whose page crashed says why (`crashed`).
+    pub(crate) fn mark_crashed(&self, view: &mut serde_json::Value) {
+        let mark = |pane: &mut serde_json::Value| {
+            if let Some(stop) = pane["id"].as_u64().and_then(|id| self.web.stopped(id.try_into().ok()?)) {
+                pane["crashed"] = stop.detail().into();
+            }
+        };
+        let panes = |list: &mut serde_json::Value| list.as_array_mut().into_iter().flatten().for_each(mark);
+        view["tabs"].as_array_mut().into_iter().flatten().for_each(|tab| panes(&mut tab["panes"]));
+        panes(&mut view["elsewhere"]);
+    }
+
     /// A web pane's page as Chromium paints it (DevTools' screenshot), at most 1600 px on its long side.
     fn serve_web_look(
         &mut self,
@@ -1433,6 +1453,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let params = serde_json::json!({ "format": "png" });
+        if let Some(why) = self.crashed(pane) {
+            return drop(reply.send(control::error(&why)));
+        }
         let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
             return drop(reply.send(control::error("no page open in this pane: it opens once on show")));
         };
@@ -1516,7 +1539,11 @@ impl Workspace {
                     let _ = std::fs::remove_file(path);
                     control::error("the pane left your reach while it was pictured (agent mode off, or moved)")
                 }
-                Err(why) => control::error(why),
+                // Its page may have crashed as it was asked.
+                Err(why) => {
+                    let crashed = this.read_with(cx, |this, _| this.crashed(pane)).ok().flatten();
+                    control::error(crashed.as_deref().unwrap_or(why))
+                }
             };
             let _ = reply.send(answer);
             // After the reply: the agent does not wait for the user's copy.
@@ -1654,6 +1681,9 @@ async fn web_eval(
             let error = failed.ok().and_then(Result::err);
             let error = error.and_then(|json| serde_json::from_slice::<serde_json::Value>(&json).ok());
             let error = error.as_ref().map(|error| error["message"].as_str().unwrap_or_default());
+            if let Some(why) = this.read_with(cx, |this, _| this.crashed(pane)).ok().flatten() {
+                return Err(why);
+            }
             match eval_failed(error) {
                 (false, why) => return Err(why.to_string()),
                 (true, why) => Err(why.to_string()),
@@ -1679,16 +1709,21 @@ async fn ask(
             if !granted || !this.still_answers(pane, (task, pass)) {
                 return Err(format!("agent mode is no longer {} on this pane", level.label()));
             }
+            // Nothing but a load brings it back; asked anything else it answers only by the timeout.
+            if let Some(why) = this.crashed(pane).filter(|_| method != "Page.navigate") {
+                return Err(why);
+            }
             this.web
                 .devtools(pane, method, params)
                 .ok_or_else(|| "no page open in this pane: it opens once on show".to_string())
         })
         .map_err(|_| "Taloplex is closing".to_string())??;
-    let json = cx
-        .background_executor()
-        .spawn(async move { answer.recv_timeout(WEB_WAIT).ok().and_then(Result::ok) })
-        .await
-        .ok_or_else(|| format!("{PAGE_FAILED} {method}"))?;
+    let json =
+        cx.background_executor().spawn(async move { answer.recv_timeout(WEB_WAIT).ok().and_then(Result::ok) }).await;
+    let json = json.ok_or_else(|| match this.read_with(cx, |this, _| this.crashed(pane)).ok().flatten() {
+        Some(why) => format!("{PAGE_FAILED} {method}: {why}"),
+        None => format!("{PAGE_FAILED} {method}"),
+    })?;
     serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
 }
 
@@ -1828,9 +1863,9 @@ fn page_box(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp, pane: P
     Some([0., 0., f32::from(size.width).into(), f32::from(size.height).into()])
 }
 
-/// A node the page could not do a step for: it is gone. Any other refusal stands as it is.
+/// A node the page could not do a step for: it is gone. Any other refusal, a crash too, stands as it is.
 fn gone(node: u64) -> impl Fn(String) -> Undone {
-    move |why: String| match why.starts_with(PAGE_FAILED) {
+    move |why: String| match why.starts_with(PAGE_FAILED) && !why.contains(CRASHED) {
         true => Undone::early(format!("no node {node} on the page now: app_read it again")),
         false => Undone::from(why),
     }

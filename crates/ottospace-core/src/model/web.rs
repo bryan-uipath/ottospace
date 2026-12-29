@@ -92,7 +92,7 @@ impl RendererEnd {
     }
 }
 
-/// Why a page of ours (a report, the conversation) is not shown: its renderer ended.
+/// Why a page (a web page, a report, the conversation) is not shown: its renderer ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageStop {
     pub end: RendererEnd,
@@ -145,6 +145,8 @@ impl PageStop {
                 format!("Renderer exited with status {WEBRTC_EXIT}: WebRTC's removal was not confirmed")
             }
             RendererEnd::Exited(code) => format!("Renderer exited with status {code}"),
+            // Chromium's `RESULT_CODE_KILLED_BAD_MESSAGE`: it broke a rule of what a page may ask.
+            RendererEnd::Killed(3) => "Chromium killed the renderer for a bad message (code 3)".into(),
             RendererEnd::Killed(code) => format!("Renderer was killed (code {code})"),
             RendererEnd::Crashed(signal) => format!("Renderer crashed (signal {signal})"),
             RendererEnd::OutOfMemory => "Renderer ran out of memory".into(),
@@ -1069,6 +1071,8 @@ mod tests {
         }
         assert_eq!(PageStop { end: RendererEnd::Crashed(11) }.detail(), "Renderer crashed (signal 11)");
         assert_eq!(PageStop { end: RendererEnd::Exited(1) }.detail(), "Renderer exited with status 1");
+        assert_eq!(PageStop { end: RendererEnd::Killed(9) }.detail(), "Renderer was killed (code 9)");
+        assert!(PageStop { end: RendererEnd::Killed(3) }.detail().contains("bad message"));
         // Chromium on macOS gives the raw wait status: `_exit(77)` is 19712.
         assert_eq!(RendererEnd::exited(19712), RendererEnd::Exited(WEBRTC_EXIT));
         assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));
