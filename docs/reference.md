@@ -2516,6 +2516,7 @@ worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says
 only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
+the agents found there and whether each asks first (`claude · asks first`, `claude · full access`);
 lost with jobs running, how long they go on before it stops them (its offline limit); then its tasks not done, in the Tasks section's rows and
 order (a click opens one, a right click its menu). **Repos** under it (**Folders** on one paired by hand) opens to the
 repositories it shares, and each of those to the worktrees tasks got there: each one's branch, who has it (an agent `at
