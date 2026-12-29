@@ -412,6 +412,8 @@ pub struct Commit {
     pub files: Vec<File>,
     /// It has more than are kept.
     pub cut: bool,
+    /// In the whole stack, the pull request it is of (`commit_prs`); none: of none of them.
+    pub pr: Option<u32>,
 }
 
 /// How `git log` is to say a change's commits for `parse_commits`, with `--raw --numstat -z`.
@@ -444,10 +446,28 @@ pub fn parse_commits(out: &str) -> (Vec<Commit>, bool) {
         let subject = subject.chars().filter(|c| !c.is_control()).take(200).collect();
         if commit_id(parent) {
             let at = time.parse::<u64>().unwrap_or(0).saturating_mul(1000);
-            commits.push(Commit { id: id.into(), parent: parent.into(), subject, at, files, cut });
+            commits.push(Commit { id: id.into(), parent: parent.into(), subject, at, files, cut, pr: None });
         }
     }
     (commits, false)
+}
+
+/// Each commit's pull request in a stack of `layers` (`Base::layers`): the lowest that has it, as each one over it
+/// has it too. `parents`: `git rev-list --parents` of all of theirs, merges with them.
+pub fn commit_prs<'a>(parents: &'a str, layers: &'a [(u32, String)]) -> std::collections::HashMap<&'a str, u32> {
+    let commits: std::collections::HashMap<&str, &str> =
+        parents.lines().filter_map(|line| line.split_once(' ')).collect();
+    let mut prs = std::collections::HashMap::new();
+    for (number, head) in layers {
+        let mut next = vec![head.as_str()];
+        while let Some(id) = next.pop() {
+            if let Some(parents) = commits.get(id).filter(|_| !prs.contains_key(id)) {
+                prs.insert(id, *number);
+                next.extend(parents.split(' '));
+            }
+        }
+    }
+    prs
 }
 
 /// Lock files, snapshots and other files a tool writes: last in the list, folded.
@@ -712,7 +732,7 @@ pub struct Change {
     pub asking: u64,
     /// The checkout's uncommitted files, one a path, once read for the code view; `true`: more than are kept.
     pub local: Option<(Vec<File>, bool)>,
-    /// The commit checked out then.
+    /// The commit checked out, as last read; the one `listing` was read at until another is seen.
     pub(crate) local_head: Option<String>,
     /// Another commit is checked out since `listing` was read: it is being read again.
     pub(crate) moved: bool,
@@ -720,6 +740,8 @@ pub struct Change {
     pub(crate) listed_of: Option<u64>,
     /// Its commits, the newest first, once read for the code view; `true`: more than are kept.
     pub commits: Option<(Vec<Commit>, bool)>,
+    /// Each one's pull request is known (`Commit::pr`): of the whole stack, all of it on this Mac.
+    pub commits_by_pr: bool,
     /// The ask (`asking`) they were read for: another, and they are read again.
     pub(crate) commits_of: Option<u64>,
     /// What the code view's city lights: `files`, and `local` with them.
@@ -740,6 +762,7 @@ impl Default for Change {
             moved: false,
             listed_of: None,
             commits: None,
+            commits_by_pr: false,
             commits_of: None,
             lit: Vec::new(),
         }
@@ -747,6 +770,17 @@ impl Default for Change {
 }
 
 impl Change {
+    /// `head` is checked out now: another than was read before, and the change is asked again.
+    pub(crate) fn checked_out(&mut self, head: Option<String>) {
+        let known = self.local.is_some() || self.local_head.is_some();
+        if known && self.local_head != head {
+            // With no base there is nothing to read again.
+            self.moved = !self.asked.is_empty();
+            self.asked.clear();
+        }
+        self.local_head = head;
+    }
+
     /// Whether it was read from its pull request's base, not a fallback.
     pub fn from_pr(&self) -> bool {
         let Listing::Read { base, .. } = &self.listing else { return false };
@@ -1185,6 +1219,18 @@ index 1111111..2222222 100644
             assert!(others.iter().all(|o| apart(ours, *o)), "{ours:06x}");
         }
         assert_eq!(Status::Renamed.colour(), Status::Modified.colour());
+    }
+
+    /// main › #1 (a, b) › #2 (c, with b's branch merged in again as m) › d, not pushed. #1 has e since, that #2 lacks.
+    #[test]
+    fn a_commit_is_of_the_lowest_pull_request_that_has_it() {
+        let layers = [(1, "e".to_string()), (2, "m".to_string())];
+        let prs = commit_prs("d m\nm c b\nc a\ne b\nb a\na base\n", &layers);
+        let of = |id: &str| prs.get(id).copied();
+        assert_eq!(
+            ["a", "b", "e", "c", "m", "d", "base"].map(of),
+            [Some(1), Some(1), Some(1), Some(2), Some(2), None, None]
+        );
     }
 
     /// No subject and no path passes for a commit, or hides one.

@@ -407,6 +407,26 @@ pub(super) mod tests {
         assert!(!m.changes_rows()[0].done, "back, not done");
     }
 
+    /// Another commit checked out than the branch was read at asks it again, its files listed meanwhile.
+    #[test]
+    fn another_commit_checked_out_asks_the_branch_again() {
+        let mut m = opened();
+        let asking = |m: &Model| m.changes.get(ROOT).map(|c| c.asking);
+        let head = |m: &mut Model, head: &str, listed, origin| {
+            m.update(Action::ReviewHead { root: ROOT.into(), head: head.into(), listed }.sent_by(origin));
+            asking(m)
+        };
+        let before = asking(&m);
+        assert_eq!(head(&mut m, "1", true, Origin::System), before, "read at it");
+        assert_eq!(head(&mut m, "1", false, Origin::System), before, "still there");
+        assert_eq!(head(&mut m, "2", false, Origin::Socket), before, "a client's is refused");
+        let after = head(&mut m, "2", false, Origin::System);
+        assert_ne!(after, before, "moved, at the first look since");
+        assert_eq!(m.changes_files().len(), 5, "still listed");
+        assert_eq!(head(&mut m, "2", true, Origin::System), after, "read at it");
+        assert_eq!(head(&mut m, "2", false, Origin::System), after, "once");
+    }
+
     /// A read of another checkout is the section's now: what was done here is again once it is back. A
     /// client says no change, and marks none done.
     #[test]

@@ -41759,6 +41759,44 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     assert!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null());
 }
 
+/// The commit moved in a clean tree (a pull request's head checked out): the section lists its files, not opened again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_changes_section_follows_a_commit_checked_out_in_a_clean_tree() {
+    let root = support::temp(&format!("ottospace-e2e-changes-moved-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("a.rs"), "made-up a\n").unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "pr"]);
+    std::fs::write(app.join("b.rs"), "made-up b\n").unwrap();
+    std::fs::write(app.join("c.rs"), "made-up c\n").unwrap();
+    commit("two");
+    git(&app, &["checkout", "-q", "-b", "feature", "main"]);
+    let app = app.canonicalize().unwrap();
+    let app_s = app.to_str().unwrap();
+    let env = [("OTTOSPACE_REPOS", app_s), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("changes-moved", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app_s}));
+    otto.user_key("cmd-shift-g");
+    let listed = |n: usize| {
+        move |o: &Otto| {
+            let bar = o.call(json!({"cmd": "state"}))["changes_bar"].clone();
+            (bar["branch"] == "read" && bar["rows"].as_array()?.len() == n).then_some(())
+        }
+    };
+    otto.wait_for("nothing changed", listed(0));
+    git(&app, &["checkout", "-q", "--detach", "pr"]);
+    otto.wait_for("the commit's two files", listed(2));
+    git(&app, &["switch", "-q", "-C", "feature", "main"]);
+    otto.wait_for("none again", listed(0));
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_whole() {
@@ -42060,6 +42098,79 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     assert_eq!(sent.len(), 8, "{sent:?}");
     assert_eq!(made(&sent[..4]), (json!(683), json!("src/store.rs"), json!(4), json!("SECOND")));
     assert_eq!(made(&sent[4..]), (json!(684), json!("src/store.rs"), json!(3), json!("FIRST")));
+}
+
+/// The whole stack in the code view: each commit under the heading of the lowest pull request that has it, over
+/// them the one not pushed; a heading folds, and `[k` into it opens it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_code_views_commits_are_by_pull_request_in_the_whole_stack() {
+    let root = support::temp(&format!("ottospace-e2e-commit-prs-{}", std::process::id()));
+    let app = root.join("notes");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let app = app.canonicalize().unwrap();
+    let gh = root.join("gh");
+    let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/review-stack/gh");
+    std::fs::copy(stand_in, &gh).unwrap();
+    // Each pull request stays at the commit first said: what is committed later is not pushed.
+    let says = std::fs::read_to_string(&gh).unwrap();
+    let once = says.replacen("  git rev-parse", "  [ -s \"$here/head-$1\" ] || git rev-parse", 1);
+    assert_ne!(once, says);
+    std::fs::write(&gh, once).unwrap();
+    git(&app, &["init", "-q", "-b", "main"]);
+    git(&app, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
+    store_commit(&app, "a\n");
+    for (branch, texts) in
+        [("store", &["b\n", "c\n"][..]), ("store-new", &["d\n", "e\n"]), ("feature-store-take", &["f\n"])]
+    {
+        git(&app, &["checkout", "-q", "-b", branch]);
+        texts.iter().for_each(|text| store_commit(&app, text));
+    }
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("commit-prs", &env);
+    let display = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "built-in"}));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let press = |id: &str| {
+        let (_, at) = otto.wait_for(id, |o| o.controls().into_iter().find(|(control, _)| control == id));
+        otto.user_click(centre(&json!(at)));
+    };
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))["rail_review"].take()).filter(|s| is(s)))
+    };
+    let pr = |number: Value, commits: u32, shut: bool| json!({"number": number, "commits": commits, "shut": shut});
+    press("top:code");
+    until("one pull request's: no headings", &|s| s["commits"] == 1 && s["commit_prs"] == json!([]));
+    press("side-rail:stack:whole");
+    let all = json!([pr(json!(685), 1, false), pr(json!(684), 2, false), pr(json!(683), 2, false)]);
+    until("each pull request's", &|s| s["commit_prs"] == all);
+    // Folded, and gone into from the one over it.
+    press("side-rail:commits-pr-684");
+    until("folded", &|s| s["commit_prs"][1] == pr(json!(684), 2, true));
+    // Its sneak label does what its click does.
+    for shut in [true, false] {
+        let (_, labels) = sneak(&otto);
+        otto.user_key(&letters(&labels["side-rail:commits-pr-683"]));
+        until("by its label", &|s| s["commit_prs"][2] == pr(json!(683), 2, shut));
+    }
+    press("side-rail:commit-1");
+    until("the top one's", &|s| !s["commit"].is_null());
+    press("side-rail:file-1");
+    until("its diff", &|s| s["drawn"] == true && s["keys"] == true);
+    otto.user_key("[ k");
+    until("open again", &|s| s["commit_prs"] == all);
+    // Not pushed: of none of them.
+    std::fs::write(app.join("src/more.rs"), "g\n").unwrap();
+    git(&app, &["add", "-A"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "more"]);
+    until("not in one", &|s| s["commit_prs"][0] == pr(Value::Null, 1, false) && s["commits"] == 6);
 }
 
 /// A pull request whose commits are not on this Mac: Fetch stack, the user's press alone, brings them into refs of

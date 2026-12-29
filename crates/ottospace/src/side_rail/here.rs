@@ -101,7 +101,8 @@ impl Workspace {
                 let place = || Some(self.model.rail_places()?.into_iter().nth(at("place-")?)?.path);
                 let commit = || self.model.rail_commits().get(at("commit-")?.checked_sub(1)?);
                 let commit = commit().map(|commit| Step::Commit { id: Some(commit.id.clone()) });
-                match done.or(commit).or_else(|| place().map(|path| Step::Show { path })) {
+                let pr = at("commits-pr-").map(|n| Step::CommitsPr { number: (n > 0).then_some(n as u32) });
+                match done.or(commit).or(pr).or_else(|| place().map(|path| Step::Show { path })) {
                     Some(step) => step,
                     None => return,
                 }
