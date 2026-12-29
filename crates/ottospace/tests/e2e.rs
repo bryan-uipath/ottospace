@@ -21163,13 +21163,13 @@ fn the_page_model_menu_switches_under_a_proof_row() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The page draws a subtask's notes, the lines no rule reads (a click lists their kinds) and, an
+/// The page draws a subtask's notes, the lines no rule reads and, an
 /// agent stopped then resumed, one divider. Scrolled up, "↓ Jump to latest" shows over the stream
 /// (the composer stays put) and the user's click goes back to the newest; at the foot it is gone.
 /// The page's Stop stops the turn alone. The state counts them, never a word.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_work() {
+fn the_page_draws_notes_unknown_output_and_a_divider_and_its_stop_and_jump_to_latest_work() {
     let rows = row_fixtures(Path::new("/made/up/repos/app")).remove(0).1;
     let mut lines: Vec<String> = rows.lines().map(str::to_string).collect();
     lines.pop();
@@ -21192,15 +21192,22 @@ fn the_page_draws_notes_unread_and_a_divider_and_its_stop_and_jump_to_latest_wor
     let page = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
 
-    // Notes and the unread lines; the user's click lists their kinds.
+    // Notes.
     let drawn = otto.wait_for("the page's notes", |o| {
         let p = page(o);
         (p["ready"] == true && p["rows"]["notes"].as_u64() >= Some(3)).then_some(p)
     });
     assert_eq!(drawn["rows"]["dividers"], 0, "{drawn}");
-    assert!(drawn["foot"]["unread"].as_u64() >= Some(1), "{drawn}");
-    otto.user_click(at(otto.wait_for("the unread lines", |o| o.control_opt("talk:chat-unread")), 0.5, 0.5));
-    otto.wait_for("their kinds", |o| (page(o)["foot"]["unread_open"] == true).then_some(()));
+    // A line no rule reads is a note where it came, and its kind is logged.
+    let entries = chat(&otto)["transcript"]["entries"].as_array().cloned().unwrap_or_default();
+    assert!(entries.iter().any(|e| e["note"] == "unknown" && e["times"] == 1), "{entries:?}");
+    let logged = otto.wait_for("the log's line", |_| {
+        let log = std::fs::read_to_string(home.join("home/log")).ok()?;
+        log.lines().find(|line| line.contains("unknown_output")).map(str::to_string)
+    });
+    for field in [r#""level":"WARN""#, r#""kind":"system.made_up_kind""#, r#""task":1"#] {
+        assert!(logged.contains(field), "{field}: {logged}");
+    }
 
     // At the foot: no Jump to latest. Scrolled up: it shows over the stream, nothing moves.
     std::thread::sleep(Duration::from_millis(600));

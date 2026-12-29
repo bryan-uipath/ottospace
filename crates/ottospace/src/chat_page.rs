@@ -1218,12 +1218,6 @@ impl Workspace {
         let (restart, unset) = (self.model.restart_offered(subject), self.model.restart_unset(subject));
         let (resume, resuming) = (self.model.resume_offered(subject), self.model.resuming(subject));
         let offer = (restart || unset).then_some(chat_page::Offer { restart, unset, resume, resuming });
-        let unread = (t.unread_lines() > 0).then(|| {
-            let kinds: Vec<String> =
-                t.unread.iter().map(|(kind, n)| format!("{} × {n}", ottospace_core::transcript::clean(kind))).collect();
-            (t.unread_lines(), kinds.join("\n"))
-        });
-        let unread_open = self.drawer.looks.get(subject).is_some_and(|look| look.unread);
         // As `start_button`: Stop is the header's.
         let start = match (self.model.composer_button(), self.model.talk_resumes()) {
             (Some(chat::Primary::Resume | chat::Primary::Start), Some(resumes)) if talk => {
@@ -1261,8 +1255,6 @@ impl Workspace {
                 .collect(),
             start: start.map(str::to_string),
             offer: offer.filter(|_| chat.drilled().is_none()),
-            unread,
-            unread_open,
             task: None,
             mention: chat_page::mentions(&self.model).filter(|_| keyed),
         })
@@ -2398,10 +2390,6 @@ impl Workspace {
             Ask::Offer(_) => {}
             Ask::Keys => drop(self.dispatch(Action::TalkKeys { on: true }, Origin::User, window, cx)),
             Ask::ImageRemove(id) => drop(self.dispatch(Action::ImageRemove { id }, Origin::User, window, cx)),
-            Ask::Unread => {
-                let look = self.drawer.looks.entry(to.clone()).or_default();
-                look.unread = !look.unread;
-            }
             Ask::Picture { id, n, cmd } => {
                 // A message's image, as a native click on it.
                 if let Some(images) = self.message_images_of(subject, id) {
@@ -2630,8 +2618,6 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             // Never its words: whose, how many it replaced, open.
             "handoff": foot.handoff.as_ref().map(|h| json!({ "runner": h.runner, "replaced": h.replaced, "open": h.open, "next": h.next })),
             "ghost": foot.ghost,
-            "unread": foot.unread.as_ref().map(|(n, _)| *n),
-            "unread_open": foot.unread_open,
             "chips": foot.chips.len(),
             "mic": foot.mic,
             "comment": foot.comment,

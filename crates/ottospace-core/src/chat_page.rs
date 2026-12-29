@@ -651,7 +651,10 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
             }
         }
         Entry::Note { note, text } => {
-            let text = note_words(text.text());
+            let mut text = note_words(text.text());
+            if let NoteKind::Unknown { times } = note {
+                text = times_words(&text, *times);
+            }
             Row::Note { id, lead: note_lead(*note, text.is_empty()), text }
         }
         Entry::AutoDenied { tool, label, reason, .. } => {
@@ -1152,6 +1155,16 @@ pub fn denied_line(reason: &str, tool: &str, label: &str) -> String {
     format!("Denied without asking ({reason}): {}", tool_line(tool, label))
 }
 
+/// A line no rule reads, by its kind: `made_up_kind`, or `made_up_kind × 3`.
+fn times_words(kind: &str, times: usize) -> String {
+    if times > 1 { format!("{kind} × {times}") } else { kind.into() }
+}
+
+/// As a phone's one line says it: `(unknown output) made_up_kind × 3`.
+pub(crate) fn unknown_line(kind: &str, times: usize) -> String {
+    format!("{} {}", note_lead(NoteKind::Unknown { times }, false), times_words(kind, times))
+}
+
 /// The fixed words before a note's own, e.g. "Subtask done:".
 pub fn note_lead(note: NoteKind, empty: bool) -> String {
     match note {
@@ -1163,6 +1176,7 @@ pub fn note_lead(note: NoteKind, empty: bool) -> String {
         NoteKind::Notification => "Claude Code:".into(),
         NoteKind::Answered { answered, of } if empty => format!("You answered {answered} of {of}."),
         NoteKind::Answered { answered, of } => format!("You answered {answered} of {of} ·"),
+        NoteKind::Unknown { .. } => "(unknown output)".into(),
     }
 }
 
@@ -1726,10 +1740,6 @@ pub struct Foot {
     pub start: Option<String>,
     /// Under the last reply: a usage limit's way on.
     pub offer: Option<Offer>,
-    /// Lines from the agent no rule reads: how many, and their kinds for the hover.
-    pub unread: Option<(usize, String)>,
-    /// Their kinds shown under it: the user's click opened them.
-    pub unread_open: bool,
     /// The new-task box's own parts (its page, `docs/ai/web-new-task.md`); none in a conversation.
     pub task: Option<TaskBox>,
     /// The `@` dropdown over the composer (`Model::mention_menu`), while it shows.
@@ -2556,8 +2566,6 @@ pub enum Ask {
         n: usize,
         cmd: bool,
     },
-    /// The unread count's click: its kinds shown or hidden.
-    Unread,
     /// A header button's click, by its native id (`talk-done`, `view-terminal`).
     Head(String),
     /// A button of a waiting draft's, setting's or move's row, as drawn (`MessageRow::asks`).
@@ -2756,7 +2764,6 @@ impl Ask {
             | Ask::Offer(_)
             | Ask::Keys
             | Ask::ImageRemove(_)
-            | Ask::Unread
             | Ask::Head(_)
             | Ask::RowAsk { .. }
             | Ask::Dispatch { .. }
@@ -2949,7 +2956,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 _ => Err("not the offer's".into()),
             }
         }
-        Some(kind @ ("mic" | "comment" | "model" | "effort" | "mode" | "start" | "unread" | "keys")) => {
+        Some(kind @ ("mic" | "comment" | "model" | "effort" | "mode" | "start" | "keys")) => {
             let foot = view.foot.as_ref().ok_or("no composer")?;
             let shown = match kind {
                 "mic" => foot.mic.is_some(),
@@ -2958,7 +2965,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "effort" => foot.effort.is_some(),
                 "mode" => foot.mode_switch,
                 "start" => foot.start.is_some(),
-                "unread" => foot.unread.is_some(),
                 _ => foot.draft.is_some(),
             };
             if !shown {
@@ -2971,7 +2977,6 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 "effort" => Ask::Effort,
                 "mode" => Ask::Mode,
                 "start" => Ask::Start,
-                "unread" => Ask::Unread,
                 _ => Ask::Keys,
             })
         }
@@ -3391,7 +3396,6 @@ fn foot_control(foot: &Foot, name: &str) -> bool {
         "offer-restart" => foot.offer.is_some_and(|o| o.restart),
         "offer-resume" => foot.offer.is_some_and(|o| o.resume.is_some()),
         "offer-resume-cancel" => foot.offer.is_some_and(|o| o.resuming.is_some()),
-        "chat-unread" => foot.unread.is_some(),
         "queue-now" => queue.is_some_and(|q| q.now.is_some()),
         "brief" => brief.is_some(),
         "handoff-toggle" => foot.handoff.is_some(),
@@ -4238,7 +4242,6 @@ mod tests {
         let picked = |t: &str| ask(&json!({"t": t, "key": "1"}).to_string(), &waits, "1");
         assert_eq!(picked("start-agent"), Ok(Ask::StartPick(StartPick::Agent)));
         assert!(picked("start-repo").is_err(), "not offered");
-        assert!(asked(json!({"t": "unread"})).is_err(), "no unread count on show");
         // A copy in parts: each in range, at most `MAX_COPY_PARTS`; `of` 0 says too much.
         let copied =
             |part: u64, of: u64| asked(json!({"t": "copied", "serial": 3, "part": part, "of": of, "text": "b"}));

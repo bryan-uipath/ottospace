@@ -10,7 +10,7 @@ use super::{Action, Effect, Kind, Model, Origin, Owner, PaneId};
 use crate::compose;
 use crate::talk::Subject;
 use crate::tasks::{Group, State, TaskId};
-use crate::transcript::{self, Call, Entry, Notice};
+use crate::transcript::{self, Call, Entry, NoteKind, Notice};
 
 mod status;
 
@@ -484,6 +484,9 @@ impl Model {
                 Entry::Tool { tool, label, state, task, .. } => {
                     Some(Line::Tool { tool: tool.clone(), label: label.clone(), state: state.with(*task) })
                 }
+                Entry::Note { note: NoteKind::Unknown { times }, text } => {
+                    Some(Line::Note { text: crate::chat_page::unknown_line(text.text(), *times) })
+                }
                 Entry::Note { text, .. } => Some(Line::Note { text: text.text().to_string() }),
                 Entry::AutoDenied { tool, label, .. } => {
                     Some(Line::Note { text: format!("Denied without asking: {tool} {label}") })
@@ -810,6 +813,18 @@ mod tests {
     use super::*;
     use crate::ask::{Chosen, Form};
     use crate::transcript::Event;
+
+    /// A phone says what the desktop's row does, never a bare kind that reads as the agent's words.
+    #[test]
+    fn unknown_output_says_so_with_its_count() {
+        let mut m = asking();
+        for _ in 0..2 {
+            m.chats[0].transcript.fold(Event::Unknown { kind: "made_up_kind".into() }, 2);
+        }
+        let talk = m.remote_conversation(1).unwrap();
+        let Some(Line::Note { text }) = talk.entries.last() else { panic!("{:?}", talk.entries) };
+        assert_eq!(text, "(unknown output) made_up_kind × 2");
+    }
 
     #[test]
     fn a_tools_rows_calls_are_read_by_its_group() {

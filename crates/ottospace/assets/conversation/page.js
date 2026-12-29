@@ -1547,24 +1547,18 @@
   }
 
   function offer(f) {
-    if (!f.offer && !f.unread) return null;
+    if (!f.offer) return null;
     const d = el("div", "offerline");
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
     // Spans, not text nodes: adjacent text is one flex item, with no gap between.
     const say = t => d.appendChild(el("span", "", t));
-    if (o) {
-      say("Hit a usage limit");
-      if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
-      if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
-      say("·");
-      if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
-      else say(UNSET);
-    }
-    if (f.unread) {
-      const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
-      if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
-    }
+    say("Hit a usage limit");
+    if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
+    if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
+    say("·");
+    if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
+    else say(UNSET);
     return d;
   }
 
