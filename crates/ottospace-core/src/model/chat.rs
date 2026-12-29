@@ -1801,7 +1801,9 @@ impl Model {
         let unread = self.chat(&subject).is_none_or(|chat| chat.transcript.past);
         let native = self.talk_view(&subject) == View::Native && !self.talk_live(&subject);
         let (start, cwd) = self.agent_start(&subject).filter(|_| subject.task().is_some() && unread && native)?;
-        matches!(start, agents::Start::Resume { .. }).then_some((subject, runner, id, cwd?))
+        // No folder of its own: it started in the home folder.
+        let cwd = cwd.or_else(|| self.home.clone())?;
+        matches!(start, agents::Start::Resume { .. }).then_some((subject, runner, id, cwd))
     }
 
     /// The folder a session no task has started in, as read (`Found::cwd`).

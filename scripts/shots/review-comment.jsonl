@@ -33,15 +33,13 @@
 {"settle": 6000}
 {"cmd": "key", "keys": "g g 2 j g m", "as": "user"}
 {"settle": 1200}
-{"cmd": "key", "keys": "tab tab", "as": "user"}
-{"settle": 500}
 {"cmd": "key", "keys": "N a m e space i t ?", "as": "user"}
 {"settle": 800}
 {"shot": "typed"}
 {"cmd": "key", "keys": "enter", "as": "user"}
 {"settle": 1200}
 {"shot": "kept"}
-{"cmd": "key", "keys": "escape g g / t a k e enter g m tab tab", "as": "user"}
+{"cmd": "key", "keys": "escape g g / t a k e enter g m", "as": "user"}
 {"settle": 500}
 {"cmd": "key", "keys": "W h a t space i f space i t space o v e r f l o w s ? enter escape", "as": "user"}
 {"settle": 1200}

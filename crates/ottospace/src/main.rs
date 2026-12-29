@@ -1298,8 +1298,8 @@ struct Workspace {
     editor_frames: Rc<Cell<u64>>,
     /// Frames of pictures whose viewer went: out of GPUI's atlas at the next tick.
     retired_pictures: Vec<std::sync::Arc<gpui::RenderImage>>,
-    /// The line at the top of each diff being read again (`viewer::diff_again`), and its path.
-    diffs_held: std::collections::HashMap<PaneId, (String, u32, String)>,
+    /// Each diff being read again (`viewer::diff_again`), as it was.
+    diffs_held: std::collections::HashMap<PaneId, viewer::HeldDiff>,
     /// How wide each stack strip was last drawn, by its control: what fits on its row.
     strips_wide: std::rc::Rc<std::cell::RefCell<std::collections::HashMap<String, f32>>>,
     /// Lines to be at the top of their views once their new rows are taken.
@@ -1905,6 +1905,18 @@ fn ns_view(window: &Window) -> Option<*mut std::ffi::c_void> {
     }
 }
 
+/// The models (read only at start) and the default agent a task starts with, as the settings say.
+fn set_agents() -> Action {
+    let (named, live) = (config::get().settings.agent_models.clone().unwrap_or_default(), config::live());
+    Action::SetAgents {
+        claude: named.claude,
+        codex: named.codex,
+        default: live.default_agent.clone(),
+        effort: live.default_effort.clone(),
+        shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
+    }
+}
+
 impl Workspace {
     fn new(
         hosting: bool,
@@ -1951,6 +1963,11 @@ impl Workspace {
             cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = this.update(cx, |this, cx| {
                     this.key_arrived(&event.keystroke);
+                    // A plain ↵ or Esc may be Ask's card's: `key_down` knows.
+                    let plain = event.keystroke.modifiers == Modifiers::default();
+                    if !plain || !matches!(event.keystroke.key.as_str(), "enter" | "escape") {
+                        this.ask_elsewhere(this.input, window, cx);
+                    }
                     // After the whole dispatch: a key no binding logged went to a key handler.
                     let workspace = cx.entity();
                     cx.defer(move |cx| workspace.update(cx, |this, _| this.key_taken("handler")));
@@ -2327,6 +2344,8 @@ impl Workspace {
         if let Some(action) = call_mode::from_settings(&config::get().settings, &model.call_mode) {
             model.update(action.sent_by(Origin::System));
         }
+        let limits = config::get().settings.max_running_tasks.unwrap_or_default();
+        model.update(Action::MaxRunning { limits }.sent_by(Origin::System));
         let layers = ottospace_core::city_layers::Layers::from_settings(&config::get().settings);
         model.update(Action::CityLayers { layers }.sent_by(Origin::System));
         let range = config::get().settings.sessions_range.unwrap_or_default();
@@ -2407,6 +2426,8 @@ impl Workspace {
         // Before the first tick: a job asked at start must follow `briefer.md`.
         let dir = tags::agents_dir().map(|dir| dir.to_string_lossy().into_owned());
         model.update(Action::SetSavedAgents { saved: tags::saved_agents(), dir }.sent_by(Origin::System));
+        // And a task in line is looked at by the first: who starts it is as it was armed.
+        model.update(set_agents().sent_by(Origin::System));
         model.update(Action::BugRepo { facts: bug::repo_facts(&config::get().settings) }.sent_by(Origin::System));
         let task_store = task_store::TaskStore::new(model.tasks.all()); // what was read needs no writing back
         let mut this = Self {
@@ -3265,6 +3286,7 @@ impl Workspace {
                     });
                     self.terminals.remove(&pane.id); // drop ends its shell
                     self.forget_viewer(pane.id);
+                    self.diffs_held.remove(&pane.id);
                     if let Some(hosted) = self.hosted.remove(&pane.id) {
                         hosted.release();
                     }
@@ -3644,7 +3666,7 @@ impl Workspace {
                 // Carried out with its pane's `Opened`, before the shell starts.
                 Effect::HostClone { host, remote } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
-                        self.workers.hosts.clone_on(host.clone(), remote.slug(), provider.clone());
+                        self.workers.hosts.clone_on(host.clone(), remote.clone(), provider.clone());
                     }
                 }
                 Effect::HostOffers => self.cloner.offer(),
@@ -3716,6 +3738,7 @@ impl Workspace {
                     agents.push(Action::BugRepo { facts: bug::repo_facts(settings) });
                     agents.extend(awake::from_settings(settings, &self.model.awake));
                     agents.extend(call_mode::from_settings(settings, &self.model.call_mode));
+                    agents.push(Action::MaxRunning { limits: settings.max_running_tasks.unwrap_or_default() });
                     let layers = ottospace_core::city_layers::Layers::from_settings(settings);
                     agents.push(Action::CityLayers { layers });
                     config::set_live(settings.as_ref().clone())
@@ -6056,16 +6079,7 @@ impl Workspace {
             if !hidden.is_empty() {
                 self.dispatch(Action::SetHiddenSessions { hidden }, Origin::System, window, cx);
             }
-            // Told with it, once: the models (read only at start) and the default agent a task starts with.
-            let named = config::get().settings.agent_models.clone().unwrap_or_default();
-            let agents = Action::SetAgents {
-                claude: named.claude,
-                codex: named.codex,
-                default: live.default_agent.clone(),
-                effort: live.default_effort.clone(),
-                shows: live.conversation_view.unwrap_or(ottospace_core::settings::DEFAULT_VIEW),
-            };
-            self.dispatch(agents, Origin::System, window, cx);
+            self.dispatch(set_agents(), Origin::System, window, cx);
             // Then what each CLI offers now, in the background.
             self.dispatch(Action::RecheckModels { told: false }, Origin::System, window, cx);
         }
@@ -7783,10 +7797,16 @@ impl Workspace {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
-        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing.
-        if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
+        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing. A ↵
+        // held since before it was the card's stays its pane's.
+        let held = event.is_held && key.key == "enter";
+        if !held && key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
             self.dictate_card_spent = true;
             return cx.stop_propagation();
+        }
+        // A ↵ that does nothing there goes nowhere: the next one may still be the card's.
+        if key.key != "enter" || key.modifiers != Modifiers::default() || !self.model.enter_idle() {
+            self.ask_elsewhere(self.input, window, cx);
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
         if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
@@ -8092,6 +8112,7 @@ impl Workspace {
         if self.input == Origin::User {
             self.chat_page_unpress();
         }
+        self.ask_elsewhere(self.input, window, cx);
         // A press outside a row's open menu closes it, and is no press on what is there.
         if self.row_menu_press(event, window, cx) || self.agent_menu_press(event, window, cx) {
             return cx.stop_propagation();
@@ -13442,13 +13463,14 @@ impl Workspace {
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
+                // Where the code view is on, it lists them.
+                if !this.model.sections().contains(&Section::Changes) {
+                    return this.show_code(window, cx);
+                }
                 this.dispatch(Action::ToggleSection { section: Section::Changes }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowCode, window, cx| {
-                // Held down, it does not flicker.
-                if this.input == Origin::User && !ottospace_mac::window::key_repeating() {
-                    this.code_press(window, cx);
-                }
+                this.show_code(window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);

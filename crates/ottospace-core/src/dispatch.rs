@@ -84,6 +84,16 @@ pub enum Sought {
         task: crate::tasks::TaskId,
         name: String,
     },
+    /// Nobody asked for it: the tasks searched for the user's words first (`Model::ask_search`), and
+    /// this one's brief given with the ask.
+    Found {
+        task: crate::tasks::TaskId,
+        name: String,
+    },
+    /// As `Found`, but titles alone.
+    Matched {
+        found: u32,
+    },
     /// Nothing given: why.
     Refused {
         why: String,
@@ -98,11 +108,24 @@ pub struct Look {
     pub at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Exact>,
+    /// A part's own lines are set in (`lookup_brief`): its parts can be told apart. One kept by an older
+    /// version was not, so it is shown as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set_in: bool,
+}
+
+impl Look {
+    pub(crate) fn new(sought: Sought, at: u64, said: &str) -> Self {
+        Look { sought, at, said: Some(Exact::told(said, LOOK_MOST)), set_in: true }
+    }
 }
 
 /// An ask's look-ups in order. `over`: how many more it asked for, refused (`LOOKS_MOST`).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Looks {
+    /// What the search for the user's words gave before it was asked: none of its own look-ups.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub found: Vec<Look>,
     pub list: Vec<Look>,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub over: usize,
@@ -110,7 +133,7 @@ pub struct Looks {
 
 impl Looks {
     fn is_empty(&self) -> bool {
-        self.list.is_empty() && self.over == 0
+        self.found.is_empty() && self.list.is_empty() && self.over == 0
     }
 
     /// Why no more is looked up, once `LOOKS_MOST` were.
@@ -120,20 +143,25 @@ impl Looks {
         full.then(|| format!("no more look-ups for this request: {LOOKS_MOST} at most. Answer from what you have"))
     }
 
-    /// It read a task's brief.
+    /// It read a task's brief, or was given one.
     pub fn read_brief(&self) -> bool {
-        self.list.iter().any(|look| matches!(look.sought, Sought::Brief { .. }))
+        let brief = |look: &Look| matches!(look.sought, Sought::Brief { .. } | Sought::Found { .. });
+        self.found.iter().chain(&self.list).any(brief)
     }
 
     pub fn add(&mut self, sought: Sought, at: u64, said: &str) {
-        self.list.push(Look { sought, at, said: Some(Exact::told(said, LOOK_MOST)) });
+        self.list.push(Look::new(sought, at, said));
+    }
+
+    fn each(&mut self) -> impl Iterator<Item = &mut Look> {
+        self.found.iter_mut().chain(&mut self.list)
     }
 
     /// Every word in them another wrote but the exact answers.
     fn texts(&mut self) -> impl Iterator<Item = &mut String> {
-        self.list.iter_mut().filter_map(|look| match &mut look.sought {
-            Sought::Tasks { .. } => None,
-            Sought::Brief { name, .. } => Some(name),
+        self.each().filter_map(|look| match &mut look.sought {
+            Sought::Tasks { .. } | Sought::Matched { .. } => None,
+            Sought::Brief { name, .. } | Sought::Found { name, .. } => Some(name),
             Sought::Refused { why } => Some(why),
         })
     }
@@ -183,9 +211,16 @@ pub enum Did {
         #[serde(rename = "refused")]
         why: String,
     },
+    /// The user asked a question and it had no answer, only new work to start: none was.
+    NoAnswer,
 }
 
 impl Did {
+    /// Words for the user, or why there are none: nothing was done.
+    pub fn answers(&self) -> bool {
+        matches!(self, Did::Said { .. } | Did::Not { .. } | Did::NoAnswer)
+    }
+
     fn texts(&mut self) -> Vec<&mut String> {
         match self {
             Did::Held { text, todo } => vec![text, todo],
@@ -193,6 +228,7 @@ impl Did {
             Did::Filing { title } | Did::Filed { title } => vec![title],
             Did::Snoozed { said } | Did::Doing { said } | Did::Done { said } => vec![said],
             Did::Not { why } => vec![why],
+            Did::NoAnswer => Vec::new(),
         }
     }
 }
@@ -347,7 +383,7 @@ impl Run {
                 }
                 a.did.texts().into_iter().for_each(String::clear);
                 a.looks.texts().for_each(String::clear);
-                a.looks.list.iter_mut().for_each(|look| look.said = None);
+                a.looks.each().for_each(|look| look.said = None);
             }
         }
         run
@@ -387,7 +423,7 @@ impl Run {
                 old(&mut a.words);
                 a.did.texts().into_iter().for_each(old);
                 a.looks.texts().for_each(old);
-                a.looks.list.iter_mut().for_each(|look| look.said = None);
+                a.looks.each().for_each(|look| look.said = None);
             }
         }
     }
@@ -459,6 +495,10 @@ mod tests {
                 a.looks.add(Sought::Tasks { found: 1, left: 0 }, 1, &"\"".repeat(100_000));
             }
             assert!(a.looks.full().is_some());
+            // The search's: 8,000 bytes of briefs and a few titles, in three at most.
+            for _ in 0..3 {
+                a.looks.found.push(Look::new(Sought::Matched { found: 1 }, 0, &"\"".repeat(4_500)));
+            }
             keep(&mut runs, run);
         }
         assert!(written(&runs).len() < 1_500_000);
@@ -479,6 +519,7 @@ mod tests {
         a.looks.add(Sought::Tasks { found: 6, left: 0 }, 200, "the auth crate");
         a.looks.add(Sought::Brief { task: 3, name: "Bump the auth crate".into() }, 400, "Move auth to 3.1");
         a.looks.add(Sought::Refused { why: "no auth".into() }, 500, "no auth");
+        a.looks.found.push(Look::new(Sought::Found { task: 3, name: "Bump the auth crate".into() }, 0, "Move auth"));
         let mut task = task(run);
         let handover = Handover {
             from: "claude".into(),
@@ -515,6 +556,7 @@ mod tests {
             Did::Said { text: text(), asks: true },
             Did::Dropped { text: text() },
             Did::Not { why: text() },
+            Did::NoAnswer,
         ];
         for why in [None, Some("It is new work.".to_string())] {
             for did in all.clone() {

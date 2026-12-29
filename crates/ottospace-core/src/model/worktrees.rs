@@ -434,6 +434,9 @@ impl Model {
     /// checkout" joins it). Git makes the worktree (`Effect::AddWorktree`), the workspace's default
     /// follows, and its agent starts there (`worktree_made`). A saved agent: as without.
     pub(crate) fn start_in_worktree(&mut self, id: TaskId, new: NewWorktree, effects: &mut Vec<Effect>) {
+        if self.hold_for_room(id, true, Some(new.clone().fresh()), effects) {
+            return;
+        }
         // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
         if let Some(task) = self.tasks.get_mut(id) {
             task.fresh = Some(new.clone().fresh());

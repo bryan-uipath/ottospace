@@ -38,6 +38,5 @@ These numbers and the 2 are first guesses.
 
 ## Next
 
-2. **Queued starts**, on memory: slower cores free none. Its word is not "queued": that is a message
-   waiting for an agent (`later.md`).
+2. **Fewer at once**: built, by count (`max-running.md`). By memory: not built.
 3. **A queue for heavy commands**, only if 1 and 2 fall short.

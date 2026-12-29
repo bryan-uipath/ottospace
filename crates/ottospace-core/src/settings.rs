@@ -307,6 +307,11 @@ pub struct Settings {
     /// Written when the user picks in the status bar's menu; an On is not kept.
     #[serde(default)]
     pub call_mode: Option<crate::call_mode::Mode>,
+    /// The most tasks whose agents work at once: `working` (default 5) while you use the Mac or are in a
+    /// call, `curtain` (default 10) while the Curtain is up. One you start over it waits under Later
+    /// and starts by itself, the most urgent first. 0: no limit.
+    #[serde(default)]
+    pub max_running_tasks: Option<crate::model::room::Limits>,
     /// The Curtain's first-use note (it is not a lock) was shown. Written when it is.
     #[serde(default)]
     pub curtain_noted: Option<bool>,
@@ -1437,6 +1442,7 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         awake: _,
         awake_unlocked: _,
         call_mode: _,
+        max_running_tasks: _,
         // Told to the core again on each good read.
         curtain_noted: _,
         sessions_range: _,

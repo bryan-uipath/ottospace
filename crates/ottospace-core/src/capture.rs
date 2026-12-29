@@ -1001,6 +1001,13 @@ pub(crate) fn quoted(fence: &str, lines: &[String]) -> String {
     out + &last + "\n"
 }
 
+/// What `quoted` put in `text`: its lines, and ottospace's own words after them. None: nothing quoted.
+pub(crate) fn unquoted(text: &str) -> Option<(Vec<&str>, String)> {
+    let lines: Vec<&str> = text.lines().filter_map(|line| line.strip_prefix(QUOTE)).collect();
+    let after: Vec<&str> = text.lines().skip_while(|line| !line.starts_with("<<<end ")).skip(1).collect();
+    (!lines.is_empty()).then(|| (lines, after.join(" ")))
+}
+
 /// Where a capture is from, and its process if known: `pid: 501`.
 fn from_lines(taken: &Taken) -> Vec<String> {
     let pid = taken.pid.map(|pid| format!("pid: {pid}"));

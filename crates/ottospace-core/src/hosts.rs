@@ -216,9 +216,13 @@ pub struct Hosts {
     pub cloning: Option<HostId>,
     /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
     pub clones: Vec<crate::clone::Remote>,
+    /// What the one being cloned said last.
+    pub clone_said: CloneSaid,
     /// The machine last asked to clone, and each that failed there, a line each: until the next is asked
     /// for with none on its way, or that machine is changed.
     pub unclonable: Option<(HostId, String)>,
+    /// The machine last cloned on and what landed there, by name: as long as `unclonable`.
+    pub cloned: Option<(HostId, Vec<String>)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
     /// The variables on show, and how many asks of any so far.
@@ -229,6 +233,15 @@ pub struct Hosts {
     pub varying: BTreeMap<HostId, u64>,
     /// The one last tried, and what failed of it.
     pub failed: Option<(HostId, String)>,
+}
+
+/// A clone on a machine, as its worker tells it: each empty until said (an older worker says neither).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CloneSaid {
+    /// What it ran: `gh repo clone octo/hello`.
+    pub command: String,
+    /// git's last line: `Receiving objects:  45% (9/20)`.
+    pub line: String,
 }
 
 impl Hosts {
@@ -261,6 +274,7 @@ impl Hosts {
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
+        self.cloned = self.cloned.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.vars = self.vars.take().filter(|v| ssh(was, &v.host) == ssh(now, &v.host));
         // The one on its way ends as it began; none waiting is sent to another machine.
         if self.cloning.as_ref().is_some_and(|id| ssh(was, id) != ssh(now, id)) {
@@ -292,6 +306,7 @@ impl Hosts {
     pub(crate) fn begin(&mut self, host: &HostId) {
         self.failed = None;
         self.unclonable = self.unclonable.take().filter(|(at, _)| at != host);
+        self.cloned = self.cloned.take().filter(|(at, _)| at != host);
     }
 }
 

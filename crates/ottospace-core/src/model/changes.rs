@@ -207,6 +207,7 @@ impl Model {
 pub(super) mod tests {
     use super::*;
     use crate::changes::Place;
+    use crate::features::Feature;
     use crate::layout::Axis;
     use crate::model::{Kind, Origin, Repo, Section};
     use crate::review::File;
@@ -219,6 +220,8 @@ pub(super) mod tests {
     }
 
     fn open_on(mut m: Model) -> Model {
+        // The code view takes the section's place.
+        m.features = m.features.with(Feature::SideRail, false);
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] });
         m.update(Action::OpenRepo { path: ROOT.into(), axis: Axis::Right });
@@ -407,6 +410,26 @@ pub(super) mod tests {
         assert!(!m.changes_rows()[0].done, "back, not done");
     }
 
+    /// Another commit checked out than the branch was read at asks it again, its files listed meanwhile.
+    #[test]
+    fn another_commit_checked_out_asks_the_branch_again() {
+        let mut m = opened();
+        let asking = |m: &Model| m.changes.get(ROOT).map(|c| c.asking);
+        let head = |m: &mut Model, head: &str, listed, origin| {
+            m.update(Action::ReviewHead { root: ROOT.into(), head: head.into(), listed }.sent_by(origin));
+            asking(m)
+        };
+        let before = asking(&m);
+        assert_eq!(head(&mut m, "1", true, Origin::System), before, "read at it");
+        assert_eq!(head(&mut m, "1", false, Origin::System), before, "still there");
+        assert_eq!(head(&mut m, "2", false, Origin::Socket), before, "a client's is refused");
+        let after = head(&mut m, "2", false, Origin::System);
+        assert_ne!(after, before, "moved, at the first look since");
+        assert_eq!(m.changes_files().len(), 5, "still listed");
+        assert_eq!(head(&mut m, "2", true, Origin::System), after, "read at it");
+        assert_eq!(head(&mut m, "2", false, Origin::System), after, "once");
+    }
+
     /// A read of another checkout is the section's now: what was done here is again once it is back. A
     /// client says no change, and marks none done.
     #[test]
@@ -483,6 +506,7 @@ pub(super) mod tests {
             name: branch.into(),
             slug: Some("o/app".into()),
             tracked: false,
+            upstream: None,
             oid: None,
             prs: None,
         };
@@ -713,6 +737,9 @@ pub(super) mod tests {
         );
         let numbers = |m: &Model| m.stack_prs(ROOT).iter().map(|pr| pr.number).collect::<Vec<_>>();
         assert_eq!(numbers(&m), [685, 686], "its own first; #7 is not open here, #9 is an issue");
+        assert!(m.strip_others(ROOT).is_empty(), "without the code view, the section's menu has them");
+        m.features = m.features.with(Feature::SideRail, true);
+        assert_eq!(m.strip_others(ROOT).len(), 2, "no stack: all of them in its menu");
         m.update(Action::ChangesPr { root: ROOT.into(), number: Some(9) });
         assert_eq!(picked(&m).pr, None, "not the task's");
         m.update(Action::ChangesPr { root: ROOT.into(), number: Some(686) });
@@ -769,6 +796,8 @@ pub(super) mod tests {
         prs_at(&mut m, "feature", &stack);
         let numbers: Vec<u32> = m.stack_prs(ROOT).iter().map(|pr| pr.number).collect();
         assert_eq!(numbers, [683, 684, 685, 686]);
+        m.features = m.features.with(Feature::SideRail, true);
+        assert!(m.strip_others(ROOT).is_empty(), "the strip shows each");
         let task: Vec<bool> = numbers.iter().map(|n| m.pr_task(ROOT, *n)).collect();
         assert_eq!(task, [false, false, true, false], "only the checkout's is the task's");
         assert_eq!(m.stack_place(ROOT), Some((3, 4)));
@@ -1082,6 +1111,68 @@ pub(super) mod tests {
         assert_eq!((picked(&m).whole, picked(&m).pr), (false, Some(686)));
     }
 
+    /// The whole stack shows each pull request's threads, one of a file since renamed too; an answer is its own's.
+    #[test]
+    fn the_whole_stack_has_every_pull_requests_threads() {
+        use crate::layers::Off;
+        use crate::model::pr_comments::{Placed, tests::thread};
+        use crate::pr_threads::Thread;
+        let (mut m, id) = diffed();
+        for pr in m.prs.iter_mut().flat_map(|(_, open, _)| open) {
+            pr.url = Some(format!("https://github.com/o/app/pull/{}", pr.number));
+        }
+        keys(&mut m, &["g", "a"]);
+        answer(&mut m, "origin/main", &["a.rs"]);
+        let (root, stack) = m.stack_asks(false).pop().unwrap();
+        let seen = Action::StackSeen { root, stack, missing: Vec::new(), refs: Vec::new(), behind: vec![1] };
+        m.update(seen.sent_by(Origin::System));
+        let read = crate::viewer::Read::Diff {
+            rows: 40,
+            hunks: vec![0],
+            ends: vec![],
+            added: 3,
+            removed: 1,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![],
+        };
+        m.update(Action::ViewerRead { pane: id, path: "/code/app/a.rs".into(), read }.sent_by(Origin::System));
+        // Out of step: nothing is posted from here, its threads show.
+        assert_eq!(m.viewer_prs(id), []);
+        for of in m.prs_viewed() {
+            let named = of.number.to_string();
+            let of_it = Thread { path: "old.rs".into(), ..thread(&named, false, &["why?"]) };
+            let threads = if of.number < 685 { vec![of_it] } else { Vec::new() };
+            let read = Action::SetPrThreads { of, threads, mine: false, brief: String::new() };
+            let said = m.update(read.sent_by(Origin::System));
+            assert!(said.contains(&Effect::CommentsAnchor { pane: id }), "{said:?}");
+        }
+        let off = Some(Off::Changed(Some(684)));
+        let place = |n: &str, row, off| Placed { thread: n.into(), rows: [row; 2], lines: None, off };
+        let placed = vec![place("683", 4, off), place("684", 4, None), place("gone", 5, None)];
+        m.update(Action::PrThreadsPlaced { pane: id, placed }.sent_by(Origin::System));
+        let on = |m: &Model| -> Vec<_> {
+            let all = m.viewer_comments(id).into_iter().filter_map(|c| c.github.as_ref());
+            all.map(|on| (on.of.number, on.off)).collect()
+        };
+        assert_eq!(on(&m), [(683, off), (684, None)]);
+        let first = m.viewer_comments(id)[0].id;
+        m.reply_keep(first, "so");
+        let reply = &m.pr_replies[0];
+        assert_eq!((reply.of.number, reply.path.as_str()), (683, "old.rs"), "as GitHub has it");
+        // From another diff of it, as `ga` leaves them: the same threads, once each, folded as they were.
+        let ids = |m: &Model| m.diff_comments.iter().map(|c| (c.id, c.folded)).collect::<Vec<_>>();
+        for c in &mut m.diff_comments {
+            (c.base, c.folded) = (Some("origin/store".into()), true);
+        }
+        let had = ids(&m);
+        assert_eq!(on(&m), []);
+        let placed = vec![place("683", 4, off), place("684", 4, None)];
+        m.update(Action::PrThreadsPlaced { pane: id, placed }.sent_by(Origin::System));
+        assert_eq!((on(&m), ids(&m)), (vec![(683, off), (684, None)], had));
+    }
+
     /// On the whole stack a comment is for the last pull request that changed its line, another by ⇥, kept or not;
     /// each goes with its own review.
     #[test]
@@ -1122,8 +1213,6 @@ pub(super) mod tests {
             moved: vec![],
         };
         m.update(Action::ViewerRead { pane: id, path: "/code/app/a.rs".into(), read }.sent_by(Origin::System));
-        // As opened from a file: on a review list's page the agent is asked first.
-        m.viewers.get_mut(&id).unwrap().record = None;
         let write = |m: &mut Model, row: u32, prs: &[u32]| {
             m.viewers.get_mut(&id).unwrap().select = Some([row; 2]);
             keys(m, &["c"]);
