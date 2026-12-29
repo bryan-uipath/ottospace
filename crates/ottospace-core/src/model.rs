@@ -3407,7 +3407,8 @@ pub enum Action {
         task: Subject,
     },
     /// A session read for a resume the user asked for (`Effect::ReadSession`): where it started,
-    /// whether it is at work or a process holds it. `None`: no listed checkout has it, nor home. `past`:
+    /// whether it is at work or a process holds it. `None`: no listed checkout has it, nor
+    /// its task's own folder, nor home. `past`:
     /// its file's events, if asked (`ReadSession::past`): what came before, shown above the resume.
     SessionRead {
         runner: String,
@@ -8212,11 +8213,11 @@ pub struct Model {
     /// is closed): waiting on `SessionRead`, which says where it started and if it is in use.
     #[serde(skip)]
     awaiting: Vec<Subject>,
-    /// What `SessionRead` said of a session (`None`: no listed checkout has it), by runner and id.
+    /// What `SessionRead` said of a session (`None`: not found), by runner and id.
     #[serde(skip)]
     read_sessions: Vec<(String, String, Option<Found>)>,
-    /// Home sessions read in use, and when: no listing says when they are free, so what was read is
-    /// forgotten after `HOME_BUSY_MS` and Resume, offered again, reads anew.
+    /// Sessions of home or a task's own folder read in use, and when: no listing says when they are
+    /// free, so what was read is forgotten after `HOME_BUSY_MS` and Resume, offered again, reads anew.
     #[serde(skip)]
     home_busy: Vec<(String, String, u64)>,
     /// Sessions whose agent in the drawer ended, and when (`now` then): its last writes were ours.
@@ -13794,9 +13795,13 @@ impl Model {
                 let busy = used == Some(true);
                 // A resume by itself goes on only on proof: the read found the session, and idle.
                 let idle = used == Some(false);
-                // No listing reads a home session again: in use is believed for a while, idle leaves no mark.
+                // No listing reads a session of home or a task's own folder again: in use is believed for
+                // a while, idle leaves no mark.
+                let own =
+                    self.session_folder(&self.read_sessions[0].0, &self.read_sessions[0].1).map(|(_, dir)| dir.clone());
                 self.home_busy.retain(|(r, i, _)| (r, i) != (&self.read_sessions[0].0, &self.read_sessions[0].1));
-                if let Some(found) = self.read_sessions[0].2.as_mut().filter(|f| self.home.as_ref() == Some(&f.cwd)) {
+                let apart = |f: &&mut Found| [&self.home, &own].into_iter().flatten().any(|dir| *dir == f.cwd);
+                if let Some(found) = self.read_sessions[0].2.as_mut().filter(apart) {
                     if busy {
                         self.home_busy.push((found.runner.clone(), found.id.clone(), self.now));
                     } else {
@@ -14438,12 +14443,14 @@ impl Model {
                     // A program in one of our panes runs it, whatever its file says.
                     Some(link) if self.pane_runs(&link.runner, &link.id) => None,
                     Some(link) => {
-                        // Where it started, if it was read (outside the listed checkouts and home:
-                        // not at all); else the task's repository.
+                        // Where it started, if it was read (outside the listed checkouts, home and the
+                        // task's own folder: not at all); else the task's repository.
                         let cwd = match self.facts(&link.runner, &link.id).flatten() {
                             Some(s) if self.in_use(s) => return None,
                             // A task of no repository started in the home folder: there again.
                             Some(s) if self.home.as_ref() == Some(&s.cwd) => None,
+                            // e.g. a routine's run, in the routines folder: there again.
+                            Some(s) if task.own_folder() == Some(&s.cwd) => Some(s.cwd.clone()),
                             // Its own worktree, gone from the list: Resume adds it back (`regain_worktree`).
                             Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
                             None => task.works_in().cloned(),
@@ -14678,7 +14685,7 @@ impl Model {
     }
 
     /// What is known of a session: as listed, else as `SessionRead` said (`Some(None)`: read,
-    /// and no listed checkout has it, nor home). `None`: not known.
+    /// and not found). `None`: not known.
     pub(crate) fn facts(&self, runner: &str, id: &str) -> Option<Option<&Found>> {
         if let Some(found) = self.found.iter().find(|s| s.runner == runner && s.id == id) {
             return Some(Some(found));
@@ -14733,7 +14740,13 @@ impl Model {
         }
     }
 
-    /// Home sessions read in use a while ago: not known now.
+    /// The task whose session this is and the folder of its own it works in, not a repository.
+    pub fn session_folder(&self, runner: &str, id: &str) -> Option<(TaskId, &String)> {
+        let task = self.tasks.adopter(runner, id)?;
+        Some((task.id, task.own_folder()?))
+    }
+
+    /// Sessions of `home_busy` read in use a while ago: not known now.
     fn forget_home_busy(&mut self, now: u64) {
         let (kept, old): (Vec<_>, Vec<_>) = std::mem::take(&mut self.home_busy)
             .into_iter()
@@ -30709,6 +30722,49 @@ mod tests {
         assert_eq!(m.talk_resumes(), Some(true));
         assert!(matches!(m.update(Action::TalkStart)[..], [Effect::ReadSession { .. }]));
         assert_eq!(asked().update(read("/Users/me/other", false)), []);
+    }
+
+    /// A routine's run worked in the routines folder, no listed repository: its past is read there and
+    /// shown above the resume. In use, it is believed so for a while; elsewhere, nothing starts.
+    #[test]
+    fn a_routines_run_shows_its_past_and_goes_on_in_the_routines_folder() {
+        use crate::transcript::{Entry, Event, Notice, Text};
+        let kept = format!(
+            r#"{{"id":7,"title":"ci","state":"done","priority":3,"created":1,"routine":"ci","folder":"/r",
+                "session":{{"runner":"claude","id":"{IDLE}","state":"needs_you"}}}}"#
+        );
+        let task = Subject::Task(7);
+        let read = |cwd: &str, held: bool| {
+            let found = Some(Found { repo: cwd.into(), held, ..session("claude", IDLE, cwd, false, 1) });
+            let said = Event::UserText { text: Text::new("made-up"), images: Vec::new() };
+            let past = vec![Event::WatchFromStart, said, Event::CaughtUp];
+            Action::SessionRead { runner: "claude".into(), id: IDLE.into(), found, past }.sent_by(Origin::System)
+        };
+        // Done, then opened: gone on with at once, its file read first.
+        let asked = || {
+            let mut m = Model::default();
+            m.update(Action::RestoreTasks { tasks: vec![serde_json::from_str(&kept).expect("kept")], floor: 7 });
+            assert_eq!(m.session_folder("claude", IDLE), Some((7, &"/r".to_string())));
+            let effects = m.update(Action::TaskTalk { id: 7 });
+            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: true };
+            assert!(effects.contains(&read), "{effects:?}");
+            m
+        };
+        let mut m = asked();
+        let effects = m.update(read("/r", false));
+        assert!(
+            matches!(&effects[..], [Effect::StartAgent { start: agents::Start::Resume { .. }, cwd: Some(cwd), .. }] if cwd == "/r"),
+            "{effects:?}"
+        );
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        let entries: Vec<_> = m.chat(&task).expect("its chat").transcript.items().map(|i| &i.entry).collect();
+        assert!(matches!(entries[..], [Entry::User { .. }, Entry::Notice(Notice::Resumed { here: true, .. })]));
+        // Held by a live process: nothing starts, and a while later Resume is offered again.
+        let mut m = asked();
+        assert_eq!(m.update(read("/r", true)), []);
+        m.update(Action::Tick { now: 2 * HOME_BUSY_MS }.sent_by(Origin::System));
+        assert_eq!(m.talk_resumes(), Some(true));
+        assert_eq!(asked().update(read("/elsewhere", false)), []);
     }
 
     /// The user stopped a task's agent, then quit: its link was kept as needs you, with when its
