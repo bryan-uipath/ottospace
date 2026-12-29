@@ -1467,7 +1467,7 @@ pub enum Action {
         pane: Option<PaneId>,
         stop: web::PageStop,
     },
-    /// The Apps section's +: a line for what a new app should do.
+    /// The Apps section's +: the New app dialog, a line for what it should do.
     AppletNew,
     /// The user's HTML file `path`, copied to be an app.
     AppletBring {

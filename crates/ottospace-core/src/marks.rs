@@ -267,7 +267,7 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
-    /// What a new app should do is being typed in the Apps section (`applets`). The user's alone; its words
+    /// What a new app should do is being typed in the New app dialog (`applets`). The user's alone; its words
     /// are never in the state.
     Applet {
         #[serde(skip)]

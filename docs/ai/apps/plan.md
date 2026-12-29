@@ -240,7 +240,7 @@ What differs from the above, 2026-12-24:
 
 **Made in ottospace**, 2026-12-25:
 
-- + is a line in the section, not the new-task box, and what it makes opens in Design: one place to make and to
+- + opens a New app dialog (a line in the section until 2026-12-29), not the new-task box, and what it makes opens in Design: one place to make and to
   change an app, no conversation beside it. The first change is asked for you.
 - A file only, not a folder, nor "like `~/code/ff-matrix`" in the line. What the box refused is not listed: the
   builder reads the page and says what no longer works.

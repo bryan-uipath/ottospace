@@ -40507,7 +40507,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let otto = Otto::launch_with("apps-off", &env[..1]);
     assert_eq!(
         otto.call(json!({"cmd": "state"}))["apps_bar"],
-        json!({"on": false, "rows": [], "ready": [], "design": null})
+        json!({"on": false, "rows": [], "ready": [], "design": null, "new": null})
     );
 }
 
@@ -40597,10 +40597,30 @@ done
     });
     otto.click(at(add, 0.5, 0.5), 1);
     assert_ne!(otto.call(json!({"cmd": "state"}))["mode"], "mark", "a client makes no app");
+    // The New app dialog, centred: a press beside it, × and Esc close it; one in it does not.
+    let mode = || otto.call(json!({"cmd": "state"}))["mode"].clone();
+    // The user's pointer: a client's is refused while the field has the keys.
+    let look = || otto.call(json!({"cmd": "mouse", "action": "move", "x": -50., "y": -50., "as": "user"}));
+    let button = |name: &str| rect(&look()["apps_bar"]["new"][name]);
+    let closes: [&dyn Fn(); 3] =
+        [&|| drop(otto.user_click([700., 60.])), &|| drop(otto.user_click(at(button("close"), 0.5, 0.5))), &|| {
+            drop(otto.user_key("escape"))
+        }];
+    for close in closes {
+        otto.user_click(at(add, 0.5, 0.5));
+        let create = button("create");
+        assert!(create[0] > 500., "over the panes, not in the section: {create:?}");
+        otto.user_click(at(create, 0.5, 0.5));
+        assert_eq!(mode(), "mark", "no words: it stays");
+        close();
+        assert_ne!(mode(), "mark");
+        assert!(otto.drawn()["apps_bar"]["new"].is_null());
+        assert_eq!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"], "apps", "its section stays");
+    }
     otto.user_click(at(add, 0.5, 0.5));
     otto.user_key("a space t e a space t i m e r");
-    assert_eq!(otto.call(json!({"cmd": "state"}))["mode"], "mark");
-    otto.user_key("enter");
+    assert_eq!(mode(), "mark");
+    otto.user_click(at(button("create"), 0.5, 0.5));
     let made = |what: &str, apps: usize| {
         otto.wait_for(what, |o| {
             let bar = o.call(json!({"cmd": "state"}))["apps_bar"].clone();
@@ -40620,7 +40640,7 @@ done
 
     let file = temp.join("wheel.html");
     std::fs::write(&file, "<title>Wheel</title><p>hi").unwrap();
-    // Out of Design, the + line again: the file's path.
+    // Out of Design, the dialog again: the file's path.
     otto.user_key("escape");
     otto.call(json!({"cmd": "section", "section": "apps"}));
     let add = otto.wait_for("the section again, at rest", |o| {

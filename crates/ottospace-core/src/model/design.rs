@@ -249,14 +249,14 @@ fn fix(why: &str) -> String {
 }
 
 impl Model {
-    /// The Apps section's +: its line, with the keyboard.
+    /// The Apps section's +: the New app dialog, its line with the keyboard.
     pub(super) fn applet_new(&mut self) {
         if self.sidebar() == Some(Section::Apps) && self.mark_input_may_start() {
             self.mark_input = Some(MarkInput::Applet { text: Field::new("", MAX_WORDS) });
         }
     }
 
-    /// The line goes with its section, whoever closed it: nobody types where they cannot see it.
+    /// The dialog goes with the section it was opened from, whoever closed it.
     pub(super) fn settle_applet(&mut self) {
         if matches!(self.mark_input, Some(MarkInput::Applet { .. })) && self.sidebar() != Some(Section::Apps) {
             self.mark_input = None;

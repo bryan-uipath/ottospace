@@ -1,4 +1,4 @@
-# + in the Apps section (`apps` flag): a sentence typed there makes an app, which opens in Design as its first
+# + in the Apps section (`apps` flag): a sentence typed in its New app dialog makes one, which opens in Design as its first
 # version is made (the builder a stand-in, `apps/bin/builder`).
 {"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_BUILDER":"{ROOT}/bin/builder"}}
 {"section":"apps"}
@@ -7,9 +7,9 @@
 {"shot":"section"}
 {"click":"bar:add"}
 {"settle":200}
-{"shot":"empty-line"}
+{"shot":"empty-dialog"}
 {"keys_typed":"a tea timer"}
-{"shot":"line"}
+{"shot":"dialog"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"until":"apps_bar.design.making","is":true}
 {"settle":300}
