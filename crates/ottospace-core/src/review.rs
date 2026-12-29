@@ -528,8 +528,9 @@ fn tested(path: &str) -> Option<(String, String)> {
 /// The files in reading order: groups by folder (`""` the top first, then by name), each with
 /// its biggest change first and a test right after the code it tests (wherever it is); then the
 /// generated files, by path. Indices into `files`.
-pub(crate) fn order(files: &[File]) -> (Vec<(String, Vec<usize>)>, Vec<usize>) {
+pub(crate) fn order<F: std::borrow::Borrow<File>>(files: &[F]) -> (Vec<(String, Vec<usize>)>, Vec<usize>) {
     use std::collections::HashMap;
+    let files: Vec<&File> = files.iter().map(|file| file.borrow()).collect();
     let (mut made, mut code): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|at| generated(&files[*at].path));
     made.sort_by(|a, b| natural(&files[*a].path, &files[*b].path));
     let size = |at: &usize| files[*at].added + files[*at].removed;

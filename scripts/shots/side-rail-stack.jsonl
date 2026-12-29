@@ -36,3 +36,7 @@
 {"click":"side-rail:file-0"}
 {"settle":2500}
 {"shot":"description"}
+{"click":"side-rail:list"}
+{"click":"side-rail:stack:whole"}
+{"settle":3000}
+{"shot":"list"}
