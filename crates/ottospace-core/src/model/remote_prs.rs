@@ -29,7 +29,7 @@ pub struct PrRow {
     pub draft: bool,
     pub branch: Option<String>,
     pub base: Option<String>,
-    /// Null where its checks were not read (merged, closed).
+    /// Null where its checks were not read (merged, closed, an older one of no checkout).
     pub checks: Option<CheckState>,
     /// The checkout its branch is, as `GET tasks` names it in `repos`.
     pub worktree: Option<String>,
@@ -77,8 +77,7 @@ impl Model {
                 of.clone().find(|b| prs::ours(pr, b)).or_else(|| of.next())
             };
             let mut rows: Vec<PrRow> = open.iter().map(|pr| self.remote_pr(pr, of_open(pr))).collect();
-            // A branch's read gives states alone: an open one it finds past the open list (over
-            // gh's 100) is left out, its draft and checks unread.
+            // A branch's read gives states alone: an open one it finds past the open list is left out.
             let shut = |pr: &&Pr| matches!(pr.state.as_deref(), Some("MERGED" | "CLOSED"));
             let mut shut: Vec<PrRow> = (now.iter())
                 .flat_map(|b| b.prs.iter().flatten().filter(|pr| prs::ours(pr, b)).map(move |pr| (pr, *b)))
@@ -119,7 +118,7 @@ impl Model {
             draft: pr.is_draft,
             branch: shown(&pr.head_ref_name),
             base: shown(&pr.base_ref_name),
-            checks: checks.or((state == PrState::Open).then_some(CheckState::None)),
+            checks,
             worktree,
             task: path.and_then(|path| self.repo_task(path)),
             url: pr.link().map(str::to_string),

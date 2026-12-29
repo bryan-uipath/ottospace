@@ -58,12 +58,14 @@ impl Reader {
             let mut ready: Option<(Result<PathBuf, &'static str>, Instant)> = None;
             // Each one's files as last read: one failed read never takes them away.
             let mut known: HashMap<String, Vec<Pr>> = HashMap::new();
+            // And their checks.
+            let mut checked: HashMap<String, Vec<Pr>> = HashMap::new();
             for job in inbox {
                 if ready.as_ref().is_none_or(|(gh, at)| gh.is_err() && at.elapsed() >= RECHECK) {
                     ready = Some((gh(), Instant::now()));
                 }
                 let result = match ready.as_ref().map(|(gh, _)| gh.clone()) {
-                    Some(Ok(gh)) => read(&gh, &job),
+                    Some(Ok(gh)) => read(&gh, &job, checked.entry(job.repo.clone()).or_default()),
                     Some(Err(why)) => Err(why),
                     None => Err(NO_GH),
                 };
@@ -186,9 +188,13 @@ fn listed(gh: &Path, repo: &str, args: &[&str], fields: &str) -> Option<Vec<Pr>>
     prs::parse(&said.out).ok()
 }
 
+/// What a pull request's row and hover say of it, slow to read.
+const CHECKS: &str = "number,headRefOid,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup";
+
 /// One repository: where each checkout's branch pushes and its commit (git), then the open pull
-/// requests (gh, in the repository's folder).
-fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
+/// requests (gh, in the repository's folder), with the checks of the newest and of the checkouts' own.
+/// `checked`: those as last read; one failed read never takes them away.
+fn read(gh: &Path, job: &Job, checked: &mut Vec<Pr>) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
     let git = |dir: &str, args: &[&str]| {
         let mut command = crate::child::git_read(Path::new(dir));
         command.args(args);
@@ -219,13 +225,23 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
         &prs::MOST_OPEN.to_string(),
         "--json",
         "number,title,isDraft,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,\
-         baseRefName,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,url",
+         baseRefName,url",
     ]);
     let said = crate::child::run(list, TIMEOUT, prs::MAX_BYTES as u64 + 1).map_err(|_| "gh did not answer")?;
     if !said.ok {
         return Err("gh could not list pull requests");
     }
-    let open = prs::parse(&said.out).map_err(|_| "gh's answer does not read")?;
+    let mut open = prs::parse(&said.out).map_err(|_| "gh's answer does not read")?;
+    let newest = ["--state", "open", "--limit", &prs::MOST_CHECKED.to_string()];
+    let mut now = listed(gh, &job.repo, &newest, CHECKS).unwrap_or_default();
+    for name in prs::unchecked(&open, &branches, &now) {
+        let own = listed(gh, &job.repo, &["--head", &name, "--state", "open", "--limit", "30"], CHECKS);
+        now.extend(own.unwrap_or_default());
+    }
+    checked
+        .retain(|old| !now.iter().any(|pr| pr.number == old.number) && open.iter().any(|pr| pr.number == old.number));
+    checked.extend(now);
+    prs::with_checks(&mut open, checked);
     // Each linked worktree's branch, all its pull requests (`prs::nothing_to_merge`): a failed
     // read is none, unknown, never "no pull request".
     for branch in branches.iter_mut().filter(|branch| branch.path != job.repo) {
