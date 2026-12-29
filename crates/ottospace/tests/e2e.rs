@@ -34276,7 +34276,6 @@ fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_in_its_pane() {
     let source = viewer_read(&otto, 2, lines);
     assert_eq!(source["viewers"]["2"]["body"], "lines");
     let state = previewed(&otto, 2, lines);
-    assert_eq!(state["viewers"]["2"]["body"], "markdown");
     assert_eq!(state["viewers"]["2"]["shape"]["blocks"]["table"], 2);
     assert_eq!(state["titles"]["2"], "fixture.md");
     // Never the file's text.

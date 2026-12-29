@@ -24367,7 +24367,7 @@ mod tests {
         m.update(file("/w/a.md", Some(task)).sent_by(Origin::Socket));
         let doc = Kind::File { path: "/w/a.md".into() };
         assert_eq!(shown_kinds(&m), [talk, doc, Kind::Terminal]);
-        assert_eq!((m.space(), m.focused == shell), (&task_space(task), false), "it takes the keyboard, as before");
+        assert_eq!((m.space(), m.focused == shell), (&task_space(task), true), "the keyboard stays");
         assert!(!opened(&m, task), "on show: nothing to mark");
     }
 

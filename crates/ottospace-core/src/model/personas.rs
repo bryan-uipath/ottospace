@@ -292,10 +292,13 @@ impl Model {
         let kind = crate::Kind::File { path: path.clone() };
         let tab = self.tabs[self.active].id;
         let shown = self.panes.iter().find(|pane| pane.kind == kind && self.tab_of(pane.id) == Some(tab));
-        let id = match shown.map(|pane| pane.id) {
+        match shown.map(|pane| pane.id) {
             Some(id) => {
                 self.focus(id, effects);
-                id
+                // Its Preview on show: its source, as the frontmatter is what it runs.
+                if self.viewers.get(&id).is_some_and(crate::viewer::Viewer::drawn) {
+                    self.viewer_turn(id, crate::viewer::Shows::Code, effects);
+                }
             }
             None => {
                 let axis = crate::layout::Axis::Right;
@@ -303,15 +306,7 @@ impl Model {
                     Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
                     effects,
                 );
-                let Some(id) = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == kind)) else {
-                    return;
-                };
-                id
             }
-        };
-        // Its source, never markdown drawn: the frontmatter is what it runs, and lines take comments.
-        if self.viewers.get(&id).is_some_and(crate::viewer::Viewer::drawn) {
-            self.viewer_turn(id, crate::viewer::Shows::Code, effects);
         }
     }
 

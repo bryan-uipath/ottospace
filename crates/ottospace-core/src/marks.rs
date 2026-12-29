@@ -1058,7 +1058,7 @@ impl Model {
                 let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
                 let source = self.viewer(pane.id).is_some_and(|v| {
                     // Or its Preview, unsaved: a run ended without a quit gives that back to its source alone.
-                    !v.diff && (v.shows == Shows::Code || v.dirty) && crate::viewer::shows(path) == Shows::Markdown
+                    (v.shows == Shows::Code || v.dirty) && crate::viewer::shows(path) == Shows::Markdown
                 });
                 RecordKind::File { path: path.clone(), top, source }
             }

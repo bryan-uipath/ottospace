@@ -287,10 +287,19 @@ impl Model {
             None => return,
             // Its place's pane is its conversation unless named: a tab joins a named pane or a file's.
             Some(super::spaces::Place::Shown(from)) => {
-                return match tab.then(|| self.tab_target(self.active, beside.and(from))).flatten() {
+                let (focused, keys) = (self.focused, self.talk.as_ref().is_some_and(|talk| talk.keys));
+                match tab.then(|| self.tab_target(self.active, beside.and(from))).flatten() {
                     Some(to) => self.open_file(path, axis, Some(to), false, at, true, effects),
                     None => self.open_file(path, axis, from, false, at, false, effects),
-                };
+                }
+                // The keyboard stays, while its pane is in view: what the user types never lands in the file.
+                if let Some(was) = focused.filter(|was| self.shown_panes().contains(was)) {
+                    self.focused = Some(was);
+                    if let Some(talk) = self.talk.as_mut() {
+                        talk.keys = keys;
+                    }
+                }
+                return;
             }
             Some(super::spaces::Place::Behind(place, from)) => (place, from),
         };
@@ -344,10 +353,13 @@ impl Model {
             return self.focus(id, effects);
         }
         let path = tabs.path().to_string();
+        // Drawn: Memory is read only, and Tab goes between the two.
+        let shows = viewer::shows(&path);
         self.open_file(path.clone(), Axis::Right, None, false, None, false, effects);
         let opened = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path }));
         if let Some(view) = opened.and_then(|id| self.viewers.get_mut(&id)) {
             view.routine = Some(tabs);
+            view.shows = shows;
             if memory {
                 self.notes_seen(&[name.to_string()], effects);
             }
@@ -376,9 +388,8 @@ impl Model {
         if same {
             view.routine = Some(tabs);
         } else {
-            let mut next = Viewer::at(&path, None, view.opener);
-            next.routine = Some(tabs);
-            *view = next;
+            // Drawn, as `routine_view` opens it.
+            *view = Viewer { shows: viewer::shows(&path), routine: Some(tabs), ..Viewer::new(&path, 0, view.opener) };
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                 pane.kind = Kind::File { path };
             }
@@ -1422,8 +1433,8 @@ impl Model {
         if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
             open.kind = Kind::File { path: path.to_string() };
             let mut view = Viewer::new(path, top, None);
-            if !source && viewer::shows(path) == Shows::Markdown {
-                view.shows = Shows::Markdown;
+            if !source {
+                view.shows = viewer::shows(path);
             }
             self.viewers.insert(pane, view);
             effects.push(Effect::Opened(pane));
@@ -1619,6 +1630,7 @@ mod tests {
         open(&mut m, DOC, Some(terminal), true);
         let doc = m.panes.last().map(|pane| pane.id).unwrap_or_default();
         m.update(Action::ViewerEdit { pane: Some(doc) });
+        m.update(Action::Focus { pane: terminal });
         read(&mut m, doc, DOC, 30);
         let effects = open_at(&mut m, DOC, Some(terminal), true, (12, 12));
         assert_eq!(effects, vec![Effect::ViewFile { pane: doc }]);
@@ -1706,6 +1718,11 @@ mod tests {
         r.update(Action::RestoreLayout { layout, gone: vec![], home: None, launch: false }.sent_by(Origin::System));
         let shows: Vec<_> = r.panes.iter().filter_map(|pane| Some(r.viewer(pane.id)?.shows)).collect();
         assert_eq!(shows, [Shows::Code]);
+        // A diff of one: back as its file's source, no Preview asked for.
+        let mut m = Model::default();
+        m.update(Action::OpenDiff { path: DOC.into(), beside: None });
+        let kept = m.layout_file(&[], &[], 0).tabs[0].tab.panes[0].kind.clone();
+        assert_eq!(kept, crate::marks::RecordKind::File { path: DOC.into(), top: 0, source: true });
     }
 
     #[test]

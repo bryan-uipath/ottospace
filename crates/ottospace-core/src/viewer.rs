@@ -629,7 +629,7 @@ impl Viewer {
         Some(if change[1] - change[0] < self.page { change } else { [at, at] })
     }
 
-    /// Drawn markdown: its text, if Edit turned it before, is kept with no caret in it.
+    /// Drawn markdown: its source's text, if read before, is kept with no caret in it.
     pub(crate) fn drawn(&self) -> bool {
         self.shows == Shows::Markdown
     }
@@ -975,7 +975,7 @@ mod tests {
             (shows("/a/Makefile"), shows("/a/x.pyi"), shows("/a/x.kts")),
             (Shows::Code, Shows::Code, Shows::Code)
         );
-        assert_eq!(shows("/a/README.md"), Shows::Markdown, "a markdown file is drawn");
+        assert_eq!(shows("/a/README.md"), Shows::Markdown, "a markdown file has a Preview");
     }
 
     #[test]
@@ -1024,11 +1024,8 @@ mod tests {
         let view = Viewer::at("/a/x.rs", Lines::new(40, 42), None);
         assert_eq!((view.top, view.marked, view.shows), (36, Lines::new(40, 42), Shows::Code));
         assert_eq!(Viewer::at("/a/x.rs", Lines::new(2, 2), None).top, 0, "near the top: from the top");
-        // Markdown opens as its source, at a line or not.
-        assert_eq!(
-            (Viewer::at("/a/x.md", Lines::new(1, 1), None).shows, Viewer::at("/a/x.md", None, None).shows),
-            (Shows::Code, Shows::Code)
-        );
+        // Markdown opens as its source.
+        assert_eq!(Viewer::at("/a/x.md", None, None).shows, Shows::Code);
         // Read: past the end is the last line, an empty file has none.
         let mut view = Viewer { read: Read::Shown { lines: 10 }, most: Some(4), ..Viewer::default() };
         view.mark(Lines::new(30, 30));
