@@ -497,12 +497,12 @@ const QUIET: &[&str] = &[
 ];
 
 /// Quiet kinds that say the runner did or noticed something, and the words for it: counted on the
-/// chat's Runner activity row. A hook's start alone: its other lines are the same hook's.
+/// chat's Runner activity row. A hook's start alone, its other lines are the same hook's; Claude's
+/// is the core's own event (`transcript::Event::Hook`).
 const ACTIVITY: &[(&str, &str)] = &[
     ("system.vcs_state_changed", "Git state changed"),
     ("system.permission_check_status", "Permission checked"),
     ("system.thinking_tokens", "Thought"),
-    ("system.hook_started", "Hook ran"),
     ("hook.started", "Hook ran"),
     ("turn.plan.updated", "Plan updated"),
     ("turn.diff.updated", "Diff updated"),
@@ -797,6 +797,8 @@ mod tests {
         assert_eq!(said(&system("permission_check_status", "checking")), 1);
         assert_eq!(said(&system("permission_check_status", "done")), 0);
         assert_eq!([(); 3].map(|()| said(&system("thinking_tokens", ""))), [1, 0, 0]);
+        said(r#"{"type":"assistant","parent_tool_use_id":"toolu_a","message":{"content":[]}}"#);
+        assert_eq!(said(&system("thinking_tokens", "")), 0, "a sub-agent's message ends no thought of its caller's");
         said(r#"{"type":"assistant","message":{"content":[]}}"#);
         assert_eq!(said(&system("thinking_tokens", "")), 1, "the next thought");
     }

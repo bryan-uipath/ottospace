@@ -505,7 +505,7 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
     let mut n = 0;
     while n < all.len() {
         if matches!(all[n].entry, Entry::User { .. }) {
-            while let Some(did) = did.next_if(|did| did.after < Some(all[n].id)) {
+            while let Some(did) = did.next_if(|did| did.id < all[n].id) {
                 rows.push(activity_row(did, look));
             }
         }
@@ -2817,9 +2817,15 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
     // Each clickable row by id, with its revision.
     let groups = || {
         view.rows.iter().filter_map(|row| match row {
-            Row::Group { id, born, .. } | Row::Activity { id, born, .. } => Some((*id, *born)),
+            Row::Group { id, born, .. } => Some((*id, *born)),
             // One that holds words for Send never folds.
             Row::Board { id, board, .. } if board.held.is_none() => Some((*id, 0)),
+            _ => None,
+        })
+    };
+    let activities = || {
+        view.rows.iter().filter_map(|row| match row {
+            Row::Activity { id, born, .. } => Some((*id, *born)),
             _ => None,
         })
     };
@@ -2867,7 +2873,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("ready") => Ok(Ask::Ready),
         Some("group") => {
             let id = id()?;
-            drawn(groups().collect(), id).map(|()| Ask::Group(id))
+            drawn(groups().chain(activities()).collect(), id).map(|()| Ask::Group(id))
         }
         Some("row") => {
             let id = id()?;
@@ -3262,6 +3268,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 match kind {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
+                    "chat-activity" => activities().any(|(a, _)| a == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
                     "chat-file" => filed(view, n).then_some(()),
                     "chat-proof" => proofs().any(|c| c == n).then_some(()),

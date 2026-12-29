@@ -621,12 +621,10 @@ pub enum NoteKind {
 /// split a run of calls.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Did {
-    /// As an item's: `Item::id`, `rev`, `born`.
+    /// As an item's: `Item::id` (so after its message's, before the next one's), `rev`, `born`.
     pub id: u64,
     pub rev: u64,
     pub born: u64,
-    /// The message's item. `None`: before any.
-    pub after: Option<u64>,
     pub kinds: Vec<(String, usize)>,
 }
 
@@ -1161,8 +1159,6 @@ pub struct Transcript {
     pub unread: usize,
     /// What its runner did, by the user's message, oldest first.
     did: Vec<Did>,
-    /// The user's last message, by its item.
-    asked: Option<u64>,
     /// The user asked its process to stop: its end is theirs, not an error.
     pub stopping: bool,
     /// What its dial draws (`dial`).
@@ -1329,9 +1325,6 @@ impl Transcript {
     fn push(&mut self, entry: Entry) {
         self.bytes += entry.bytes();
         let rev = self.stamp();
-        if matches!(entry, Entry::User { .. }) {
-            self.asked = Some(self.next);
-        }
         self.items.push_back(Item { id: self.next, rev, born: rev, entry });
         self.next += 1;
         self.trim();
@@ -1345,7 +1338,7 @@ impl Transcript {
                 self.dropped += 1;
                 // All that came before this message is gone: so is what the runner did then.
                 if matches!(gone.entry, Entry::User { .. }) {
-                    self.did.retain(|did| did.after >= Some(gone.id));
+                    self.did.retain(|did| did.id > gone.id);
                 }
             }
         }
@@ -1357,9 +1350,10 @@ impl Transcript {
 
     /// Counts `what` on the row of the user's last message, made at the first.
     fn note_did(&mut self, what: String) {
-        let (rev, after) = (self.stamp(), self.asked);
-        if self.did.last().is_none_or(|did| did.after != after) {
-            self.did.push(Did { id: self.next, rev, born: rev, after, kinds: Vec::new() });
+        let rev = self.stamp();
+        let asked = self.items.iter().rev().find(|item| matches!(item.entry, Entry::User { .. })).map(|item| item.id);
+        if self.did.last().is_none_or(|did| asked > Some(did.id)) {
+            self.did.push(Did { id: self.next, rev, born: rev, kinds: Vec::new() });
             self.next += 1;
         }
         if let Some(did) = self.did.last_mut() {

@@ -1443,15 +1443,12 @@ impl Workspace {
         }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
         let Some(transcript) = self.model.kept_transcript(subject) else { return };
-        let all = ottospace_core::transcript::drawn(transcript.items().collect());
-        let look = self.drawer.looks.entry(subject.clone()).or_default();
         // What the runner did: no item's, a row by itself.
         if transcript.did().iter().any(|did| did.id == id) {
-            if !look.groups.remove(&id) {
-                look.groups.insert(id);
-            }
-            return cx.notify();
+            return self.toggle_row(subject, id, cx);
         }
+        let all = ottospace_core::transcript::drawn(transcript.items().collect());
+        let look = self.drawer.looks.entry(subject.clone()).or_default();
         let groups = ottospace_core::transcript::groups(&all, |id| look.opened(id));
         let Some(group) = groups.iter().find(|group| all[group.items.clone()].iter().any(|item| item.id == id)) else {
             return;

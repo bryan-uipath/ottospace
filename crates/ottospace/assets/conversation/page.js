@@ -307,7 +307,7 @@
     const d = el("details", "group activity");
     d.open = held.has(String(r.id)) ? held.get(String(r.id)).open : r.open;
     d.dataset.group = r.id;
-    const s = ctl(d.appendChild(el("summary")), "chat-group:" + key + ":" + r.id);
+    const s = ctl(d.appendChild(el("summary")), "chat-activity:" + key + ":" + r.id);
     s.appendChild(el("span", "chev", "›"));
     s.appendChild(el("span", "what", "Runner activity · " + r.count));
     for (const line of r.did) d.appendChild(el("div", "note", line));

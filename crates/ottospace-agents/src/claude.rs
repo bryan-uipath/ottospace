@@ -318,7 +318,8 @@ impl Claude {
         if let Some(output) = self.tally.read(record) {
             emit.push(Event::Usage { context: None, window: None, cost_micro_usd: None, output: Some(output) });
         }
-        if matches!(kind, Some("assistant" | "user" | "result")) {
+        // A sub-agent's messages do not end the main agent's thought.
+        if main && matches!(kind, Some("assistant" | "user" | "result")) {
             self.thinking = false;
         }
         match kind {
