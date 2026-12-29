@@ -24,6 +24,7 @@ impl Model {
             Action::WorkerPaired { worker } => self.add_worker(worker),
             Action::WorkersRestore { workers, jobs } => {
                 self.workers.clear();
+                self.workers_read = true;
                 workers.into_iter().for_each(|w| self.add_worker(w));
                 for (task, job) in jobs {
                     self.keep_job(task, Some(job));
@@ -1040,6 +1041,7 @@ impl Model {
 
     /// Its name must read as a `%` tag, and name it alone.
     fn add_worker(&mut self, worker: Worker) {
+        self.workers_read = true;
         let taken = self.workers.iter().any(|w| w.id == worker.id || w.name.eq_ignore_ascii_case(&worker.name));
         let tag = crate::compose::taggable('%', &worker.name) && worker.name.chars().count() <= MAX_TAG;
         if !taken && tag {

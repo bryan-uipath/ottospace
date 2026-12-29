@@ -24,8 +24,7 @@ impl BoxRead<'_> {
     /// None: ↵ starts it at once, or starts nothing now.
     pub fn waits(&self) -> Option<Waits> {
         let starts = self.compose_plan()?.starts && self.compose_picked.when == Clock::Now;
-        let to = self.draft.as_ref().and_then(|draft| self.box_machine(draft));
-        let on = to.map(|worker| worker.id);
+        let on = self.draft.as_ref().and_then(|draft| self.box_machine(draft)).map(|worker| worker.id);
         // A machine it names that is gone: refused, not this Mac.
         if !starts || (self.box_sends() && on.is_none()) || !self.no_room_on(on) {
             return None;

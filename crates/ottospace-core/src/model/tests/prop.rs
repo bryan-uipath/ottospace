@@ -10450,15 +10450,19 @@ impl Run {
                     // What the user asked the dispatcher to start, over the limit: filed for room.
                     let asked = origin == Origin::System
                         && matches!(action, Action::AskRouted { .. })
-                        && m.room_lines().iter().any(|line| !line.is_empty());
+                        && !m.room_lines().concat().is_empty();
                     ensure!(
                         fired || spent || asked || origin == Origin::User,
                         "{origin:?}'s {action:?} wrote the arms"
                     );
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
-                    // Only the user's own ↵ with a time on the clock arms one more.
+                    // Only the user's own ↵ with a time on the clock arms one more, or Start on a machine at its limit.
                     let files = origin == Origin::User
-                        && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere);
+                        && (matches!(
+                            action,
+                            Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere
+                        ) || (matches!(action, Action::RowMenuChoose { .. })
+                            && m.room_lines().iter().skip(1).any(|line| !line.is_empty())));
                     ensure!(
                         arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"

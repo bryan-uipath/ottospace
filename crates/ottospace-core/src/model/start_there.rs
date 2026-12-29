@@ -4,7 +4,7 @@
 use super::workers::not_found;
 use super::{Effect, Model, Subject};
 use crate::features::Feature;
-use crate::tasks::{Task, TaskId};
+use crate::tasks::{State, Task, TaskId};
 use crate::workers::{HOME_ALIAS, Worker, WorkerId};
 
 impl Model {
@@ -82,7 +82,10 @@ impl Model {
                     task.fresh = task.new_worktree().cloned();
                 }
                 self.end_snooze(&Subject::Task(id));
-                // At its own limit it waits there.
+                // At its own limit it waits there; one on hold is filed again, to wait at all.
+                if self.over_limit(id) && self.tasks.get(id).is_some_and(|task| task.state == State::Parked) {
+                    self.tasks.set_state(id, State::Captured);
+                }
                 if self.hold_for_room(id, false, None, effects) {
                     return;
                 }

@@ -77,7 +77,7 @@ impl Model {
 
     /// The tasks that wait for room on a machine (none: this Mac), the next to start first: by priority, then oldest.
     pub(crate) fn room_line(&self, on: Option<WorkerId>) -> Vec<TaskId> {
-        let waits = |task: &&Task| waits_for_room(task) && self.runs_on(task) == on;
+        let waits = |task: &&Task| waits_for_room(task) && task.machine == on;
         let mut line: Vec<&Task> = self.tasks.list.iter().filter(waits).collect();
         line.sort_by_key(|task| (task.priority, task.id));
         line.into_iter().map(|task| task.id).collect()
@@ -87,11 +87,6 @@ impl Model {
     pub(super) fn room_lines(&self) -> Vec<Vec<TaskId>> {
         let machines = self.workers.iter().map(|w| Some(w.id));
         std::iter::once(None).chain(machines).map(|on| self.room_line(on)).collect()
-    }
-
-    /// The machine `task` starts on; none: this Mac.
-    pub(super) fn runs_on(&self, task: &Task) -> Option<WorkerId> {
-        task.machine.filter(|_| self.features.on(crate::features::Feature::Workers))
     }
 
     /// Whether one more would be too many on this Mac.
@@ -112,8 +107,11 @@ impl Model {
 
     /// Whether task `id`, started now, would be that one.
     pub(super) fn over_limit(&self, id: TaskId) -> bool {
-        let on = self.tasks.get(id).and_then(|task| self.runs_on(task));
-        self.no_room_on(on) && self.agent_start(&Subject::Task(id)).is_some()
+        let on = self.tasks.get(id).and_then(|task| task.machine);
+        // In that line already (Start on, from another), it is not before itself.
+        let before = || self.room_line(on).into_iter().filter(|of| *of != id).count();
+        let full = self.later.read && self.room_on(on).is_some_and(|room| room <= before());
+        full && self.agent_start(&Subject::Task(id)).is_some()
     }
 
     /// The user's start of task `id` over the limit: filed under Later, armed, where it was asked for.
@@ -130,7 +128,7 @@ impl Model {
         }
         self.keep_place(id, shares, fresh.as_ref());
         self.later_file(id, Later::room(fresh), effects);
-        let on = self.tasks.get(id).and_then(|task| self.runs_on(task));
+        let on = self.tasks.get(id).and_then(|task| task.machine);
         effects.push(Effect::Notice { text: format!("Later · starts when there's room · {}", self.running_on(on)) });
         true
     }
@@ -261,7 +259,6 @@ pub(super) mod tests {
     /// when one ends its turn.
     #[test]
     fn a_task_for_a_machine_at_its_limit_waits_in_that_machines_line() {
-        use crate::workers::WorkerId;
         const ATLAS: Option<WorkerId> = Some(WorkerId(9));
         let mut m = limited(1, 1);
         let repo = crate::repos::Repo { name: "app".into(), path: "/r/app".into(), branch: None, worktrees: vec![] };
@@ -309,6 +306,77 @@ pub(super) mod tests {
         m.workers_reach.max_running_tasks.clear();
         let effects = tick(&mut m, 1_200);
         assert_eq!(began(&mut m, &effects), [low]);
+    }
+
+    /// `atlas` paired, sharing `app`, at most one task at once there; as many as ever here.
+    fn atlas_of_one() -> Model {
+        let mut m = limited(0, 0);
+        let repo = crate::repos::Repo { name: "app".into(), path: "/r/app".into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        m.update(Action::WorkerPaired { worker: crate::model::workers::tests::atlas() }.sent_by(Origin::User));
+        m.workers_reach.max_running_tasks = [("atlas".to_string(), 1)].into();
+        m
+    }
+
+    /// After a quit the tasks are read before the machines: the line waits for them, its arms kept.
+    #[test]
+    fn a_machines_line_waits_until_the_machines_are_read_and_the_flag_is_on() {
+        let mut m = atlas_of_one();
+        enter(&mut m, "one %atlas >app");
+        let (waits, _) = enter(&mut m, "two %atlas >app");
+        let workers = std::mem::take(&mut m.workers);
+        m.workers_read = false;
+        ends(&mut m, TaskId::from(1u8));
+        assert!(!m.due(1_100) && tick(&mut m, 1_100).is_empty());
+        let armed = |m: &Model| m.later_armed(m.tasks.get(waits).unwrap()).is_ok();
+        assert!(armed(&m));
+        m.update(Action::WorkersRestore { workers, jobs: vec![] }.sent_by(Origin::System));
+        let features = m.features.clone();
+        m.update(
+            Action::SetFeatures { features: features.clone().with(crate::features::Feature::Workers, false) }
+                .sent_by(Origin::System),
+        );
+        assert!(tick(&mut m, 1_200).is_empty(), "never on this Mac instead");
+        assert!(armed(&m) && m.room_line(None).is_empty());
+        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
+        let effects = tick(&mut m, 1_300);
+        assert_eq!(began(&mut m, &effects), [waits]);
+        // Its machine removed: missed, and said.
+        let (gone, _) = enter(&mut m, "three %atlas >app");
+        m.workers.clear();
+        assert!(began_none(&mut m, 1_400));
+        assert!(m.tasks.get(gone).unwrap().later.as_ref().unwrap().missed);
+        assert!(m.unstarted_notice().unwrap().text.contains("its machine is gone"));
+    }
+
+    fn began_none(m: &mut Model, at: u64) -> bool {
+        let effects = tick(m, at);
+        began(m, &effects).is_empty()
+    }
+
+    /// From this Mac's line to a machine with one place free: it starts, not held by itself; one on hold, with
+    /// none free, waits there and starts in its turn.
+    #[test]
+    fn start_on_takes_a_free_place_and_one_on_hold_waits_for_it() {
+        let mut m = atlas_of_one();
+        m.update(Action::MaxRunning { limits: Limits { working: 1, curtain: 1 } }.sent_by(Origin::System));
+        enter(&mut m, "here >app");
+        let (first, _) = enter(&mut m, "one >app");
+        let on = |m: &mut Model, id| {
+            m.by_user = true;
+            let mut effects = Vec::new();
+            m.start_on(id, WorkerId(9), &mut effects);
+            began(m, &effects)
+        };
+        assert_eq!(m.room_line(None), [first]);
+        assert_eq!(on(&mut m, first), [first]);
+        let (held, _) = enter(&mut m, "two >app");
+        m.tasks.set_state(held, State::Parked);
+        assert!(on(&mut m, held).is_empty());
+        assert_eq!(m.room_line(Some(WorkerId(9))), [held]);
+        ends(&mut m, first);
+        let effects = tick(&mut m, 1_100);
+        assert_eq!(began(&mut m, &effects), [held]);
     }
 
     #[test]
@@ -443,7 +511,7 @@ pub(super) mod tests {
                 .chain([11, 21])
                 .map(|n| {
                     let line: Vec<TaskId> = (1..=n).collect();
-                    Model::line_fact(std::slice::from_ref(&line), n).unwrap()
+                    Model::line_fact(&[line], n).unwrap()
                 })
                 .collect::<Vec<_>>(),
             ["4th in line", "11th in line", "21st in line"]

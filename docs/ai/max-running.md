@@ -24,6 +24,8 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
   higher), and of those within 10 points the fewest tasks at work. None at 70% or more, or at `workers.max_running_tasks` (by name).
 - **A machine's own line**: your `%atlas`, or Start on atlas, over its limit waits as a start here does, in a line of
   its own: neither line takes the other's place. Its load holds nothing back: a machine you name is your choice.
+  After a restart the line waits until the machines are read; with the `workers` flag off it waits too, never here.
+  Its machine removed, a task in line is missed, and says so.
 - One per runner at a time (`AT_ONCE`) is for timed starts: those for room neither wait for it nor take its place.
 - A timed start whose time finds no room becomes one for room, its arm with it: a restart does not miss it.
 - After a restart the agents to go on with count before their sessions are read.

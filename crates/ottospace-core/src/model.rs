@@ -8106,6 +8106,8 @@ pub struct Model {
     /// Where workers reach this Mac (`workers` in `settings.json`), as last read or checked.
     #[serde(skip)]
     pub workers_reach: crate::settings::Workers,
+    /// The paired machines were read: one not in `workers` is gone, not still to come.
+    pub(crate) workers_read: bool,
     /// Tasks the user ran here (*Run here*) whose worker's conversation is still ending: each
     /// starts here once it has.
     #[serde(skip)]
@@ -8753,6 +8755,7 @@ impl Default for Model {
             next_route: 0,
             line_filed: None,
             workers_reach: Default::default(),
+            workers_read: false,
             runs_here: Vec::new(),
             acts: std::collections::BTreeMap::new(),
             acts_met: std::collections::BTreeSet::new(),

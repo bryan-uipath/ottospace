@@ -1,11 +1,14 @@
 //! A task filed to start at a time starts then, by ottospace's clock: see
 //! `crate::later` and `docs/ai/later.md` (Waking).
 
+use std::collections::BTreeMap;
+
 use super::room::waits_for_room;
 use super::{Effect, Model, Subject};
 use crate::agents;
 use crate::call::Phase;
 use crate::capture::plain;
+use crate::features::Feature;
 use crate::later::{AT_ONCE, Fired, Later, Runs, Starts, Then, When, Who};
 use crate::notice::{Kind, Notice};
 use crate::runner::RunnerId;
@@ -231,7 +234,7 @@ impl Model {
         let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(|task| waits(task, now)).collect();
         waiting.sort_by_key(|task| (task.priority, task.id));
         // Each machine's, counted only if one waits for it: `due` asks on each pass of the shell's loop.
-        let mut rooms: Vec<(Option<WorkerId>, Option<usize>)> = Vec::new();
+        let mut rooms: BTreeMap<Option<WorkerId>, Option<usize>> = BTreeMap::new();
         for task in waiting {
             let passed = self
                 .later
@@ -240,6 +243,16 @@ impl Model {
             if passed {
                 due.push((task.id, Due::Missed(None)));
                 continue;
+            }
+            if let Some(on) = task.machine {
+                // Its machines not read yet (a restart), or their flag off: it waits, never on this Mac instead.
+                if !self.workers_read || !self.features.on(Feature::Workers) {
+                    continue;
+                }
+                if !self.workers.iter().any(|w| w.id == on) {
+                    due.push((task.id, Due::Missed(Some("its machine is gone".into()))));
+                    continue;
+                }
             }
             let armed = self.later_armed(task);
             // In line at a restart: a model only its CLI lists is not known yet, not changed.
@@ -266,12 +279,7 @@ impl Model {
                 continue;
             }
             // A place on the machine it runs on: a worker's takes none of this Mac's.
-            let on = self.runs_on(task);
-            let at = rooms.iter().position(|(of, _)| *of == on).unwrap_or_else(|| {
-                rooms.push((on, self.room_on(on)));
-                rooms.len() - 1
-            });
-            match &mut rooms[at].1 {
+            match rooms.entry(task.machine).or_insert_with(|| self.room_on(task.machine)) {
                 Some(0) => {
                     due.extend((!roomy).then_some((task.id, Due::Line)));
                     continue;
