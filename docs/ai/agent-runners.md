@@ -498,8 +498,10 @@ each held by code named here:
   API key's `authentication_failed`); a `result` subtype or a record no table has still gives
   its kind, and a record that looks like an error (`is_error`, an `error` field, "error" in its
   kind) is an error. Every other line no rule reads, but for the known quiet ones
-  (`ottospace_agents::QUIET`: hooks, status, rate limits), is counted: "3 lines from the agent
-  not understood", its kinds on a click; the state has the count alone (`not_understood`).
+  (`ottospace_agents::QUIET`: hooks, status, a call's 30 s heartbeat), is a row where it came:
+  "(unknown output) <kind>", the same kind again right after counted on it (`× 3`). The state has
+  the count alone (`not_understood`); the event log its kind (`unknown_output`, at its 1st, 2nd,
+  4th, 8th.. time).
 - **Not built:** images attached from the composer (the runner takes them; no picker
   yet), syntax colouring, drag selection, other rich tool results, the
   radial activity view (2c), mailto links, bare paths as links.

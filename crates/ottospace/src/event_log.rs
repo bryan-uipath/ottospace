@@ -127,7 +127,7 @@ fn gpui_fields(record: &log::Record) -> Option<Value> {
 
 /// Counts a record from `src`: `Some(n)` at its 1st, 2nd, 4th, 8th.. time, so one that comes every
 /// frame does not fill the log.
-fn nth(seen: &mut BTreeMap<String, u64>, src: &str) -> Option<u64> {
+pub(crate) fn nth(seen: &mut BTreeMap<String, u64>, src: &str) -> Option<u64> {
     let n = seen.entry(src.to_string()).or_default();
     *n += 1;
     n.is_power_of_two().then_some(*n)
@@ -214,6 +214,9 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "remote_failed" => &["error"],
         // A steering race of #525 (`conversation::race_fields`): its number, whose.
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
+        // A line of an agent no rule reads (`conversation::log_unknown`): its kind, a name, never the
+        // line; `n`: that kind's count since the start, logged at the 1st, 2nd, 4th, 8th.. of them.
+        "unknown_output" => &["kind", "n", "task", "runner", "session"],
         // By id alone: never the names or the words.
         "session_send" => &["draft", "from", "to", "status"],
         "gpui" => &["level", "src", "said", "n"],

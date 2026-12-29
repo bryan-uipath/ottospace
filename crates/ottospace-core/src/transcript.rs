@@ -245,7 +245,7 @@ pub enum Event {
         details: bool,
     },
     /// A line the runner sent that no rule reads, and not one known to be quiet: its kind, a
-    /// label. Counted, never silent.
+    /// label. A row says so, never silent.
     Unknown {
         kind: String,
     },
@@ -608,6 +608,8 @@ pub enum NoteKind {
     Notification,
     /// "You answered 2 of 3 · <the answers>": a question card, sent.
     Answered { answered: usize, of: usize },
+    /// "(unknown output) <kind>": a line no rule reads, `times` in a row.
+    Unknown { times: usize },
 }
 
 /// How an agent ended, kept on the divider of the resume that followed: for its hover.
@@ -1137,8 +1139,8 @@ pub struct Transcript {
     pub caught_up: bool,
     /// Something came back from its process since it started: a turn, text, a call, a request.
     pub replied: bool,
-    /// Lines not understood, by kind, in the order first seen: at most `MAX_KINDS` kinds.
-    pub unread: Vec<(String, usize)>,
+    /// How many lines were not understood.
+    pub unread: usize,
     /// The user asked its process to stop: its end is theirs, not an error.
     pub stopping: bool,
     /// What its dial draws (`dial`).
@@ -1263,7 +1265,6 @@ pub enum Work {
 const MOST_SHELLS: usize = 8;
 
 /// The most kinds of line not understood kept apart; past it they count under the last.
-pub const MAX_KINDS: usize = 8;
 
 impl Transcript {
     /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
@@ -1864,11 +1865,6 @@ impl Transcript {
         Some((card.ticket, chosen))
     }
 
-    /// How many lines were not understood.
-    pub fn unread_lines(&self) -> usize {
-        self.unread.iter().map(|(_, n)| n).sum()
-    }
-
     /// Folds one event in, at `at` (ms since 1970).
     pub fn fold(&mut self, event: Event, at: u64) {
         if matches!(
@@ -2171,10 +2167,19 @@ impl Transcript {
                 self.push(Entry::Notice(Notice::Ended { code, signal, replied: self.replied, details, by_user }));
             }
             Event::Unknown { kind } => {
-                let seen = self.unread.iter().position(|(of, _)| *of == kind);
-                match seen.or((self.unread.len() >= MAX_KINDS).then_some(MAX_KINDS - 1)) {
-                    Some(at) => self.unread[at].1 += 1,
-                    None => self.unread.push((kind, 1)),
+                self.unread += 1;
+                // The same kind again right after counts on its row (a heartbeat), under a reply that streams.
+                let rev = self.revision + 1;
+                let last =
+                    self.items.iter_mut().rev().find(|i| !matches!(i.entry, Entry::Assistant { streaming: true, .. }));
+                match last {
+                    Some(Item { rev: at, entry: Entry::Note { note: NoteKind::Unknown { times }, text }, .. })
+                        if text.text() == kind =>
+                    {
+                        *times += 1;
+                        (*at, self.revision) = (rev, rev);
+                    }
+                    _ => self.aside(Entry::Note { note: NoteKind::Unknown { times: 1 }, text: Text::new(&kind) }),
                 }
             }
             // Only a watched transcript is rebuilt; a live one is the stream's.
@@ -2319,7 +2324,7 @@ impl Transcript {
             window: self.window,
             live: self.live,
             watched: self.watched,
-            not_understood: self.unread_lines(),
+            not_understood: self.unread,
         }
     }
 }
@@ -3145,7 +3150,6 @@ mod tests {
         t.fold(Event::Exited { code: Some(0), signal: None, details: true }, 3);
         let ended = Notice::Ended { code: Some(0), signal: None, replied: false, details: true, by_user: false };
         assert_eq!(texts(&t).last(), Some(&format!("{ended:?}")));
-        assert_eq!(t.unread, [("made_up".to_string(), 2), ("system.other".to_string(), 1)]);
         assert_eq!(t.summary().not_understood, 3);
         // Started again, it replies: the next end says so.
         t.started(true);
@@ -3153,10 +3157,24 @@ mod tests {
         t.fold(Event::Exited { code: None, signal: Some(9), details: false }, 5);
         let ended = Notice::Ended { code: None, signal: Some(9), replied: true, details: false, by_user: false };
         assert_eq!(texts(&t).last(), Some(&format!("{ended:?}")));
-        for n in 0..MAX_KINDS + 3 {
-            t.fold(Event::Unknown { kind: format!("k{n}") }, 6);
+    }
+
+    /// A line no rule reads is a row where it came; the same kind right after counts on that row,
+    /// and a reply that streams goes on under it.
+    #[test]
+    fn unknown_output_is_a_row_and_repeats_count_on_it() {
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        t.fold(Event::TextDelta { text: text("he") }, 1);
+        for kind in ["beat", "beat", "other", "beat"] {
+            let before = t.revision;
+            t.fold(Event::Unknown { kind: kind.into() }, 2);
+            assert!(t.revision > before, "drawn again");
         }
-        assert_eq!((t.unread.len(), t.unread_lines()), (MAX_KINDS, 3 + MAX_KINDS + 3));
+        t.fold(Event::TextDelta { text: text("y") }, 3);
+        let row = |times, kind: &str| format!("note:{:?}:{kind}", NoteKind::Unknown { times });
+        assert_eq!(texts(&t)[1..], [row(2, "beat"), row(1, "other"), row(1, "beat"), "live:hey".into()]);
+        assert_eq!(t.summary().not_understood, 4);
     }
 
     /// A cut request is not allowed until opened in full; each is answered once; a second
