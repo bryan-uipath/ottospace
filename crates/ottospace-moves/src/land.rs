@@ -749,6 +749,39 @@ mod tests {
         assert!(made(&app, &[rel("folder")], 9).iter().all(|t| t.name != "folder"), "left out");
     }
 
+    /// A submodule checked out there and in conflict: `git status` would run a program its own config names.
+    /// Never checked out, or another file in conflict: counted as before.
+    #[test]
+    fn a_submodule_in_conflict_runs_no_program() {
+        let (dir, app) = scratch("conflict");
+        let commit = repo(&app);
+        let blob = ask(&app, &["rev-parse", "HEAD:a"]).unwrap();
+        let at = app.join(fresh(&app, "x", &[]).unwrap());
+        let conflict = |entry: &str, name: &str| {
+            ask(&at, &["rm", "-q", "-f", "--cached", "--ignore-unmatch", "--", name]).unwrap();
+            let mut index = git(&at, &[]);
+            index.args(["update-index", "--index-info"]);
+            let stages: String = (1..4).map(|stage| format!("{entry} {stage}\t{name}\n")).collect();
+            run(index, Some(stages), WITHIN).unwrap();
+        };
+        let changes = || made(&app, &[], 9)[0].changes;
+        conflict(&format!("100644 {blob}"), "a");
+        assert_eq!(changes(), Some(1), "a file in conflict");
+        let (sub, ran) = (at.join("sub"), dir.0.join("ran"));
+        std::fs::create_dir(&sub).unwrap();
+        conflict(&format!("160000 {commit}"), "sub");
+        assert_eq!(changes(), Some(2), "a submodule never checked out");
+        repo(&sub);
+        ask(&sub, &["config", "filter.x.clean", &format!("touch '{}'; cat", ran.display())]).unwrap();
+        std::fs::write(sub.join(".gitattributes"), "* filter=x\n").unwrap();
+        std::fs::write(sub.join("a"), "b").unwrap();
+        let count = changes();
+        assert!(!ran.exists(), "a program of the submodule's config ran");
+        assert_eq!(count, None);
+        assert!(remove(&app, "x", 2).unwrap_err().contains("sub is a submodule") && at.exists());
+        assert!(!ran.exists());
+    }
+
     /// A tag of the branch's name does not stand for it; a removed one's name is no later task's.
     #[test]
     fn a_removed_worktrees_branch_is_told_from_a_tag_and_its_name_not_used_again() {

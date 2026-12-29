@@ -209,14 +209,12 @@ pub(crate) fn hidden(all: &str, dir: &Path) -> Result<(), String> {
     };
     // `H 100644 <object> 0\t<name>`: its tag in lower case is assume-unchanged, `S` skip-worktree.
     for (said, name) in all.split('\0').filter_map(|line| line.split_once('\t')) {
-        // In conflict: git shows it.
-        if !said.ends_with(" 0") {
-            continue;
-        }
-        if !said.starts_with("H ") {
+        // In conflict (not ` 0`): git shows it.
+        if said.ends_with(" 0") && !said.starts_with("H ") {
             return Err(format!("{name} is marked there so that git does not see its changes"));
         }
-        if said.starts_with("H 160000 ") && there(name) {
+        // In conflict too: `git status` runs in it, by its own config.
+        if said.split(' ').nth(1) == Some("160000") && there(name) {
             return Err(format!("{name} is a submodule checked out there: its files would stay"));
         }
     }
