@@ -19721,6 +19721,8 @@ fn a_tasks_tools_on_a_crashed_page_say_it_crashed_in_chromium() {
     let shown = json!({"cmd": "web_wait", "query": "made-up page", "timeout_ms": 20000});
     let first = ask(shown.clone());
     assert_eq!(first["ok"], true, "{first}");
+    // Its address once it shows: a read asks for the address first.
+    let first = ask(json!({"cmd": "app_read"}));
     let stops = |o: &Otto| {
         let stops = o.call(json!({"cmd": "state"}))["page_stops"].as_array().cloned().unwrap_or_default();
         stops.into_iter().find(|stop| stop["pane"] == page)
