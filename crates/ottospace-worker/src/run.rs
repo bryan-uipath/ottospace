@@ -1362,8 +1362,10 @@ impl Worker<'_> {
                 // The user's own, first: none is ever the runner's sign-in or its config folder.
                 let given =
                     variables::load(self.home).map_err(|e| std::io::Error::other(format!("its variables: {e}")))?;
-                command.envs(given.into_iter().map(|v| (v.name, v.value)));
                 signin::scrub(&mut command);
+                command.envs(given.into_iter().map(|v| (v.name, v.value)));
+                // One given for another runner's service (`OPENAI_API_KEY`, for tests) stays.
+                r.spec().confined.iter().flat_map(|c| c.sign_in.env).for_each(|var| drop(command.env_remove(var)));
                 command.env(var, dir);
                 self.spawn(&j, command, wire)
             });

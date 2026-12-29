@@ -16,7 +16,7 @@ use crate::home::{self, Home};
 /// A token this close to its end is not handed to a job: it would end mid-turn.
 const MARGIN_MS: u64 = 10 * 60_000;
 
-/// What Codex keeps in its config folder and a resume or another job running needs, besides its databases.
+/// What Codex keeps in its config folder and a resume or another job running needs, besides its databases and locks.
 const KEPT: [&str; 6] = ["sessions", "thread-writer-locks", "installation_id", "models_cache.json", "tmp", ".tmp"];
 
 /// Settings, rules, skills and instructions out of a runner's config folder before each job: one with full
@@ -26,7 +26,7 @@ fn shed(dir: &Path, sign_in: &str) -> std::io::Result<()> {
         let entry = entry?;
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name == sign_in || KEPT.contains(&&*name) || name.contains(".sqlite") {
+        if name == sign_in || KEPT.contains(&&*name) || name.contains(".sqlite") || name.ends_with(".lock") {
             continue;
         }
         let gone = match entry.file_type()?.is_dir() {

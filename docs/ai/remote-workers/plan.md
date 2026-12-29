@@ -174,7 +174,7 @@ Not readable: the job does not start and says why, never without them.
 access reaches another's sign-in. `Hello.access` says them. Lower than it was, that runner's jobs running there are stopped.
 Neither auto nor full with the shell off.
 
-- **Auto** starts the runner in its own auto mode (`Confined.auto`), without the rules that ask of each command. What it
+- **Auto** starts the runner in its own auto mode (`Flags.auto`), without the rules that ask of each command. What it
   still asks is decided as ever; what it approves itself never reaches `Policy::decide`, so no path check holds it
   (probed 2026-12-29: `touch ../x` ran unasked). The user's words say so.
 - **Codex** is pinned as its thread opens (`codex::Pins`), in the worker's `CODEX_HOME`, shed of settings, rules and skills: ask is

@@ -6,6 +6,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use ottospace_agents::codex::ELSEWHERE;
 use ottospace_core::escape::unescaped;
 use ottospace_moves::disk::real;
 
@@ -252,9 +253,8 @@ pub(crate) enum Files {
 /// The file tools the worker knows every path argument of.
 const KNOWN: [&str; 9] = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead", "Glob", "Grep", "LS"];
 
-/// Codex's file tool, and its mark on a path outside the job's folder.
+/// Codex's file tool.
 const PATCH: &str = "apply_patch";
-const ELSEWHERE: &str = " [outside the working directory]";
 
 /// Those that only read. Any other tool is taken to write: the stricter.
 const READS: [&str; 5] = ["Read", "Glob", "Grep", "LS", "NotebookRead"];

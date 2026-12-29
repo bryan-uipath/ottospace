@@ -872,6 +872,7 @@ fn codex_runs_held_to_its_level_and_goes_on_with_its_own_session() {
     };
     let opened = |approval: &str| {
         serde_json::json!({"id": 1, "result": {"thread": {"id": SESSION}, "model": "m", "approvalPolicy": approval,
+            "cwd": w.work, "runtimeWorkspaceRoots": [w.work],
             "approvalsReviewer": "user", "sandbox": {"type": "workspaceWrite", "writableRoots": [],
             "networkAccess": false, "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}}})
     };
@@ -936,8 +937,11 @@ fn a_task_gets_the_variables_its_machines_user_set() {
         let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         (out.status.success(), said(&out.stdout), said(&out.stderr))
     };
-    let (ok, said, _) = variables(&["set"], "# a feed's\nFEED_TOKEN='made-up 1'\nexport REGION=west\nGONE=x\n");
-    assert!(ok && said == "variable:FEED_TOKEN\nvariable:GONE\nvariable:REGION\n", "{said}");
+    let (ok, said, _) = variables(
+        &["set"],
+        "# a feed's\nFEED_TOKEN='made-up 1'\nexport REGION=west\nGONE=x\nOPENAI_API_KEY=made-up-3\n",
+    );
+    assert!(ok && said == "variable:FEED_TOKEN\nvariable:GONE\nvariable:OPENAI_API_KEY\nvariable:REGION\n", "{said}");
     let (ok, _, why) = variables(&["set"], "REGION=east\nmade-up-2");
     assert!(!ok && why.contains("line 2") && !why.contains("made-up"), "{why}");
     assert!(!variables(&["set"], "ANTHROPIC_API_KEY=x").0 && !variables(&["set"], "\n").0);
@@ -947,8 +951,11 @@ fn a_task_gets_the_variables_its_machines_user_set() {
     conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     let env = std::fs::read_to_string(w.dir.0.join("fake/child_env")).unwrap();
     let has = |line: &str| env.lines().any(|l| l == line);
-    assert!(has("FEED_TOKEN=made-up 1") && has("REGION=west") && !env.contains("GONE="), "{env}");
-    assert_eq!(variables(&[], "").1, "variable:FEED_TOKEN\nvariable:REGION\n");
+    assert!(
+        has("FEED_TOKEN=made-up 1") && has("REGION=west") && has("OPENAI_API_KEY=made-up-3") && !env.contains("GONE="),
+        "{env}"
+    );
+    assert_eq!(variables(&[], "").1, "variable:FEED_TOKEN\nvariable:OPENAI_API_KEY\nvariable:REGION\n");
     // Not readable: no task starts without them, and why is said.
     let kept = w.home().join("worker/test-variables");
     std::fs::write(&kept, "FEED_TOKEN=made-up 1").unwrap();

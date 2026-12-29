@@ -180,6 +180,9 @@ pub struct Codex {
     limits_early: bool,
 }
 
+/// Marks a patch's path outside the working directory (`Codex::file_payload`).
+pub const ELSEWHERE: &str = " [outside the working directory]";
+
 /// `Codex::pinned`: its thread's approval policy and sandbox, and that sandbox's name in the answer.
 #[derive(Clone, Copy)]
 struct Pins {
@@ -230,14 +233,16 @@ impl Pins {
     }
 
     /// The thread is opened as asked: a later Codex that reads a field otherwise runs nothing.
-    fn hold(self, result: &Value) -> bool {
+    fn hold(self, result: &Value, cwd: &str) -> bool {
         let sandbox = &result["sandbox"];
         let inside = self.opened != "workspaceWrite"
             || (sandbox["writableRoots"].as_array().is_some_and(Vec::is_empty)
                 && sandbox["excludeTmpdirEnvVar"] == true
-                && sandbox["excludeSlashTmp"] == true);
+                && sandbox["excludeSlashTmp"] == true
+                && result["runtimeWorkspaceRoots"] == json!([cwd]));
         let shut = self.opened == "dangerFullAccess" || sandbox["networkAccess"] == false;
-        result["approvalPolicy"] == self.approval
+        result["cwd"] == cwd
+            && result["approvalPolicy"] == self.approval
             && result["approvalsReviewer"] == "user"
             && sandbox["type"] == self.opened
             && inside
@@ -367,7 +372,9 @@ impl Codex {
                 let (method, params) = self.thread_request.clone();
                 out.replies.push(self.request(method, params, Asked::Thread));
             }
-            Some(Asked::Thread) if self.pins.is_some_and(|pins| !pins.hold(result)) => self.unheld("not_confined", out),
+            Some(Asked::Thread) if self.pins.is_some_and(|pins| !pins.hold(result, &self.cwd)) => {
+                self.unheld("not_confined", out)
+            }
             Some(Asked::Thread) => {
                 let thread = &result["thread"]["id"];
                 let (session, model) = (session_of(thread), model_of(&result["model"]));
@@ -599,7 +606,7 @@ impl Codex {
     fn file_payload(&self, payload: &mut Payload, changes: &Value, params: &Value) -> bool {
         let changes = changes.as_array().map(Vec::as_slice).unwrap_or_default();
         let flagged = |path: &str| {
-            let flag = if inside(&self.cwd, path) { "" } else { " [outside the working directory]" };
+            let flag = if inside(&self.cwd, path) { "" } else { ELSEWHERE };
             format!("{path}{flag}")
         };
         for change in changes {
@@ -620,10 +627,8 @@ impl Codex {
         let mut known = other_fields(payload, params, &["grantRoot"], FILE_FIELDS);
         for change in changes {
             // A name that reads as two, or as flagged, is not provably the file shown.
-            let named = [&change["path"], &change["kind"]["move_path"]].into_iter().filter_map(Value::as_str);
-            known &= !named
-                .into_iter()
-                .any(|path| path.contains("->") || path.ends_with(" [outside the working directory]"));
+            let mut named = [&change["path"], &change["kind"]["move_path"]].into_iter().filter_map(Value::as_str);
+            known &= !named.any(|path| path.contains("->") || path.ends_with(ELSEWHERE));
             // Past the cap the request is denied anyway: stop building.
             if payload.len() > crate::MAX_APPROVABLE {
                 break;
@@ -1035,7 +1040,7 @@ mod tests {
                 !failed
             };
             let good = json!({"thread": {"id": UUID}, "approvalPolicy": approval, "approvalsReviewer": "user",
-                "sandbox": opened});
+                "sandbox": opened, "cwd": WORK, "runtimeWorkspaceRoots": [WORK]});
             assert!(ran(good.clone()), "{access:?}");
             let but = |key: &str, value: Value| {
                 let mut other = good.clone();
@@ -1045,6 +1050,8 @@ mod tests {
             assert!(!ran(but("approvalPolicy", "on-failure".into())));
             assert!(!ran(but("approvalsReviewer", "auto_review".into())));
             assert!(!ran(but("sandbox", json!({"type": "externalSandbox"}))));
+            assert!(!ran(but("cwd", "/".into())));
+            assert_eq!(ran(but("runtimeWorkspaceRoots", json!([WORK, "/"]))), asked != "workspace-write");
             let mut wider = good.clone();
             wider["sandbox"]["writableRoots"] = json!(["/"]);
             assert_eq!(ran(wider), asked != "workspace-write");
