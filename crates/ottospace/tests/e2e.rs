@@ -32746,6 +32746,8 @@ fn a_review_is_posted_from_the_second_displays_diff() {
     press("top:code");
     until("the code view there", &|s| s["side_rail"]["code"] == true && !s["city"]["picture"].is_null());
     // Its description is the first page, over the files; Space goes on from it, once drawn, to the first.
+    // Its row comes with the pull request, over the folder and the file.
+    until("the description's row", &|s| s["rail_review"]["lines"] == 3);
     press("side-rail:file-0");
     until("the description drawn", &|s| {
         s["rail_review"]["brief"] == true
