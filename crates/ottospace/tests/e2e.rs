@@ -40746,6 +40746,8 @@ done
         ("OTTOSPACE_BUILDER", builder.to_str().unwrap()),
     ];
     let otto = Otto::launch_with("new-app", &env);
+    // Its workspace lists the repository's apps too.
+    otto.call(json!({"cmd": "open_repo", "path": repo}));
     otto.call(json!({"cmd": "section", "section": "apps"}));
     let add = otto.wait_for("the section's +, at rest", |o| {
         let drawn = o.drawn();
@@ -40799,7 +40801,7 @@ done
     };
     made("its first version drew", 1);
     let args = std::fs::read_to_string(home.join("builder-args")).unwrap();
-    assert!(args.contains(&model), "{model}: {args}");
+    assert!(args.contains(&format!("--model {model}")), "{model}: {args}");
     let tea = repo.join(".ottospace/apps/tea-time");
     let about: Value = serde_json::from_str(&std::fs::read_to_string(tea.join("app.json")).unwrap()).unwrap();
     assert_eq!((&about["name"], &about["model"]), (&json!("Tea time"), &json!(model)));
