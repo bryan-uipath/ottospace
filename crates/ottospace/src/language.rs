@@ -273,10 +273,11 @@ impl Workspace {
             div()
                 .id(("completion", at))
                 .h(px(ROW))
-                .px_2()
+                .px_1()
                 .flex()
                 .items_center()
                 .gap_2()
+                .rounded_sm()
                 .cursor_pointer()
                 .when(at == list.selected, |d| d.bg(rgb(theme::SELECTED)))
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
@@ -296,13 +297,13 @@ impl Workspace {
         let note = (more > 0).then(|| {
             div()
                 .h(px(ROW))
-                .px_2()
+                .px_1()
                 .flex()
                 .items_center()
                 .text_color(rgb(theme::MUTED))
                 .child(format!("{more} more: ↑ ↓"))
         });
-        div().w(px(LIST)).text_xs().flex().flex_col().children(rows.collect::<Vec<_>>()).children(note)
+        div().w(px(LIST)).p_1().text_xs().flex().flex_col().children(rows.collect::<Vec<_>>()).children(note)
     }
 
     /// The hover of viewer `id`, or its completion list, beside its caret: under it, or over it in the view's lower half.
