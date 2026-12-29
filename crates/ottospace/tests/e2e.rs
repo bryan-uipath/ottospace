@@ -3729,10 +3729,12 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     assert!(!state.to_string().contains("Secret title"), "a title is in the state");
     // gh was asked with the fixed argv.
     let argv = std::fs::read_to_string(root.join("gh.argv")).unwrap();
-    assert!(
-        argv.starts_with("auth status --hostname github.com\npr list --state open --limit 100 --json number,"),
-        "{argv}"
-    );
+    assert!(argv.starts_with("auth status --hostname github.com\n"), "{argv}");
+    // Every open one, without their checks (GitHub is slow to say them), and the newest's checks.
+    let calls: Vec<&str> = argv.lines().collect();
+    let all = calls.iter().find(|call| call.starts_with("pr list --state open --limit 1000 --json number,title,"));
+    assert!(all.is_some_and(|call| !call.contains("statusCheckRollup")), "{argv}");
+    assert!(argv.contains("pr list --state open --limit 24 --json number,headRefName,headRefOid,"), "{argv}");
     // Then each linked worktree's branch, all its pull requests: whether a done one has merged.
     let head = "pr list --head ready --state all --limit 30 --json number,state,headRefName,";
     assert!(argv.contains(head), "{argv}");
@@ -41573,6 +41575,53 @@ fn a_task_filed_for_later_starts_on_a_machine_from_its_menu() {
     assert!(!rig.home.join("worktrees").exists(), "no worktree here");
 }
 
+/// With no room here the new-task box says the task would wait, and offers the machine: a click on *Start on atlas*
+/// starts it there, in the workspace's repository, and nothing waits here.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_new_task_with_no_room_here_starts_on_the_machine_its_box_offers() {
+    let root = support::temp(&format!("ottospace-e2e-no-room-{}", std::process::id()));
+    let bin = root.join("bin");
+    fake_agents(&bin, &root.join("sessions"));
+    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())];
+    let fixtures = [("turn1.jsonl", turn)];
+    let rig = Rig::with_env("machines-no-room", &fixtures, json!({"workers": true}), "terminal", &env);
+    let otto = rig.otto();
+    // In its checkout: `app` is no git repository, to make a worktree of.
+    let here = rig.file("o n e space > a p p space cmd-alt-n");
+    assert!(here["machine"].is_null(), "{here}");
+    otto.wait_for("one at work", |_| (rig.tasks()[0]["state"] == "running").then_some(()));
+    let file = rig.home.join("settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    settings["max_running_tasks"] = json!({"working": 1});
+    std::fs::write(&file, settings.to_string()).unwrap();
+    otto.user_key("cmd-n");
+    otto.user_key("s a y space h i space > a p p space");
+    let says = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_status"].as_str().unwrap_or_default().to_string();
+    let offers = "↵ wait in line · ⌃↵ start on atlas · ";
+    otto.wait_for("the offer", |o| says(o).starts_with(offers).then_some(()));
+    let button = otto.wait_for("its button", |o| {
+        let at = o.call(json!({"cmd": "state"}))["compose_rects"]["compose-there"].clone();
+        at.is_array().then_some(at)
+    });
+    otto.user_click(at(rect(&button), 0.5, 0.5));
+    otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
+    let task = rig.tasks()[1].clone();
+    assert!(task["machine"].is_u64() && task["alias"] == "app" && task["later"].is_null(), "{task}");
+    // ↵ still waits here, then the user's ⌃↵ sends the next.
+    otto.user_key("cmd-n");
+    otto.user_key("l a t e r space > a p p space enter");
+    let waits = otto.wait_for("it filed", |_| rig.tasks().get(2).cloned());
+    assert!(waits["later"]["when"] == "room" && waits["machine"].is_null(), "{waits}");
+    otto.user_key("cmd-n");
+    otto.user_key("t h e r e space > a p p space");
+    otto.wait_for("the offer", |o| says(o).starts_with(offers).then_some(()));
+    otto.user_key("ctrl-enter");
+    let sent = otto.wait_for("it filed", |_| rig.tasks().get(3).cloned());
+    assert!(sent["later"].is_null() && sent["machine"].is_u64(), "{sent}");
+}
+
 /// A worker's conversation says its own account's usage limits in the status bar, the machine's name
 /// first, read over the link with no turn.
 #[test]
@@ -42777,7 +42826,10 @@ fn a_long_stack_stays_on_one_row_and_its_dots_pick_the_rest() {
     }
     std::fs::write(root.join("answer.json"), json!(prs).to_string()).unwrap();
     let gh = root.join("gh");
-    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    // Their checks are never said, as GitHub in a busy repository: the stack shows without them.
+    let slow = "case \"$*\" in *statusCheckRollup*) exit 1;; esac";
+    let answer = root.join("answer.json");
+    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\n{slow}\ncat '{}'\n", answer.display());
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let app = app.canonicalize().unwrap();

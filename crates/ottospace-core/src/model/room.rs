@@ -37,14 +37,7 @@ impl Model {
     /// The tasks whose agents work on this Mac now, a call of several as one: not one that waits for
     /// the user, or sleeps.
     pub(crate) fn running_here(&self) -> usize {
-        // By the agent, not the task's state alone: one put on hold in a turn works on.
-        let works = |id: &TaskId| {
-            let Some(task) = self.tasks.get(*id) else { return false };
-            let transcript = self.chat(&Subject::Task(*id)).map(|chat| &chat.transcript);
-            let asks = task.asks || transcript.is_some_and(|t| !t.cards.is_empty());
-            let turn = transcript.is_some_and(|t| t.turn.is_some());
-            !asks && task.asleep.is_none() && (turn || task.shown() == State::Running)
-        };
+        let works = |id: &TaskId| self.agent_works(*id);
         let paused = |id: &TaskId| self.call_phase(self.tasks.host(*id)) == Some(Phase::Paused);
         // A call between its members and its mediator has no agent, and is at work.
         let closing = self.tasks.list.iter().map(|task| task.id);
@@ -56,6 +49,15 @@ impl Model {
         let all = all.chain(self.making.iter().map(|m| m.task)).chain(closing).chain(resumed);
         let here = all.filter(|id| !self.on_worker(&Subject::Task(*id))).map(|id| self.tasks.host(id));
         here.collect::<BTreeSet<_>>().len()
+    }
+
+    /// By the agent, not the task's state alone: one put on hold in a turn works on.
+    pub(super) fn agent_works(&self, id: TaskId) -> bool {
+        let Some(task) = self.tasks.get(id) else { return false };
+        let transcript = self.chat(&Subject::Task(id)).map(|chat| &chat.transcript);
+        let asks = task.asks || transcript.is_some_and(|t| !t.cards.is_empty());
+        let turn = transcript.is_some_and(|t| t.turn.is_some());
+        !asks && task.asleep.is_none() && (turn || task.shown() == State::Running)
     }
 
     /// How many more tasks may start now. None: no limit.
@@ -72,12 +74,16 @@ impl Model {
         line.into_iter().map(|task| task.id).collect()
     }
 
-    /// Whether task `id`, started now, would be one too many on this Mac. Tasks already in line count: a
-    /// less urgent one does not pass them. Never where Later starts nothing (another instance keeps the arms).
+    /// Whether one more would be too many on this Mac. Tasks already in line count: a less urgent one does not
+    /// pass them. Never where Later starts nothing (another instance keeps the arms).
+    pub(super) fn no_room(&self) -> bool {
+        self.later.read && self.room().is_some_and(|room| room <= self.room_line().len())
+    }
+
+    /// Whether task `id`, started now, would be that one.
     pub(super) fn over_limit(&self, id: TaskId) -> bool {
         let subject = Subject::Task(id);
-        let full = self.room().is_some_and(|room| room <= self.room_line().len());
-        self.later.read && full && !self.on_worker(&subject) && self.agent_start(&subject).is_some()
+        self.no_room() && !self.on_worker(&subject) && self.agent_start(&subject).is_some()
     }
 
     /// The user's start of task `id` over the limit: filed under Later, armed, where it was asked for.
@@ -101,7 +107,11 @@ impl Model {
 
     /// What its row says of a task in line: `next in line`, `2nd in line`.
     pub(super) fn line_fact(line: &[TaskId], id: TaskId) -> Option<String> {
-        let place = line.iter().position(|of| *of == id)? + 1;
+        line.iter().position(|of| *of == id).map(|before| Self::nth_in_line(before + 1))
+    }
+
+    /// `next in line`, `2nd in line`.
+    pub(super) fn nth_in_line(place: usize) -> String {
         let end = match (place % 10, place % 100) {
             (_, 11..=13) => "th",
             (1, _) => "st",
@@ -109,7 +119,7 @@ impl Model {
             (3, _) => "rd",
             _ => "th",
         };
-        Some(if place == 1 { "next in line".into() } else { format!("{place}{end} in line") })
+        if place == 1 { "next in line".into() } else { format!("{place}{end} in line") }
     }
 
     /// Whether task `id` waits to start by itself, at a time or for room: its menu starts it now.
