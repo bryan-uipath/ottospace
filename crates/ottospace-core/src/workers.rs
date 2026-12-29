@@ -428,6 +428,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
@@ -447,6 +448,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }

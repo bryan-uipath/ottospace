@@ -56,6 +56,7 @@ pub mod empty;
 pub mod escape;
 pub mod evidence;
 pub mod explorer;
+pub mod factories;
 pub mod features;
 pub mod fill;
 pub mod fly;

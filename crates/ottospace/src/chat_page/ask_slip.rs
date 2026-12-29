@@ -1,7 +1,7 @@
 //! Ask's card as the conversation page's slip (the web build): the page's document in
 //! its slip mode (`drawSlip`), drawn in Ask's float panel over any app, or in the window in a test
-//! run. It draws the core's `Model::ask_slip`; its Send, Drop, Background and × are the user's clicks, checked
-//! again by the core (`AskBarAnswer`, `AskBarLater`, `AskBarClose`). The keys stay Ask's (`ask_panel.rs`): the page
+//! run. It draws the core's `Model::ask_slip`; its Send, Drop, offers and × are the user's clicks, checked
+//! again by the core (`AskBarAnswer`, `AskBarOffer`, `AskBarClose`). The keys stay Ask's (`ask_panel.rs`): the page
 //! never has them. Kept warm while Chromium runs; until it painted the card since Ask opened, the native
 //! card draws it.
 
@@ -189,7 +189,6 @@ impl Workspace {
                             Action::AskBarKey { enter: false, chord: true }
                         }
                         SlipAct::Esc => Action::AskBarClose,
-                        SlipAct::Later => Action::AskBarLater,
                         SlipAct::Offer(offer) => Action::AskBarOffer { ask, offer },
                         SlipAct::Reply => continue,
                     };

@@ -206,8 +206,17 @@ pub fn agents_todos() -> bool {
 /// None in a test run with no folder of its own: nothing is read. None too in an instance that
 /// does not hold `routines.lock`: one instance on a home runs routines and keeps `routines.json`.
 pub fn routines_dir() -> Option<PathBuf> {
-    let home = get().home.as_ref()?;
-    routines_locked(home).then(|| std::path::absolute(home.join("routines")).ok()).flatten()
+    routines_locked(get().home.as_ref()?).then(routine_files).flatten()
+}
+
+/// The same folder in any instance: only to read what is in it.
+pub fn routine_files() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("routines")).ok()
+}
+
+/// The user's factory files: `<home>/factories`. None with no home.
+pub fn factories_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("factories")).ok()
 }
 
 /// The user's apps, a folder each: `<home>/apps`. None with no home.

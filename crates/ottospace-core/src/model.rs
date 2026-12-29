@@ -788,6 +788,8 @@ pub enum Section {
     Agents,
     /// The routine files of `<home>/routines`. Only while there is a home.
     Routines,
+    /// The factory files (`factories`). Only with the `factories` flag, while there is a home.
+    Factories,
     /// The user's own apps (`applets`). Only with the `apps` flag, while there is a home.
     Apps,
     /// The skills the agents can load, global and the workspace's. Only while there is a home.
@@ -809,6 +811,7 @@ impl Section {
             Section::Tasks => "tasks",
             Section::Agents => "agents",
             Section::Routines => "routines",
+            Section::Factories => "factories",
             Section::Apps => "apps",
             Section::Skills => "skills",
             Section::Calendar => "calendar",
@@ -827,6 +830,7 @@ impl Section {
             Section::Tasks => "Tasks",
             Section::Agents => "Agents",
             Section::Routines => "Routines",
+            Section::Factories => "Factories",
             Section::Apps => "Apps",
             Section::Skills => "Skills",
             Section::Calendar => "Calendar",
@@ -1795,6 +1799,12 @@ pub enum Action {
     /// The user's click on a worker's row: its tasks shown under it, or hidden again.
     MachineOpen {
         worker: crate::workers::WorkerId,
+    },
+    /// The user's click on a machine's Repos (`repo` none: the repositories in it), or on one of those (its
+    /// worktrees): shown, or hidden again.
+    MachineRepos {
+        worker: crate::workers::WorkerId,
+        repo: Option<String>,
     },
     /// The user's check or uncheck of a network interface under Trusted networks: workers reach
     /// this Mac on it (`workers.interfaces`, written to `settings.json`).
@@ -3587,8 +3597,6 @@ pub enum Action {
     AskBarOpen,
     /// Esc, ⌥Esc or its ×: it closes, a wait cancelled. Only the user's.
     AskBarClose,
-    /// Finish in background: the ask waiting goes on in a task of its own. Only the user's.
-    AskBarLater,
     /// The pointer came over the card or left it: its time stands still. Only the user's.
     AskBarHover {
         over: bool,
@@ -3644,7 +3652,7 @@ pub enum Action {
         ask: u64,
         send: bool,
     },
-    /// Send (`send`) or Drop on the proposal of an ask moved into task `task` (`Dispatch`), in its
+    /// Send (`send`) or Drop on the proposal of an ask kept in task `task` (`Dispatch`), in its
     /// conversation. Checked again, then carried out as the user's. Only the user's.
     AskTaskAnswer {
         task: crate::tasks::TaskId,
@@ -3660,13 +3668,7 @@ pub enum Action {
     AskBarRead {
         ask: u64,
     },
-    /// Undo (`redo` false) or Redo on what moved ask `ask` arranged (a snooze), from its line: one
-    /// it no longer offers does nothing. Only the user's.
-    AskUndo {
-        ask: u64,
-        redo: bool,
-    },
-    /// What ask `ask`'s card offers after its answer (`ask_bar::Offer`), clicked. Only the user's.
+    /// What ask `ask`'s card offers, while it waits or after its answer (`ask_bar::Offer`), clicked. Only the user's.
     AskBarOffer {
         ask: u64,
         offer: ask_bar::Offer,
@@ -3694,7 +3696,7 @@ pub enum Action {
         undo: Option<crate::todo::Change>,
     },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
-    /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
+    /// is kept there, and a conversation on the kept ask goes over to it. Only the shell's.
     AskTaskFiled {
         ask: u64,
         task: crate::tasks::TaskId,
@@ -3722,6 +3724,11 @@ pub enum Action {
         dir: Option<String>,
         listed: Vec<crate::routines::Routine>,
         broken: Vec<crate::routines::Broken>,
+    },
+    /// The factory files as last read (`factories`); `on`: the flag is on and there is a home. The shell's alone.
+    SetFactories {
+        on: bool,
+        listed: Vec<crate::factories::Factory>,
     },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
@@ -5065,6 +5072,7 @@ impl Action {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
@@ -5145,7 +5153,6 @@ impl Action {
             | Action::AppOpen { .. }
             | Action::LayoutUndo
             | Action::AskBarClose
-            | Action::AskBarLater
             | Action::AskBarHover { .. }
             | Action::AskBarElsewhere
             | Action::AskBarDrawn { .. }
@@ -5160,7 +5167,6 @@ impl Action {
             | Action::AskTaskAnswer { .. }
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
-            | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskTodoWritten { .. }
@@ -5171,6 +5177,7 @@ impl Action {
             | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
+            | Action::SetFactories { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -5488,6 +5495,7 @@ impl Action {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
@@ -5595,7 +5603,6 @@ impl Action {
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
-            | Action::AskBarLater
             | Action::AskBarHover { .. }
             | Action::AskBarElsewhere
             | Action::AskBarDrawn { .. }
@@ -5610,7 +5617,6 @@ impl Action {
             | Action::AskTaskAnswer { .. }
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
-            | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskTodoWritten { .. }
@@ -6101,6 +6107,7 @@ impl Action {
             | Action::SetNotesFiles { .. }
             | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
+            | Action::SetFactories { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -8111,7 +8118,10 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
-    /// The worktrees on each, once its row was opened.
+    /// Those whose Repos are open (none), and which repositories in it are.
+    #[serde(skip)]
+    pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
+    /// The worktrees on each, once its Repos were opened.
     #[serde(skip)]
     pub trees: std::collections::BTreeMap<crate::workers::WorkerId, trees::Trees>,
     /// The dispatcher's tasks on their way to be filed for Ask (`Effect::AskFile`, `AskRouted`): the
@@ -8381,6 +8391,9 @@ pub struct Model {
     /// The repository whose city the Curtain shows, by its folder (`curtain_pick`). Not in the state: a path.
     #[serde(skip)]
     pub(crate) curtain_city: Option<String>,
+    /// The Factories section's list. Not in the state: names and paths are the user's (`factories_bar`).
+    #[serde(skip)]
+    pub factories: crate::factories::Factories,
     /// The Apps section's list. Not in the state: names are the user's (`apps_bar`).
     #[serde(skip)]
     pub applets: crate::applets::Apps,
@@ -8777,6 +8790,7 @@ impl Default for Model {
             pairing: None,
             hosts: Default::default(),
             machines_open: Vec::new(),
+            machine_repos_open: Vec::new(),
             trees: Default::default(),
             ask_routes: Vec::new(),
             here_load: (None, None),
@@ -8881,6 +8895,7 @@ impl Default for Model {
             curtain: None,
             curtain_noted: false,
             curtain_city: None,
+            factories: Default::default(),
             applets: Default::default(),
             skills: crate::skills::Skills::default(),
             history: crate::history::History::default(),
@@ -10679,7 +10694,6 @@ impl Model {
         if self.talk_open_task() != talk_was {
             self.runs_seen(talk_was);
         }
-        self.ask_snoozes_watch();
         effects
     }
 
@@ -11626,6 +11640,11 @@ impl Model {
                 {
                     return;
                 }
+                // A window the app opened by an agent's pane is that agent's too (`apart`); one the
+                // user took is the user's.
+                if !self.by_user {
+                    self.agent.asker = beside.and_then(|pane| self.agent.made.get(&pane).copied());
+                }
                 // A window opened beside a pane of a closing workspace joins the tab on show: what
                 // that workspace's Undo brings back stays as it was.
                 let beside = beside.filter(|pane| !self.in_closing(*pane)).map(|id| self.shown_of(id));
@@ -11843,6 +11862,8 @@ impl Model {
             Action::ToggleSection { section: Section::Projects } if !self.projects.on => {}
             // Nor Routines without a routines folder.
             Action::ToggleSection { section: Section::Routines } if !self.routines.on() => {}
+            // Nor Factories with its flag off or no home.
+            Action::ToggleSection { section: Section::Factories } if !self.factories.on => {}
             // Nor Apps with its flag off or no home.
             Action::ToggleSection { section: Section::Apps } if !self.applets.on => {}
             // Nor Skills without a home.
@@ -12577,6 +12598,10 @@ impl Model {
                     Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
                     effects,
                 ),
+                Some(ListRow::Factory(path)) => self.act(
+                    Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false },
+                    effects,
+                ),
                 Some(ListRow::RoutineFile(_)) | None => {}
             },
             Action::ListSnooze { until } => {
@@ -13186,6 +13211,7 @@ impl Model {
                     self.sidebar(),
                     Some(
                         Section::Routines
+                            | Section::Factories
                             | Section::Apps
                             | Section::Skills
                             | Section::Changes
@@ -13884,7 +13910,6 @@ impl Model {
             | Action::LayoutUndo => {}
             action @ (Action::AskBarOpen
             | Action::AskBarClose
-            | Action::AskBarLater
             | Action::AskBarHover { .. }
             | Action::AskBarElsewhere
             | Action::AskBarDrawn { .. }
@@ -13899,7 +13924,6 @@ impl Model {
             | Action::AskTaskAnswer { .. }
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
-            | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskTodoWritten { .. }
@@ -13938,6 +13962,15 @@ impl Model {
                     self.section_gone(Section::Routines);
                 }
                 self.armed_diffs(effects);
+            }
+            Action::SetFactories { on, listed } => {
+                // A read may reorder rows: list mode stays on its factory.
+                let kept = self.list_row();
+                self.factories.set(on, listed);
+                self.list_back(kept);
+                if !on {
+                    self.section_gone(Section::Factories);
+                }
             }
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app.
@@ -14051,6 +14084,7 @@ impl Model {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostsSaid { .. }
@@ -14894,7 +14928,7 @@ impl Model {
         // other again; a done one's session gone on with.
         let mut revived = false;
         let start = match &subject {
-            // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
+            // A kept ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
             Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
                 // A member's is its call's task's: that one comes back, its agent not started, also once its
                 // worktree is back, unless the user had opened it already.
@@ -16222,6 +16256,7 @@ impl Model {
             Section::Calendar => self.calendar.on,
             Section::Projects => self.projects.on,
             Section::Routines => self.routines.on(),
+            Section::Factories => self.factories.on,
             Section::Apps => self.applets.on,
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
@@ -18319,6 +18354,9 @@ impl Model {
                 }
                 rows
             }
+            Some(Section::Factories) => {
+                self.factories.listed.iter().map(|factory| ListRow::Factory(factory.file.clone())).collect()
+            }
             Some(Section::Apps) => self.applets.listed.iter().map(|app| ListRow::Applet(app.id.clone())).collect(),
             Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {
@@ -20245,7 +20283,6 @@ mod tests {
         Action::LayoutUndo,
         Action::AskBarOpen,
         Action::AskBarClose,
-        Action::AskBarLater,
         Action::AskBarHover { .. },
         Action::AskBarElsewhere,
         Action::AskBarDrawn { .. },
@@ -20260,7 +20297,6 @@ mod tests {
         Action::AskTaskAnswer { .. },
         Action::RunFold { .. },
         Action::AskBarRead { .. },
-        Action::AskUndo { .. },
         Action::AskBarOffer { .. },
         Action::AskTaskFiled { .. },
         Action::AskIdeaFiled { .. },
@@ -20271,6 +20307,7 @@ mod tests {
         Action::SetNotesFiles { .. },
         Action::SetTodos { .. },
         Action::SetRoutines { .. },
+        Action::SetFactories { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
@@ -20338,6 +20375,7 @@ mod tests {
         Action::MachinesPairConfirm,
         Action::MachinesPairCancel,
         Action::MachineOpen { .. },
+        Action::MachineRepos { .. },
         Action::MachinesReach { .. },
         Action::HostsRead { .. },
         Action::HostsSaid { .. },
@@ -21090,7 +21128,6 @@ mod tests {
             Action::LayoutUndo,
             Action::AskBarOpen,
             Action::AskBarClose,
-            Action::AskBarLater,
             Action::AskBarHover { over: true },
             Action::AskBarElsewhere,
             Action::AskBarDrawn { at: Some(0) },
@@ -21105,7 +21142,6 @@ mod tests {
             Action::AskTaskAnswer { task: 1, send: true },
             Action::RunFold { task: 1, run: 1 },
             Action::AskBarRead { ask: 1 },
-            Action::AskUndo { ask: 1, redo: false },
             Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
@@ -21121,6 +21157,7 @@ mod tests {
             Action::SetNotesFiles { resources: Vec::new(), files: Default::default() },
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
+            Action::SetFactories { on: true, listed: Vec::new() },
             Action::SetApplets { on: true, listed: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
@@ -21193,6 +21230,7 @@ mod tests {
             Action::MachinesPairConfirm,
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
+            Action::MachineRepos { worker: crate::workers::WorkerId(1), repo: None },
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::HostsRead { provider: "p".into() },
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
@@ -22393,6 +22431,7 @@ mod tests {
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
+                    | Action::MachineRepos { .. }
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
@@ -22514,7 +22553,6 @@ mod tests {
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
-                    | Action::AskBarLater
                     | Action::AskBarHover { .. }
                     | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
@@ -22524,7 +22562,6 @@ mod tests {
                     | Action::AskTaskAnswer { .. }
                     | Action::RunFold { .. }
                     | Action::AskBarRead { .. }
-                    | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskBarLooked { .. }
@@ -34093,6 +34130,7 @@ mod tests {
                     | Action::MachinesPairConfirm
                     | Action::MachinesPairCancel
                     | Action::MachineOpen { .. }
+                    | Action::MachineRepos { .. }
                     | Action::MachinesReach { .. }
                     | Action::HostsRead { .. }
                     | Action::HostAsk { .. }
@@ -34214,7 +34252,6 @@ mod tests {
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
-                    | Action::AskBarLater
                     | Action::AskBarHover { .. }
                     | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
@@ -34224,7 +34261,6 @@ mod tests {
                     | Action::AskTaskAnswer { .. }
                     | Action::RunFold { .. }
                     | Action::AskBarRead { .. }
-                    | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskBarLooked { .. }
