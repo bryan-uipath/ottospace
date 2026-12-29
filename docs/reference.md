@@ -2423,12 +2423,12 @@ it to see a change made elsewhere. An app's pane is not restored after a restart
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
 pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
-**Make one.** + in the section's header opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
+**Make one.** + in the section's header (with none yet, its one row, + New app) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:
 
 | Picker | |
 |---|---|
 | name | The app's name. With none, its page's title is |
-| `>` | Where it lives: just you (`~/.ottospace/apps`), or a repository's checkout (its `.ottospace/apps`; you commit it) |
+| `>` | Where it lives: Global (`~/.ottospace/apps`), or a repository's checkout (its `.ottospace/apps`; you commit it) |
 | `@` | The model that builds it and makes its later changes: Claude's alone, `sonnet` unless you pick |
 
 Or name an HTML file there (its path,
@@ -2443,7 +2443,7 @@ Only you make an app, never a client.
 (`~/.ottospace/app-data/<id>`) and its draft to the Trash. Leave Design first. A repository's you remove with git.
 
 **A repository's apps** are the folders of its `.ottospace/apps`, made as yours are, and shared as its files are: move an app's
-folder there and commit it. In a workspace of a listed repository they are listed first, under its name, then **Yours**;
+folder there and commit it. In a workspace of a listed repository they are listed first, under its name, then **Global**;
 two of one name are both listed. Each checkout's is its own: its page, its draft and its versions
 (`~/.ottospace/app-history/<id>`). What one keeps is on this Mac (`app-data`), one for all the repository's checkouts, never in it.
 Keep writes the file in the checkout and commits nothing there. It is someone else's page perhaps, in the same box: no network, no file.

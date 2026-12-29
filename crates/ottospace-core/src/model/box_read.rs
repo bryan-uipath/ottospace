@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::ops::Deref;
 
 use super::call_box::BoxCall;
-use super::pickers::{Attached, Badge, Choices, HERE, NAME, Shown, YOURS};
+use super::pickers::{Attached, Badge, Choices, GLOBAL, HERE, NAME, Shown};
 use super::rounds::and;
 use super::worktrees::{NewWorktree, WorktreeChoice, paths};
 use super::*;
@@ -365,7 +365,7 @@ impl<'a> BoxRead<'a> {
                     shown(if name.is_empty() { "name".into() } else { name.into() }, !name.is_empty())
                 }
                 '>' if self.compose_applet.is_some() => {
-                    let label = draft.repo.as_ref().map_or(YOURS, |repo| self.repo_of(repo).unwrap_or(repo));
+                    let label = draft.repo.as_ref().map_or(GLOBAL, |repo| self.repo_of(repo).unwrap_or(repo));
                     let badge = Some(Badge::Folder);
                     Shown { badge, ..shown(label.into(), draft.repo.is_some()) }
                 }

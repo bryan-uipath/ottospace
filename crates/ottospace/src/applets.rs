@@ -469,13 +469,10 @@ impl Workspace {
         Some(place.page()).filter(|file| file.is_file())
     }
 
-    /// The Apps section: the workspace's repository's under its name, then yours, a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
+    /// The Apps section: the workspace's repository's under its name, then Global, a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let apps = &self.model.applets.listed;
-        let empty = apps.is_empty().then(|| {
-            let hint = "No apps yet. + makes one from a sentence or an HTML file.";
-            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
-        });
+        let empty = apps.is_empty().then(|| self.empty_add(Section::Apps, "New app", "applets-empty:add", cx));
         let row = |at: usize| {
             self.virtual_row(Some(at), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
                 let app = &this.model.applets.listed[at];
@@ -507,7 +504,7 @@ impl Workspace {
                     }))
             })
         };
-        // No headings with no repository's: they are all yours.
+        // No headings with no repository's: they are all the user's.
         let theirs = apps.iter().filter(|app| app.about.repo.is_some()).count();
         let name = apps.first().and_then(|app| app.about.repo.as_deref());
         let group = |name: Option<&str>, rows: std::ops::Range<usize>| {
@@ -515,7 +512,7 @@ impl Workspace {
             let heading = heading.map(|name| crate::skills::sub_heading(name, rows.len()).into_any_element());
             well(heading.into_iter().chain(rows.map(row)).collect(), 0.)
         };
-        let groups = [group(name, 0..theirs), group(name.map(|_| "Yours"), theirs..apps.len())];
+        let groups = [group(name, 0..theirs), group(name.map(|_| "Global"), theirs..apps.len())];
         let list = div().id("applets").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list
             .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED)))

@@ -122,7 +122,7 @@ fn place_key(row: &Row) -> String {
 
 /// A new app's box: its name's mark, a field and no list; and where an app of the user's own is.
 pub const NAME: char = '=';
-pub(super) const YOURS: &str = "just you";
+pub(super) const GLOBAL: &str = "Global";
 
 const PICKER_NAMES: [(char, &str); 8] = [
     (NAME, "Name"),
@@ -397,7 +397,7 @@ impl Model {
                 named("repo").collect()
             }
             '>' if self.compose_applet.is_some() => {
-                let yours = row(NONE, YOURS.into(), "in any workspace".into());
+                let yours = row(NONE, GLOBAL.into(), "in any workspace".into());
                 // By path where two have one name: the app is written there.
                 let repos =
                     self.repos.iter().map(|r| row("repo", self.place_key(&r.path), super::short(home, &r.path)));

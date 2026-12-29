@@ -9508,6 +9508,21 @@ impl Workspace {
         (n > 0).then_some(button)
     }
 
+    /// A section with nothing in it yet: one row, its header's + by another name, `mark` its sneak id.
+    pub(crate) fn empty_add(
+        &self,
+        section: Section,
+        label: &'static str,
+        mark: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let row = sidebar_row("section-empty", false).text_color(rgb(theme::MUTED));
+        row.child(div().flex_none().child("+"))
+            .child(div().flex_1().child(label))
+            .child(self.controls.mark(mark))
+            .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
+    }
+
     /// The header's +: a new task in Tasks, a repository to list in Repos, a menu in Projects.
     pub(crate) fn bar_add(&mut self, section: Section, window: &Window, cx: &mut Context<Self>) {
         match section {

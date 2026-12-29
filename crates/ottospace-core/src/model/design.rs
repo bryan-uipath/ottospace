@@ -928,10 +928,10 @@ mod tests {
         m.update(Action::AppletNew);
         let rows = |m: &Model, mark| m.picker_rows(mark).into_iter().map(|row| row.name).collect::<Vec<_>>();
         assert_eq!(m.compose_pickers(), [NAME, '>', '@']);
-        assert_eq!(rows(&m, '>'), ["just you", "canvas"]);
+        assert_eq!(rows(&m, '>'), ["Global", "canvas"]);
         assert!(rows(&m, '@').iter().skip(1).all(|name| name.starts_with("claude-")), "{:?}", rows(&m, '@'));
         let shown = |m: &Model| m.compose_shown().into_iter().map(|shown| shown.label).collect::<Vec<_>>();
-        assert_eq!(shown(&m), ["name", "just you", "sonnet"]);
+        assert_eq!(shown(&m), ["name", "Global", "sonnet"]);
 
         // Its name: a field over the box. Esc leaves it as it was, ↵ and a press elsewhere keep it.
         let name = |m: &mut Model, words: &str, end: Action| {
