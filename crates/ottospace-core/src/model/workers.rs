@@ -1094,11 +1094,11 @@ impl Model {
         on && self.workers.iter().any(|w| w.shares(name))
     }
 
-    /// The name of the paired worker `task` is on; none: this Mac, or the flag is off.
+    /// The machine `task` is on, by name, one removed since too; none: this Mac, or the flag is off.
     pub(crate) fn machine_of(&self, task: &crate::tasks::Task) -> Option<&str> {
         let on = self.features.on(crate::features::Feature::Workers);
         let id = task.machine.filter(|_| on)?;
-        self.workers.iter().find(|w| w.id == id).map(|w| w.name.as_str())
+        Some(self.workers.iter().find(|w| w.id == id).map_or("a removed machine", |w| w.name.as_str()))
     }
 
     /// The paired worker a `%name` tag names, whatever the case; none with the flag off.
@@ -1137,7 +1137,7 @@ impl Model {
         workers::suggest(&workers, &ask)
     }
 
-    /// Whether the new-task box offers a machine: one is paired (flag on).
+    /// Whether a machine is paired (flag on): the new-task box offers one, a task's card says where it runs.
     pub(super) fn machines_offered(&self) -> bool {
         self.features.on(crate::features::Feature::Workers) && !self.workers.is_empty()
     }
@@ -1327,6 +1327,11 @@ pub(super) mod tests {
         };
         assert_eq!(machine(&m, there), (Some("atlas".into()), Some("atlas".into())));
         assert_eq!(machine(&m, here), (None, Some("this Mac".into())));
+        // Removed: it never ran on this Mac all the same.
+        let gone = m.workers.remove(0);
+        let removed = Some("a removed machine".to_string());
+        assert_eq!((machine(&m, there), machine(&m, here)), ((removed.clone(), removed), (None, None)));
+        m.workers.push(gone);
         let off = Features::all().with(Feature::Workers, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!((machine(&m, there), machine(&m, here)), ((None, None), (None, None)), "the flag off");

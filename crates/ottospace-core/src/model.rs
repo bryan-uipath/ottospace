@@ -17542,8 +17542,10 @@ impl Model {
             started: task.started_at.map(|at| tasks::age(at, now)),
             agent_time: progress::duration(task.work.iter().map(|w| w.clock.ms).sum()),
             workspace: format!("{} · {}", plural(tabs, "tab"), plural(panes, "pane")),
-            machine: (self.features.on(crate::features::Feature::Workers) && !self.workers.is_empty())
-                .then(|| self.machine_of(task).unwrap_or(pickers::HERE).to_string()),
+            machine: self
+                .machine_of(task)
+                .or_else(|| self.machines_offered().then_some(pickers::HERE))
+                .map(String::from),
             tokens: progress::merged(task.work.iter().flat_map(|w| &w.tokens)),
             context: last.and_then(|w| w.context),
             window: last.and_then(|w| w.window),
