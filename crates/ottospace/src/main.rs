@@ -8686,6 +8686,13 @@ impl Workspace {
         self.copy_text(text, Some(id), Verb::Copied, cx);
     }
 
+    /// A key let go, to the page with the keyboard.
+    pub(crate) fn web_key_up(&self, event: &gpui::KeyUpEvent) {
+        if let Some(id) = self.model.keyboard_web().filter(|_| self.input == Origin::User) {
+            self.web.key_up(id, &event.keystroke);
+        }
+    }
+
     /// An Edit menu command to the web pane with the keyboard, if one has it: true then. Its
     /// clipboard's (copy, cut, paste) only as the user's: a client never hands a page the clipboard.
     fn web_edit(&self, edit: web::WebEdit) -> bool {
@@ -13082,11 +13089,7 @@ impl Workspace {
     fn input_handlers(&self, root: Div, cx: &mut Context<Self>) -> Div {
         root.on_key_down(cx.listener(Self::key_down))
             // A key let go: the page with the keyboard hears it (`web::Pages::key`).
-            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
-                if let Some(id) = this.model.keyboard_web().filter(|_| this.input == Origin::User) {
-                    this.web.key_up(id, &event.keystroke);
-                }
-            }))
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| this.web_key_up(event)))
             // Esc during a divider drag puts it back, before a terminal or a box sees the key.
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape"
@@ -13513,6 +13516,54 @@ impl Workspace {
 }
 
 impl Workspace {
+    /// The web panes' pages as this frame shows them, in whichever window (`stage`). `active`: one of the windows
+    /// that draw panes has the keyboard.
+    pub(crate) fn web_pages_sync(&mut self, active: bool) {
+        // A web pane closed: its page closes too; one not on show is hidden, unless a task records or
+        // uses it (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
+        let keyboard = self.model.keyboard_web().filter(|_| active);
+        let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
+            Kind::Web { url, profile } => {
+                let unseen = self.model.agent.opened.contains_key(&p.id);
+                // Recorded, as if on show; one a task uses only stays live: it opens none the user has not seen.
+                Some((p.id, url.as_str(), profile.as_deref(), unseen, self.web_seen(p.id), keyboard == Some(p.id)))
+            }
+            _ => None,
+        });
+        let tools = self.model.panes.iter().filter_map(|p| match p.kind {
+            Kind::WebTools { of } => Some((p.id, of, self.model.seen(p.id), keyboard == Some(p.id))),
+            _ => None,
+        });
+        let pages: Vec<(PaneId, ottospace_core::model::web::Page)> = (self.model.panes.iter())
+            .filter_map(|p| match &p.kind {
+                Kind::Page { page } => Some((p.id, page.clone())),
+                _ => None,
+            })
+            .collect();
+        let local = pages
+            .iter()
+            .map(|(id, page)| (*id, self.page_path(page), self.model.seen(*id), keyboard == Some(*id), page.clone()));
+        let local = local.collect();
+        let desks = self.model.desktop_panes().filter_map(|(id, host)| match self.workers.desks.shown(host)? {
+            workers::desktop::Shown::Up(url) => Some((id, url, self.model.seen(id))),
+            workers::desktop::Shown::Opening(_) => None,
+        });
+        self.web.sync(webs.collect(), tools.collect(), local, desks.collect());
+        for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
+            let opened = self.model.agent.opened.contains_key(&pane.id);
+            self.web.guard(pane.id, (self.model.web_guard(pane.id), opened));
+        }
+        // A held page's responses checked where they came from; its requests kept for `web_network`.
+        let webs = self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. }));
+        let webs = webs.map(|p| web::Recorded {
+            pane: p.id,
+            on: self.model.web_guard(p.id).is_some(),
+            record: self.model.web_records(p.id),
+            bodies: self.model.web_bodies(p.id),
+        });
+        self.web.records(webs.collect());
+    }
+
     /// The conversations' pages as this frame shows them: a moved pane's window draws them too (`stage`).
     pub(crate) fn chat_pages_sync(&mut self) {
         // The conversation's page, made warm with the flag, painting only while on show; told what a
@@ -13554,50 +13605,7 @@ impl Render for Workspace {
         let trace_us = start.elapsed().as_micros() as u64;
         terminal::frame_begun();
         let web_start = Instant::now();
-        // A web pane closed: its page closes too; one not on show is hidden, unless a task records or
-        // uses it (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
-        let shown = self.model.drawn_panes();
-        let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
-        let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
-            Kind::Web { url, profile } => {
-                let unseen = self.model.agent.opened.contains_key(&p.id);
-                // Recorded, as if on show; one a task uses only stays live: it opens none the user has not seen.
-                Some((p.id, url.as_str(), profile.as_deref(), unseen, self.web_seen(p.id), keyboard == Some(p.id)))
-            }
-            _ => None,
-        });
-        let tools = self.model.panes.iter().filter_map(|p| match p.kind {
-            Kind::WebTools { of } => Some((p.id, of, shown.contains(&p.id), keyboard == Some(p.id))),
-            _ => None,
-        });
-        let pages: Vec<(PaneId, ottospace_core::model::web::Page)> = (self.model.panes.iter())
-            .filter_map(|p| match &p.kind {
-                Kind::Page { page } => Some((p.id, page.clone())),
-                _ => None,
-            })
-            .collect();
-        let local = pages
-            .iter()
-            .map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), page.clone()));
-        let local = local.collect();
-        let desks = self.model.desktop_panes().filter_map(|(id, host)| match self.workers.desks.shown(host)? {
-            workers::desktop::Shown::Up(url) => Some((id, url, shown.contains(&id))),
-            workers::desktop::Shown::Opening(_) => None,
-        });
-        self.web.sync(webs.collect(), tools.collect(), local, desks.collect());
-        for pane in self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. })) {
-            let opened = self.model.agent.opened.contains_key(&pane.id);
-            self.web.guard(pane.id, (self.model.web_guard(pane.id), opened));
-        }
-        // A held page's responses checked where they came from; its requests kept for `web_network`.
-        let webs = self.model.panes.iter().filter(|p| matches!(p.kind, Kind::Web { .. }));
-        let webs = webs.map(|p| web::Recorded {
-            pane: p.id,
-            on: self.model.web_guard(p.id).is_some(),
-            record: self.model.web_records(p.id),
-            bodies: self.model.web_bodies(p.id),
-        });
-        self.web.records(webs.collect());
+        self.web_pages_sync(window.is_window_active() || self.side_rail.stage_has);
         let chat_start = Instant::now();
         self.chat_pages_sync();
         // The new-task box's page (`chat_page::task_box`).

@@ -305,6 +305,8 @@ pub(crate) struct SideRail {
     staged: bool,
     /// Its window had the keyboard then; the app it took it from; the user acted since.
     pub(crate) stage_has: bool,
+    /// So had ottospace's own.
+    main_has: bool,
     stage_from: Option<i32>,
     pub(crate) stage_user: bool,
     /// The code backdrop's city, on its way between its display and the map; none: at rest there.
@@ -769,6 +771,8 @@ impl Workspace {
                 Some(_) => this.stage_key(event, window, cx),
                 None => this.rail_diff_key(event, window, cx),
             }));
+            // A page there hears a key let go, as in ottospace's window.
+            let keys = keys.on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| this.web_key_up(event)));
             return keys.children(view).into_any_element();
         }
         // A panel has no workspace around it to take the colour of its text from: it would be black.
@@ -776,7 +780,7 @@ impl Workspace {
     }
 
     /// In a test run: the rail over the window, at its side.
-    pub(crate) fn render_side_rail(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_side_rail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !test_run() {
             return None;
         }

@@ -334,7 +334,7 @@ impl Model {
     pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind) else { return };
         // Only a pane on show has its address to click: none of another tab.
-        if !self.mark_input_may_start() || !self.shown_panes().contains(&pane) {
+        if !self.mark_input_may_start() || !(self.shown_panes().contains(&pane) || self.stage() == Some(pane)) {
             return;
         }
         let url = url.clone();

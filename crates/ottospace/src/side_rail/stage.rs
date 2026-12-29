@@ -22,14 +22,17 @@ impl Workspace {
         &mut self,
         pane: PaneId,
         room: Bounds<Pixels>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if !test_run() {
+            // An agent's cursor over it: where its header was is last frame's, read before it is cleared.
+            self.render_ghosts(window, cx);
             self.controls.begin_stage(window);
             // ottospace's window, covered, draws no frame that would ask for the next output.
             self.output = false;
             self.chat_pages_sync();
+            self.web_pages_sync(self.side_rail.stage_has || self.side_rail.main_has);
         }
         let pane = self.model.pane(pane)?.clone();
         let drawn = self.render_pane(&pane, cx).into_any_element();
@@ -168,8 +171,13 @@ impl Workspace {
         let user = std::mem::take(&mut self.side_rail.stage_user);
         let main = crate::ns_view(window).is_some_and(is_key);
         // Another app has the keyboard: it is dictated into no more, as in ottospace's window.
-        if std::mem::replace(&mut self.side_rail.stage_has, has && there) && !has && !main {
+        let had = std::mem::replace(&mut self.side_rail.stage_has, has && there);
+        if had && !has && !main {
             self.dictate_focus_lost(window, cx);
+        }
+        // A page there shows its caret only while a window of ours has the keyboard.
+        if (std::mem::replace(&mut self.side_rail.main_has, main), had) != (main, self.side_rail.stage_has) {
+            cx.notify();
         }
         match self.model.stage_keys() {
             // Clicked, over another app too; or gone to from ottospace's window.

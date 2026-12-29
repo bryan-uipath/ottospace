@@ -26025,6 +26025,70 @@ fn a_pane_moves_to_the_side_rails_display_and_comes_back_to_its_place() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A web page moved to the rail's display (in Chromium): it takes the user's clicks, keys and a new address there,
+/// where it is drawn at that size, and again once back in its place.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_web_page_on_the_side_rails_display_takes_clicks_keys_and_an_address_in_chromium() {
+    const PAGE: &str = "<body style='margin:0'>\
+        <button onclick=\"fetch('/pressed')\" style='position:absolute;left:100px;top:120px;width:200px;height:60px'>\
+        Press me</button>\
+        <input oninput=\"fetch('/typed/'+value)\" style='position:absolute;left:100px;top:240px;width:200px'>\
+        <script>onresize=()=>fetch('/wide/'+innerWidth);fetch('/loaded'+location.pathname)</script></body>";
+    let (port, seen) = page_server_seen(PAGE);
+    let otto =
+        Otto::launch_paged("rail-stage-web", &[("OTTOSPACE_FEATURES", "side_rail"), ("OTTOSPACE_REDUCE_MOTION", "1")]);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| {
+            let s = state(o);
+            is(&s).then_some(s)
+        })
+    };
+    let asked = |path: &str| seen.lock().unwrap().iter().filter(|p| *p == path).count();
+    let hears = |path: &str, times: usize| otto.wait_for(path, |_| (asked(path) == times).then_some(()));
+    let goes = |path: &str| {
+        let keys: Vec<String> = format!("http://127.0.0.1:{port}{path}").chars().map(String::from).collect();
+        let sent = otto.user_key(&format!("{} enter", keys.join(" ")));
+        hears(&format!("/loaded{path}"), 1);
+        sent["state"]["focused"].as_u64().unwrap()
+    };
+    otto.call(json!({"cmd": "split", "kind": "terminal"}));
+    otto.user_key("cmd-b");
+    let page = goes("/one");
+    let displays = [
+        json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2}),
+        json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1}),
+    ];
+    otto.call(json!({"cmd": "displays_set", "displays": displays, "main": "built-in"}));
+    let place = |s: &Value| rect(&s["bounds"][page.to_string()]);
+    let press = |s: &Value, x: f64, y: f64| {
+        let [left, top, ..] = place(s);
+        otto.user_click([left + x, top + y]);
+    };
+    let before = state(&otto);
+    otto.user_key("cmd-ctrl-o");
+    let there = until("the page there", &|s| s["side_rail"]["stage"] == page && place(s)[2] > place(&before)[2] * 1.5);
+    // Its page is laid out at that size, and where the pointer is on it follows.
+    hears(&format!("/wide/{}", place(&there)[2] as i64), 1);
+    press(&there, 200., 150.);
+    hears("/pressed", 1);
+    press(&there, 200., 250.);
+    otto.user_key("h i");
+    hears("/typed/hi", 1);
+    // ⌘B: its address, typed in its header there.
+    otto.user_key("cmd-b");
+    until("its address", &|s| s["field"]["of"] == "address");
+    assert_eq!(goes("/two"), page);
+    let home = {
+        otto.user_click(at(otto.wait_for("stage-back", |o| o.control_opt("stage-back")), 0.5, 0.5));
+        until("home", &|s| s["side_rail"]["stage"].is_null() && place(s) == place(&before))
+    };
+    hears(&format!("/wide/{}", place(&home)[2] as i64), 1);
+    press(&home, 200., 150.);
+    hears("/pressed", 2);
+}
+
 /// A pinned app's icon on the rail fills the rail's display with the app's front window, by its bundle
 /// id: its file and its name differ.
 #[test]

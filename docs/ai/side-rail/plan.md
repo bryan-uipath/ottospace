@@ -259,16 +259,17 @@ Changes; Review folded in.
 
 ## A pane on the rail's display
 
-Bryan, 2026-12: "a general mechanism to extract a pane out to the second screen". ⌃⌘O moves the focused terminal or conversation
-there, in the city's place, and back ([mock](watch.html)). `model/stage.rs`:
+Bryan, 2026-12: "a general mechanism to extract a pane out to the second screen". ⌃⌘O moves the focused terminal, conversation or
+web page there, in the city's place, and back ([mock](watch.html)). `model/stage.rs`:
 
 - The pane keeps its place in its workspace's split tree; the main window draws the tree without it. So back is exact.
 - One at a time. The city comes back when it goes home, if it was open.
 - It goes home when its display goes, when another tab shows in its place, when any pane is in zen, and to be drawn on (a capture).
 - Going to it (a click, ⌘J, the line's name) brings its workspace forward. Switching workspaces leaves it there.
+- A web page there is seen (`Model::seen`: drawn in either window), so it paints, has the keys and shows an agent's cursor.
 
-Next: app panes, with an eye button on the rail that moves the app an agent is using; then web pages and files.
-Not built: dragging a header there; an agent's cursor over a moved pane.
+Next: files, diffs and the explorer; then app panes, with an eye button on the rail that moves the app an agent is using.
+Not built: dragging a header there.
 
 Next for the code view, each a pull request, in this order:
 

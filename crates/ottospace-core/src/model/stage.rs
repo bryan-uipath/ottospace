@@ -9,7 +9,7 @@ use crate::row_menu::{Item, MenuOf};
 use crate::talk::Subject;
 
 pub const NO_DISPLAY: &str = "No second display to move a pane to";
-pub const NOT_MOVED: &str = "Only a terminal or a conversation moves to display two yet";
+pub const NOT_MOVED: &str = "Only a terminal, a conversation or a web page moves to display two yet";
 
 impl Model {
     /// The pane on the rail's display.
@@ -20,6 +20,11 @@ impl Model {
     /// The panes the user sees: those drawn in ottospace's window, and the one on the rail's display.
     pub fn seen_panes(&self) -> Vec<PaneId> {
         self.drawn_panes().into_iter().chain(self.stage()).collect()
+    }
+
+    /// The user sees `pane`, in whichever window draws it.
+    pub fn seen(&self, pane: PaneId) -> bool {
+        self.stage() == Some(pane) || self.drawn_panes().contains(&pane)
     }
 
     /// The pane on show here is on the rail's display: its line in ottospace's window.
@@ -43,6 +48,10 @@ impl Model {
             super::Mode::Normal => self.field().is_none(),
             super::Mode::Visual => true,
             super::Mode::Talk => talks(),
+            // Its page's address, typed in its header.
+            super::Mode::Mark => {
+                matches!(self.mark_input, Some(super::MarkInput::Address { pane, .. }) if Some(pane) == self.stage())
+            }
             _ => false,
         };
         // What ottospace's window has over its panes, of no mode of its own (as `keys_to_pane`).
@@ -66,7 +75,9 @@ impl Model {
     }
 
     fn stage_takes(&self, pane: PaneId) -> bool {
-        self.pane(pane).is_some_and(|pane| matches!(pane.kind, Kind::Terminal | Kind::Conversation { .. }))
+        self.pane(pane).is_some_and(|pane| {
+            matches!(pane.kind, Kind::Terminal | Kind::Conversation { .. } | Kind::Web { .. } | Kind::WebTools { .. })
+        })
     }
 
     /// The ⋯ menu's row for `pane`: over, or back.
@@ -295,6 +306,25 @@ mod tests {
         assert_eq!(m.stage(), Some(right));
         set(&mut m, &[all[0].clone(), all[2].clone()]);
         assert_eq!((m.stage(), m.side_rail().is_some()), (None, true));
+    }
+
+    #[test]
+    fn a_web_page_there_is_seen_has_the_keys_and_its_address_is_typed_there() {
+        let (mut m, left, _) = two();
+        user(&mut m, Action::WebNew { axis: Axis::Right });
+        let page = m.focused.unwrap();
+        user(&mut m, Action::Leave);
+        moves(&mut m, Some(page));
+        assert_eq!((m.stage(), m.drawn_panes().contains(&page)), (Some(page), false));
+        assert!(m.seen(page) && m.web_drawn(page) && m.web_paints(page));
+        assert_eq!((m.keyboard_web(), m.stage_keys()), (Some(page), true));
+        user(&mut m, Action::WebAddressEdit { pane: page });
+        assert_eq!((m.field().map(|f| f.0), m.stage_keys()), (Some("address"), true));
+        // Another workspace in front: it paints on, and is on show, not used behind.
+        user(&mut m, Action::Leave);
+        user(&mut m, Action::WorkbookNew { uid: "00000000000000bb".into() });
+        assert!(m.seen(page) && m.web_paints(page) && !m.seen(left));
+        assert_eq!(m.keyboard_web(), None);
     }
 
     #[test]

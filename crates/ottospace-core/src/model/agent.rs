@@ -122,7 +122,7 @@ impl Model {
 
     /// Whether web pane `pane` is drawn, or recorded as if it were.
     pub fn web_drawn(&self, pane: PaneId) -> bool {
-        self.drawn_panes().contains(&pane) || self.recordings.contains_key(&pane)
+        self.seen(pane) || self.recordings.contains_key(&pane)
     }
 
     /// Whether web pane `pane`'s page is live (Chromium paints it, it takes input): drawn, or in use
@@ -134,7 +134,8 @@ impl Model {
     /// The pages tasks use off show, for the status bar: each pane and its tasks, the last used first.
     pub fn pages_behind(&self) -> Vec<(PaneId, Vec<TaskId>)> {
         let shown = self.shown_panes();
-        let mut uses: Vec<_> = self.agent.using.iter().filter(|((pane, _), _)| !shown.contains(pane)).collect();
+        let on_show = |pane| shown.contains(pane) || self.stage() == Some(*pane);
+        let mut uses: Vec<_> = self.agent.using.iter().filter(|((pane, _), _)| !on_show(pane)).collect();
         uses.sort_by_key(|(_, last)| std::cmp::Reverse(last.at));
         let mut behind: Vec<(PaneId, Vec<TaskId>)> = Vec::new();
         for ((pane, task), _) in uses {

@@ -5333,10 +5333,13 @@ fn check_members(m: &Model) -> Result<(), String> {
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
     ensure!(m.any_project() == !m.project_names().is_empty(), "the box offers projects and lists none, or the reverse");
-    // A pane on the rail's display is a terminal or a conversation, on show in its workspace, never drawn twice.
+    // A pane on the rail's display is a terminal, a conversation or a page, on show in its workspace, never drawn twice.
     if let Some(id) = m.stage() {
         let kind = m.pane(id).map(|pane| &pane.kind);
-        ensure!(matches!(kind, Some(Kind::Terminal | Kind::Conversation { .. })), "{kind:?} on the rail's display");
+        let page = matches!(kind, Some(Kind::Web { .. } | Kind::WebTools { .. }));
+        let takes = page || matches!(kind, Some(Kind::Terminal | Kind::Conversation { .. }));
+        ensure!(takes, "{kind:?} on the rail's display");
+        ensure!(m.seen(id) && (!page || m.web_paints(id)), "page {id} is there and does not paint");
         ensure!(!m.stacked_behind(id) && !m.drawn_panes().contains(&id), "pane {id} is there and here");
         ensure!(m.features.on(crate::features::Feature::SideRail), "pane {id} is there with no rail");
         ensure!(m.zen.as_ref().is_none_or(|zen| zen.pane != id), "zen shows pane {id} there");
