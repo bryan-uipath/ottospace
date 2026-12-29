@@ -943,7 +943,14 @@ mod tests {
         m.update(Action::ComposeAside);
         m.update(Action::OpenCompose { text: String::new() });
         assert_eq!(shown(&m), ["Tea time", "canvas", "claude-opus-5-5"]);
-        assert!(m.refusal(&Action::ComposeSubmit { open: true }, Origin::Socket).is_some());
+        for act in [
+            Action::ComposeSubmit { open: true },
+            Action::FieldEdit { edit: Edit::Insert("and mine".into()) },
+            Action::ComposePick { mark: '>', name: Some("canvas".into()) },
+            Action::OpenCompose { text: "mine".into() },
+        ] {
+            assert_eq!(m.refusal(&act, Origin::Socket), Some(applets::MAKERS_ALONE), "{act:?}");
+        }
         let made = m.update(Action::ComposeSubmit { open: true });
         let make = Make {
             start: Start::Words { words: "a timer in #fff, $5 a cup, p1\nand a bell".into() },

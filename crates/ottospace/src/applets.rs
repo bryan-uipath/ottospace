@@ -535,6 +535,7 @@ impl Workspace {
                 .left_0()
                 .mb_1()
                 .occlude()
+                .text_color(rgb(theme::TEXT))
                 .rounded(px(theme::SPACE_1_5))
                 .shadow(crate::dialog::shadow())
                 .child(field),

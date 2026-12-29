@@ -9939,6 +9939,8 @@ impl Model {
             Action::ComposePen => Some(capture::USERS_ALONE),
             // Nor types in, files or closes the user's quick note: its pills are the user's to keep.
             action if self.quick.is_some() && self.drafts(action) => Some(quick::QUICK_USERS),
+            // Nor a new app's: its words, place and model are what the user's ↵ builds.
+            action if self.compose_applet.is_some() && self.drafts(action) => Some(crate::applets::MAKERS_ALONE),
             Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
             Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
@@ -9998,10 +10000,6 @@ impl Model {
                         || self.closes_talk_pane(action)) =>
             {
                 Some(spaces::CHAT_TYPING)
-            }
-            // Nor makes an app.
-            Action::ComposeSubmit { .. } | Action::ComposeEnter if self.compose_applet.is_some() => {
-                Some(crate::applets::MAKERS_ALONE)
             }
             // Nor sends the user's comments by the box they are in.
             Action::ComposeSubmit { .. } | Action::ComposeEnter
