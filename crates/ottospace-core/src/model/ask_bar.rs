@@ -217,7 +217,7 @@ impl AskBar {
 }
 
 /// An ask sent to the dispatcher: its id, and the words and context its answer is checked against.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Asked {
     pub(crate) id: u64,
     pub(super) words: String,
@@ -227,6 +227,10 @@ pub(crate) struct Asked {
     voice: bool,
     /// The last local match done while it waited, ms after it was sent.
     here: Option<(String, u64)>,
+    /// What it looked up so far (`AskBarLooked`): shown while it answers, whose own then stand.
+    looks: dispatch::Looks,
+    /// The user opened one of them: what it comes to shows as long as if opened then (`AskBar::read`).
+    opened: bool,
 }
 
 /// What Ask's card shows now (`Model::ask_step`), one step of an ask at a time.
@@ -497,6 +501,7 @@ impl Model {
                 Some(USERS_ALONE)
             }
             Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
             | Action::AskTodoWritten { .. }
@@ -536,6 +541,11 @@ impl Model {
                 (self.here_load, self.here_settings) = ((cpu, memory), settings);
             }
             Action::AskBarSubmit { text } => self.ask_bar_submit(text, false, effects),
+            Action::AskBarLooked { id, looks } => {
+                if let Some(asked) = self.ask_bar.as_mut().and_then(|bar| bar.asked.as_mut()).filter(|a| a.id == id) {
+                    asked.looks = looks;
+                }
+            }
             Action::AskBarRouted { id, answer, given } => self.ask_bar_routed(id, answer, &given, effects),
             Action::AskBarConfirm => self.ask_bar_confirm(effects),
             Action::AskBarKey { enter, chord } => self.ask_bar_key(enter, chord, effects),
@@ -544,7 +554,9 @@ impl Model {
             Action::RunFold { task, run } => self.run_fold(task, run),
             Action::AskBarRead { ask } => {
                 let now = self.now;
-                if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask && bar.life_ms().is_some()) {
+                if let Some(asked) = self.ask_bar.as_mut().and_then(|bar| bar.asked.as_mut()).filter(|a| a.id == ask) {
+                    asked.opened = true;
+                } else if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask && bar.life_ms().is_some()) {
                     bar.read = true;
                     let more = bar.life_ms();
                     // Under the pointer its time stands still: `left` is what it goes on with.
@@ -827,7 +839,7 @@ impl Model {
         effects.push(Effect::AskDispatch { id, words: words.clone(), context: context.clone() });
         // Said by voice, it comes here with no action of the card's own: its pointer kept too.
         let over = self.ask_pointed();
-        let asked = Some(Asked { id, words, context, since, voice, here: None });
+        let asked = Some(Asked { id, words, context, since, voice, ..Asked::default() });
         self.ask_bar = Some(AskBar { asked, over, ..AskBar::default() });
     }
 
@@ -985,8 +997,21 @@ impl Model {
             },
         };
         let (heard, at, context, ask) = (Some(asked.words), asked.since, asked.context, Some(ask));
-        self.ask_bar =
-            Some(AskBar { said, proposal, offered, heard, id, at, to, context, choices, ask, ..AskBar::default() });
+        let read = asked.opened;
+        self.ask_bar = Some(AskBar {
+            said,
+            proposal,
+            offered,
+            heard,
+            id,
+            at,
+            to,
+            context,
+            choices,
+            ask,
+            read,
+            ..AskBar::default()
+        });
     }
 
     /// What is kept of an ask as its answer comes: what it was told and what it said, nothing done yet.
@@ -1097,9 +1122,7 @@ impl Model {
 
     #[cfg(test)]
     pub(crate) fn ask_bar_carry_for_test(&mut self, decision: Decision, effects: &mut Vec<Effect>) -> String {
-        let context = Context::default();
-        let asked = Asked { id: 0, words: String::new(), context, since: 0, voice: false, here: None };
-        let ask = self.ask_record(&asked, &Given::default(), None);
+        let ask = self.ask_record(&Asked::default(), &Given::default(), None);
         self.ask_bar_carry(decision, (0, 0, ask), By::Yours, effects).0
     }
 
@@ -1228,8 +1251,7 @@ impl Model {
     fn ask_not_kept(&mut self, ask: u64, text: &str, said: String, why: String, effects: &mut Vec<Effect>) {
         // Kept without the dispatcher, it has no record yet: with one it can be made a task.
         let words = self.ask_bar.as_ref().and_then(|bar| bar.heard.clone()).unwrap_or_default();
-        let context = Context::default();
-        let asked = Asked { id: ask, words, context, since: self.now, voice: false, here: None };
+        let asked = Asked { id: ask, words, since: self.now, ..Asked::default() };
         let record = self.ask_record(&asked, &Given::default(), None);
         // One that waits for an earlier ask's answer goes with that answer: not a place to keep them.
         if let Some(bar) = self.ask_bar.as_mut().filter(|bar| bar.id == ask && bar.asked.is_none()) {
@@ -1596,6 +1618,8 @@ impl Model {
             }
             Step::Asking { words, secs, said } => {
                 let mut s = slip("asking", "Asking", Some(words));
+                // The ask its answer will be of: a line opened now is open then, and no other ask's is.
+                s.id = bar.asked.as_ref().map_or(bar.id, |asked| asked.id);
                 s.time = if secs > 0 { format!("{secs} s") } else { String::new() };
                 s.line = Some(said.unwrap_or("Asking the dispatcher…").into());
                 // As it listened: the card keeps its height.
@@ -1603,6 +1627,11 @@ impl Model {
                 s.replies = context.and_then(|context| context.before.as_ref()).map(|(_, said)| said.clone());
                 s.about = context.filter(|_| s.replies.is_none()).and_then(|context| self.ask_about(context));
                 s.steps = vec![S::new("Heard", StepState::Done), S::new("Decides", StepState::On)];
+                s.lines = bar
+                    .asked
+                    .as_ref()
+                    .map(|asked| super::dispatch_rows::look_lines(&asked.looks, "", false))
+                    .unwrap_or_default();
                 s
             }
             Step::Proposal { words, decision } => {
@@ -1965,7 +1994,7 @@ mod tests {
     #[test]
     fn an_answer_is_never_timed_before_its_look_ups() {
         let m = Model::default();
-        let asked = Asked { id: 0, words: "x".into(), context: m.ask_context(), since: 0, voice: false, here: None };
+        let asked = Asked { words: "x".into(), context: m.ask_context(), ..Asked::default() };
         let ask = m.ask_record(&asked, &Given { ms: 2_300, ..given() }, None);
         assert_eq!((ask.took, ask.done), (2_300, 2_300));
         assert_eq!(m.ask_record(&asked, &given(), None).took, 0);
@@ -3044,6 +3073,45 @@ mod tests {
                 assert!(held && !filed, "{words}, behind: {behind}");
             }
         }
+    }
+
+    /// Its look-ups are on the card as they come, before any answer; then the answer's own stand in their place,
+    /// by the same names: one opened stays open, and the card longer.
+    #[test]
+    fn look_ups_show_while_the_dispatcher_answers() {
+        let mut m = with_task();
+        submit(&mut m, "tell it to hurry");
+        let brief = || Sought::Brief { task: 1, name: "Rebase it".into() };
+        let mut looks = dispatch::Looks::default();
+        looks.found.push(dispatch::Look::new(Sought::Found { task: 1, name: "Rebase it".into() }, 0, "its text"));
+        looks.add(Sought::Tasks { found: 1, left: 0 }, 300, "its text");
+        let looked = |m: &mut Model, id: u64, looks: &dispatch::Looks, origin: Origin| {
+            m.update(Action::AskBarLooked { id, looks: looks.clone() }.sent_by(origin));
+        };
+        looked(&mut m, 1, &looks, Origin::System);
+        // Another ask's, and one no shell sent.
+        looks.add(brief(), 400, "its text");
+        looked(&mut m, 9, &looks, Origin::System);
+        looked(&mut m, 1, &looks, Origin::Socket);
+        assert_eq!(slip(&m).lines.len(), 2);
+        looked(&mut m, 1, &looks, Origin::System);
+        let card = slip(&m);
+        let named = |card: &crate::chat_page::AskSlip| -> Vec<(String, String)> {
+            card.lines.iter().filter_map(|line| Some((line.name.clone()?, line.text.clone()))).collect()
+        };
+        let texts: Vec<String> = named(&card).into_iter().map(|(_, text)| text).collect();
+        assert_eq!((card.step, card.id), ("asking", 1));
+        assert_eq!(texts, ["Found Rebase it", "Listed the tasks", "Read the brief of Rebase it"]);
+        assert!(card.lines.iter().all(|line| line.body.is_some()));
+        // A router started anew has looked nothing up.
+        looked(&mut m, 1, &dispatch::Looks { list: Vec::new(), ..looks.clone() }, Origin::System);
+        assert_eq!(slip(&m).lines.len(), 1);
+        m.update(Action::AskBarRead { ask: 1 }.sent_by(Origin::User));
+        let answer = Ok(r#"{"do":"message","task":1,"text":"Hurry up."}"#.into());
+        m.update(Action::AskBarRouted { id: 1, answer, given: Given { looks, ..given() } }.sent_by(Origin::System));
+        let done = slip(&m);
+        assert_eq!((done.id, named(&done)), (1, named(&card)));
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.read), "a line of it is open");
     }
 
     /// However many times it asks back, and whatever an answer to it looks like; a place it cannot file in

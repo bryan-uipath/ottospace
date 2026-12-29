@@ -430,12 +430,13 @@
     for (const step of list) steps.appendChild(el("span", step.state, step.name));
     return steps;
   }
-  // What happened (`board::Line`), in order: a click opens a line to its exact text. Every word is
+  // What happened (`board::Line`), in order: a click opens a line, to its exact text or to plain words with that
+  // one click further (`raw`). Every word is
   // text, never markup: a model's or another person's. `lineOpen`: those open, by name.
   const lineOpen = new Set();
   function lineList(lines, name, control) {
     const list = el("div", "posts lines");
-    lines.forEach((l, n) => list.appendChild(line(l, name + ":" + n, control(n))));
+    lines.forEach((l, n) => list.appendChild(line(l, name + ":" + (l.name ?? n), control(n))));
     return list;
   }
   function line(l, name, control) {
@@ -454,11 +455,19 @@
     }
     if (l.body != null) d.appendChild(el("pre", null, l.body));
     if (l.left != null) d.appendChild(el("div", "left", l.left));
+    // Its exact words, fence and all, said to be so.
+    if (l.raw != null) {
+      const r = d.appendChild(el("details", "raw"));
+      r.dataset.line = name + ":raw";
+      r.open = lineOpen.has(r.dataset.line);
+      r.appendChild(ctl(el("summary", null, "Exact text the dispatcher was given"), control + ":raw"));
+      r.appendChild(el("pre", null, l.raw));
+    }
     return d;
   }
   // A click on a line's head: its <details> opens after this, and is so when drawn again. False: none's.
   function lineClick(e) {
-    const s = e.target.closest(".line > summary");
+    const s = e.target.closest(".line > summary, .raw > summary");
     if (!s) return false;
     const d = s.parentElement;
     if (d.classList.contains("flat")) e.preventDefault();
@@ -2304,7 +2313,7 @@
 
   // A line's sneak label, as its click.
   window.chatLine = name => {
-    const at = [...stream.querySelectorAll(".line > summary")].find(s => s.dataset.control === "chat-line:" + name);
+    const at = [...stream.querySelectorAll(".line > summary, .raw > summary")].find(s => s.dataset.control === "chat-line:" + name);
     if (at) at.click();
   };
 

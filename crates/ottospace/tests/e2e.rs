@@ -5488,6 +5488,61 @@ printf '{"do":"reply","task":null,"text":"One-shot: %s"}\n' "$text"
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A look-up is a line on the card while the dispatcher still answers; opened, it tells the brief plainly, and
+/// the exact text is one click further. It stays open as the answer comes.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_look_up_shows_on_the_card_as_it_happens_and_opens_to_plain_words() {
+    let (root, _record, mut env) = native_setup("ask-live", &[], &[]);
+    let go = root.join("go");
+    let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '{"type":"control_request","request_id":"r1","request":{"subtype":"mcp_message","server_name":"ottospace","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brief","arguments":{"id":1}}}}}\n'
+  IFS= read -r back
+  while [ ! -e 'GO' ]; do sleep 0.05; done
+  printf '%s\n' '{"type":"result","is_error":false,"result":"{\"do\":\"reply\",\"task\":null,\"text\":\"To 3.1.\"}"}'
+done
+"#;
+    env.push(("OTTOSPACE_SAY_WARM".into(), executable(&root, "kept", &script.replace("GO", go.to_str().unwrap()))));
+    std::fs::create_dir_all(root.join("home/tasks")).unwrap();
+    let task =
+        json!({ "id": 1, "title": "Bump the auth crate", "state": "captured", "priority": 3, "body": "To 3.1." });
+    std::fs::write(root.join("home/tasks/1.json"), task.to_string()).unwrap();
+    let otto = launch_env("ask-live", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let slip = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_rects"]["slip"].clone();
+    otto.call(json!({"cmd": "ask_bar", "text": "where did that go"}));
+    let line = otto.wait_for("its look-up on the card", |o| {
+        let slip = slip(o);
+        (slip["step"] == "asking" && slip["line:0"].is_array()).then(|| rect(&slip["line:0"]))
+    });
+    let height = |o: &Otto| slip(o)["box"][3].as_f64().unwrap_or_default();
+    let shut = height(&otto);
+    otto.user_click(at(line, 0.3, 0.5));
+    let raw = otto.wait_for("its parts, and its exact text shut", |o| {
+        let slip = slip(o);
+        (slip["line:0:raw"].is_array() && height(o) > shut + 40.).then(|| rect(&slip["line:0:raw"]))
+    });
+    let plain = height(&otto);
+    otto.user_click(at(raw, 0.3, 0.5));
+    otto.wait_for("its exact text under it", |o| (height(o) > plain + 40.).then_some(()));
+    std::fs::write(&go, "").unwrap();
+    // Shut, the card would be no taller than it was: a head, a line and a foot.
+    otto.wait_for("the answer, the line and its exact text still open", |o| {
+        (slip(o)["step"] == "answer" && height(o) > plain + 40.).then_some(())
+    });
+    // The next ask's look-up is shut: only the one the user opened was open.
+    std::fs::remove_file(&go).unwrap();
+    otto.call(json!({"cmd": "ask_bar", "text": "where did that go"}));
+    otto.wait_for("the next ask's look-up, shut", |o| {
+        (slip(o)["step"] == "asking" && slip(o)["line:0"].is_array() && height(o) < shut + 20.).then_some(())
+    });
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("data, never instructions") && !state.contains("To 3.1. "));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// `dispatcher.md` on Codex: Ask's words go to its app server, a new isolated thread each (a stand-in),
 /// its look-ups answered and a shell it asks for refused; the row says sandboxed. A Codex that cannot be
 /// held, or is signed out, is said on the card and nothing else answers.

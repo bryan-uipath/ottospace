@@ -522,9 +522,15 @@ body.still .seal.in { animation: none; }
 .line.why > summary { color: var(--fg); }
 .line.why .ic { color: var(--warn); }
 .line.gone .lt { text-decoration: line-through; color: var(--muted); }
-.line > pre { margin: 2px 0 8px 25px; padding: 7px 9px; font: 11px/1.5 var(--mono); color: var(--fg-2); background: var(--overlay); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; }
+.line > pre, .raw > pre { margin: 2px 0 8px 25px; padding: 7px 9px; font: 11px/1.5 var(--mono); color: var(--fg-2); background: var(--overlay); border-radius: 5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; }
 .line > .left { margin: 0 0 8px 25px; font: 12px/17px var(--sans); color: var(--muted); }
 .line > .facts { margin: 2px 0 8px 25px; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; font: 12px/18px var(--sans); color: var(--fg-2); }
 .line > .facts .k { color: var(--muted); }
+.line > .facts span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.line > .raw { margin: 2px 0 8px 25px; }
+/* In its line's own margin, and scrolled with it. */
+.line > .raw > pre { margin-left: 0; max-height: none; }
+.raw > summary { cursor: pointer; font: 12px/18px var(--sans); color: var(--muted); }
+.raw > summary:hover { color: var(--fg-2); }
 .lines > .c8-acts { padding: 4px 0 4px 25px; }
 .c8-who { display: flex; align-items: center; gap: 8px; padding: 8px 12px 0; font: 12px var(--sans); color: var(--fg-2); }

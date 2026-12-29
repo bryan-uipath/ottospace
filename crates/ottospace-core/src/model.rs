@@ -3568,6 +3568,12 @@ pub enum Action {
         answer: Result<String, String>,
         given: crate::dispatch::Given,
     },
+    /// All the dispatcher looked up for ask `id` so far, or was given: shown while it answers
+    /// (`AskBarRouted` has them in the end). Only the shell's.
+    AskBarLooked {
+        id: u64,
+        looks: crate::dispatch::Looks,
+    },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
     /// ↵ or Esc on Ask's panel in ottospace, or ⌘↵ (`chord`) from any app (`Model::ask_keys`): ↵
@@ -5082,6 +5088,7 @@ impl Action {
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -5523,6 +5530,7 @@ impl Action {
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -13686,6 +13694,7 @@ impl Model {
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -20002,6 +20011,7 @@ mod tests {
         Action::HereLoad { .. },
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
+        Action::AskBarLooked { .. },
         Action::AskBarConfirm,
         Action::AskBarKey { .. },
         Action::AskBarAnswer { .. },
@@ -20835,6 +20845,7 @@ mod tests {
             Action::HereLoad { cpu: Some(95), memory: None, settings: Default::default() },
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
+            Action::AskBarLooked { id: 1, looks: Default::default() },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
             Action::AskBarAnswer { ask: 1, send: true },
@@ -22256,6 +22267,7 @@ mod tests {
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
+                    | Action::AskBarLooked { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
@@ -33834,6 +33846,7 @@ mod tests {
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
+                    | Action::AskBarLooked { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }

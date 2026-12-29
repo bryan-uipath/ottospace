@@ -108,11 +108,15 @@ pub struct Look {
     pub at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Exact>,
+    /// A part's own lines are set in (`lookup_brief`): its parts can be told apart. One kept by an older
+    /// version was not, so it is shown as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub set_in: bool,
 }
 
 impl Look {
-    pub(crate) fn new(sought: Sought, at: u64, said: &str) -> Self {
-        Look { sought, at, said: Some(Exact::told(said, LOOK_MOST)) }
+    pub fn new(sought: Sought, at: u64, said: &str) -> Self {
+        Look { sought, at, said: Some(Exact::told(said, LOOK_MOST)), set_in: true }
     }
 }
 

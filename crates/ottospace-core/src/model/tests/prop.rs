@@ -3863,7 +3863,12 @@ const MAKERS: &[Make] = &[
                 // Sometimes a brief was found for it: held, whatever it says.
                 let name = g.text();
                 let sought = crate::dispatch::Sought::Found { task, name };
-                given.looks.found.extend(g.rng.coin().then_some(crate::dispatch::Look { sought, at: 0, said: None }));
+                given.looks.found.extend(g.rng.coin().then_some(crate::dispatch::Look {
+                    sought,
+                    at: 0,
+                    said: None,
+                    set_in: true,
+                }));
                 given
             },
             answer: match g.rng.below(8) {
@@ -3879,6 +3884,16 @@ const MAKERS: &[Make] = &[
                 _ => Ok("prose".into()),
             },
         }
+    },
+    |g| {
+        let id = g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).map_or(1, |asked| asked.id);
+        let (task, name) = (g.task(), g.text());
+        let sought = match g.rng.coin() {
+            true => crate::dispatch::Sought::Found { task, name },
+            false => crate::dispatch::Sought::Brief { task, name },
+        };
+        let list = vec![crate::dispatch::Look { sought, at: 0, said: None, set_in: g.rng.coin() }];
+        Action::AskBarLooked { id, looks: crate::dispatch::Looks { list, ..Default::default() } }
     },
     |_| Action::AskBarConfirm,
     |g| Action::AskBarKey { enter: g.rng.coin(), chord: g.rng.coin() },
@@ -11832,6 +11847,8 @@ fn code(sent: &Envelope) -> String {
         ("said", "WorkerSays"),
         ("found", "crate::dispatch"),
         ("sought", "crate::dispatch::Sought"),
+        ("looks", "crate::dispatch"),
+        ("list", "crate::dispatch"),
         ("runners", "RunnerId"),
         ("runner", "Group"),
         ("scope", "Scope"),
@@ -13485,6 +13502,42 @@ fn a_snoozed_tasks_conversation_focused_is_in_front_again() {
         Action::ComposeEnter.sent_by(Origin::User),
         Action::TaskAwait { id: 1, until: None }.sent_by(Origin::User),
         Action::Focus { pane: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// Seed 203, with `AskBarLooked`'s maker: Done taken back while a member's agent still stopped, its worktree
+/// went once the agent did.
+#[test]
+fn seed_203_a_done_taken_back_keeps_a_members_worktree() {
+    let path = "/w/app/steady-badger-claude".to_string();
+    let app = |worktrees| Repo { name: "app".into(), path: "/code/app".into(), branch: Some("main".into()), worktrees };
+    let branch = Some("steady-badger-claude".into());
+    let made = app(vec![Worktree { name: "app".into(), path: path.clone(), branch, locked: false }]);
+    let dirs = RepoDirs { dirs: vec![], fixed: false, worktrees: Some("/w".into()), clone: None };
+    replay(&[
+        Action::SetRepoDirs { dirs }.sent_by(Origin::User),
+        Action::SetRepos { repos: vec![app(vec![])] }.sent_by(Origin::User),
+        restore_tasks(
+            r#"[{"id":1,"title":"host","state":"triaged","priority":2,"repo":"/code/app","board":{"answered":false,
+            "began":0,"ended":null,"members":[{"name":"claude","seat":"making","spent":0},{"name":"codex","seat":"making",
+            "spent":0}],"no_builds":false,"phase":"filed","posts":[],"shared":false}}]"#,
+            0,
+        )
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: "/code/app".into(),
+            path: path.clone(),
+            asked: path,
+            fresh: true,
+            repos: vec![made],
+        }
+        .sent_by(Origin::User),
+        Action::TaskDoneAsked { id: 1, running: vec![] }.sent_by(Origin::User),
+        Action::TaskSetState { id: 1, state: State::Stale }.sent_by(Origin::User),
+        Action::AgentExited { task: Subject::Task(2) }.sent_by(Origin::User),
     ])
     .unwrap();
 }
