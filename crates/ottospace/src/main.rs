@@ -14469,7 +14469,7 @@ mod tests {
     /// them (see `AGENTS.md`).
     #[test]
     fn the_socket_reference_covers_every_request() {
-        const TESTS_ONLY: [&str; 38] = [
+        const TESTS_ONLY: [&str; 39] = [
             "desktop_fixture",
             "capture_start",
             "bug_start",
@@ -14508,6 +14508,7 @@ mod tests {
             "app_activated",
             "side_rail",
             "ask_bar",
+            "ask_front",
         ];
         // As a word: `pane_record_start` is not `record_start`.
         let word = |text: &str, name: &str| {
