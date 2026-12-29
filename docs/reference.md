@@ -2536,7 +2536,8 @@ Without it only public ones clone. No `gh` there: nothing is offered. A sign-in 
 still counts as one: `gh auth login` there.
 
 **+ Add repo…** on a machine set up, also in its menu (⋯), lists this Mac's repositories on GitHub, those whose
-name a folder shared there has marked ✓: ↵ on one says so and clones nothing. Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
+name a folder shared there has marked ✓: ↵ on one says so, and ↵ again
+asks for it all the same (its folder is another owner's, say, or was deleted). Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
 The machine's row then shows how far it is, the command run there and git's last line, then what was cloned. Another added meanwhile waits its turn under it, × to
 take it off. The machine clones each
 into `~/workspace` (none there: its home folder), by its own `gh` where that is signed in, else a public one by `git`,

@@ -236,12 +236,14 @@ pub struct Dialog {
     pub selected: usize,
     pub said: Option<String>,
     pub make_dir: Option<String>,
+    /// The one said to have a folder of its name there: chosen again, it is asked for all the same.
+    pub warned: Option<Remote>,
 }
 
 impl Dialog {
     pub fn new(provider: Provider) -> Dialog {
         let query = Field::new("", crate::model::MAX_FILTER);
-        Dialog { provider, on: None, offers: Vec::new(), query, selected: 0, said: None, make_dir: None }
+        Dialog { provider, on: None, offers: Vec::new(), query, selected: 0, said: None, make_dir: None, warned: None }
     }
 
     /// Its rows: the repository the line names, if it names one.

@@ -274,6 +274,7 @@ impl Hosts {
         let ssh = |of: &BTreeMap<String, Provider>, id: &HostId| of.get(&id.provider).map(|p| p.ssh.clone());
         self.connecting = self.connecting.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.signed.retain(|id, _| ssh(was, id) == ssh(now, id));
+        self.cloned = self.cloned.take().filter(|(id, _)| ssh(was, id) == ssh(now, id));
         self.vars = self.vars.take().filter(|v| ssh(was, &v.host) == ssh(now, &v.host));
         // The one on its way ends as it began; none waiting is sent to another machine.
         if self.cloning.as_ref().is_some_and(|id| ssh(was, id) != ssh(now, id)) {
@@ -298,13 +299,6 @@ impl Hosts {
         match &mut self.unclonable {
             Some((at, said)) if *at == host => *said += &format!("\n{line}"),
             said => *said = Some((host, line)),
-        }
-    }
-
-    pub(crate) fn landed(&mut self, host: HostId, name: String) {
-        match &mut self.cloned {
-            Some((at, names)) if *at == host => names.push(name),
-            cloned => *cloned = Some((host, vec![name])),
         }
     }
 

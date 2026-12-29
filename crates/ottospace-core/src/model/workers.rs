@@ -198,7 +198,10 @@ impl Model {
                 let at = self.clone_at();
                 let name = self.hosts.clones.first().map_or(String::new(), |r| r.name.clone());
                 match &result {
-                    Ok(()) => self.hosts.landed(host.clone(), name),
+                    // Its worker removed meanwhile: no row of its to say it on.
+                    Ok(()) if self.host_worker(&host).is_none() => {}
+                    // Another machine's went as this one's first began.
+                    Ok(()) => self.hosts.cloned.get_or_insert_with(|| (host.clone(), Vec::new())).1.push(name),
                     Err(why) => self.hosts.not_cloned(host.clone(), &name, why),
                 }
                 // Whether it can still clone is asked with none on its way.
@@ -857,6 +860,7 @@ impl Model {
         let Some(host) = &dialog.on else { return named.into_iter().map(|r| (r, Standing::New)).collect() };
         let clones: &[_] = if self.hosts.cloning.as_ref() == Some(host) { &self.hosts.clones } else { &[] };
         let worker = self.host_worker(host);
+        let landed = self.hosts.cloned.as_ref().filter(|(at, _)| at == host).map(|(_, names)| names);
         let typed = dialog.query.text().trim().to_lowercase();
         // The named first: ↵ on a whole `octo/app` is never `octo/app-web`.
         let mut rows = dialog.offers.clone();
@@ -866,7 +870,10 @@ impl Model {
         let standing = |r: &crate::clone::Remote| match clones.iter().position(|c| c.is(r)) {
             Some(0) => Standing::Cloning,
             Some(_) => Standing::Waiting,
-            None if worker.is_some_and(|w| w.shares(&r.name)) => Standing::There,
+            // Just cloned: there before its worker's list says so.
+            None if worker.is_some_and(|w| w.shares(&r.name)) || landed.is_some_and(|l| l.contains(&r.name)) => {
+                Standing::There
+            }
             None => Standing::New,
         };
         named.into_iter().chain(rows).map(|r| (standing(&r), r)).map(|(standing, r)| (r, standing)).collect()
@@ -887,8 +894,8 @@ impl Model {
     }
 
     /// ↵ in the clone dialog for `host`: cloned there, or after those on their way, and the dialog closes: the
-    /// machine's row shows it. One waiting is taken off, the dialog open. One marked there is not asked for: the
-    /// worker never clones over a folder of its name.
+    /// machine's row shows it. One waiting is taken off, the dialog open. One marked there warns first: a folder of its
+    /// name may be another owner's, or gone. Chosen again it is asked for: the worker never clones over one.
     pub(super) fn host_clone(
         &mut self,
         host: HostId,
@@ -898,9 +905,11 @@ impl Model {
     ) {
         match standing {
             Standing::Cloning => {}
-            Standing::There => {
+            Standing::There if self.clone.as_ref().is_some_and(|d| d.warned.as_ref() != Some(&remote)) => {
                 if let Some(dialog) = &mut self.clone {
-                    dialog.said = Some(format!("{} is there already: a task there can use it", remote.name));
+                    let (name, slug) = (&remote.name, remote.slug());
+                    let said = format!("A folder named {name} is there already. ↵ again asks for {slug} all the same");
+                    (dialog.said, dialog.warned) = (Some(said), Some(remote));
                 }
                 return;
             }
@@ -1001,6 +1010,8 @@ impl Model {
     fn remove_worker(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
         if let Some(w) = self.workers.iter().find(|w| w.id == worker) {
             effects.push(Effect::WorkerForget(worker));
+            // What landed there is said on its row alone.
+            self.hosts.cloned = self.hosts.cloned.take().filter(|(at, _)| w.host.as_ref() != Some(at));
             // Removed while it is set up again: what comes of that adds it back no more.
             if w.host.is_some() && w.host.as_ref() == self.hosts.connecting.as_ref().map(|(id, _)| id) {
                 self.hosts.connecting = None;
@@ -2609,9 +2620,14 @@ pub(super) mod tests {
         let row = |name: &str, s| (name.to_string(), s);
         use Standing::{Cloning, New, There, Waiting};
         assert_eq!(rows(&m), [row("api", New), row("app", There), row("web", New)]);
-        // One there already: said, nothing asked for.
+        // One there already: said first, asked for all the same the second time.
         assert!(user(&mut m, Action::CloneChoose { index: Some(1) }).is_empty() && m.hosts.cloning.is_none());
-        assert!(m.clone.as_ref().unwrap().said.as_ref().unwrap().starts_with("app is there already"));
+        assert!(m.clone.as_ref().unwrap().said.as_ref().unwrap().starts_with("A folder named app is there"));
+        let again = user(&mut m, Action::CloneChoose { index: Some(1) });
+        assert_eq!(again, [Effect::HostClone { host: id.clone(), remote: repo("app") }]);
+        shell(&mut m, Action::HostCloned { host: id.clone(), result: Err("taken".into()) });
+        user(&mut m, Action::HostClone { host: id.clone() });
+        shell(&mut m, Action::HostOffers { remotes: remotes.clone() });
         // A pick closes the list, one taken off does not: opened again for the next.
         let pick = |m: &mut Model, at| {
             let effects = user(m, Action::CloneChoose { index: Some(at) });
@@ -2657,12 +2673,15 @@ pub(super) mod tests {
         assert_eq!((rows(&m).len(), rows(&m)[at].0.as_str()), (3, "web"), "`other` left the list");
         // Its worker removed: those waiting are not cloned, and it says so.
         m.clone.as_mut().unwrap().query = crate::edit::Field::new("", 100);
+        assert!(pick(&mut m, 0).is_empty(), "just cloned: its worker's list is older");
         assert_eq!(pick(&mut m, 0), [clone("api")]);
+        assert_eq!(m.hosts.cloned, None, "until the next is asked for");
         assert!(pick(&mut m, 2).is_empty());
         m.workers.clear();
         assert!(matches!(shell(&mut m, done(Ok(())))[..], [Effect::Failed { .. }]));
         let why = "web not cloned: that machine cannot clone now";
         assert_eq!((&m.hosts.unclonable, &m.hosts.cloning), (&Some((id.clone(), why.into())), &None));
+        assert_eq!(m.hosts.cloned, None, "no row to say it on");
         // Its provider's SSH leads elsewhere: what waits is not sent there.
         m.workers.push(Worker { host: Some(id.clone()), aliases: Vec::new(), ..atlas() });
         assert_eq!(pick(&mut m, 1), [clone("app")]);
@@ -2672,6 +2691,11 @@ pub(super) mod tests {
         m.update(Action::SettingsRead { text: moved, written: false });
         assert_eq!(m.hosts.clones, [repo("app")]);
         assert!(matches!(shell(&mut m, done(Ok(())))[..], [Effect::Failed { .. }]));
+        // What landed goes with its worker.
+        assert_eq!(m.hosts.cloned, Some((id, vec!["app".into()])));
+        let worker = m.workers[0].id;
+        m.remove_worker(worker, &mut Vec::new());
+        assert_eq!(m.hosts.cloned, None);
     }
 
     #[test]
