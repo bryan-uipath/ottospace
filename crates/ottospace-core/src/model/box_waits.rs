@@ -14,25 +14,30 @@ const NONE_FREE: &str = "no machine can take it now: ↵ puts it in line here";
 /// What ↵ does with the box's line while there is no room for it here.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Waits {
-    /// `5 running here · this would be 2nd in line`.
+    /// `5 running here · this would be 2nd in line`; for a machine it names, `5 running on atlas · ..`.
     pub line: String,
     /// The machine that would start it now, by its name.
     pub on: Option<String>,
 }
 
 impl BoxRead<'_> {
-    /// None: ↵ starts it here at once, or starts nothing now.
+    /// None: ↵ starts it at once, or starts nothing now.
     pub fn waits(&self) -> Option<Waits> {
-        let starts = self.compose_plan()?.starts && self.compose_picked.when == Clock::Now && !self.box_sends();
-        if !starts || !self.no_room() {
+        let starts = self.compose_plan()?.starts && self.compose_picked.when == Clock::Now;
+        let on = self.draft.as_ref().and_then(|draft| self.box_machine(draft)).map(|worker| worker.id);
+        // A machine it names that is gone: refused, not this Mac.
+        if !starts || (self.box_sends() && on.is_none()) || !self.no_room_on(on) {
             return None;
         }
         let priority = self.draft.as_ref()?.priority.unwrap_or(crate::tasks::default_priority());
-        let line = self.room_line();
+        let line = self.room_line(on);
         let before = line.iter().filter_map(|id| self.tasks.get(*id)).filter(|task| task.priority <= priority);
         let place = Model::nth_in_line(before.count() + 1);
-        let line = format!("{} running here · this would be {place}", self.running_here());
-        Some(Waits { line, on: self.spare().map(|(worker, _)| worker.name.clone()) })
+        let here = if on.is_none() { " here" } else { "" };
+        let line = format!("{}{here} · this would be {place}", self.running_on(on));
+        // The machine the user named: no other in its place.
+        let spare = if on.is_none() { self.spare() } else { None };
+        Some(Waits { line, on: spare.map(|(worker, _)| worker.name.clone()) })
     }
 
     /// The machine to offer, and the box's repository (none: its home, all of the machine given): online, with that
@@ -78,7 +83,8 @@ impl Model {
     pub(super) fn there_or_enter(&self) -> Action {
         // ↵ answers a capture's "Discard?".
         let asked = self.capture.as_ref().is_some_and(|draft| draft.asked);
-        let waits = self.box_machines() && !asked && self.enter() == Enter::Add && self.box_read().waits().is_some();
+        let waits = self.box_machines() && !asked && self.enter() == Enter::Add && !self.box_sends();
+        let waits = waits && self.box_read().waits().is_some();
         if waits { Action::ComposeThere } else { Action::ComposeEnter }
     }
 
@@ -179,7 +185,7 @@ mod tests {
         // As it then is.
         user(&mut m, Action::CloseCompose);
         let (id, _) = enter(&mut m, "x");
-        assert_eq!(m.room_line().iter().position(|of| *of == id), Some(1));
+        assert_eq!(m.room_line(None).iter().position(|of| *of == id), Some(1));
     }
 
     #[test]
@@ -197,11 +203,11 @@ mod tests {
         let sent = newest(&m);
         assert_eq!((sent.machine, sent.alias.as_deref()), (Some(ATLAS), Some("app")));
         assert_eq!((sent.line.as_deref(), sent.title.as_str()), (Some("two >app"), "two"), "as typed");
-        assert!(sent.later.is_none() && m.room_line().is_empty() && !m.composing());
+        assert!(sent.later.is_none() && m.room_line(None).is_empty() && !m.composing());
         assert_eq!(m.running_here(), 1);
         // ↵ still waits.
         let (id, started) = enter(&mut m, "three >app");
-        assert!(started.is_empty() && m.room_line() == [id]);
+        assert!(started.is_empty() && m.room_line(None) == [id]);
     }
 
     #[test]
@@ -291,7 +297,7 @@ mod tests {
         m.workers.clear();
         assert_eq!(offered(&mut m, "two >app"), None);
         user(&mut m, Action::ComposeThere);
-        assert_eq!(m.room_line(), [newest(&m).id]);
+        assert_eq!(m.room_line(None), [newest(&m).id]);
     }
 
     #[test]

@@ -7366,7 +7366,6 @@ struct Shell {
 }
 
 /// A model, the shell's view of it, and every step taken.
-#[derive(Default)]
 struct Run {
     m: Model,
     shell: Shell,
@@ -7385,6 +7384,25 @@ struct Run {
     held: crate::notice::Held,
     /// What the user's last picker choice chose: only an open of it may end a waiting slot (#776).
     chosen: Option<PickItem>,
+}
+
+impl Default for Run {
+    fn default() -> Self {
+        let mut m = Model::default();
+        // Two machines with a line of their own (`room_line`).
+        m.workers_reach.max_running_tasks = [("atlas".to_string(), 1), ("mini".to_string(), 2)].into();
+        Run {
+            m,
+            shell: Default::default(),
+            steps: Default::default(),
+            before_removal: Default::default(),
+            live: Default::default(),
+            sparse: Default::default(),
+            drawn_before: Default::default(),
+            held: Default::default(),
+            chosen: Default::default(),
+        }
+    }
 }
 
 /// What the toast shows: the step's line it holds, the settings' line, the editor's note.
@@ -10432,15 +10450,19 @@ impl Run {
                     // What the user asked the dispatcher to start, over the limit: filed for room.
                     let asked = origin == Origin::System
                         && matches!(action, Action::AskRouted { .. })
-                        && !m.room_line().is_empty();
+                        && !m.room_lines().concat().is_empty();
                     ensure!(
                         fired || spent || asked || origin == Origin::User,
                         "{origin:?}'s {action:?} wrote the arms"
                     );
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
-                    // Only the user's own ↵ with a time on the clock arms one more.
+                    // Only the user's own ↵ with a time on the clock arms one more, or Start on a machine at its limit.
                     let files = origin == Origin::User
-                        && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere);
+                        && (matches!(
+                            action,
+                            Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere
+                        ) || (matches!(action, Action::RowMenuChoose { .. })
+                            && m.room_lines().iter().skip(1).any(|line| !line.is_empty())));
                     ensure!(
                         arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"

@@ -1,5 +1,5 @@
 //! Whether a paired machine has room for one more of this Mac's tasks, and which has the most: what Taloplex
-//! goes by where it offers one itself. The user's own `%atlas` is never held to it.
+//! goes by where it offers one itself. The user's own `%atlas` is held to its limit alone (`room`).
 
 use super::{Model, Subject};
 use crate::workers::{Worker, WorkerId};
@@ -26,13 +26,17 @@ impl Model {
             None => NO_ROOM,
             Some(v) => Some(v.cpu.max(v.memory)).filter(|load| !v.on_battery && *load < NO_ROOM)?,
         };
+        (!self.full_on(Some(w.id))).then_some(load)
+    }
+
+    /// The most tasks the user lets it run at once (`workers.max_running_tasks`). 0: no limit.
+    pub(super) fn machine_limit(&self, w: &Worker) -> usize {
         let limits = &self.workers_reach.max_running_tasks;
-        let limit = limits.iter().find(|(name, _)| name.eq_ignore_ascii_case(&w.name)).map_or(0, |(_, most)| *most);
-        (limit == 0 || self.at_work_on(w.id) < limit).then_some(load)
+        limits.iter().find(|(name, _)| name.eq_ignore_ascii_case(&w.name)).map_or(0, |(_, most)| *most)
     }
 
     /// How many agents of this Mac's tasks work or start on `worker`.
-    fn at_work_on(&self, worker: WorkerId) -> usize {
+    pub(super) fn at_work_on(&self, worker: WorkerId) -> usize {
         let starts = |id| self.starting.iter().any(|(of, _)| *of == Subject::Task(id));
         self.worker_tasks(worker).into_iter().filter(|t| self.agent_works(t.id) || starts(t.id)).count()
     }
