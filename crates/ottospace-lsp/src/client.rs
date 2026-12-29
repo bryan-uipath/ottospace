@@ -1,0 +1,496 @@
+//! Our side of the protocol, with no process: what to write for each thing we do, and what each
+//! message read means. Before the server is ready nothing is written but its opening: files opened by
+//! then follow at once when it is. A question waits for `Ready`: only then is a place's count known.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use ottospace_agents::Untrusted;
+use serde_json::{Value, json};
+
+use crate::position::{Encoding, change, position};
+
+/// How much of a server's words is kept.
+const WORDS: usize = 1024;
+
+/// What a server said that the caller acts on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// It answered our opening and has the open files.
+    Ready,
+    /// The answer to the question `id` (`Client::ask`), or why there is none.
+    Answer { id: u64, result: Result<Value, Untrusted> },
+    /// It began long work, by its own words for it ("Indexing"), or with `None` ended the last of it.
+    Working(Option<Untrusted>),
+    /// It cannot be spoken to, e.g. what it wrote is no message, or it refused our opening. It is
+    /// killed; only `Exited` follows.
+    Broken(Untrusted),
+    /// It ended. Always the last.
+    Exited { code: Option<i32>, signal: Option<i32>, stderr: Untrusted },
+}
+
+/// How a server wants an edited file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sync {
+    Never,
+    Whole,
+    Span,
+}
+
+/// What a ready server said of itself.
+#[derive(Clone, Copy, Debug)]
+struct Offers {
+    encoding: Encoding,
+    sync: Sync,
+    /// It takes folders added and removed later.
+    folders: bool,
+}
+
+/// An open file, as the server last had it.
+struct Doc {
+    language: String,
+    version: i64,
+    text: String,
+}
+
+/// What one message led to: `events` for the caller, `replies` for the server.
+#[derive(Debug, Default)]
+pub struct Read {
+    pub events: Vec<Event>,
+    pub replies: Vec<Value>,
+}
+
+/// The id of our opening; questions count up from it.
+const OPENING: u64 = 0;
+
+pub struct Client {
+    folders: Vec<PathBuf>,
+    /// Those the opening named.
+    opened: Vec<PathBuf>,
+    /// By address, so `didOpen`s go in one order.
+    docs: BTreeMap<String, Doc>,
+    /// None until ready.
+    offers: Option<Offers>,
+    last: u64,
+    /// Questions with no answer yet: each has one.
+    waiting: BTreeSet<u64>,
+    /// The question `shutdown`, once stopping.
+    stopping: Option<u64>,
+    /// Long work under way: the server's token for it and its title.
+    work: Vec<(Value, Untrusted)>,
+}
+
+/// No `params` when null: TypeScript's server refuses a `shutdown` that has them so, and runs on.
+fn told(method: &str, params: Value) -> Value {
+    let mut message = json!({ "jsonrpc": "2.0", "method": method });
+    if !params.is_null() {
+        message["params"] = params;
+    }
+    message
+}
+
+fn asked(id: u64, method: &str, params: Value) -> Value {
+    let mut message = told(method, params);
+    message["id"] = id.into();
+    message
+}
+
+/// How much of a hover is kept.
+const HOVER: usize = 16 << 10;
+
+/// A `textDocument/hover` answer's text, in the form we asked for. None: it knows nothing there.
+pub fn hover_text(answer: &Value) -> Option<String> {
+    let mut text = answer["contents"]["value"].as_str()?.trim().to_string();
+    text.truncate(text.floor_char_boundary(HOVER));
+    (!text.is_empty()).then_some(text)
+}
+
+/// `path` as a `file:` address. Bytes not plain in one are escaped, e.g. a space is `%20`.
+pub fn address(path: &Path) -> String {
+    let mut address = String::from("file://");
+    for &byte in path.as_os_str().as_encoded_bytes() {
+        match byte {
+            b'/' | b'-' | b'.' | b'_' | b'~' => address.push(byte.into()),
+            _ if byte.is_ascii_alphanumeric() => address.push(byte.into()),
+            _ => address.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    address
+}
+
+fn folder(path: &Path) -> Value {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    json!({ "uri": address(path), "name": name })
+}
+
+impl Client {
+    pub fn new(folders: Vec<PathBuf>) -> Self {
+        Self {
+            opened: folders.clone(),
+            folders,
+            docs: BTreeMap::new(),
+            offers: None,
+            last: OPENING,
+            waiting: BTreeSet::new(),
+            stopping: None,
+            work: Vec::new(),
+        }
+    }
+
+    /// The first message. `pid`: ours, for a server to end when we are gone. `options`: the server's
+    /// own settings (`Known::options`).
+    pub fn opening(&self, pid: u32, options: Value) -> Value {
+        let folders: Vec<Value> = self.opened.iter().map(|path| folder(path)).collect();
+        let params = json!({
+            "processId": pid,
+            "clientInfo": { "name": "ottospace" },
+            "rootUri": self.opened.first().map(|path| address(path)),
+            "workspaceFolders": folders,
+            "initializationOptions": options,
+            "capabilities": {
+                "general": { "positionEncodings": ["utf-8", "utf-16"] },
+                "window": { "workDoneProgress": true },
+                "workspace": { "workspaceFolders": true },
+                "textDocument": {
+                    "synchronization": {},
+                    // Without it TypeScript's answers in plain text.
+                    "hover": { "contentFormat": ["markdown", "plaintext"] },
+                },
+            },
+        });
+        asked(OPENING, "initialize", params)
+    }
+
+    /// How the server counts characters: for the places in a question and its answer.
+    pub fn encoding(&self) -> Option<Encoding> {
+        self.offers.map(|offers| offers.encoding)
+    }
+
+    /// What it offers, while it may be told things: ready, and not asked to end.
+    fn speaking(&self) -> Option<Offers> {
+        self.offers.filter(|_| self.stopping.is_none())
+    }
+
+    /// `path` is open with `text`: from now on the server reads ours, not the disk's.
+    pub fn open(&mut self, path: &Path, language: &str, text: &str) -> Vec<Value> {
+        let address = address(path);
+        if self.docs.contains_key(&address) {
+            return self.edit(path, text);
+        }
+        let doc = Doc { language: language.into(), version: 1, text: text.into() };
+        let message = did_open(&address, &doc);
+        self.docs.insert(address, doc);
+        self.speaking().map(|_| message).into_iter().collect()
+    }
+
+    /// The open file `path` now reads `text`.
+    pub fn edit(&mut self, path: &Path, text: &str) -> Vec<Value> {
+        let address = address(path);
+        let speaking = self.speaking();
+        let Some(doc) = self.docs.get_mut(&address).filter(|doc| doc.text != text) else { return Vec::new() };
+        let was = std::mem::replace(&mut doc.text, text.into());
+        // Not ready: it opens with this text.
+        let Some(offers) = speaking else { return Vec::new() };
+        doc.version += 1;
+        let changed = match offers.sync {
+            Sync::Never => return Vec::new(),
+            Sync::Whole => json!({ "text": text }),
+            Sync::Span => {
+                let (span, text) = change(&was, text);
+                let place = |byte| {
+                    let at = position(&was, byte, offers.encoding);
+                    json!({ "line": at.line, "character": at.character })
+                };
+                json!({ "range": { "start": place(span.start), "end": place(span.end) }, "text": text })
+            }
+        };
+        let of = json!({ "uri": address, "version": doc.version });
+        vec![told("textDocument/didChange", json!({ "textDocument": of, "contentChanges": [changed] }))]
+    }
+
+    /// `path` is no longer open: the server reads the disk's again.
+    pub fn close(&mut self, path: &Path) -> Vec<Value> {
+        let address = address(path);
+        if self.docs.remove(&address).is_none() || self.speaking().is_none() {
+            return Vec::new();
+        }
+        vec![told("textDocument/didClose", json!({ "textDocument": { "uri": address } }))]
+    }
+
+    /// The folders are now these, e.g. one more worktree of the repository. A server that cannot
+    /// take them later finds a file's project by itself, or not at all.
+    pub fn set_folders(&mut self, folders: Vec<PathBuf>) -> Vec<Value> {
+        let was = std::mem::replace(&mut self.folders, folders);
+        // Not ready: `ready` sends what the opening did not say.
+        if self.speaking().is_none_or(|offers| !offers.folders) {
+            return Vec::new();
+        }
+        folders_changed(&was, &self.folders).into_iter().collect()
+    }
+
+    /// Asks; the answer comes as `Event::Answer` with the id given. None before it is ready and once
+    /// it is asked to end: nothing is asked.
+    pub fn ask(&mut self, method: &str, params: Value) -> Option<(u64, Vec<Value>)> {
+        self.speaking()?;
+        self.last += 1;
+        self.waiting.insert(self.last);
+        Some((self.last, vec![asked(self.last, method, params)]))
+    }
+
+    /// Asks it to end. One not ready has nothing to put away: `None`, end it.
+    pub fn stop(&mut self) -> Option<Vec<Value>> {
+        self.offers?;
+        let Some((id, question)) = self.ask("shutdown", Value::Null) else { return Some(Vec::new()) };
+        self.stopping = Some(id);
+        Some(question)
+    }
+
+    /// Takes one message in.
+    pub fn read(&mut self, message: &Value) -> Read {
+        let id = message.get("id").filter(|id| !id.is_null());
+        let params = &message["params"];
+        match (message["method"].as_str(), id) {
+            (Some(method), Some(id)) => Read { replies: vec![self.reply(id, method, params)], ..Read::default() },
+            (Some("$/progress"), None) => Read { events: self.progress(params), ..Read::default() },
+            (Some(_), None) => Read::default(),
+            (None, id) => match id.and_then(Value::as_u64) {
+                Some(OPENING) if self.offers.is_none() => self.ready(message),
+                Some(id) if !self.waiting.remove(&id) => Read::default(),
+                Some(id) if self.stopping == Some(id) => {
+                    Read { replies: vec![told("exit", Value::Null)], ..Read::default() }
+                }
+                Some(id) => {
+                    let event = Event::Answer { id, result: outcome(message) };
+                    Read { events: vec![event], ..Read::default() }
+                }
+                None => Read::default(),
+            },
+        }
+    }
+
+    /// It answered the opening: what it offers, then all that waited for it.
+    fn ready(&mut self, message: &Value) -> Read {
+        let broken = |why| Read { events: vec![Event::Broken(why)], ..Read::default() };
+        let offers = match outcome(message) {
+            Ok(result) if result["capabilities"].is_object() => Offers::of(&result["capabilities"]),
+            Ok(_) => return broken(Untrusted::new("it does not say what it can do", WORDS)),
+            Err(why) => return broken(why),
+        };
+        self.offers = Some(offers);
+        let mut replies = vec![told("initialized", json!({}))];
+        if offers.folders {
+            replies.extend(folders_changed(&self.opened, &self.folders));
+        }
+        replies.extend(self.docs.iter().map(|(address, doc)| did_open(address, doc)));
+        Read { events: vec![Event::Ready], replies }
+    }
+
+    /// Our answer to its question. It waits on one, so there is always one.
+    fn reply(&self, id: &Value, method: &str, params: &Value) -> Value {
+        let result = match method {
+            // Nothing set but what the opening said, for each thing asked.
+            "workspace/configuration" => {
+                let count = params["items"].as_array().map_or(0, Vec::len);
+                json!(vec![Value::Null; count])
+            }
+            "workspace/workspaceFolders" => self.folders.iter().map(|path| folder(path)).collect(),
+            "client/registerCapability" | "client/unregisterCapability" | "window/workDoneProgress/create" => {
+                Value::Null
+            }
+            // An edit of the user's files among them: refused.
+            _ => {
+                let error = json!({ "code": -32601, "message": "not supported" });
+                return json!({ "jsonrpc": "2.0", "id": id, "error": error });
+            }
+        };
+        json!({ "jsonrpc": "2.0", "id": id, "result": result })
+    }
+
+    /// Long work begun or ended. Said only when what is shown changes: the first still under way.
+    fn progress(&mut self, params: &Value) -> Vec<Event> {
+        let was = self.work.first().map(|(_, title)| title.clone());
+        let (token, value) = (&params["token"], &params["value"]);
+        match value["kind"].as_str() {
+            Some("begin") => {
+                let title = Untrusted::new(value["title"].as_str().unwrap_or_default(), WORDS);
+                self.work.push((token.clone(), title));
+            }
+            Some("end") => self.work.retain(|(of, _)| of != token),
+            _ => {}
+        }
+        let now = self.work.first().map(|(_, title)| title.clone());
+        if was == now { Vec::new() } else { vec![Event::Working(now)] }
+    }
+}
+
+impl Offers {
+    fn of(said: &Value) -> Self {
+        let sync = &said["textDocumentSync"];
+        let folders = &said["workspace"]["workspaceFolders"];
+        Self {
+            encoding: if said["positionEncoding"] == "utf-8" { Encoding::Utf8 } else { Encoding::Utf16 },
+            // A number, or that number in an object.
+            sync: match sync.as_u64().or(sync["change"].as_u64()) {
+                Some(1) => Sync::Whole,
+                Some(2) => Sync::Span,
+                _ => Sync::Never,
+            },
+            // `true`, or the id it would register under.
+            folders: folders["supported"] == true
+                && (folders["changeNotifications"] == true || folders["changeNotifications"].is_string()),
+        }
+    }
+}
+
+fn did_open(address: &str, doc: &Doc) -> Value {
+    let Doc { language, version, text } = doc;
+    let of = json!({ "uri": address, "languageId": language, "version": version, "text": text });
+    told("textDocument/didOpen", json!({ "textDocument": of }))
+}
+
+/// None when nothing changed.
+fn folders_changed(was: &[PathBuf], now: &[PathBuf]) -> Option<Value> {
+    let not_in = |these: &[PathBuf], those: &[PathBuf]| -> Vec<Value> {
+        these.iter().filter(|path| !those.contains(path)).map(|path| folder(path)).collect()
+    };
+    let (added, removed) = (not_in(now, was), not_in(was, now));
+    if added.is_empty() && removed.is_empty() {
+        return None;
+    }
+    let event = json!({ "added": added, "removed": removed });
+    Some(told("workspace/didChangeWorkspaceFolders", json!({ "event": event })))
+}
+
+/// An answer's result, or its error's words.
+fn outcome(message: &Value) -> Result<Value, Untrusted> {
+    match message.get("error") {
+        Some(error) => Err(Untrusted::new(error["message"].as_str().unwrap_or("no reason given"), WORDS)),
+        None => Ok(message["result"].clone()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client() -> Client {
+        Client::new(vec!["/w/a b".into()])
+    }
+
+    /// Ready, with a server that said `capabilities`; what it was then sent.
+    fn ready(client: &mut Client, capabilities: Value) -> Vec<Value> {
+        let read = client.read(&json!({ "id": 0, "result": { "capabilities": capabilities } }));
+        assert_eq!(read.events, [Event::Ready]);
+        read.replies
+    }
+
+    fn methods(sent: &[Value]) -> Vec<&str> {
+        sent.iter().filter_map(|message| message["method"].as_str()).collect()
+    }
+
+    #[test]
+    fn what_is_done_before_it_is_ready_follows_once_as_it_then_is() {
+        let mut client = client();
+        let (one, two) = (Path::new("/w/a b/1.ts"), Path::new("/w/a b/2.ts"));
+        assert!(client.open(one, "typescript", "a").is_empty());
+        assert!(client.open(two, "typescript", "b").is_empty());
+        assert!(client.edit(one, "ab").is_empty());
+        assert!(client.close(two).is_empty());
+        assert!(client.set_folders(vec!["/w/a b".into(), "/w/c".into()]).is_empty());
+        assert!(client.ask("textDocument/hover", json!({})).is_none(), "its places are not known yet");
+        let folders = json!({ "supported": true, "changeNotifications": true });
+        let sent = ready(&mut client, json!({ "workspace": { "workspaceFolders": folders } }));
+        assert_eq!(methods(&sent), ["initialized", "workspace/didChangeWorkspaceFolders", "textDocument/didOpen"]);
+        assert_eq!(sent[1]["params"]["event"]["added"], json!([{ "uri": "file:///w/c", "name": "c" }]));
+        assert_eq!(sent[2]["params"]["textDocument"]["text"], "ab");
+        assert_eq!(sent[2]["params"]["textDocument"]["uri"], "file:///w/a%20b/1.ts");
+    }
+
+    #[test]
+    fn an_opening_answered_with_nothing_is_broken() {
+        for answer in [json!({ "id": 0 }), json!({ "id": 0, "result": null }), json!({ "id": 0, "result": {} })] {
+            let read = client().read(&answer);
+            assert!(matches!(read.events[..], [Event::Broken(_)]) && read.replies.is_empty(), "{answer}");
+        }
+    }
+
+    #[test]
+    fn one_asked_to_end_is_told_nothing_more() {
+        let mut client = client();
+        ready(&mut client, json!({ "textDocumentSync": 2 }));
+        let file = Path::new("/w/x");
+        client.open(file, "rust", "a");
+        let stop = client.stop().unwrap();
+        assert_eq!(methods(&stop), ["shutdown"]);
+        assert_eq!(client.stop(), Some(vec![]));
+        assert!(client.edit(file, "b").is_empty() && client.close(file).is_empty());
+        assert!(client.open(file, "rust", "c").is_empty() && client.ask("x", Value::Null).is_none());
+        assert_eq!(methods(&client.read(&json!({ "id": stop[0]["id"], "result": null })).replies), ["exit"]);
+    }
+
+    #[test]
+    fn an_edit_is_sent_as_the_server_asks() {
+        let edit = |sync: Value| {
+            let mut client = client();
+            ready(&mut client, json!({ "textDocumentSync": sync }));
+            client.open(Path::new("/w/x"), "rust", "é = 1");
+            let sent = client.edit(Path::new("/w/x"), "é = 21");
+            assert!(client.edit(Path::new("/w/x"), "é = 21").is_empty(), "the same text says nothing");
+            sent.first().map(|sent| sent["params"]["contentChanges"][0].clone())
+        };
+        let at = json!({ "line": 0, "character": 4 });
+        assert_eq!(edit(json!(2)), Some(json!({ "range": { "start": at, "end": at }, "text": "2" })));
+        assert_eq!(edit(json!({ "openClose": true, "change": 1 })), Some(json!({ "text": "é = 21" })));
+        assert_eq!(edit(json!(0)), None);
+        assert_eq!(edit(Value::Null), None);
+    }
+
+    #[test]
+    fn a_servers_question_always_has_an_answer() {
+        let mut client = client();
+        let mut reply = |method: &str, params: Value| {
+            let read = client.read(&json!({ "id": "q", "method": method, "params": params }));
+            assert_eq!(read.replies[0]["id"], "q");
+            read.replies[0].clone()
+        };
+        assert_eq!(reply("workspace/configuration", json!({ "items": [{}, {}] }))["result"], json!([null, null]));
+        assert_eq!(reply("window/workDoneProgress/create", json!({}))["result"], Value::Null);
+        assert_eq!(reply("workspace/applyEdit", json!({}))["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn long_work_is_said_when_what_is_shown_changes() {
+        let mut client = client();
+        let mut said = |token: u64, value: Value| {
+            let params = json!({ "token": token, "value": value });
+            client.read(&json!({ "method": "$/progress", "params": params })).events
+        };
+        let working = |title: &str| vec![Event::Working(Some(Untrusted::new(title, WORDS)))];
+        assert_eq!(said(1, json!({ "kind": "begin", "title": "Loading" })), working("Loading"));
+        assert_eq!(said(2, json!({ "kind": "begin", "title": "Indexing" })), []);
+        assert_eq!(said(1, json!({ "kind": "report", "percentage": 5 })), []);
+        assert_eq!(said(1, json!({ "kind": "end" })), working("Indexing"));
+        assert_eq!(said(2, json!({ "kind": "end" })), [Event::Working(None)]);
+    }
+
+    #[test]
+    fn a_hovers_text_is_read_and_cut() {
+        let text = |value: &str| hover_text(&json!({ "contents": { "kind": "markdown", "value": value } }));
+        assert_eq!(text("**a**\n").as_deref(), Some("**a**"));
+        assert_eq!(text("\n"), None);
+        assert_eq!(hover_text(&Value::Null), None);
+        assert_eq!(text(&"é".repeat(HOVER)).map(|text| text.len()), Some(HOVER));
+    }
+
+    #[test]
+    fn answers_nobody_asked_for_are_dropped_and_an_error_is_one() {
+        let mut client = client();
+        ready(&mut client, json!({}));
+        assert!(client.read(&json!({ "id": 7, "result": 1 })).events.is_empty());
+        assert!(client.read(&json!({ "id": 0, "result": {} })).events.is_empty(), "a second opening");
+        let (id, _) = client.ask("x", Value::Null).unwrap();
+        let answer = json!({ "id": id, "error": { "code": 1, "message": "no" } });
+        assert_eq!(client.read(&answer).events, [Event::Answer { id, result: Err(Untrusted::new("no", WORDS)) }]);
+        assert!(client.read(&answer).events.is_empty(), "answered twice");
+    }
+}

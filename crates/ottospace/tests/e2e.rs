@@ -3729,10 +3729,12 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     assert!(!state.to_string().contains("Secret title"), "a title is in the state");
     // gh was asked with the fixed argv.
     let argv = std::fs::read_to_string(root.join("gh.argv")).unwrap();
-    assert!(
-        argv.starts_with("auth status --hostname github.com\npr list --state open --limit 100 --json number,"),
-        "{argv}"
-    );
+    assert!(argv.starts_with("auth status --hostname github.com\n"), "{argv}");
+    // Every open one, without their checks (GitHub is slow to say them), and the newest's checks.
+    let calls: Vec<&str> = argv.lines().collect();
+    let all = calls.iter().find(|call| call.starts_with("pr list --state open --limit 1000 --json number,title,"));
+    assert!(all.is_some_and(|call| !call.contains("statusCheckRollup")), "{argv}");
+    assert!(argv.contains("pr list --state open --limit 24 --json number,headRefName,headRefOid,"), "{argv}");
     // Then each linked worktree's branch, all its pull requests: whether a done one has merged.
     let head = "pr list --head ready --state all --limit 30 --json number,state,headRefName,";
     assert!(argv.contains(head), "{argv}");
@@ -33413,6 +33415,68 @@ fn several_cursors_type_together_and_are_undone_together() {
     assert_eq!((others(&reply), view(&reply, 2)["cursor"].clone()), (json!([2, 7]), json!(13)));
 }
 
+/// ⌘Y asks the user's language server what the word at the caret is, unsaved text and all: started only
+/// once they turn it on for the repository, never by a client; gone when its repository is off again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_word_is_explained_by_the_users_language_server() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let settings = json!({"restore_layout": false, "editor": {"language_servers": {"typescript": tsc}}});
+    let home = user_folder("language", &settings.to_string());
+    let repo = home.join("harbour");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    let file = repo.join("tides.ts");
+    std::fs::write(&file, "tide;\n".repeat(3)).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
+    let (otto, _) = editor_viewer_with("language", &file, 3, &env);
+    let hover = |o: &Otto, key: &str| {
+        let state = o.call(json!({"cmd": "state"}));
+        state["language"]["hover"].get(key).cloned()
+    };
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "cmd-y"}).to_string())["ok"], false, "a client's");
+    otto.user_key("cmd-y");
+    let asked = otto.wait_for("the question", |o| hover(o, "trust"));
+    assert!(asked.as_str().is_some_and(|repo| repo.ends_with("/harbour")), "{asked}");
+    assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string())["ok"], false, "a client's");
+    assert_eq!(otto.call(json!({"cmd": "state"}))["language"]["servers"], json!([]));
+    otto.user_click(at(otto.control("language:on"), 0.5, 0.5));
+    let text = otto.wait_for("the answer", |o| hover(o, "text"));
+    assert!(text.as_str().is_some_and(|text| text.contains("const tide")), "{text}");
+    let saved =
+        || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
+    assert_eq!(saved()["language_repos"], json!([asked]));
+    // Written by another: the hover goes, and the next is of the new text, though nothing was typed.
+    std::fs::write(&file, "boat;\n".repeat(400)).unwrap();
+    otto.wait_for("the file read again", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["language"]["hover"].is_null() && state["viewers"]["2"]["lines"] == 400).then_some(())
+    });
+    // From far down, the caret comes back into sight with its hover under it.
+    let lines = rect(&otto.drawn()["viewers"]["2"]["lines_rect"]);
+    otto.wheel([lines[0] + 200., lines[1] + 100.], -200., false);
+    otto.wait_for("the lines scrolled", |o| {
+        (view(&o.call(json!({"cmd": "state"})), 2)["top"].as_u64() > Some(100)).then_some(())
+    });
+    otto.user_key("cmd-y");
+    let text = otto.wait_for("the new text's", |o| hover(o, "text"));
+    assert!(text.as_str().is_some_and(|text| text.contains("const boat")), "{text}");
+    let state = caret_shows(&otto, "the hover");
+    let (caret, card) = (rect(&state["viewers"]["2"]["caret_rect"]), rect(&state["language"]["rect"]));
+    assert!((card[1] - caret[1] - caret[3]).abs() < 12. && (card[0] - caret[0]).abs() < 12., "{card:?} by {caret:?}");
+    otto.user_key("escape");
+    // Typed: the hover goes, and the next is of the text as it now is.
+    let reply = otto.user_key("x");
+    assert_eq!(reply["language"]["hover"], Value::Null);
+    otto.user_key("left cmd-y");
+    let text = otto.wait_for("the new word", |o| hover(o, "text"));
+    assert!(text.as_str().is_some_and(|text| text.contains("const xboat")), "{text}");
+    assert_eq!(otto.user_key("escape")["language"]["hover"], Value::Null);
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    otto.wait_for("the server gone", |o| {
+        (o.call(json!({"cmd": "state"}))["language"]["servers"] == json!([])).then_some(())
+    });
+}
+
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with
 /// counts land in sight; `i` types behind a bar, Esc back; `v` selects both ends; `/` searches. A
 /// client's letter moves nothing.
@@ -41466,6 +41530,53 @@ fn a_task_filed_for_later_starts_on_a_machine_from_its_menu() {
     assert!(!rig.home.join("worktrees").exists(), "no worktree here");
 }
 
+/// With no room here the new-task box says the task would wait, and offers the machine: a click on *Start on atlas*
+/// starts it there, in the workspace's repository, and nothing waits here.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_new_task_with_no_room_here_starts_on_the_machine_its_box_offers() {
+    let root = support::temp(&format!("ottospace-e2e-no-room-{}", std::process::id()));
+    let bin = root.join("bin");
+    fake_agents(&bin, &root.join("sessions"));
+    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())];
+    let fixtures = [("turn1.jsonl", turn)];
+    let rig = Rig::with_env("machines-no-room", &fixtures, json!({"workers": true}), "terminal", &env);
+    let otto = rig.otto();
+    // In its checkout: `app` is no git repository, to make a worktree of.
+    let here = rig.file("o n e space > a p p space cmd-alt-n");
+    assert!(here["machine"].is_null(), "{here}");
+    otto.wait_for("one at work", |_| (rig.tasks()[0]["state"] == "running").then_some(()));
+    let file = rig.home.join("settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    settings["max_running_tasks"] = json!({"working": 1});
+    std::fs::write(&file, settings.to_string()).unwrap();
+    otto.user_key("cmd-n");
+    otto.user_key("s a y space h i space > a p p space");
+    let says = |o: &Otto| o.call(json!({"cmd": "state"}))["compose_status"].as_str().unwrap_or_default().to_string();
+    let offers = "↵ wait in line · ⌃↵ start on atlas · ";
+    otto.wait_for("the offer", |o| says(o).starts_with(offers).then_some(()));
+    let button = otto.wait_for("its button", |o| {
+        let at = o.call(json!({"cmd": "state"}))["compose_rects"]["compose-there"].clone();
+        at.is_array().then_some(at)
+    });
+    otto.user_click(at(rect(&button), 0.5, 0.5));
+    otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
+    let task = rig.tasks()[1].clone();
+    assert!(task["machine"].is_u64() && task["alias"] == "app" && task["later"].is_null(), "{task}");
+    // ↵ still waits here, then the user's ⌃↵ sends the next.
+    otto.user_key("cmd-n");
+    otto.user_key("l a t e r space > a p p space enter");
+    let waits = otto.wait_for("it filed", |_| rig.tasks().get(2).cloned());
+    assert!(waits["later"]["when"] == "room" && waits["machine"].is_null(), "{waits}");
+    otto.user_key("cmd-n");
+    otto.user_key("t h e r e space > a p p space");
+    otto.wait_for("the offer", |o| says(o).starts_with(offers).then_some(()));
+    otto.user_key("ctrl-enter");
+    let sent = otto.wait_for("it filed", |_| rig.tasks().get(3).cloned());
+    assert!(sent["later"].is_null() && sent["machine"].is_u64(), "{sent}");
+}
+
 /// A worker's conversation says its own account's usage limits in the status bar, the machine's name
 /// first, read over the link with no turn.
 #[test]
@@ -42671,7 +42782,10 @@ fn a_long_stack_stays_on_one_row_and_its_dots_pick_the_rest() {
     }
     std::fs::write(root.join("answer.json"), json!(prs).to_string()).unwrap();
     let gh = root.join("gh");
-    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    // Their checks are never said, as GitHub in a busy repository: the stack shows without them.
+    let slow = "case \"$*\" in *statusCheckRollup*) exit 1;; esac";
+    let answer = root.join("answer.json");
+    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\n{slow}\ncat '{}'\n", answer.display());
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let app = app.canonicalize().unwrap();

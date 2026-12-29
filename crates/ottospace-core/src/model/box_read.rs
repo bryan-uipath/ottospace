@@ -156,7 +156,15 @@ impl<'a> BoxRead<'a> {
         };
         // ⌃G only where it edits this line.
         let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
-        Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
+        // No room here (`box_waits`): it waits, in a workspace of its own, or starts on the machine offered.
+        let does = match self.waits() {
+            Some(waits) => {
+                let there = waits.on.map(|name| format!(" · ⌃↵ start on {name}")).unwrap_or_default();
+                format!("↵ wait in line{there}")
+            }
+            None => format!("↵ start{takes}"),
+        };
+        Some(format!("{does} · ⌘⇧↵ later{editor} · Esc"))
     }
 
     pub(super) fn compose_repo(&self) -> Option<String> {

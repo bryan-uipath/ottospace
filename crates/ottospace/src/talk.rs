@@ -815,11 +815,11 @@ impl Workspace {
             }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             // As its click: an open picker's list closes first, its row not taken.
-            ("compose-start", _, _) => {
+            ("compose-start" | "compose-there", _, _) => {
                 if self.model.picker_menu().is_some() {
                     self.dispatch(Action::ComposePicker { mark: None }, self.input, window, cx);
                 }
-                Action::ComposeEnter
+                if kind == "compose-there" { Action::ComposeThere } else { Action::ComposeEnter }
             }
             _ => return false,
         };

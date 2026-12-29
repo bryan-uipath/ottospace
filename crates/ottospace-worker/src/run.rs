@@ -17,7 +17,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ottospace_agents::driver::Driver;
+use ottospace_agents::driver::{Driver, lock};
 use ottospace_agents::{self as agents, Input, Process};
 use ottospace_core::activity::Station;
 use ottospace_core::runner::RunnerId;
@@ -360,10 +360,6 @@ impl<'h> Worker<'h> {
         let locked = (self.screen)();
         self.lock_changed(locked);
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The runner CLIs on this machine's `PATH`, by program name.

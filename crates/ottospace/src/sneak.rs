@@ -462,6 +462,8 @@ impl Workspace {
                 let section = SECTIONS.iter().find(|(_, _, label)| crate::rail_id(label) == format!("rail:{name}"));
                 section.map(|(section, ..)| Action::ToggleSection { section: *section })
             }
+            ("language", "on") => Some(Action::Language(ottospace_core::model::language::Step::TurnOn)),
+            ("language", "not") => Some(Action::Language(ottospace_core::model::language::Step::Close)),
             ("city-card", "open") => return self.city_card_talk(window, cx),
             ("city-card", "close") => Some(Action::CityCard { step: CardStep::Close }),
             ("done-undo", _) => number.map(|pane| Action::DoneBack { pane }),

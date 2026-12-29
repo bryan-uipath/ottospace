@@ -196,6 +196,8 @@ pub enum Command {
         before: bool,
         count: Option<u32>,
     },
+    /// `K`: what the word at the caret is (`language`).
+    Hover,
     /// `r` and its character, `~`, `J`.
     Small {
         small: Small,
@@ -636,6 +638,7 @@ impl Vim {
                 let turned = if by.is_lowercase() { by.to_ascii_uppercase() } else { by.to_ascii_lowercase() };
                 find_by(if key == ";" { by } else { turned }, to, true)
             }
+            "K" => return Command::Hover,
             "0" => Motion::LineStart,
             "^" => Motion::FirstNonBlank,
             "$" => Motion::LineEnd,

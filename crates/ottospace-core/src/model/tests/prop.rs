@@ -2187,6 +2187,7 @@ const MAKERS: &[Make] = &[
     |_| Action::ComposeFolderClear,
     |g| Action::ComposeWorktree { new: g.rng.pick(&[None, Some(true), Some(false)]) },
     |_| Action::ComposeHere,
+    |_| Action::ComposeThere,
     // Every mark a cap types, and one no cap does.
     |g| Action::ComposeTag { mark: g.rng.pick(&['#', '>', '@', '/', '$', '^', 'p']) },
     |_| Action::ComposeSheet,
@@ -3806,6 +3807,19 @@ const MAKERS: &[Make] = &[
         })
     },
     |g| g.desktop_windows(),
+    |g| {
+        use crate::model::language::{Place, Step};
+        let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
+        let repo: String = g.name(&["/code/app", "/code/other"]).into();
+        let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
+        Action::Language(match g.rng.below(6) {
+            0 | 1 => Step::Hover,
+            2 => Step::TurnOn,
+            3 => Step::Placed { file, place },
+            4 => Step::Ended { repo, why: "gone".into() },
+            _ => Step::Answer { ask: g.rng.below(4) as u64, said: Ok(g.rng.coin().then(|| "text".into())) },
+        })
+    },
     |g| Action::DesktopGrant {
         app: g.rng.pick(&["com.tinyspeck.slackmacgap", "Notes", ""]).into(),
         level: g.rng.pick(&[
@@ -4763,6 +4777,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::SessionAdopt { .. }
             | Action::ComposeSubmit { .. }
             | Action::ComposeEnter
+            | Action::ComposeThere
             | Action::BugSend { .. }
             | Action::TaskFromLine { .. }
             | Action::OpenRepo { .. }
@@ -5418,6 +5433,9 @@ fn check_members(m: &Model) -> Result<(), String> {
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
     ensure!(m.any_project() == !m.project_names().is_empty(), "the box offers projects and lists none, or the reverse");
+    // A language server runs only where the user turned it on, two at most.
+    let wanted = m.language_wanted();
+    ensure!(wanted.len() <= 2 && wanted.iter().all(|w| m.language_on(&w.repo)), "servers: {wanted:?}");
     // Under the code view no key goes to a pane.
     if m.code_here() {
         let talks = m.talk.as_ref().is_some_and(|t| t.keys && m.talk_pane(&t.task).is_some());
@@ -7452,14 +7470,14 @@ impl Run {
         // ↵ or ⇧↵ while the dropdown shows rows files nothing: no half-typed tag starts an agent.
         // Unless the word is whole: its row spelled out, or a folder's end (none highlighted).
         let takes = match (&action, m.dropdown().filter(|menu| !menu.rows.is_empty())) {
-            (Action::ComposeSubmit { open: false } | Action::ComposeEnter, Some(menu)) => {
+            (Action::ComposeSubmit { open: false } | Action::ComposeEnter | Action::ComposeThere, Some(menu)) => {
                 !menu.selected.map_or(!menu.stale, |row| m.taking(row).is_some() && !m.changes(row))
             }
             _ => false,
         };
         // So does ↵ in a picker's list: it takes the row.
         let takes = takes
-            || (matches!(action, Action::ComposeSubmit { open: false } | Action::ComposeEnter)
+            || (matches!(action, Action::ComposeSubmit { open: false } | Action::ComposeEnter | Action::ComposeThere)
                 && m.picker_menu().is_some());
         // While the bar asks before discarding, ↵ is the answer: it files nothing.
         let answers = m.capture.as_ref().is_some_and(|draft| draft.asked);
@@ -8407,7 +8425,13 @@ impl Run {
             let bound = origin == Origin::User
                 && matches!(was, Owner::Workbook { .. })
                 && matches!(now, Owner::Task { id } if !task_ids.contains(id))
-                && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::TaskFromLine { .. });
+                && matches!(
+                    action,
+                    Action::ComposeSubmit { .. }
+                        | Action::ComposeEnter
+                        | Action::ComposeThere
+                        | Action::TaskFromLine { .. }
+                );
             // Its space gone (a task, a workspace), a tab is the workspace's the task was bound
             // to, else the workspace selected last's. Never Home's (`check`).
             let gone = matches!(now, Owner::Task { .. } | Owner::Workbook { .. }) && !m.owner_valid(was);
@@ -8467,7 +8491,10 @@ impl Run {
         if joined_now.iter().any(|id| !joined_before.iter().any(|(_, was)| was == id)) {
             let starts = matches!(
                 action,
-                Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
+                Action::ComposeSubmit { open: true }
+                    | Action::ComposeEnter
+                    | Action::ComposeThere
+                    | Action::TaskFromLine { open: true, .. }
             );
             let undone = matches!(action, Action::TaskUndo | Action::ListUndo);
             ensure!(
@@ -8502,7 +8529,10 @@ impl Run {
             // ⇧↵ (`open: false`) binds nothing.
             let starts = matches!(
                 action,
-                Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::TaskFromLine { open: true, .. }
+                Action::ComposeSubmit { open: true }
+                    | Action::ComposeEnter
+                    | Action::ComposeThere
+                    | Action::TaskFromLine { open: true, .. }
             );
             let undone = matches!(
                 action,
@@ -10368,8 +10398,8 @@ impl Run {
                     );
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
                     // Only the user's own ↵ with a time on the clock arms one more.
-                    let files =
-                        origin == Origin::User && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter);
+                    let files = origin == Origin::User
+                        && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter | Action::ComposeThere);
                     ensure!(
                         arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"
@@ -10606,7 +10636,10 @@ impl Run {
                     let boxed = *fresh
                         && matches!(
                             action,
-                            Action::ComposeSubmit { open: true } | Action::ComposeEnter | Action::BugSend { .. }
+                            Action::ComposeSubmit { open: true }
+                                | Action::ComposeEnter
+                                | Action::ComposeThere
+                                | Action::BugSend { .. }
                         )
                         && m.making.iter().any(|w| w.asked == *path && !task_ids.contains(&w.task));
                     // Or Undo of a Done that removed the task's own: back on its branch.
@@ -10850,6 +10883,17 @@ impl Run {
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
                 ),
+                Effect::LanguagePlace { .. } => {
+                    ensure!(m.features.on(Feature::Language), "{action:?} placed a file, the flag off")
+                }
+                Effect::LanguageAsk { repo, .. } => {
+                    ensure!(m.language_on(repo), "{action:?} asked a server of {repo}, not turned on")
+                }
+                // A repository is turned on by the user's own word, and asked of only then.
+                Effect::SaveLanguageRepo { .. } => ensure!(
+                    user && matches!(action, Action::Language(_) | Action::ViewerKey { .. }),
+                    "{origin:?}'s {action:?} wrote language_repos"
+                ),
                 // Only the user's level from the apps' menu.
                 Effect::SaveDesktopGrant { .. } => ensure!(
                     user && matches!(action, Action::RowMenuChoose { .. } | Action::DesktopGrant { .. }),
@@ -10893,6 +10937,7 @@ impl Run {
                                     | Action::ComposeAccept { .. }
                                     | Action::ComposeComplete
                                     | Action::ComposeEnter
+                                    | Action::ComposeThere
                                     | Action::ComposeSubmit { .. }
                             ),
                         "{origin:?}'s {action:?} started the pen"
