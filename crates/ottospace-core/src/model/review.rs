@@ -94,6 +94,23 @@ impl Model {
         self.review_followed(&root, effects);
     }
 
+    /// `head` is the commit `root`'s change is known at, or it has none held: nothing to say.
+    pub fn review_head_known(&self, root: &str, head: &str) -> bool {
+        self.changes.get(root).is_none_or(|change| change.local_head.as_deref() == Some(head))
+    }
+
+    /// The commit checked out at `root` now; `listed`: the one its change, taken next, was read at.
+    pub(super) fn review_head(&mut self, root: &str, head: String, listed: bool) {
+        if self.review_head_known(root, &head) {
+            return;
+        }
+        let Some(change) = self.changes.get_mut(root).map(std::sync::Arc::make_mut) else { return };
+        match listed {
+            true => change.local_head = Some(head),
+            false => change.checked_out(Some(head)),
+        }
+    }
+
     /// A key in the focused review list: ↑ ↓ (`k` `j`) move, ↵ opens the file's diff (or turns
     /// the generated files), Space marks it done or not, `]f` `[f` open the next or previous file's, `]s` `[s` the
     /// pull request over it in its stack or under it, `ga` the whole stack or one; `gt` asks for the tour or takes it, `]t` `[t` its stops, Esc ends it.

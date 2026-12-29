@@ -41702,6 +41702,44 @@ fn the_changes_section_lists_local_then_branch_changes_and_a_click_opens_a_diff(
     assert!(otto.call(json!({"cmd": "state"}))["state"]["sidebar"].is_null());
 }
 
+/// The commit moved in a clean tree (a pull request's head checked out): the section lists its files, not opened again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_changes_section_follows_a_commit_checked_out_in_a_clean_tree() {
+    let root = support::temp(&format!("ottospace-e2e-changes-moved-{}", std::process::id()));
+    let app = root.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let commit = |message: &str| {
+        git(&app, &["add", "-A"]);
+        git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", message]);
+    };
+    git(&app, &["init", "-q", "-b", "main"]);
+    std::fs::write(app.join("a.rs"), "made-up a\n").unwrap();
+    commit("one");
+    git(&app, &["checkout", "-q", "-b", "pr"]);
+    std::fs::write(app.join("b.rs"), "made-up b\n").unwrap();
+    std::fs::write(app.join("c.rs"), "made-up c\n").unwrap();
+    commit("two");
+    git(&app, &["checkout", "-q", "-b", "feature", "main"]);
+    let app = app.canonicalize().unwrap();
+    let app_s = app.to_str().unwrap();
+    let env = [("OTTOSPACE_REPOS", app_s), ("GIT_CONFIG_GLOBAL", "/dev/null"), ("GIT_CONFIG_NOSYSTEM", "1")];
+    let otto = Otto::launch_with("changes-moved", &env);
+    otto.call(json!({"cmd": "open_repo", "path": app_s}));
+    otto.user_key("cmd-shift-g");
+    let listed = |n: usize| {
+        move |o: &Otto| {
+            let bar = o.call(json!({"cmd": "state"}))["changes_bar"].clone();
+            (bar["branch"] == "read" && bar["rows"].as_array()?.len() == n).then_some(())
+        }
+    };
+    otto.wait_for("nothing changed", listed(0));
+    git(&app, &["checkout", "-q", "--detach", "pr"]);
+    otto.wait_for("the commit's two files", listed(2));
+    git(&app, &["switch", "-q", "-C", "feature", "main"]);
+    otto.wait_for("none again", listed(0));
+}
+
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_changes_base_picker_reads_a_stacked_pull_request_alone_with_a_parent_or_whole() {
@@ -41933,7 +41971,19 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
         git(&app, &["checkout", "-q", "-b", branch]);
         store_commit(&app, text);
     }
+    // A git that holds the file's own diff while `hold` is there.
+    let bin = root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let hold = bin.join("hold");
+    let wait = format!("while [ -e '{}' ]; do sleep 0.1; done", hold.display());
+    executable(
+        &bin,
+        "git",
+        &format!("#!/bin/sh\ncase \"$*\" in *diff*store.rs*) {wait};; esac\nexec /usr/bin/git \"$@\"\n"),
+    );
+    let path = format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display());
     let env = [
+        ("PATH", path.as_str()),
         ("OTTOSPACE_REPOS", app.to_str().unwrap()),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
         ("OTTOSPACE_FEATURES", "pr_threads,pr_post"),
@@ -42003,6 +42053,30 @@ fn a_comment_on_the_whole_stack_is_posted_to_its_lines_pull_request() {
     assert_eq!(sent.len(), 8, "{sent:?}");
     assert_eq!(made(&sent[..4]), (json!(683), json!("src/store.rs"), json!(4), json!("SECOND")));
     assert_eq!(made(&sent[4..]), (json!(684), json!("src/store.rs"), json!(3), json!("FIRST")));
+    // Begun while the whole stack is read: on the diff before, which stays until the comment is kept.
+    otto.user_key("g a");
+    otto.wait_for("one again", |o| view(&look(o)).filter(|view| view["owners"].is_null()));
+    std::fs::write(&hold, "").unwrap();
+    otto.user_key("g a");
+    otto.wait_for("being read", |o| {
+        let drawn = look(o);
+        (drawn["reviews"].as_object()?.values().next()?["stack"]["whole"] == true && view(&drawn).is_none())
+            .then_some(())
+    });
+    otto.user_key("g g V j g m L A T E");
+    otto.wait_for("the diff before", |o| view(&look(o)).filter(|view| view["owners"] == json!([])));
+    std::fs::remove_file(&hold).unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(view(&look(&otto)).is_some_and(|view| view["owners"] == json!([])), "the new one waits");
+    otto.user_key("R enter");
+    otto.wait_for("the whole stack after it", |o| view(&look(o)).filter(|view| view["owners"] != json!([])));
+    let late = kept(&otto);
+    let on = |c: &Value| (c["rows"].clone(), c["outdated"].clone());
+    assert_eq!(late.iter().map(on).collect::<Vec<_>>(), [(json!([0, 1]), json!(false))]);
+    // In the same keys as the read again, before a view of it is there; under the other, which it would write again.
+    otto.user_key("escape g a j j V j g m S O O N enter");
+    let soon = otto.wait_for("one again", |o| view(&look(o)).filter(|view| view["owners"].is_null())).to_string();
+    assert_eq!(kept(&otto).iter().filter(|c| c["outdated"] == false).count(), 2, "{soon}");
 }
 
 /// The whole stack in the code view: each commit under the heading of the lowest pull request that has it, over

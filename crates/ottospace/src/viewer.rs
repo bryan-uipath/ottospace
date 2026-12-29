@@ -98,6 +98,15 @@ enum Body {
     Diff(Rc<review::Patch>, Rc<Vec<Vec<Mark>>>),
 }
 
+/// A diff being read again (`diff_again`), as it was.
+pub(crate) struct HeldDiff {
+    path: String,
+    /// Its top line and what that said (`top_text`).
+    line: Option<(u32, String)>,
+    /// None: no line was changed, the file itself was drawn.
+    diff: Option<(Rc<review::Patch>, Rc<Vec<Vec<Mark>>>)>,
+}
+
 /// What a read thread hands back: the outcome, and the bytes a picture is drawn from or the text.
 enum Loaded {
     Text(String),
@@ -455,6 +464,15 @@ impl FileView {
         let mut view = FileView { brief, diff, base, roots, spaceless, keep, ..FileView::empty(path) };
         view.read(shows);
         view
+    }
+
+    /// The diff on show, `held` back in place while the next is read. False: none.
+    fn old_diff(&mut self, held: Option<&HeldDiff>) -> bool {
+        let held = held.filter(|held| held.path == self.path).and_then(|held| held.diff.clone());
+        if let (Body::None, Some((patch, marks))) = (&self.body, held) {
+            self.body = Body::Diff(patch, marks);
+        }
+        matches!(self.body, Body::Diff(..))
     }
 
     /// A view with nothing read yet.
@@ -1232,6 +1250,12 @@ fn line_text(body: &Body, line: u32, before: bool) -> Option<&str> {
     }
 }
 
+/// `top_line` and what it says.
+fn top_text(core: &ottospace_core::viewer::Viewer, body: &Body) -> Option<(u32, String)> {
+    let line = top_line(core, body)?;
+    Some((line, line_text(body, line, core.before).unwrap_or_default().to_string()))
+}
+
 /// The line that says `text`, the nearest to `line`: another pull request's has it elsewhere. Else `line`.
 fn line_like(body: &Body, line: u32, text: &str, before: bool) -> u32 {
     let Body::Diff(patch, _) = body else { return line };
@@ -1540,7 +1564,9 @@ impl Workspace {
             if *diff {
                 view.roots.clone_from(&roots);
             }
-            if let Some(Ok((mut read, mut loaded, at))) = view.reading.as_ref().map(Receiver::try_recv) {
+            // A comment typed there is on the rows it was begun on: what is read waits for its end.
+            let waits = self.model.typed_comment(*id).is_some() && view.old_diff(self.diffs_held.get(id));
+            if !waits && let Some(Ok((mut read, mut loaded, at))) = view.reading.as_ref().map(Receiver::try_recv) {
                 view.reading = None;
                 view.space = None;
                 match loaded {
@@ -1585,6 +1611,13 @@ impl Workspace {
                 let core = self.model.viewer(*id).filter(|core| core.folds_any());
                 let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
                 let line = core.and_then(|core| top_line(core, &view.body));
+                // Read again by `gw`: the line that was at the top is there still; at the top now, if it was scrolled
+                // under a comment meanwhile.
+                let held_line = self.diffs_held.remove(id).filter(|held| held.path == *path);
+                let held_line = held_line.and_then(|held| match &view.body {
+                    Body::Diff(..) => top_text(self.model.viewer(*id)?, &view.body),
+                    _ => held.line,
+                });
                 view.body = match loaded {
                     _ if kept => std::mem::replace(&mut view.body, Body::None),
                     Some(Loaded::Markdown(blocks)) => Body::Markdown(Rc::new(blocks)),
@@ -1614,10 +1647,8 @@ impl Workspace {
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
                 actions.extend(diff_rows_text(*id, path, &view.body));
-                // Read again by `gw`: the line that was at the top is there still.
-                let held_line = self.diffs_held.remove(id).filter(|(of, ..)| of == path);
                 let before = self.model.viewer(*id).is_some_and(|core| core.before);
-                let held_line = held_line.map(|(_, line, text)| line_like(&view.body, line, &text, before));
+                let held_line = held_line.map(|(line, text)| line_like(&view.body, line, &text, before));
                 self.lines_held.extend(held_line.or(line).map(|line| (*id, line)));
                 if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
@@ -1709,7 +1740,7 @@ impl Workspace {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
             // The pending read sets the requested hunk. Place it once its rows have layout.
             if core.start_hunk.is_some()
-                || view.reading.is_some()
+                || (view.reading.is_some() && self.model.typed_comment(id).is_none())
                 || matches!(view.body, Body::None)
                 || held.contains(&id)
                 || (view.unlaid.get() && id != DRAFT)
@@ -3268,7 +3299,22 @@ impl Workspace {
     }
 
     /// `Effect::CommentQuote`: viewer `pane`'s `rows` as drawn, for the comment written on them.
-    pub(crate) fn comment_quote(&self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
+    pub(crate) fn comment_quote(&mut self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
+        // Begun while the diff is read again: on the one still in the model, before a tick made its view too.
+        let held = self.diffs_held.get(&pane);
+        let viewed = self.viewers.contains_key(&pane);
+        if let Some(path) = held.map(|held| held.path.clone()) {
+            self.viewers.entry(pane).or_insert_with(|| FileView::empty(path)).old_diff(held);
+        }
+        let said = self.rows_quote(pane, rows);
+        if !viewed {
+            self.viewers.remove(&pane);
+        }
+        said
+    }
+
+    /// Viewer `pane`'s `rows` as drawn.
+    fn rows_quote(&self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
         let mut quote = self.row_texts(pane, Some(rows))?;
         // Not what an edited moved line was: no line of this file.
         if let Some(Body::Diff(patch, _)) = self.viewers.get(&pane).map(|view| &view.body) {
@@ -5103,14 +5149,18 @@ impl Workspace {
 
     /// `Effect::DiffAgain`: diff `id` read again, the line at its top held.
     pub(crate) fn diff_again(&mut self, id: PaneId) {
-        let line = self.viewers.get(&id).zip(self.model.viewer(id)).and_then(|(view, core)| {
-            let line = top_line(core, &view.body)?;
-            let text = line_text(&view.body, line, core.before).unwrap_or_default().to_string();
-            Some((view.path.clone(), line, text))
+        let shown =
+            self.viewers.get(&id).zip(self.model.viewer(id)).filter(|(view, _)| !matches!(view.body, Body::None));
+        let held = shown.map(|(view, core)| {
+            let diff = match &view.body {
+                Body::Diff(patch, marks) => Some((patch.clone(), marks.clone())),
+                _ => None,
+            };
+            HeldDiff { path: view.path.clone(), line: top_text(core, &view.body), diff }
         });
         self.forget_viewer(id);
         // Still being read since the last one: what that held stays.
-        self.diffs_held.extend(line.map(|line| (id, line)));
+        self.diffs_held.extend(held.map(|held| (id, held)));
     }
 
     /// A viewer pane closed or reused: its view goes, its picture's frames with the next tick.
