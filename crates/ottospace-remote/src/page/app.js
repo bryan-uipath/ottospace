@@ -471,7 +471,7 @@ function home() {
 // A pull request: its task's chat on a tap, GitHub by the arrow.
 function prRow(pr) {
   const state = pr.state === 'open' && pr.draft ? 'draft' : pr.state;
-  const checks = new Map([['pending', ['Checks running', 't-warn']], ['success', ['Checks passed', 't-ok']], ['failure', ['Checks failed', 't-err']]]).get(pr.checks);
+  const checks = new Map([['pending', ['Checks running', 't-warn']], ['passing', ['Checks passed', 't-ok']], ['failing', ['Checks failed', 't-err']]]).get(pr.checks);
   const said = new Map([['draft', 'Draft'], ['merged', 'Merged'], ['closed', 'Closed']]).get(state);
   const inside = [
     h('span', { class: `pr ${['open', 'draft', 'merged', 'closed'].includes(state) ? state : ''}` }, icon(state === 'merged' ? 'merged' : 'pr', 18)),

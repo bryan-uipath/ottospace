@@ -6514,7 +6514,7 @@ pub enum Effect {
     SaveLanguageRepo {
         repo: String,
     },
-    /// Ask `repo`'s server, once it is ready, `want` of `byte` of `file` (`language::Step::Answer`, `Found`).
+    /// Ask `repo`'s server, once it is ready, `want` of `byte` of `file` (`language::Step::Answer`, `Found`, `Offered`).
     LanguageAsk {
         ask: u64,
         want: language::Want,
@@ -7455,6 +7455,7 @@ pub mod ask_bar;
 pub mod ask_here;
 mod ask_search;
 pub mod call_box;
+pub mod completion;
 pub mod crumbs;
 mod cursors;
 pub mod desktop;

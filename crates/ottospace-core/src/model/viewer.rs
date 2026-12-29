@@ -99,13 +99,15 @@ impl Model {
         })
     }
 
-    /// Whether `key` in the focused viewer says its file is read (`review_read`): Space, in a diff a
-    /// review list opened.
+    /// Whether `key` in the focused viewer says its file is read: Space, in a diff a
+    /// review list opened, or the code view's.
     pub fn viewer_reads(&self, key: &str) -> bool {
         // Not a search's or `f`'s own space.
         let waits = |id| self.viewer(id).is_some_and(Viewer::vim_waits);
         matches!(key, "space" | " ")
-            && self.keyboard_viewer().is_some_and(|id| self.review_page(id).is_some() && !waits(id))
+            && self
+                .keyboard_viewer()
+                .is_some_and(|id| (id == super::rail_review::RAIL || self.review_page(id).is_some()) && !waits(id))
     }
 
     /// What is typed of a move in the focused viewer (`10`, `g`), for the status bar.
@@ -525,7 +527,10 @@ impl Model {
         }
         if self.viewer_reads(key) {
             self.viewers.entry(id).and_modify(Viewer::drop_typed);
-            return self.review_read(id, effects);
+            return match id {
+                super::rail_review::RAIL => self.rail_reads_on(),
+                _ => self.review_read(id, effects),
+            };
         }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // `d` waits for `c` alone: any other key drops it.
@@ -963,6 +968,7 @@ impl Model {
         }
         if view.top != was {
             effects.push(Effect::ViewerScroll { pane, top: view.top });
+            self.hover_follows(pane);
         }
     }
 
