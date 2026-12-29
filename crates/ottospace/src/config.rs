@@ -424,10 +424,12 @@ fn save_runs(dir: &Path, task: &Task) -> io::Result<()> {
     let kept = crate::collect::read_plain(&dir.join(&name), 2 << 20);
     // None has words here: nothing to put in place of a file not read, but what waited is answered.
     let text = if task.waits.is_none() && task.runs.iter().all(ottospace_core::dispatch::Run::bare) {
-        let Some(rest) = kept.as_deref().and_then(ottospace_core::dispatch::answered) else { return Ok(()) };
+        let Some(rest) = kept.as_deref().and_then(|kept| ottospace_core::dispatch::answered(task, kept)) else {
+            return Ok(());
+        };
         rest
     } else {
-        ottospace_core::dispatch::written(task)
+        ottospace_core::dispatch::written(task, kept.as_deref())
     };
     if kept.is_some_and(|kept| kept == text) {
         return Ok(());

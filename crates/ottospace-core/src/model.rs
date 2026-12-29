@@ -10668,6 +10668,7 @@ impl Model {
             self.runs_seen(talk_was);
         }
         self.ask_snoozes_watch();
+        self.ask_store();
         effects
     }
 
