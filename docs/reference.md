@@ -2513,14 +2513,13 @@ it allows): when they match, Allow on the worker, then Pair here; esc is Doesn't
 two minutes. The listener takes `workers.port` on loopback and the checked interfaces only while a
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
-offline, and under it its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
-lost with jobs running, how long they go on before it stops them (its offline limit), and its tasks, counted
-(`1 needs you · 2 running`). A click on the
-row lists its tasks not done in place of the counts, in the Tasks section's rows and order (a click opens one, a
-right click its menu); another click hides them. **Repos** under it (**Folders** on one paired by hand) opens to the
+offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says
+only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
+lost with jobs running, how long they go on before it stops them (its offline limit); then its tasks not done, in the Tasks section's rows and
+order (a click opens one, a right click its menu). **Repos** under it (**Folders** on one paired by hand) opens to the
 repositories it shares, and each of those to the worktrees tasks got there: each one's branch, who has it (an agent `at
-work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…** on one whose task is
-done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. **+ New task** on it, also New task… in its menu, opens the new-task
+work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…**, on hover, on one whose task is
+done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. The **+** on its row, on hover, also New task… in its menu, opens the new-task
 box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
 tells it, if connected).
 
@@ -2576,7 +2575,7 @@ Private repositories then clone there, and tasks there, and `git`, can use it as
 Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
 still counts as one: `gh auth login` there.
 
-**+ Add repo…** on a machine set up, also in its menu (⋯), lists this Mac's repositories on GitHub, those whose
+The **+** on a set-up machine's Repos, on hover, also Add repo… in its menu (⋯), lists this Mac's repositories on GitHub, those whose
 name a folder shared there has marked ✓: ↵ on one says so, and ↵ again
 asks for it all the same (its folder is another owner's, say, or was deleted). Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
 The machine's row then shows how far it is, the command run there and git's last line, then what was cloned. Another added meanwhile waits its turn under it, × to
