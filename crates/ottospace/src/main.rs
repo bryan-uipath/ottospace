@@ -1047,8 +1047,6 @@ enum Mark {
     AskPanel,
     /// Its pill's ×.
     AskPillClose,
-    /// Its Background: the ask goes on in a task.
-    AskPillLater,
 }
 
 type Marks = Rc<RefCell<HashMap<Mark, Bounds<Pixels>>>>;

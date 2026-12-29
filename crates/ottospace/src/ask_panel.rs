@@ -124,18 +124,27 @@ impl Workspace {
                 let (phase, next) = self.sweep.now(crate::dial::calm() || said.is_some()).unzip();
                 let line = div().flex_1().text_sm().child(ui::shimmer(line, phase)).children(next);
                 let secs = (secs > 0).then(|| muted(format!("{secs} s")));
-                // The card goes, the ask goes on in a task of its own; ×: it is cancelled (as Esc).
-                let later = link(
-                    "ask-pill-later",
-                    "Finish in background".into(),
-                    Some(Mark::AskPillLater),
-                    Action::AskBarLater,
+                // Reply adds to it, as ⌘⌘; a task of the words is made with no answer.
+                let ask = self.model.ask_slip().map_or(0, |slip| slip.id);
+                let make = Action::AskBarOffer { ask, offer: Offer::Task };
+                let make = link("ask-make", "Make it a task".into(), None, make);
+                let reply = div().id("ask-reply").flex_none().px_1().cursor_pointer().text_xs().child("Reply ⌘⌘");
+                let reply = reply.text_color(rgb(theme::MUTED)).hover(|style| style.text_color(rgb(theme::TEXT)));
+                let reply = reply.on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        cx.stop_propagation();
+                        // A client's click opens no microphone.
+                        if this.input == Origin::User {
+                            this.dictate_say(crate::now_ms(), window, cx);
+                        }
+                        cx.notify();
+                    }),
                 );
                 let shut = link("ask-pill-close", "×".into(), Some(Mark::AskPillClose), Action::AskBarClose);
                 let head = div().flex().items_center().gap_2().child(line).children(secs).child(shut);
-                let foot = div().flex().justify_between();
-                let foot =
-                    foot.child(link("ask-cancel", keyed("Cancel", close), None, Action::AskBarClose)).child(later);
+                let cancel = link("ask-cancel", keyed("Cancel", close), None, Action::AskBarClose);
+                let foot = div().flex().items_center().gap_1().child(reply).child(make).child(cancel);
                 div().flex().flex_col().gap_1().child(head).children(you_said(Some(words))).child(foot)
             }
             Step::Proposal { words, decision } => {
@@ -256,14 +265,12 @@ impl Workspace {
         div().id("ask-hover").relative().child(card).child(crate::toast::pointed(Rc::new(hover)))
     }
 
-    /// A moved ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
+    /// A kept ask's task, in its conversation's place (`Model::ask_preamble`): the words, the
     /// dispatcher's step, its proposal with Send and Drop, what it did, the task it went on in.
     pub(crate) fn ask_preamble_view(&self, task: TaskId, cx: &mut Context<Self>) -> Option<Div> {
         let p = self.model.ask_preamble(task)?;
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let text = |text: String| div().text_sm().text_color(rgb(theme::TEXT)).child(text);
-        let (phase, next) = self.sweep.now(crate::dial::calm() || !p.waiting).unzip();
-        let asking = div().text_sm().child(ui::shimmer(p.asking, phase)).children(next);
         let answer = |send: bool| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.dispatch(Action::AskTaskAnswer { task, send }, this.input, window, cx);
@@ -276,13 +283,10 @@ impl Workspace {
             _ if p.here => {
                 Some((Offer::Here, "ask-here", self.model.ask_stay_verb(), "On this Mac, in a new worktree"))
             }
-            _ if p.new => {
-                let label = if p.proposal.is_some() { "New task" } else { "Make it a task" };
-                Some((Offer::Task, "ask-new", label, "Your words, in a new worktree"))
-            }
+            _ if p.new => Some((Offer::Task, "ask-new", "New task", "Your words, in a new worktree")),
             _ => None,
         };
-        let mut other = self.model.ask_moved(task).zip(other).map(|(ask, (offer, id, label, tip))| {
+        let other = self.model.ask_moved(task).zip(other).map(|(ask, (offer, id, label, tip))| {
             let on_other = cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.dispatch(Action::AskBarOffer { ask, offer }, this.input, window, cx);
                 cx.notify();
@@ -297,7 +301,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().flex().gap_1().child(send).children(other.take()).child(drop))
+                .child(div().flex().gap_1().child(send).children(other).child(drop))
                 .child(text(line))
         });
         let target = p.target.map(|(id, name)| {
@@ -310,7 +314,7 @@ impl Workspace {
         let head =
             div().text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(rgb(theme::MUTED)).child("Dispatcher");
         let body = div().p_3().flex().flex_col().gap_2().child(head).child(muted(format!("You said: “{}”", p.words)));
-        Some(body.child(asking).children(proposal).children(p.outcome.map(text)).children(other).children(target))
+        Some(body.children(p.answered.map(text)).children(proposal).children(p.outcome.map(text)).children(target))
     }
 
     /// In a test run: the card over the window's top, centred. Outside one the panel draws it.
@@ -526,13 +530,10 @@ impl Workspace {
         self.model.ask_bar().filter(|_| test_run())?;
         let marks = self.marks.borrow();
         let (panel, close) = (marks.get(&Mark::AskPanel).copied(), marks.get(&Mark::AskPillClose).copied());
-        let later = marks.get(&Mark::AskPillLater).copied();
         let slip = self.ask_page_rects();
         // The page's ×, while it draws the card.
         let close =
             if slip["shown"] == true { slip["close"].clone() } else { serde_json::json!(close.map(crate::rect)) };
-        let later =
-            if slip["shown"] == true { slip["later"].clone() } else { serde_json::json!(later.map(crate::rect)) };
-        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close, "later": later, "slip": slip }))
+        Some(serde_json::json!({ "panel": panel.map(crate::rect), "close": close, "slip": slip }))
     }
 }

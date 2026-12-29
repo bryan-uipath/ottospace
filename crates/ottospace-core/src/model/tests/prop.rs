@@ -3895,7 +3895,6 @@ const MAKERS: &[Make] = &[
         let written = if g.rng.coin() { Ok("/todo.md".into()) } else { Err("no room".into()) };
         Action::AskTodoWritten { ask: g.m.ask_bar.as_ref().map_or(0, |bar| bar.id), change, written, undo }
     },
-    |_| Action::AskBarLater,
     |g| Action::AskBarHover { over: g.rng.coin() },
     |_| Action::AskBarElsewhere,
     |g| Action::AskBarDrawn { at: g.rng.coin().then(|| g.rng.below(5_000) as u64) },
@@ -3914,10 +3913,7 @@ const MAKERS: &[Make] = &[
     |g| {
         // Mostly the ask waiting, so its decision is checked and carried out; mostly of the task
         // it looked at, so the user's own words are sent at once.
-        // Or an ask moved into a task, waiting there.
-        let moved = g.m.dispatches.iter().filter_map(|d| d.asked.as_ref()).last();
-        let asked =
-            g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).or(moved).map(|asked| (asked.id, asked.context.task));
+        let asked = g.m.ask_bar().and_then(|bar| bar.asked.as_ref()).map(|asked| (asked.id, asked.context.task));
         let id = match asked {
             Some((id, _)) if g.rng.below(4) > 0 => id,
             _ => g.rng.below(4) as u64,
@@ -3973,7 +3969,7 @@ const MAKERS: &[Make] = &[
         Action::AskBarAnswer { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64), send: g.rng.coin() }
     },
     |g| {
-        // Mostly a moved ask's task with a proposal.
+        // Mostly a kept ask's task with a proposal.
         let proposed = g.m.dispatches.iter().filter(|d| d.proposal.is_some()).map(|d| d.task).last();
         let task = proposed.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.task());
         Action::AskTaskAnswer { task, send: g.rng.coin() }
@@ -3987,12 +3983,6 @@ const MAKERS: &[Make] = &[
     |g| {
         let ask = g.m.ask_bar.as_ref().map(|bar| bar.id).filter(|_| g.rng.below(4) > 0);
         Action::AskBarRead { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64) }
-    },
-    |g| {
-        // Mostly a moved ask that snoozed, so its Undo and Redo run.
-        let ask = g.m.dispatches.iter().filter(|d| d.snoozed.is_some()).map(|d| d.id).last();
-        let ask = ask.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.rng.below(4) as u64);
-        Action::AskUndo { ask, redo: g.rng.below(2) == 0 }
     },
     |g| {
         let filing = g.m.ask_filings.iter().map(|(ask, ..)| *ask).last();
@@ -4782,7 +4772,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::DoneBack { .. }
             | Action::WorkbookNew { .. }
             | Action::IdeaOpen { workspace: Some(_), .. }
-            // A moved ask's Send, and the task it filed: its conversation goes over to the target.
+            // A kept ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
@@ -7862,7 +7852,7 @@ impl Run {
             {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
-            // Send on a moved ask's proposal, in its task.
+            // Send on a kept ask's proposal, in its task.
             Action::AskTaskAnswer { task: ask, send: true } if origin == Origin::User => moved_proposals
                 .iter()
                 .any(|(of, proposal)| of == ask && matches!(proposal, Routed::Message { task, .. } if *task == t)),
@@ -10053,10 +10043,18 @@ impl Run {
                         );
                     ensure!(answered || confirmed, "{origin:?}'s {action:?} filed a task from Ask")
                 }
-                // An idea kept from Ask: the user's words, or the dispatcher's answer to them.
+                // An idea kept from Ask: the user's words or Send, or the dispatcher's answer to them.
                 Effect::AskIdea { text, .. } => {
                     let answered = origin != Origin::Socket && matches!(action, Action::AskBarRouted { .. });
-                    let said = origin == Origin::User && matches!(action, Action::AskBarSubmit { .. });
+                    let sent = matches!(
+                        action,
+                        Action::AskBarSubmit { .. }
+                            | Action::AskBarConfirm
+                            | Action::AskBarKey { enter: true, .. }
+                            | Action::AskBarAnswer { send: true, .. }
+                            | Action::AskTaskAnswer { send: true, .. }
+                    );
+                    let said = origin == Origin::User && sent;
                     ensure!((said || said_to_ask || answered) && !text.is_empty(), "{origin:?} kept an idea")
                 }
                 // A to-do of Ask's: added as an idea is, taken back by the user's Undo alone.
@@ -10889,11 +10887,11 @@ impl Run {
                     // A program the user ran waits for them, its file opened out of their way.
                     let waits = |step: &_| matches!(step, crate::model::program_edit::Step::Ask { .. });
                     let back = back || matches!(&action, Action::ProgramEdit { wait: step } if waits(step));
-                    // Where an ask moved, and what its answer did there.
+                    // Where an ask is kept, and what its answer did there.
                     let asked = (user
                         && matches!(
                             action,
-                            Action::AskBarLater | Action::SayToggle { .. } | Action::AskTaskAnswer { .. }
+                            Action::SayToggle { .. } | Action::AskTaskAnswer { .. }
                         ))
                         // A proposal left alone goes to Needs you, by a tick (seed 262).
                         || matches!(action, Action::Tick { .. })
@@ -12749,6 +12747,20 @@ fn random_actions_keep_the_model_sound_for_long() {
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
 
+/// An idea not written waits in a task: the user's Send there keeps it.
+#[test]
+fn an_idea_not_kept_is_sent_again_from_its_task() {
+    let projects =
+        Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: Some(("/raw/ideas".into(), vec![])) };
+    replay(&[
+        Action::AskIdeaFiled { ask: 0, text: "a made-up idea".into(), filed: Err("no room".into()) }
+            .sent_by(Origin::System),
+        projects.into(),
+        Action::AskTaskAnswer { task: 1, send: true }.into(),
+    ])
+    .unwrap();
+}
+
 /// A dictation kept with nothing heard says so once its mic has closed, which the shell tells.
 #[test]
 fn a_dictation_that_heard_nothing_says_so() {
@@ -13912,18 +13924,6 @@ fn talk_cycle_from_a_new_tab_focuses_a_pane_its_tab_holds() {
         set_features(&[]).sent_by(Origin::System),
         Action::NewEmptyTab.into(),
         Action::TalkCycle { delta: 1 }.into(),
-    ])
-    .unwrap();
-}
-
-/// A moved ask's answer from the user's origin (refused only from a client) tells where it went:
-/// the check allowed only the system's (seed 568, with the dispatch slip's makers).
-#[test]
-fn a_moved_asks_answer_of_any_origin_but_a_client_tells() {
-    replay(&[
-        Action::AskBarSubmit { text: "zoom left".into() }.sent_by(Origin::User),
-        Action::AskBarClose.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Ok("prose".into()), given: Default::default() }.sent_by(Origin::User),
     ])
     .unwrap();
 }

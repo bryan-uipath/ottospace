@@ -41,8 +41,6 @@ pub struct View {
     pub card: Option<CardView>,
     /// The model chip's menu while open (mockup §8.4), over the transcript.
     pub menu: Option<MenuView>,
-    /// A dispatcher's ask that only arranged this task, a line under the conversation (`Model::dispatch_note`).
-    pub dispatch_note: Option<DispatchNote>,
     /// Ask's card, the page's whole view in its slip mode (`Model::ask_slip`).
     pub slip: Option<AskSlip>,
 }
@@ -87,8 +85,7 @@ pub struct AskSlip {
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
-/// waits); × closes it, a wait cancelled (`AskBarClose`); Esc, on Close or Cancel, is the key's (`AskBarKey`); Later finishes a wait in the background
-/// (`AskBarLater`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
+/// waits); × closes it, a wait cancelled (`AskBarClose`); Esc, on Close or Cancel, is the key's (`AskBarKey`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlipAct {
     Send,
@@ -96,7 +93,6 @@ pub enum SlipAct {
     Read,
     Close,
     Esc,
-    Later,
     Reply,
     Offer(crate::model::ask_bar::Offer),
 }
@@ -112,7 +108,6 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "read" if !slip.lines.is_empty() => Some(SlipAct::Read),
         "close" => Some(SlipAct::Close),
         "esc" if !slip.held => Some(SlipAct::Esc),
-        "later" if slip.step == "asking" => Some(SlipAct::Later),
         "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
         "here" if slip.offers.contains(&"here") => Some(SlipAct::Offer(Offer::Here)),
@@ -148,23 +143,11 @@ fn slip_part(slip: &AskSlip, part: &str) -> bool {
     }
 }
 
-/// What a click on a dispatcher's ask does: Send or Drop its held words; Undo or Redo what it
-/// arranged.
+/// What a click on a dispatcher's ask does: Send or Drop its held words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DispatchAct {
     Send,
     Drop,
-    Undo,
-    Redo,
-}
-
-/// The line a dispatcher's ask that only arranged a task (a snooze) leaves under its conversation.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct DispatchNote {
-    pub id: u64,
-    pub text: String,
-    /// `Undo` or `Redo` while it may act.
-    pub undo: Option<&'static str>,
 }
 
 /// The ask whose words the view's block holds for Send.
@@ -176,17 +159,12 @@ pub fn held(view: &View) -> Option<crate::board::Held> {
 }
 
 /// What control `act` of a dispatcher's ask does while drawn; none: it is not. `ask`: a click's
-/// id, which must be the one drawn (none: a rect's). Undo and Redo apart: a second click meant for
-/// Undo never redoes.
+/// id, which must be the one drawn (none: a rect's).
 fn dispatch_act(view: &View, ask: Option<u64>, act: &str) -> Option<DispatchAct> {
     let held = held(view).is_some_and(|held| ask.is_none_or(|ask| held.ask == ask));
-    let note = view.dispatch_note.as_ref().filter(|note| ask.is_none_or(|ask| note.id == ask));
-    let undo = note.and_then(|note| note.undo);
     match act {
         "send" if held => Some(DispatchAct::Send),
         "drop" if held => Some(DispatchAct::Drop),
-        "undo" if undo == Some("Undo") => Some(DispatchAct::Undo),
-        "redo" if undo == Some("Redo") => Some(DispatchAct::Redo),
         _ => None,
     }
 }
@@ -608,7 +586,6 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         card: None,
         ask: None,
         menu: None,
-        dispatch_note: None,
         slip: None,
     }
 }
@@ -2577,7 +2554,7 @@ pub enum Ask {
         id: u64,
         act: RowAct,
     },
-    /// A control of dispatcher's ask `ask` as drawn (`held`, `View::dispatch_note`).
+    /// A control of dispatcher's ask `ask` as drawn (`held`).
     Dispatch {
         ask: u64,
         act: DispatchAct,
@@ -3233,7 +3210,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let (id, act) = act?;
                     return row_act(view, of, id.parse().ok()?, act).map(|_| ());
                 }
-                // A dispatcher's ask's controls: `chat-dispatch:<key>:send|drop|undo|redo`, as it draws them.
+                // A dispatcher's ask's controls: `chat-dispatch:<key>:send|drop`, as it draws them.
                 if let Some(rest) = name.strip_prefix("chat-dispatch:") {
                     let act = rest.strip_prefix(key)?.strip_prefix(':')?;
                     return dispatch_act(view, None, act).map(|_| ());
@@ -3922,15 +3899,6 @@ mod tests {
         assert!(asked(&view, 8, "send").is_err(), "another ask's");
         assert!(fold(&view, 60).is_err(), "held words stay open");
         assert!(rects(&view, "chat-dispatch:1:send") && !rects(&view, "chat-group:1:60"));
-        let note = |undo| DispatchNote { id: 9, text: String::new(), undo: Some(undo) };
-        let view = View { dispatch_note: Some(note("Undo")), ..View::default() };
-        assert_eq!(asked(&view, 9, "undo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Undo }));
-        let view = View { dispatch_note: Some(note("Redo")), ..View::default() };
-        assert_eq!(asked(&view, 9, "redo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Redo }));
-        // A second click meant for Undo, sent before the page drew Redo, does nothing.
-        assert!(asked(&view, 9, "undo").is_err());
-        assert!(rects(&view, "chat-dispatch:1:redo") && !rects(&view, "chat-dispatch:1:undo"));
-        assert!(!rects(&view, "chat-dispatch:2:redo"));
     }
 
     #[test]
@@ -3964,9 +3932,12 @@ mod tests {
         assert_eq!(asked(&view, 4, "read"), Ok(Ask::Slip { ask: 4, act: SlipAct::Read }));
         assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
         assert!(asked(&view, 4, "esc").is_err(), "held, it is Drop");
-        assert!(asked(&view, 4, "later").is_err(), "only a wait finishes in the background");
-        let waits = View { slip: Some(AskSlip { step: "asking", ..slip(false) }), ..View::default() };
-        assert_eq!(asked(&waits, 4, "later"), Ok(Ask::Slip { ask: 4, act: SlipAct::Later }));
+        assert!(asked(&view, 4, "task").is_err() && asked(&view, 4, "reply").is_err(), "not offered");
+        let waits = AskSlip { step: "asking", offers: vec!["reply", "task"], ..slip(false) };
+        let waits = View { slip: Some(waits), ..View::default() };
+        let task = SlipAct::Offer(crate::model::ask_bar::Offer::Task);
+        assert_eq!(asked(&waits, 4, "task"), Ok(Ask::Slip { ask: 4, act: task }));
+        assert_eq!(asked(&waits, 4, "reply"), Ok(Ask::Slip { ask: 4, act: SlipAct::Reply }));
         assert_eq!(asked(&waits, 4, "esc"), Ok(Ask::Slip { ask: 4, act: SlipAct::Esc }));
         // Another ask's, an unknown act, or Send with no words held: refused.
         assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());

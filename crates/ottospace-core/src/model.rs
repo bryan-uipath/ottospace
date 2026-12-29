@@ -3579,8 +3579,6 @@ pub enum Action {
     AskBarOpen,
     /// Esc, ⌥Esc or its ×: it closes, a wait cancelled. Only the user's.
     AskBarClose,
-    /// Finish in background: the ask waiting goes on in a task of its own. Only the user's.
-    AskBarLater,
     /// The pointer came over the card or left it: its time stands still. Only the user's.
     AskBarHover {
         over: bool,
@@ -3636,7 +3634,7 @@ pub enum Action {
         ask: u64,
         send: bool,
     },
-    /// Send (`send`) or Drop on the proposal of an ask moved into task `task` (`Dispatch`), in its
+    /// Send (`send`) or Drop on the proposal of an ask kept in task `task` (`Dispatch`), in its
     /// conversation. Checked again, then carried out as the user's. Only the user's.
     AskTaskAnswer {
         task: crate::tasks::TaskId,
@@ -3652,13 +3650,7 @@ pub enum Action {
     AskBarRead {
         ask: u64,
     },
-    /// Undo (`redo` false) or Redo on what moved ask `ask` arranged (a snooze), from its line: one
-    /// it no longer offers does nothing. Only the user's.
-    AskUndo {
-        ask: u64,
-        redo: bool,
-    },
-    /// What ask `ask`'s card offers after its answer (`ask_bar::Offer`), clicked. Only the user's.
+    /// What ask `ask`'s card offers, while it waits or after its answer (`ask_bar::Offer`), clicked. Only the user's.
     AskBarOffer {
         ask: u64,
         offer: ask_bar::Offer,
@@ -3686,7 +3678,7 @@ pub enum Action {
         undo: Option<crate::todo::Change>,
     },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
-    /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
+    /// is kept there, and a conversation on the kept ask goes over to it. Only the shell's.
     AskTaskFiled {
         ask: u64,
         task: crate::tasks::TaskId,
@@ -5137,7 +5129,6 @@ impl Action {
             | Action::AppOpen { .. }
             | Action::LayoutUndo
             | Action::AskBarClose
-            | Action::AskBarLater
             | Action::AskBarHover { .. }
             | Action::AskBarElsewhere
             | Action::AskBarDrawn { .. }
@@ -5152,7 +5143,6 @@ impl Action {
             | Action::AskTaskAnswer { .. }
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
-            | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskTodoWritten { .. }
@@ -5587,7 +5577,6 @@ impl Action {
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
-            | Action::AskBarLater
             | Action::AskBarHover { .. }
             | Action::AskBarElsewhere
             | Action::AskBarDrawn { .. }
@@ -5602,7 +5591,6 @@ impl Action {
             | Action::AskTaskAnswer { .. }
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
-            | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskTodoWritten { .. }
@@ -10667,7 +10655,6 @@ impl Model {
         if self.talk_open_task() != talk_was {
             self.runs_seen(talk_was);
         }
-        self.ask_snoozes_watch();
         effects
     }
 
@@ -13865,7 +13852,6 @@ impl Model {
             | Action::LayoutUndo => {}
             action @ (Action::AskBarOpen
             | Action::AskBarClose
-            | Action::AskBarLater
             | Action::AskBarHover { .. }
             | Action::AskBarElsewhere
             | Action::AskBarDrawn { .. }
@@ -13880,7 +13866,6 @@ impl Model {
             | Action::AskTaskAnswer { .. }
             | Action::RunFold { .. }
             | Action::AskBarRead { .. }
-            | Action::AskUndo { .. }
             | Action::AskBarOffer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskTodoWritten { .. }
@@ -14875,7 +14860,7 @@ impl Model {
         // other again; a done one's session gone on with.
         let mut revived = false;
         let start = match &subject {
-            // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
+            // A kept ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
             Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
                 // A member's is its call's task's: that one comes back, its agent not started, also once its
                 // worktree is back, unless the user had opened it already.
@@ -20226,7 +20211,6 @@ mod tests {
         Action::LayoutUndo,
         Action::AskBarOpen,
         Action::AskBarClose,
-        Action::AskBarLater,
         Action::AskBarHover { .. },
         Action::AskBarElsewhere,
         Action::AskBarDrawn { .. },
@@ -20241,7 +20225,6 @@ mod tests {
         Action::AskTaskAnswer { .. },
         Action::RunFold { .. },
         Action::AskBarRead { .. },
-        Action::AskUndo { .. },
         Action::AskBarOffer { .. },
         Action::AskTaskFiled { .. },
         Action::AskIdeaFiled { .. },
@@ -21071,7 +21054,6 @@ mod tests {
             Action::LayoutUndo,
             Action::AskBarOpen,
             Action::AskBarClose,
-            Action::AskBarLater,
             Action::AskBarHover { over: true },
             Action::AskBarElsewhere,
             Action::AskBarDrawn { at: Some(0) },
@@ -21086,7 +21068,6 @@ mod tests {
             Action::AskTaskAnswer { task: 1, send: true },
             Action::RunFold { task: 1, run: 1 },
             Action::AskBarRead { ask: 1 },
-            Action::AskUndo { ask: 1, redo: false },
             Action::AskBarOffer { ask: 1, offer: ask_bar::Offer::Open },
             Action::AskTaskFiled { ask: 1, task: 2 },
             Action::AskIdeaFiled { ask: 1, text: text(), filed: Ok(text()) },
@@ -22495,7 +22476,6 @@ mod tests {
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
-                    | Action::AskBarLater
                     | Action::AskBarHover { .. }
                     | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
@@ -22505,7 +22485,6 @@ mod tests {
                     | Action::AskTaskAnswer { .. }
                     | Action::RunFold { .. }
                     | Action::AskBarRead { .. }
-                    | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskBarLooked { .. }
@@ -34195,7 +34174,6 @@ mod tests {
                     Action::WindowPlace { .. } | Action::WindowTile { .. } => Some(desktop::NO_WINDOW),
                     Action::AskBarOpen
                     | Action::AskBarClose
-                    | Action::AskBarLater
                     | Action::AskBarHover { .. }
                     | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
@@ -34205,7 +34183,6 @@ mod tests {
                     | Action::AskTaskAnswer { .. }
                     | Action::RunFold { .. }
                     | Action::AskBarRead { .. }
-                    | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
                     | Action::AskBarLooked { .. }
