@@ -1,4 +1,4 @@
-// `otto`: what an app's page may ask of ottospace (docs/ai/apps/api.md). Runs before the page's own
+// `taloplex`: what an app's page may ask of ottospace (docs/ai/apps/api.md). Runs before the page's own
 // scripts. An ask is a marked console line; the answer comes by `__otto`, run in the page.
 (() => {
   "use strict";
@@ -9,7 +9,7 @@
   // Which load of it in Design this is; none: the app as it is kept.
   const load = window.__ottoLoad, view = "__ottoView";
   let last = 0;
-  const failed = code => Object.assign(new Error("otto: " + code), { code });
+  const failed = code => Object.assign(new Error("taloplex: " + code), { code });
   // At most 64 on their way: the app drops lines past its queue.
   const next = () => {
     while (asked.size < 64 && waiting.length) {
@@ -131,7 +131,7 @@
     }
     scrollTo(...page);
   };
-  fixed("otto", Object.freeze({
+  const api = Object.freeze({
     ready: async () => {
       if (load && !drew) resume();
       drew = true;
@@ -154,5 +154,8 @@
       heard.add(fn);
       return () => heard.delete(fn);
     },
-  }));
+  });
+  fixed("taloplex", api);
+  // Its name before: apps written with it still run.
+  fixed("otto", api);
 })();
