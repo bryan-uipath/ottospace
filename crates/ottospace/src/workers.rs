@@ -1488,6 +1488,7 @@ impl Workspace {
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
                     "tasks": tasks,
+                    "counts": self.model.machine_counts(w.id),
                     "worktrees": self.trees_state(w.id),
                     "run_here": run_here,
                 })

@@ -2496,10 +2496,12 @@ two minutes. The listener takes `workers.port` on loopback and the checked inter
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline, and under it its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
-lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
-row shows its tasks not done and, by repository, the worktrees tasks got there: each one's branch, who has it (an agent `at
+lost with jobs running, how long they go on before it stops them (its offline limit), and its tasks, counted
+(`1 needs you · 2 running`). A click on the
+row lists its tasks not done in place of the counts, in the Tasks section's rows and order (a click opens one, a
+right click its menu), and, by repository, the worktrees tasks got there: each one's branch, who has it (an agent `at
 work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…** on one whose task is
-done asks, then removes it there; its branch stays while it has such commits. Another click hides them. **+ New task** on it, also New task… in its menu, opens the new-task
+done asks, then removes it there; its branch stays while it has such commits. Another click hides them. Open or closed, it is so again after a restart. **+ New task** on it, also New task… in its menu, opens the new-task
 box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
 tells it, if connected).
 
@@ -2644,9 +2646,9 @@ provider's key: rename the key, and Connect it again.
 
 The state's `machines` gives `listening`, `networks` (each interface's `name`, `kind`, `up`, `on`),
 `reachable` (a checked one is up), the `pairing` step, how many characters are `typed` and
-each worker's `name`, `state`, `cpu`, `memory`, `disk` (`free`, `total` bytes), `lease_left` (ms), `open` and `tasks` (a count):
+each worker's `name`, `state`, `cpu`, `memory`, `disk` (`free`, `total` bytes), `lease_left` (ms), `open`, `tasks` (a count) and `counts` (`1 needs you · 2 running`):
 never the code or the digits.
-`ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists the same for agents, this Mac first.
+`ottospace ctl` `{"cmd":"machines"}` (an agent's `machines` tool) lists them for agents, this Mac first.
 
 ### Changes
 
