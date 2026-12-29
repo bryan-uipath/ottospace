@@ -2941,8 +2941,8 @@ pub enum Action {
     ExplorerIgnored {
         pane: PaneId,
     },
-    /// ⌃G or Edit on a viewer (default: the focused pane's): a diff's after or drawn markdown's source
-    /// beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
+    /// ⌃G or Edit on a viewer (default: the focused pane's): drawn markdown's source in its place, or
+    /// back (Preview), a diff's after beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
     ViewerEdit {
         pane: Option<PaneId>,
     },

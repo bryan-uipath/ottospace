@@ -1482,8 +1482,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   Vim's ⌃V selects a block, a cursor on each of its lines, its corner moved by any motion (`$`: to each line's end; `o`: from the other corner): `I` types before it,
   `A` after it, `d c y r ~ p` take it, `D` and `C` to the lines' ends, `J X Y > <` its whole lines; Esc leaves a cursor on each, `gv` brings it back. `V` then `I`
   types at each line's first letter, `A` at its end, not on an empty line; after `v`, at the selection's start or end. A block or a column makes 5,000 cursors at most.
-- ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
-  source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
+- ⌃G or **Edit** in its header, where you cannot type in place. Drawn markdown turns to its source in
+  the same pane, as far down as it was; ⌃G or **Preview** draws it again, what you typed too, saved or
+  not (⌘S saves it from there). A diff's after opens beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
 - **What a word is** (`language` flag; off by default): ⌘Y in a TypeScript or JavaScript file, or vim's `K`, shows the
   type and docs of the word at the caret, unsaved text too, until the caret moves or Esc. The answer is TypeScript 7's

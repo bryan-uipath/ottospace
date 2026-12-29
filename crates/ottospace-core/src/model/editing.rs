@@ -213,11 +213,14 @@ impl Model {
                 continue;
             }
             files.push(file);
-            // Another pane keeps it while it can hold a caret and is not in a closing workspace.
+            // Another pane keeps it while it can hold a caret, or is its Preview, and is not in a closing workspace.
             let keeps = |id: &PaneId| {
                 !panes.contains(id)
                     && !closing.contains(id)
-                    && self.viewers.get(id).is_some_and(|v| v.caret.is_some() || super::caret::takes_caret(v))
+                    && self
+                        .viewers
+                        .get(id)
+                        .is_some_and(|v| v.caret.is_some() || v.drawn() || super::caret::takes_caret(v))
             };
             if !self.file_viewers(file).iter().any(keeps) {
                 lost.push(*pane);
@@ -964,7 +967,7 @@ impl Model {
     /// with its read as it was, and the foot asks. True: so kept.
     pub(super) fn viewer_lost(&mut self, pane: PaneId, read: &Read) -> bool {
         let Some((view, doc)) = self.view_doc(pane) else { return false };
-        if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() || view.caret.is_none() {
+        if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() || (view.caret.is_none() && !view.drawn()) {
             return false;
         }
         // Gone: Keep mine makes it again. Else its stamp is learnt from Keep mine's first try.

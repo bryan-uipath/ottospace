@@ -382,6 +382,9 @@ pub struct Viewer {
     /// The comment just kept here: once its inset is laid out, the view moves to show its words.
     #[serde(skip)]
     pub(crate) reveal: Option<u32>,
+    /// How far down it was, 0 to 1, as Edit or Preview turned it: gone to once laid out.
+    #[serde(skip)]
+    pub(crate) turned: Option<f32>,
 }
 
 fn thread<S: serde::Serializer>(thread: &Option<(u32, usize)>, s: S) -> Result<S::Ok, S::Error> {
@@ -626,6 +629,11 @@ impl Viewer {
         };
         let change = self.changes().into_iter().find(|[first, last]| (*first..=*last).contains(&at))?;
         Some(if change[1] - change[0] < self.page { change } else { [at, at] })
+    }
+
+    /// Drawn markdown: its text, if Edit turned it before, is kept with no caret in it.
+    pub(crate) fn drawn(&self) -> bool {
+        self.shows == Shows::Markdown && !self.diff
     }
 
     /// The text at its caret can be typed in: a diff's is only read.

@@ -26,8 +26,9 @@ A pane that shows a file; code and text are typed into in place. Owner-approved 
   stays at its line.
 - **Keys** (`vim::Keys`, reusable by the explorer): a count before a motion (`10j`, `3G`, `12gg`),
   `0` alone no count, capped at 99,999, Esc takes it back, any other key drops it. `vim::moved`
-  says where a motion goes. ⌃G or Edit: a diff's after, or drawn markdown's source, in a viewer beside, to
-  type into; not drawn where the viewer is typed into in place (`viewer_edit_shown`), nor on a picture, by its
+  says where a motion goes. ⌃G or Edit: drawn markdown's source in its place (`viewer_turn`), and back
+  with Preview (`viewer_preview_shown`), its text and undo kept (`Viewer::file`); a diff's after in a viewer
+  beside, to type into; not drawn where the viewer is typed into in place (`viewer_edit_shown`), nor on a picture, by its
   name (`viewer_editable`). A file no viewer takes: `Effect::EditFile`, the user's editor in a terminal
   beside, run as Open Settings runs it (`Terminal::edit`).
 - **Draws**: markdown by the conversation's renderer, shared (`conversation::Links` says whose

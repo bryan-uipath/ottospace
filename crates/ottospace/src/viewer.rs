@@ -191,6 +191,8 @@ pub struct FileView {
     column: bool,
     /// Its text as read, and its colours once edited.
     text: Option<Arc<str>>,
+    /// The unsaved text drawn as markdown, by its version; `None`: the file's.
+    unsaved: Option<u64>,
     live: Option<Live>,
     /// A test run's: the runs on show, by byte, never their text (`viewers[n].styled`).
     styled: RefCell<Vec<serde_json::Value>>,
@@ -507,6 +509,7 @@ impl FileView {
             pressed: false,
             column: false,
             text: None,
+            unsaved: None,
             live: None,
             styled: RefCell::default(),
             numbers: RefCell::default(),
@@ -1633,6 +1636,17 @@ impl Workspace {
                 let mut text = None;
                 // Unsaved text over a file gone or no longer text: drawn as it was (`viewer_lost`).
                 let kept = self.model.viewer_dirty(*id) && !matches!(loaded, Some(Loaded::Lines(..)));
+                // A Preview draws what was typed, saved or not; Edit over a file gone, that text's lines.
+                let typed = self.model.viewer_buffer(*id).filter(|buffer| buffer.dirty());
+                view.unsaved = typed.filter(|_| *shows == Shows::Markdown).map(Buffer::version);
+                let fresh = kept && (*shows == Shows::Markdown || matches!(view.body, Body::None));
+                let typed = typed.filter(|_| fresh).map(|buffer| match shows {
+                    Shows::Markdown => {
+                        Loaded::Markdown(markdown::parse_with(buffer.text(), Some(&dir), markdown::FILE))
+                    }
+                    _ => lines_of(path, *shows, buffer.text().to_string(), false),
+                });
+                let (kept, loaded) = if typed.is_some() { (false, typed) } else { (kept, loaded) };
                 // A diff with folded lines read again: the line at its top is there still.
                 let core = self.model.viewer(*id).filter(|core| core.folds_any());
                 let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
@@ -1689,6 +1703,13 @@ impl Workspace {
             }
             if view.live.as_mut().is_some_and(Live::take) {
                 cx.notify();
+            }
+            // A Preview of text typed in another pane, saved or undone since: drawn again.
+            if *shows == Shows::Markdown && !*diff && view.reading.is_none() {
+                let typed = self.model.viewer_buffer(*id).filter(|buffer| buffer.dirty()).map(Buffer::version);
+                if typed != view.unsaved {
+                    view.read(*shows);
+                }
             }
             let outline = view.outline();
             // By value too: an empty one is new each time, and sent each tick would never let the app rest.

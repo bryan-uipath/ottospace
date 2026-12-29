@@ -34026,7 +34026,7 @@ fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_beside() {
+fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_in_its_pane() {
     let dir = fixture_copy("viewer");
     let file = dir.join("fixture.md");
     let path = file.to_str().unwrap();
@@ -34073,13 +34073,35 @@ fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_beside() {
     let state = viewer_read(&otto, 2, line_count(&file));
     assert_eq!(view(&state, 2)["top"], 5);
 
-    // ⌃G: its source beside it, to type into; there ⌃G opens nothing.
-    otto.call(json!({"cmd": "key", "keys": "ctrl-g"}));
-    let reply = viewer_read(&otto, 3, line_count(&file));
-    assert_eq!((pane_ids(&reply), reply["state"]["focused"].as_u64()), (vec![1, 2, 3], Some(3)));
-    assert_eq!((&view(&reply, 3)["shows"], &view(&reply, 3)["cursor"]), (&json!("code"), &json!(0)));
-    assert_eq!(pane_ids(&otto.user_key("ctrl-g")), [1, 2, 3]);
-    otto.call(json!({"cmd": "close", "pane": 3}));
+    // Edit: its source in its own pane, to type into, as far down as it was.
+    otto.user_click(at(otto.control("viewer-edit:2"), 0.5, 0.5));
+    let state = otto.wait_for("its source", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["viewers"]["2"]["body"] == "lines" && view(&s, 2)["cursor"].as_u64() > Some(0)).then_some(s)
+    });
+    assert_eq!((pane_ids(&state), state["state"]["focused"].as_u64()), (vec![1, 2], Some(2)));
+    assert_eq!((&view(&state, 2)["shows"], otto.control_opt("viewer-edit:2")), (&json!("code"), None));
+    // Typed, then Preview: drawn in the same pane, unsaved text and all; ⌘Z there after Edit takes it back.
+    let headings = |s: &Value| s["viewers"]["2"]["shape"]["blocks"]["heading"].as_u64();
+    otto.user_key("cmd-up");
+    otto.user_key("# space h i enter enter");
+    otto.user_click(at(otto.control("viewer-preview:2"), 0.5, 0.5));
+    let typed = otto.wait_for("the preview", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["viewers"]["2"]["body"] == "markdown").then_some(s)
+    });
+    assert_eq!((view(&typed, 2)["dirty"].as_bool(), pane_ids(&typed)), (Some(true), vec![1, 2]));
+    assert!(!std::fs::read_to_string(&file).unwrap().starts_with("# hi"), "not saved by Preview");
+    otto.user_key("ctrl-g");
+    otto.user_key("cmd-z cmd-z cmd-z cmd-z cmd-z");
+    otto.wait_for("undone", |o| (view(&o.call(json!({"cmd": "state"})), 2)["dirty"] != true).then_some(()));
+    otto.user_key("ctrl-g");
+    viewer_read(&otto, 2, line_count(&file));
+    let plain = otto.wait_for("drawn again", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["viewers"]["2"]["body"] == "markdown").then_some(s)
+    });
+    assert_eq!(headings(&typed), headings(&plain).map(|n| n + 1));
     // A file no viewer takes: the user's editor on it, in a terminal beside.
     let raw = dir.join("raw.txt");
     std::fs::write(&raw, b"a\0b").unwrap();

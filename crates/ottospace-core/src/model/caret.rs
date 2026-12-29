@@ -246,7 +246,7 @@ impl Model {
     }
 
     /// After every step: a caret only for a view that takes one; a file's
-    /// text only while a caret is in it. Each pane on a
+    /// text only while a caret is in it, or its Preview shows. Each pane on a
     /// file shows its dirty dot and its conflict.
     pub(super) fn settle_carets(&mut self) {
         let buffers = &self.buffers;
@@ -256,6 +256,10 @@ impl Model {
             let fits = text.is_some_and(|doc| !view.diff || doc.buffer.lines() == view.rows() as usize);
             if takes_caret(view) && fits {
                 view.caret.get_or_insert_default();
+            } else if view.drawn() && text.is_some() {
+                // Its Preview: what was typed, and its undo, wait for Edit.
+                view.caret = None;
+                view.cursors.others.clear();
             } else {
                 // Nor is it on the text another pane still types in (seed 79656).
                 (view.caret, view.file) = (None, None);
@@ -264,7 +268,10 @@ impl Model {
         }
         let viewers = &self.viewers;
         self.buffers.retain(|file, doc| {
-            doc.owed() || viewers.values().any(|view| view.file.as_ref() == Some(file) && view.caret.is_some())
+            doc.owed()
+                || viewers
+                    .values()
+                    .any(|view| view.file.as_ref() == Some(file) && (view.caret.is_some() || view.drawn()))
         });
         for view in self.viewers.values_mut() {
             let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
