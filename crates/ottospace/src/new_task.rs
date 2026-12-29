@@ -454,7 +454,11 @@ impl Workspace {
     /// agent's, at the edge's right) opens leftward. Over the centred box, low in the window, it
     /// opens upward: below there may be no room.
     pub(crate) fn picker_list(&self, menu: &Dropdown, right: bool, cx: &mut Context<Self>) -> gpui::Deferred {
-        let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH));
+        self.over_box(self.menu_list(menu, cx).w(px(PICKER_WIDTH)), right)
+    }
+
+    /// `picker_list`'s place, for what a picker opens.
+    pub(crate) fn over_box<T: Styled + IntoElement>(&self, list: T, right: bool) -> gpui::Deferred {
         let list = if self.model.compose_centred() { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
         gpui::deferred(if right { list.right_0() } else { list.left_0() })
     }

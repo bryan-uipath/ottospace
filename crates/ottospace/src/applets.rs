@@ -99,10 +99,8 @@ impl Reader {
                 let own = ottospace_routines::applets::read(&of.apps).into_iter();
                 let own = own.filter(|app| !applets::is_repo_id(&app.id));
                 let mut read: Vec<_> = own.filter_map(|app| Some((Place::own(&app.id)?, app))).collect();
-                // The home folder may be a repository: its apps are the user's, listed once.
-                let once = |(checkout, _): &&(PathBuf, String)| {
-                    checkout.join(applets::IN_REPO).canonicalize().ok() != of.apps.canonicalize().ok()
-                };
+                // The user's own are listed once.
+                let once = |(checkout, _): &&(PathBuf, String)| !is_home(checkout, &of.apps);
                 if let Some((checkout, name)) = of.repo.as_ref().filter(once) {
                     // By git, not by what is listed: a worktree may be, and its main repository not yet.
                     let main = checkout.canonicalize().ok().and_then(|dir| crate::repos::repository_of(&dir));
@@ -265,13 +263,21 @@ fn make(apps: &Path, make: &Make, taken: impl Fn(&str) -> bool) -> Result<App, S
     Err("there are too many of that name".into())
 }
 
+/// `checkout`'s apps are `apps`, the user's, there yet or not: the home folder may be a repository.
+fn is_home(checkout: &Path, apps: &Path) -> bool {
+    let same = |a: &Path, b: &Path| a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b));
+    let own = checkout.join(applets::IN_REPO);
+    same(&own, apps) || own.parent().zip(apps.parent()).is_some_and(|(own, home)| same(own, home))
+}
+
 /// The new app `make` says, and where it is: in the user's `apps`, or a checkout's own.
 fn made(apps: PathBuf, make: &Make) -> Result<(App, Place), String> {
     // A link counts, wherever it goes: its volume may be away.
     let gone = |dir: PathBuf| dir.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     let there = |dir: Option<PathBuf>| dir.is_some_and(|dir| !gone(dir));
     let taken = |id: &str| there(config::applet_data(id)) || there(config::applet_draft(id));
-    let Some((checkout, name)) = &make.repo else {
+    let repo = make.repo.as_ref().filter(|(checkout, _)| !is_home(Path::new(checkout), &apps));
+    let Some((checkout, name)) = repo else {
         let app = self::make(&apps, make, taken)?;
         let place = Place::own(&app.id).ok_or("there is no home")?;
         return Ok((app, place));
@@ -307,11 +313,14 @@ impl Workspace {
                 match made {
                     Ok((app, place)) => {
                         this.applets.places.insert(app.id.clone(), place);
-                        this.dispatch(Action::AppletMade { app, make }, Origin::System, window, cx);
+                        this.dispatch(Action::AppletMade { app: Some(app), make }, Origin::System, window, cx);
                         // A read begun before it was there may answer after.
                         this.applets_read();
                     }
-                    Err(why) => this.broke(format!("No app was made: {why}")),
+                    Err(why) => {
+                        this.dispatch(Action::AppletMade { app: None, make }, Origin::System, window, cx);
+                        this.broke(format!("No app was made: {why}"));
+                    }
                 }
                 cx.notify();
             });
@@ -524,22 +533,12 @@ impl Workspace {
     }
 
     /// The name of the new app in the box, while it is typed: over the box, at its picker.
-    pub(crate) fn render_app_name(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    pub(crate) fn render_app_name(&self, right: bool, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
         self.model.mark_input.as_ref().filter(|input| matches!(input, MarkInput::Applet { .. }))?;
         let field = self.render_field_of("applet", "Named from what it does", cx);
         let field = ui::dialog::text_box(true).w(px(crate::new_task::PICKER_WIDTH)).child(field);
-        Some(
-            div()
-                .absolute()
-                .bottom_full()
-                .left_0()
-                .mb_1()
-                .occlude()
-                .text_color(rgb(theme::TEXT))
-                .rounded(px(theme::SPACE_1_5))
-                .shadow(crate::dialog::shadow())
-                .child(field),
-        )
+        let field = div().absolute().occlude().text_color(rgb(theme::TEXT)).child(field);
+        Some(self.over_box(field.rounded(px(theme::SPACE_1_5)).shadow(crate::dialog::shadow()), right))
     }
 
     /// The section as the state gives it: never a name, only whether each row is broken and where it

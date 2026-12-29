@@ -1493,7 +1493,7 @@ pub enum Action {
     },
     /// The shell made `app` as `make` said (`Effect::AppletMake`): it opens in Design, its first change asked.
     AppletMade {
-        app: crate::applets::App,
+        app: Option<crate::applets::App>,
         make: crate::applets::Make,
     },
     /// The user's move (`design`) on app pane `pane`, in Design.
@@ -10433,6 +10433,7 @@ impl Model {
             | Action::HostSignIn { .. }
             | Action::HostShell { .. }
             | Action::SettingsDispatch { .. } => Some(true),
+            Action::AppletNew if self.compose_applet.is_none() => Some(true),
             _ => None,
         }
     }
@@ -15270,7 +15271,8 @@ impl Model {
         }
         let picked = std::mem::take(&mut self.compose_picked);
         // A choice made before a word was typed is kept too.
-        let line = self.compose.take().filter(|line| !line.text().is_empty() || picked != Picked::default());
+        let named = self.compose_applet.as_ref().is_some_and(|name| !name.is_empty());
+        let line = self.compose.take().filter(|line| !line.text().is_empty() || picked != Picked::default() || named);
         let images = std::mem::take(&mut self.compose_images);
         let (refs, folder, quick) =
             (std::mem::take(&mut self.compose_refs), self.compose_folder.take(), self.quick.take());
@@ -20799,10 +20801,7 @@ mod tests {
                 page: "/a/index.html".into(),
                 data: "/d".into(),
             },
-            Action::AppletMade {
-                app: crate::applets::App { id: "wheel".into(), name: text(), why: None, about: Default::default() },
-                make: crate::applets::Start::Words { words: text() }.into(),
-            },
+            Action::AppletMade { app: None, make: crate::applets::Start::Words { words: text() }.into() },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {
                 pane: 1,

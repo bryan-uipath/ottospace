@@ -1966,7 +1966,7 @@ const MAKERS: &[Make] = &[
         let mut make = crate::applets::Make::from(start);
         make.name = g.rng.coin().then(|| g.text());
         make.repo = g.rng.coin().then(|| ("/code/app".into(), "canvas".into()));
-        Action::AppletMade { app, make }
+        Action::AppletMade { app: g.rng.coin().then_some(app), make }
     },
     |g| {
         let (dir, page, data) = ("/a".into(), "/a/index.html".into(), "/d".into());
@@ -13343,7 +13343,7 @@ fn a_design_that_cannot_open_says_why() {
     let shut = crate::model::design::DesignNews::Shut { why: "no room".into() };
     replay(&[
         Action::SetApplets { on: true, listed: vec![app("one")] }.sent_by(Origin::System),
-        Action::AppletMade { app: app("two"), make: start.into() }.sent_by(Origin::System),
+        Action::AppletMade { app: Some(app("two")), make: start.into() }.sent_by(Origin::System),
         Action::DesignSaid { id: 1, news: shut }.sent_by(Origin::System),
     ])
     .unwrap();
@@ -13358,7 +13358,7 @@ fn an_app_made_ends_a_marks_wait_and_types_in_design() {
     replay(&[
         Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::User),
         Action::MarkPrefix.sent_by(Origin::User),
-        Action::AppletMade { app, make: start.into() }.sent_by(Origin::User),
+        Action::AppletMade { app: Some(app), make: start.into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -13387,7 +13387,7 @@ fn an_app_made_shows_the_tab_that_has_it() {
         Action::SetApplets { on: true, listed: vec![app()] }.sent_by(Origin::System),
         Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
         added.sent_by(Origin::System),
-        Action::AppletMade { app: app(), make: start.into() }.sent_by(Origin::System),
+        Action::AppletMade { app: Some(app()), make: start.into() }.sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -13683,7 +13683,7 @@ fn a_recovered_notes_close_asks_about_its_text() {
 fn an_app_made_behind_another_says_where_it_waits() {
     let made = |id: &str| {
         let app = crate::applets::App { id: id.into(), name: id.into(), why: None, about: Default::default() };
-        Action::AppletMade { app, make: crate::applets::Start::Words { words: id.into() }.into() }
+        Action::AppletMade { app: Some(app), make: crate::applets::Start::Words { words: id.into() }.into() }
             .sent_by(Origin::System)
     };
     let on = Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System);

@@ -120,10 +120,9 @@ fn place_key(row: &Row) -> String {
     format!("\n{}", row.name)
 }
 
-/// A new app's box: its name's mark, a field and no list; where an app of the user's own is; and its default builder.
+/// A new app's box: its name's mark, a field and no list; and where an app of the user's own is.
 pub const NAME: char = '=';
 pub(super) const YOURS: &str = "just you";
-pub(super) const BUILDS: &str = "sonnet";
 
 const PICKER_NAMES: [(char, &str); 8] = [
     (NAME, "Name"),
@@ -399,7 +398,9 @@ impl Model {
             }
             '>' if self.compose_applet.is_some() => {
                 let yours = row(NONE, YOURS.into(), "in any workspace".into());
-                let repos = self.repos.iter().map(|r| row("repo", r.name.clone(), super::short(home, &r.path)));
+                // By path where two have one name: the app is written there.
+                let repos =
+                    self.repos.iter().map(|r| row("repo", self.place_key(&r.path), super::short(home, &r.path)));
                 std::iter::once(yours).chain(repos).collect()
             }
             '>' if self.where_tab().is_some() => self.tab_rows().into_iter().map(|(_, row)| row).collect(),
@@ -445,7 +446,7 @@ impl Model {
             '@' if self.compose_applet.is_some() => {
                 let names = agents::names(&self.models, Vec::new()).into_iter().filter(|name| self.builds_apps(name));
                 let names = names.map(|name| row("agent", name, String::new()));
-                std::iter::once(row(NONE, BUILDS.into(), "default".into())).chain(names).collect()
+                std::iter::once(row(NONE, crate::applets::BUILDS.into(), "default".into())).chain(names).collect()
             }
             '@' => {
                 let mut names = self.compose_picks().whos;
@@ -585,10 +586,7 @@ impl Model {
         let len = order.len() as i32 + 1;
         let from = at.map_or(len - 1, |at| at as i32);
         let to = (from + delta.signum()).rem_euclid(len) as usize;
-        (self.compose_picker, self.compose_repos) = (order.get(to).map(|mark| (*mark, None)), false);
-        if order.get(to) == Some(&NAME) {
-            self.picker_toggle(Some(NAME));
-        }
+        self.picker_toggle(order.get(to).copied());
     }
 
     /// ↑ or ↓ in the open list.
@@ -642,10 +640,7 @@ impl Model {
             }
             (MORE_MENU, _) => {
                 let mark = menu.rows.get(index).and_then(|row| picker_mark(&row.name));
-                self.compose_picker = mark.map(|mark| (mark, None));
-                if mark == Some(NAME) {
-                    self.picker_toggle(mark);
-                }
+                self.picker_toggle(mark);
             }
             (mark, kind) => self.compose_pick(mark, (kind != NONE).then(|| row.name.clone())),
         }

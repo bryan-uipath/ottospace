@@ -14072,7 +14072,6 @@ impl Render for Workspace {
                     .map(ax_debug::Overlay::render),
             )
             .children(self.render_inspector_outline())
-            // Under the toast: why a file made no app is read, and dismissed, with the dialog open.
             // The toast, over the panes at the bottom right, clear of the overlays: it takes no room.
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))

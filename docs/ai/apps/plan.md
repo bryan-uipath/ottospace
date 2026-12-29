@@ -58,7 +58,7 @@ One-off tools you have are templates: a start for an app, never a second place t
 first working version takes the starter's place.
 
 **Bring one.** Bryan, 2026-12-24: "any one-off tool would be a useful template for this". Drop an HTML file or a
-folder on Apps, or name it in the + line ("like `~/code/ff-matrix`"). It is copied, never moved or changed:
+folder on Apps, or name it in the + box ("like `~/code/ff-matrix`"). It is copied, never moved or changed:
 
 - It opens at once in the app's box. A tool that needs nothing from outside is an app already.
 - What the box refused is listed for the builder, which swaps each part for its `otto` call:

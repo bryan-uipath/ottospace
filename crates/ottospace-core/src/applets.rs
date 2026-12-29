@@ -61,7 +61,11 @@ impl From<Start> for Make {
 /// Whose models build apps: the builder's tools are this CLI's (`ottospace_agents::build`).
 pub(crate) const BUILDER: crate::runner::RunnerId = crate::runner::RunnerId::Claude;
 
-/// The longest name typed for an app, in characters.
+/// The builder's model where the app names none: the fastest of those tried that got each change right
+/// (`docs/ai/apps/plan.md`).
+pub(crate) const BUILDS: &str = "sonnet";
+
+/// The longest name of an app, in characters.
 pub const MAX_NAME: usize = 80;
 
 impl Start {
@@ -197,6 +201,10 @@ pub struct Apps {
     names: BTreeMap<String, String>,
     /// What new apps were made from, by id, until their first change is in the draft.
     pub(crate) first: BTreeMap<String, Make>,
+    /// The model each app listed so far names, as `names`.
+    models: BTreeMap<String, Option<String>>,
+    /// Asked of the shell, until it says: a second ↵ makes no second one.
+    pub(crate) making: Option<Make>,
 }
 
 impl Apps {
@@ -204,7 +212,7 @@ impl Apps {
     pub fn set(&mut self, on: bool, mut listed: Vec<App>) {
         listed.retain(|app| is_id(&app.id));
         for app in &mut listed {
-            app.name = crate::ax::truncate(&crate::spoken::one_line(&app.name), 80);
+            app.name = crate::ax::truncate(&crate::spoken::one_line(&app.name), MAX_NAME);
             if app.name.trim().is_empty() {
                 app.name = app.id.clone();
             }
@@ -217,12 +225,19 @@ impl Apps {
             *seen <= MAX_APPS
         });
         self.names.extend(listed.iter().map(|app| (app.id.clone(), app.name.clone())));
+        self.models.extend(listed.iter().map(|app| (app.id.clone(), app.about.model.clone())));
+        self.making = self.making.take().filter(|_| on);
         (self.on, self.listed) = (on, listed);
     }
 
     /// App `id` is listed and the user's own, not a repository's.
     pub(crate) fn owns(&self, id: &str) -> bool {
         self.listed.iter().any(|app| app.id == id && app.about.repo.is_none())
+    }
+
+    /// The model that builds app `id`.
+    pub(crate) fn builder(&self, id: &str) -> String {
+        self.models.get(id).cloned().flatten().unwrap_or_else(|| BUILDS.into())
     }
 
     /// App `id`'s name, else its id.

@@ -484,6 +484,9 @@ impl Workspace {
         // The lists are native, over the page: the tag's dropdown at the field, a
         // picker's at its dropdown, or (none drawn) the field.
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
+        // Rightward from its picker, else leftward, clear of the box's edge.
+        let right =
+            |anchor: [f32; 4]| whole.is_some_and(|[x, _, w, _]| anchor[0] + crate::new_task::PICKER_WIDTH > x + w);
         let dropdown = (self.model.dropdown().zip(field)).map(|(menu, r)| at(r).child(self.render_dropdown(&menu, cx)));
         let picker = self.model.picker_menu().and_then(|menu| {
             let own = match menu.mark {
@@ -494,12 +497,10 @@ impl Workspace {
             let other =
                 if menu.mark == ATTACHED_MENU { "compose-attach".into() } else { format!("picker:{MORE_MENU}") };
             let anchor = own.or_else(|| rect(&other)).or(field)?;
-            // Rightward from its picker, else leftward, clear of the box's edge.
-            let right = whole.is_some_and(|[x, _, w, _]| anchor[0] + crate::new_task::PICKER_WIDTH > x + w);
-            Some(at(anchor).child(self.picker_list(&menu, right, cx)))
+            Some(at(anchor).child(self.picker_list(&menu, right(anchor), cx)))
         });
         let named = rect("picker:=").or_else(|| rect(&format!("picker:{MORE_MENU}"))).or(field);
-        let named = named.zip(self.render_app_name(cx)).map(|(r, name)| at(r).child(gpui::deferred(name)));
+        let named = named.and_then(|r| Some(at(r).child(self.render_app_name(right(r), cx)?)));
         // Dictation's ring round the field, and its strip over the row under it.
         // The field's border: its text, out by the padding its bottom row says, and that row.
         let edge = rect("compose-edge");

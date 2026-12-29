@@ -33,8 +33,6 @@ use crate::{Workspace, config, ui, web};
 const FILE: &str = "index.html";
 /// Where the draft's changes are, in the app's repository: no branch of the user's.
 const DRAFT: &str = "refs/ottospace/draft";
-/// The builder's model where the app names none: the fastest of those tried that got each change right (`docs/ai/apps/plan.md`).
-const MODEL: &str = "sonnet";
 /// The bar's controls, each `design-<name>:<pane>`.
 const BAR: [&str; 7] = ["comment", "whole", "line", "undo", "before", "discard", "keep"];
 /// How long one git command may take.
@@ -331,14 +329,14 @@ struct Builder {
 
 impl Builder {
     /// Started in the draft's folder; what it does is told as Design `id`'s builder of `turn`.
-    fn start(draft: &Path, model: Option<&str>, id: u64, turn: u64, tell: &Sender<(u64, Told)>) -> Said<Self> {
+    fn start(draft: &Path, model: &str, id: u64, turn: u64, tell: &Sender<(u64, Told)>) -> Said<Self> {
+        let argv = build::claude(model).ok_or("the builder's model is no model")?;
         let command = if std::env::var_os("OTTOSPACE_E2E").is_some() {
             let mut stand_in =
                 Command::new(std::env::var("OTTOSPACE_BUILDER").map_err(|_| "no builder in a test run")?);
-            stand_in.current_dir(draft);
+            stand_in.args(&argv.args).current_dir(draft);
             stand_in
         } else {
-            let argv = build::claude(model.unwrap_or(MODEL)).ok_or("the builder's model is no model")?;
             crate::dictate_card::in_folder(&argv, "ottospace-design", draft)?
         };
         let mut process = Lined::start(command).map_err(|why| format!("it did not start: {why}"))?;
@@ -382,7 +380,7 @@ impl Builder {
 struct Bench {
     id: u64,
     files: Files,
-    model: Option<String>,
+    model: String,
     builder: Option<Builder>,
 }
 
@@ -404,7 +402,7 @@ impl Bench {
             return match files.open() {
                 Ok((kept, draft, steps)) => {
                     // Started now: the first comment does not wait for it.
-                    let builder = Builder::start(&files.draft, model.as_deref(), id, turn, tell).ok();
+                    let builder = Builder::start(&files.draft, model, id, turn, tell).ok();
                     *bench = Some(Bench { id, files, model: model.clone(), builder });
                     told(Told::Open { kept, draft, steps })
                 }
@@ -424,7 +422,7 @@ impl Bench {
             DesignJob::Open { .. } | DesignJob::Show { .. } => Ok(()),
             DesignJob::Ask { words } => {
                 if at.builder.as_ref().is_none_or(|builder| builder.gone.load(SeqCst)) {
-                    match Builder::start(&at.files.draft, at.model.as_deref(), id, turn, tell) {
+                    match Builder::start(&at.files.draft, &at.model, id, turn, tell) {
                         Ok(builder) => at.builder = Some(builder),
                         Err(why) => return told(Told::Built { turn, heard: Err(Err(why)) }),
                     }
@@ -438,7 +436,7 @@ impl Bench {
                 // Ended before the file is put back: it writes nothing after.
                 at.builder = None;
                 let done = back(at);
-                at.builder = Builder::start(&at.files.draft, at.model.as_deref(), id, turn, tell).ok();
+                at.builder = Builder::start(&at.files.draft, &at.model, id, turn, tell).ok();
                 done
             }
             DesignJob::Commit { words } => at.files.change(&words),

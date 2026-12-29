@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::ops::Deref;
 
 use super::call_box::BoxCall;
-use super::pickers::{Attached, BUILDS, Badge, Choices, HERE, NAME, Shown, YOURS};
+use super::pickers::{Attached, Badge, Choices, HERE, NAME, Shown, YOURS};
 use super::rounds::and;
 use super::worktrees::{NewWorktree, WorktreeChoice, paths};
 use super::*;
@@ -54,10 +54,10 @@ impl<'a> BoxRead<'a> {
     fn plan_now(&self) -> Option<Plan> {
         let draft = self.draft.clone()?;
         let default = self.default_agent();
-        // A new app: its builder starts, whoever the default is; in the repository named, else the user's own apps.
+        // A new app: its builder, whoever the default is, and no task; in the repository named, else the user's own apps.
         if self.compose_applet.is_some() {
-            let agent = draft.agent.unwrap_or_else(|| BUILDS.into());
-            return Some(Plan { agent, starts: true, dir: draft.repo, branch: None });
+            let agent = draft.agent.unwrap_or_else(|| crate::applets::BUILDS.into());
+            return Some(Plan { agent, starts: false, dir: draft.repo, branch: None });
         }
         let agent = draft.agent.clone().unwrap_or_else(|| default.to_string());
         // The quick note box's ↵ files it: nothing starts.
