@@ -7,8 +7,8 @@ use crate::tasks::{Caller, TaskId};
 
 /// Why a member's key, label or act on what is on show is refused: it lands wherever the user is, another
 /// member's pane too.
-const HANDS: &str = "your call's agents work apart: name a pane of yours, or open one with open_file, web_open, \
-                         terminal_open or split; nothing here acts on what is on show";
+const HANDS: &str = "your call's agents work apart: name a pane of yours, or open one with open_file, open_app, \
+                         web_open, terminal_open or split; nothing here acts on what is on show";
 /// Why one may not use a mark: it says nothing of whose, nor that its pane is closed.
 const NO_MARK: &str = "that mark is not one of yours or the user's open panes: your call's agents work apart";
 /// Why one may not give a letter another's mark has.

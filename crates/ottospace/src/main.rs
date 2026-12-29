@@ -7322,10 +7322,12 @@ impl Workspace {
         // Already in a pane: go to it (and its tab) instead of doing nothing.
         if let Some((pane, _)) = self.hosted.iter().find(|(_, h)| h.window_id == target.id) {
             let pane = *pane;
-            // A task's agent finds it in `workspace`: the user stays where they are.
-            if task.is_none() {
-                self.dispatch(Action::Focus { pane }, self.follow_up(), window, cx);
+            // A task's agent finds it in `workspace`: the user stays where they are. Not one another
+            // agent of its call has, while they work apart.
+            if let Some(task) = task {
+                return self.model.apart(pane, Caller::Task(task));
             }
+            self.dispatch(Action::Focus { pane }, self.follow_up(), window, cx);
             return Ok(());
         }
         if let Some(task) = task {

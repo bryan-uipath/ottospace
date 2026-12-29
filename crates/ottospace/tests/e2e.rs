@@ -20867,7 +20867,7 @@ fn the_page_draws_the_permission_card_and_answers_it_as_the_user_does() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_request_opened_whole_takes_no_key_until_it_is_drawn_whole_in_chromium() {
-    let fixtures = [("turn1.jsonl", asks_to_run(&"x".repeat(6000))), ("turn1-allowed.jsonl", said("Done."))];
+    let fixtures = [("turn1.jsonl", support::asks_to_run(&"x".repeat(6000))), ("turn1-allowed.jsonl", said("Done."))];
     let (otto, home, record) = web_started("card-whole", &fixtures, "", &[]);
     let card = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["page"]["card"].clone();
     otto.wait_for("the cut card", page_card_of);
@@ -20888,8 +20888,8 @@ fn a_request_opened_whole_takes_no_key_until_it_is_drawn_whole_in_chromium() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_held_key_answers_no_card_in_chromium() {
-    let next = asks_to_run("git push").replace(r#""request_id":"1""#, r#""request_id":"2""#);
-    let fixtures = [("turn1.jsonl", asks_to_run("git fetch")), ("turn1-allowed.jsonl", next)];
+    let next = support::asks_to_run("git push").replace(r#""request_id":"1""#, r#""request_id":"2""#);
+    let fixtures = [("turn1.jsonl", support::asks_to_run("git fetch")), ("turn1-allowed.jsonl", next)];
     let (otto, home, _) = web_started("card-held", &fixtures, "", &[]);
     let holds = |ticket: u64| {
         otto.card_drawn();
@@ -22508,7 +22508,10 @@ fn a_calls_line_in_the_new_task_box_starts_it_in_chromium() {
 fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
     for shared in [false, true] {
         // Each asks, so its turn goes on.
-        let fixtures = [("bob/turn1.jsonl", asks_to_run("make bob")), ("alice/turn1.jsonl", asks_to_run("make alice"))];
+        let fixtures = [
+            ("bob/turn1.jsonl", support::asks_to_run("make bob")),
+            ("alice/turn1.jsonl", support::asks_to_run("make alice")),
+        ];
         let name = if shared { "call-shared" } else { "call-sealed" };
         let extra = [
             ("OTTOSPACE_FEATURES", "calls,web_devtools,terminal_editor"),
@@ -22578,6 +22581,9 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             assert_eq!(reply["ok"], shared, "{request}: {reply}");
             assert!(shared || reply["error"].as_str().is_some_and(|why| why.contains("apart")), "{request}: {reply}");
         }
+        // Her own app is asked for as any task's (`e2e_apps.rs` hosts one): only the test run's rule stops it.
+        let app = by(&alice, json!({"cmd": "open_app", "name": "Finder"}));
+        assert!(app["error"].as_str().is_some_and(|why| why.contains("hosting is off")), "{app}");
         if !shared {
             // A letter given moves to the mark given it: not bob's, for alice's own pane.
             let hers = by(&alice, json!({"cmd": "terminal_open"}))["pane"].clone();
@@ -22786,18 +22792,6 @@ fn a_mediator_that_died_at_its_start_is_told_all_again_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A turn that asks to run `command`: its card's ticket is its process's first, so any two's are the same.
-fn asks_to_run(command: &str) -> String {
-    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
-    let init =
-        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
-    let block = json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": command}});
-    let tool = format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#);
-    let ask = json!({"type": "control_request", "request_id": "1", "request": {"subtype": "can_use_tool",
-        "tool_name": "Bash", "input": {"command": command}, "tool_use_id": "toolu_1"}});
-    [init, tool, ask.to_string()].join("\n")
-}
-
 /// The card the page says it drew: whose, its ticket and its Deny's words, counted.
 fn page_card_of(o: &Otto) -> Option<(u64, u64, Option<u64>)> {
     let page = o.call(json!({"cmd": "state"}))["drawer"]["page"].clone();
@@ -22814,9 +22808,9 @@ fn page_card_of(o: &Otto) -> Option<(u64, u64, Option<u64>)> {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_calls_cards_each_take_their_own_answer_in_chromium() {
     let fixtures = [
-        ("bob/turn1.jsonl", asks_to_run("cargo bench")),
+        ("bob/turn1.jsonl", support::asks_to_run("cargo bench")),
         ("bob/turn1-denied.jsonl", said("No bench, then: 38 queries.")),
-        ("alice/turn1.jsonl", asks_to_run("cargo test")),
+        ("alice/turn1.jsonl", support::asks_to_run("cargo test")),
         ("alice/turn1-allowed.jsonl", said("The bcrypt cost is 14.")),
         ("alice/hold", String::new()),
         ("host/turn1.jsonl", said("Fixed both.")),
@@ -22860,7 +22854,7 @@ fn a_calls_cards_each_take_their_own_answer_in_chromium() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_members_card_takes_no_key_once_its_page_crashed_until_it_draws_it_again() {
     let fixtures = [
-        ("bob/turn1.jsonl", asks_to_run("cargo bench")),
+        ("bob/turn1.jsonl", support::asks_to_run("cargo bench")),
         ("bob/turn1-allowed.jsonl", said("38 queries.")),
         ("alice/turn1.jsonl", said("The bcrypt cost is 14.")),
         ("host/turn1.jsonl", said("Fixed both.")),
@@ -22901,7 +22895,7 @@ fn a_members_card_takes_no_key_once_its_page_crashed_until_it_draws_it_again() {
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_click_on_an_ended_runs_card_answers_nothing_in_chromium() {
-    let fixtures = vec![("turn1.jsonl", asks_to_run("git push")), ("turn1-allowed.jsonl", said("Pushed."))];
+    let fixtures = vec![("turn1.jsonl", support::asks_to_run("git push")), ("turn1-allowed.jsonl", said("Pushed."))];
     let root = support::temp(&format!("ottospace-e2e-card-run-{}", std::process::id()));
     let sessions = root.join("sessions/claude");
     let extra = [("FAKE_SESSIONS".to_string(), sessions.to_str().unwrap().to_string())];
