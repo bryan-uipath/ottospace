@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use super::ask_bar::Trust;
+use super::question::{self, Form};
 use super::remote::{Grants, Refused};
 use super::{Model, PaneId};
 use crate::summary::fence;
@@ -17,8 +18,6 @@ pub const MAX_TEXT: usize = 4000;
 pub const MAX_NOTE: usize = 500;
 /// This Mac's CPU or memory, in percent, from which a dispatched task is offered to a worker with room.
 const BUSY: u8 = 90;
-/// A worker's, under which it has room.
-const ROOM: u8 = 70;
 /// The most characters of a reply the device shows or says.
 pub const MAX_REPLY: usize = 400;
 /// The most projects the router is told.
@@ -109,8 +108,7 @@ pub enum Decision {
     Ask { text: String, tasks: Vec<TaskId> },
     /// A setting of ottospace's, `value` as JSON text. Ask's alone, as the next two.
     Setting { key: String, value: String },
-    /// Windows on the desktop opened, placed or tiled.
-    #[serde(skip)]
+    /// Windows on the desktop opened, placed or tiled: `"act":"open","app":"Slack"`.
     Windows(super::ask_bar::Intent),
     /// A command of ottospace's own (`ask_here::command`).
     /// `at`: the pane that had the focus as it was asked; one that closes acts on no other.
@@ -154,6 +152,9 @@ pub struct Choice {
     pub task: TaskId,
     pub title: Option<String>,
 }
+
+/// Why nothing came of a question the router would start work for (`Did::NoAnswer`).
+pub(super) const NO_ANSWER: &str = "No answer found in your tasks. Nothing was started.";
 
 fn nothing(why: &str) -> Decision {
     Decision::Nothing { why: why.into() }
@@ -414,7 +415,7 @@ impl Model {
             rows.reverse();
             input.push_str(&fence("conversation", &rows.join("\n")));
         }
-        // A moved ask's own task is no one's to message: its agent would hide its Send.
+        // A kept ask's own task is no one's to message: its agent would hide its Send.
         let asks = |task: &crate::tasks::Task| self.dispatches.iter().any(|d| d.task == task.id);
         let open = self.task_inbox().into_iter().filter(|(group, task)| *group != Group::Done && !asks(task));
         let row = |(_, task): (Group, &crate::tasks::Task)| {
@@ -457,34 +458,36 @@ impl Model {
         cpu.max(memory).is_some_and(|most| most >= BUSY)
     }
 
-    /// While this Mac is busy, the paired worker with the most room that has room for a task in `repo` for
-    /// `agent`: up, plugged in, its load said. The core's choice from what the workers say, never the
-    /// router's.
+    /// While this Mac is busy, or runs as many tasks as it may, the paired worker with the most room for a task
+    /// in `repo` for `agent`: up, plugged in, its load said. The core's choice from what the workers say, never
+    /// the router's.
     fn freer_machine(&self, repo: Option<&str>, agent: Option<&str>, words: &str) -> Option<String> {
-        if !self.here_busy() {
+        if !self.here_busy() && !self.no_room() {
             return None;
         }
         let ruled = |w: &crate::workers::Worker| negated(&w.name, words) || kept_out(&w.name, words);
-        let fit = self.workers.iter().filter(|w| !ruled(w)).filter_map(|w| Some((self.has_room(w, repo, agent)?, w)));
-        fit.min_by_key(|(room, _)| *room).map(|(_, w)| w.name.clone())
+        let fit = self.workers.iter().filter(|w| !ruled(w) && self.has_room(w, repo, agent));
+        self.most_room(fit).map(|w| w.name.clone())
     }
 
-    /// Worker `w`'s jobs and CPU, if it can take a task in `repo` for `agent` and has room; none: not now.
-    fn has_room(&self, w: &crate::workers::Worker, repo: Option<&str>, agent: Option<&str>) -> Option<(u32, u8)> {
+    /// Worker `w`, its load said, has room and can take a task in `repo` for `agent`.
+    fn has_room(&self, w: &crate::workers::Worker, repo: Option<&str>, agent: Option<&str>) -> bool {
         // In no repository it would have a worker of full access whole: that is the user's to send.
-        let repo = repo.filter(|_| self.features.on(crate::features::Feature::Workers))?;
-        let v = w.vitals.as_ref().filter(|v| !v.on_battery && v.cpu.max(v.memory) < ROOM)?;
-        // It works in the worker's own checkout: never two agents in one.
-        let takes = !self.works_in(w.id, repo) && self.worker_takes(w, Some(repo), agent).is_ok();
-        takes.then_some((v.jobs, v.cpu))
+        let Some(repo) = repo.filter(|_| self.features.on(crate::features::Feature::Workers)) else { return false };
+        let room = w.vitals.is_some() && self.machine_room(w).is_some();
+        // Never two agents in one checkout.
+        room && !self.works_in(w.id, repo) && self.worker_takes(w, Some(repo), agent).is_ok()
     }
 
-    /// Worker `w` has an unfinished task in the listed repository `repo` (or a worktree of it).
+    /// Worker `w` has an unfinished task in its checkout of the listed repository `repo` (or a worktree of it):
+    /// one it made no worktree for, or has not said so yet.
     pub(super) fn works_in(&self, w: crate::workers::WorkerId, repo: &str) -> bool {
         let repo = self.repo_of(repo).unwrap_or(repo);
         let Some(repo) = self.repos.iter().find(|r| r.name.eq_ignore_ascii_case(repo)) else { return false };
         let there = |path: &String| super::worktrees::paths(repo).any(|p| p == path);
-        self.tasks.list.iter().any(|t| t.undone() && t.machine == Some(w) && t.repo.as_ref().is_some_and(there))
+        let shares = |t: &crate::tasks::Task| t.job.as_ref().is_none_or(|job| job.branch.is_none());
+        let on = |t: &&crate::tasks::Task| t.undone() && t.machine == Some(w) && shares(t);
+        self.tasks.list.iter().filter(on).any(|t| t.repo.as_ref().is_some_and(there))
     }
 
     /// The paired workers, each as the router reads it: `atlas (Windows, online, cpu 12%, memory 40%, 1 jobs;
@@ -855,6 +858,16 @@ impl Model {
             },
             decision => decision,
         };
+        // A question starts no work: at Ask it is said, on a device it waits for a yes. So does what may be
+        // one, what is said to one ("the backup one"), and an answer that only sounds like one.
+        let form = match (question::form(words), before.map(question::form)) {
+            (Form::Request, Some(Form::Question | Form::Unsure)) if !anew => Form::Unsure,
+            (Form::Question, Some(Form::Request)) if !anew => Form::Unsure,
+            (form, _) => form,
+        };
+        if ask && form == Form::Question && matches!(decision, Decision::NewTask { .. }) {
+            return (nothing(NO_ANSWER), false, whole.clone());
+        }
         // A machine only where the router was told them: a device's task runs on this Mac.
         if let Decision::NewTask { machine: Some(_), .. } = &decision
             && !context.machines
@@ -901,6 +914,7 @@ impl Model {
                     self.repos.len() == 1 || context.repo.as_ref().is_some_and(|at| at.eq_ignore_ascii_case(repo))
                 };
                 !(ask && unsure)
+                    && form == Form::Request
                     && (!ask
                         || repo.as_ref().is_none_or(|repo| {
                             !kept_out(repo, whole) && (here(repo) || (of_words(repo, whole) && !negated(repo, whole)))
@@ -923,7 +937,7 @@ impl Model {
             // As an idea, in the user's words cut short; others, or a no left out, wait for a yes.
             Decision::Todo { text } => !unsure && of_words(text, whole) && (says_no(text) || !says_no(whole)),
             here @ (Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. }) => {
-                !refuses && Self::ask_here_applies(here, whole)
+                !refuses && self.ask_here_applies(here, whole)
             }
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => false,
         };
@@ -946,7 +960,7 @@ impl Model {
                 if offered
                     && !self
                         .worker_named(name)
-                        .is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref()).is_some()) =>
+                        .is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref())) =>
             {
                 stay(decision)
             }
@@ -1062,6 +1076,12 @@ fn stands_alone(words: &str) -> bool {
     words.len() > 2 && !answers.contains(&words[0].as_str())
 }
 
+/// Over an answer the words are a new request, or question, of their own: nothing in them points back.
+pub(super) fn alone(words: &str) -> bool {
+    let back = ["it", "its", "that", "this", "them", "those", "these", "one", "they"];
+    (stands_alone(words) || question::orders(words)) && !lower_words(words).iter().any(|w| back.contains(&w.as_str()))
+}
+
 /// The words are about what was said before: "save that as an idea", "make a note of that".
 fn points_back(words: &str) -> bool {
     let words: Vec<String> = lower_words(words).into_iter().filter(|w| !w.is_empty()).collect();
@@ -1125,7 +1145,7 @@ fn kept_out(name: &str, words: &str) -> bool {
 }
 
 /// A word that says no.
-fn is_no(word: &str) -> bool {
+pub(super) fn is_no(word: &str) -> bool {
     ["not", "no", "never", "don't", "dont", "without", "except"].contains(&word)
 }
 
@@ -1407,6 +1427,20 @@ mod tests {
             Decision::Message { task: 1, text: "go on".into() }
         );
         assert_eq!(m.remote_say_check(nothing("unsure"), ALL), nothing("unsure"));
+    }
+
+    /// A device's question is searched for nothing and refused nothing: its new task waits for a yes there.
+    #[test]
+    fn a_devices_question_is_a_proposal_and_its_request_is_carried_out() {
+        let m = model();
+        for (words, applies) in
+            [("why is it slow?", false), ("is there a way to fix it?", false), ("can you fix it?", true)]
+        {
+            let answer = serde_json::json!({ "do": "new_task", "title": words, "text": words }).to_string();
+            let (decision, apply) = m.remote_say_decide(&answer, words, &Context::default(), ALL);
+            assert!(matches!(decision, Decision::NewTask { .. }), "{words}");
+            assert_eq!(apply, applies, "{words}");
+        }
     }
 
     /// A device shows `text` and sends `body`: the same, whatever the router's words hid.

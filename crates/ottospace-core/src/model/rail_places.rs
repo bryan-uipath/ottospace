@@ -130,12 +130,14 @@ impl Model {
     /// The checkouts a session in a terminal, no task's, needs the user in.
     fn rail_waiting(&self) -> Vec<&str> {
         let cards = self.session_cards().into_iter().filter(|card| card.state == crate::sessions::CardState::NeedsYou);
-        let place = |card: crate::sessions::Card| {
-            let listed = self.session(&card.row.runner, &card.row.id).and_then(|found| self.checkout_at(&found.repo));
-            let terminal = || self.terminals.iter().find(|t| Some(t.pane) == card.row.pane)?.cwd.as_deref();
-            listed.or_else(|| self.checkout_at(terminal()?))
-        };
-        cards.filter_map(place).collect()
+        cards.filter_map(|card| self.card_checkout(&card)).collect()
+    }
+
+    /// The listed checkout a session's card is of: as listed, else its terminal's folder.
+    pub(super) fn card_checkout(&self, card: &crate::sessions::Card) -> Option<&str> {
+        let listed = self.session(&card.row.runner, &card.row.id).and_then(|found| self.checkout_at(&found.repo));
+        let terminal = || self.terminals.iter().find(|t| Some(t.pane) == card.row.pane)?.cwd.as_deref();
+        listed.or_else(|| self.checkout_at(terminal()?))
     }
 
     /// A checkout's dot (`checkout_dot`), such a session's too. No commit's pulse.

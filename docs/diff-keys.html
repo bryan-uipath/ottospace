@@ -29,6 +29,7 @@
   <dt><kbd>]c</kbd> <kbd>[c</kbd></dt><dd>Next, previous change. In a Review, past the last one: again for the next file</dd>
   <dt><kbd>]f</kbd> <kbd>[f</kbd></dt><dd>Next, previous file (Review, second display)</dd>
   <dt><kbd>]s</kbd> <kbd>[s</kbd></dt><dd>Up, down the stack: the pull request over, under this one. The file stays</dd>
+  <dt><kbd>g</kbd> <kbd>a</kbd></dt><dd>The whole stack as one change; again, back to one</dd>
   <dt><kbd>]k</kbd> <kbd>[k</kbd></dt><dd>Next, previous commit of the change (second display, Code)</dd>
   <dt><kbd>Space</kbd></dt><dd>File done, on to the next not done (Review)</dd>
   <dt><kbd>]n</kbd> <kbd>[n</kbd></dt><dd>Next, previous comment, other files too</dd>
@@ -52,7 +53,7 @@
   <dt><kbd>c</kbd></dt><dd>On the change <kbd>]c</kbd> went to, else the caret's line</dd>
   <dt><kbd>gm</kbd></dt><dd>On the caret's line, always</dd>
   <dt><kbd>V</kbd> … <kbd>c</kbd></dt><dd>On the lines you pick (<kbd>V</kbd>, move, <kbd>c</kbd>)</dd>
-  <dt><kbd>⇥</kbd></dt><dd><b>Who it is for:</b> Agent → Note (only you) → the pull request</dd>
+  <dt><kbd>⇥</kbd></dt><dd><b>Who it is for:</b> Agent → Note (only you) → the pull request; on a whole stack, each that shows the line, the last that changed it first</dd>
   <dt><kbd>↵</kbd></dt><dd>Keep it (<kbd>⇧↵</kbd>: a new line)</dd>
   <dt><kbd>⌃G</kbd></dt><dd>A bigger box, and back</dd>
 </dl></section>
@@ -66,7 +67,7 @@
 </dl></section>
 <section><h2>Send</h2><dl>
   <dt><kbd>⌘↵</kbd></dt><dd>Your comments to the agent</dd>
-  <dt>Submit review…</dt><dd>In the diff's foot: those for the pull request, as one review on GitHub. It asks first</dd>
+  <dt>Submit review…</dt><dd>In the diff's foot: those for the pull request, as one review on GitHub (whole stack: one per pull request). It asks first</dd>
 </dl></section>
 </main>
 <footer>On a second display, click the diff to give it the keyboard; Esc gives it back. The pull request as a target needs <b>pr_threads</b> and <b>pr_post</b> on in Features…</footer>

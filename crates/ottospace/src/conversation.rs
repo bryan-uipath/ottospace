@@ -5,12 +5,12 @@
 //! model or a tool wrote is untrusted: drawn as text, never fetched, never run; a link opens
 //! only on the user's click. See `docs/ai/agent-runners.md`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use gpui::{
@@ -76,9 +76,8 @@ pub struct Look {
     /// Each reply's blocks, by entry, with the revision they were made from (`Item::rev`) and the
     /// grammars' queries built by then (`syntax::built`): a fence's lexer colours, made again.
     parsed: HashMap<u64, ((u64, usize), Rc<Vec<Block>>)>,
-    /// The user opened the ended agent's stderr (`Drawer::details`), or the lines not understood.
+    /// The user opened the ended agent's stderr (`Drawer::details`).
     details: bool,
-    pub(crate) unread: bool,
     /// Its context dot's list is open: what ottospace added to the agent's run.
     pub(crate) context: bool,
 }
@@ -755,6 +754,9 @@ impl Workspace {
                     worker,
                     runner: launch.runner.spec().terminal.program.into(),
                     model: launch.model.clone(),
+                    // A moved one's work brings its own; the home folder is no repository.
+                    own: (moved.is_none() && alias != ottospace_core::workers::HOME_ALIAS)
+                        .then(|| launch.title.clone()),
                     alias,
                     prompt: agents::prompt(&launch.title, launch.body.as_deref(), None, &[]),
                     policy_rev: w.policy_rev,
@@ -937,6 +939,7 @@ impl Workspace {
                         crate::event_log::event(name, fields);
                         continue;
                     }
+                    Said::Unknown { ref kind } if !ottospace_agents::is_quiet(kind) => log_unknown(&task, kind),
                     _ => {}
                 }
                 let mut kept = false;
@@ -1757,18 +1760,7 @@ impl Workspace {
                     .child(label.clone().filter(|_| !prose).unwrap_or_default())
                     .child(button);
                 let id = format!("chat-code:{at}");
-                // Coloured where cleaning left the text as marked.
-                let cleaned = clean(shown);
-                let styles = if cleaned == *shown {
-                    let style = |token| HighlightStyle {
-                        color: Some(rgb(highlight::colour(token)).into()),
-                        ..Default::default()
-                    };
-                    marks.iter().map(|(range, token)| (range.clone(), style(*token))).collect()
-                } else {
-                    Vec::new()
-                };
-                let code = div().child(StyledText::new(cleaned).with_highlights(styles));
+                let code = coloured(shown, marks);
                 let body = match prose {
                     // Wrapped to the drawer: nothing to scroll across.
                     true => div().child(code_font(code).px_2().py_1()),
@@ -2416,7 +2408,6 @@ impl Workspace {
                     // That the ended agent left details, and whether they show: never what they say.
                     "details": self.drawer.details.contains_key(&subject),
                     "details_open": look.is_some_and(|look| look.details),
-                    "unread_open": look.is_some_and(|look| look.unread),
                     "dial": self.dial_snapshot(&subject),
                     "working": self.working_snapshot(&subject, chat),
                     // The summary row (`task_summaries`): pending, ready or failed, its links' kinds.
@@ -2585,6 +2576,18 @@ fn race_fields(subject: &Subject, race: Race) -> (&'static str, serde_json::Valu
         Subject::Session { runner, id } => serde_json::json!({ "race": n, "runner": runner, "session": id }),
     };
     (name, whose)
+}
+
+/// Logs a line no rule reads, for the owner to teach the app its kind: by its kind alone, at that
+/// kind's 1st, 2nd, 4th, 8th.. time, so one that comes every 30 s does not fill the log.
+fn log_unknown(subject: &Subject, kind: &str) {
+    static SEEN: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
+    let n = crate::event_log::nth(&mut SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), kind);
+    if let Some(n) = n {
+        let mut fields = ottospace_core::drafts::whom(subject);
+        (fields["level"], fields["kind"], fields["n"]) = ("WARN".into(), kind.into(), n.into());
+        crate::event_log::event("unknown_output", fields);
+    }
 }
 
 /// The file of a pasted image in `dir`, checked again here: its name is one component ottospace
@@ -3059,6 +3062,24 @@ pub(crate) fn notice_text(notice: &Notice) -> String {
             }
         }
     }
+}
+
+/// A fence's code, coloured where cleaning left the text as marked.
+fn coloured(shown: &str, marks: &[(std::ops::Range<usize>, highlight::Token)]) -> Div {
+    let cleaned = clean(shown);
+    let styles = if cleaned == *shown {
+        let style = |token| HighlightStyle { color: Some(rgb(highlight::colour(token)).into()), ..Default::default() };
+        marks.iter().map(|(range, token)| (range.clone(), style(*token))).collect()
+    } else {
+        Vec::new()
+    };
+    div().child(StyledText::new(cleaned).with_highlights(styles))
+}
+
+/// `block` if it is a fence, its code alone and wrapped: no box, name or Copy.
+pub(crate) fn bare_code(block: &Block) -> Option<Div> {
+    let Block::Code { shown, marks, .. } = block else { return None };
+    Some(code_font(coloured(shown, marks)))
 }
 
 fn muted(text: String) -> Div {

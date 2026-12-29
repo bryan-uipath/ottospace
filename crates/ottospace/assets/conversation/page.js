@@ -23,7 +23,7 @@
   const cells = n => { let out = ""; for (; n > 0; n -= 8) out += String.fromCharCode(0x2800 + BITS.slice(0, Math.min(n, 8)).reduce((a, b) => a | b, 0)); return out; };
   const scroll = document.getElementById("scroll"), stream = document.getElementById("stream"), foot = document.getElementById("foot");
   const headBox = document.getElementById("head");
-  const noteBox = document.getElementById("dnote"), asksBox = document.getElementById("asks");
+  const asksBox = document.getElementById("asks");
   const slipBox = document.getElementById("slip");
   const SVG = "http://www.w3.org/2000/svg";
   // Each row's element and the JSON it was drawn from, by id.
@@ -430,16 +430,17 @@
     for (const step of list) steps.appendChild(el("span", step.state, step.name));
     return steps;
   }
-  // What happened (`board::Line`), in order: a click opens a line to its exact text. Every word is
+  // What happened (`board::Line`), in order: a click opens a line, to its exact text or to plain words with that
+  // one click further (`raw`). Every word is
   // text, never markup: a model's or another person's. `lineOpen`: those open, by name.
   const lineOpen = new Set();
   function lineList(lines, name, control) {
     const list = el("div", "posts lines");
-    lines.forEach((l, n) => list.appendChild(line(l, name + ":" + n, control(n))));
+    lines.forEach((l, n) => list.appendChild(line(l, name + ":" + (l.name ?? n), control(n))));
     return list;
   }
   function line(l, name, control) {
-    const opens = l.facts.length || l.body != null || l.left != null;
+    const opens = l.facts.length || l.tasks.length || l.body != null || l.left != null;
     const d = el("details", "line " + l.look + (opens ? "" : " flat"));
     d.open = !!opens && lineOpen.has(name);
     d.dataset.line = name;
@@ -452,13 +453,30 @@
       const facts = d.appendChild(el("div", "facts"));
       for (const [k, v] of l.facts) { facts.appendChild(el("span", "k", k)); facts.appendChild(el("span", null, v)); }
     }
+    // A list's tasks: how each stands, its title, its repository dimmer.
+    if (l.tasks.length) {
+      const tasks = d.appendChild(el("div", "facts"));
+      for (const [state, title, repo] of l.tasks) {
+        tasks.appendChild(el("span", "k", state));
+        const t = tasks.appendChild(el("span", null, title));
+        if (repo) t.append(" ", el("span", "repo", repo));
+      }
+    }
     if (l.body != null) d.appendChild(el("pre", null, l.body));
     if (l.left != null) d.appendChild(el("div", "left", l.left));
+    // Its exact words, fence and all, said to be so.
+    if (l.raw != null) {
+      const r = d.appendChild(el("details", "raw"));
+      r.dataset.line = name + ":raw";
+      r.open = lineOpen.has(r.dataset.line);
+      r.appendChild(ctl(el("summary", null, "Exact text the dispatcher was given"), control + ":raw"));
+      r.appendChild(el("pre", null, l.raw));
+    }
     return d;
   }
   // A click on a line's head: its <details> opens after this, and is so when drawn again. False: none's.
   function lineClick(e) {
-    const s = e.target.closest(".line > summary");
+    const s = e.target.closest(".line > summary, .raw > summary");
     if (!s) return false;
     const d = s.parentElement;
     if (d.classList.contains("flat")) e.preventDefault();
@@ -511,24 +529,12 @@
     return el("div");
   }
 
-  // ---- A dispatcher's ask: its Send, Drop and Undo; one that only arranged is a line under the rows (`note`) ----
+  // ---- A dispatcher's ask: its Send and Drop ----
 
   // The answers whose mark was drawn: it plays once, as it lands.
   const sealed = new Set();
   const dispatchCtl = (e, d, act) => { e.dataset.dispatch = act; e.dataset.dask = d; return ctl(e, "chat-dispatch:" + key + ":" + act); };
-  function drawPre(p) {
-    noteBox.textContent = "";
-    if (p && p.note) {
-      const n = el("div", "rule said");
-      const s = el("span");
-      s.appendChild(el("b", null, "↳ "));
-      s.appendChild(document.createTextNode(p.note.text));
-      if (p.note.undo) { s.appendChild(document.createTextNode(" ")); s.appendChild(dispatchCtl(el("button", "act undo", p.note.undo), p.note.id, p.note.undo.toLowerCase())); }
-      n.appendChild(s);
-      noteBox.appendChild(n);
-    }
-  }
-  for (const box of [stream, noteBox]) box.addEventListener("mousedown", e => {
+  stream.addEventListener("mousedown", e => {
     const t = e.button === 0 && e.target.closest("[data-dispatch]");
     if (!t) return;
     e.preventDefault();
@@ -551,7 +557,7 @@
     const l = s.life, v = el("span", "life", !l ? "" : l.paused ? "paused"
       : (l.keeps ? "moves to Needs you" : "closes") + " in " + l.left + " s");
     if (!l) return [v];
-    const bar = el("i", "lifebar" + (l.keeps ? " warn" : "") + (l.keeps || l.paused || reduced() ? "" : " run"));
+    const bar = el("i", "lifebar" + (l.keeps ? " warn" : "") + (s.held || l.paused || reduced() ? "" : " run"));
     bar.style.setProperty("--a", l.left / l.of);
     bar.style.setProperty("--b", Math.max(0, l.left - 1) / l.of);
     return [slipPart(v, "life"), bar];
@@ -636,6 +642,9 @@
     const was = slipCard.childElementCount ? slipCard.getBoundingClientRect().height : 0;
     const held = s.held, listening = s.step === "listening", asking = s.step === "asking";
     const done = s.step === "done", failed = s.step === "failed", keys = a.keys || {};
+    // Where the reader was in this ask's lines: from the one open, as others may join above it.
+    const place = list => list.scrollTop - (list.querySelector(".line[open]")?.offsetTop ?? list.offsetTop);
+    const read = slipCard.querySelector(".lines"), from = read && read.dataset.ask === String(s.id) ? place(read) : null;
     slipCard.className = "c8-card slip " + s.step + (held ? " wait" : "") + (keys.at === "here" ? " here" : "");
     slipCard.textContent = "";
     // The head says the step in words: what it asks, does or did.
@@ -664,7 +673,8 @@
       heard.appendChild(el("span", "caret"));
       if (!s.heard && !s.guess) heard.appendChild(el("i", null, "Say what you need: work to start, a message, an idea…"));
     } else if (asking && s.heard) slipCard.appendChild(el("div", "heard slip-field", s.heard));
-    if (s.lines.length) slipCard.appendChild(lineList(s.lines, "ask:" + s.id, n => "ask-slip:line:" + n)).dataset.ask = s.id;
+    const list = s.lines.length ? slipCard.appendChild(lineList(s.lines, "ask:" + s.id, n => "ask-slip:line:" + n)) : null;
+    if (list) list.dataset.ask = s.id;
     // The foot, on every step: what can be done, each with its key, and how long it stays.
     const f = el("div", "slip-foot");
     const act = (label, name, key, prim) => {
@@ -673,18 +683,23 @@
       f.appendChild(slipCtl(b, s, name));
     };
     const hint = (key, label) => { const h = el("span", "keyhint"); h.appendChild(el("kbd", null, key)); h.appendChild(document.createTextNode(" " + label)); f.appendChild(h); };
-    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act("Start here", "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
+    if (held) { act(s.verb, "send", keys.go, true); if (s.offers.includes("here")) act(s.stay, "here"); if (s.offers.includes("task")) act("New task", "task"); act("Drop", "drop", keys.close); }
     for (const [task, name] of s.choices) act(name, "pick-" + task);
     if (s.offers.includes("open")) act("Open", "open");
     if (s.offers.includes("undo")) act("Undo", "undo");
-    if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !s.choices.length);
-    if (!held && s.offers.includes("task")) act("Make it a task", "task");
-    if (asking) act("Finish in background", "later");
+    if (s.offers.includes("reply")) act("Reply", "reply", "⌘⌘", !asking && !s.choices.length);
+    if (!held && s.offers.includes("task")) act("Make it a task", "task", keys.go);
     if (listening && keys.go) hint(keys.go, "ask");
-    if (!held && keys.close) hint(keys.close, listening || asking ? "cancel" : "close");
+    if (!held) act(listening || asking ? "Cancel" : "Close", "esc", keys.close);
     if (!listening && !asking) f.appendChild(slipLife(s)[0]);
     slipCard.lastFlow = slipCard.appendChild(f);
     if (s.life) slipCard.appendChild(slipLife(s)[1]);
+    if (list) {
+      // No taller than the page leaves it: the foot stays on the card.
+      const rest = f.offsetTop + f.offsetHeight - list.offsetHeight;
+      list.style.maxHeight = Math.max(80, Math.min(380, innerHeight - 42 - rest)) + "px";
+      if (from !== null) list.scrollTop += from - place(list);
+    }
     // Its newest words in view while it listens (the line scrolls past its cap).
     if (heard) heard.scrollTop = heard.scrollHeight;
     slipFit(was);
@@ -904,7 +919,7 @@
   // The model's or effort's chip menu (mockup §8.4), opened upward over the transcript: nothing
   // moves. The one it runs on checked, the one picked for the next turn said, when a pick takes effect.
   function menuEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     const h = el("div", "h");
     h.appendChild(el("span", null, m.head));
     d.appendChild(h);
@@ -931,7 +946,7 @@
 
   // The composer's @ list (`foot.mention`), upward as the model menu: each agent's dot, name, what it runs.
   function mentionEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     m.rows.forEach((r, n) => {
       const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "talk:mention:" + n);
       i.dataset.mention = n;
@@ -1387,7 +1402,7 @@
       mid.appendChild(more);
     }
     row.appendChild(mid);
-    if (f.start) { const b = ctl(el("span", "start", f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
+    if (f.start) { const b = ctl(el("span", "start" + (t.waits ? " quiet" : ""), f.start), "compose-start"); b.dataset.act = "start"; row.appendChild(b); }
     // A line that calls several agents: what each step does.
     if (t.call) {
       const steps = inset.appendChild(ctl(el("div", "rounds"), "compose-call"));
@@ -1396,6 +1411,18 @@
     inset.appendChild(row);
     c.appendChild(inset);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
+    // No room here: what ↵ does, and the machine that would start it now.
+    if (t.waits) {
+      const w = el("div", "boxwaits");
+      w.appendChild(el("span", "w", t.waits.line));
+      if (t.waits.on) {
+        const b = ctl(el("span", "there"), "compose-there");
+        b.appendChild(el("span", "dot")); b.appendChild(el("span", "n", "Start on " + t.waits.on)); b.appendChild(el("kbd", null, "⌃↵"));
+        b.dataset.there = t.waits.on; b.title = "Starts it on " + t.waits.on + ", which takes no place here";
+        w.appendChild(b);
+      }
+      c.appendChild(w);
+    }
     // Each dropdown: what ↵ uses, muted while the default; those with no room behind "…" (`fitBox`).
     const picks = ctl(el("div", "picks"), "compose-tags");
     for (const p of t.picks) {
@@ -1519,24 +1546,18 @@
   }
 
   function offer(f) {
-    if (!f.offer && !f.unread) return null;
+    if (!f.offer) return null;
     const d = el("div", "offerline");
     const link = (cls, text, name, act) => { const a = ctl(el("a", cls, text), "talk:" + name); a.dataset.offer = act; return a; };
     const o = f.offer;
     // Spans, not text nodes: adjacent text is one flex item, with no gap between.
     const say = t => d.appendChild(el("span", "", t));
-    if (o) {
-      say("Hit a usage limit");
-      if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
-      if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
-      say("·");
-      if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
-      else say(UNSET);
-    }
-    if (f.unread) {
-      const u = ctl(el("span", "unread", "? " + f.unread[0]), "talk:chat-unread"); u.title = f.unread[1]; u.dataset.act = "unread"; d.appendChild(u);
-      if (f.unread_open) d.appendChild(el("span", "kinds", f.unread[1]));
-    }
+    say("Hit a usage limit");
+    if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
+    if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
+    say("·");
+    if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
+    else say(UNSET);
     return d;
   }
 
@@ -2060,7 +2081,7 @@
     const kept = anchor && rows.get(anchor.id);
     const was = kept ? kept.el.getBoundingClientRect().top : 0;
     const anew = patch.reset || patch.key !== key;
-    if (anew) { rows.clear(); stream.textContent = ""; slipBox.textContent = ""; noteBox.textContent = ""; asksBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
+    if (anew) { rows.clear(); stream.textContent = ""; slipBox.textContent = ""; asksBox.textContent = ""; workingEl = null; droppedEl = null; saidEl = null; card = null; ask = null; menu = null; placed = ""; }
     // The app read these clicks: its rows say how the groups are now.
     for (const [id, h] of held) if (h.n <= (patch.clicks || 0) || patch.key !== key) held.delete(id);
     key = patch.key;
@@ -2159,7 +2180,6 @@
     if ("foot" in patch) drawFoot(patch.foot);
     else if ("card" in patch || patch.proof_thumbs) drawFoot(composer);
     if ("head" in patch) drawHead(patch.head);
-    if ("pre" in patch) drawPre(patch.pre);
     if ("asks" in patch) drawAsks(patch.asks);
     if ("slip" in patch) drawSlip(patch.slip);
     const anchored = kept && rows.get(anchor.id);
@@ -2219,15 +2239,17 @@
       placeTip();
       const clip = scroll.getBoundingClientRect();
       // In the page's order: the head's, the stream's near the view, the dock's, Jump to latest.
-      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...noteBox.querySelectorAll("[data-control]"), ...(asksBox.firstChild ? [asksBox, ...asksBox.querySelectorAll("[data-control]")] : []), ...foot.querySelectorAll("[data-control]"), latestEl];
+      const all = [...slipBox.querySelectorAll("[data-control]"), ...headBox.querySelectorAll("[data-control]"), ...streamControls(clip), ...(asksBox.firstChild ? [asksBox, ...asksBox.querySelectorAll("[data-control]")] : []), ...foot.querySelectorAll("[data-control]"), latestEl];
       for (const e of all) {
         // A closed group's calls are laid out, not drawn; one opened before the app read the click
         // is not on show to it yet.
         const calls = e.closest("details > .calls");
         if (calls && (!calls.parentElement.open || held.has(calls.parentElement.dataset.group))) continue;
+        // So is a shut line's exact text.
+        if (e.closest(".line:not([open]) > .raw")) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
-        const list = e.closest(".fswitch .rows, .c8-menu, .c8-opts, .c8-body");
+        const list = e.closest(".fswitch .rows, .c8-menu, .c8-opts, .c8-body, .slip > .lines");
         const by = scroll.contains(e) ? clip : asksBox.contains(e) ? asksBox.getBoundingClientRect() : list ? list.getBoundingClientRect() : view;
         // A question's rows are cut by their own scroll and by the card's.
         const whole = list && list.matches(".c8-opts") ? list.parentElement.getBoundingClientRect() : by;
@@ -2241,6 +2263,8 @@
   }
   scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
   asksBox.addEventListener("scroll", () => report(), { passive: true });
+  // Its lines' own scroll, which does not bubble.
+  slipBox.addEventListener("scroll", () => report(), { passive: true, capture: true });
   addEventListener("resize", () => { cutAsks(); latest(); report(); });
   new ResizeObserver(() => { cutAsks(); latest(); }).observe(asksBox);
 
@@ -2304,7 +2328,7 @@
 
   // A line's sneak label, as its click.
   window.chatLine = name => {
-    const at = [...stream.querySelectorAll(".line > summary")].find(s => s.dataset.control === "chat-line:" + name);
+    const at = [...stream.querySelectorAll(".line > summary, .raw > summary")].find(s => s.dataset.control === "chat-line:" + name);
     if (at) at.click();
   };
 
@@ -2320,7 +2344,8 @@
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
-    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]");
+    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]"), th = t.closest("[data-there]");
+    if (th) { e.preventDefault(); return post({ t: "there", on: th.dataset.there }); }
     if (act || q || b || cp || o || img || c || k || mi || mn || mo || ov || tg || ch) e.preventDefault();
     const ln = t.closest("a[data-link]");
     if (ln) { e.preventDefault(); return askLink(ln, { cmd: e.metaKey }); }

@@ -1,0 +1,11 @@
+# A web pane whose page crashed (the web bundle): its renderer killed once it drew.
+# The pane says "This page crashed", with the error and Reload.
+{"env":{"OTTOSPACE_E2E_WEB":"1"}}
+{"cmd":"split","kind":"terminal"}
+{"cmd":"key","keys":"cmd-b","as":"user"}
+{"keys_typed":"~/report/index.html"}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":2000}
+{"kill_renderers":true}
+{"sleep_ms":2000}
+{"shot":"crash"}

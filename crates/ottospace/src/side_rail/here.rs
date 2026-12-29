@@ -5,13 +5,16 @@ use gpui::{
     AnyElement, AnyView, AppContext, Bounds, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
     StatefulInteractiveElement, Styled, Window, div, point, px, svg,
 };
-use ottospace_core::ax::Shortcut;
-use ottospace_core::model::rail_review::{Line, Step};
+use ottospace_core::ax::{Shortcut, Source, Target};
+use ottospace_core::list::{ListKey, list_key};
+use ottospace_core::model::city::At;
+use ottospace_core::model::rail_review::{Line, Step, area};
 use ottospace_core::model::rail_uses::Show;
 use ottospace_core::{Action, Origin, theme};
 
+use super::panel::menu_id;
 use super::review::counts;
-use super::{Act, Press};
+use super::{Act, Press, Rows, row_moved};
 use crate::look::rgb;
 use crate::{Tooltip, Workspace, commands};
 
@@ -20,6 +23,10 @@ const WHOLE: f32 = 150.;
 const ICON: f32 = 32.;
 /// The header keeps this for a workspace's place and title, or the button is its icon alone.
 const HEADER: f32 = 640.;
+
+/// The code view's keys, in its own window too: its own, and the Changes section's, whose place it takes.
+pub(crate) const CODE_KEY: &str = "cmd-ctrl-c";
+pub(crate) const CHANGES_KEY: &str = "cmd-shift-g";
 
 impl Workspace {
     /// The room the top row's Code button takes of `free`: words and all, only where the header keeps its own.
@@ -39,17 +46,109 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A sneak label of the code view here: what its control's click does.
-    pub(crate) fn code_click(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
-        if !self.model.code_here() {
+    /// ⌃⌘C, and ⌘⇧G in place of the Changes section: the user's alone.
+    pub(crate) fn show_code(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User {
+            self.code_key(window, cx);
+        }
+    }
+
+    /// ⌃⌘C or ⌘⇧G: the code view, its files with the keyboard; in its own window, which has it, it closes.
+    pub(crate) fn code_key(&mut self, window: &Window, cx: &mut Context<Self>) {
+        // Held down, it does not flicker.
+        if ottospace_mac::window::key_repeating() {
             return;
         }
-        let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
-        let line = |at: usize| match self.model.rail_lines().into_iter().nth(at)? {
-            Line::Folder { path, local, .. } => Some((path, true, local)),
-            Line::File { at, local, .. } => Some((self.model.rail_files().get(at)?.path.clone(), false, local)),
-            Line::Group { .. } => None,
+        if self.model.code_key() == Act::Code {
+            self.code_press(window, cx);
+        }
+        if self.model.code_open() {
+            self.rail_step(Step::Rows { on: true }, window, cx);
+            self.rail_window_take(window, cx);
+            self.rail_row_shown();
+        }
+    }
+
+    /// A key while its files have the keyboard: `j` `k` or the arrows, ↵ or space. False: not theirs.
+    pub(crate) fn rail_rows_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        held: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.model.rail_rows_keys() || key.modifiers.modified() {
+            return false;
+        }
+        match list_key(&key.key, false) {
+            Some(ListKey::Move(delta)) => self.rail_step(Step::Row { down: delta > 0 }, window, cx),
+            Some(ListKey::Open { .. }) if held => return true,
+            Some(ListKey::Open { .. }) => self.rail_step(Step::RowOpen, window, cx),
+            _ => return false,
+        }
+        self.rail_row_shown();
+        true
+    }
+
+    /// Esc in the diff opened from its files, with nothing of its own to end: back to them. False: not that.
+    pub(crate) fn rail_escape_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        held: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if key.key != "escape" || self.model.rail_writing() || self.model.viewer_takes("escape") {
+            return false;
+        }
+        let Some(back) = self.model.rail_escape() else { return false };
+        if !held {
+            self.dispatch(Action::SideRail(back), self.input, window, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// The row the keyboard is on in view; its diff read ahead, as under the pointer.
+    pub(super) fn rail_row_shown(&mut self) {
+        let lines = self.model.rail_lines();
+        let Some(at) = self.model.rail_row(&lines) else { return };
+        self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
+        if let Line::File { at, local, .. } = lines[at] {
+            let path = self.model.rail_files().get(at).map(|file| file.path.clone());
+            path.into_iter().for_each(|path| self.rail_ahead(area(local), path));
+        }
+    }
+
+    /// A sneak label of the rail or its code view: what its control's click does.
+    pub(crate) fn code_click(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
+        let press = match name {
+            "code" => Some(Press::Code),
+            "grid" => Some(Press::Grid),
+            "comment" => Some(Press::Comment),
+            "new-task" => Some(Press::NewTask),
+            "pin" => Some(Press::Pin),
+            _ => name.strip_prefix("app-").and_then(|at| at.parse().ok()).map(Press::App),
         };
+        if let Some(press) = press {
+            return self.side_rail_pressed(press);
+        }
+        // Its grid's: `grid-3`, `grid-pin-3`; an app's menu's: `menu-keep`.
+        if let Some(app) = name.strip_prefix("grid-") {
+            let (at, pin) = app.strip_prefix("pin-").map_or((app, false), |at| (at, true));
+            return at.parse().into_iter().for_each(|at| self.side_rail_choose(at, pin));
+        }
+        if let Some(name) = name.strip_prefix("menu-") {
+            let rows = self.model.side_rail_menu().map(|(_, rows)| rows).unwrap_or_default();
+            let row = rows.into_iter().find(|row| menu_id(*row) == name);
+            return row.into_iter().for_each(|row| self.side_rail_pressed(Press::Row(row)));
+        }
+        if let Some(part) = name.strip_prefix("stack:") {
+            let root = self.model.empty_folder(At::Rail).map(String::from);
+            return root.into_iter().for_each(|root| self.stack_click(root, At::Rail, part, window, cx));
+        }
+        let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
+        let line = |at: usize| self.rail_row_paths().into_iter().nth(at)?;
         if let Some((path, folder, local)) = at("file-").and_then(line) {
             return match folder {
                 true => self.rail_step(Step::Folder { path, local }, window, cx),
@@ -81,13 +180,62 @@ impl Workspace {
                 let place = || Some(self.model.rail_places()?.into_iter().nth(at("place-")?)?.path);
                 let commit = || self.model.rail_commits().get(at("commit-")?.checked_sub(1)?);
                 let commit = commit().map(|commit| Step::Commit { id: Some(commit.id.clone()) });
-                match done.or(commit).or_else(|| place().map(|path| Step::Show { path })) {
+                let pr = at("commits-pr-").map(|n| Step::CommitsPr { number: (n > 0).then_some(n as u32) });
+                match done.or(commit).or(pr).or_else(|| place().map(|path| Step::Show { path })) {
                     Some(step) => step,
                     None => return,
                 }
             }
         };
         self.rail_step(step, window, cx);
+    }
+
+    /// What each line of the files is: its path, whether it is a folder, and whether it is of what is not
+    /// committed yet.
+    fn rail_row_paths(&self) -> Vec<Option<(String, bool, bool)>> {
+        let files = self.model.rail_files();
+        let path = |line| match line {
+            Line::Folder { path, local, .. } => Some((path, true, local)),
+            Line::File { at, local, .. } => Some((files.get(at)?.path.clone(), false, local)),
+            Line::Group { .. } => None,
+        };
+        self.model.rail_lines().into_iter().map(path).collect()
+    }
+
+    /// What its numbered controls stand for now (`row_moved`).
+    fn side_rail_rows(&self) -> Rows {
+        let files = self.rail_row_paths().into_iter().map(|row| format!("{row:?}")).collect();
+        let places = self.model.rail_places().unwrap_or_default().into_iter().map(|place| place.path).collect();
+        let apps = self.side_rail.apps.iter().map(|app| app.app.clone()).collect();
+        let grid = self.model.side_rail_grid().iter().map(|(app, _)| app.path.clone()).collect();
+        // The first is the whole change.
+        let commits = self.model.rail_commits().iter().map(|commit| commit.id.clone());
+        let commits = std::iter::once(String::new()).chain(commits).collect();
+        let root = self.model.empty_folder(At::Rail);
+        let stack = root.map(|root| self.model.stack_strip(root)).unwrap_or_default();
+        let stack = root.map(String::from).into_iter().chain(stack.iter().map(|chip| format!("{:?}", chip.number)));
+        vec![
+            ("file", files),
+            ("place", places),
+            ("app", apps),
+            ("grid", grid),
+            ("commit", commits),
+            ("stack", stack.collect()),
+        ]
+    }
+
+    /// Sneak mode starts: its labels are for these.
+    pub(crate) fn side_rail_label_rows(&mut self) {
+        self.side_rail.rows = self.side_rail_rows();
+    }
+
+    /// Without the controls that stand for something else than when sneak mode started: a label's letters must
+    /// not reach that.
+    pub(crate) fn side_rail_unmoved(&self, mut targets: Vec<Target>) -> Vec<Target> {
+        let now = self.side_rail_rows();
+        let moved = |id: &str| row_moved(id, &self.side_rail.rows, &now);
+        targets.retain(|t| !matches!(&t.source, Source::Own { id } if moved(id)));
+        targets
     }
 
     pub(crate) fn render_code_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -133,11 +281,12 @@ impl Workspace {
         Some(div().absolute().inset_0().child(view).into_any_element())
     }
 
-    /// A key while the code view is in the panes' place: its diff's; Esc goes back a step. None goes further but
+    /// A key while the code view is in the panes' place: its files' or its diff's; Esc goes back a step. None goes further but
     /// a ⌘ key, to its shortcut.
     pub(crate) fn code_here_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        let took = self.model.keyboard_viewer().is_some() && self.viewer_key(event, window, cx);
+        let took = self.rail_rows_key(key, event.is_held, window, cx)
+            || self.model.keyboard_viewer().is_some() && self.viewer_key(event, window, cx);
         if !took && key.key == "escape" && !key.modifiers.modified() && !event.is_held {
             let act = self.model.code_escape();
             self.dispatch(Action::SideRail(act), self.input, window, cx);

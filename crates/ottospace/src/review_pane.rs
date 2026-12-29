@@ -4,7 +4,7 @@
 //! path in the state outside a test run.
 
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
 use ottospace_core::model::city::At;
@@ -20,6 +20,8 @@ const DIFF_TIME: Duration = Duration::from_secs(10);
 const DIFF_BYTES: u64 = 8 << 20;
 /// How long git may take to count each file's commits: past it, the change shows without them.
 const COMMITS_TIME: Duration = Duration::from_secs(1);
+/// How often the commit each checkout is at is read: a checkout or pull in a clean tree says nothing else.
+const HEADS_EVERY: Duration = Duration::from_secs(5);
 /// One row, in points.
 const ROW: f32 = 22.;
 
@@ -51,6 +53,7 @@ fn filled(share: f32, colour: theme::Token) -> gpui::Div {
 
 pub struct Job {
     root: String,
+    asking: u64,
     bases: Vec<String>,
     head: Option<String>,
     roots: Vec<String>,
@@ -58,6 +61,9 @@ pub struct Job {
 
 pub struct Read {
     root: String,
+    asking: u64,
+    /// The commit checked out, that it was read to. None: `head`'s, or git could not say.
+    at: Option<String>,
     asked: Vec<String>,
     head: Option<String>,
     base: Option<String>,
@@ -71,6 +77,20 @@ pub struct Reader {
     reads: Receiver<Read>,
     /// The asks sent, by number (`Model::changes_asked`).
     sent: std::collections::HashSet<u64>,
+    heads: Heads,
+}
+
+/// Reads the commit checked out in each checkout a change is held of, on a thread of its own: no diff holds it up.
+#[derive(Default)]
+struct Heads {
+    /// The one under way: each checkout's git could say.
+    read: Option<Receiver<Vec<(String, String)>>>,
+    /// When the last ended.
+    last: Option<Instant>,
+}
+
+fn head_of(root: &str, roots: &[String]) -> Option<String> {
+    crate::child::git_head(&crate::explorer_pane::listed_top(root, roots)?)
 }
 
 impl Reader {
@@ -79,17 +99,25 @@ impl Reader {
         let (done, reads) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             for job in inbox {
-                let (base, files, cut) =
-                    read_change(&job.root, &job.bases, job.head.as_deref(), &job.roots, Some(COMMITS_TIME));
-                let read = Read { root: job.root, asked: job.bases, head: job.head, base, files, cut };
+                let read = read_job(job, || ());
                 if done.send(read).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        Self { jobs, reads, sent: Default::default() }
+        Self { jobs, reads, sent: Default::default(), heads: Default::default() }
     }
+}
+
+/// What `job` asks, `looked` run once the commit checked out is known (a test moves it there).
+fn read_job(job: Job, looked: impl FnOnce()) -> Read {
+    let at = if job.head.is_none() { head_of(&job.root, &job.roots) } else { None };
+    looked();
+    // To that commit, not `HEAD`: another may be checked out by now, and this one again at the next look.
+    let to = job.head.as_deref().or(at.as_deref());
+    let (base, files, cut) = read_change(&job.root, &job.bases, to, &job.roots, Some(COMMITS_TIME));
+    Read { root: job.root, asking: job.asking, at, asked: job.bases, head: job.head, base, files, cut }
 }
 
 /// The change of the checkout at `root` to `head` (none: `HEAD`), from the first of `bases` git has:
@@ -119,7 +147,7 @@ fn read_change(
         ask.args(["rev-parse", "--verify", "--quiet", "--end-of-options"]).arg(format!("{base}^{{commit}}"));
         crate::child::run(ask, DIFF_TIME, 4096).is_ok_and(|said| said.ok)
     };
-    // Another pull request's commit, only if this checkout has it: never fetched.
+    // A commit only if this checkout has it: never fetched.
     let head = match head {
         None => "HEAD".to_string(),
         Some(id) if commit_id(id) && has(id) => id.to_string(),
@@ -199,14 +227,61 @@ impl Workspace {
             for (root, change) in fresh {
                 reader.sent.insert(change.asking);
                 let (bases, head) = (change.asked.clone(), change.head.clone());
-                let _ = reader.jobs.send(Job { root: root.into(), bases, head, roots: roots.clone() });
+                let _ = reader.jobs.send(Job {
+                    root: root.into(),
+                    asking: change.asking,
+                    bases,
+                    head,
+                    roots: roots.clone(),
+                });
             }
         }
+        self.take_review_heads(window, cx);
         let came: Vec<Read> = self.review_reader.reads.try_iter().collect();
-        for Read { root, asked, head, base, files, cut } in came {
+        for Read { root, asking, at, asked, head, base, files, cut } in came {
+            // Asked again since: that answer is on its way.
+            if !self.model.changes_asks().iter().any(|(_, change)| change.asking == asking) {
+                continue;
+            }
+            if head.is_none() {
+                let read_at = Action::ReviewHead { root: root.clone(), head: at, listed: true };
+                self.dispatch(read_at, Origin::System, window, cx);
+            }
             self.dispatch(Action::ReviewListed { root, asked, base, files, cut, head }, Origin::System, window, cx);
             cx.notify();
         }
+    }
+
+    /// The commit each checkout is at, every `HEADS_EVERY`: to the core when its change was read at another.
+    fn take_review_heads(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(Ok(came)) = self.review_reader.heads.read.as_ref().map(Receiver::try_recv) {
+            self.review_reader.heads = Heads { read: None, last: Some(Instant::now()) };
+            for (root, head) in came {
+                if !self.model.review_head_known(&root, &head) {
+                    let seen = Action::ReviewHead { root, head: Some(head), listed: false };
+                    self.dispatch(seen, Origin::System, window, cx);
+                }
+            }
+        }
+        let heads = &mut self.review_reader.heads;
+        if heads.read.is_some() || heads.last.is_some_and(|last| last.elapsed() < HEADS_EVERY) {
+            return;
+        }
+        // The code view's is read with its uncommitted files, both of one moment (`side_rail::local`).
+        let rails = self.model.rail_local_asked();
+        let asks = self.model.changes_asks().into_iter().map(|(root, _)| root);
+        let of: Vec<String> = asks.filter(|root| Some(*root) != rails).map(String::from).collect();
+        if of.is_empty() {
+            return;
+        }
+        let roots = self.model.checkout_roots();
+        let (send, read) = std::sync::mpsc::channel();
+        heads.read = Some(read);
+        std::thread::spawn(move || {
+            let head = |root: String| head_of(&root, &roots).map(|head| (root, head));
+            let _ = send.send(of.into_iter().filter_map(head).collect());
+            ottospace_mac::wake::post();
+        });
     }
 
     /// A key while the focused review list has the keyboard. True: it was the list's.
@@ -642,6 +717,19 @@ mod tests {
         }
     }
 
+    fn git(top: &std::path::Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .arg("-C")
+            .arg(top)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(ok, "git {args:?}");
+    }
+
     /// The change from the first base git has, from the merge base (a commit on the base since
     /// is not in it); none from a checkout Repos does not list, nor with no base.
     #[test]
@@ -649,18 +737,7 @@ mod tests {
         let dir = Dir(std::env::temp_dir().join(format!("ottospace-review-{}", std::process::id())));
         std::fs::create_dir_all(&dir.0).expect("a folder");
         let top = dir.0.canonicalize().expect("resolved");
-        let git = |args: &[&str]| {
-            let ok = Command::new("git")
-                .arg("-C")
-                .arg(&top)
-                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
-                .args(args)
-                .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .env("GIT_CONFIG_NOSYSTEM", "1")
-                .status()
-                .is_ok_and(|s| s.success());
-            assert!(ok, "git {args:?}");
-        };
+        let git = |args: &[&str]| git(&top, args);
         git(&["init", "-q", "-b", "develop"]);
         std::fs::write(top.join("a.rs"), "one\n").expect("a file");
         // A folder named as the base: still the base (`--`).
@@ -708,5 +785,31 @@ mod tests {
         let said = Some("origin/develop".to_string());
         assert_eq!(read(root, &bases, Some(&lacking), &roots), (said.clone(), None, false), "unread: no commit");
         assert_eq!(read(root, &bases, Some("feature"), &roots), (said, None, false), "an id only");
+    }
+
+    /// Another commit checked out while the change is read: the files are still those of the commit it says.
+    #[test]
+    fn a_checkout_during_the_read_leaves_the_files_of_the_commit_it_says() {
+        let dir = Dir(std::env::temp_dir().join(format!("ottospace-review-moved-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).expect("a folder");
+        let top = dir.0.canonicalize().expect("resolved");
+        let git = |args: &[&str]| git(&top, args);
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+        git(&["checkout", "-q", "-b", "pr"]);
+        std::fs::write(top.join("a.rs"), "one\n").expect("a file");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "two"]);
+        let roots = vec![top.to_string_lossy().into_owned()];
+        let read = |from: &str, to: &str| {
+            git(&["checkout", "-q", from]);
+            let at = head_of(&roots[0], &roots);
+            let (root, bases, roots) = (roots[0].clone(), vec!["main".to_string()], roots.clone());
+            let read = read_job(Job { root, asking: 1, bases, head: None, roots }, || git(&["checkout", "-q", to]));
+            assert!(at.is_some() && read.at == at && read.head.is_none());
+            read.files.map(|files| files.len())
+        };
+        assert_eq!(read("main", "pr"), Some(0), "main's");
+        assert_eq!(read("pr", "main"), Some(1), "the pull request's");
     }
 }

@@ -49,8 +49,11 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   lists, read only under `OTTOSPACE_E2E`; a test run that names none lists none, never the user's.
 - A machine provider in a test run is a stand-in its `settings.json` names by a full path (`workers.providers`):
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
-  worker it installs, read only under `OTTOSPACE_E2E`. The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access` or `remove`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `desktops` (each desktop's pane: `up`, or why not; never its address), `failed`, `unclonable`: the clones that failed) is null outside a
+  worker it installs, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
+  test run's worker says it uses, in place of the machine's: whether it is offered a task does not hang on it. The state's `machines.workers[].worktrees`
+  (`list`, `reading`, `why`: a paired machine's, once its Repos were opened) is a test run's alone.
+  The state's `machines.hosts` (`providers`: each `name`, its
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access`, `remove` or `tree`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `desktops` (each desktop's pane: `up`, or why not; never its address), `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
@@ -132,6 +135,9 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   (`chromium-relaunch`; a test run only quits).
 - `OTTOSPACE_E2E_WEB_SPACES` (`127.0.0.1:38931=public`, read only under `OTTOSPACE_E2E`): that server's pages
   are the internet's to Chromium, so their requests to this Mac ask first (Local Network Access).
+- `OTTOSPACE_E2E_WEB_NAMES` (`framed.test=127.0.0.1,lan.test=10.255.255.1`, read only under `OTTOSPACE_E2E`):
+  made-up names, and what looking each up answers for a step of a task's page (`web::look_up`). Chromium finds each on
+  this Mac, so a test's server sees a request that should have been refused.
 - `OTTOSPACE_E2E_SLOW_PAGE` (read by the e2e tests, set by `macos.yml` and `reliability.yml` alone): the runner cannot
   draw the page at 60 Hz, so its two timing tests measure against a short transcript's scroll there
   (`slow_page`). Unset, 60 Hz's limits hold.
@@ -142,7 +148,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   renderer skips taking WebRTC out, as an eval that runs nothing would. Unconfirmed, it quits before
   the page's first script with status 77 (`WEBRTC_EXIT`), and the page says it stopped for safety
   (`bin/web_helper.rs`). It also proves the mark (`web_scheme::OURS`) still reaches the renderer: an
-  unmarked page would draw. The state's `page_stops` lists each page of ours whose renderer ended
+  unmarked page would draw. The state's `page_stops` lists each page whose renderer ended
   (`pane`, null the drawer's; `stop`: `webrtc`, `crashed` or `silent`; `reload`; `end`), never its address.
 - `OTTOSPACE_E2E_PAGE_HOLD` (a file, read only under `OTTOSPACE_E2E`): the conversation's page, and Ask's, are not opened
   while it exists, for what stands in its place: `drawer.page.loading` after 1 s, a `silent` stop after 10 s.
@@ -199,7 +205,7 @@ By one gate (`control::test_refusal`).
   it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
   stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
   `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
-  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` and `later` its × and Finish in background while it asks; `slip`: the web
+  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows, as ↵ on an answer; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` its ×; `slip`: the web
   build's page drawing it, `shown`, the `step` painted, and its `box`, lines and controls by name,
   never words; a test run draws it in the window, never a float panel) are null outside a test run. Outside a test run only the user asks.
 - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
@@ -279,6 +285,8 @@ By one gate (`control::test_refusal`).
   listener would hear them in another app (`double_cmd`; a test run listens to no keyboard); a
   double tap says anything (Ask, `SayToggle`), without bringing the window forward. The state's
   `counts.double_cmds` counts them. Outside a test run only the user's own ⌘⌘ opens Ask.
+- `ask_front` (`"front"`): ottospace's window in front, or another app, as Ask is told: a proposal
+  unanswered meanwhile comes back. A test run's own window counts as in front.
 - `option_key` (`"down"`): Right Option alone, down or up, as the user's: dictation's key.
   Outside a test run only the user opens their microphone; a test run never
   opens one (`OTTOSPACE_DICTATE_FIXTURE`).
@@ -324,16 +332,16 @@ By one gate (`control::test_refusal`).
 - State field `curtain_drawn`: what the Curtain draws besides the counts and prompt while it is up:
   its first-use `note` (once ever, `curtain_noted` in the settings), the `low_battery` line (on
   battery below 20% its hold is let go) and its words' `drift` from the middle (points; a jump each
-  minute, none under `OTTOSPACE_REDUCE_MOTION`), and its `city` (the repository's `name`, `working`,
+  minute, none under `OTTOSPACE_REDUCE_MOTION`), and its `city` (the repository's `name`, `working`, `waiting`,
   `needs_you`, the letters of its name `typed` and how `dark` its turn has it; null with none, the face instead), and its `board`, the other displays' list
   (the letters of its command `typed`, whether it is still `typing`, how many rows are `in`, whether its `cursor`
-  is lit, and `rows`: `name`, `working`, `needs_you`, `here` for the city's; null with none). Null outside a test run and while it is down.
+  is lit, and `rows`: `name` (null: in no listed repository), `working`, `waiting`, `needs_you`, `here` for the city's; null with none). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
-  `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change),
-  `open` (the diff's file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
+  `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change), `commit_prs` (the whole stack's headings over them: `number`, null for those of none, `commits`, `shut`),
+  `open` (the diff's file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
   null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `stack` (as a review list's). Controls: `side-rail:stack:pr:<n>` (by place),
-  `side-rail:stack:base`, `side-rail:stack:base:<i>` (a row of either menu), `side-rail:stack:fold:<n>:<m>` (a `…`, by its first and last place), `side-rail:stack:fetch` (Fetch stack: a test run's fetches from a folder alone, `url.<folder>.insteadOf`), `side-rail:places` (the
+  `side-rail:stack:base`, `side-rail:stack:base:<i>` (a row of either menu), `side-rail:stack:others` (the task's other pull requests), `side-rail:stack:fold:<n>:<m>` (a `…`, by its first and last place), `side-rail:stack:fetch` (Fetch stack: a test run's fetches from a folder alone, `url.<folder>.insteadOf`), `side-rail:places` (the
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,
   `function` (the line that names the caret's function, once it is in one), `function-close`, `links-both`, `links-callers`, `links-uses`. Null outside a test run: a path is the user's data.
@@ -433,11 +441,15 @@ By one gate (`control::test_refusal`).
   Null outside a test run.
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
+- `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`), its `rect`, and
+  `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
+  `settings.json`: `scripts/shots/language-hover/bin/tsc`.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's
   line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)
   (drawn). Null outside a test run.
 - State field `viewers[n].threads`: where the controls of the comment thread in focus were drawn in
-  the focused viewer (`reply`, `collapse`, `close`, `write_up`; `agent`, `note` while it is typed in), and each
+  the focused viewer (`reply`, `collapse`, `close`, `write_up`; `to`, who one not sent is for; `agent`, `note`, `pr` and, on a
+  whole stack, `pr_next` while it is typed in), and each
   folded one's chip by its id (`chips`); never its words. Null outside a test run.
 - State field `city`: the code city of the first empty place on show that draws one:
   `on` (`"tab"`, `{"pane": id}`, `"rail"`, the side rail's code backdrop, or `"curtain"`), `pictures` (kept, one per folder, lit files and

@@ -6,7 +6,7 @@ use ottospace_core::hosts::{Ask, HostId, Login, Vars, VarsDo};
 use ottospace_core::load::{cores_text, ram_text};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::bytes_text;
-use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
+use ottospace_core::workers::{Os, Pairing, Peer, State, Worker, WorkerId};
 use ottospace_core::{Action, PaneId, progress, theme};
 use ottospace_worker_core::policy::folds;
 
@@ -59,8 +59,11 @@ fn state_colour(worker: &Worker, now: u64) -> theme::Token {
     }
 }
 
-/// How many cores' dots a machine's row draws side by side: they fit the narrowest sidebar.
-const CORES_WIDE: usize = 24;
+/// How many cores' dots a machine's row draws side by side: they fit the narrowest sidebar beside the CPU's figure.
+const CORES_WIDE: usize = 16;
+
+/// A machine's repositories and worktree buttons are numbered from its place times this: more than one lists.
+const TREES_EACH: usize = 1_000;
 
 /// A muted line under a heading: what is there when nothing is.
 fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
@@ -81,8 +84,7 @@ pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     }
 }
 
-/// What it is, then its load while up (`Windows PC · x86_64 · CPU 12% of 8 cores · memory 6.4/16 GB · 120 GB free`), or how long its jobs
-/// go on without this Mac.
+/// What it is (`Windows PC · x86_64 · 8 cores`), or how long its jobs go on without this Mac. Its load is `load_line`'s.
 fn detail_line(worker: &Worker, now: u64) -> String {
     let os = format!("{} · {}", machine_kind(worker.os), worker.arch);
     if let Some(left) = worker.lease_left(now) {
@@ -100,17 +102,28 @@ fn detail_line(worker: &Worker, now: u64) -> String {
             None => format!("{os} · no folder shared yet: on {}, Add folder…", worker.name),
         };
     }
-    match worker.vitals.as_ref().filter(|_| up) {
-        Some(v) => {
-            let battery = if v.on_battery { " · on battery" } else { "" };
-            let disk = v.disk.map(|(free, _)| format!(" · {} free", bytes_text(free))).unwrap_or_default();
-            // An older worker says neither its cores nor its memory's size.
-            let cores = if v.cores.is_empty() { String::new() } else { format!(" of {}", cores_text(v.cores.len())) };
-            let memory = v.ram.map_or_else(|| format!("{}%", v.memory), ram_text);
-            format!("{os} · CPU {}%{cores} · memory {memory}{disk}{battery}", v.cpu)
-        }
+    // An older worker does not say its cores.
+    match worker.vitals.as_ref().map(|v| v.cores.len()).filter(|n| up && *n > 0) {
+        Some(n) => format!("{os} · {}", cores_text(n)),
         None => os,
     }
+}
+
+/// Its load now, while up: CPU with a dot for each core, by how pegged it is, memory, disk. A narrow sidebar
+/// wraps it between figures, never inside one.
+fn load_line(worker: &Worker) -> Option<gpui::AnyElement> {
+    let up = worker.link == ottospace_core::workers::Link::Up && worker.folders > 0;
+    let v = worker.vitals.as_ref().filter(|_| up)?;
+    let part = || div().flex_none().flex().items_center().gap_2();
+    let dots = (!v.cores.is_empty()).then(|| crate::status_bar::core_dots(&v.cores, CORES_WIDE));
+    let memory = v.ram.map_or_else(|| format!("{}%", v.memory), ram_text);
+    let line = div().flex().flex_wrap().items_center().gap_x_3().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED));
+    let line = line
+        .child(part().child(format!("CPU {}%", v.cpu)).children(dots))
+        .child(part().child(format!("memory {memory}")))
+        .children(v.disk.map(|(free, _)| part().child(format!("{} free", bytes_text(free)))))
+        .children(v.on_battery.then(|| part().child("on battery")));
+    Some(line.into_any_element())
 }
 
 /// Its state in a word, for the state: `online`, `busy`, `connecting`, `reconnecting`, `offline`.
@@ -503,8 +516,6 @@ impl Workspace {
         let none = Default::default();
         let listing = hosts.of.get(key).unwrap_or(&none);
         let list = listing.list.as_deref().unwrap_or_default();
-        // One set up is a worker's row, above.
-        let fresh: Vec<_> = list.iter().filter(|h| self.model.host_worker(&h.id).is_none()).collect();
         let label = match (listing.reading, &listing.list) {
             (true, _) => "Listing…",
             (false, None) => "Show machines",
@@ -520,7 +531,7 @@ impl Workspace {
             .flex()
             .items_center()
             .justify_between()
-            .child(self.machines_heading(&format!("host-heading:{nth}"), provider.title(key), fresh.len()))
+            .child(self.machines_heading(&format!("host-heading:{nth}"), provider.title(key), list.len()))
             .child(div().flex().items_center().children(make).child(self.machines_button(
                 &format!("host-list:{nth}"),
                 ghost_label(label),
@@ -557,12 +568,21 @@ impl Workspace {
         }
         children.extend(hosts.unmade.get(key).map(|why| failed(&format!("Not made: {why}"))));
         children.extend(listing.why.as_deref().map(failed));
-        if listing.list.is_some() && fresh.is_empty() {
-            children.push(hint(if list.is_empty() { "None listed." } else { "Each one listed is a worker, above." }));
+        if listing.list.is_some() && list.is_empty() {
+            children.push(hint("None listed."));
         }
         let mut rows: Vec<gpui::AnyElement> = Vec::new();
-        for host in fresh {
+        for host in list {
             let Some(at) = hosted.iter().position(|id| *id == host.id) else { continue };
+            // One set up: listed here too, what it offers in its worker's row, above.
+            if let Some(worker) = self.model.host_worker(&host.id) {
+                let row = sidebar_row(("host", at), false)
+                    .child(crate::home::dot(state_colour(worker, now_ms())))
+                    .child(cut_text(worker.name.clone()).flex_1())
+                    .child(row_meta("worker, above"));
+                rows.push(row.into_any_element());
+                continue;
+            }
             let menu = MenuOf::Host(host.id.clone());
             let HostParts { ends, dots, under } = self.host_parts(&host.id, at, cx);
             let row = sidebar_row(("host", at), false)
@@ -670,15 +690,8 @@ impl Workspace {
             (None, false) if hosts.granting.as_ref() == Some(id) => {
                 Some("Changing what agents there may do…".to_string())
             }
-            (None, false) if hosts.cloning.as_ref() == Some(id) => {
-                let mut asked = hosts.clones.iter().map(|r| r.name.as_str());
-                let first = asked.next().unwrap_or("a repository");
-                let next = match asked.collect::<Vec<_>>().join(", ") {
-                    next if next.is_empty() => next,
-                    next => format!(" Next: {next}."),
-                };
-                Some(format!("Cloning {first} there… it can take minutes.{next}"))
-            }
+            // Its rows say it.
+            (None, false) if hosts.cloning.as_ref() == Some(id) => None,
             // Said above.
             (None, false) if signing.is_some() => None,
             (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
@@ -708,8 +721,13 @@ impl Workspace {
             (Login::GitHub, None) => "Signing in to GitHub… Asking for a code.".to_string(),
             (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
         });
-        rows.extend(signs.into_iter().chain(said).map(hint));
-        let mut acts = Vec::new();
+        // Beside whatever else its row says or asks.
+        let opening = (hosts.opening.as_ref() == Some(id)).then(|| "Opening your editor…".to_string());
+        rows.extend(opening.into_iter().chain(signs).chain(said).map(hint));
+        if free && hosts.cloning.as_ref() == Some(id) {
+            rows.extend(self.render_clones(id, cx));
+        }
+        let mut acts = Vec::from_iter(worker.and_then(|w| self.new_task_button(w.id, cx)));
         if signing.is_some_and(|s| s.code.is_some()) {
             acts.push(button("host-code", ghost_label("Copy code"), Action::HostSignHelp { copy: true }, cx));
             acts.push(button("host-page", ghost_label("Open GitHub"), Action::HostSignHelp { copy: false }, cx));
@@ -740,6 +758,8 @@ impl Workspace {
         }
         let why = hosts.failed.as_ref().filter(|(at, _)| at == id && under.is_none());
         rows.extend(why.map(|(_, why)| failed(why)));
+        let landed = hosts.cloned.as_ref().filter(|(at, _)| at == id && under.is_none());
+        rows.extend(landed.map(|(_, names)| hint(format!("✓ Cloned {}", names.join(", ")))));
         let why = hosts.unclonable.as_ref().filter(|(at, _)| at == id && under.is_none());
         rows.extend(why.map(|(_, why)| failed(why)));
         HostParts { ends, dots, under: rows }
@@ -762,6 +782,45 @@ impl Workspace {
             None => format!("{name} is not connected: its desktop opens once it is."),
         };
         div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(words).into_any_element()
+    }
+
+    /// The clones asked for on `id`: the one on its way (how far, the command, git's last line), then each
+    /// waiting, with × to take it off.
+    fn render_clones(&self, id: &HostId, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let hosts = &self.model.hosts;
+        let said = &hosts.clone_said;
+        let line = || div().flex().items_center().gap_2().px_2().text_xs();
+        let mono = |text: String| {
+            let text = cut_text(text).font_family(crate::terminal::font_family());
+            line().text_color(rgb(theme::MUTED)).child(text.flex_1()).into_any_element()
+        };
+        let mut rows = Vec::new();
+        for (n, remote) in hosts.clones.iter().enumerate() {
+            let name = cut_text(remote.slug()).flex_1();
+            if n > 0 {
+                let off = Action::HostUnclone { host: id.clone(), remote: remote.clone() };
+                let off = self.machine_act("host-unclone", remote.key() as usize, ghost_label("×"), off, cx);
+                let row = line().text_color(rgb(theme::MUTED)).child(name).child(row_meta("waiting"));
+                rows.push(row.child(off).into_any_element());
+                continue;
+            }
+            let percent = ottospace_core::clone::percent(&said.line);
+            let state = percent.map_or("cloning…".to_string(), |n| format!("cloning · {n}%"));
+            rows.push(line().child(name).child(row_meta(state)).into_any_element());
+            if let Some(percent) = percent {
+                let done = div().h_full().w(gpui::relative(f32::from(percent) / 100.)).bg(rgb(theme::PRIMARY));
+                let bar = div().h(px(2.)).w_full().bg(rgb(theme::BORDER)).child(done);
+                rows.push(div().px_2().py_1().child(bar).into_any_element());
+            }
+            if !said.command.is_empty() {
+                rows.push(mono(format!("$ {}", said.command)));
+            }
+            rows.push(match said.line.is_empty() {
+                true => hint("Starting… a large repository can take minutes."),
+                false => div().pb_1().child(mono(said.line.clone())).into_any_element(),
+            });
+        }
+        rows
     }
 
     /// A machine's variables under its row: each name with Remove, and the ways to add more.
@@ -795,6 +854,123 @@ impl Workspace {
         acts.push(self.machine_act("host-var-done", at, ghost_label("Done"), Action::HostVarsClose, cx));
         rows.push(div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element());
         rows
+    }
+
+    /// Machine `at`'s Repos: a box that opens to the repositories a task can work in there, each opening to its
+    /// worktrees. None: it shares none. One paired by hand shares any folder.
+    fn render_shared(&self, worker: &Worker, at: usize, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let id = worker.id;
+        let repos = self.model.machine_repos(id);
+        // One no tag can name is only counted till its worktrees are read: the box still opens.
+        if repos.is_empty() && worker.folders == 0 {
+            return None;
+        }
+        let trees = self.model.trees.get(&id);
+        let list = trees.and_then(|t| t.list.as_deref());
+        let open = self.model.repos_open(id, None);
+        let what = if worker.host.is_some() { "Repos" } else { "Folders" };
+        let total = repos.len().max(worker.folders);
+        let mut rows = vec![self.repos_fold_row("machine-repos", at, (what, Some(total)), (id, None), open, cx)];
+        let more = total - repos.len();
+        for (n, repo) in repos.into_iter().enumerate().filter(|_| open) {
+            let count = list.map(|list| list.iter().filter(|t| t.alias == repo).count());
+            let shown = self.model.repos_open(id, Some(&repo));
+            let nth = at * TREES_EACH + n;
+            let head = self.repos_fold_row("machine-repo", nth, (&repo, count), (id, Some(repo.clone())), shown, cx);
+            rows.push(div().pl_3().child(head).into_any_element());
+            if shown {
+                let none = match (list, trees.is_some_and(|t| t.reading)) {
+                    (Some(_), _) => "No worktrees.",
+                    (None, true) => "Reading its worktrees…",
+                    (None, false) if worker.link == ottospace_core::workers::Link::Up => "Not read.",
+                    (None, false) => "Its worktrees are listed once it is connected.",
+                };
+                let mut under = self.render_trees(id, at, &repo, cx);
+                if under.is_empty() {
+                    under.push(hint(none));
+                }
+                rows.push(div().pl(px(30.)).children(under).into_any_element());
+            }
+        }
+        if open {
+            rows.extend((more > 0).then(|| div().pl_3().child(hint(format!("+ {more} more"))).into_any_element()));
+            rows.extend(trees.and_then(|t| t.why.as_deref()).map(failed));
+        }
+        let frame = div().rounded(px(theme::RADIUS_SM)).border_1().border_color(rgb(theme::BORDER)).children(rows);
+        Some(div().px_2().py_1().child(frame).into_any_element())
+    }
+
+    /// A row of a machine's Repos: `name · count`; a click opens or closes it.
+    fn repos_fold_row(
+        &self,
+        kind: &'static str,
+        nth: usize,
+        (name, count): (&str, Option<usize>),
+        (worker, repo): (WorkerId, Option<String>),
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        ui::section_heading((kind, nth), open, name.to_string(), count, None, ui::State::Rest)
+            .child(self.controls.mark(format!("{kind}:{nth}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                drop(this.dispatch(Action::MachineRepos { worker, repo: repo.clone() }, this.input, window, cx));
+            }))
+            .into_any_element()
+    }
+
+    /// What a click on the repository numbered `nth` does (`render_shared`).
+    pub(crate) fn repo_fold(&self, nth: usize) -> Option<Action> {
+        let worker = self.model.workers.get(nth / TREES_EACH)?.id;
+        let repo = self.model.machine_repos(worker).into_iter().nth(nth % TREES_EACH)?;
+        Some(Action::MachineRepos { worker, repo: Some(repo) })
+    }
+
+    /// The worktrees tasks got in `repo` on machine `at`: each with what only it holds, and Remove… once its
+    /// task is done.
+    fn render_trees(&self, worker: WorkerId, at: usize, repo: &str, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let list = self.model.trees.get(&worker).and_then(|t| t.list.as_deref()).unwrap_or_default();
+        let mut rows = Vec::new();
+        for (n, tree) in list.iter().enumerate().filter(|(_, tree)| tree.alias == repo) {
+            let nth = at * TREES_EACH + n;
+            let asked = self.model.tree_asked(worker) == Some((&tree.alias, &tree.name));
+            let ask = Ask::Tree(worker, tree.alias.clone(), tree.name.clone());
+            let button = |kind, look, action, cx: &mut Context<Self>| self.machine_act(kind, nth, look, action, cx);
+            let line = div().flex().items_center().gap_2().px_2().min_h(px(22.)).text_xs();
+            let line = line.child(cut_text(tree.title().to_string()).flex_1());
+            let may = !asked && self.model.tree_may_go(worker, &tree.alias, &tree.name);
+            let more = Action::HostAsk { ask: Some(ask.clone()) };
+            let more = may.then(|| button("tree-ask", ghost_label("Remove…"), more, cx));
+            rows.push(line.children(more).into_any_element());
+            rows.push(hint(self.model.tree_words(worker, tree)));
+            if asked {
+                rows.push(hint(tree.goes()));
+                let keep = button("tree-keep", ghost_label("Keep"), Action::HostAsk { ask: None }, cx);
+                let yes = ui::Button::Danger("Remove".into());
+                let yes = button("tree-remove", yes, Action::HostDo { ask }, cx);
+                let line = div().flex().justify_end().gap_1().px_2().pb_1();
+                rows.push(line.child(keep).child(yes).into_any_element());
+            }
+        }
+        rows
+    }
+
+    /// The question of the worktree button numbered `nth` (`render_trees`).
+    pub(crate) fn tree_ask(&self, nth: usize) -> Option<Ask> {
+        let worker = self.model.workers.get(nth / TREES_EACH)?.id;
+        let tree = self.model.trees.get(&worker)?.list.as_ref()?.get(nth % TREES_EACH)?;
+        Some(Ask::Tree(worker, tree.alias.clone(), tree.name.clone()))
+    }
+
+    /// A paired machine's + New task: the box with it picked. None while it is being deleted.
+    fn new_task_button(&self, worker: WorkerId, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let at = self.model.workers.iter().position(|w| w.id == worker && self.model.takes_new_task(worker))?;
+        let button = ui::button(("machine-task", at), ghost_label("+ New task"), ui::State::Rest)
+            .child(self.controls.mark(format!("machine-task:{at}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.machine_new_task(worker, window, cx);
+            }));
+        Some(button.into_any_element())
     }
 
     /// A machine row's button: its act alone, never the row's click too.
@@ -848,12 +1024,16 @@ impl Workspace {
                 asks = !parts.ends.is_empty();
                 parts.ends.into_iter().chain(parts.dots).collect()
             } else {
+                let act = self.new_task_button(id, cx);
+                under.push(div().flex().justify_end().px_2().pb_1().children(act).into_any_element());
                 let dots = self.row_dots(("machine-more", at), format!("machine-more:{at}"), menu.clone(), cx);
                 vec![dots.into_any_element()]
             };
             // A click opens its tasks under it, or closes them.
+            let open = self.model.machines_open.contains(&id);
             let row = sidebar_row(("machine", at), false)
                 .child(self.controls.mark(format!("machine:{at}")))
+                .child(ui::fold_mark(open).text_color(rgb(theme::MUTED)))
                 .child(crate::home::dot(state_colour(worker, now)))
                 .child(cut_text(worker.name.clone()).flex_1())
                 // Confirming, the state gives way so the name and both buttons fit.
@@ -871,12 +1051,8 @@ impl Workspace {
                 }));
             rows.push(row.into_any_element());
             rows.push(hint(detail_line(worker, now)));
-            // Each core a dot, by how pegged it is.
-            let up = worker.link == ottospace_core::workers::Link::Up && worker.folders > 0;
-            if let Some(v) = worker.vitals.as_ref().filter(|v| up && !v.cores.is_empty()) {
-                let dots = crate::status_bar::core_dots(&v.cores, CORES_WIDE);
-                rows.push(div().px_2().pb_1().child(dots).into_any_element());
-            }
+            rows.extend(load_line(worker));
+            rows.extend(self.render_shared(worker, at, cx));
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
             let port = self.model.workers_reach.port();
@@ -893,17 +1069,17 @@ impl Workspace {
             let status = down.and_then(|h| self.model.hosts.find(h)).filter(|h| !h.ready);
             rows.extend(status.map(|h| hint(format!("Its provider says: {}.", h.status))));
             rows.extend(under);
-            if self.model.machines_open.contains(&id) {
-                let tasks = self.model.worker_tasks(id);
+            if open {
+                let tasks = self.model.tasks_there(id, now);
                 if tasks.is_empty() {
                     rows.push(hint("No tasks on it."));
                 }
-                for task in tasks {
-                    let group = task.shown().group().map_or("", |g| g.title());
-                    let line = div().flex().items_center().gap_2().pl_4().pr_2().text_xs();
-                    let line = line.child(cut_text(task.title.clone()).flex_1()).child(row_meta(group));
+                for row in tasks {
+                    let id = row.id;
+                    let Some(task) = self.model.tasks.get(id) else { continue };
+                    // As in Tasks: a click opens it, a right click its menu.
+                    rows.push(div().pl_3().child(self.task_row_body(task, &row, false, cx)).into_any_element());
                     // Only while the worker cannot have its job: a lost `Accepted` never runs it twice.
-                    let id = task.id;
                     let here = self.model.run_here(id).then(|| {
                         ui::button(("machine-run-here", id as usize), ghost_label("Run here"), ui::State::Rest)
                             .child(self.controls.mark(format!("machine-run-here:{id}")))
@@ -912,8 +1088,10 @@ impl Workspace {
                                 drop(this.dispatch(Action::RunHere { task: id }, this.input, window, cx));
                             }))
                     });
-                    rows.push(line.children(here).into_any_element());
+                    rows.extend(here.map(|b| div().flex().justify_end().px_2().child(b).into_any_element()));
                 }
+            } else {
+                rows.extend(self.model.machine_counts(id).map(hint));
             }
         }
         // None paired: one card says what this is for, with Pair a worker…; else the heading's.
@@ -962,7 +1140,7 @@ impl Workspace {
         // Remote UIs: none can pair yet, so no heading for an empty list.
         self.render_networks(&mut children, cx);
         let list = div().id("machines").flex_1().flex().flex_col().p_2().gap(px(2.)).overflow_y_scroll();
-        let list = list.track_scroll(&self.list_scroll).children(children);
+        let list = list.track_scroll(&self.list_scroll).children(self.task_undo_line(cx)).children(children);
         self.bars.tracked("machines", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 }

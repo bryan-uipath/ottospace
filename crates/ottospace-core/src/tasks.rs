@@ -173,6 +173,9 @@ pub struct TaskRow {
     pub glyph: Glyph,
     /// The worktree it works in, while its workspace's tasks work in more than one (`app-2`).
     pub worktree: Option<String>,
+    /// The machine it is on, in place of `worktree`; none: this Mac.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
     /// Its heavy work runs slower, or at full speed by the user's push (`full_speed`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pace: Option<crate::full_speed::Pace>,
@@ -880,7 +883,7 @@ pub fn material_file(id: TaskId, file: &str) -> Option<(&str, u32)> {
     materials_dir(id, word).map(|_| (dir, number.parse().ok())).and_then(|(dir, n)| Some((dir, n?)))
 }
 
-fn default_priority() -> u8 {
+pub(crate) fn default_priority() -> u8 {
     3
 }
 
@@ -1119,6 +1122,7 @@ fn texts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Queued
 #[derive(Debug, Default, Serialize)]
 pub struct Tasks {
     /// The tasks there are, as every list, count and space takes them: no member of a call.
+    /// By id, lowest first, as `members` is: `placed` relies on it.
     pub list: Vec<Task>,
     /// The agents of calls (`Task::member_of`): tasks by id alone, on no list. One id space with `list`.
     #[serde(skip)]
@@ -1130,14 +1134,22 @@ pub struct Tasks {
     next_id: TaskId,
 }
 
+/// Where task `id` is in `tasks`, which are by id: halved, not walked, as a step asks once a workspace.
+fn placed(tasks: &[Task], id: TaskId) -> Option<usize> {
+    tasks.binary_search_by_key(&id, |task| task.id).ok()
+}
+
 impl Tasks {
     /// Task `id`, a member of a call too.
     pub fn get(&self, id: TaskId) -> Option<&Task> {
-        self.all().find(|t| t.id == id)
+        placed(&self.list, id).map(|at| &self.list[at]).or_else(|| Some(&self.members[placed(&self.members, id)?]))
     }
 
     pub fn get_mut(&mut self, id: TaskId) -> Option<&mut Task> {
-        self.all_mut().find(|t| t.id == id)
+        match placed(&self.list, id) {
+            Some(at) => self.list.get_mut(at),
+            None => placed(&self.members, id).and_then(|at| self.members.get_mut(at)),
+        }
     }
 
     /// The list, then the members of calls: only for what would lose a member's work without
@@ -1153,7 +1165,7 @@ impl Tasks {
     /// A task there is and that is not dismissed: one a tab, a badge or the rail may stand for.
     /// Never a member.
     pub fn live(&self, id: TaskId) -> Option<&Task> {
-        self.list.iter().find(|task| task.id == id && !task.dismissed)
+        placed(&self.list, id).map(|at| &self.list[at]).filter(|task| !task.dismissed)
     }
 
     /// As `live`, a member of a live task too: its agent may run, its conversation be kept.
@@ -1363,7 +1375,7 @@ impl Tasks {
         }
     }
 
-    /// The dispatcher's (an ask moved into it), not yet done: listed under Dispatcher.
+    /// The dispatcher's (an ask kept in it), not yet done: listed under Dispatcher.
     pub fn mark_dispatched(&mut self, id: TaskId) {
         if let Some(task) = self.get_mut(id) {
             task.dispatched = true;
@@ -1692,14 +1704,6 @@ impl Tasks {
     pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.get_mut(id) {
             task.put_later(Some(Later::back_at(until)));
-        }
-    }
-
-    /// A device's or the dispatcher's snooze taken back: woken only while it is still the one that
-    /// ends at `until`. No move of the user's, so their Undo stays theirs.
-    pub fn wake_unsaid(&mut self, id: TaskId, until: u64) {
-        if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() == Some(until)) {
-            task.unsnooze();
         }
     }
 

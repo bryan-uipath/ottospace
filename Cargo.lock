@@ -4669,6 +4669,7 @@ dependencies = [
  "ottospace-agents",
  "ottospace-core",
  "ottospace-link",
+ "ottospace-lsp",
  "ottospace-mac",
  "ottospace-moves",
  "ottospace-remote",
@@ -4744,6 +4745,14 @@ dependencies = [
  "serde",
  "serde_json",
  "snow",
+]
+
+[[package]]
+name = "ottospace-lsp"
+version = "0.1.0"
+dependencies = [
+ "ottospace-agents",
+ "serde_json",
 ]
 
 [[package]]

@@ -187,7 +187,7 @@ impl Model {
                     _ if local.is_some_and(|f| f.conflict) => crate::review::CONFLICTED,
                     _ => crate::review::UNSTAGED,
                 };
-                let base = Base { root, base: base.into(), from, head: None };
+                let base = Base { root, base: base.into(), from, ..Default::default() };
                 self.open_diff(full, anchor, Some(base), effects);
             }
             // The code view's own.
@@ -195,8 +195,8 @@ impl Model {
             Area::Branch => {
                 let Some(change) = self.changes_branch() else { return };
                 let Listing::Read { base, files, .. } = &change.listing else { return };
-                let from = files.iter().find(|f| f.path == path).and_then(|f| f.from.clone());
-                let base = Base { root, base: base.clone(), from, head: change.head.clone() };
+                let Some(file) = files.iter().find(|f| f.path == path) else { return };
+                let base = change.base_of(&root, base, file);
                 self.open_diff(full, anchor, Some(base), effects);
             }
         }
@@ -206,6 +206,8 @@ impl Model {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::changes::Place;
+    use crate::features::Feature;
     use crate::layout::Axis;
     use crate::model::{Kind, Origin, Repo, Section};
     use crate::review::File;
@@ -218,6 +220,8 @@ pub(super) mod tests {
     }
 
     fn open_on(mut m: Model) -> Model {
+        // The code view takes the section's place.
+        m.features = m.features.with(Feature::SideRail, false);
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] });
         m.update(Action::OpenRepo { path: ROOT.into(), axis: Axis::Right });
@@ -317,16 +321,17 @@ pub(super) mod tests {
         let viewer = m.focused.unwrap_or_default();
         assert_ne!(viewer, terminal);
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        let local = Base { root: ROOT.into(), base: crate::review::STAGED.into(), from: None, head: None };
+        let local = Base { root: ROOT.into(), base: crate::review::STAGED.into(), from: None, ..Default::default() };
         assert_eq!((view.diff, view.base), (true, Some(local)));
         assert_eq!(m.pane(viewer).map(|p| p.kind.clone()), Some(Kind::File { path: format!("{ROOT}/src/a.rs") }));
         m.update(Action::ChangesOpen { row: 1 });
         let view = m.viewer(viewer).cloned().unwrap_or_default();
-        let unstaged = Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None, head: None };
+        let unstaged =
+            Base { root: ROOT.into(), base: crate::review::UNSTAGED.into(), from: None, ..Default::default() };
         assert_eq!(view.base, Some(unstaged), "the working tree's change from the index");
         m.update(Action::ChangesOpen { row: 3 });
         let view = m.viewer(m.focused.unwrap_or_default()).cloned().unwrap_or_default();
-        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, head: None }));
+        assert_eq!(view.base, Some(Base { root: ROOT.into(), base: "main".into(), from: None, ..Default::default() }));
         m.update(Action::ChangesOpen { row: 2 });
         assert_eq!(m.focused, Some(viewer), "the untracked file in the same viewer, focused");
         let view = m.viewer(viewer).cloned().unwrap_or_default();
@@ -405,6 +410,31 @@ pub(super) mod tests {
         assert!(!m.changes_rows()[0].done, "back, not done");
     }
 
+    /// Another commit checked out than the branch was read at asks it again, its files listed meanwhile.
+    #[test]
+    fn another_commit_checked_out_asks_the_branch_again() {
+        let mut m = opened();
+        let asking = |m: &Model| m.changes.get(ROOT).map(|c| c.asking);
+        let head = |m: &mut Model, head: &str, listed, origin| {
+            let head = (!head.is_empty()).then(|| head.to_string());
+            m.update(Action::ReviewHead { root: ROOT.into(), head, listed }.sent_by(origin));
+            asking(m)
+        };
+        let before = asking(&m);
+        assert_eq!(head(&mut m, "1", true, Origin::System), before, "read at it");
+        assert_eq!(head(&mut m, "1", false, Origin::System), before, "still there");
+        assert_eq!(head(&mut m, "2", false, Origin::Socket), before, "a client's is refused");
+        let after = head(&mut m, "2", false, Origin::System);
+        assert_ne!(after, before, "moved, at the first look since");
+        assert_eq!(m.changes_files().len(), 5, "still listed");
+        assert_eq!(head(&mut m, "2", true, Origin::System), after, "read at it");
+        assert_eq!(head(&mut m, "2", false, Origin::System), after, "once");
+        assert_eq!(head(&mut m, "", true, Origin::System), after, "read at one git could not say");
+        let again = head(&mut m, "2", false, Origin::System);
+        assert_ne!(again, after, "it may be another: read again");
+        assert_eq!(head(&mut m, "2", false, Origin::System), again, "once");
+    }
+
     /// A read of another checkout is the section's now: what was done here is again once it is back. A
     /// client says no change, and marks none done.
     #[test]
@@ -481,6 +511,7 @@ pub(super) mod tests {
             name: branch.into(),
             slug: Some("o/app".into()),
             tracked: false,
+            upstream: None,
             oid: None,
             prs: None,
         };
@@ -521,7 +552,7 @@ pub(super) mod tests {
             [
                 (None, "This pull request"),
                 (Some("store"), "With #684"),
-                (Some("main"), "The whole stack"),
+                (Some("main"), "With all under it"),
                 (Some(crate::review::LAST_COMMIT), "The last commit"),
             ]
         );
@@ -711,6 +742,9 @@ pub(super) mod tests {
         );
         let numbers = |m: &Model| m.stack_prs(ROOT).iter().map(|pr| pr.number).collect::<Vec<_>>();
         assert_eq!(numbers(&m), [685, 686], "its own first; #7 is not open here, #9 is an issue");
+        assert!(m.strip_others(ROOT).is_empty(), "without the code view, the section's menu has them");
+        m.features = m.features.with(Feature::SideRail, true);
+        assert_eq!(m.strip_others(ROOT).len(), 2, "no stack: all of them in its menu");
         m.update(Action::ChangesPr { root: ROOT.into(), number: Some(9) });
         assert_eq!(picked(&m).pr, None, "not the task's");
         m.update(Action::ChangesPr { root: ROOT.into(), number: Some(686) });
@@ -767,6 +801,8 @@ pub(super) mod tests {
         prs_at(&mut m, "feature", &stack);
         let numbers: Vec<u32> = m.stack_prs(ROOT).iter().map(|pr| pr.number).collect();
         assert_eq!(numbers, [683, 684, 685, 686]);
+        m.features = m.features.with(Feature::SideRail, true);
+        assert!(m.strip_others(ROOT).is_empty(), "the strip shows each");
         let task: Vec<bool> = numbers.iter().map(|n| m.pr_task(ROOT, *n)).collect();
         assert_eq!(task, [false, false, true, false], "only the checkout's is the task's");
         assert_eq!(m.stack_place(ROOT), Some((3, 4)));
@@ -1025,6 +1061,421 @@ pub(super) mod tests {
         assert_eq!(m.picked_roots(), [ROOT]);
         m.update(said(branches).sent_by(Origin::System));
         assert!(m.picked_roots().is_empty() && picked(&m).gone);
+    }
+
+    fn whole(whole: bool) -> Action {
+        Action::ChangesWhole { root: ROOT.into(), whole }
+    }
+
+    /// `ga` in a diff: the whole stack from under it to its top, each pull request with its commit, the file kept;
+    /// again, the one it came from.
+    #[test]
+    fn the_whole_stack_is_one_change_and_ga_goes_back() {
+        let (mut m, id) = diffed();
+        m.update(pick_of(684));
+        answer(&mut m, "origin/store", &["a.rs"]);
+        keys(&mut m, &["g", "a"]);
+        let change = m.changes[ROOT].clone();
+        let line: Vec<_> = STACK.iter().zip(HEADS).map(|((n, ..), oid)| (*n, oid.to_string())).collect();
+        assert_eq!((change.asked[0].as_str(), change.head.as_deref()), ("origin/main", Some(HEADS[3])));
+        assert_eq!((&change.layers, change.pr, m.base_label(ROOT)), (&line, false, "vs main".into()));
+        answer(&mut m, "origin/main", &["0.rs", "a.rs"]);
+        let base = m.viewer(id).unwrap().base.clone().unwrap();
+        let base_was = base.clone();
+        assert_eq!((base.layers, path(&m, id)), (line, "/code/app/a.rs".into()));
+        assert!(m.stack_strip(ROOT).iter().all(|chip| chip.number.is_none() || chip.place == Place::Me));
+        // Nor of one of the same commit, from the same base: nothing is posted from the whole.
+        let mut all: Vec<_> = STACK.iter().zip(HEADS).map(|((n, h, b), oid)| (*n, *h, *b, Some(oid))).collect();
+        all.push((700, "all", "main", Some(HEADS[3])));
+        prs_at(&mut m, "feature", &all);
+        for pr in m.prs.iter_mut().flat_map(|(_, open, _)| open) {
+            pr.url = Some(format!("https://github.com/o/app/pull/{}", pr.number));
+        }
+        assert_eq!((m.viewer_pr(id), m.comment_spots(id, None)), (None, Vec::new()));
+        m.viewers.get_mut(&id).unwrap().base.as_mut().unwrap().layers.clear();
+        assert_eq!(m.viewer_pr(id).map(|of| of.number), Some(700), "alone, it is that one's");
+        m.viewers.get_mut(&id).unwrap().base = Some(base_was);
+        let said = keys(&mut m, &["]", "s"]);
+        let back = "The whole stack shows: ga goes back to one";
+        assert!(said.contains(&Effect::Notice { text: back.into() }), "{said:?}");
+        // One pushed to: read again, with its commit.
+        let mut heads = HEADS;
+        heads[0] = OID;
+        let stack: Vec<_> = STACK.iter().zip(heads).map(|((n, h, b), oid)| (*n, *h, *b, Some(oid))).collect();
+        prs_at(&mut m, "feature", &stack);
+        assert!(m.changes[ROOT].layers[0].1 == OID && m.changes[ROOT].asking > change.asking);
+        answer(&mut m, "origin/main", &["a.rs"]);
+        assert_eq!(m.viewer(id).unwrap().base.as_ref().unwrap().layers[0].1, OID);
+
+        keys(&mut m, &["g", "a"]);
+        assert_eq!((m.shown_pr(ROOT).map(|pr| pr.number), m.whole_at(ROOT)), (Some(684), None));
+        assert!(m.changes[ROOT].layers.is_empty() && m.changes[ROOT].head.as_deref() == Some(HEADS[1]));
+        // A click on one: that one alone.
+        m.update(whole(true));
+        m.update(pick_of(686));
+        assert_eq!((picked(&m).whole, picked(&m).pr), (false, Some(686)));
+    }
+
+    /// The whole stack shows each pull request's threads, one of a file since renamed too; an answer is its own's.
+    #[test]
+    fn the_whole_stack_has_every_pull_requests_threads() {
+        use crate::layers::Off;
+        use crate::model::pr_comments::{Placed, tests::thread};
+        use crate::pr_threads::Thread;
+        let (mut m, id) = diffed();
+        for pr in m.prs.iter_mut().flat_map(|(_, open, _)| open) {
+            pr.url = Some(format!("https://github.com/o/app/pull/{}", pr.number));
+        }
+        keys(&mut m, &["g", "a"]);
+        answer(&mut m, "origin/main", &["a.rs"]);
+        let (root, stack) = m.stack_asks(false).pop().unwrap();
+        let seen = Action::StackSeen { root, stack, missing: Vec::new(), refs: Vec::new(), behind: vec![1] };
+        m.update(seen.sent_by(Origin::System));
+        let read = crate::viewer::Read::Diff {
+            rows: 40,
+            hunks: vec![0],
+            ends: vec![],
+            added: 3,
+            removed: 1,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![],
+        };
+        m.update(Action::ViewerRead { pane: id, path: "/code/app/a.rs".into(), read }.sent_by(Origin::System));
+        // Out of step: nothing is posted from here, its threads show.
+        assert_eq!(m.viewer_prs(id), []);
+        for of in m.prs_viewed() {
+            let named = of.number.to_string();
+            let of_it = Thread { path: "old.rs".into(), ..thread(&named, false, &["why?"]) };
+            let threads = if of.number < 685 { vec![of_it] } else { Vec::new() };
+            let read = Action::SetPrThreads { of, threads, mine: false, brief: String::new() };
+            let said = m.update(read.sent_by(Origin::System));
+            assert!(said.contains(&Effect::CommentsAnchor { pane: id }), "{said:?}");
+        }
+        let off = Some(Off::Changed(Some(684)));
+        let place = |n: &str, row, off| Placed { thread: n.into(), rows: [row; 2], lines: None, off };
+        let placed = vec![place("683", 4, off), place("684", 4, None), place("gone", 5, None)];
+        m.update(Action::PrThreadsPlaced { pane: id, placed }.sent_by(Origin::System));
+        let on = |m: &Model| -> Vec<_> {
+            let all = m.viewer_comments(id).into_iter().filter_map(|c| c.github.as_ref());
+            all.map(|on| (on.of.number, on.off)).collect()
+        };
+        assert_eq!(on(&m), [(683, off), (684, None)]);
+        let first = m.viewer_comments(id)[0].id;
+        m.reply_keep(first, "so");
+        let reply = &m.pr_replies[0];
+        assert_eq!((reply.of.number, reply.path.as_str()), (683, "old.rs"), "as GitHub has it");
+        // From another diff of it, as `ga` leaves them: the same threads, once each, folded as they were.
+        let ids = |m: &Model| m.diff_comments.iter().map(|c| (c.id, c.folded)).collect::<Vec<_>>();
+        for c in &mut m.diff_comments {
+            (c.base, c.folded) = (Some("origin/store".into()), true);
+        }
+        let had = ids(&m);
+        assert_eq!(on(&m), []);
+        let placed = vec![place("683", 4, off), place("684", 4, None)];
+        m.update(Action::PrThreadsPlaced { pane: id, placed }.sent_by(Origin::System));
+        assert_eq!((on(&m), ids(&m)), (vec![(683, off), (684, None)], had));
+    }
+
+    /// On the whole stack a comment is for the last pull request that changed its line, another by ⇥, kept or not;
+    /// each goes with its own review.
+    #[test]
+    fn a_comment_on_the_whole_stack_is_for_the_pull_request_of_its_line() {
+        use crate::layers::Place as At;
+        use crate::model::diff_comments::{Anchored, DiffComment};
+        use crate::model::pr_post::On;
+        use crate::model::threads::{Audience, ThreadAct};
+        use crate::pr_threads::Side;
+        let (mut m, id) = diffed();
+        for pr in m.prs.iter_mut().flat_map(|(_, open, _)| open) {
+            pr.url = Some(format!("https://github.com/o/app/pull/{}", pr.number));
+        }
+        keys(&mut m, &["g", "a"]);
+        answer(&mut m, "origin/main", &["a.rs"]);
+        assert_eq!(m.viewer_prs(id), [], "not before git says each has the one it is on");
+        let (root, stack) = m.stack_asks(false).pop().unwrap();
+        let seen = Action::StackSeen { root, stack, missing: Vec::new(), refs: Vec::new(), behind: Vec::new() };
+        let said = m.update(seen.sent_by(Origin::System));
+        assert!(said.contains(&Effect::CommentsAnchor { pane: id }), "{said:?}");
+        let of = m.viewer_prs(id);
+        assert_eq!(of.iter().map(|of| of.number).collect::<Vec<_>>(), [683, 684, 685, 686]);
+        assert!(of.iter().all(|of| m.prs_viewed().contains(of)), "each one's threads are read");
+        for of in of {
+            let mine = of.number == 685;
+            let read = Action::SetPrThreads { of, threads: Vec::new(), mine, brief: String::new() };
+            m.update(read.sent_by(Origin::System));
+        }
+        let read = crate::viewer::Read::Diff {
+            rows: 40,
+            hunks: vec![0],
+            ends: vec![],
+            added: 3,
+            removed: 1,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![],
+        };
+        m.update(Action::ViewerRead { pane: id, path: "/code/app/a.rs".into(), read }.sent_by(Origin::System));
+        let write = |m: &mut Model, row: u32, prs: &[u32]| {
+            m.viewers.get_mut(&id).unwrap().select = Some([row; 2]);
+            keys(m, &["c"]);
+            let lines = [(Side::Right, row + 100); 2];
+            // Renamed after #683.
+            let path = |number: u32| if number == 683 { "old.rs" } else { "a.rs" }.to_string();
+            let place = |number: &u32| At { number: *number, path: path(*number), lines, text: "line".into() };
+            let on = Some(On::Stack(prs.iter().map(place).collect()));
+            let quote = vec!["+row".to_string()];
+            let quote = Action::DiffCommentQuote { pane: id, rows: [row; 2], quote, lines: None, on };
+            m.update(quote.sent_by(Origin::System));
+            m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("hm".into()) });
+            m.typed_comment(id).unwrap()
+        };
+        // Another's: its pull request first. ⇥ goes on to the other that shows the line, then round.
+        let typed = write(&mut m, 3, &[684, 683]);
+        assert_eq!((typed.to, typed.pr), (Audience::Pr, Some(684)));
+        let all = [ThreadAct::To(Audience::Agent), ThreadAct::To(Audience::Me), ThreadAct::Pr(684), ThreadAct::Pr(683)];
+        assert_eq!(m.seen_by(id, typed.id), all);
+        let next = m.seen_next(id, typed.id, typed.to, typed.pr);
+        m.update(Action::Thread { pane: id, thread: typed.id, act: next });
+        assert_eq!(m.typed_comment(id).unwrap().pr, Some(683));
+        assert_eq!(m.seen_next(id, typed.id, Audience::Pr, Some(683)), all[0]);
+        // One it is not in: refused.
+        m.update(Action::Thread { pane: id, thread: typed.id, act: ThreadAct::Pr(686) });
+        assert_eq!(m.typed_comment(id).unwrap().pr, Some(683));
+        m.update(Action::MarkSubmit);
+        let going = m.submissions().unwrap().remove(0);
+        let fresh = &going.fresh[0];
+        assert_eq!((going.of.number, going.of.head.as_str(), fresh.path.as_str()), (683, HEADS[0], "old.rs"));
+        assert_eq!((fresh.lines[0].1, fresh.text.as_str()), (103, "line"));
+        // Kept, it may still be changed; written again, it stays the one's it was.
+        m.update(Action::Thread { pane: id, thread: typed.id, act: ThreadAct::Pr(684) });
+        assert_eq!(m.submissions().unwrap().remove(0).of.number, 684);
+        m.update(Action::Thread { pane: id, thread: typed.id, act: ThreadAct::Reply });
+        assert_eq!(m.typed_comment(id).unwrap().pr, Some(684));
+        m.update(Action::MarkSubmit);
+        assert_eq!(m.submissions().unwrap().remove(0).of.number, 684);
+        // Written again on other lines, not that one's: the one it would be shows before it is kept.
+        let typed = write(&mut m, 3, &[683]);
+        assert_eq!((typed.to, typed.pr), (Audience::Pr, Some(684)), "the same lines: it stays");
+        m.update(Action::MarkCancel);
+        let ours = m.diff_comments[0].clone();
+        m.diff_comments[0].rows = [2, 3];
+        let typed = write(&mut m, 2, &[683]);
+        assert_eq!((typed.to, typed.pr), (Audience::Pr, Some(683)));
+        assert_eq!(m.seen_by(id, typed.id), [all[0], all[1], ThreadAct::Pr(683)]);
+        m.update(Action::MarkCancel);
+        m.diff_comments[0].rows = [2, 3];
+        assert_eq!(write(&mut m, 2, &[]).to, Audience::Me, "on no pull request's lines");
+        m.update(Action::MarkSubmit);
+        assert_eq!((m.diff_comments[0].to, m.submissions()), (Audience::Me, Ok(vec![])));
+        m.diff_comments[0] = ours;
+        // Found again at the same commit: its lines stay as they were, whatever this view makes of them. At
+        // another: there. Gone from the whole: still on its own.
+        let found = |m: &mut Model, line: u32, prs: &[u32]| {
+            let place = |number: &u32| At {
+                number: *number,
+                path: "a.rs".into(),
+                lines: [(Side::Right, line); 2],
+                text: "other".into(),
+            };
+            let on = Some(On::Stack(prs.iter().map(place).collect()));
+            let rows = (!prs.is_empty()).then_some([3, 3]);
+            let id_ = m.diff_comments[0].id;
+            let to = Anchored { id: id_, rows, lines: None, on, quote: Vec::new() };
+            m.update(Action::DiffCommentsAnchored { pane: id, moved: vec![to] }.sent_by(Origin::System));
+            let fresh = &m.submissions().unwrap().remove(0).fresh[0];
+            (fresh.lines[0].1, fresh.text.clone())
+        };
+        assert_eq!(found(&mut m, 7, &[684, 683]), (103, "line".into()));
+        assert_eq!(found(&mut m, 7, &[]), (103, "line".into()));
+        assert_eq!(found(&mut m, 7, &[683]), (103, "line".into()));
+        // A review of #683 that had gone through after all has it no more: it is #684's now.
+        let of = m.viewer_prs(id);
+        let mut posted = m.submissions().unwrap().remove(0);
+        posted.of = of[0].clone();
+        m.posting = vec![posted.clone()];
+        m.update(
+            Action::ReviewPosted { outcome: crate::model::pr_post::Outcome::Posted(posted) }.sent_by(Origin::System),
+        );
+        assert_eq!(m.diff_comments.len(), 1);
+        // Its own pull request's threads not read yet: none is offered in its place; asked again once they are.
+        let read = m.pr_threads.iter().position(|read| read.of.number == 684).unwrap();
+        let read = m.pr_threads.remove(read);
+        assert_eq!(write(&mut m, 20, &[684, 683]).to, Audience::Agent);
+        assert_eq!(m.seen_by(id, m.typed_comment(id).unwrap().id).len(), 2);
+        let (of, mine) = (read.of, read.mine);
+        let read = Action::SetPrThreads { of, threads: Vec::new(), mine, brief: String::new() };
+        let said = m.update(read.sent_by(Origin::System));
+        assert!(said.contains(&Effect::CommentQuote { pane: id, rows: [20, 20] }), "{said:?}");
+        m.update(Action::MarkCancel);
+        let kept_one = m.diff_comments[0].clone();
+        // The user's own: the agent's first. In none: no pull request's.
+        assert_eq!(write(&mut m, 9, &[685, 684]).to, Audience::Agent);
+        m.update(Action::MarkCancel);
+        let typed = write(&mut m, 12, &[]);
+        assert_eq!((typed.to, m.seen_by(id, typed.id).len()), (Audience::Agent, 2));
+        m.update(Action::MarkCancel);
+        // Submitted together: one question, one review each, the bottom one first, the next once one ends.
+        write(&mut m, 25, &[683]);
+        m.update(Action::MarkSubmit);
+        write(&mut m, 30, &[683]);
+        m.update(Action::MarkSubmit);
+        let prs = |all: &[crate::model::pr_post::Submission]| -> Vec<_> {
+            all.iter().map(|one| (one.of.number, one.count())).collect()
+        };
+        m.update(Action::ReviewSubmit);
+        let asked = m.confirm.clone().unwrap();
+        assert_eq!(
+            (prs(&asked.review), asked.title()),
+            (vec![(683, 2), (684, 1)], "Submit 3 comments to 2 pull requests?".into())
+        );
+        // It asks the same wherever the keyboard is by then: Code's diff loses it to the question.
+        let on = m.focused.take();
+        m.update(Action::ViewerKey { key: "j".into() }.sent_by(Origin::System));
+        assert_eq!(m.confirm.as_ref(), Some(&asked));
+        m.focused = on;
+        let going = |said: &[Effect]| match said {
+            [.., Effect::ReviewPost { submission, .. }] => Some(submission.of.number),
+            _ => None,
+        };
+        let all = m.diff_comments.clone();
+        assert_eq!(going(&m.update(Action::QuitConfirm)), Some(683));
+        assert_eq!(prs(&m.posting), [(683, 2), (684, 1)]);
+        // What waits is not the user's to change, but is still kept should ottospace end.
+        assert!(m.diff_comments.iter().filter(|c| c.for_pr()).all(|c| m.being_posted(c)));
+        let kept: Vec<_> =
+            m.comments_that_fit()[0].iter().map(|at| m.diff_comments[*at].spot.clone().unwrap().of.number).collect();
+        assert!(!kept.contains(&683) && kept.contains(&684), "{kept:?}");
+        let done = |m: &mut Model, went: bool| {
+            use crate::model::pr_post::Outcome;
+            let now = m.posting[0].clone();
+            let outcome = if went { Outcome::Posted(now) } else { Outcome::Failed { why: "no".into(), left: None } };
+            m.update(Action::ReviewPosted { outcome }.sent_by(Origin::System))
+        };
+        // One that fails keeps its comments, says so, and the rest still go.
+        let said = done(&mut m, false);
+        assert_eq!((said.len(), going(&said)), (1, Some(684)));
+        let failed = |text: &str| Effect::Failed { text: format!("{text}. Your comments are kept") };
+        let told = Effect::Told { text: "1 comment posted to PR #684".into() };
+        assert_eq!(done(&mut m, true), [told, failed("PR #683: no")]);
+        assert_eq!((prs(&m.posting), m.diff_comments.len()), (vec![], all.len() - 1));
+        // Both refused: each said.
+        m.diff_comments = all.clone();
+        m.update(Action::ReviewSubmit);
+        m.update(Action::QuitConfirm);
+        done(&mut m, false);
+        assert_eq!(done(&mut m, false), [failed("PR #683: no · PR #684: no")]);
+        // One written in another worktree of the repository is of the stack; one of another repository is not.
+        let other = |m: &mut Model, root: &str, slug: &str| {
+            let of = &mut m
+                .diff_comments
+                .iter_mut()
+                .find_map(|c| c.spot.as_mut().filter(|s| s.of.number == 684))
+                .unwrap()
+                .of;
+            (of.root, of.slug) = (root.into(), slug.into());
+        };
+        let (root, slug) = all
+            .iter()
+            .find_map(|c| Some((c.spot.as_ref()?.of.root.clone(), c.spot.as_ref()?.of.slug.clone())))
+            .unwrap();
+        for (at, repo, n) in [("/code/app-2", slug.as_str(), 2), (root.as_str(), "old/app", 1)] {
+            other(&mut m, at, repo);
+            assert_eq!(m.review_drafts().len(), n, "{at} {repo}");
+        }
+        // All of it gone: told once.
+        m.diff_comments = all;
+        m.update(Action::ReviewSubmit);
+        m.update(Action::QuitConfirm);
+        assert_eq!(going(&done(&mut m, true)), Some(684));
+        assert_eq!(done(&mut m, true), [Effect::Told { text: "3 comments posted to PR #683, #684".into() }]);
+        assert!(m.review_drafts().is_empty());
+        m.diff_comments = vec![kept_one];
+        // By another name before or after a rename: by its name there.
+        let kept = m.diff_comments[0].clone();
+        (m.diff_comments[0].path, m.diff_comments[0].spot.as_mut().unwrap().path) =
+            ("/code/app/old.rs".into(), "old.rs".into());
+        assert_eq!(m.viewer_comments(id).len(), 0);
+        m.viewers.get_mut(&id).unwrap().base.as_mut().unwrap().from = Some("old.rs".into());
+        assert_eq!(m.viewer_comments(id).len(), 1);
+        m.diff_comments[0] = DiffComment { path: "/code/app/new.rs".into(), ..kept };
+        // In one pull request alone, its own is there still, and only its own.
+        for (pr, base, shown) in [(684, "origin/store", 1), (686, "origin/feature", 0)] {
+            m.update(pick_of(pr));
+            answer(&mut m, base, &["a.rs"]);
+            assert_eq!(m.viewer_pr(id).map(|of| of.number), Some(pr));
+            assert_eq!(m.viewer_comments(id).len(), shown, "#{pr}");
+        }
+    }
+
+    /// A file renamed in the stack is the same one, by its new name in the whole and its old one before.
+    #[test]
+    fn a_renamed_file_is_followed_into_the_whole_stack_and_back() {
+        let (mut m, id) = diffed();
+        let listed = |m: &mut Model, base: &str, files: &[(&str, Option<&str>)]| {
+            let file = |(path, from): &(&str, Option<&str>)| File {
+                path: path.to_string(),
+                from: from.map(String::from),
+                status: Status::Renamed,
+                added: 1,
+                removed: 0,
+                commits: 0,
+                seen: path.to_string(),
+                binary: false,
+            };
+            let (asked, head) = (m.changes[ROOT].asked.clone(), m.changes[ROOT].head.clone());
+            let (base, files) = (Some(base.to_string()), Some(files.iter().map(file).collect()));
+            let read = Action::ReviewListed { root: ROOT.into(), asked, base, files, cut: false, head };
+            m.update(read.sent_by(Origin::System));
+        };
+        keys(&mut m, &["g", "a"]);
+        listed(&mut m, "origin/main", &[("0.rs", None), ("z.rs", Some("a.rs"))]);
+        assert_eq!(path(&m, id), "/code/app/z.rs");
+        keys(&mut m, &["g", "a"]);
+        listed(&mut m, "origin/store-new", &[("0.rs", None), ("a.rs", None)]);
+        assert_eq!(path(&m, id), "/code/app/a.rs");
+    }
+
+    /// The checkout's own at the top is read to `HEAD`. One merged leaves the whole of the rest; the last two: gone.
+    #[test]
+    fn the_whole_stack_stays_while_there_is_one() {
+        let mut m = stacked();
+        let of = |n: usize| STACK[n..].iter().zip(&HEADS[n..]).take(3 - n);
+        let set = |m: &mut Model, n: usize| {
+            let stack: Vec<_> = of(n).map(|((n, h, b), oid)| (*n, *h, *b, Some(*oid))).collect();
+            prs_at(m, "feature", &stack);
+        };
+        set(&mut m, 0);
+        m.update(pick_of(683));
+        m.update(whole(true));
+        assert_eq!((m.changes[ROOT].head.clone(), m.changes[ROOT].layers.len()), (None, 3));
+        set(&mut m, 1);
+        assert_eq!((picked(&m).whole, picked(&m).gone, m.changes[ROOT].layers.len()), (true, false, 2));
+        set(&mut m, 2);
+        assert_eq!((picked(&m).whole, picked(&m).gone, m.changes[ROOT].layers.len()), (false, true, 0));
+    }
+
+    /// Two on one: no one line, said; not once one of them is picked. None at all where there is no stack.
+    #[test]
+    fn a_fork_has_no_whole_stack_until_one_of_it_is_picked() {
+        let mut m = opened();
+        let on = |number, head, base| (number, head, base, Some(OID));
+        let fork =
+            [on(684, "store", "main"), on(685, "feature", "store"), on(690, "a", "feature"), on(691, "b", "feature")];
+        prs_at(&mut m, "feature", &fork);
+        let said = |text: &str| vec![Effect::Notice { text: text.into() }];
+        assert_eq!(m.update(whole(true)), said("The stack forks: pick a pull request of one side"));
+        m.update(pick_of(691));
+        m.update(whole(true));
+        let line: Vec<u32> = m.whole_at(ROOT).unwrap().iter().map(|(n, _)| *n).collect();
+        assert_eq!(line, [684, 685, 691]);
+        let places: Vec<_> = m.stack_strip(ROOT).iter().map(|chip| (chip.number, chip.place)).collect();
+        assert!(places.contains(&(Some(690), Place::Child)) && places.contains(&(Some(691), Place::Me)));
+        let mut m = opened();
+        prs_at(&mut m, "feature", &fork[1..2]);
+        assert_eq!(m.update(whole(true)), said("This pull request is not in this checkout's stack"));
     }
 
     /// `[s` to a parent with two on it, then `]s`: back up the checkout's own branch.

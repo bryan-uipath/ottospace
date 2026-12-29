@@ -8,7 +8,8 @@ takes its window, by window id only.
 
 Feature flags: the user's own (those `features` in `$OTTOSPACE_HOME/settings.json`, default
 `~/.ottospace`, sets true; nothing else of it is read) and the scenario's, both,
-put in the instance's settings (or its env, if it names its own). `OTTOSPACE_FEATURES` set replaces
+put in the instance's settings (or its env, if it names its own; `-side_rail` there: off, the user's
+too). `OTTOSPACE_FEATURES` set replaces
 the user's; `--no-my-flags` drops them. Flags the build does not know are left out.
 
 A scenario is scripts/shots/<name>.jsonl: control-socket requests, one a line, and the steps
@@ -430,8 +431,11 @@ class Instance:
         # The run's flags (`flags`: the user's) on too. In the settings, so a scenario's settings
         # write still turns its own flags at that step; in its env (which wins over them) if it names its own.
         own = split_flags(extra.get("OTTOSPACE_FEATURES"))
-        if flags and "OTTOSPACE_FEATURES" in extra:
-            extra = {**extra, "OTTOSPACE_FEATURES": ",".join(sorted(set(own + flags)))}
+        if "OTTOSPACE_FEATURES" in extra:
+            # `-side_rail`: off, the user's or not.
+            off = {f[1:] for f in own if f.startswith("-")}
+            on = {f for f in own + list(flags or []) if not f.startswith("-")} - off
+            extra = {**extra, "OTTOSPACE_FEATURES": ",".join(sorted(on))}
         elif flags:
             settings = os.path.join(self.root, "home", "settings.json")
             text = open(settings).read() if os.path.exists(settings) else ""

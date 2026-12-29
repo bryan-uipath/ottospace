@@ -815,11 +815,11 @@ impl Workspace {
             }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             // As its click: an open picker's list closes first, its row not taken.
-            ("compose-start", _, _) => {
+            ("compose-start" | "compose-there", _, _) => {
                 if self.model.picker_menu().is_some() {
                     self.dispatch(Action::ComposePicker { mark: None }, self.input, window, cx);
                 }
-                Action::ComposeEnter
+                if kind == "compose-there" { Action::ComposeThere } else { Action::ComposeEnter }
             }
             _ => return false,
         };
@@ -1529,7 +1529,7 @@ impl Workspace {
         let docked =
             |body: Div| div().flex_1().min_h_0().flex().flex_col().child(body).children(dock).into_any_element();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
-        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
+        // An ask kept in this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
         if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
             if let Some(view) = self.ask_preamble_view(preamble, cx) {
                 return docked(div().relative().flex_1().min_h_0().child(record).child(view));

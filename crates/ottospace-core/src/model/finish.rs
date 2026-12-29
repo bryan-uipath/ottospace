@@ -1992,6 +1992,7 @@ mod tests {
             name: "swift-robin".into(),
             slug: Some("o/app".into()),
             tracked: false,
+            upstream: None,
             oid: Some("c1".into()),
             prs,
         };

@@ -401,8 +401,10 @@ impl Codex {
                     emit.push(Event::PermissionClosed { ticket: Ticket::new(id, TicketKind::Closed) });
                 }
             }
-            // Ours, already read, or another thread's.
+            // Ours, already read, or another thread's. `terminalInteraction`: a running command's
+            // input, too long a name for `QUIET`.
             "thread/started"
+            | "item/commandExecution/terminalInteraction"
             | "turn/started"
             | "turn/completed"
             | "item/agentMessage/delta"

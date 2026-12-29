@@ -52,6 +52,8 @@ pub enum ListRow {
     SkillGroup(crate::skills::Scope),
     /// An app of the Apps section, by its id: ↵ opens it.
     Applet(String),
+    /// A factory of the Factories section, by its file: ↵ opens it.
+    Factory(String),
     /// An agent of the Agents section, by its name; its tasks are `Task` rows after it.
     Agent(String),
     /// A changed file of the Changes section, by where it is and its path.
