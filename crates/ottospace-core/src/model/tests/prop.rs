@@ -1883,6 +1883,7 @@ const MAKERS: &[Make] = &[
         Action::WebOpen { task: g.task(), url: g.rng.pick(&urls).to_string(), profile: g.rng.pick(&names) }
     },
     |g| Action::TerminalOpen { task: g.task() },
+    |g| Action::AppHost { task: g.task(), kind: g.kind(), axis: g.axis() },
     |g| Action::WebPopOut { pane: g.pane() },
     |g| Action::CookieImportOpen { pane: g.pane() },
     |g| {
@@ -8690,6 +8691,7 @@ impl Run {
                 | Action::OpenPage { owner: Some(_), .. }
                 | Action::OpenOwned { .. }
         );
+        let owned = owned || matches!(action, Action::AppHost { .. });
         ensure!(!owned || *m.space() == space_before, "{origin:?}'s {action:?} changed the workspace on show");
         // Starting, going on with, adopting or clicking a conversation closes no tab, and makes at
         // most one: the first of its space, new.

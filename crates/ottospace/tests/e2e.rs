@@ -9709,6 +9709,10 @@ fn bad_requests_are_refused_and_quit_exits() {
     let reply = otto.raw(r#"{"cmd":"open_app","name":"Finder"}"#);
     assert_eq!(reply["ok"], false, "{reply}");
     assert!(reply["error"].as_str().is_some_and(|e| e.contains("e2e")), "{reply}");
+    // A dead pass is refused before any window is looked for.
+    let dead = json!({"cmd": "open_app", "name": "Finder", "pass": "0123456789abcdef0123456789abcdef"});
+    let reply = otto.raw(&dead.to_string());
+    assert!(reply["error"].as_str().is_some_and(|e| e.contains("no running agent")), "{reply}");
     // The failure does not ride on later replies.
     let reply = otto.call(json!({"cmd": "state"}));
     assert_eq!(reply.get("error"), None, "{reply}");

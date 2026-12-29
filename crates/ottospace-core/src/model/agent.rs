@@ -545,7 +545,7 @@ impl Model {
         // The user splits with their own keys: this is an agent's.
         if !self.by_user
             && self.terminal_open_check(task).is_ok()
-            && let Some(id) = self.open_beside_talk(task, Kind::Terminal, effects)
+            && let Some(id) = self.open_beside_talk(task, Kind::Terminal, crate::layout::Axis::Right, effects)
         {
             self.agent.terminals.insert(id, task);
             // Where the task works, not its workspace's default: another task's may be that.
@@ -554,6 +554,14 @@ impl Model {
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                 pane.cwd = dir;
             }
+        }
+    }
+
+    /// `AppHost`: an app's window in the task's workspace, as `web_open`'s page: the keyboard stays.
+    pub(crate) fn app_open(&mut self, task: TaskId, kind: Kind, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
+        // The user opens apps with their own keys and clicks: this is an agent's.
+        if !self.by_user && matches!(kind, Kind::App { .. }) {
+            self.open_beside_talk(task, kind, axis, effects);
         }
     }
 

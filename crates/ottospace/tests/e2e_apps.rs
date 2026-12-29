@@ -2843,7 +2843,20 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let pass = wait_for("its pass", || {
         std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
-    // A client's open_app: at the default, See and act, for every task: the tree, labelled
+    // Its open_app while the user is on Welcome: the window in the task's workspace, the user left
+    // where they were, asked twice too (then it is in a pane already).
+    otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
+    let on_show = |s: &Value| [s["state"]["active"].clone(), s["state"]["focused"].clone()];
+    let was = on_show(&state());
+    for ask in ["opens it", "finds it in its pane"] {
+        let opened = act(json!({"cmd": "open_app", "name": CANARY, "pass": pass}));
+        assert_eq!((&opened["ok"], on_show(&state())), (&json!(true), was.clone()), "{ask}: {opened}");
+        let own = act(json!({"cmd": "workspace", "pass": pass}));
+        let tabs = own["tabs"].as_array().cloned().unwrap_or_default();
+        let panes = tabs.iter().flat_map(|tab| tab["panes"].as_array().cloned().unwrap_or_default());
+        assert_eq!(panes.filter(|pane| pane["kind"]["type"] == "app").count(), 1, "{ask}: {own}");
+    }
+    // A client's open_app goes to that pane: at the default, See and act, for every task: the tree, labelled
     // untrusted, and a picture only the user reads.
     let reply = otto.call(json!({"cmd": "open_app", "name": CANARY}));
     let panes = reply["state"]["panes"].as_array().cloned().unwrap_or_default();

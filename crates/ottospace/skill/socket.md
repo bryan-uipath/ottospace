@@ -910,7 +910,11 @@ ottospace ctl '{"cmd":"enter","pane":4}'
 ottospace ctl '{"cmd":"leave"}'
 ```
 
-`open_app` hosts a running app's main window in a pane. `enter` gives that app the keyboard;
+`open_app` hosts a running app's main window in a pane. From a task's agent (its pass) the pane is in
+that task's workspace, and the user's keyboard and the tab on show stay as they were; an app already
+in a pane stays there (`workspace` lists it, maybe under `elsewhere`). With no pass it splits the
+focused pane and takes the focus, or goes to the pane that has the app. An app that is not running is
+an error: `open_app` starts none. `enter` gives that app the keyboard;
 `leave` takes it back.
 
 Reading an app pane (agent mode; acting on one comes after). Every app pane is at the user's
