@@ -21,11 +21,11 @@ use ottospace_core::model::dispatch_rows::run_of;
 use ottospace_core::model::lanes::BOARD;
 use ottospace_core::model::start_picks::StartPick;
 use ottospace_core::model::web::{PageStop, RendererEnd};
-use ottospace_core::model::{Kind, PaneId, chat};
+use ottospace_core::model::{Kind, PaneId, canvas, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
 use ottospace_core::transcript::Transcript;
-use ottospace_core::{Action, Origin, theme};
+use ottospace_core::{Action, Origin, Rect, theme};
 use serde_json::{Value, json};
 
 use crate::Workspace;
@@ -121,12 +121,14 @@ pub(crate) fn url() -> &'static str {
 }
 
 /// The parts the page reports for the drawer and tests, never controls (no sneak label): the
-/// header, the matrix, the open hover, the room for the native strip; a card, its request, a Deny's words.
-const PARTS: [&str; 9] = [
+/// header, the matrix, the open hover, the room for the native strip, the foot's open menu; a card, its
+/// request, a Deny's words.
+const PARTS: [&str; 10] = [
     "talk:head",
     "talk:matrix",
     "talk:spent",
     "talk:strip",
+    "talk:menu",
     "talk:chat-card",
     "talk:chat-card-payload",
     "talk:deny-note",
@@ -1049,6 +1051,12 @@ impl Workspace {
             return None;
         }
         let [x, y, w, h] = sent.rect("talk:strip")?;
+        // So does a foot chip's menu or the @ list, tall enough to reach it.
+        let rect = |[x, y, w, h]: [f32; 4]| Rect { x, y, w, h };
+        let under = |menu| canvas::overlaps(&rect(menu), &rect([x, y, w, h]));
+        if sent.rect("talk:menu").is_some_and(under) {
+            return None;
+        }
         drop(sent);
         let added = self.model.chat(subject)?.added.clone()?;
         let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
