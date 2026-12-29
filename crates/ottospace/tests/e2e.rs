@@ -26109,6 +26109,12 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     otto.user_key("escape");
     let after = until("the panes back", &|s| s["code_button"]["here"] == false && s["code_button"]["on"] == false);
     assert_eq!(after["state"]["panes"], panes);
+    // It lists what the Changes section did: that is not on the left rail, and its key opens this.
+    assert!(!otto.controls().iter().any(|(id, _)| id == "rail:changes"));
+    otto.user_key("cmd-shift-g");
+    until("the code view, by the key", &|s| s["code_button"]["here"] == true);
+    otto.user_key("cmd-shift-g");
+    until("the panes again", &|s| s["code_button"]["here"] == false);
     // A second display: the same button is the side rail's.
     let right = json!({"uid": "right", "frame": [1512, 0, 1920, 1080], "scale": 1});
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
@@ -32169,7 +32175,11 @@ fn pull_request(name: &str, features: &str) -> (std::path::PathBuf, std::path::P
     ];
     let otto = Otto::launch_with(name, &env);
     otto.call(json!({"cmd": "open_repo", "path": app}));
-    otto.user_key("cmd-shift-g");
+    // With `side_rail` the code view is in its place: the test opens that.
+    if features.contains("side_rail") {
+        return (root, app, otto);
+    }
+    otto.call(json!({"cmd": "section", "section": "changes", "as": "user"}));
     let row = otto.wait_for("the changed file", |o| {
         let bar = o.drawn()["changes_bar"].clone();
         (bar["branch"] == "read" && bar["rows"][0]["row"].is_array()).then(|| bar["rows"][0]["row"].clone())
@@ -32334,7 +32344,6 @@ fn a_review_is_posted_from_the_second_displays_diff() {
         otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
     };
     let threads = |s: &Value| s["state"]["diff_comments"].as_array().map_or(0, Vec::len);
-    until("four threads", &|s| threads(s) == 4);
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
     let right = json!({"uid": "right", "frame": [1512, 0, 1920, 1080], "scale": 1});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
@@ -32344,6 +32353,7 @@ fn a_review_is_posted_from_the_second_displays_diff() {
     until("the code view there", &|s| s["side_rail"]["code"] == true && !s["city"]["picture"].is_null());
     press("side-rail:file-1");
     until("its diff there", &|s| s["rail_review"]["drawn"] == true && s["rail_review"]["keys"] == true);
+    until("four threads", &|s| threads(s) == 4);
     otto.user_key("g g 1 1 j g m S E C R E T enter escape");
     let kept = until("a draft", &|s| threads(s) == 5);
     assert!(!kept.to_string().contains("SECRET"), "words in the state");
@@ -42403,16 +42413,16 @@ fn a_long_stack_stays_on_one_row_and_its_dots_pick_the_rest() {
     otto.wait_for("the one picked", |o| strip(o, me));
 }
 
-#[test]
-#[ignore = "opens a window; run with `cargo e2e`"]
-fn the_changes_section_switches_between_a_tasks_pull_requests() {
+/// A started task whose brief names two pull requests: #5, checked out (f.rs), and #6, not (o1.rs and o2.rs). With
+/// #6's commit.
+fn task_of_two_prs(name: &str, features: Option<&str>) -> (Otto, String) {
     use std::os::unix::fs::PermissionsExt;
     const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130005""#;
     let said = format!(
         r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{{"type":"text","text":"Opened #5 and #6."}}]}}}}"#
     );
     let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
-    let (root, _, mut env) = native_setup("changes-prs", &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
+    let (root, _, mut env) = native_setup(name, &[("turn1.jsonl", format!("{said}\n{done}"))], &[]);
     // A real checkout: `feature` (#5, checked out) adds f.rs; `other` (#6, not checked out) o1.rs and o2.rs.
     let app = root.join("repos/app");
     std::fs::remove_dir_all(&app).unwrap();
@@ -42463,7 +42473,10 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
     ] {
         env.push((key.into(), value.into()));
     }
-    let otto = launch_env("changes-prs", &env);
+    if let Some(on) = features {
+        env.push(("OTTOSPACE_FEATURES".into(), on.into()));
+    }
+    let otto = launch_env(name, &env);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
     otto.call(json!({"cmd": "task_new", "line": "fix login >app"}));
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
@@ -42472,6 +42485,35 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
         let s = o.call(json!({"cmd": "state"}));
         (s["drawer"]["native"]["chats"]["1"]["summary"]["state"] == "ready").then_some(())
     });
+    (otto, oid)
+}
+
+/// With the code view on, its strip's menu does what the Changes section's does.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_code_view_switches_between_a_tasks_pull_requests() {
+    let (otto, _) = task_of_two_prs("code-prs", Some("side_rail"));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
+    let button = "side-rail:stack:others";
+    let control = |id: &str| otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+    let added = |n: u64| {
+        otto.wait_for("its change", |o| {
+            Some(o.call(json!({"cmd": "state"}))).filter(|s| s["code_button"]["added"] == n)
+        })
+    };
+    otto.user_key("cmd-shift-g");
+    added(1);
+    otto.user_click(at(control(button), 0.5, 0.5));
+    otto.wait_for("its menu", |o| Some(o.drawn()["row_menu"].clone()).filter(|m| !m.is_null()));
+    otto.user_key("down down enter");
+    added(2);
+}
+
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_changes_section_switches_between_a_tasks_pull_requests() {
+    let (otto, oid) = task_of_two_prs("changes-prs", None);
     otto.call(json!({"cmd": "section", "section": "changes", "as": "user"}));
     // The branch group's n rows read, the menu's two rows the task's, the one at `shown` shown; its button drawn.
     let read = |o: &Otto, n: usize, shown: usize| {

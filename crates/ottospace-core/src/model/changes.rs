@@ -207,6 +207,7 @@ impl Model {
 pub(super) mod tests {
     use super::*;
     use crate::changes::Place;
+    use crate::features::Feature;
     use crate::layout::Axis;
     use crate::model::{Kind, Origin, Repo, Section};
     use crate::review::File;
@@ -219,6 +220,8 @@ pub(super) mod tests {
     }
 
     fn open_on(mut m: Model) -> Model {
+        // The code view takes the section's place.
+        m.features = m.features.with(Feature::SideRail, false);
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] });
         m.update(Action::OpenRepo { path: ROOT.into(), axis: Axis::Right });
@@ -734,6 +737,9 @@ pub(super) mod tests {
         );
         let numbers = |m: &Model| m.stack_prs(ROOT).iter().map(|pr| pr.number).collect::<Vec<_>>();
         assert_eq!(numbers(&m), [685, 686], "its own first; #7 is not open here, #9 is an issue");
+        assert!(m.strip_others(ROOT).is_empty(), "without the code view, the section's menu has them");
+        m.features = m.features.with(Feature::SideRail, true);
+        assert_eq!(m.strip_others(ROOT).len(), 2, "no stack: all of them in its menu");
         m.update(Action::ChangesPr { root: ROOT.into(), number: Some(9) });
         assert_eq!(picked(&m).pr, None, "not the task's");
         m.update(Action::ChangesPr { root: ROOT.into(), number: Some(686) });
@@ -790,6 +796,8 @@ pub(super) mod tests {
         prs_at(&mut m, "feature", &stack);
         let numbers: Vec<u32> = m.stack_prs(ROOT).iter().map(|pr| pr.number).collect();
         assert_eq!(numbers, [683, 684, 685, 686]);
+        m.features = m.features.with(Feature::SideRail, true);
+        assert!(m.strip_others(ROOT).is_empty(), "the strip shows each");
         let task: Vec<bool> = numbers.iter().map(|n| m.pr_task(ROOT, *n)).collect();
         assert_eq!(task, [false, false, true, false], "only the checkout's is the task's");
         assert_eq!(m.stack_place(ROOT), Some((3, 4)));

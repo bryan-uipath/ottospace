@@ -11685,6 +11685,8 @@ impl Model {
             Action::ToggleSection { section: Section::History } if !self.history.on => {}
             // Nor Machines with the `workers` flag off.
             Action::ToggleSection { section: Section::Machines } if !self.features.on(Feature::Workers) => {}
+            // Nor Changes where the code view is in its place.
+            Action::ToggleSection { section: Section::Changes } if self.features.on(Feature::SideRail) => {}
             // The bar is ottospace's own UI, so using it takes the keyboard back.
             Action::ToggleSection { section } => {
                 self.leave(effects);
@@ -16029,7 +16031,8 @@ impl Model {
         Some(id)
     }
 
-    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set.
+    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set, Changes only without the code
+    /// view (`side_rail`), which lists the same.
     pub fn sections(&self) -> Vec<Section> {
         let set = |s: &Section| match s {
             Section::Calendar => self.calendar.on,
@@ -16039,6 +16042,7 @@ impl Model {
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
             Section::Machines => self.features.on(Feature::Workers),
+            Section::Changes => !self.features.on(Feature::SideRail),
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(set).collect()

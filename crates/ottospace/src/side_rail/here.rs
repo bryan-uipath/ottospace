@@ -41,6 +41,13 @@ impl Workspace {
         cx.notify();
     }
 
+    /// ⌃⌘C, and ⌘⇧G in place of the Changes section: the user's alone. Held down, it does not flicker.
+    pub(crate) fn show_code(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User && !ottospace_mac::window::key_repeating() {
+            self.code_press(window, cx);
+        }
+    }
+
     /// A sneak label of the rail or its code view: what its control's click does.
     pub(crate) fn code_click(&mut self, name: &str, window: &Window, cx: &mut Context<Self>) {
         let press = match name {
