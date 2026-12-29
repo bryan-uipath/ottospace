@@ -958,7 +958,7 @@ impl Model {
 
     /// What `Start here` does: at this Mac's limit the task waits.
     pub fn ask_stay_verb(&self) -> &'static str {
-        if self.no_room() { "Wait in line here" } else { "Start here" }
+        if self.no_room() { "Wait in line" } else { "Start here" }
     }
 
     /// The card's proposal has a Start here (`stays_too`).

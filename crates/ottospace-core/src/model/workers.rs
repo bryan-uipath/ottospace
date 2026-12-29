@@ -1804,7 +1804,7 @@ pub(super) mod tests {
         let offer = Some("This Mac is at its limit. Start it on another?".to_string());
         let mut m = full();
         assert_eq!(asks(&mut m), offer, "a second task in one repository: the first has its own worktree");
-        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line here"));
+        assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Wait in line"));
         m.limits.working = 2;
         assert_eq!(m.ask_slip().map(|slip| slip.stay), Some("Start here"));
         let mut m = full();
