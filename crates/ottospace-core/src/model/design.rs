@@ -340,16 +340,14 @@ impl Model {
         if self.design.as_ref().is_some_and(|design| design.app == id) {
             return effects.push(Effect::Notice { text: IN_DESIGN.into() });
         }
-        if !self.applets.owns(&id) {
-            return;
-        }
-        let page = Page::App { id: id.clone() };
-        let open = |kind: &Kind| matches!(kind, Kind::Page { page: of } if *of == page);
+        let open = |kind: &Kind| matches!(kind, Kind::Page { page: Page::App { id: of } } if *of == id);
         let panes: Vec<PaneId> = self.panes.iter().filter(|pane| open(&pane.kind)).map(|pane| pane.id).collect();
         for pane in panes {
             self.close_pane(pane, effects);
         }
         self.applets.first.remove(&id);
+        // Off the list now: a click on its row would open it again. The read after puts back one that stayed.
+        self.applets.listed.retain(|app| app.id != id);
         effects.push(Effect::AppletTrash { id });
     }
 
@@ -880,6 +878,13 @@ mod tests {
         delete(&mut m);
         let confirm = m.confirm.clone().unwrap();
         assert_eq!((confirm.title().as_str(), confirm.destroys()), ("Delete this app?", true));
+        // A quit over it is asked about, never taken as its yes.
+        let running = vec![crate::model::Running { pane, program: Some("cargo".into()), background: false }];
+        assert!(!m.update(Action::QuitAsked { running }).contains(&Effect::Quit));
+        m.update(Action::QuitCancel);
+        delete(&mut m);
+        let open = Action::RowMenu { row: row("wheel"), dots: None, keys: false };
+        assert!(m.refusal(&open, Origin::Socket).is_some(), "a client raises no question");
         assert!(m.refusal(&Action::QuitConfirm, Origin::Socket).is_some(), "only the user answers");
         assert!(!m.update(Action::QuitCancel).iter().any(|e| matches!(e, Effect::AppletTrash { .. })));
         assert!(m.pane(pane).is_some());
@@ -887,7 +892,11 @@ mod tests {
         let done = m.update(Action::QuitConfirm);
         assert!(done.contains(&Effect::AppletTrash { id: "wheel".into() }), "{done:?}");
         assert!(m.pane(pane).is_none() && m.confirm.is_none());
-        // The question goes with its app.
+        m.update(Action::PageOpen { page: Page::App { id: "wheel".into() } });
+        assert_eq!(m.page_pane(&Page::App { id: "wheel".into() }), None, "not opened again");
+        // It could not be moved: listed again. The question goes with its app.
+        let wheel = App { id: "wheel".into(), name: "Wheel".into(), why: None, about: Default::default() };
+        m.update(Action::SetApplets { on: true, listed: vec![wheel, theirs.clone()] }.sent_by(Origin::System));
         delete(&mut m);
         m.update(Action::SetApplets { on: true, listed: vec![theirs] }.sent_by(Origin::System));
         assert!(m.confirm.is_none());

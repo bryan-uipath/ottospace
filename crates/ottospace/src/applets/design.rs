@@ -83,8 +83,14 @@ struct Shown {
     turn: u64,
 }
 
+/// What the thread is given, in order: Design's job, or something once those before it are done.
+enum Asked {
+    Job(u64, u64, DesignJob, Option<Files>),
+    Then(Box<dyn FnOnce() + Send>),
+}
+
 pub(crate) struct Designs {
-    jobs: Sender<(u64, u64, DesignJob, Option<Files>)>,
+    jobs: Sender<Asked>,
     told: Receiver<(u64, Told)>,
     shown: Option<Shown>,
     /// By pane: one left may still load as another opens.
@@ -95,16 +101,26 @@ pub(crate) struct Designs {
 
 impl Designs {
     pub(super) fn new() -> Self {
-        let (jobs, asked) = channel::<(u64, u64, DesignJob, Option<Files>)>();
+        let (jobs, asked) = channel::<Asked>();
         let (tell, told) = channel();
         let thread = std::thread::spawn(move || {
             let mut bench: Option<Bench> = None;
-            while let Ok((id, turn, job, files)) = asked.recv() {
-                Bench::work(&mut bench, id, turn, job, files, &tell);
-                web::PAINTED.ring();
+            while let Ok(asked) = asked.recv() {
+                match asked {
+                    Asked::Job(id, turn, job, files) => {
+                        Bench::work(&mut bench, id, turn, job, files, &tell);
+                        web::PAINTED.ring();
+                    }
+                    Asked::Then(then) => then(),
+                }
             }
         });
         Self { jobs, told, shown: None, loading: HashMap::new(), loads: 0, thread: Some(thread) }
+    }
+
+    /// `then` once the jobs given so far are done: a builder closed has ended.
+    pub(super) fn after(&self, then: impl FnOnce() + Send + 'static) {
+        let _ = self.jobs.send(Asked::Then(Box::new(then)));
     }
 }
 
@@ -474,7 +490,7 @@ impl Workspace {
             DesignJob::Open { app, .. } => self.applet_place(app).and_then(|place| Files::of(app, &place)),
             _ => None,
         };
-        let _ = self.applets.designs.jobs.send((id, turn, job.clone(), files));
+        let _ = self.applets.designs.jobs.send(Asked::Job(id, turn, job.clone(), files));
     }
 
     /// Version `bytes` in pane `pane`, the picture there now up until it drew; `tried`: a draft, which may not.

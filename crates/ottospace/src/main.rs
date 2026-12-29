@@ -3457,14 +3457,10 @@ impl Workspace {
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
                 Effect::NoteTrash { path } => self.note_trash(path),
-                Effect::AppletTrash { id } => self.applet_trash(id),
-                // A test run's made-up file is removed, never put in the user's Trash. Then read again.
+                Effect::AppletTrash { id } => self.applet_trash(id, window, cx),
+                // Then read again.
                 Effect::TrashRoutine { file } => {
-                    let done = match std::env::var_os("OTTOSPACE_E2E") {
-                        Some(_) => std::fs::remove_file(file).map_err(|err| err.to_string()),
-                        None => ottospace_mac::trash::trash(std::path::Path::new(file)),
-                    };
-                    match done {
+                    match projects::trash(std::path::Path::new(file)) {
                         Ok(()) => self.routines.read_now(),
                         // No path in the toast: its words reach socket replies.
                         Err(_) => self.broke("Couldn't move the routine to the Trash".into()),

@@ -1353,7 +1353,10 @@ impl Model {
                 return Some(Action::CloseTab { index });
             }
             // Moved, or asked about, as the menu closes (`note_put_away`).
-            (_, Item::NoteSet(_) | Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote)
+            (
+                _,
+                Item::NoteSet(_) | Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote | Item::DeleteApplet,
+            )
             | (MenuOf::ProjectPriority(_), Item::Priority(_)) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
@@ -1364,8 +1367,6 @@ impl Model {
             (MenuOf::Row(ListRow::RoutineRun(_) | ListRow::Applet(_)), Item::Discuss) => {
                 return Some(Action::RowMenuClose);
             }
-            // Asked as the menu closes (`applet_delete_ask`).
-            (MenuOf::Row(ListRow::Applet(_)), Item::DeleteApplet) => return Some(Action::RowMenuClose),
             // Waits as the row's `diff` does (visual mode).
             (MenuOf::Row(ListRow::Routine(name)), Item::OpenDiff) => {
                 return Some(Action::RoutineDiff { name: name.clone() });
