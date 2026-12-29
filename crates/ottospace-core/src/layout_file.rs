@@ -68,6 +68,9 @@ pub struct Layout {
     /// The Agents section's agents folded under their heading, by name in lowercase.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agents_folded: Vec<String>,
+    /// The Machines section's workers whose rows show their tasks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machines_open: Vec<crate::workers::WorkerId>,
     /// The window filled its display (`Action::FillDisplay`): it does again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fill: bool,
@@ -382,6 +385,9 @@ impl Layout {
         if self.agents_folded.len() > MAX_FOLDED || !self.agents_folded.iter().all(|name| folded_name(name)) {
             return Some("it folds too many agents, or one by what is not a name");
         }
+        if self.machines_open.len() > MAX_FOLDED {
+            return Some("it opens too many machines");
+        }
         if self.cameras.len() > MAX_CAMERAS || !self.cameras.iter().all(|camera| folded_path(&camera.folder)) {
             return Some("it keeps too many cameras, or one of what is not a path");
         }
@@ -630,6 +636,7 @@ impl Model {
             spaces,
             repos_folded,
             agents_folded,
+            machines_open: self.machines_open.iter().take(MAX_FOLDED).copied().collect(),
             fill,
             cameras,
             last_comment: Some(self.next_comment).filter(|last| *last > 0),
@@ -691,6 +698,12 @@ impl Model {
         }
         self.repos_folded.clone_from(&layout.repos_folded);
         self.agents_folded.clone_from(&layout.agents_folded);
+        // Before the workers are read, which drops one no longer paired (`prune_open`).
+        for id in &layout.machines_open {
+            if !self.machines_open.contains(id) {
+                self.machines_open.push(*id);
+            }
+        }
         // A camera out of its clamps (a file edited by hand) is not kept.
         for c in &layout.cameras {
             let view = crate::scene::View {

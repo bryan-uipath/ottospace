@@ -10313,7 +10313,13 @@ impl Workspace {
         })
     }
 
-    fn task_row_body(&self, task: &Task, row: &TaskRow, selected: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn task_row_body(
+        &self,
+        task: &Task,
+        row: &TaskRow,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let id = task.id;
         // Its pull request's mark, at its right: the words sit left of it, so it stays there to click.
         let at = row.pr.and_then(|_| self.model.task_worktree(id)).map(String::from);

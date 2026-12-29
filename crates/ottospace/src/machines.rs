@@ -984,8 +984,10 @@ impl Workspace {
                 vec![dots.into_any_element()]
             };
             // A click opens its tasks under it, or closes them.
+            let open = self.model.machines_open.contains(&id);
             let row = sidebar_row(("machine", at), false)
                 .child(self.controls.mark(format!("machine:{at}")))
+                .child(ui::fold_mark(open).text_color(rgb(theme::MUTED)))
                 .child(crate::home::dot(state_colour(worker, now)))
                 .child(cut_text(worker.name.clone()).flex_1())
                 // Confirming, the state gives way so the name and both buttons fit.
@@ -1021,17 +1023,17 @@ impl Workspace {
             let status = down.and_then(|h| self.model.hosts.find(h)).filter(|h| !h.ready);
             rows.extend(status.map(|h| hint(format!("Its provider says: {}.", h.status))));
             rows.extend(under);
-            if self.model.machines_open.contains(&id) {
-                let tasks = self.model.worker_tasks(id);
+            if open {
+                let tasks = self.model.tasks_there(id, now);
                 if tasks.is_empty() {
                     rows.push(hint("No tasks on it."));
                 }
-                for task in tasks {
-                    let group = task.shown().group().map_or("", |g| g.title());
-                    let line = div().flex().items_center().gap_2().pl_4().pr_2().text_xs();
-                    let line = line.child(cut_text(task.title.clone()).flex_1()).child(row_meta(group));
+                for row in tasks {
+                    let id = row.id;
+                    let Some(task) = self.model.tasks.get(id) else { continue };
+                    // As in Tasks: a click opens it, a right click its menu.
+                    rows.push(div().pl_3().child(self.task_row_body(task, &row, false, cx)).into_any_element());
                     // Only while the worker cannot have its job: a lost `Accepted` never runs it twice.
-                    let id = task.id;
                     let here = self.model.run_here(id).then(|| {
                         ui::button(("machine-run-here", id as usize), ghost_label("Run here"), ui::State::Rest)
                             .child(self.controls.mark(format!("machine-run-here:{id}")))
@@ -1040,9 +1042,11 @@ impl Workspace {
                                 drop(this.dispatch(Action::RunHere { task: id }, this.input, window, cx));
                             }))
                     });
-                    rows.push(line.children(here).into_any_element());
+                    rows.extend(here.map(|b| div().flex().justify_end().px_2().child(b).into_any_element()));
                 }
                 rows.extend(self.render_trees(id, at, cx));
+            } else {
+                rows.extend(self.model.machine_counts(id).map(hint));
             }
         }
         // None paired: one card says what this is for, with Pair a worker…; else the heading's.

@@ -5,7 +5,7 @@ use crate::clone::Standing;
 use crate::compose::Draft;
 use crate::hosts::{Ask as HostAsk, Gh, HostId, Login, Stage, Step, VarsDo};
 use crate::talk::Subject;
-use crate::tasks::{MAX_TAG, TaskId};
+use crate::tasks::{Heading, MAX_TAG, TaskId, TaskRow};
 use crate::workers::{
     self, Ask, Choice, Disk, Link, Listed, ListedTask, Os, PairStep, Pairing, Said, Worker, WorkerId,
 };
@@ -1012,7 +1012,40 @@ impl Model {
         self.compose_pick('%', Some(name));
     }
 
-    /// The tasks on `worker` not done, oldest first: what its row shows open.
+    /// `worker`'s tasks not done, as the Tasks section draws and orders them: what its row shows open.
+    pub fn tasks_there(&self, worker: WorkerId, now: u64) -> Vec<TaskRow> {
+        let lines = self.room_lines();
+        let mut rows: Vec<TaskRow> =
+            self.places_there(worker).map(|place| self.place_row(&place, &lines, now)).collect();
+        // Under its machine already.
+        rows.iter_mut().for_each(|row| row.machine = None);
+        rows
+    }
+
+    fn places_there(&self, worker: WorkerId) -> impl Iterator<Item = super::TaskPlace<'_>> {
+        self.task_places().into_iter().filter(move |place| place.task.machine == Some(worker) && place.task.undone())
+    }
+
+    /// What a closed row says of its tasks: `1 needs you · 2 running · 1 later`. None: it has none.
+    pub fn machine_counts(&self, worker: WorkerId) -> Option<String> {
+        let mut counts: Vec<(Heading, usize)> = Vec::new();
+        for place in self.places_there(worker) {
+            match counts.last_mut() {
+                Some((heading, n)) if *heading == place.heading => *n += 1,
+                _ => counts.push((place.heading, 1)),
+            }
+        }
+        let said = counts.iter().map(|(heading, n)| format!("{n} {}", heading.title().to_lowercase()));
+        Some(said.collect::<Vec<_>>().join(" · ")).filter(|said| !said.is_empty())
+    }
+
+    /// Whether `task`'s row is drawn in the Machines section: its machine's row is open.
+    pub(crate) fn machine_lists(&self, task: TaskId) -> bool {
+        let of = self.tasks.get(task).filter(|task| task.undone()).and_then(|task| task.machine);
+        self.sidebar() == Some(super::Section::Machines) && of.is_some_and(|of| self.machines_open.contains(&of))
+    }
+
+    /// The tasks on `worker` not done, oldest first.
     pub fn worker_tasks(&self, worker: WorkerId) -> Vec<&crate::tasks::Task> {
         self.tasks.list.iter().filter(|t| t.machine == Some(worker) && t.undone()).collect()
     }
@@ -1867,6 +1900,55 @@ pub(super) mod tests {
 
     fn starts(effects: &[Effect]) -> bool {
         effects.iter().any(|e| matches!(e, Effect::StartAgent { .. }))
+    }
+
+    /// Read before the workers are; once they are, one no longer paired is dropped.
+    #[test]
+    fn a_machines_open_row_is_open_again_after_a_restart() {
+        let mut m = paired();
+        m.update(Action::MachineOpen { worker: WorkerId(9) }.sent_by(Origin::User));
+        let mut file = m.layout_file(&[], &[], 0);
+        assert_eq!(file.machines_open, [WorkerId(9)]);
+        file.machines_open.push(WorkerId(7));
+        let mut back = Model::default();
+        let restore = Action::RestoreLayout { layout: Box::new(file), gone: Vec::new(), home: None, launch: false };
+        back.update(restore.sent_by(Origin::System));
+        assert_eq!(back.machines_open, [WorkerId(9), WorkerId(7)]);
+        back.update(Action::WorkersRestore { workers: m.workers, jobs: Vec::new() }.sent_by(Origin::System));
+        assert_eq!(back.machines_open, [WorkerId(9)]);
+    }
+
+    /// A machine's row lists its tasks as Tasks does, and counts them while closed; one's menu opens there too.
+    #[test]
+    fn a_machines_row_lists_its_tasks_as_the_tasks_section_does() {
+        use crate::list::ListRow;
+        use crate::tasks::State;
+        use crate::workers::JobState;
+        let at = WorkerId(9);
+        let mut m = paired();
+        assert_eq!((m.machine_counts(at), m.tasks_there(at, 1)), (None, vec![]));
+        let on = |m: &mut Model, state| {
+            let id = on_atlas(m, JobState::Running);
+            m.tasks.set_state(id, state);
+            id
+        };
+        let later = on(&mut m, State::Parked);
+        let done = on(&mut m, State::Done);
+        let runs = on(&mut m, State::Running);
+        let asks = on(&mut m, State::NeedsYou);
+        let here = m.file("here".into(), 3, State::Running);
+        let ids = |m: &Model| m.tasks_there(at, 1).iter().map(|row| row.id).collect::<Vec<_>>();
+        assert_eq!(ids(&m), [asks, runs, later], "most urgent first, none done, none of this Mac's");
+        assert!(m.tasks_there(at, 1).iter().all(|row| row.machine.is_none()), "its machine is over it");
+        assert_eq!(m.machine_counts(at).as_deref(), Some("1 needs you · 1 running · 1 later"));
+        m.open_section(crate::model::Section::Machines, &mut Vec::new());
+        let menu = |m: &mut Model, id| {
+            m.row_menu_open(MenuOf::Row(ListRow::Task(id)), None, false);
+            m.row_menu.take().is_some()
+        };
+        assert!(!menu(&mut m, runs), "its row is closed");
+        m.update(Action::MachineOpen { worker: at }.sent_by(Origin::User));
+        assert!(menu(&mut m, runs) && !menu(&mut m, done) && !menu(&mut m, here));
     }
 
     /// *Run here*: the user's alone, offered only while the worker cannot have the job (its

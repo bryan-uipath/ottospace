@@ -5341,7 +5341,7 @@ fn check_workers(m: &Model) -> Result<(), String> {
     }
     // A row open only for a worker listed, once.
     for (at, id) in m.machines_open.iter().enumerate() {
-        ensure!(m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s row open, not paired");
+        ensure!(!m.workers_read || m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s row open, not paired");
         ensure!(!m.machines_open[..at].contains(id), "worker {id:?}'s row open twice");
     }
     for (id, trees) in &m.trees {

@@ -984,8 +984,10 @@ impl Model {
     /// Whether `of`'s menu can be open: its row is listed, or the transcript is shown; and it offers something.
     fn menu_there(&self, of: &MenuOf) -> bool {
         let there = match of {
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => {
+                self.machine_lists(*id) || self.list_rows().contains(&ListRow::Task(*id))
+            }
             MenuOf::Row(row) => self.list_rows().contains(row),
-            MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => self.list_rows().contains(&ListRow::Task(*id)),
             MenuOf::Task(id) | MenuOf::HeadProject(id) => {
                 self.talk.as_ref().is_some_and(|talk| talk.open && self.hosted(&talk.task).task() == Some(*id))
             }

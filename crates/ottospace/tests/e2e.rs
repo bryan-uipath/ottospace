@@ -41593,7 +41593,16 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     let made = work.join(".ottospace/worktrees/say-hi");
     std::fs::write(made.join("new.txt"), "new").unwrap();
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
+    // Closed: its tasks counted; open: its row, as in Tasks.
+    assert_eq!(otto.drawn()["machines"]["workers"][0]["counts"], "1 needs you");
+    assert_eq!(otto.control_opt("task:1"), None);
     otto.user_click(at(otto.control("machine:0"), 0.3, 0.5));
+    let p = at(otto.control("task:1"), 0.3, 0.3);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    assert_eq!(otto.drawn()["row_menu"]["items"][0]["item"], "rename");
+    otto.user_key("escape");
     let listed = |o: &Otto| o.drawn()["machines"]["workers"][0]["worktrees"]["list"].as_array().cloned();
     let tree = otto.wait_for("its worktree", |o| listed(o)?.first().cloned());
     assert_eq!(

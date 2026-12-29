@@ -17433,6 +17433,18 @@ impl Model {
         }
     }
 
+    /// A placed task's row: when it comes back, or its place in line (`lines`), as its one fact.
+    fn place_row(&self, place: &TaskPlace, lines: &[Vec<TaskId>], now: u64) -> TaskRow {
+        let TaskPlace { heading, group, task } = *place;
+        let mut row = self.task_row(task, group, now);
+        if heading == Heading::Later && (task.snoozed_until().is_some() || self.snoozed(task.id)) {
+            // Captured and on hold keep their age: the heading says they wait.
+            row.fact = Some(tasks::when(self.back_at(task), now));
+        }
+        row.fact = Self::line_fact(lines, task.id).or(row.fact);
+        row
+    }
+
     /// The Tasks section's State view as drawn: Needs you, Running, Sleeping, Later (captured and
     /// on hold), Done (folded at first). A task is listed once. No empty headings.
     pub fn task_sections(&self, now: u64) -> Vec<TaskSection> {
@@ -17440,7 +17452,8 @@ impl Model {
         let places = self.task_places();
         let folds = self.run_folds_of(&places);
         let lines = self.room_lines();
-        for TaskPlace { heading, group, task } in places {
+        for place in places {
+            let TaskPlace { heading, task, .. } = place;
             if sections.last().is_none_or(|s| s.heading != heading) {
                 let collapsed = self.collapsed.contains(&heading);
                 sections.push(TaskSection { heading, count: 0, collapsed, rows: Vec::new(), cards: Vec::new() });
@@ -17448,12 +17461,7 @@ impl Model {
             let Some(section) = sections.last_mut() else { continue };
             section.count += 1;
             if !section.collapsed && !folds.hidden.contains(&task.id) {
-                let mut row = self.task_row(task, group, now);
-                if heading == Heading::Later && (task.snoozed_until().is_some() || self.snoozed(task.id)) {
-                    // Captured and on hold keep their age: the heading says they wait.
-                    row.fact = Some(tasks::when(self.back_at(task), now));
-                }
-                row.fact = Self::line_fact(&lines, task.id).or(row.fact);
+                let mut row = self.place_row(&place, &lines, now);
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
             }
