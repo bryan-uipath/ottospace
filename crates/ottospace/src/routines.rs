@@ -11,7 +11,7 @@ use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*
 use ottospace_core::list::ListRow;
 use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Notes, Report, Routine, Trigger, Verdict};
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::tasks::{State, TaskId};
+use ottospace_core::tasks::{Group, State, TaskId};
 use ottospace_core::{Action, Origin, Section, routines, theme};
 
 use crate::look::rgb;
@@ -269,6 +269,10 @@ impl Workspace {
                         }
                         _ => when(routine.when(now), theme::MUTED),
                     };
+                    // `running` in words before the spinner, easy to miss alone; not for a run asleep or put away.
+                    let running = last
+                        .filter(|run| run.group() == Some(Group::Running))
+                        .map(|_| when("running".into(), theme::RUNNING).group_hover("routine-row", |s| s.invisible()));
                     // ● fires by itself, ◐ its file changed since armed (fires nothing), ○ only by ▶.
                     let (glyph, color) = match armed {
                         Armed::On => ("●", theme::ARMED),
@@ -425,9 +429,11 @@ impl Workspace {
                         .child(hovered)
                         .child(report)
                         .child(play);
-                    let row = row.child(meta).child(end).on_click(cx.listener(move |this, _, window, cx| {
-                        this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
-                    }));
+                    let row = row.children(running).child(meta).child(end).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
+                        },
+                    ));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
                     (row, tip(routine, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
                 }
