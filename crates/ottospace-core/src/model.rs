@@ -3355,7 +3355,7 @@ pub enum Action {
         task: Subject,
     },
     /// A session read for a resume the user asked for (`Effect::ReadSession`): where it started,
-    /// whether it is at work or a process holds it. `None`: no listed checkout has it. `past`:
+    /// whether it is at work or a process holds it. `None`: no listed checkout has it, nor home. `past`:
     /// its file's events, if asked (`ReadSession::past`): what came before, shown above the resume.
     SessionRead {
         runner: String,
@@ -14186,10 +14186,12 @@ impl Model {
                     // A program in one of our panes runs it, whatever its file says.
                     Some(link) if self.pane_runs(&link.runner, &link.id) => None,
                     Some(link) => {
-                        // Where it started, if it was read (outside the listed checkouts: not at
-                        // all); else the task's repository.
+                        // Where it started, if it was read (outside the listed checkouts and home:
+                        // not at all); else the task's repository.
                         let cwd = match self.facts(&link.runner, &link.id).flatten() {
                             Some(s) if self.in_use(s) => return None,
+                            // A task of no repository started in the home folder: there again.
+                            Some(s) if self.home.as_ref() == Some(&s.cwd) => None,
                             // Its own worktree, gone from the list: Resume adds it back (`regain_worktree`).
                             Some(s) => Some(self.resume_dir(s).or_else(|| self.made_cwd(task, s))?),
                             None => task.works_in().cloned(),
@@ -14424,7 +14426,7 @@ impl Model {
     }
 
     /// What is known of a session: as listed, else as `SessionRead` said (`Some(None)`: read,
-    /// and no listed checkout has it). `None`: not known.
+    /// and no listed checkout has it, nor home). `None`: not known.
     pub(crate) fn facts(&self, runner: &str, id: &str) -> Option<Option<&Found>> {
         if let Some(found) = self.found.iter().find(|s| s.runner == runner && s.id == id) {
             return Some(Some(found));
@@ -30270,6 +30272,48 @@ mod tests {
         let t = &m.chat(&task).expect("the same").transcript;
         assert!(t.live && !t.past && t.items().len() == 3, "its past stays above: {t:?}");
         assert_eq!(m.watch_target(), None);
+    }
+
+    /// A task of no repository ran in the home folder: its past is watched there before a resume,
+    /// shown above it, and the resume goes on there. A session elsewhere outside the lists does not.
+    #[test]
+    fn a_task_of_no_repository_shows_its_past_and_goes_on_at_home() {
+        use crate::transcript::{Entry, Event, Notice, Text};
+        let kept = format!(
+            r#"{{"id":7,"title":"look","state":"needs_you","priority":3,"created":1,
+                "session":{{"runner":"claude","id":"{IDLE}","state":"needs_you"}}}}"#
+        );
+        let task = Subject::Task(7);
+        let asked = || {
+            let mut m = Model::default();
+            let home = Some("/Users/me".to_string());
+            m.update(Action::SetTerminals { terminals: Vec::new(), home }.sent_by(Origin::System));
+            m.update(Action::RestoreTasks { tasks: vec![serde_json::from_str(&kept).expect("kept")], floor: 7 });
+            m.update(Action::TaskTalk { id: 7 });
+            let target = (task.clone(), RunnerId::Claude, IDLE.to_string(), "/Users/me".to_string());
+            assert_eq!(m.watch_target(), Some(target));
+            let read = Effect::ReadSession { runner: "claude".into(), id: IDLE.into(), past: true };
+            assert_eq!(m.update(Action::TalkStart), [read]);
+            m
+        };
+        let read = |cwd: &str, held: bool| {
+            let found = Some(Found { repo: cwd.into(), held, ..session("claude", IDLE, cwd, false, 1) });
+            let said = Event::UserText { text: Text::new("made-up"), images: Vec::new() };
+            let past = vec![Event::WatchFromStart, said, Event::CaughtUp];
+            Action::SessionRead { runner: "claude".into(), id: IDLE.into(), found, past }.sent_by(Origin::System)
+        };
+        let mut m = asked();
+        let effects = m.update(read("/Users/me", false));
+        assert!(
+            matches!(&effects[..], [Effect::StartAgent { start: agents::Start::Resume { .. }, cwd: None, .. }]),
+            "{effects:?}"
+        );
+        m.update(Action::AgentStarted { task: task.clone(), session: None, at: 1 }.sent_by(Origin::System));
+        let entries: Vec<_> = m.chat(&task).expect("its chat").transcript.items().map(|i| &i.entry).collect();
+        assert!(matches!(entries[..], [Entry::User { .. }, Entry::Notice(Notice::Resumed { here: true, .. })]));
+        // Held by a live process, or started elsewhere: nothing starts.
+        assert_eq!(asked().update(read("/Users/me", true)), []);
+        assert_eq!(asked().update(read("/Users/me/other", false)), []);
     }
 
     /// The user stopped a task's agent, then quit: its link was kept as needs you, with when its

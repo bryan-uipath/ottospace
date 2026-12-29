@@ -470,9 +470,16 @@ pub fn hidden_write(hidden: &[ottospace_core::sessions::Hidden]) {
     }
 }
 
+/// Session `id`, if it started in the home folder itself: one below it, in no listed checkout, is not given.
+fn in_home(runner: &dyn SessionReader, home: &std::path::Path, id: &str) -> Option<SessionRef> {
+    let sessions = runner.sessions(&[home.to_path_buf()]).ok()?;
+    sessions.into_iter().find(|session| session.id == id && session.cwd == home)
+}
+
 /// One session, read for a resume the user asked for: where it started, if it is at work or a
 /// process holds it, its title. One listing of the listed checkouts' session folders, as a round
-/// makes. Called off the window's thread. `None`: no checkout has it. With `past`, its file's
+/// makes; else the home folder's own, where a task of no repository runs. Called off the window's
+/// thread. `None`: neither has it. With `past`, its file's
 /// events too (`conversation::past_of`): its earlier turns, for a chat that shows none.
 pub fn read_one(
     runner: &str,
@@ -487,15 +494,24 @@ pub fn read_one(
     };
     let read = || {
         let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
-        let (reader, session) = sessions.iter().find(|(_, s)| s.id == id)?;
-        let repo = repo_of(&checkouts, session)?;
-        Some((Found { title: reader.title(session), ..as_found(session, repo, now) }, *reader, session.clone()))
+        let listed = sessions.into_iter().map(|(_, session)| session).find(|s| s.id == id);
+        let (session, repo) = match listed {
+            Some(session) => {
+                let repo = repo_of(&checkouts, &session)?.clone();
+                (session, repo)
+            }
+            None => {
+                let home = PathBuf::from(std::env::var_os("HOME")?);
+                (in_home(only.as_ref(), &home, id)?, home)
+            }
+        };
+        Some((Found { title: only.title(&session), ..as_found(&session, &repo, now) }, session))
     };
-    let Some((found, reader, session)) = read() else { return (None, Vec::new()) };
+    let Some((found, session)) = read() else { return (None, Vec::new()) };
     if !past {
         return (Some(found), Vec::new());
     }
-    let events = crate::conversation::past_of(reader, &session);
+    let events = crate::conversation::past_of(only.as_ref(), &session);
     // Listed again after a long read: another terminal may have taken it meanwhile.
     (read().map(|(found, ..)| found), events)
 }
@@ -646,6 +662,24 @@ mod tests {
         std::fs::File::options().write(true).open(&file).unwrap().set_modified(now_time).unwrap();
         let touched = look(&all);
         assert_eq!((touched[0].active, now - touched[0].last_activity), (false, 120_000));
+    }
+
+    /// A task of no repository runs in the home folder: its session is found there, not one below it.
+    #[test]
+    fn a_session_of_the_home_folder_itself_is_found() {
+        let root = crate::scratch::Scratch::dir(&format!("ottospace-at-home-{}", std::process::id()));
+        let (config, home) = (root.as_ref().join("claude"), root.as_ref().join("me"));
+        let (own, below) = ("77777777-7777-4777-8777-777777777771", "77777777-7777-4777-8777-777777777772");
+        for (id, cwd) in [(own, home.clone()), (below, home.join("app"))] {
+            let project = config.join("projects").join(ottospace_sessions::claude::slug(&cwd));
+            std::fs::create_dir_all(&project).unwrap();
+            let record = serde_json::json!({"type": "user", "cwd": cwd, "sessionId": id,
+                "timestamp": "2026-11-12T09:00:00.000Z", "message": {"role": "user", "content": "made-up"}});
+            std::fs::write(project.join(format!("{id}.jsonl")), format!("{record}\n")).unwrap();
+        }
+        let claude = ottospace_sessions::claude::Claude::new(vec![config]);
+        assert_eq!(in_home(&claude, &home, own).map(|s| s.cwd), Some(home.clone()));
+        assert!(in_home(&claude, &home, below).is_none());
     }
 
     /// The owner's case: a `claude` in another terminal, its own file quiet for minutes while its
