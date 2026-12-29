@@ -573,6 +573,32 @@ fn a_press_on_a_top_row_button_never_moves_the_window() {
     });
 }
 
+/// A double-click on a top-row button is two clicks on it, never the title bar's zoom (#1142).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_double_click_on_a_top_row_button_never_zooms_the_window() {
+    let otto = Otto::launch("top-row-double-click");
+    // Pressed there, let go outside the window: the button itself does nothing.
+    let zooms = |[x, y]: [f64; 2]| {
+        let count = |reply: Value| reply["counts"]["bar_zooms"].as_u64().expect("a count");
+        let before = count(otto.call(json!({"cmd": "state"})));
+        let after = count(otto.call(json!({"cmd": "mouse", "action": "down", "x": x, "y": y, "clicks": 2})));
+        otto.call(json!({"cmd": "mouse", "action": "up", "x": -1, "y": -1, "clicks": 2}));
+        after - before
+    };
+    otto.user_click(at(otto.control("home:terminal"), 0.5, 0.5));
+    let [x, y, w, h] = otto.control("top:comment");
+    assert_eq!(zooms([x - 60., y + h / 2.]), 1, "the blank part zooms");
+    let title = otto.controls().into_iter().find(|(id, _)| id.starts_with("space:")).expect("the title").1;
+    assert_eq!(zooms(at(title, 0.5, 0.5)), 1, "the header's title too");
+    // The gap between two buttons, a near miss.
+    let split = otto.control("top:split_right");
+    assert_eq!(zooms([(x + w + split[0]) / 2., y + h / 2.]), 0, "between two buttons");
+    for id in ["back", "forward", "comment", "split_down", "fill"] {
+        assert_eq!(zooms(at(otto.control(&format!("top:{id}")), 0.5, 0.5)), 0, "{id}");
+    }
+}
+
 /// Pane tabs: a tab kept behind a pane's shown one is there after a restart, still
 /// behind it; shown, its terminal runs.
 #[test]

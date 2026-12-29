@@ -363,6 +363,8 @@ By one gate (`control::test_refusal`).
   Null outside a test run: how much of the user's plan is used is theirs.
 - State field `drag_region`: the parts of the title bar AppKit moves the window by (`[x, y, w, h]`), as it last told
   the window server: no `mouse` or `drag` request goes that way. Null outside a test run.
+- State field `counts.bar_zooms`: the double-clicks of `mouse` requests on the title bar that would have zoomed (or
+  minimised) the window; a test run zooms none.
 - State field `overflow`: each scroll area laid out (not a terminal), also one that fits, and which of its edges
   fade (`top`/`bottom`, the tab row's `left`/`right`). Null outside a test run.
 - State field `terminals[n].styled`: each span on show drawn with a style (`row`, `text`, `fg` with
