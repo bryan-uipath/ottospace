@@ -990,7 +990,7 @@ impl Model {
             }
             MenuOf::ReviewBase(At::Tab(_) | At::Curtain) | MenuOf::ReviewStack(At::Tab(_) | At::Curtain, ..) => false,
             // On the tab on show.
-            MenuOf::Pane(id) => self.shown_panes().contains(id) || self.stage() == Some(*id),
+            MenuOf::Pane(id) => self.on_show(*id),
             // A row of an explorer on show; a file pane's title on show.
             MenuOf::Explorer(pane, _) | MenuOf::Title(pane) | MenuOf::Crumb(pane, _) => {
                 self.shown_panes().contains(pane)

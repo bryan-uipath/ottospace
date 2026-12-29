@@ -305,8 +305,8 @@ pub(crate) struct SideRail {
     staged: bool,
     /// Its window had the keyboard then; the app it took it from; the user acted since.
     pub(crate) stage_has: bool,
-    /// So had ottospace's own.
-    main_has: bool,
+    /// A pane is there, and its window or ottospace's own had the keyboard.
+    pub(crate) ours_has: bool,
     stage_from: Option<i32>,
     pub(crate) stage_user: bool,
     /// The code backdrop's city, on its way between its display and the map; none: at rest there.
@@ -772,7 +772,11 @@ impl Workspace {
                 None => this.rail_diff_key(event, window, cx),
             }));
             // A page there hears a key let go, as in ottospace's window.
-            let keys = keys.on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| this.web_key_up(event)));
+            let keys = keys.on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if this.model.stage_keys() {
+                    this.web_key_up(event);
+                }
+            }));
             return keys.children(view).into_any_element();
         }
         // A panel has no workspace around it to take the colour of its text from: it would be black.

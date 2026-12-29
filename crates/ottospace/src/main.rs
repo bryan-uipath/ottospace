@@ -13522,6 +13522,7 @@ impl Workspace {
         // A web pane closed: its page closes too; one not on show is hidden, unless a task records or
         // uses it (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
         let keyboard = self.model.keyboard_web().filter(|_| active);
+        let shown = self.model.seen_panes();
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
@@ -13531,7 +13532,7 @@ impl Workspace {
             _ => None,
         });
         let tools = self.model.panes.iter().filter_map(|p| match p.kind {
-            Kind::WebTools { of } => Some((p.id, of, self.model.seen(p.id), keyboard == Some(p.id))),
+            Kind::WebTools { of } => Some((p.id, of, shown.contains(&p.id), keyboard == Some(p.id))),
             _ => None,
         });
         let pages: Vec<(PaneId, ottospace_core::model::web::Page)> = (self.model.panes.iter())
@@ -13542,10 +13543,10 @@ impl Workspace {
             .collect();
         let local = pages
             .iter()
-            .map(|(id, page)| (*id, self.page_path(page), self.model.seen(*id), keyboard == Some(*id), page.clone()));
+            .map(|(id, page)| (*id, self.page_path(page), shown.contains(id), keyboard == Some(*id), page.clone()));
         let local = local.collect();
         let desks = self.model.desktop_panes().filter_map(|(id, host)| match self.workers.desks.shown(host)? {
-            workers::desktop::Shown::Up(url) => Some((id, url, self.model.seen(id))),
+            workers::desktop::Shown::Up(url) => Some((id, url, shown.contains(&id))),
             workers::desktop::Shown::Opening(_) => None,
         });
         self.web.sync(webs.collect(), tools.collect(), local, desks.collect());
@@ -13605,7 +13606,7 @@ impl Render for Workspace {
         let trace_us = start.elapsed().as_micros() as u64;
         terminal::frame_begun();
         let web_start = Instant::now();
-        self.web_pages_sync(window.is_window_active() || self.side_rail.stage_has);
+        self.web_pages_sync(window.is_window_active() || self.side_rail.ours_has);
         let chat_start = Instant::now();
         self.chat_pages_sync();
         // The new-task box's page (`chat_page::task_box`).
@@ -13942,7 +13943,7 @@ impl Render for Workspace {
             .children(self.render_side_rail(window, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
             .children((!self.stage_menu_away()).then(|| self.render_row_menu(window, cx)).flatten())
-            .children(self.render_agent_menu(window, cx))
+            .children((!self.stage_robot_away()).then(|| self.render_agent_menu(window, cx)).flatten())
             .children(self.render_slot_dialog(cx))
             .children(self.render_pairing_dialog(cx))
             .children(self.render_week_focus(cx))

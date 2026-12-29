@@ -133,9 +133,7 @@ impl Model {
 
     /// The pages tasks use off show, for the status bar: each pane and its tasks, the last used first.
     pub fn pages_behind(&self) -> Vec<(PaneId, Vec<TaskId>)> {
-        let shown = self.shown_panes();
-        let on_show = |pane| shown.contains(pane) || self.stage() == Some(*pane);
-        let mut uses: Vec<_> = self.agent.using.iter().filter(|((pane, _), _)| !on_show(pane)).collect();
+        let mut uses: Vec<_> = self.agent.using.iter().filter(|((pane, _), _)| !self.on_show(*pane)).collect();
         uses.sort_by_key(|(_, last)| std::cmp::Reverse(last.at));
         let mut behind: Vec<(PaneId, Vec<TaskId>)> = Vec::new();
         for ((pane, task), _) in uses {

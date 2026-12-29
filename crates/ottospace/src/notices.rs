@@ -161,7 +161,6 @@ impl Workspace {
         let live = self.model.live.and_then(|pane| self.hosted.get(&pane));
         // A test run's window is never in front.
         let front = window.is_window_active()
-            || self.side_rail.stage_has
             || live.is_some_and(|h| ax::is_active(h.pid)) && here(window)
             || std::env::var_os("OTTOSPACE_E2E").is_some();
         let front = front && self.model.curtain.is_none();

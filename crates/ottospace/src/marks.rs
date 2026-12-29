@@ -370,6 +370,11 @@ impl Workspace {
         // The key that ended the wait is still down: its repeats are for nothing else. A held ↵
         // after a rename must not run what sits at the shell's prompt, nor a held letter type.
         self.sneak_spent = self.model.mark_input.is_none();
+        // From a moved page's window its address is still to be sent.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.sneak_spent = ws.model.mark_input.is_none()));
+        }
     }
 
     /// Carries out `Effect::HostWindow`: hosts the app's window, or starts the app first.

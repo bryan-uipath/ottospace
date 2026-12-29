@@ -27,6 +27,11 @@ impl Model {
         self.stage() == Some(pane) || self.drawn_panes().contains(&pane)
     }
 
+    /// `pane` is on show in its place (zen or the code view may be over it), or on the rail's display.
+    pub(crate) fn on_show(&self, pane: PaneId) -> bool {
+        self.stage() == Some(pane) || self.shown_panes().contains(&pane)
+    }
+
     /// The pane on show here is on the rail's display: its line in ottospace's window.
     pub fn stage_away(&self) -> Option<PaneId> {
         self.stage().filter(|pane| self.zen.is_none() && self.shown_panes().contains(pane))
@@ -56,6 +61,7 @@ impl Model {
         };
         // What ottospace's window has over its panes, of no mode of its own (as `keys_to_pane`).
         let over = self.keys || self.quick_look.is_some() || self.focus_edit.is_some() || self.zoom.is_some();
+        let over = over || self.agent.menu.is_some_and(|menu| Some(menu.pane) != self.stage());
         let over = over || self.profile_rules.is_some() || self.speech_compare.is_some();
         staged && own && own_menu() && !over
     }
@@ -75,9 +81,8 @@ impl Model {
     }
 
     fn stage_takes(&self, pane: PaneId) -> bool {
-        self.pane(pane).is_some_and(|pane| {
-            matches!(pane.kind, Kind::Terminal | Kind::Conversation { .. } | Kind::Web { .. } | Kind::WebTools { .. })
-        })
+        self.pane(pane)
+            .is_some_and(|pane| matches!(pane.kind, Kind::Terminal | Kind::Conversation { .. } | Kind::Web { .. }))
     }
 
     /// The ⋯ menu's row for `pane`: over, or back.
@@ -320,11 +325,52 @@ mod tests {
         assert_eq!((m.keyboard_web(), m.stage_keys()), (Some(page), true));
         user(&mut m, Action::WebAddressEdit { pane: page });
         assert_eq!((m.field().map(|f| f.0), m.stage_keys()), (Some("address"), true));
+        // Its robot's menu is drawn there, with the keys; another pane's is not.
+        user(&mut m, Action::Leave);
+        user(&mut m, Action::AgentMenu { pane: Some(page), keys: true });
+        assert!(m.agent.menu.is_some() && m.stage_keys());
+        user(&mut m, Action::AgentMenu { pane: Some(left), keys: true });
+        assert!(m.agent.menu.is_some() && !m.stage_keys());
+        user(&mut m, Action::AgentMenuClose);
         // Another workspace in front: it paints on, and is on show, not used behind.
         user(&mut m, Action::Leave);
         user(&mut m, Action::WorkbookNew { uid: "00000000000000bb".into() });
         assert!(m.seen(page) && m.web_paints(page) && !m.seen(left));
         assert_eq!(m.keyboard_web(), None);
+    }
+
+    #[test]
+    fn a_link_goes_to_the_page_there_before_one_off_show() {
+        let (mut m, ..) = two();
+        user(&mut m, Action::WebNew { axis: Axis::Right });
+        user(&mut m, Action::Leave);
+        user(&mut m, Action::WebNew { axis: Axis::Right });
+        user(&mut m, Action::Leave);
+        let page = m.focused.unwrap();
+        moves(&mut m, Some(page));
+        user(&mut m, Action::WorkbookNew { uid: "00000000000000bb".into() });
+        assert_eq!((m.stage(), m.web_pane(|_| true)), (Some(page), Some(page)));
+    }
+
+    /// An agent's next page opens beside, not as a tab over the one the user moved, which would send it home.
+    #[test]
+    fn an_agents_next_page_leaves_the_one_there() {
+        let web = |path: &str| Action::WebOpen { task: 1, url: format!("https://example.com/{path}"), profile: None };
+        let file = |path: &str| Action::OpenPage { path: path.into(), beside: None, owner: Some(1), tab: true };
+        for next in [&web as &dyn Fn(&str) -> Action, &file] {
+            let (mut m, ..) = two();
+            let (state, assign) = (crate::tasks::State::Running, Default::default());
+            user(&mut m, Action::TaskAdd { title: "plan".into(), priority: 1, state, tab: None, assign });
+            user(&mut m, Action::TaskTalk { id: 1 });
+            let before = m.shown_panes();
+            m.update(next("/a.html").sent_by(Origin::Socket));
+            let page = *m.shown_panes().iter().find(|id| !before.contains(id)).unwrap();
+            moves(&mut m, Some(page));
+            let talk = m.shown_panes()[0];
+            user(&mut m, Action::Focus { pane: talk });
+            m.update(next("/b.html").sent_by(Origin::Socket));
+            assert_eq!((m.stage(), m.shown_panes().len()), (Some(page), before.len() + 2));
+        }
     }
 
     #[test]
