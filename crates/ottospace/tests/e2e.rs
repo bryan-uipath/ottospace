@@ -18389,6 +18389,10 @@ fn the_conversation_page_draws_its_groups_and_the_users_click_opens_one() {
     // What the runner did (its permission check) is a row apart from the groups, its own click's.
     let activity = |o: &Otto| (page(o)["rows"]["activity"].clone(), page(o)["rows"]["activity_open"].clone());
     assert_eq!(activity(&otto), (json!(1), json!(0)));
+    // Under the open group, past the fold of a small window.
+    if let Some(latest) = otto.control_opt("talk:chat-latest") {
+        otto.user_click(at(latest, 0.5, 0.5));
+    }
     let row = otto.wait_for("its head", |o| drawn_by_id(o, "chat-activity:1:").pop());
     otto.user_click(at(row.1, 0.1, 0.5));
     otto.wait_for("its kinds", |o| (activity(o) == (json!(1), json!(1))).then_some(()));
