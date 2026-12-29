@@ -13742,6 +13742,7 @@ fn a_users_pr_click_opens_a_web_pane() {
         name: "main".into(),
         slug: Some("o/r".into()),
         tracked: false,
+        upstream: None,
         oid: None,
         prs: None,
     };
@@ -17906,6 +17907,7 @@ fn a_users_pr_click_may_open_a_web_pane() {
         name: "(no branch)".into(),
         slug: Some("o/r".into()),
         tracked: false,
+        upstream: None,
         oid: None,
         prs: None,
     };

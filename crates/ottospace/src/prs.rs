@@ -194,15 +194,16 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
         command.args(args);
         crate::child::run(command, TIMEOUT, 256 * 1024).ok().filter(|said| said.ok).map(|said| said.out)
     };
-    let config =
-        git(&job.repo, &["config", "--get-regexp", r"^(branch\..*\.remote|remote\..*\.url)$"]).unwrap_or_default();
+    let config = git(&job.repo, &["config", "--get-regexp", r"^(branch\..*\.(remote|merge)|remote\..*\.url)$"])
+        .unwrap_or_default();
     let mut branches: Vec<Branch> = job
         .checkouts
         .iter()
         .map(|(path, name)| {
             let (slug, tracked) = prs::push_slug(name, &config);
             let oid = git(path, &["rev-parse", "HEAD"]).map(|out| out.trim().to_string());
-            Branch { path: path.clone(), name: name.clone(), slug, tracked, oid, prs: None }
+            let upstream = prs::upstream(name, &config);
+            Branch { path: path.clone(), name: name.clone(), slug, tracked, upstream, oid, prs: None }
         })
         .collect();
     let mut list = command(gh);
@@ -226,6 +227,10 @@ fn read(gh: &Path, job: &Job) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
     // read is none, unknown, never "no pull request".
     for branch in branches.iter_mut().filter(|branch| branch.path != job.repo) {
         branch.prs = branch_prs(gh, &job.repo, &branch.name);
+        if let Some(upstream) = &branch.upstream {
+            let more = branch_prs(gh, &job.repo, upstream);
+            branch.prs = branch.prs.take().zip(more).map(|(own, more)| own.into_iter().chain(more).collect());
+        }
     }
     Ok((open, branches))
 }

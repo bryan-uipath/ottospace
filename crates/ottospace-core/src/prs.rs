@@ -347,9 +347,11 @@ pub struct Branch {
     pub slug: Option<String>,
     /// True if the branch has a remote of its own (`branch.<name>.remote`), false for `origin` by default.
     pub tracked: bool,
+    /// Its name on that remote where another (`branch.<name>.merge`): `fresh-walrus` pushed as `me/fix`.
+    pub upstream: Option<String>,
     /// Its commit (`git rev-parse HEAD`).
     pub oid: Option<String>,
-    /// Every pull request of its branch name, open, merged or closed (`gh pr list --head`), for
+    /// Every pull request of its name, and its upstream's, open, merged or closed (`gh pr list --head`), for
     /// a linked worktree. None: not read, or the read failed: unknown, never "none".
     pub prs: Option<Vec<Pr>>,
 }
@@ -387,11 +389,19 @@ pub fn pick<'a>(prs: &'a [Pr], branch: &Branch) -> Option<&'a Pr> {
 }
 
 /// Whether `pr` is of `branch`: of its name, from the repository it pushes to (a branch with no
-/// remote of its own: only one from `origin` itself, not a fork's).
+/// remote of its own: only one from `origin` itself, not a fork's); or of its upstream's, at its commit.
 pub fn ours(pr: &Pr, branch: &Branch) -> bool {
     let Some(slug) = branch.slug.as_deref() else { return false };
     let from = pr.head_slug().is_some_and(|head| head == slug);
-    pr.head_ref_name.as_deref() == Some(branch.name.as_str()) && from && (branch.tracked || !pr.is_cross_repository)
+    let named =
+        pr.head_ref_name.as_deref() == Some(branch.name.as_str()) || (of_upstream(pr, branch) && at_head(pr, branch));
+    named && from && (branch.tracked || !pr.is_cross_repository)
+}
+
+/// Whether `pr` is of `branch`'s upstream, of another name. That may be the branch it was made from (`git worktree
+/// add -b child origin/parent`), so it is the checkout's own only at its commit.
+fn of_upstream(pr: &Pr, branch: &Branch) -> bool {
+    branch.upstream.is_some() && pr.head_ref_name == branch.upstream
 }
 
 /// Whether a linked worktree's branch has nothing left to merge, by its own read: no open pull
@@ -399,6 +409,10 @@ pub fn ours(pr: &Pr, branch: &Branch) -> bool {
 /// e.g. merged at HEAD → true; merged, then a local commit → false; closed unmerged → false.
 pub fn nothing_to_merge(branch: &Branch) -> bool {
     let Some(prs) = &branch.prs else { return false };
+    // Commits over its upstream's open pull request: they may be meant for it.
+    if prs.iter().any(|pr| pr.open() && of_upstream(pr, branch)) {
+        return false;
+    }
     let ours: Vec<&Pr> = prs.iter().filter(|pr| ours(pr, branch)).collect();
     !ours.iter().any(|pr| pr.open()) && (ours.is_empty() || ours.iter().any(|pr| pr.merged() && at_head(pr, branch)))
 }
@@ -468,7 +482,7 @@ pub fn github_path(url: &str) -> Option<(&str, &str)> {
 /// Names and what they are: a branch and its remote, a remote and its URL.
 type Pairs = Vec<(String, String)>;
 
-/// What `git config --get-regexp '^(branch\..*\.remote|remote\..*\.url)$'` says: each branch's
+/// What `git config --get-regexp '^(branch\..*\.(remote|merge)|remote\..*\.url)$'` says: each branch's
 /// remote, and each remote's URL.
 fn remotes(config: &str) -> (Pairs, Pairs) {
     let (mut branches, mut urls) = (Vec::new(), Vec::new());
@@ -492,6 +506,13 @@ pub fn push_slug(name: &str, config: &str) -> (Option<String>, bool) {
         Some(remote) => (url(remote), true),
         None => (url("origin"), false),
     }
+}
+
+/// Branch `name`'s upstream by the same config, where it has another name. e.g. `branch.a.merge refs/heads/me/fix` → `me/fix`.
+pub fn upstream(name: &str, config: &str) -> Option<String> {
+    let key = format!("branch.{name}.merge ");
+    let to = config.lines().find_map(|line| line.strip_prefix(key.as_str()))?.trim().strip_prefix("refs/heads/")?;
+    (to != name).then(|| to.to_string())
 }
 
 /// Whether the repository whose `.git/config` this is has its `origin` on github.com.
@@ -682,6 +703,7 @@ mod tests {
             name: "fix".into(),
             slug: slug.map(String::from),
             tracked,
+            upstream: None,
             oid: Some("aaa".into()),
             prs: None,
         };
@@ -715,6 +737,30 @@ mod tests {
             assert_eq!(number(&prs, b), want, "{case}");
         }
         assert_eq!(number(&[from(1, "org", false, "x")], &branch(None, false)), None, "not on github.com");
+    }
+
+    /// `swift-robin`, pushed as `fix`: its pull request, at its commit alone, as `fix` may be what it was made from.
+    #[test]
+    fn a_branch_pushed_under_another_name_has_that_ones_pull_request_at_its_commit() {
+        let branch = |prs: Option<Vec<Pr>>| Branch {
+            path: "/code/app".into(),
+            name: "swift-robin".into(),
+            slug: Some("org/app".into()),
+            tracked: true,
+            upstream: Some("fix".into()),
+            oid: Some("aaa".into()),
+            prs,
+        };
+        let number = |prs: &[Pr]| pick(prs, &branch(None)).map(|pr| pr.number);
+        assert_eq!(number(&[from(1, "org", false, "aaa")]), Some(1));
+        assert_eq!(number(&[from(1, "org", false, "x")]), None, "another commit: may be its parent's");
+        assert_eq!(number(&[from(1, "mallory", true, "aaa")]), None, "a fork's");
+        let done = |pr: Pr, state: &str| nothing_to_merge(&branch(Some(vec![Pr { state: Some(state.into()), ..pr }])));
+        assert!(!done(from(1, "org", false, "aaa"), "OPEN") && !done(from(1, "org", false, "x"), "OPEN"));
+        assert!(done(from(1, "org", false, "aaa"), "MERGED"));
+        let config = "branch.swift-robin.remote origin\nbranch.swift-robin.merge refs/heads/me/fix\nbranch.a.merge refs/heads/a\n";
+        assert_eq!(upstream("swift-robin", config).as_deref(), Some("me/fix"));
+        assert_eq!((upstream("a", config), upstream("b", config)), (None, None));
     }
 
     #[test]
