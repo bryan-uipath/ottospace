@@ -299,6 +299,7 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
+            owns: true,
             limits: true,
             full: false,
         };

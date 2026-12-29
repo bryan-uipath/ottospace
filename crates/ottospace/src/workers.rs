@@ -730,6 +730,7 @@ impl Workspace {
                             moves: hello.version >= ottospace_link::msg::MOVES,
                             limits: hello.version >= ottospace_link::msg::LIMITS,
                             gives: hello.version >= ottospace_link::msg::GIVES,
+                            owns: hello.version >= ottospace_link::msg::OWNS,
                         };
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
                         self.workers.jobs.hello(worker, rev, version);
@@ -1614,6 +1615,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         moves: false,
         limits: false,
         gives: false,
+        owns: false,
         full: false,
         host: p.host.clone(),
     }

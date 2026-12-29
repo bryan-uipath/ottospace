@@ -477,6 +477,7 @@ pub(super) mod tests {
             host: None,
             moves: true,
             gives: true,
+            owns: true,
             full: false,
         };
         m.update(Action::WorkerPaired { worker }.sent_by(Origin::User));

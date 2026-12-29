@@ -7440,6 +7440,7 @@ mod evidence;
 pub mod focus;
 pub mod inspector_pane;
 pub mod language;
+mod machine_room;
 pub mod pane_record;
 pub mod rail;
 pub mod rail_commits;
@@ -20495,6 +20496,7 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
+            owns: true,
             full: false,
             limits: false,
             host: None,

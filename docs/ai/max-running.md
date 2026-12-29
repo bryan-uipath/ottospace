@@ -20,6 +20,9 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
 - **Sent away**: Start on `<machine>` in the same menu (`start_there.rs`), the user's alone: it leaves the line.
 - **Offered before it waits**: the new-task box says the place it would have, and offers a machine (`box_waits.rs`), ⌃↵.
   It only offers: ↵ always waits here, and no line goes elsewhere by itself.
+- **Which machine**: the one with the most room (`machine_room.rs`): CPU or memory, whichever is higher, in tens,
+  then the fewest tasks at work. None at 70% or more, or at `workers.max_running_tasks` (by name).
+  Your own `%atlas` is not held to it yet.
 - One per runner at a time (`AT_ONCE`) is for timed starts: those for room neither wait for it nor take its place.
 - A timed start whose time finds no room becomes one for room, its arm with it: a restart does not miss it.
 - After a restart the agents to go on with count before their sessions are read.

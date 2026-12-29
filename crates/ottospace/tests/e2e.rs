@@ -41429,6 +41429,7 @@ impl Rig {
         c.env("FAKE_DIR", &self.fake).env("FAKE_FIXTURES", self.wdir.join("fixtures"));
         c.env("AGENTS_FAKES", crates.join("ottospace-agents/tests/fakes"));
         c.env("OTTOSPACE_SIGN_IN", self.fake.join("sign-in.json"));
+        c.env("OTTOSPACE_E2E_LOAD", "20");
         c
     }
 
@@ -41651,7 +41652,8 @@ fn a_new_task_with_no_room_here_starts_on_the_machine_its_box_offers() {
     let root = support::temp(&format!("ottospace-e2e-no-room-{}", std::process::id()));
     let bin = root.join("bin");
     fake_agents(&bin, &root.join("sessions"));
-    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    // Its turn never ends: at work there.
+    let turn = vec![rig_init(), rig_text("Hello from atlas.")];
     let env = [("OTTOSPACE_AGENTS_DIR", bin.to_str().unwrap())];
     let fixtures = [("turn1.jsonl", turn)];
     let rig = Rig::with_env("machines-no-room", &fixtures, json!({"workers": true}), "terminal", &env);
@@ -41688,6 +41690,13 @@ fn a_new_task_with_no_room_here_starts_on_the_machine_its_box_offers() {
     otto.user_key("ctrl-enter");
     let sent = otto.wait_for("it filed", |_| rig.tasks().get(3).cloned());
     assert!(sent["later"].is_null() && sent["machine"].is_u64(), "{sent}");
+    // At its own limit it is offered no more.
+    settings["workers"]["max_running_tasks"] = json!({"atlas": 1});
+    std::fs::write(&file, settings.to_string()).unwrap();
+    otto.user_key("cmd-n");
+    otto.user_key("m o r e space > a p p space");
+    let alone = |said: String| said.starts_with("↵ wait in line · ") && !said.contains("atlas");
+    otto.wait_for("no offer", |o| alone(says(o)).then_some(()));
 }
 
 /// A worker's conversation says its own account's usage limits in the status bar, the machine's name

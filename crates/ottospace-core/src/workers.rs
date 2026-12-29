@@ -239,6 +239,8 @@ pub struct Worker {
     pub moves: bool,
     /// It gives a job's work back.
     pub gives: bool,
+    /// Each of its tasks works in a worktree of its own, where the folder is a repository.
+    pub owns: bool,
     /// Its user gave agents all of it: a task may name no repository (`HOME_ALIAS`).
     pub full: bool,
 }
@@ -375,6 +377,7 @@ pub enum Said {
         offline_limit: u64,
         moves: bool,
         gives: bool,
+        owns: bool,
         limits: bool,
         /// Agents there may do anything (*Full access*).
         full: bool,
@@ -729,6 +732,7 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
+            owns: true,
             full: false,
             limits: false,
             host: None,

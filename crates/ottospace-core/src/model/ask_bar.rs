@@ -1726,8 +1726,11 @@ impl Model {
             _ => String::new(),
         };
         let repo = match decision {
-            // It works in the folder shared there, not a new worktree: said before the yes.
-            Decision::NewTask { machine: Some(machine), .. } => format!("{repo} on {machine}, in its checkout"),
+            // Where it works there, said before the yes: an older worker has only the folder shared.
+            Decision::NewTask { machine: Some(machine), .. } => {
+                let owns = self.workers.iter().any(|w| w.name == *machine && w.owns);
+                format!("{repo} on {machine}, in {}", if owns { "a worktree of its own" } else { "its checkout" })
+            }
             _ => repo,
         };
         let what = match shown.action {
@@ -1877,6 +1880,9 @@ impl Model {
             Step::Proposal { words, decision } => {
                 let to;
                 let (status, verb) = match decision {
+                    Decision::NewTask { .. } if bar.offered && !self.here_busy() && self.no_room() => {
+                        ("This Mac is at its limit. Start it on another?", "Start there")
+                    }
                     Decision::NewTask { .. } if bar.offered => {
                         ("This Mac is busy. Start it on another?", "Start there")
                     }
