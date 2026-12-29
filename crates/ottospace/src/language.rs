@@ -77,6 +77,8 @@ fn place(file: &str) -> Option<Place> {
 fn spot(answer: &serde_json::Value, utf16: bool) -> Option<Spot> {
     let (file, at) = definition(answer)?;
     let [line, column] = [at.line, at.character].map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    // As a viewer's: one through a link is of the same file.
+    let file = file.canonicalize().unwrap_or(file);
     Some(Spot { file: file.to_str()?.to_string(), line, column, utf16 })
 }
 

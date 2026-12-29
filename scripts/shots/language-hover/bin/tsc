@@ -22,7 +22,7 @@ sub answer {
     print 'Content-Length: ' . length($body) . "\r\n\r\n$body";
 }
 
-# The first `const` or `function` of that name in the folder of `$file`.
+# The first `const`, `function` or `type` of that name in the folder of `$file`.
 sub defined_at {
     my ($file, $word) = @_;
     my $dir = dirname($file) =~ s{^file://}{}r;

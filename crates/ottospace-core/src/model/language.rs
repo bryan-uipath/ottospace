@@ -8,9 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{Effect, Kind, Mode, Model, Origin, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::Stamp;
+use crate::edit;
 use crate::features::Feature;
 use crate::layout::Axis;
 use crate::viewer::{Lang, Viewer, lang_of};
+use crate::vim_places::place;
 
 pub(crate) const USERS_ALONE: &str = "only the user asks a language server, or turns one on";
 pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what a language server said";
@@ -71,15 +73,10 @@ pub struct Spot {
 
 impl Spot {
     fn byte(&self, buffer: &Buffer) -> usize {
-        let line = (self.line as usize).min(buffer.lines() - 1);
-        let (text, column) = (buffer.line(line), self.column as usize);
-        let mut units = 0;
-        let within = text.char_indices().find(|(at, c)| {
-            let here = if self.utf16 { units } else { *at };
-            units += c.len_utf16();
-            here >= column
-        });
-        buffer.snap(buffer.line_start(line) + within.map_or(text.len(), |(at, _)| at))
+        let (line, column) = (self.line as usize, self.column as usize);
+        let text = buffer.line(line);
+        let within = if self.utf16 { edit::byte_at(text, column) } else { column.min(text.len()) };
+        buffer.snap(buffer.line_start(line) + within)
     }
 }
 
@@ -172,7 +169,7 @@ pub(crate) struct Language {
     places: BTreeMap<String, Option<Option<Place>>>,
     /// The one used last first.
     servers: Vec<Server>,
-    /// The repositories whose server ended by itself: it starts again at the next hover there, never before.
+    /// The repositories whose server ended by itself: it starts again at the next question there, never before.
     ended: BTreeSet<String>,
     /// The viewer the user is in: its repository's server starts once the file is placed. Never a client's
     /// doing, or time's.
@@ -252,10 +249,8 @@ impl Model {
             Step::Hover => self.hover_ask(Want::Hover, effects),
             Step::Definition => self.hover_ask(Want::Definition, effects),
             Step::Back => {
-                if self.language_back()
-                    && let Some(came) = self.language.came.pop()
-                {
-                    self.spot_go(came.from, came.spot, effects);
+                if let Some(at) = self.way_back(false) {
+                    self.way_go(at, effects);
                 }
             }
             Step::TurnOn => {
@@ -292,8 +287,9 @@ impl Model {
                 let Some(hover) = self.language.hover.as_mut().filter(asked) else { return };
                 match said {
                     Ok(Some(spot)) => {
-                        let from = hover.pane;
-                        self.definition_go(from, spot, effects);
+                        if let Some(hover) = self.language.hover.take() {
+                            self.definition_go(hover, spot, effects);
+                        }
                     }
                     Ok(None) => hover.shows = Shows::Nothing,
                     Err(why) => hover.shows = Shows::Failed(why),
@@ -307,57 +303,84 @@ impl Model {
         self.features.on(Feature::Language) && self.viewer(pane).and_then(read).is_some()
     }
 
-    /// True if the user is in the viewer the last definition led to.
+    /// True if ⌃- goes back from a definition: the user is in a viewer one led to.
     pub fn language_back(&self) -> bool {
-        let last = self.language.came.last();
-        last.is_some_and(|came| self.keyboard_viewer() == Some(came.to.0) && self.types_file(came.to.0, &came.to.1))
+        self.way_back(false).is_some()
     }
 
-    /// Vim's ⌃O in viewer `pane`: back to the other file its definition was asked in, from the line it led to,
-    /// or with no jump left (`spent`).
-    pub(super) fn language_return(&mut self, pane: PaneId, spent: bool, effects: &mut Vec<Effect>) -> bool {
-        // Those within this file are vim's own jumps.
-        let within = |came: &Came| came.to.0 == pane && came.spot.file == came.to.1;
-        let kept = self.language.came.iter().rposition(|came| !within(came)).map_or(0, |at| at + 1);
-        let line = self.doc(pane).zip(self.viewer(pane).and_then(|view| view.caret.as_ref()));
-        let line = line.map(|(doc, caret)| doc.buffer.line_of(caret.head) as u32);
-        let last = kept.checked_sub(1).and_then(|at| self.language.came.get(at));
-        let back = last.is_some_and(|came| came.to.0 == pane && (spent || Some(came.to.2) == line));
-        if back {
-            self.language.came.truncate(kept);
-            self.language_step(Step::Back, effects);
+    /// The last definition that led to the viewer the user is in, from elsewhere than its caret; `across`: from
+    /// another file, those within one being vim's own jumps.
+    fn way_back(&self, across: bool) -> Option<usize> {
+        let here = self.keyboard_viewer()?;
+        let caret = self.caret_place(here);
+        let leads = |came: &Came| {
+            let within = came.spot.file == came.to.1;
+            came.to.0 == here
+                && self.on_file(here, &came.to.1)
+                && !(within && (across || caret == Some([came.spot.line, came.spot.column])))
+        };
+        self.language.came.iter().rposition(leads)
+    }
+
+    fn way_go(&mut self, at: usize, effects: &mut Vec<Effect>) {
+        let came = self.language.came.drain(at..).next();
+        if let Some(Came { from, spot, .. }) = came {
+            self.spot_go(from, spot, effects);
         }
-        back
     }
 
-    /// Viewer `pane` is on `file`, not its diff.
-    fn types_file(&self, pane: PaneId, file: &str) -> bool {
-        self.viewer(pane).is_some_and(|view| view.types() && view.file.as_deref() == Some(file))
+    /// Vim's ⌃O: back to the other file its definition was asked in, from the line it led to, or with no jump
+    /// left (`spent`).
+    pub(super) fn language_return(&mut self, spent: bool, effects: &mut Vec<Effect>) -> bool {
+        let line = self.keyboard_viewer().and_then(|pane| self.caret_place(pane)).map(|[line, _]| line);
+        // One gone to since within the file is vim's to undo first.
+        let back = self.way_back(spent).filter(|at| {
+            let came = &self.language.came[*at];
+            spent || came.spot.file != came.to.1 && line == Some(came.to.2)
+        });
+        back.map(|at| self.way_go(at, effects)).is_some()
     }
 
-    fn definition_go(&mut self, from: PaneId, to: Spot, effects: &mut Vec<Effect>) {
-        self.language.hover = None;
-        let at = self.viewer(from).and_then(|view| Some((view.file.clone()?, view.caret.as_ref()?.head)));
-        let Some((file, head)) = at else { return };
+    /// The line and byte of viewer `pane`'s caret.
+    fn caret_place(&self, pane: PaneId) -> Option<[u32; 2]> {
+        let head = self.viewer(pane)?.caret.as_ref()?.head;
+        Some(place(&self.doc(pane)?.buffer, head).map(|n| n as u32))
+    }
+
+    /// Viewer `pane` is on `file`, not its diff: read, or still to be.
+    fn on_file(&self, pane: PaneId, file: &str) -> bool {
+        self.viewer(pane).is_some_and(|view| match &view.file {
+            _ if view.diff => false,
+            Some(real) => real == file,
+            None => self.pane(pane).is_some_and(|open| open.kind == Kind::File { path: file.to_string() }),
+        })
+    }
+
+    fn definition_go(&mut self, Hover { pane: from, file, at, .. }: Hover, to: Spot, effects: &mut Vec<Effect>) {
         let Some(doc) = self.doc(from) else { return };
-        let line = doc.buffer.line_of(head);
-        let column = (head - doc.buffer.line_start(line)) as u32;
-        let spot = Spot { file, line: line as u32, column, utf16: false };
+        let [line, column] = place(&doc.buffer, at.1).map(|n| n as u32);
+        let spot = Spot { file, line, column, utf16: false };
         let (file, line) = (to.file.clone(), to.line);
         let Some(pane) = self.spot_go(from, to, effects) else { return };
-        let came = &mut self.language.came;
+        // Zen follows: the user asked, though the answer is a server's.
+        if let Some(zen) = self.zen.as_mut().filter(|zen| zen.pane == from) {
+            zen.pane = pane;
+        }
+        let mut came = std::mem::take(&mut self.language.came);
+        came.retain(|came| self.viewers.contains_key(&came.to.0));
         came.push(Came { from, spot, to: (pane, file, line) });
         if came.len() > WAYS {
             came.remove(0);
         }
+        self.language.came = came;
     }
 
     /// The keyboard and the caret to `spot`: in `pane` if it shows that file, else in a viewer of it in the
     /// same tab, else in one opened as a pane tab in the focused one's place.
     fn spot_go(&mut self, pane: PaneId, spot: Spot, effects: &mut Vec<Effect>) -> Option<PaneId> {
         let here = self.keyboard_viewer()?;
-        let near = |id: &PaneId| self.types_file(*id, &spot.file) && self.tab_of(*id) == self.tab_of(here);
-        let id = match [pane, here].into_iter().chain(self.viewers.keys().copied()).find(near) {
+        let near = |id: &PaneId| self.on_file(*id, &spot.file) && self.tab_of(*id) == self.tab_of(here);
+        let id = match std::iter::once(pane).chain(self.viewers.keys().copied()).find(near) {
             Some(id) => {
                 self.focus(id, effects);
                 id
@@ -372,21 +395,24 @@ impl Model {
         Some(id)
     }
 
-    /// The caret to where `spot_go` led, once that file is read. `from`: the viewer it is gone to from.
+    /// The caret to where `spot_go` led, once that file is read, unless the user is elsewhere by then. `from`:
+    /// the viewer it is gone to from.
     fn settle_spot(&mut self, from: Option<PaneId>, effects: &mut Vec<Effect>) {
         let Some((pane, spot)) = self.language.landing.take() else { return };
-        // Gone, or on another file.
-        let shows = self.pane(pane).is_some_and(|open| open.kind == Kind::File { path: spot.file.clone() });
-        if !shows && !self.types_file(pane, &spot.file) {
+        if self.keyboard_viewer() != Some(pane) || !self.on_file(pane, &spot.file) {
             return;
         }
-        if !self.types_file(pane, &spot.file) {
+        let read = self.viewer(pane).is_some_and(Viewer::types);
+        let Some(head) = self.doc(pane).filter(|_| read).map(|doc| spot.byte(&doc.buffer)) else {
             self.language.landing = Some((pane, spot));
             return;
+        };
+        // In one file it is vim's jump; ⌃O comes back from another by `language_return`.
+        match from == Some(pane) {
+            true => self.vim_goes(pane, Some(head)),
+            false => self.vim_escape(pane),
         }
-        let Some(head) = self.doc(pane).map(|doc| spot.byte(&doc.buffer)) else { return };
-        // In one file it is vim's jump; ⌃O comes back from another by `Step::Back`.
-        self.caret_go(pane, spot.line, head, from == Some(pane), effects);
+        self.caret_go(pane, spot.line, Some(head), effects);
     }
 
     /// Where viewer `pane` is.
@@ -395,7 +421,7 @@ impl Model {
         Some((self.doc(pane)?.revision(), view.caret.as_ref()?.head, view.top))
     }
 
-    /// Asks what the word at the caret is, brought into sight: `settle_language` takes it on from here.
+    /// Asks `want` of the word at the caret, brought into sight: `settle_language` takes it on from here.
     fn hover_ask(&mut self, want: Want, effects: &mut Vec<Effect>) {
         let Some(pane) = self.keyboard_editor() else { return };
         let clear = self.viewer_clear(pane);
@@ -424,12 +450,6 @@ impl Model {
             self.language.came.clear();
             self.language.landing = None;
             return;
-        }
-        if let Some((pane, _)) = &self.language.landing
-            && self.keyboard_viewer() != Some(*pane)
-        {
-            // The user is elsewhere: it opens as it was.
-            self.language.landing = None;
         }
         self.settle_spot(None, effects);
         let keyboard = self.keyboard_viewer();
@@ -876,9 +896,7 @@ mod tests {
 
     #[test]
     fn vims_gd_goes_and_ctrl_o_comes_back_across_files() {
-        let mut m = Model::default();
-        let set = r#"{"editor": {"vim": true, "language_servers": {"typescript": "/ts7/tsc"}}, "language_repos": ["/code/app"]}"#;
-        m.update(Action::SettingsRead { text: set.into(), written: false }.sent_by(Origin::System));
+        let mut m = vim(APP);
         let (a, b) = ("/code/app/a.ts", "/code/app/b.ts");
         let to = open(&mut m, b).0;
         let from = open(&mut m, a).0;
@@ -898,5 +916,85 @@ mod tests {
             key(&mut m, "ctrl-o", Origin::User);
             assert_eq!(head(&m), at);
         }
+    }
+
+    fn vim(repos: &str) -> Model {
+        let mut m = Model::default();
+        let set = format!(
+            r#"{{"editor": {{"vim": true, "language_servers": {{"typescript": "/ts7/tsc"}}}}, "language_repos": ["{repos}"]}}"#
+        );
+        m.update(Action::SettingsRead { text: set, written: false }.sent_by(Origin::System));
+        m
+    }
+
+    fn keys(m: &mut Model, keys: &str) {
+        keys.split(' ').for_each(|name| drop(key(m, name, Origin::User)));
+    }
+
+    #[test]
+    fn ctrl_o_takes_vims_jumps_first_and_survives_a_tab_closed() {
+        let mut m = vim(APP);
+        let [a, b, c] = ["a", "b", "c"].map(|name| format!("/code/app/{name}.ts"));
+        let [third, to, from] = [&c, &b, &a].map(|file| open(&mut m, file).0);
+        for file in [&a, &b, &c] {
+            placed(&mut m, file, APP, APP);
+        }
+        defined(&mut m, 1, &b, [1, 4]);
+        // To the same line, within `b`: vim's jump, undone first.
+        defined(&mut m, 2, &b, [1, 0]);
+        // In Visual nothing.
+        keys(&mut m, "v ctrl-o escape");
+        assert_eq!(head(&m), (to, 6));
+        keys(&mut m, "ctrl-o");
+        assert_eq!(head(&m), (to, 10));
+        // On to a third, which is closed.
+        defined(&mut m, 3, &c, [0, 0]);
+        m.update(Action::Close { pane: Some(third) });
+        m.update(Action::Focus { pane: to });
+        keys(&mut m, "ctrl-o");
+        assert_eq!(head(&m), (from, 0));
+        assert!(!m.language_back());
+    }
+
+    #[test]
+    fn a_definition_where_the_caret_is_leaves_no_way_back() {
+        let mut m = with(&[APP]);
+        let a = "/code/app/a.ts";
+        open(&mut m, a);
+        placed(&mut m, a, APP, APP);
+        defined(&mut m, 1, a, [0, 0]);
+        assert!(!m.language_back());
+    }
+
+    #[test]
+    fn a_file_still_read_is_gone_to_and_left_again() {
+        let mut m = with(&[APP]);
+        let (a, b) = ("/code/app/a.ts", "/code/app/b.ts");
+        let (from, _) = open(&mut m, a);
+        placed(&mut m, a, APP, APP);
+        defined(&mut m, 1, b, [1, 0]);
+        let to = m.keyboard_viewer().unwrap();
+        step(&mut m, Step::Back, Origin::User);
+        assert_eq!(head(&m), (from, 0));
+        // The same viewer, unread, not a second.
+        defined(&mut m, 2, b, [1, 0]);
+        assert_eq!((m.keyboard_viewer(), m.viewers.len()), (Some(to), 2));
+        m.update(
+            Action::ViewerRead { pane: to, path: b.into(), read: Read::Shown { lines: 2 } }.sent_by(Origin::System),
+        );
+        read_text(&mut m, to, b, "let a\nlet b\n", 1);
+        assert_eq!(head(&m), (to, 6));
+    }
+
+    #[test]
+    fn zen_goes_with_the_definition() {
+        let mut m = with(&[APP]);
+        let a = "/code/app/a.ts";
+        open(&mut m, a);
+        placed(&mut m, a, APP, APP);
+        m.update(Action::Zen);
+        defined(&mut m, 1, "/code/app/b.ts", [0, 0]);
+        let to = m.keyboard_viewer().unwrap();
+        assert_eq!((m.viewers.len(), m.drawn_panes()), (2, vec![to]));
     }
 }

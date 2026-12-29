@@ -178,7 +178,8 @@ impl Model {
             }
             (seen, _) => seen,
         };
-        if matches!(command, Command::Jump { back: true, .. }) && self.language_return(id, false, effects) {
+        let visual = self.viewer(id).and_then(|view| view.vim.as_ref()).is_some_and(|vim| vim.mode.visual());
+        if !visual && matches!(command, Command::Jump { back: true, .. }) && self.language_return(false, effects) {
             return;
         }
         let Some((view, doc)) = self.view_doc(id) else { return };
@@ -329,7 +330,7 @@ impl Model {
                 let to = vim.places.jump(place(buffer, was.head), back, count.unwrap_or(1).max(1) as usize);
                 let Some(to) = to else {
                     if back {
-                        self.language_return(id, true, effects);
+                        self.language_return(true, effects);
                     }
                     return;
                 };

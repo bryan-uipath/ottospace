@@ -125,7 +125,9 @@ fn path(address: &str) -> Option<PathBuf> {
     let mut parts = rest.split('%');
     bytes.extend(parts.next()?.bytes());
     for part in parts {
-        bytes.push(u8::from_str_radix(part.get(..2)?, 16).ok()?);
+        // Not a sign, which `from_str_radix` takes.
+        let code = part.get(..2).filter(|code| code.bytes().all(|b| b.is_ascii_hexdigit()))?;
+        bytes.push(u8::from_str_radix(code, 16).ok()?);
         bytes.extend(part[2..].bytes());
     }
     Some(PathBuf::from(String::from_utf8(bytes).ok()?))
@@ -504,7 +506,14 @@ mod tests {
         let one = at(&address(&file), 3);
         assert_eq!(found(one.clone()), Some((file.clone(), 3, 2)));
         assert_eq!(found(json!([one, at("file:///c.ts", 1)])), Some((file, 3, 2)));
-        for none in [json!([]), Value::Null, at("untitled:a", 1), at("file://host/a", 1), at("file:///%é", 1)] {
+        for none in [
+            json!([]),
+            Value::Null,
+            at("untitled:a", 1),
+            at("file://host/a", 1),
+            at("file:///%é", 1),
+            at("file:///%+A", 1),
+        ] {
             assert_eq!(found(none.clone()), None, "{none}");
         }
     }

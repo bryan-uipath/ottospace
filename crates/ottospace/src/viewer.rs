@@ -2243,6 +2243,8 @@ impl Workspace {
     /// ⌘-click in viewer `id`: to where that word is defined, if a server may be asked.
     fn definition_click(&mut self, id: PaneId, line: usize, column: u32, window: &Window, cx: &mut Context<Self>) {
         if self.model.language_reads(id) {
+            // The pane's own click focuses it after this one's: too late to ask there.
+            self.dispatch(Action::Focus { pane: id }, self.input, window, cx);
             self.viewer_point(id, line, column, Pointer::Down { clicks: 1, shift: false }, window, cx);
             self.viewer_point(id, line, column, Pointer::Up, window, cx);
             let step = ottospace_core::model::language::Step::Definition;

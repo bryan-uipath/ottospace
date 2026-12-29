@@ -33506,7 +33506,8 @@ fn a_words_definition_is_gone_to_and_back_from() {
     otto.wait_for("the caret at `sail`", |o| (caret(o) == (2, Some(21))).then_some(()));
     otto.user_key("ctrl--");
     assert_eq!(caret(&otto), (2, Some(0)));
-    // A ⌘-click on `tide`, in another file, far down it.
+    // A ⌘-click on `tide`, in another file, far down it; the keyboard in the terminal beside.
+    otto.call(json!({"cmd": "focus", "pane": 1}));
     let drawn = otto.drawn();
     let (lines, first) = (rect(&drawn["viewers"]["2"]["lines_rect"]), rect(&drawn["viewers"]["2"]["caret_rect"]));
     assert!(first[0] > lines[0]);
