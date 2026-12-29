@@ -5,6 +5,7 @@
 
 mod commits;
 mod here;
+pub(crate) use here::{CHANGES_KEY, CODE_KEY};
 pub(crate) mod links;
 mod local;
 mod panel;
@@ -310,7 +311,8 @@ pub(crate) struct SideRail {
     keys: Option<Option<i32>>,
     /// The box is to take the keyboard: it opened, or was clicked.
     take: bool,
-    /// The diff has the keyboard, taken from this app, as `keys`; and it is to take it: it was clicked.
+    /// The diff has the keyboard, taken from this app, as `keys`; and it is to take it, whoever
+    /// is in front: it was clicked, or ⌃⌘C pressed.
     diff_keys: Option<Option<i32>>,
     diff_take: bool,
     /// The code view was clicked, no matter where: it is to take it, unless ottospace is in front.
@@ -1203,6 +1205,14 @@ impl Workspace {
 
     /// The rail's diff or a file of it was clicked: it has the keyboard, without bringing ottospace forward.
     pub(super) fn rail_take(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.model.rail_rows_came() {
+            self.rail_step(Step::Rows { on: false }, window, cx);
+        }
+        self.rail_window_take(window, cx);
+    }
+
+    /// The code view gets the keyboard: its own window at the next tick.
+    fn rail_window_take(&mut self, window: &Window, cx: &mut Context<Self>) {
         let here = self.model.code_here();
         if test_run() || here {
             self.dispatch(Action::SideRail(Act::Review(Step::Keys { on: true })), Origin::System, window, cx);
@@ -1223,14 +1233,16 @@ impl Workspace {
         // SAFETY: GPUI's own view of a live window, on the main thread.
         let is_key = |view| unsafe { ottospace_mac::window::is_key(view) };
         let mut has = view.is_some_and(is_key);
-        let (takes, gives) =
-            (std::mem::take(&mut self.side_rail.diff_take), std::mem::take(&mut self.side_rail.diff_give));
+        let gives = std::mem::take(&mut self.side_rail.diff_give);
         let open = self.model.rail_diff().is_some();
         let closed = std::mem::replace(&mut self.side_rail.diff_was, open) && !open;
-        // A click anywhere in it from another app: for ⌘;, though no diff is open. Waits for its window to open.
+        // Both wait for its window to open. A click anywhere in it from another app: for ⌘;, though no diff is open.
+        let asked = view.is_some() && std::mem::take(&mut self.side_rail.diff_take);
         let clicked = view.is_some() && std::mem::take(&mut self.side_rail.code_take);
-        self.side_rail.code_take &= self.model.side_rail().is_some_and(|rail| rail.code);
-        let takes = takes && open || clicked && !ottospace_front();
+        let shown = self.model.side_rail().is_some_and(|rail| rail.code);
+        self.side_rail.code_take &= shown;
+        self.side_rail.diff_take &= shown;
+        let takes = asked || clicked && !ottospace_front();
         // A click may have made it the key window by itself: the app before it is still in front.
         if let Some(view) = view.filter(|_| takes && (!has || self.side_rail.diff_keys.is_none())) {
             // SAFETY: as above.
@@ -1239,8 +1251,8 @@ impl Workspace {
             self.side_rail.float_keys = None;
             has = true;
         }
-        // Esc, or its diff gone; or a click made it the key window by itself.
-        if has && (gives || closed || !open && self.side_rail.diff_keys.is_none()) {
+        // Esc, or its diff gone, not opened from its files; or a click made it the key window by itself.
+        if has && (gives || closed && !self.model.rail_rows_came() || !open && self.side_rail.diff_keys.is_none()) {
             return self.rail_give(view, window, cx);
         }
         // Another app has it for now: a comment half typed waits for the user to come back.
@@ -1252,8 +1264,10 @@ impl Workspace {
             // Closed with it: back to the app before, if that is in front still.
             self.keys_back(None, from);
         }
-        if self.model.rail_keys() != (has && open) {
-            self.rail_keys_told(has && open, window, cx);
+        if self.model.rail_window_keys() != has {
+            self.rail_keys_told(has, window, cx);
+            // Its row was nobody's before.
+            self.rail_row_shown();
         }
     }
 
@@ -1356,6 +1370,11 @@ impl Workspace {
         if menu && plain && self.row_menu_key(&event.keystroke.key, window, cx) {
             return;
         }
+        if self.rail_rows_key(&event.keystroke, event.is_held, window, cx)
+            || self.rail_escape_key(&event.keystroke, event.is_held, window, cx)
+        {
+            return cx.stop_propagation();
+        }
         let field = self.rail_field_keys();
         if field == Some(true) {
             return self.mark_key(event, window, cx);
@@ -1376,6 +1395,11 @@ impl Workspace {
             return self.toggle_sneak(window, cx);
         }
         self.shortcut_leaves_sneak(keystroke, window, cx);
+        // Pressed there, it closes.
+        let is = |own: gpui::Keystroke| own.modifiers == keystroke.modifiers && own.key == keystroke.key;
+        if [CODE_KEY, CHANGES_KEY].iter().any(|key| gpui::Keystroke::parse(key).is_ok_and(is)) {
+            return self.code_key(window, cx);
+        }
         let Some(field) = self.rail_field_keys() else { return };
         let alone = keystroke.modifiers == gpui::Modifiers::command();
         match keystroke.key.as_str() {

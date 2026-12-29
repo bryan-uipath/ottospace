@@ -609,6 +609,8 @@ impl Workspace {
             let (answer, given) = routed.await;
             drop(looks);
             let _ = this.update_in(cx, |this, window, cx| {
+                // What runs now: one that does comes forward with no yes.
+                this.tell_installed();
                 this.dispatch(Action::AskBarRouted { id, answer, given }, Origin::System, window, cx);
                 cx.notify();
             });

@@ -1058,6 +1058,10 @@ pub enum Request {
         #[serde(default, rename = "as")]
         by: Option<By>,
     },
+    /// For tests (`test_refusal`): ottospace's window in front, or another app (a test run's never is).
+    AskFront {
+        front: bool,
+    },
     /// For tests (`test_refusal`): modifier changes, as the listener for ⌘⌘ would see them in
     /// another app (`double_cmd::Flags`); a double tap says anything (Ask, `SayToggle`)
     /// (`counts.double_cmds`). Refused outside a test run: only the user's own ⌘⌘ opens Ask.
@@ -1509,6 +1513,7 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::ZoomPress { .. }
         | Request::Pinch { .. }
         | Request::ModifierFlags { .. }
+        | Request::AskFront { .. }
         | Request::OptionKey { .. }
         | Request::InputMethod { .. }
         | Request::DisplayChange
@@ -1621,6 +1626,9 @@ pub fn test_refusal(request: &Request, e2e: bool) -> Option<&'static str> {
             Some("zoom_press is for tests (OTTOSPACE_E2E): only the user's green button fills the display")
         }
         Request::Pinch { .. } => Some("pinch is for tests (OTTOSPACE_E2E): only the user's trackpad pinches"),
+        Request::AskFront { .. } => {
+            Some("ask_front is for tests (OTTOSPACE_E2E): only Taloplex sees which app is in front")
+        }
         Request::ModifierFlags { .. } => {
             Some("modifier_flags is for tests (OTTOSPACE_E2E): only the user's own ⌘⌘ opens Ask")
         }

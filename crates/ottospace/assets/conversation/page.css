@@ -144,7 +144,6 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .offerline a { cursor: pointer; color: var(--muted); }
 .offerline a:hover { text-decoration: underline; }
 .offerline a.again { color: var(--brand-hi); }
-.offerline .unread { margin-left: auto; font: 11px var(--mono); color: var(--subtle); cursor: default; }
 /* The brief's slot, in flow: opened, it takes room from the transcript, never covers it. */
 .briefslot { margin: 0 12px 8px; min-height: 32px; }
 .briefslot > .brief { margin: 0; max-height: 40vh; overflow-y: auto; }
@@ -203,7 +202,6 @@ body.still .shimmer { animation: none; color: var(--fg-2); }
 .say img.pic { display: block; border-radius: 6px; cursor: zoom-in; margin: 4px 0 8px; }
 body.still .caret, body.still .led.run { animation: none; }
 .field .caret.hide { visibility: hidden; width: 0; margin: 0; }
-.offerline .kinds { flex-basis: 100%; white-space: pre-line; text-align: right; font-size: 11px; color: var(--muted); }
 .queue .rows { max-height: 30vh; overflow-y: auto; }
 .images .img .thumb { width: 16px; height: 16px; border-radius: 3px; object-fit: cover; }
 /* The task header (mockup §7): its own place above the transcript; the matrix's hover over it. */

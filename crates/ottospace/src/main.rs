@@ -1135,6 +1135,8 @@ actions!(
     ottospace,
     [TalkFocus, TalkToggle, TalkWide, SidebarToggle, SidebarPin, TalkGo, StopAgent, EditMessage, DialToggle]
 );
+// ⌘L on a web page: its address.
+actions!(ottospace, [AddressKey]);
 // A tab of no task, and the tab on show taken out of its task or moved to another.
 actions!(ottospace, [MoveTabToTask]);
 // App menu.
@@ -1234,11 +1236,13 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-i", NewIdeaBelow, None),
         KeyBinding::new("cmd-ctrl-i", NewIdeaWorkspace, None),
         KeyBinding::new("cmd-l", TalkFocus, None),
+        // Bound last, so asked first: a focused page's address, else `TalkFocus` (whose key the menu shows).
+        KeyBinding::new("cmd-l", AddressKey, None),
         KeyBinding::new("cmd-shift-r", TalkToggle, None),
         KeyBinding::new("cmd-alt-r", TalkWide, None),
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
-        KeyBinding::new("cmd-shift-g", crate::commands::ShowChanges, None),
-        KeyBinding::new("cmd-ctrl-c", crate::commands::ShowCode, None),
+        KeyBinding::new(crate::side_rail::CHANGES_KEY, crate::commands::ShowChanges, None),
+        KeyBinding::new(crate::side_rail::CODE_KEY, crate::commands::ShowCode, None),
         KeyBinding::new("cmd-enter", TalkGo, None),
         KeyBinding::new("cmd-shift-a", DialToggle, None),
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
@@ -5825,6 +5829,10 @@ impl Workspace {
                     }
                     None
                 }
+                Request::AskFront { front } => {
+                    self.dispatch(Action::AskFront { front }, Origin::System, window, cx);
+                    None
+                }
                 // A test run only: modifier changes, as the user's in another app.
                 Request::ModifierFlags { changes } => {
                     self.modifier_changes(changes, window, cx);
@@ -8032,7 +8040,13 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
-        // The rail's diff has its keys from its own window; in a test run there is but this one.
+        // The code view's files and its diff have their keys from its own window; in a test run there is but this one.
+        if ask_panel::test_run()
+            && (self.rail_rows_key(&event.keystroke, event.is_held, window, cx)
+                || self.rail_escape_key(&event.keystroke, event.is_held, window, cx))
+        {
+            return cx.stop_propagation();
+        }
         let elsewhere =
             !ask_panel::test_run() && self.model.keyboard_viewer() == Some(ottospace_core::model::rail_review::RAIL);
         if self.model.keyboard_viewer().is_some() && !elsewhere && self.viewer_key(event, window, cx) {
@@ -13265,6 +13279,10 @@ impl Workspace {
             }))
             .on_action(cx.listener(|this, _: &SneakMode, window, cx| this.toggle_sneak(window, cx)))
             .on_action(cx.listener(|this, _: &NewTask, window, cx| this.new_task(window, cx)))
+            .on_action(cx.listener(|this, _: &AddressKey, window, cx| match this.model.address_key(this.input) {
+                Some(action) => drop(this.dispatch(action, this.input, window, cx)),
+                None => cx.propagate(),
+            }))
             .on_action(cx.listener(|this, _: &TalkFocus, window, cx| {
                 let on = !this.model.talk.as_ref().is_some_and(|talk| talk.keys);
                 this.dispatch(Action::TalkKeys { on }, this.input, window, cx);
