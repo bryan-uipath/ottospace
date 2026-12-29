@@ -1365,12 +1365,14 @@ impl Workspace {
     }
 
     /// A dot before the first message for what ottospace added to the agent's run beside the
-    /// user's words (`agents::Added`); a click lists it. Nothing of the list is built while shut.
+    /// user's words (`agents::Added`); a click lists it, at most `room` points tall. Nothing of the list is
+    /// built while shut.
     pub(crate) fn context_dot(
         &self,
         subject: &Subject,
         key: &str,
         added: &agents::Added,
+        room: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
@@ -1419,12 +1421,18 @@ impl Workspace {
             let routine = added
                 .authoring
                 .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
-            // No taller than this: past it the list scrolls, and never covers the message box.
-            let rows = div().id("chat-context-list").relative().w_full().min_w_0().max_h(px(240.)).overflow_y_scroll();
-            let rows = rows.child(self.controls.mark(format!("chat-context-list:{key}")));
+            // Past its room it scrolls: it never covers the message box.
+            let rows = div().id("chat-context-rows").max_h(px(room.clamp(0., 240.))).overflow_y_scroll();
             let rows = rows.flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
-            rows.children(brief).children(skills).children(folder).children(routine)
+            let rows = rows.children(brief).children(skills).children(folder).children(routine);
+            let id = format!("chat-context-list:{key}");
+            // Marked only in a test run: a mark is a sneak target, and the list does nothing.
+            let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
+            let list = div().relative().child(self.bars.area(&id, rows, theme::BACKGROUND));
+            list.when(test_run, |d| d.child(self.controls.mark(id)))
         });
+        // The dot as wide as its words: the strip beside it opens nothing.
+        let dot = div().flex().child(dot);
         div().w_full().min_w_0().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
     }
 
@@ -1506,8 +1514,11 @@ impl Workspace {
             });
             let watching = watching(cx);
             let drilled = chat.drilled().is_some() || self.chat_page_heads(subject);
-            let context =
-                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            let context = chat
+                .added
+                .as_ref()
+                .filter(|_| !drilled)
+                .map(|added| self.context_dot(subject, &key, added, f32::MAX, cx));
             return div()
                 .relative()
                 .flex_1()
