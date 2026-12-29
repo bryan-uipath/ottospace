@@ -223,6 +223,16 @@ impl Pr {
         Summary { number: self.number, draft: self.is_draft, look, checks, failed, review, merge }
     }
 
+    /// Its checks in a word beside a change that is read; none to say, or not read: nothing.
+    pub fn checks_word(&self) -> Option<&'static str> {
+        match self.summary().checks {
+            Checks::NotRead | Checks::None => None,
+            Checks::Passing => Some("passing"),
+            Checks::Running => Some("running"),
+            Checks::Failing => Some("failing"),
+        }
+    }
+
     /// The hover card's lines, cleaned and cut short: title, `Draft → main`, checks, review, merge.
     pub fn card(&self) -> Card {
         let s = self.summary();
@@ -664,6 +674,8 @@ mod tests {
         assert_eq!(open[1].summary().look, Look::Failing);
         let said: Vec<String> = open.iter().map(|pr| pr.card().checks).collect();
         assert_eq!(said, ["none", "failing: ci", "not read", "not read"]);
+        let words: Vec<_> = open.iter().map(Pr::checks_word).collect();
+        assert_eq!(words, [None, Some("failing"), None, None], "nothing said of those not read");
         let unread = open[2].summary();
         assert_eq!((unread.checks, unread.review, unread.look), (Checks::NotRead, Review::NotRead, Look::Open));
     }

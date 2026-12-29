@@ -25,7 +25,10 @@ impl Model {
             Some(Kind::Conversation { subject }) if Some(subject) != shown => Some((id, subject.clone())),
             _ => None,
         };
-        self.shown_panes().into_iter().filter_map(kept).collect()
+        let mut on_show = self.shown_panes();
+        // On the side rail's display, whatever workspace is in front.
+        on_show.extend(self.stage().filter(|pane| !on_show.contains(pane)));
+        on_show.into_iter().filter_map(kept).collect()
     }
 
     /// The kept conversations in Terminal view (`talks_kept`), each read from its session's file to

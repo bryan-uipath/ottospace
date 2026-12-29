@@ -1,7 +1,9 @@
 //! The Machines section (`workers` flag; `docs/ai/remote-workers/plan.md` §7): paired worker
 //! machines, remote UIs and trusted networks, drawn from the model. Its controls are the user's.
 
-use gpui::{Context, IntoElement, MouseButton, ParentElement, SharedString, Styled, div, prelude::*, px};
+use gpui::{
+    AnyView, Context, IntoElement, MouseButton, ParentElement, SharedString, Styled, Window, div, prelude::*, px,
+};
 use ottospace_core::hosts::{Ask, HostId, Login, Vars, VarsDo};
 use ottospace_core::load::{cores_text, ram_text};
 use ottospace_core::row_menu::MenuOf;
@@ -12,7 +14,7 @@ use ottospace_worker_core::policy::folds;
 
 use crate::look::rgb;
 use crate::skills::sub_heading;
-use crate::{Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well};
+use crate::{Tooltip, Workspace, cut_text, now_ms, row_meta, sidebar_row, ui, well, words};
 
 use ottospace_link::code::{GROUP as CODE_GROUP, LEN as CODE_LEN};
 
@@ -68,6 +70,14 @@ const TREES_EACH: usize = 1_000;
 /// A muted line under a heading: what is there when nothing is.
 fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED)).child(text.into()).into_any_element()
+}
+
+/// Where what is under a machine's name starts: past its chevron.
+const UNDER_NAME: f32 = 18.;
+
+/// A line under a repository in a machine's Repos: where its worktrees' names start.
+fn deep(line: gpui::AnyElement) -> gpui::AnyElement {
+    div().pl(px(2. * ui::NEST + UNDER_NAME)).child(line).into_any_element()
 }
 
 /// Why something failed, under its row or heading.
@@ -696,18 +706,11 @@ impl Workspace {
             (None, false) if signing.is_some() => None,
             (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
             (None, false) => match (worker, unfit) {
-                (Some(w), _) if login == Some(Login::GitHub) => Some(format!(
-                    "A task tagged %{} runs there. Sign in to GitHub for your private repositories: \
-                     tasks there can then use it as you.",
-                    w.name
-                )),
-                (Some(w), _) if w.full => Some(format!(
-                    "Full access: a task tagged %{} runs there unasked, in its home folder or a repository.",
-                    w.name
-                )),
-                (Some(w), _) => Some(format!("A task tagged %{} runs there.", w.name)),
-                // Its state says it already.
-                (None, Some("not running")) => None,
+                (Some(_), _) if login == Some(Login::GitHub) => Some(
+                    "Sign in to GitHub for your private repositories: tasks there can then use it as you.".to_string(),
+                ),
+                // Its row's tooltip, or its state, says it.
+                (Some(_), _) | (None, Some("not running")) => None,
                 (None, unfit) => unfit.map(str::to_string),
             },
         };
@@ -727,14 +730,10 @@ impl Workspace {
         if free && hosts.cloning.as_ref() == Some(id) {
             rows.extend(self.render_clones(id, cx));
         }
-        let mut acts = Vec::from_iter(worker.and_then(|w| self.new_task_button(w.id, cx)));
+        let mut acts = Vec::new();
         if signing.is_some_and(|s| s.code.is_some()) {
             acts.push(button("host-code", ghost_label("Copy code"), Action::HostSignHelp { copy: true }, cx));
             acts.push(button("host-page", ghost_label("Open GitHub"), Action::HostSignHelp { copy: false }, cx));
-        }
-        if self.model.host_adds(id) {
-            let clone = Action::HostClone { host: id.clone() };
-            acts.push(button("host-clone", ghost_label("+ Add repo…"), clone, cx));
         }
         // One an older ottospace installed lacks what these need.
         if worker.is_some_and(|w| w.older()) && self.model.host_may(&connect) {
@@ -856,28 +855,46 @@ impl Workspace {
         rows
     }
 
-    /// Machine `at`'s Repos: a box that opens to the repositories a task can work in there, each opening to its
-    /// worktrees. None: it shares none. One paired by hand shares any folder.
-    fn render_shared(&self, worker: &Worker, at: usize, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// Machine `at`'s Repos: a heading that opens to the repositories a task can work in there, each opening to
+    /// its worktrees. Empty: it shares none, and takes none. One paired by hand shares any folder.
+    /// `host`: its provider's machine and that one's place among them, which number its + as its other controls.
+    fn render_shared(
+        &self,
+        worker: &Worker,
+        at: usize,
+        host: Option<(&HostId, usize)>,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::AnyElement> {
         let id = worker.id;
         let repos = self.model.machine_repos(id);
-        // One no tag can name is only counted till its worktrees are read: the box still opens.
-        if repos.is_empty() && worker.folders == 0 {
-            return None;
+        let adds = host.filter(|(host, _)| self.model.host_adds(host));
+        // One no tag can name is only counted till its worktrees are read: the heading still opens.
+        if repos.is_empty() && worker.folders == 0 && adds.is_none() {
+            return Vec::new();
         }
         let trees = self.model.trees.get(&id);
         let list = trees.and_then(|t| t.list.as_deref());
         let open = self.model.repos_open(id, None);
         let what = if worker.host.is_some() { "Repos" } else { "Folders" };
         let total = repos.len().max(worker.folders);
-        let mut rows = vec![self.repos_fold_row("machine-repos", at, (what, Some(total)), (id, None), open, cx)];
         let more = total - repos.len();
+        let head = self.repos_fold_row("machine-repos", at, (what, Some(total)), (id, None), open, cx);
+        let add = adds.map(|(host, nth)| {
+            let host = host.clone();
+            let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                drop(this.dispatch(Action::HostClone { host: host.clone() }, this.input, window, cx));
+            };
+            let icon = self.icon_word(format!("host-clone:{nth}"), ("icons/plus.svg", "Add repo…"), click, cx);
+            words::words("machine-repos", self.model.sneak.is_some()).top_0().bottom_0().items_center().child(icon)
+        });
+        let head = ui::nested(head, 1).group("machine-repos").children(add);
+        let mut rows = vec![head.into_any_element()];
         for (n, repo) in repos.into_iter().enumerate().filter(|_| open) {
             let count = list.map(|list| list.iter().filter(|t| t.alias == repo).count());
             let shown = self.model.repos_open(id, Some(&repo));
             let nth = at * TREES_EACH + n;
             let head = self.repos_fold_row("machine-repo", nth, (&repo, count), (id, Some(repo.clone())), shown, cx);
-            rows.push(div().pl_3().child(head).into_any_element());
+            rows.push(ui::nested(head, 2).into_any_element());
             if shown {
                 let none = match (list, trees.is_some_and(|t| t.reading)) {
                     (Some(_), _) => "No worktrees.",
@@ -885,22 +902,21 @@ impl Workspace {
                     (None, false) if worker.link == ottospace_core::workers::Link::Up => "Not read.",
                     (None, false) => "Its worktrees are listed once it is connected.",
                 };
-                let mut under = self.render_trees(id, at, &repo, cx);
+                let under = self.render_trees(id, at, &repo, cx);
                 if under.is_empty() {
-                    under.push(hint(none));
+                    rows.push(deep(hint(none)));
                 }
-                rows.push(div().pl(px(30.)).children(under).into_any_element());
+                rows.extend(under);
             }
         }
         if open {
-            rows.extend((more > 0).then(|| div().pl_3().child(hint(format!("+ {more} more"))).into_any_element()));
-            rows.extend(trees.and_then(|t| t.why.as_deref()).map(failed));
+            rows.extend((more > 0).then(|| deep(hint(format!("+ {more} more")))));
+            rows.extend(trees.and_then(|t| t.why.as_deref()).map(|why| deep(failed(why))));
         }
-        let frame = div().rounded(px(theme::RADIUS_SM)).border_1().border_color(rgb(theme::BORDER)).children(rows);
-        Some(div().px_2().py_1().child(frame).into_any_element())
+        rows
     }
 
-    /// A row of a machine's Repos: `name · count`; a click opens or closes it.
+    /// A heading of a machine's Repos: `name · count`; a click opens or closes it.
     fn repos_fold_row(
         &self,
         kind: &'static str,
@@ -909,13 +925,12 @@ impl Workspace {
         (worker, repo): (WorkerId, Option<String>),
         open: bool,
         cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    ) -> gpui::Stateful<gpui::Div> {
         ui::section_heading((kind, nth), open, name.to_string(), count, None, ui::State::Rest)
             .child(self.controls.mark(format!("{kind}:{nth}")))
             .on_click(cx.listener(move |this, _, window, cx| {
                 drop(this.dispatch(Action::MachineRepos { worker, repo: repo.clone() }, this.input, window, cx));
             }))
-            .into_any_element()
     }
 
     /// What a click on the repository numbered `nth` does (`render_shared`).
@@ -935,15 +950,30 @@ impl Workspace {
             let asked = self.model.tree_asked(worker) == Some((&tree.alias, &tree.name));
             let ask = Ask::Tree(worker, tree.alias.clone(), tree.name.clone());
             let button = |kind, look, action, cx: &mut Context<Self>| self.machine_act(kind, nth, look, action, cx);
-            let line = div().flex().items_center().gap_2().px_2().min_h(px(22.)).text_xs();
-            let line = line.child(cut_text(tree.title().to_string()).flex_1());
             let may = !asked && self.model.tree_may_go(worker, &tree.alias, &tree.name);
             let more = Action::HostAsk { ask: Some(ask.clone()) };
-            let more = may.then(|| button("tree-ask", ghost_label("Remove…"), more, cx));
-            rows.push(line.children(more).into_any_element());
-            rows.push(hint(self.model.tree_words(worker, tree)));
+            let remove = may.then(|| {
+                let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                    drop(this.dispatch(more.clone(), this.input, window, cx));
+                };
+                let word = self.word(format!("tree-ask:{nth}"), ("Remove…", "Removes this folder there"), click, cx);
+                words::words("machine-tree", self.model.sneak.is_some()).top_0().bottom_0().items_center().child(word)
+            });
+            let says = self.model.tree_words(worker, tree);
+            let tip = SharedString::from(format!("{} · {says}", tree.title()));
+            // As a checkout's in Repos: its dot (lit while an agent is in it), its branch, one fact.
+            let row = sidebar_row(("machine-tree", nth), false)
+                .group("machine-tree")
+                .cursor_default()
+                .child(crate::home::dot(if tree.busy { theme::RUNNING } else { theme::BORDER_STRONG }))
+                .child(cut_text(tree.title().to_string()).flex_1())
+                // Cut before the branch is: the tooltip has it whole.
+                .child(cut_text(says).max_w(gpui::relative(0.5)).text_xs().text_color(rgb(theme::MUTED)))
+                .children(remove)
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))));
+            rows.push(ui::nested(row, 2).into_any_element());
             if asked {
-                rows.push(hint(tree.goes()));
+                rows.push(deep(hint(tree.goes())));
                 let keep = button("tree-keep", ghost_label("Keep"), Action::HostAsk { ask: None }, cx);
                 let yes = ui::Button::Danger("Remove".into());
                 let yes = button("tree-remove", yes, Action::HostDo { ask }, cx);
@@ -961,16 +991,14 @@ impl Workspace {
         Some(Ask::Tree(worker, tree.alias.clone(), tree.name.clone()))
     }
 
-    /// A paired machine's + New task: the box with it picked. None while it is being deleted.
-    fn new_task_button(&self, worker: WorkerId, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let at = self.model.workers.iter().position(|w| w.id == worker && self.model.takes_new_task(worker))?;
-        let button = ui::button(("machine-task", at), ghost_label("+ New task"), ui::State::Rest)
-            .child(self.controls.mark(format!("machine-task:{at}")))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.machine_new_task(worker, window, cx);
-            }));
-        Some(button.into_any_element())
+    /// Machine `at`'s +, on hover: the new-task box with it picked.
+    fn new_task_button(&self, worker: WorkerId, at: usize, cx: &mut Context<Self>) -> gpui::Div {
+        let click = move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+            this.machine_new_task(worker, window, cx);
+        };
+        let icon = self.icon_word(format!("machine-task:{at}"), ("icons/plus.svg", "New task here"), click, cx);
+        // Left of ⋯, as a repository's are of its →.
+        words::words("machine", self.model.sneak.is_some()).right(px(28.)).top_0().bottom_0().items_center().child(icon)
     }
 
     /// A machine row's button: its act alone, never the row's click too.
@@ -995,7 +1023,7 @@ impl Workspace {
     pub(crate) fn render_machines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
         let workers = &self.model.workers;
-        let mut rows: Vec<gpui::AnyElement> = Vec::new();
+        let mut machines: Vec<gpui::AnyElement> = Vec::new();
         let hosted = self.model.host_rows();
         for (at, worker) in workers.iter().enumerate() {
             let id = worker.id;
@@ -1024,21 +1052,28 @@ impl Workspace {
                 asks = !parts.ends.is_empty();
                 parts.ends.into_iter().chain(parts.dots).collect()
             } else {
-                let act = self.new_task_button(id, cx);
-                under.push(div().flex().justify_end().px_2().pb_1().children(act).into_any_element());
                 let dots = self.row_dots(("machine-more", at), format!("machine-more:{at}"), menu.clone(), cx);
                 vec![dots.into_any_element()]
             };
-            // A click opens its tasks under it, or closes them.
+            // A click opens all of it under it, or closes it: a heading, as a repository's name in Repos.
             let open = self.model.machines_open.contains(&id);
+            let tip = SharedString::from(match worker.full {
+                true => format!("{} · full access: a task tagged %{0} runs there unasked", worker.name),
+                false => format!("{} · a task tagged %{0} runs there", worker.name),
+            });
+            let new = (!asks && self.model.takes_new_task(id)).then(|| self.new_task_button(id, at, cx));
             let row = sidebar_row(("machine", at), false)
+                .group("machine")
+                .when(at > 0, |d| d.mt_1())
                 .child(self.controls.mark(format!("machine:{at}")))
-                .child(ui::fold_mark(open).text_color(rgb(theme::MUTED)))
+                .child(ui::fold_cell(open))
                 .child(crate::home::dot(state_colour(worker, now)))
                 .child(cut_text(worker.name.clone()).flex_1())
                 // Confirming, the state gives way so the name and both buttons fit.
                 .when(!asks, |r| r.child(row_meta(state_text(worker, now))))
                 .children(ends)
+                .children(new)
+                .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
@@ -1049,10 +1084,14 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     drop(this.dispatch(Action::MachineOpen { worker: id }, this.input, window, cx));
                 }));
-            rows.push(row.into_any_element());
-            rows.push(hint(detail_line(worker, now)));
-            rows.extend(load_line(worker));
-            rows.extend(self.render_shared(worker, at, cx));
+            machines.push(row.into_any_element());
+            // Closed: only what is wrong, asked or under way, and its tasks counted.
+            let mut rows: Vec<gpui::AnyElement> = Vec::new();
+            let up = worker.link == ottospace_core::workers::Link::Up;
+            if open || worker.lease_left(now).is_some() || (up && worker.folders == 0) {
+                rows.push(hint(detail_line(worker, now)));
+            }
+            rows.extend(load_line(worker).filter(|_| open));
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
             let port = self.model.workers_reach.port();
@@ -1069,16 +1108,24 @@ impl Workspace {
             let status = down.and_then(|h| self.model.hosts.find(h)).filter(|h| !h.ready);
             rows.extend(status.map(|h| hint(format!("Its provider says: {}.", h.status))));
             rows.extend(under);
+            let tasks = if open { self.model.tasks_there(id, now) } else { Vec::new() };
+            if !open {
+                // A worktree's removal goes on, or did not come about, though its row is not on show.
+                let trees = self.model.trees.get(&id);
+                rows.extend(trees.filter(|t| t.going.is_some()).map(|_| hint("Removing a worktree…")));
+                rows.extend(trees.and_then(|t| t.why.as_deref()).map(failed));
+                rows.extend(self.model.machine_counts(id).map(hint));
+            } else if tasks.is_empty() {
+                rows.push(hint("No tasks on it."));
+            }
+            let mut rows: Vec<gpui::AnyElement> =
+                rows.into_iter().map(|row| div().pl(px(UNDER_NAME)).child(row).into_any_element()).collect();
             if open {
-                let tasks = self.model.tasks_there(id, now);
-                if tasks.is_empty() {
-                    rows.push(hint("No tasks on it."));
-                }
                 for row in tasks {
                     let id = row.id;
                     let Some(task) = self.model.tasks.get(id) else { continue };
                     // As in Tasks: a click opens it, a right click its menu.
-                    rows.push(div().pl_3().child(self.task_row_body(task, &row, false, cx)).into_any_element());
+                    rows.push(ui::nested(self.task_row_body(task, &row, false, cx), 1).into_any_element());
                     // Only while the worker cannot have its job: a lost `Accepted` never runs it twice.
                     let here = self.model.run_here(id).then(|| {
                         ui::button(("machine-run-here", id as usize), ghost_label("Run here"), ui::State::Rest)
@@ -1090,13 +1137,15 @@ impl Workspace {
                     });
                     rows.extend(here.map(|b| div().flex().justify_end().px_2().child(b).into_any_element()));
                 }
+                rows.extend(self.render_shared(worker, at, host, cx));
+                machines.extend(well(rows, 0.));
             } else {
-                rows.extend(self.model.machine_counts(id).map(hint));
+                machines.extend(rows);
             }
         }
         // None paired: Pair a worker… alone; else the heading's Pair another….
         let mut children = Vec::new();
-        match rows.is_empty() {
+        match machines.is_empty() {
             true if self.model.pairing.is_some() => children.push(self.pairing_resume(cx)),
             true => {
                 let tip = "Its tasks run there, in the folders it shares";
@@ -1114,7 +1163,7 @@ impl Workspace {
                     .child(self.machines_heading("machines:workers", "Workers", workers.len()))
                     .children(pair);
                 children.push(heading.into_any_element());
-                children.extend(well(rows, 0.));
+                children.extend(machines);
             }
         }
         for (nth, (key, provider)) in self.model.workers_reach.providers.iter().enumerate() {
@@ -1122,7 +1171,8 @@ impl Workspace {
         }
         // Remote UIs: none can pair yet, so no heading for an empty list.
         self.render_networks(&mut children, cx);
-        let list = div().id("machines").flex_1().flex().flex_col().p_2().gap(px(2.)).overflow_y_scroll();
+        // No gap: it would show between a well's rows, as lines.
+        let list = div().id("machines").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(self.task_undo_line(cx)).children(children);
         self.bars.tracked("machines", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }

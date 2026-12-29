@@ -431,7 +431,7 @@ fn fit_path(path: &str, window: &mut gpui::Window) -> String {
 
 /// A tree line's left padding, as the explorer pane's; deep lines stop stepping, so a name keeps room.
 fn indent(depth: usize) -> f32 {
-    crate::explorer_pane::indent(depth.min(8))
+    crate::ui::indent(depth.min(8))
 }
 
 /// A file's or folder's Codicon, as the explorer pane draws it.

@@ -38,6 +38,7 @@ actions!(
         ReviewChanges,
         ShowChanges,
         ShowCode,
+        MovePane,
         CopyState,
         CitySpin,
         CompareSpeech,
@@ -106,6 +107,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::ReviewChanges => Box::new(ReviewChanges),
         Command::ShowChanges => Box::new(ShowChanges),
         Command::ShowCode => Box::new(ShowCode),
+        Command::MovePane => Box::new(MovePane),
         Command::ZoomOut => Box::new(crate::zoom::ZoomToggle),
         Command::NewTask => Box::new(NewTask),
         Command::QuickNote => Box::new(QuickNote),
@@ -647,7 +649,7 @@ fn place_mark(place: &PlaceRow) -> gpui::AnyElement {
 }
 
 /// `text` on one line, cut to its room, its chars at `hits` bold (and in `colour`).
-fn lit_text(text: &str, hits: &[usize], colour: Option<theme::Token>) -> gpui::Div {
+pub(crate) fn lit_text(text: &str, hits: &[usize], colour: Option<theme::Token>) -> gpui::Div {
     // Drawn bold, the unlit runs set back to normal: `cut_text`'s room measures it bold, never short.
     let style = HighlightStyle {
         font_weight: Some(FontWeight::BOLD),

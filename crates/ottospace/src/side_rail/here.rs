@@ -69,7 +69,7 @@ impl Workspace {
         }
     }
 
-    /// A key while its files have the keyboard: `j` `k` or the arrows, ↵ or space. False: not theirs.
+    /// A key while its files have the keyboard: `j` `k` or the arrows, ↵, space (read, or not). False: not theirs.
     pub(crate) fn rail_rows_key(
         &mut self,
         key: &gpui::Keystroke,
@@ -83,6 +83,7 @@ impl Workspace {
         match list_key(&key.key, false) {
             Some(ListKey::Move(delta)) => self.rail_step(Step::Row { down: delta > 0 }, window, cx),
             Some(ListKey::Open { .. }) if held => return true,
+            _ if key.key == "space" => self.rail_step(Step::RowDone, window, cx),
             Some(ListKey::Open { .. }) => self.rail_step(Step::RowOpen, window, cx),
             _ => return false,
         }
@@ -133,6 +134,9 @@ impl Workspace {
         if let Some(press) = press {
             return self.side_rail_pressed(press);
         }
+        if name == "pr" {
+            return self.rail_pr_open(false, window, cx);
+        }
         // Its grid's: `grid-3`, `grid-pin-3`; an app's menu's: `menu-keep`.
         if let Some(app) = name.strip_prefix("grid-") {
             let (at, pin) = app.strip_prefix("pin-").map_or((app, false), |at| (at, true));
@@ -149,6 +153,14 @@ impl Workspace {
         }
         let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
         let line = |at: usize| self.rail_row_paths().into_iter().nth(at)?;
+        let brief =
+            |kind| at(kind).is_some_and(|at| matches!(self.model.rail_lines().get(at), Some(Line::Brief { .. })));
+        if brief("file-") {
+            return self.rail_brief(window, cx);
+        }
+        if brief("done-") {
+            return self.rail_step(Step::BriefDone, window, cx);
+        }
         if let Some((path, folder, local)) = at("file-").and_then(line) {
             return match folder {
                 true => self.rail_step(Step::Folder { path, local }, window, cx),
@@ -197,7 +209,7 @@ impl Workspace {
         let path = |line| match line {
             Line::Folder { path, local, .. } => Some((path, true, local)),
             Line::File { at, local, .. } => Some((files.get(at)?.path.clone(), false, local)),
-            Line::Group { .. } => None,
+            Line::Group { .. } | Line::Brief { .. } => None,
         };
         self.model.rail_lines().into_iter().map(path).collect()
     }

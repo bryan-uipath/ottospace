@@ -1386,10 +1386,10 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12.
+/// ⌘Y, F12, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12") && !event.is_held).then_some(name)
+    (matches!(name.as_str(), "cmd-y" | "f12" | "alt-escape") && !event.is_held).then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -1560,10 +1560,13 @@ impl Workspace {
             let kept = files
                 .get(id)
                 .is_some_and(|(path, _, diff, base)| *path == view.path && *diff == view.diff && *base == view.base);
+            // A description left and come back to before this look: drawn already, the core waits for it again.
+            let told = view.brief.is_some() && view.reading.is_none();
+            let kept = kept && !(told && self.model.viewer(*id).is_some_and(|core| core.read == Read::Reading));
             if !kept {
                 retired.extend(view.frames());
             }
-            kept || *id == DRAFT || *id == RAIL && self.model.viewer(RAIL).is_some()
+            kept || *id == DRAFT || *id == RAIL && self.model.viewer(RAIL).is_some_and(|view| !view.is_brief())
         });
         if self.viewers.get_mut(&DRAFT).and_then(|view| view.live.as_mut()).is_some_and(Live::take) {
             cx.notify();
@@ -1575,8 +1578,8 @@ impl Workspace {
         // Their top line put back by an action below: laid out once it is taken.
         let mut held = HashSet::new();
         for (id, (path, shows, diff, base)) in &files {
-            // The rail reads its own (`rail_diff_tick`).
-            if *id == RAIL {
+            // The rail reads its own diffs (`rail_diff_tick`), not its brief.
+            if *id == RAIL && !self.model.rail_brief_shown() {
                 continue;
             }
             // Code and text, not a diff: its text for the editor's caret.
@@ -1747,7 +1750,7 @@ impl Workspace {
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let mut drawn = self.model.drawn_panes();
         drawn.extend(self.model.editor_drawn().then_some(DRAFT));
-        drawn.extend(self.rail_diff_drawn().then_some(RAIL));
+        drawn.extend((self.rail_diff_drawn() || self.model.rail_brief_shown()).then_some(RAIL));
         // Out of sight, no view is still: its moment starts when it is on show again.
         for (id, view) in &mut self.viewers {
             if view.still.is_some() && (!seen || !drawn.contains(id)) {
@@ -3762,6 +3765,13 @@ fn lit_row(
             let (selected, broken) = on(sel);
             Visual { selected, broken, lines: *lines }
         }),
+    }
+}
+
+impl FileView {
+    /// How wide `text` is drawn here.
+    pub(crate) fn width_of(&self, text: &str, cx: &gpui::App) -> f32 {
+        caret_x(text, text.len(), self.motion.shaper.borrow().as_ref(), cx)
     }
 }
 

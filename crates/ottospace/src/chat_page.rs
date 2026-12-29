@@ -480,10 +480,15 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+/// The settings' `runner_activity`: what the runner did is a row of each turn's.
+fn runner_activity() -> bool {
+    crate::config::live().runner_activity.unwrap_or(true)
+}
+
 /// The id the page knows `row` by.
 fn row_id(row: &Row) -> u64 {
     match row {
-        Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
+        Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } | Row::Activity { id, .. } => *id,
         Row::Note { id, .. } | Row::Notice { id, .. } | Row::Uses { id, .. } => *id,
         Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
@@ -1061,9 +1066,12 @@ impl Workspace {
         if sent.rect("talk:menu").is_some_and(|[_, top, ..]| top < foot) {
             return None;
         }
+        // The list's room: from under the dot's own line down to the message box.
+        const DOT: f32 = 28.;
+        let room = sent.rect("talk:composer").map_or(f32::MAX, |[_, top, ..]| top - y - DOT);
         drop(sent);
         let added = self.model.chat(subject)?.added.clone()?;
-        let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
+        let dot = self.context_dot(subject, &crate::talk::key(subject), &added, room, cx);
         // Opened, its list drops over the transcript on the drawer's ground, as a menu does; shut,
         // over a city behind (`city_behind`), the header's own see-through ground.
         let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();
@@ -1344,6 +1352,10 @@ impl Workspace {
             // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
             ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
         }
+        let activity = runner_activity();
+        for did in t.did().iter().filter(|_| activity) {
+            (did.id, did.rev, look.is_some_and(|look| look.opened(did.id))).hash(&mut hasher);
+        }
         // One that waits is docked, not a row (`held_at_foot`).
         chat_page::foot_rows(&self.model, subject).hash(&mut hasher);
         // A call's board: its posts, its clock.
@@ -1443,6 +1455,7 @@ impl Workspace {
             now: crate::now_ms(),
             calm: crate::dial::calm(),
             still,
+            activity: runner_activity(),
             win: self.win_of(subject),
         };
         let key = crate::talk::key(subject);
@@ -2568,6 +2581,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "says": count(|row| matches!(row, Row::Say { .. })),
             // Notes (a subtask's, the CLI's), and notices on a rule (an agent stopped, resumed) or not.
             "notes": count(|row| matches!(row, Row::Note { .. })),
+            // What the runner did, a row a turn; and those open.
+            "activity": count(|row| matches!(row, Row::Activity { .. })),
+            "activity_open": count(|row| matches!(row, Row::Activity { open: true, .. })),
             // Runs of the task's uses of an app pane.
             "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),

@@ -47,6 +47,10 @@ pub enum Item {
     ProjectsAdd(Add),
     /// An app pane's ⋯: the slot dialog, to keep this place for its app's windows.
     SlotKeep,
+    /// A pane goes to the side rail's display, or comes back (`Act::Move`).
+    Stage {
+        back: bool,
+    },
     /// A slot's ⋯: the dialog on its rule; the windows passed over offered again (while there
     /// are any); its window given back (while filled); or Clear slot.
     SlotEdit,
@@ -107,6 +111,8 @@ pub enum Item {
     /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
     Archive,
     DeleteNote,
+    /// An app's ⋯, the user's own: moved to the Trash, after a question.
+    DeleteApplet,
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -248,6 +254,8 @@ impl Item {
             Item::ProjectsAdd(Add::Todo) => "new_todo",
             Item::ProjectsAdd(Add::Folder) => "notes_folder",
             Item::SlotKeep => "slot_keep",
+            Item::Stage { back: false } => "to_display_two",
+            Item::Stage { back: true } => "from_display_two",
             Item::SlotEdit => "slot_edit",
             Item::SlotLookAgain => "slot_look_again",
             Item::SlotGiveBack => "slot_give_back",
@@ -279,6 +287,7 @@ impl Item {
             Item::Promote => "promote",
             Item::Archive => "archive",
             Item::DeleteNote => "delete_note",
+            Item::DeleteApplet => "delete_app",
             Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
@@ -348,6 +357,8 @@ impl Item {
             Item::ProjectsAdd(Add::Todo) => "New to-do",
             Item::ProjectsAdd(Add::Folder) => "Change notes folder…",
             Item::SlotKeep => "Create slot…",
+            Item::Stage { back: false } => "Move to display two",
+            Item::Stage { back: true } => "Bring back from display two",
             Item::SlotEdit => "Edit slot…",
             Item::SlotLookAgain => "Offer again",
             Item::SlotGiveBack => "Give back the window",
@@ -379,6 +390,7 @@ impl Item {
             Item::Promote => "Promote to project…",
             Item::Archive => "Archive",
             Item::DeleteNote => "Delete…",
+            Item::DeleteApplet => "Delete app…",
             Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
@@ -615,6 +627,8 @@ impl Model {
             }
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
+            // A repository's is a file of its checkout: git's to remove.
+            MenuOf::Row(ListRow::Applet(id)) if self.applets.owns(id) => &[Item::Discuss, Item::DeleteApplet],
             MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
@@ -630,6 +644,8 @@ impl Model {
                     .chain(self.move_items(*id))
                     .chain(self.cancels(*id).then_some(Item::CancelTask))
                     .chain(self.can_stop(*id).then_some(Item::StopAgent))
+                    // The conversation's own ⋯: its pane, to the second display and back.
+                    .chain(matches!(of, MenuOf::Task(_)).then(|| self.stage_talk(*id)).flatten())
                     .collect();
             }
             // None first, then each.
@@ -782,7 +798,12 @@ impl Model {
                 None => &[],
             },
         };
-        items.to_vec()
+        let mut items = items.to_vec();
+        // To the second display and back.
+        if let MenuOf::Pane(id) = of {
+            items.extend(self.stage_item(*id));
+        }
+        items
     }
 
     /// A slot's menu: Edit slot…, Offer again (while it passed over any), Give back the window
@@ -1038,7 +1059,7 @@ impl Model {
             | MenuOf::ReviewOthers(At::Pane(id)) => self.shown_panes().contains(id) && self.review(*id).is_some(),
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
             // On the tab on show.
-            MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
+            MenuOf::Pane(id) => self.on_show(*id),
             // A row of an explorer on show; a file pane's title on show.
             MenuOf::Explorer(pane, _) | MenuOf::Title(pane) | MenuOf::Crumb(pane, _) => {
                 self.shown_panes().contains(pane)
@@ -1307,6 +1328,10 @@ impl Model {
             (MenuOf::Pane(pane), Item::SlotKeep | Item::SlotEdit) => {
                 return Some(Action::SlotDialogOpen { pane: *pane, look: crate::slot::Look::default() });
             }
+            (MenuOf::Pane(pane), Item::Stage { .. }) => return Some(crate::model::stage::toggled(*pane)),
+            (MenuOf::Task(id), Item::Stage { .. }) => {
+                return self.talk_pane(&crate::talk::Subject::Task(*id)).map(crate::model::stage::toggled);
+            }
             (MenuOf::Pane(pane), Item::SlotClear) => return Some(Action::SlotClear { pane: *pane }),
             (MenuOf::Pane(pane), Item::SlotLookAgain) => return Some(Action::SlotLookAgain { pane: *pane }),
             (MenuOf::Pane(pane), Item::SlotGiveBack) => return Some(Action::SlotGiveBack { pane: *pane }),
@@ -1347,7 +1372,10 @@ impl Model {
                 return Some(Action::CloseTab { index });
             }
             // Moved, or asked about, as the menu closes (`note_put_away`).
-            (_, Item::NoteSet(_) | Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote)
+            (
+                _,
+                Item::NoteSet(_) | Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote | Item::DeleteApplet,
+            )
             | (MenuOf::ProjectPriority(_), Item::Priority(_)) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
@@ -1412,6 +1440,11 @@ impl Model {
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.routine_delete_ask(name.clone(), effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Applet(id)), selected, items, .. }) = &menu
+            && let Some(Item::DeleteApplet) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.applet_delete_ask(id.clone(), effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
             && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row
@@ -1573,6 +1606,7 @@ impl Model {
             | Action::HostVars { .. }
             | Action::MachineNewTask { .. }) => self.worker_act(action, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
+            Action::SideRail(act) => self.side_rail_act(act, effects),
             // A past notice's words, whole.
             Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),
             _ => {}

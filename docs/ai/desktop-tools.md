@@ -365,7 +365,9 @@ come first.
    (`pass::hide`), credential-shaped parts as they are written (`secrets`), and none is in the state,
    so no agent, device or client reads it there. The file goes when the task is dismissed, or 30 days
    after it was last written once its task's file is gone (at a start). Without it (gone, or another machine) the lines stay and say
-   their text is not kept here. The dispatcher's standing instructions are not kept, and the line says so.
+   their text is not kept here. A proposal that waits in its task for Send (`Task::waits`) is in that file too, its
+   words whole, as Send sends them: it waits again after a restart, one on the card as ottospace quits too. A
+   window, a setting, a command or a snooze is not kept: stale by then. The dispatcher's standing instructions are not kept, and the line says so.
 
    **On Codex.** A `dispatcher.md` with `runner: codex` answers Ask (`agents::dispatcher`, `thread.rs`): one
    `codex app-server` kept warm, a new ephemeral thread an ask, opened ahead, so no ask hears an earlier one.

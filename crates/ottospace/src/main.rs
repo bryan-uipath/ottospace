@@ -83,6 +83,7 @@ mod ask_panel;
 mod awake;
 mod ax_debug;
 mod ax_mode;
+mod boxes_gpu;
 mod btw;
 mod bug;
 mod calendar;
@@ -1247,6 +1248,7 @@ fn keymap() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-shift-l", SidebarToggle, None),
         KeyBinding::new(crate::side_rail::CHANGES_KEY, crate::commands::ShowChanges, None),
         KeyBinding::new(crate::side_rail::CODE_KEY, crate::commands::ShowCode, None),
+        KeyBinding::new("cmd-ctrl-o", crate::commands::MovePane, None),
         KeyBinding::new("cmd-enter", TalkGo, None),
         KeyBinding::new("cmd-shift-a", DialToggle, None),
         KeyBinding::new("cmd-ctrl-t", listen::Transcribe, None),
@@ -1676,7 +1678,7 @@ struct Workspace {
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
     /// The district view a roof's breadcrumb framed: shortcuts stay off while the camera holds it.
-    city_crumb: Cell<Option<(ottospace_core::model::city::At, ottospace_core::scene::View)>>,
+    city_crumb: Cell<Option<(ottospace_core::model::city::At, ottospace_core::space::View)>>,
     city_frames: Cell<usize>,
     /// The developer's timed turn of a city in flight, and the last one's numbers.
     city_spin: Option<city::Spin>,
@@ -2134,7 +2136,7 @@ impl Workspace {
                         this.modifier_changes(changes, window, cx);
                     }
                     let presses = ottospace_mac::right_option::take();
-                    if window.is_window_active() && !covered {
+                    if (window.is_window_active() || this.side_rail.stage_has) && !covered {
                         this.dictate_presses(presses, window, cx);
                     }
                     this.dictate_take(window, cx);
@@ -2342,7 +2344,8 @@ impl Workspace {
         let focus = cx.focus_handle();
         window.focus(&focus);
         cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() {
+            // To a moved pane's window: its own to tell (`stage_keys_follow`).
+            if !window.is_window_active() && !this.model.stage_keys() {
                 this.dictate_focus_lost(window, cx);
             }
         })
@@ -2958,6 +2961,7 @@ impl Workspace {
             self.side_rail_main_forward(cx);
             return sent;
         }
+        self.side_rail.stage_user |= origin == Origin::User;
         // A task GPUI still runs while Chromium shuts down changes nothing kept: an agent ended by the quit
         // is not one that stopped.
         if self.quit_done {
@@ -3465,13 +3469,10 @@ impl Workspace {
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
                 Effect::NoteTrash { path } => self.note_trash(path),
-                // A test run's made-up file is removed, never put in the user's Trash. Then read again.
+                Effect::AppletTrash { id } => self.applet_trash(id, window, cx),
+                // Then read again.
                 Effect::TrashRoutine { file } => {
-                    let done = match std::env::var_os("OTTOSPACE_E2E") {
-                        Some(_) => std::fs::remove_file(file).map_err(|err| err.to_string()),
-                        None => ottospace_mac::trash::trash(std::path::Path::new(file)),
-                    };
-                    match done {
+                    match projects::trash(std::path::Path::new(file)) {
                         Ok(()) => self.routines.read_now(),
                         // No path in the toast: its words reach socket replies.
                         Err(_) => self.broke("Couldn't move the routine to the Trash".into()),
@@ -4442,7 +4443,7 @@ impl Workspace {
                 *pane = serde_json::json!({ "id": id, "withheld": true });
             }
         }
-        let by_pane = ["/titles", "/viewers", "/explorers", "/reviews"];
+        let by_pane = ["/titles", "/viewers", "/explorers", "/reviews", "/hosted", "/crop", "/shown", "/act_rects"];
         let in_state = ["/state/viewers", "/state/recordings", "/state/copy_asks", "/state/slots"];
         for of in by_pane.into_iter().chain(in_state) {
             if let Some(of) = state.pointer_mut(of).and_then(Value::as_object_mut) {
@@ -4785,7 +4786,8 @@ impl Workspace {
                         Ok((_, position)) => {
                             let pressed_button = Some(MouseButton::Left);
                             let event = MouseMoveEvent { position, pressed_button, modifiers: Modifiers::default() };
-                            self.mouse_move(&event, cx);
+                            let shown = self.state_panes();
+                            self.mouse_move(&event, &shown, cx);
                         }
                         Err(err) => failure = Some(err),
                     }
@@ -6534,7 +6536,7 @@ impl Workspace {
             [frame.origin.x.into(), frame.origin.y.into(), frame.size.width.into(), frame.size.height.into()];
         // Only panes of the tab on show are drawn; a background pane's last bounds are stale, and
         // so are all while zoomed out (`zoom_out`).
-        let drawn = if self.model.zoom.is_some() { Vec::new() } else { self.model.drawn_panes() };
+        let drawn = if self.model.zoom.is_some() { Vec::new() } else { self.state_panes() };
         let drawn_rects = |cells: &HashMap<PaneId, Rc<Cell<Bounds<Pixels>>>>| -> BTreeMap<PaneId, [f32; 4]> {
             cells
                 .iter()
@@ -7331,6 +7333,12 @@ impl Workspace {
                 Err(err) => return Err(err),
             },
         };
+        // An app another agent of the task's call has, any window of it, while they work apart: refused.
+        if let Some(task) = task {
+            let pid = target.window.pid();
+            let mut held = self.hosted.iter().filter(|(_, h)| h.pid == pid);
+            held.try_for_each(|(pane, _)| self.model.apart(*pane, Caller::Task(task)))?;
+        }
         // Already in a pane: go to it (and its tab) instead of doing nothing.
         if let Some((pane, _)) = self.hosted.iter().find(|(_, h)| h.window_id == target.id) {
             let pane = *pane;
@@ -8453,8 +8461,8 @@ impl Workspace {
         {
             let browser = event.modifiers.shift;
             self.dispatch(Action::LinkOpen { url: link.url, pane: Some(id), browser }, self.input, window, cx);
-            // A page's pane took focus: the pane's own click would take it back.
-            if self.model.focused != Some(id) {
+            // A page's pane took focus (from a moved pane's window, it is about to): the pane's own click would take it back.
+            if self.model.focused != Some(id) || self.side_rail_box_window(window) {
                 cx.stop_propagation();
             }
             return;
@@ -8509,7 +8517,7 @@ impl Workspace {
 
     /// A move over a terminal whose program reads the mouse: reported once a cell, with the button
     /// held (1002) or without (1003), as the program asked.
-    fn terminal_pointer_move(&mut self, event: &MouseMoveEvent) {
+    fn terminal_pointer_move(&mut self, event: &MouseMoveEvent, shown: &[PaneId]) {
         let mods = crate::mods(event.modifiers);
         if let Some((id, button, last)) = self.reporting {
             let Some(at) = self.cell_under(id, event.position).filter(|at| (at.row, at.col) != (last.row, last.col))
@@ -8525,8 +8533,7 @@ impl Workspace {
         if event.pressed_button.is_some() {
             return;
         }
-        // Only a pane on show: a hidden tab's keeps the bounds it was last drawn at.
-        let shown = self.model.drawn_panes();
+        // Only a pane on show there: a hidden tab's keeps the bounds it was last drawn at.
         let under = |id: &&PaneId| self.cells.get(id).is_some_and(|c| c.get().contains(&event.position));
         let over = shown.iter().find(under).copied();
         let Some((id, at)) = over.and_then(|id| Some((id, self.cell_under(id, event.position)?))) else { return };
@@ -8539,8 +8546,8 @@ impl Workspace {
     }
 
     /// With ⌘ held (`cmd`), the shown terminal cell at `position` if a link is on it: drawn underlined.
-    fn link_hover_at(&mut self, position: gpui::Point<Pixels>, cmd: bool, cx: &mut Context<Self>) {
-        let on = cmd.then(|| self.model.drawn_panes()).and_then(|shown| {
+    fn link_hover_at(&mut self, position: gpui::Point<Pixels>, cmd: bool, shown: &[PaneId], cx: &mut Context<Self>) {
+        let on = cmd.then_some(shown).and_then(|shown| {
             let under = |id: &&PaneId| self.cells.get(id).is_some_and(|c| c.get().contains(&position));
             shown.iter().find(under).and_then(|id| Some((*id, self.cell_under(*id, position)?)))
         });
@@ -8550,10 +8557,11 @@ impl Workspace {
         }
     }
 
-    /// A drag extends the selection, even past the pane's edge. Released anywhere, it ends.
-    fn mouse_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        self.terminal_pointer_move(event);
-        self.link_hover_at(event.position, event.modifiers.platform && event.pressed_button.is_none(), cx);
+    /// A drag extends the selection, even past the pane's edge. Released anywhere, it ends. `shown`: the panes in
+    /// the window it moved in.
+    fn mouse_move(&mut self, event: &MouseMoveEvent, shown: &[PaneId], cx: &mut Context<Self>) {
+        self.terminal_pointer_move(event, shown);
+        self.link_hover_at(event.position, event.modifiers.platform && event.pressed_button.is_none(), shown, cx);
         let Some(id) = self.dragging else { return };
         if event.pressed_button != Some(MouseButton::Left) {
             self.dragging = None;
@@ -8789,6 +8797,13 @@ impl Workspace {
         let Some(id) = self.copy_pane() else { return };
         let Some(text) = self.terminals.get(&id).and_then(Terminal::selected) else { return };
         self.copy_text(text, Some(id), Verb::Copied, cx);
+    }
+
+    /// A key let go, to the page with the keyboard.
+    pub(crate) fn web_key_up(&self, event: &gpui::KeyUpEvent) {
+        if let Some(id) = self.model.keyboard_web().filter(|_| self.input == Origin::User) {
+            self.web.key_up(id, &event.keystroke);
+        }
     }
 
     /// An Edit menu command to the web pane with the keyboard, if one has it: true then. Its
@@ -9986,7 +10001,7 @@ impl Workspace {
     /// Only the drawn panes' are read again; others keep their last, so a tab comes back titled.
     fn read_titles(&mut self, cx: &mut Context<Self>) {
         let home = std::env::var("HOME").ok();
-        let drawn = self.model.drawn_panes();
+        let drawn = self.model.seen_panes();
         let titles: HashMap<PaneId, String> = self
             .terminals
             .iter()
@@ -11246,6 +11261,7 @@ impl Workspace {
                     .children(edit)
                     .children(strip)
                     // ⋯: keep this pane as a slot, or edit the slot it is.
+                    .children(self.stage_back(id, cx))
                     .children(self.slot_dots(id, cx))
                     .children(leave)
                     .child(
@@ -11613,10 +11629,14 @@ impl Workspace {
     /// Leaves render as panes; splits as a row (`Right`) or column (`Down`), `a` taking `ratio` of it.
     fn render_node(&self, node: &Node, cx: &mut Context<Self>) -> AnyElement {
         match node {
+            Node::Leaf(_) if self.stage_leaf(node) => div().flex_1().into_any_element(),
             Node::Leaf(id) => match self.model.pane(*id) {
                 Some(pane) => self.pane_revealed(*id, self.render_pane(pane, cx).into_any_element()),
                 None => div().into_any_element(),
             },
+            // Its place is the other side's while it is on the rail's display (`stage`).
+            Node::Split { a, b, .. } if self.stage_leaf(a) => self.render_node(b, cx),
+            Node::Split { a, b, .. } if self.stage_leaf(b) => self.render_node(a, cx),
             Node::Split { axis, ratio, a, b } => {
                 let down = *axis == Axis::Down;
                 // `a` gets its share of the split; `b` takes what is left.
@@ -12482,11 +12502,12 @@ impl Workspace {
                     MarkInput::Rename { .. }
                     | MarkInput::Workbook { .. }
                     | MarkInput::Tab { .. }
-                    | MarkInput::Task { .. },
+                    | MarkInput::Task { .. }
+                    // Its dialog's button says its key.
+                    | MarkInput::Applet { .. },
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
-                Some(MarkInput::Applet { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Project { set: Some(_), .. }) => ("", "↵ set · esc cancels"),
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
@@ -13174,11 +13195,7 @@ impl Workspace {
     fn input_handlers(&self, root: Div, cx: &mut Context<Self>) -> Div {
         root.on_key_down(cx.listener(Self::key_down))
             // A key let go: the page with the keyboard hears it (`web::Pages::key`).
-            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
-                if let Some(id) = this.model.keyboard_web().filter(|_| this.input == Origin::User) {
-                    this.web.key_up(id, &event.keystroke);
-                }
-            }))
+            .on_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| this.web_key_up(event)))
             // Esc during a divider drag puts it back, before a terminal or a box sees the key.
             .capture_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape"
@@ -13193,14 +13210,16 @@ impl Workspace {
             // A held modifier lights its caps in an empty tab's list.
             .on_modifiers_changed(cx.listener(|this, _, window, cx| {
                 this.modifiers_changed(window, cx);
-                this.link_hover_at(window.mouse_position(), window.modifiers().platform, cx);
+                let shown = this.model.drawn_panes();
+                this.link_hover_at(window.mouse_position(), window.modifiers().platform, &shown, cx);
                 // The box's outline follows ⌥ with the pointer still.
                 this.compose_hover(this.hover_at, window.modifiers().alt, cx);
             }))
             .map(|root| self.command_actions(root, cx))
             // On the root, so a selection drag keeps going over other panes.
             .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-                this.mouse_move(e, cx);
+                let shown = this.model.drawn_panes();
+                this.mouse_move(e, &shown, cx);
                 this.city_hover(e.position, window, cx);
                 this.city_drag_move(e, window, cx);
                 this.annotate_move(e, window, cx);
@@ -13536,6 +13555,7 @@ impl Workspace {
             .on_action(cx.listener(|this, _: &crate::commands::ShowCode, window, cx| {
                 this.show_code(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &crate::commands::MovePane, window, cx| this.stage_press(window, cx)))
             .on_action(cx.listener(|this, _: &crate::commands::RenameTab, window, cx| {
                 this.dispatch(Action::TabEdit { tab: None }, this.input, window, cx);
             }))
@@ -13606,30 +13626,14 @@ impl Workspace {
     }
 }
 
-impl Render for Workspace {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let start = Instant::now();
-        self.sidebar_build.set((None, 0));
-        self.renders += 1;
-        self.city_glide_waits();
-        chat_trace::mark("render", || {
-            let f = window.frame_facts().unwrap_or_default();
-            let age = |at: Instant| start.saturating_duration_since(at).as_micros() as u64;
-            let page = self.model.compose.as_ref().and_then(|_| self.web.chat_painted(web::ChatHost::Compose));
-            serde_json::json!({
-                "output": self.output, "compose_age_us": page.map(age),
-                "tick_age_us": f.stepped.map(age), "no_drawable": f.no_drawable,
-                "n": self.renders, "forced": self.injected, "steps": f.steps,
-                "handed": f.handed, "shown": f.shown, "dropped": f.dropped, "wait_us": f.drawable_wait_us,
-            })
-        });
-        let trace_us = start.elapsed().as_micros() as u64;
-        terminal::frame_begun();
-        let web_start = Instant::now();
+impl Workspace {
+    /// The web panes' pages as this frame shows them, in whichever window (`stage`). `active`: one of the windows
+    /// that draw panes has the keyboard.
+    pub(crate) fn web_pages_sync(&mut self, active: bool) {
         // A web pane closed: its page closes too; one not on show is hidden, unless a task records or
         // uses it (it paints on, off screen); the one with the keyboard, in the window that has it, is focused.
-        let shown = self.model.drawn_panes();
-        let keyboard = self.model.keyboard_web().filter(|_| window.is_window_active());
+        let keyboard = self.model.keyboard_web().filter(|_| active);
+        let shown = self.model.seen_panes();
         let webs = self.model.panes.iter().filter_map(|p| match &p.kind {
             Kind::Web { url, profile } => {
                 let unseen = self.model.agent.opened.contains_key(&p.id);
@@ -13670,7 +13674,10 @@ impl Render for Workspace {
             bodies: self.model.web_bodies(p.id),
         });
         self.web.records(webs.collect());
-        let chat_start = Instant::now();
+    }
+
+    /// The conversations' pages as this frame shows them: a moved pane's window draws them too (`stage`).
+    pub(crate) fn chat_pages_sync(&mut self) {
         // The conversation's page, made warm with the flag, painting only while on show; told what a
         // change outside an action did (a clock, a picture read).
         let chat_shown = self.chat_page_subject().is_some();
@@ -13687,6 +13694,32 @@ impl Render for Workspace {
         // The other conversation panes on show: a page each.
         self.chat_kept_sync();
         self.chat_page_sync();
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let start = Instant::now();
+        self.sidebar_build.set((None, 0));
+        self.renders += 1;
+        self.city_glide_waits();
+        chat_trace::mark("render", || {
+            let f = window.frame_facts().unwrap_or_default();
+            let age = |at: Instant| start.saturating_duration_since(at).as_micros() as u64;
+            let page = self.model.compose.as_ref().and_then(|_| self.web.chat_painted(web::ChatHost::Compose));
+            serde_json::json!({
+                "output": self.output, "compose_age_us": page.map(age),
+                "tick_age_us": f.stepped.map(age), "no_drawable": f.no_drawable,
+                "n": self.renders, "forced": self.injected, "steps": f.steps,
+                "handed": f.handed, "shown": f.shown, "dropped": f.dropped, "wait_us": f.drawable_wait_us,
+            })
+        });
+        let trace_us = start.elapsed().as_micros() as u64;
+        terminal::frame_begun();
+        let web_start = Instant::now();
+        self.web_pages_sync(window.is_window_active() || self.side_rail.ours_has);
+        let chat_start = Instant::now();
+        self.chat_pages_sync();
         // The new-task box's page (`chat_page::task_box`).
         let compose_start = Instant::now();
         self.box_page_sync(cx);
@@ -13804,6 +13837,7 @@ impl Render for Workspace {
         let panes = Instant::now();
         let slide = self.pane_edge(covered, window);
         let tree = self.model.layout.as_ref().filter(|_| !covered).map(|root| self.render_node(root, cx));
+        let tree = self.stage_line(tree, cx);
         let panes_us = panes.elapsed().as_micros() as u64;
         self.all_clear_step(window);
         // Its city behind its panes (`city_behind`), under the tree.
@@ -14012,6 +14046,8 @@ impl Render for Workspace {
                     .map(ax_debug::Overlay::render),
             )
             .children(self.render_inspector_outline())
+            // Under the toast: why a file made no app is read, and dismissed, with the dialog open.
+            .children(self.render_new_app(cx))
             // The toast, over the panes at the bottom right, clear of the overlays: it takes no room.
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))
@@ -14020,8 +14056,8 @@ impl Render for Workspace {
             // The side rail, in a test run (outside one, its panel).
             .children(self.render_side_rail(window, cx))
             // Over everything of ottospace's own. It is never on while an app's window is.
-            .children(self.render_row_menu(window, cx))
-            .children(self.render_agent_menu(window, cx))
+            .children((!self.stage_menu_away()).then(|| self.render_row_menu(window, cx)).flatten())
+            .children((!self.stage_robot_away()).then(|| self.render_agent_menu(window, cx)).flatten())
             .children(self.render_slot_dialog(cx))
             .children(self.render_pairing_dialog(cx))
             .children(self.render_week_focus(cx))

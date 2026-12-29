@@ -11,6 +11,9 @@ pr() {
   printf '%s{"number":%s,"title":"%s","headRefName":"%s","baseRefName":"%s","headRefOid":"%s","isDraft":false,' \
     "$5" "$1" "$2" "$3" "$4" "$(head "$1")"
   printf '"headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,'
+  # Its checks: passing, failing, running.
+  case "$1" in 683) run='"COMPLETED","conclusion":"SUCCESS"' ;; 684) run='"COMPLETED","conclusion":"FAILURE"' ;; *) run='"IN_PROGRESS"' ;; esac
+  printf '"statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":%s}],' "$run"
   printf '"url":"https://github.com/o/notes/pull/%s"}' "$1"
 }
 case "$*" in
@@ -33,7 +36,7 @@ case "$*" in
         nodes="$nodes${nodes:+,}$(printf '{"id":"%s","isResolved":false,"viewerCanResolve":true,"viewerCanUnresolve":true,"isOutdated":false,"path":"src/store.rs","line":%s,"startLine":null,"diffSide":"%s","startDiffSide":null,"on":{"nodes":[{"diffHunk":"@@ -1 +1 @@\\n%s"}]},"comments":{"totalCount":1,"nodes":[{"author":{"login":"%s"},"body":"%s","state":"SUBMITTED"}]}}' "$id" "$line" "$side" "$text" "$who" "$words")"
       done < "$here/threads-$number"
     fi
-    printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","viewerDidAuthor":false,"title":"Made up","body":"","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s]}}}}}\n' "$(head "$number")" "$nodes"
+    printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","viewerDidAuthor":false,"title":"store: next is pub","body":"A store can be made with `new`, its next number for all to read.\\n\\n- `Store::new` starts at 1\\n- `next` is public\\n\\nMade up.","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s]}}}}}\n' "$(head "$number")" "$nodes"
     exit 0 ;;
 esac
 printf '['

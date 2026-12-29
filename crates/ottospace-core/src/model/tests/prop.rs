@@ -477,6 +477,10 @@ impl Gen<'_> {
                 ListRow::Agent(self.rng.pick(&keys)).into()
             }
             0 => ListRow::Task(self.task()).into(),
+            8 if self.rng.coin() => {
+                let apps: Vec<String> = self.m.applets.listed.iter().map(|app| app.id.clone()).collect();
+                ListRow::Applet(self.one_of(&apps, |_| "made-up".into())).into()
+            }
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
                 self.rng.one_in(2).then(|| self.pane()),
@@ -823,6 +827,7 @@ impl Gen<'_> {
                 output: Some(self.rng.below(5000) as u64),
             },
             11 if self.rng.coin() => Said::Unknown { kind: self.name(WORDS) },
+            11 if self.rng.coin() => Said::Did { what: self.name(WORDS) },
             11 if self.rng.coin() => Said::Windows {
                 windows: crate::limits::Window::new(300, self.rng.below(120) as f64, None).into_iter().collect(),
                 whole: self.rng.coin(),
@@ -1264,6 +1269,7 @@ impl Gen<'_> {
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
             runs: Vec::new(),
+            waits: None,
             notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
@@ -2678,9 +2684,9 @@ const MAKERS: &[Make] = &[
         let at = g.one_of(&places, |g| crate::model::city::At::Pane(g.pane()));
         let [x, y] = g.point().map(|v| v as f32 * 90.);
         let step = match g.rng.below(15) {
-            13 => CameraStep::Card(crate::scene::View { yaw: x, ..Default::default() }.clamped()),
+            13 => CameraStep::Card(crate::space::View { yaw: x, ..Default::default() }.clamped()),
             12 => CameraStep::Stop {
-                view: g.rng.coin().then(|| crate::scene::View { yaw: x, ..Default::default() }.clamped()),
+                view: g.rng.coin().then(|| crate::space::View { yaw: x, ..Default::default() }.clamped()),
             },
             9 => CameraStep::Tour,
             10 => CameraStep::Ask {
@@ -3663,7 +3669,11 @@ const MAKERS: &[Make] = &[
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(30) {
+        Action::SideRail(match g.rng.below(32) {
+            30 | 31 => {
+                let panes: Vec<PaneId> = g.m.panes.iter().map(|pane| pane.id).collect();
+                Act::Move { pane: (!g.rng.one_in(3)).then(|| g.one_of(&panes, |_| 99)) }
+            }
             29 => {
                 use crate::review::{Commit, File, Status};
                 let reading: Vec<String> = g.m.changes.keys().cloned().collect();
@@ -3766,7 +3776,10 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(18) {
+                Act::Review(match g.rng.below(21) {
+                    18 => Step::RowDone,
+                    19 => Step::Brief,
+                    20 => Step::BriefDone,
                     14 => Step::Rows { on: g.rng.coin() },
                     15 | 16 => Step::Row { down: g.rng.coin() },
                     17 => Step::RowOpen,
@@ -3829,12 +3842,13 @@ const MAKERS: &[Make] = &[
     },
     |g| g.desktop_windows(),
     |g| {
+        use crate::model::completion::Offer;
         use crate::model::language::{Place, Spot, Step};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(9) {
+        Action::Language(match g.rng.below(14) {
             0 | 1 => Step::Hover,
             2 => Step::TurnOn,
             3 => Step::Placed { file, place },
@@ -3844,6 +3858,23 @@ const MAKERS: &[Make] = &[
             7 => {
                 let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
                 Step::Found { ask, said: Ok(Some(Spot { file, line, column, utf16: g.rng.coin() })) }
+            }
+            8 | 9 => Step::Complete,
+            10 => Step::Move { delta: g.rng.below(5) as i32 - 2 },
+            11 => Step::Take { row: g.rng.below(3) },
+            12 => {
+                let offer = |label: &str, from: Option<Spot>| Offer {
+                    label: label.into(),
+                    kind: "",
+                    detail: String::new(),
+                    filter: label.into(),
+                    text: format!("{label}é"),
+                    from,
+                    past: 1,
+                };
+                let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
+                let spot = Spot { file: file.clone(), line, column, utf16: g.rng.coin() };
+                Step::Offered { ask, said: Ok(vec![offer("a", None), offer("let", Some(spot))]) }
             }
             _ => Step::Answer { ask, said: Ok(g.rng.coin().then(|| "text".into())) },
         })
@@ -5472,6 +5503,15 @@ fn check_members(m: &Model) -> Result<(), String> {
 fn check(m: &Model) -> Result<(), String> {
     check_members(m)?;
     ensure!(m.any_project() == !m.project_names().is_empty(), "the box offers projects and lists none, or the reverse");
+    // A pane on the rail's display is a terminal, a conversation or a page, on show in its workspace, never drawn twice.
+    if let Some(id) = m.stage() {
+        let kind = m.pane(id).map(|pane| &pane.kind);
+        let takes = matches!(kind, Some(Kind::Terminal | Kind::Conversation { .. } | Kind::Web { .. }));
+        ensure!(takes, "{kind:?} on the rail's display");
+        ensure!(!m.stacked_behind(id) && !m.drawn_panes().contains(&id), "pane {id} is there and here");
+        ensure!(m.features.on(crate::features::Feature::SideRail), "pane {id} is there with no rail");
+        ensure!(m.zen.as_ref().is_none_or(|zen| zen.pane != id), "zen shows pane {id} there");
+    }
     // A language server runs only where the user turned it on, two at most.
     let wanted = m.language_wanted();
     ensure!(wanted.len() <= 2 && wanted.iter().all(|w| m.language_on(&w.repo)), "servers: {wanted:?}");
@@ -5491,6 +5531,13 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(task.runs.len() <= crate::dispatch::RUNS_MOST, "task {} keeps {} runs", task.id, task.runs.len());
         ensure!(task.runs.is_sorted_by(|a, b| a.n < b.n), "task {}'s runs are out of order", task.id);
         ensure!(ids.len() == rows.len() && rows.len() >= task.runs.len(), "task {} shows a run twice or not", task.id);
+    }
+    // What waits in a task for Send is kept with it, and nothing answered is.
+    for d in &m.dispatches {
+        let Some(task) = m.tasks.get(d.task) else { continue };
+        let kept = task.waits.as_ref().map(|waits| &waits.proposal);
+        let lasting = d.proposal.as_ref().filter(|p| super::ask_bar::lasts(p));
+        ensure!(kept == lasting, "task {} keeps {kept:?}, not {lasting:?}", d.task);
     }
     // Another theme than the one in use is drawn only while Color Theme… is open.
     if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
@@ -6350,6 +6397,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
+            None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
@@ -10558,6 +10606,13 @@ impl Run {
                 Effect::TrashRoutine { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
                 }
+                // An app's: only the user's yes to "Delete this app?", no pane of it left to write its data.
+                Effect::AppletTrash { id } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed an app");
+                    let page = crate::model::web::Page::App { id: id.clone() };
+                    let open = m.panes.iter().any(|p| matches!(&p.kind, Kind::Page { page: of } if *of == page));
+                    ensure!(!open, "app {id} is trashed with a pane open");
+                }
                 Effect::Clone { remote, staging, dest, .. } => {
                     ensure!(user && matches!(action, Action::CloneChoose { .. }), "{origin:?}'s {action:?} cloned");
                     let dir = m.repo_dirs.clone.as_deref().unwrap_or("");
@@ -12450,6 +12505,7 @@ fn event_code(event: &Said) -> String {
             format!("Said::Exited {{ code: {code:?}, signal: {signal:?}, details: {details} }}")
         }
         Said::Unknown { kind } => format!("Said::Unknown {{ kind: {kind:?}.into() }}"),
+        Said::Did { what } => format!("Said::Did {{ what: {what:?}.into() }}"),
         Said::Hook => "Said::Hook".into(),
         Said::MessageElsewhere => "Said::MessageElsewhere".into(),
         Said::Peer { name, text: t, msg } => {
@@ -13453,6 +13509,18 @@ fn a_page_past_the_end_ends_at_the_carets_line() {
         Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
         Action::ViewerScrolled { pane: 1, top: 127, most: 280, page: 16 }.sent_by(Origin::User),
         Action::ViewerKey { key: "ctrl-u".into() }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// An idea not kept, then a to-do of the same ask: the task keeps the newer for a restart (seed 252).
+#[test]
+fn what_waits_in_a_task_is_kept_as_it_is_now() {
+    let change = crate::todo::Change::Add { words: "a made-up to-do".into() };
+    replay(&[
+        Action::AskIdeaFiled { ask: 0, text: "a made-up idea".into(), filed: Err("no room".into()) }
+            .sent_by(Origin::System),
+        Action::AskTodoWritten { ask: 0, change, written: Err("no room".into()), undo: None }.sent_by(Origin::System),
     ])
     .unwrap();
 }
