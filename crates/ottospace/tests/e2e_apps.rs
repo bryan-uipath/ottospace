@@ -2801,6 +2801,7 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", &home_s),
+            ("OTTOSPACE_FEATURES", "desktop_apps"),
             ("OTTOSPACE_REPOS", &repo_s),
             ("OTTOSPACE_AGENTS_DIR", &bin_s),
             ("FAKE_DIR", &record_s),
@@ -2849,6 +2850,26 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let pass = wait_for("its pass", || {
         std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
+    // In no pane yet: `window_read` gives its tree once the user set its app to See, and moves nothing.
+    let settings = |level: &str| {
+        let grants = json!({CANARY: level});
+        json!({"conversation_view": "native", "session_dirs": {"claude": [&sessions]}, "desktop_grants": grants})
+    };
+    bring_forward(canary.child.id(), "the canary");
+    let window = wait_for("the canary's window listed", || {
+        act(json!({"cmd": "windows", "pass": pass}))["windows"][0]["id"].as_u64()
+    });
+    let read = || act(json!({"cmd": "window_read", "window": window, "query": "Canary button", "pass": pass}));
+    let off = read();
+    assert!(off["error"].as_str().is_some_and(|e| e.contains("is Off for agents")), "{off}");
+    let frame = canary.call(json!({"cmd": "state"}))["windows"][0]["frame"].clone();
+    std::fs::write(home.join("settings.json"), settings("see").to_string()).expect("write settings");
+    let tree = wait_for("the canary's window read", || Some(read()).filter(|reply| reply["ok"] == true));
+    assert_eq!((&tree["pane"], &tree["id"]), (&Value::Null, &json!(window)), "{tree}");
+    assert_eq!(tree["captured"]["tree"]["role"], "AXButton", "{tree}");
+    assert_eq!(canary.call(json!({"cmd": "state"}))["windows"][0]["frame"], frame, "it moved");
+    std::fs::write(home.join("settings.json"), settings("off").to_string()).expect("write settings");
+    bring_forward(otto.child.id(), "ottospace");
     // Its open_app while the user is on Welcome: the window in the task's workspace, the user left
     // where they were, asked twice too (then it is in a pane already).
     // The conversation it started has the keys: the user leaves it, or no client may go to Welcome.

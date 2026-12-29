@@ -242,6 +242,22 @@ fn tip(level: Level, terminal: bool, picked: bool) -> String {
 fn read_answer(
     pane: PaneId,
     task: Option<TaskId>,
+    read: (Frame, f64, Tree),
+    page: (Option<String>, Option<&'static str>),
+    pick: Option<(Pick, Limits)>,
+) -> String {
+    answered(serde_json::json!({ "ok": true, "pane": pane }), task, read, page, pick)
+}
+
+/// As `read_answer`, for desktop window `id`, in no pane.
+pub(crate) fn window_answer(id: u32, task: TaskId, read: (Frame, f64, Tree), pick: Option<(Pick, Limits)>) -> String {
+    answered(serde_json::json!({ "ok": true, "pane": null, "id": id }), Some(task), read, (None, None), pick)
+}
+
+/// What was read, in `answer`: no password's value, quoted as untrusted.
+fn answered(
+    mut answer: serde_json::Value,
+    task: Option<TaskId>,
     (window, millis, tree): (Frame, f64, Tree),
     (url, refused): (Option<String>, Option<&'static str>),
     pick: Option<(Pick, Limits)>,
@@ -266,12 +282,15 @@ fn read_answer(
     if let Some(why) = refused {
         captured["stopped"] = why.into();
     }
-    serde_json::json!({ "ok": true, "pane": pane, "task": task, "window": window, "millis": millis, "captured": captured })
-        .to_string()
+    answer["task"] = serde_json::json!(task);
+    answer["window"] = serde_json::json!(window);
+    answer["millis"] = millis.into();
+    answer["captured"] = captured;
+    answer.to_string()
 }
 
 /// A read with a pick reads all it may, and the pick keeps the asked limits from its node.
-fn picked(
+pub(crate) fn picked(
     pick: Pick,
     (depth, nodes): (Option<usize>, Option<usize>),
 ) -> (Option<(Pick, Limits)>, (Option<usize>, Option<usize>)) {

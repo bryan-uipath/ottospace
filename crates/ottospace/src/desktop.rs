@@ -5,14 +5,19 @@
 //! `docs/ai/desktop-tools.md`.
 
 use std::collections::VecDeque;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
+use ottospace_core::agent_mode::AppUse;
+use ottospace_core::ax::{Frame, Pick};
 use ottospace_core::model::{STALE_PASS, desktop};
 use ottospace_core::tasks::Caller;
 use ottospace_core::{Action, Effect, Origin};
 use ottospace_mac::display;
 
+use crate::agent_mode::{picked, window_answer};
+use crate::pass::Pass;
 use crate::{Workspace, control};
 
 /// How often the windows are read again.
@@ -232,6 +237,69 @@ impl Workspace {
     pub(crate) fn windows_reply(&self, caller: Caller) -> String {
         let view = self.model.windows_view(caller);
         view.map_or_else(control::error, |v| serde_json::json!({ "ok": true, "windows": v }).to_string())
+    }
+
+    /// Where window `id` is now and what is over it, front to back; in a test run by its made-up windows, but
+    /// the canary's in an app-window run. None: not on screen.
+    fn seen(&self, id: u32) -> Option<desktop::Seen> {
+        let listed: Vec<(u32, Frame)> = match movable(self.host_only) {
+            // Ordinary windows alone: the menu bar, the Dock and overlays that let clicks through cover none.
+            Some(_) => {
+                let windows = ottospace_mac::on_screen::windows();
+                windows.into_iter().filter(|w| w.layer == 0).map(|w| (w.id, w.frame)).collect()
+            }
+            None => self.model.desktop().windows().iter().map(|w| (w.id, w.frame)).collect(),
+        };
+        let at = listed.iter().position(|(of, _)| *of == id)?;
+        Some(desktop::Seen { frame: listed[at].1, over: listed[..at].iter().map(|(_, frame)| *frame).collect() })
+    }
+
+    /// `window_read`: a desktop window's accessibility tree, for the task the user let see its app, while the
+    /// window is in view, as it starts and as it ends. Read off this thread; nothing moves or takes the keyboard.
+    pub(crate) fn serve_window_read(
+        &mut self,
+        id: u32,
+        pass: Option<Pass>,
+        (limits, pick): ((Option<usize>, Option<usize>), Pick),
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (at, caller) = (crate::now_ms(), self.caller(pass.as_ref()));
+        let may = pick.check().and_then(|()| self.model.window_turn(caller, id, self.seen(id).as_ref(), at));
+        if let Caller::Task(task) = caller {
+            let refused = may.as_ref().err().cloned();
+            self.dispatch(
+                Action::WindowUsed { task, window: id, what: AppUse::Read, refused, at },
+                Origin::System,
+                window,
+                cx,
+            );
+        }
+        let task = match may {
+            Ok(task) => task,
+            Err(why) => return drop(reply.send(control::error(&why))),
+        };
+        let pid = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| w.pid);
+        // A test run asks no app of the user's: only its canary.
+        let pid = pid.filter(|pid| movable(self.host_only).is_some_and(|only| only.is_none_or(|only| only == *pid)));
+        let Some(pid) = pid else { return drop(reply.send(control::error("a test run reads no real window"))) };
+        let (pick, (depth, nodes)) = picked(pick, limits);
+        let read = cx.background_executor().spawn(async move { crate::ax_debug::read_within(pid, id, depth, nodes) });
+        cx.spawn(async move |this, cx| {
+            let read = read.await;
+            let still = this.update(cx, |this, _| {
+                let caller = this.caller(pass.as_ref());
+                this.model.window_may(caller, id, this.seen(id).as_ref())
+            });
+            let answer = match (still, read) {
+                (Ok(Err(why)), _) | (Ok(Ok(_)), Err(why)) => control::error(&why),
+                (Ok(Ok(_)), Ok(read)) => window_answer(id, task, read, pick),
+                (Err(_), _) => return,
+            };
+            let _ = reply.send(answer);
+        })
+        .detach();
     }
 
     /// The `displays` request, and where ottospace's window is (none off every display).
