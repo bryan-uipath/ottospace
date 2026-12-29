@@ -780,9 +780,8 @@ impl Workspace {
     fn todo_head(&self, head: &str, count: usize, open: bool, listed: usize, cx: &mut Context<Self>) -> AnyElement {
         let head = head.to_string();
         self.virtual_row(Some(listed), None, crate::ROW, cx, move |this, cx| {
-            let fold = div().flex_none().w(px(10.)).flex().items_center();
             sidebar_row(("todo-head", listed), this.model.list == Some(listed))
-                .child(fold.child(ui::fold_mark(open).text_color(rgb(theme::MUTED))))
+                .child(ui::fold_cell(open))
                 .child(cut_text(head.clone()).flex_1().text_color(rgb(theme::MUTED)))
                 .child(row_meta(count.to_string()))
                 .child(this.controls.mark(format!("todo-head:{listed}")))
@@ -945,7 +944,7 @@ impl Workspace {
             sidebar_row(("project-file", listed), selected)
                 .group("project-file")
                 .relative()
-                .pl(px(UNDER + 14. * depth.min(8) as f32))
+                .pl(px(UNDER + ui::NEST * depth.min(8) as f32))
                 .child(fold)
                 .child(match this.model.projects.by_agent(&path, folder) {
                     true => explorer_pane::icon_svg("icons/robot.svg"),

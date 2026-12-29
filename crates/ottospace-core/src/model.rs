@@ -7576,6 +7576,7 @@ mod rounds;
 mod sending;
 pub mod slots;
 mod speech_compare;
+pub mod stage;
 pub mod themes;
 pub mod threads;
 pub mod tour;
@@ -10646,6 +10647,7 @@ impl Model {
             self.settle_place_box(origin, placed, &mut effects);
         }
         self.settle_code(code, origin);
+        self.settle_stage();
         // After the overlays: closing one gives the chat back the keyboard, which hides the transcript (seed 1559).
         self.settle_listen();
         self.settle_program_edits(origin, &mut effects);
@@ -19191,6 +19193,12 @@ impl Model {
         self.checkout_prs(path).map(|(_, branch)| branch)
     }
 
+    /// The repository, by its folder, whose list the pull requests of the checkout at `path` are in.
+    pub fn pr_repo(&self, path: &str) -> Option<&str> {
+        let has = |branches: &[crate::prs::Branch]| branches.iter().any(|branch| branch.path == path);
+        self.prs.iter().find(|(.., branches)| has(branches)).map(|(repo, ..)| repo.as_str())
+    }
+
     /// Reject stale PRs after a branch switch without cloning every checkout for each row.
     fn checkout_prs(&self, path: &str) -> Option<(&[crate::prs::Pr], &crate::prs::Branch)> {
         let (prs, branch) = self
@@ -19513,6 +19521,7 @@ impl Model {
             self.leave(effects);
         }
         self.focused = Some(id);
+        self.stage_raise(id);
         self.talk_pane_focused(id, effects);
         // The user's focus on a city: its card takes the keys.
         if self.by_user && self.city_card.is_some_and(|card| card.at == city::At::Pane(id)) {

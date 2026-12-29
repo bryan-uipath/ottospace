@@ -18,6 +18,12 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .stream > [data-first] { content-visibility: visible; }
 .group > summary .what { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group > summary .meta .failed { color: var(--err); }
+/* What the runner did: quieter than its calls. */
+.group.activity { border: 0; background: none; }
+body.clear .stream .group.activity { background: none; }
+.group.activity > summary { padding: 0; }
+.group.activity > summary .what { font-size: 12px; color: var(--muted); }
+.group.activity > .note { padding-left: 18px; }
 .call { cursor: pointer; }
 .call.sub { padding-left: 36px; }
 .call.proof { grid-template-columns: max-content minmax(0, 1fr) auto; }

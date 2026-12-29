@@ -533,7 +533,7 @@ impl Workspace {
             return true;
         }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
+        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-activity" | "chat-file") {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
@@ -541,7 +541,7 @@ impl Workspace {
                 match kind {
                     // A call's row that leads somewhere, as its click.
                     "chat-row" if self.call_go(subject, id, window, cx) => {}
-                    "chat-row" => self.toggle_row(subject, id, cx),
+                    "chat-row" | "chat-activity" => self.toggle_row(subject, id, cx),
                     "chat-file" => self.open_call_file(subject, id, window, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {

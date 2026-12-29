@@ -261,7 +261,22 @@ and back. The split tree is untouched, as under zen. With a second display it is
 is cut before the button is; with little room the button is its icon alone. Next there: "Open in Code" from
 Changes; Review folded in.
 
-Next, each a pull request, in this order:
+## A pane on the rail's display
+
+Bryan, 2026-12: "a general mechanism to extract a pane out to the second screen". ⌃⌘O moves the focused terminal or conversation
+there, in the city's place, and back ([mock](watch.html)). `model/stage.rs`:
+
+- The pane keeps its place in its workspace's split tree; the main window draws the tree without it. So back is exact.
+- One at a time. The city comes back when it goes home, if it was open.
+- It goes home when its display goes, when another tab shows in its place, when any pane is in zen, and to be drawn on (a capture).
+- Going to it (a click, ⌘J, the line's name) brings its workspace forward. Switching workspaces leaves it there.
+- An app that comes over it covers it alone: it stays over the windows behind (Bryan, 2026-12-28: under them all, as
+  the city goes, it "just kind of disappeared").
+
+Next: app panes, with an eye button on the rail that moves the app an agent is using; then web pages and files.
+Not built: dragging a header there; an agent's cursor over a moved pane.
+
+Next for the code view, each a pull request, in this order:
 
 1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its
    glide it is an image. The mountain line stays where it is in the picture as the city turns, also about a point panned to.
