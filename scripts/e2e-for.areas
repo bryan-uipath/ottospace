@@ -94,7 +94,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?awake(\.rs|/)|^crates/ottospace-mac/src/power\.rs$                 keeps_the_mac_awake
 /src/model/room\.rs                                                           waits_for_room|with_later|new_task
 /src/(.*/)?(call_mode|full_speed)(\.rs|/)                                     call_mode
-/src/curtain(\.rs$|/)|^crates/ottospace-mac/src/auth\.rs$                               the_curtain
+/src/curtain(\.rs$|/)|/model/curtain_count\.rs$|^crates/ottospace-mac/src/auth\.rs$  the_curtain
 /src/(.*/)?(finish|seal)(\.rs|/)                                             done|seal
 /src/model/needs\.rs                                                          cmd_j|a_session_send|a_proposed_setting
 /src/(.*/)?setting_ask\.rs                                                   a_proposed_setting
