@@ -186,8 +186,9 @@ read and posted, with back-and-forth navigation.
 
 ## Not building
 
-LSP, plugins, full vim (macros, registers, ex ranges), autosave, auto-merge, a
-Neovim backend, a separate review inbox.
+Plugins, full vim (macros, registers, ex ranges), autosave, auto-merge, a
+Neovim backend, a separate review inbox. (LSP was here; since 2026-12-28 it is
+[planned](../language-support/plan.md).)
 
 ## Unmeasured
 
