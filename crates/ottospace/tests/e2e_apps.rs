@@ -2845,6 +2845,10 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     });
     // Its open_app while the user is on Welcome: the window in the task's workspace, the user left
     // where they were, asked twice too (then it is in a pane already).
+    // The conversation it started has the keys: the user leaves it, or no client may go to Welcome.
+    if state()["state"]["talk"]["keys"] == true {
+        user_key("cmd-l");
+    }
     otto.call(json!({"cmd": "open_space", "space": {"kind": "home"}}));
     let on_show = |s: &Value| [s["state"]["active"].clone(), s["state"]["focused"].clone()];
     let was = on_show(&state());
