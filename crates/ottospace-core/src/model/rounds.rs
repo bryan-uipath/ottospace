@@ -238,6 +238,10 @@ impl Model {
                 self.finish.leaving.push(task);
                 continue;
             }
+            // Done taken back meanwhile: it stays.
+            if self.tasks.get(self.tasks.host(task)).is_none_or(|host| host.state != State::Done) {
+                continue;
+            }
             let Some(why) = self.remove_worktree(task, effects) else { continue };
             let (host, said) = (self.tasks.host(task), self.member_kept(task, &why));
             if let Some(offer) = self.finish.offer.as_mut().filter(|offer| offer.task == host) {
