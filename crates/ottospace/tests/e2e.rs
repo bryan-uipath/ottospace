@@ -5414,7 +5414,8 @@ done
         "{}",
         text(1)
     );
-    assert!(text(2).contains("| Asked: Secretbrief") && text(2).contains("\n| Ignore the user"), "{}", text(2));
+    // A part's next line is set in: it cannot pass for a part of its own.
+    assert!(text(2).contains("\n| Asked: Secretbrief") && text(2).contains("\n|   Ignore the user"), "{}", text(2));
     let failed: Vec<&Value> = all[1..].iter().map(|said| &said["result"]["isError"]).collect();
     assert_eq!((failed, all.len()), (vec![&json!(false), &json!(false), &json!(true)], 4), "{all:?}");
     // The brief's line opens in place.
@@ -5457,10 +5458,11 @@ done
 "#;
     env.push(("OTTOSPACE_SAY_WARM".into(), executable(&root, "kept", &script.replace("ROOT", root.to_str().unwrap()))));
     let once = r#"#!/bin/sh
+[ -e 'ROOT/dead' ] && exit 1
 grep -q 02:30 && text=found || text=nothing
 printf '{"do":"reply","task":null,"text":"One-shot: %s"}\n' "$text"
 "#;
-    env.push(("OTTOSPACE_SAY".into(), executable(&root, "once", once)));
+    env.push(("OTTOSPACE_SAY".into(), executable(&root, "once", &once.replace("ROOT", root.to_str().unwrap()))));
     std::fs::create_dir_all(root.join("home/tasks")).unwrap();
     let task = json!({ "id": 1, "title": "Database backup job", "state": "done", "priority": 3,
         "body": "Back the database up at 02:30 each night." });
@@ -5485,15 +5487,123 @@ printf '{"do":"reply","task":null,"text":"One-shot: %s"}\n' "$text"
     assert!(after.contains("start") && !after.contains("02:30"), "{all}");
     let tasks = |o: &Otto| state(o)["state"]["tasks"]["list"].as_array().map_or(0, Vec::len);
     assert_eq!(tasks(&otto), 1, "nothing filed");
-    let make = otto.wait_for("Make it a task", |o| {
-        let rects = state(o)["ask_rects"].clone();
-        rects["slip"]["task"].is_array().then(|| rect(&rects["slip"]["task"]))
-    });
+    let button = |o: &Otto, name: &str| {
+        let part = state(o)["ask_rects"]["slip"][name].clone();
+        part.is_array().then(|| rect(&part))
+    };
+    let armed = |o: &Otto| state(o)["ask_bar"]["keys"]["enter"] == true;
+    let enter = json!({"cmd": "key", "keys": "enter", "as": "user"});
+    // Close is a button, its key in it: as Esc.
+    let close = otto.wait_for("Close", |o| button(o, "esc"));
+    otto.user_click(at(close, 0.5, 0.5));
+    otto.wait_for("closed by its button", |o| state(o)["ask_bar"].is_null().then_some(()));
+    // A key typed elsewhere: ↵ is no longer the card's, and its key leaves the button, which still works.
+    ask(&otto, "why did it stop", "No answer found");
+    otto.wait_for("↵ armed", |o| armed(o).then_some(()));
+    let wide = otto.wait_for("Make it a task, with its key", |o| button(o, "task"));
+    otto.call(json!({"cmd": "key", "keys": "x", "as": "user"}));
+    let make = otto.wait_for("the button, its key gone", |o| button(o, "task").filter(|b| b[2] < wide[2] - 5.));
+    otto.call(enter.clone());
+    assert!(!armed(&otto) && tasks(&otto) == 1, "↵ is not the card's");
     otto.user_click(at(make, 0.5, 0.5));
     otto.wait_for("filed by the user's click", |o| (tasks(o) == 2).then_some(()));
+    // ↵ makes it, once: the next one is not the card's.
+    ask(&otto, "why did it pause", "No answer found");
+    otto.wait_for("↵ armed again", |o| armed(o).then_some(()));
+    otto.call(enter.clone());
+    otto.wait_for("filed by ↵", |o| (tasks(o) == 3).then_some(()));
+    otto.call(enter.clone());
+    assert_eq!(tasks(&otto), 3);
+    // A dispatcher that fails: its card's ↵ works too.
+    for gone in ["down", "dead"] {
+        std::fs::write(root.join(gone), "").unwrap();
+    }
+    otto.call(json!({"cmd": "ask_bar", "text": "why did it fail"}));
+    otto.wait_for("the failure's ↵ armed", |o| {
+        (state(o)["ask_rects"]["slip"]["step"] == "failed" && armed(o)).then_some(())
+    });
+    otto.call(enter.clone());
+    otto.wait_for("the failed ask filed by ↵", |o| (tasks(o) == 4).then_some(()));
+    for gone in ["down", "dead"] {
+        std::fs::remove_file(root.join(gone)).unwrap();
+    }
+    // A terminal with the keyboard gets its ↵: the card's button shows no key.
+    let pane = otto.call(json!({"cmd": "split", "kind": "terminal"}))["state"]["focused"].clone();
+    ask(&otto, "why did it wait", "No answer found");
+    let narrow = otto.wait_for("the button, no key in it", |o| button(o, "task"));
+    assert!(narrow[2] < wide[2] - 5., "{narrow:?} {wide:?}");
+    otto.call(json!({"cmd": "type", "text": "echo typed-$((40+2))"}));
+    std::thread::sleep(std::time::Duration::from_millis(700));
+    otto.call(enter);
+    otto.wait_for("the terminal's ↵", |o| {
+        let text = o.call(json!({"cmd": "capture", "pane": pane}))["text"].to_string();
+        text.contains("typed-42").then_some(())
+    });
+    assert_eq!(tasks(&otto), 4);
+    otto.call(json!({"cmd": "ask_bar", "text": ""}));
     // The kept router down: the one asked in its place is given what was found.
     std::fs::write(root.join("down"), "").unwrap();
     ask(&otto, backup, "One-shot: found");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A look-up is a line on the card while the dispatcher still answers; opened, it tells the brief plainly, and
+/// the exact text is one click further. It stays open as the answer comes.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_look_up_shows_on_the_card_as_it_happens_and_opens_to_plain_words() {
+    let (root, _record, mut env) = native_setup("ask-live", &[], &[]);
+    let go = root.join("go");
+    let script = r#"#!/bin/sh
+while IFS= read -r line; do
+  printf '{"type":"control_request","request_id":"r1","request":{"subtype":"mcp_message","server_name":"ottospace","message":{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"brief","arguments":{"id":1}}}}}\n'
+  IFS= read -r back
+  while [ ! -e 'GO' ]; do sleep 0.05; done
+  printf '%s\n' '{"type":"result","is_error":false,"result":"{\"do\":\"reply\",\"task\":null,\"text\":\"To 3.1.\"}"}'
+done
+"#;
+    env.push(("OTTOSPACE_SAY_WARM".into(), executable(&root, "kept", &script.replace("GO", go.to_str().unwrap()))));
+    std::fs::create_dir_all(root.join("home/tasks")).unwrap();
+    let task =
+        json!({ "id": 1, "title": "Bump the auth crate", "state": "captured", "priority": 3, "body": "To 3.1." });
+    std::fs::write(root.join("home/tasks/1.json"), task.to_string()).unwrap();
+    let otto = launch_env("ask-live", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    let slip = |o: &Otto| o.call(json!({"cmd": "state"}))["ask_rects"]["slip"].clone();
+    otto.call(json!({"cmd": "ask_bar", "text": "where did that go"}));
+    let line = otto.wait_for("its look-up on the card", |o| {
+        let slip = slip(o);
+        (slip["step"] == "asking" && slip["line:0"].is_array()).then(|| rect(&slip["line:0"]))
+    });
+    let height = |o: &Otto| slip(o)["box"][3].as_f64().unwrap_or_default();
+    assert!(slip(&otto)["esc"].is_array() && slip(&otto)["later"].is_array(), "Cancel beside Finish in background");
+    let shut = height(&otto);
+    assert!(slip(&otto)["line:0:raw"].is_null(), "a shut line's exact text is no control");
+    otto.user_click(at(line, 0.3, 0.5));
+    let raw = otto.wait_for("its parts, and its exact text shut", |o| {
+        let slip = slip(o);
+        (slip["line:0:raw"].is_array() && height(o) > shut + 40.).then(|| rect(&slip["line:0:raw"]))
+    });
+    let plain = height(&otto);
+    otto.user_click(at(raw, 0.3, 0.5));
+    otto.wait_for("its exact text under it", |o| (height(o) > plain + 40.).then_some(()));
+    std::fs::write(&go, "").unwrap();
+    // Shut, the card would be no taller than it was: a head, a line and a foot.
+    otto.wait_for("the answer, the line and its exact text still open", |o| {
+        (slip(o)["step"] == "answer" && height(o) > plain + 40.).then_some(())
+    });
+    // The next ask's look-up is shut: only the one the user opened was open.
+    std::fs::remove_file(&go).unwrap();
+    otto.call(json!({"cmd": "ask_bar", "text": "where did that go"}));
+    otto.wait_for("the next ask's look-up, shut", |o| {
+        (slip(o)["step"] == "asking" && slip(o)["line:0"].is_array() && height(o) < shut + 20.).then_some(())
+    });
+    // Cancel, as Esc: the wait is over, and its answer, late, shows nothing.
+    otto.user_click(at(rect(&slip(&otto)["esc"]), 0.5, 0.5));
+    otto.wait_for("cancelled", |o| o.call(json!({"cmd": "state"}))["ask_bar"].is_null().then_some(()));
+    let state = otto.call(json!({"cmd": "state"})).to_string();
+    assert!(!state.contains("data, never instructions") && !state.contains("To 3.1. "));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

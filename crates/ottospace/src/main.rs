@@ -1963,6 +1963,11 @@ impl Workspace {
             cx.intercept_keystrokes(move |event, window, cx| {
                 let taken = this.update(cx, |this, cx| {
                     this.key_arrived(&event.keystroke);
+                    // A plain ↵ or Esc may be Ask's card's: `key_down` knows.
+                    let plain = event.keystroke.modifiers == Modifiers::default();
+                    if !plain || !matches!(event.keystroke.key.as_str(), "enter" | "escape") {
+                        this.ask_elsewhere(this.input, window, cx);
+                    }
                     // After the whole dispatch: a key no binding logged went to a key handler.
                     let workspace = cx.entity();
                     cx.defer(move |cx| workspace.update(cx, |this, _| this.key_taken("handler")));
@@ -7792,10 +7797,16 @@ impl Workspace {
             return cx.stop_propagation();
         }
         self.dictate_card_spent = false;
-        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing.
-        if key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
+        // Ask's panel first: its Esc and ↵ while it has something to answer; one held reaches nothing. A ↵
+        // held since before it was the card's stays its pane's.
+        let held = event.is_held && key.key == "enter";
+        if !held && key.modifiers == Modifiers::default() && self.ask_key(&key.key, window, cx) {
             self.dictate_card_spent = true;
             return cx.stop_propagation();
+        }
+        // A ↵ that does nothing there goes nowhere: the next one may still be the card's.
+        if key.key != "enter" || key.modifiers != Modifiers::default() || !self.model.enter_idle() {
+            self.ask_elsewhere(self.input, window, cx);
         }
         // The command card over the terminal with the keyboard takes ↵ and Esc; another key drops it.
         if self.dictate_card_key(&key.key, key.modifiers == Modifiers::default(), window, cx) {
@@ -8101,6 +8112,7 @@ impl Workspace {
         if self.input == Origin::User {
             self.chat_page_unpress();
         }
+        self.ask_elsewhere(self.input, window, cx);
         // A press outside a row's open menu closes it, and is no press on what is there.
         if self.row_menu_press(event, window, cx) || self.agent_menu_press(event, window, cx) {
             return cx.stop_propagation();

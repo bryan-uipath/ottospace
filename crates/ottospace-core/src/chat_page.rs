@@ -85,7 +85,7 @@ pub struct AskSlip {
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
-/// waits); × closes it, a wait cancelled (`AskBarClose`); Later finishes a wait in the background
+/// waits); × closes it, a wait cancelled (`AskBarClose`); Esc, on Close or Cancel, is the key's (`AskBarKey`); Later finishes a wait in the background
 /// (`AskBarLater`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlipAct {
@@ -93,6 +93,7 @@ pub enum SlipAct {
     Drop,
     Read,
     Close,
+    Esc,
     Later,
     Reply,
     Offer(crate::model::ask_bar::Offer),
@@ -108,6 +109,7 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "drop" if slip.held => Some(SlipAct::Drop),
         "read" if !slip.lines.is_empty() => Some(SlipAct::Read),
         "close" => Some(SlipAct::Close),
+        "esc" if !slip.held => Some(SlipAct::Esc),
         "later" if slip.step == "asking" => Some(SlipAct::Later),
         "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
@@ -121,11 +123,18 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
     }
 }
 
+/// A line drawn of `lines`: `2`, or its exact text's head, `2:raw`.
+fn line_part(lines: &[crate::board::Line], name: &str) -> bool {
+    let (n, raw) = name.strip_suffix(":raw").map_or((name, false), |n| (n, true));
+    let line = n.parse::<usize>().ok().and_then(|n| lines.get(n));
+    line.is_some_and(|line| !raw || line.raw.is_some())
+}
+
 /// The slip's parts it reports, never controls: its card (`ask-slip`, the panel's height), the words
 /// heard while it listens, and each line drawn (`ask-slip:line:0`).
 fn slip_part(slip: &AskSlip, part: &str) -> bool {
     match part.strip_prefix("line:") {
-        Some(n) => n.parse::<usize>().is_ok_and(|n| n < slip.lines.len()),
+        Some(n) => line_part(&slip.lines, n),
         None => match part {
             "heard" => slip.step == "listening",
             "life" => slip.life.is_some(),
@@ -3213,14 +3222,14 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let act = rest.strip_prefix(key)?.strip_prefix(':')?;
                     return dispatch_act(view, None, act).map(|_| ());
                 }
-                // A block's line: `chat-line:<key>:<id>:<n>`.
+                // A block's line: `chat-line:<key>:<id>:<n>`, `:raw` its exact text.
                 if let Some(rest) = name.strip_prefix("chat-line:") {
                     let (id, n) = place(rest)?;
                     let lines = view.rows.iter().find_map(|row| match row {
-                        Row::Board { id: of, board, .. } if *of == id => Some(board.lines.len()),
+                        Row::Board { id: of, board, .. } if *of == id => Some(&board.lines),
                         _ => None,
                     });
-                    return (n.parse::<usize>().ok()? < lines?).then_some(());
+                    return line_part(lines?, &n).then_some(());
                 }
                 if let Some(rest) = name.strip_prefix("chat-io-copy:") {
                     let (id, part) = place(rest)?;
@@ -3929,9 +3938,11 @@ mod tests {
         assert_eq!(asked(&view, 4, "drop"), Ok(Ask::Slip { ask: 4, act: SlipAct::Drop }));
         assert_eq!(asked(&view, 4, "read"), Ok(Ask::Slip { ask: 4, act: SlipAct::Read }));
         assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
+        assert!(asked(&view, 4, "esc").is_err(), "held, it is Drop");
         assert!(asked(&view, 4, "later").is_err(), "only a wait finishes in the background");
         let waits = View { slip: Some(AskSlip { step: "asking", ..slip(false) }), ..View::default() };
         assert_eq!(asked(&waits, 4, "later"), Ok(Ask::Slip { ask: 4, act: SlipAct::Later }));
+        assert_eq!(asked(&waits, 4, "esc"), Ok(Ask::Slip { ask: 4, act: SlipAct::Esc }));
         // Another ask's, an unknown act, or Send with no words held: refused.
         assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());
         let done = View { slip: Some(slip(false)), ..View::default() };
@@ -3945,6 +3956,13 @@ mod tests {
             assert_eq!(rects(&view, id), !id.ends_with("1") && !id.ends_with("heard"), "{id}");
         }
         assert!(!rects(&done, "ask-slip:send") && !rects(&View::default(), "ask-slip"));
+        // A look-up told in plain words has its exact text too.
+        let told = crate::board::Line { raw: Some("| a".into()), ..Default::default() };
+        let looked = AskSlip { step: "asking", lines: vec![told, Default::default()], ..slip(false) };
+        let looked = View { slip: Some(looked), ..View::default() };
+        for (part, on) in [("0", true), ("1", true), ("2", false), ("0:raw", true), ("1:raw", false), ("raw", false)] {
+            assert_eq!(rects(&looked, &format!("ask-slip:line:{part}")), on, "{part}");
+        }
         // Listening before a word: its Heard line is drawn, empty.
         let quiet = AskSlip { step: "listening", heard: String::new(), lines: Vec::new(), ..slip(false) };
         let quiet = View { slip: Some(quiet), ..View::default() };

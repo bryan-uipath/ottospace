@@ -3556,6 +3556,13 @@ pub enum Action {
     AskBarHover {
         over: bool,
     },
+    /// Its answer is drawn where ↵ would make it a task, ottospace in front, or no longer. Only the shell's.
+    /// `at`: when it was painted (the shell's clock).
+    AskBarDrawn {
+        at: Option<u64>,
+    },
+    /// The user typed or clicked elsewhere with the card up: ↵ is not its Make it a task. Only the user's.
+    AskBarElsewhere,
     /// How busy this Mac is, in percent, read as an ask goes to the dispatcher. Only the shell's.
     HereLoad {
         cpu: Option<u8>,
@@ -3574,6 +3581,12 @@ pub enum Action {
         id: u64,
         answer: Result<String, String>,
         given: crate::dispatch::Given,
+    },
+    /// All the dispatcher looked up for ask `id` so far, or was given: shown while it answers
+    /// (`AskBarRouted` has them in the end). Only the shell's.
+    AskBarLooked {
+        id: u64,
+        looks: crate::dispatch::Looks,
     },
     /// ↵ on the dispatcher's proposal: carried out as the user's. Only the user's.
     AskBarConfirm,
@@ -5086,9 +5099,12 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
+            | Action::AskBarDrawn { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -5528,9 +5544,12 @@ impl Action {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
+            | Action::AskBarDrawn { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -10418,6 +10437,8 @@ impl Model {
         }
         if self.tabs.len() != tabs {
             self.settle_spaces(origin, &home);
+            // The inspected pane went with its workspace: the inspector too (seed 791).
+            self.inspector = self.inspector.take().filter(|i| self.panes.iter().any(|pane| pane.id == i.pane));
         }
         // A conversation's pane put over a slot's after the step's slots were settled: once more (seed 1839).
         if self.layout.as_ref().map(Node::leaves) != shown {
@@ -10552,6 +10573,13 @@ impl Model {
         // A refused move of the user's is no move: it ends no mode (seed 1136).
         let user = user && self.refusal(&action, origin).is_none();
         let mut effects = Vec::new();
+        // Only a note that a key or click is on its way: that ends a mode, this does not.
+        if matches!(action, Action::AskBarElsewhere) {
+            if user {
+                self.ask_bar_act(action, &mut effects);
+            }
+            return effects;
+        }
         // An edit is for the field that has the keyboard now. With none (a mark waits for a
         // letter over the filter), it ends the wait as any move of the user's does, and types nothing.
         let unfielded = matches!(action, Action::FieldEdit { .. }) && self.field().is_none();
@@ -13711,9 +13739,12 @@ impl Model {
             | Action::AskBarClose
             | Action::AskBarLater
             | Action::AskBarHover { .. }
+            | Action::AskBarElsewhere
+            | Action::AskBarDrawn { .. }
             | Action::HereLoad { .. }
             | Action::AskBarSubmit { .. }
             | Action::AskBarRouted { .. }
+            | Action::AskBarLooked { .. }
             | Action::AskBarConfirm
             | Action::AskBarKey { .. }
             | Action::AskBarAnswer { .. }
@@ -20041,9 +20072,12 @@ mod tests {
         Action::AskBarClose,
         Action::AskBarLater,
         Action::AskBarHover { .. },
+        Action::AskBarElsewhere,
+        Action::AskBarDrawn { .. },
         Action::HereLoad { .. },
         Action::AskBarSubmit { .. },
         Action::AskBarRouted { .. },
+        Action::AskBarLooked { .. },
         Action::AskBarConfirm,
         Action::AskBarKey { .. },
         Action::AskBarAnswer { .. },
@@ -20875,9 +20909,12 @@ mod tests {
             Action::AskBarClose,
             Action::AskBarLater,
             Action::AskBarHover { over: true },
+            Action::AskBarElsewhere,
+            Action::AskBarDrawn { at: Some(0) },
             Action::HereLoad { cpu: Some(95), memory: None, settings: Default::default() },
             Action::AskBarSubmit { text: "open notes".into() },
             Action::AskBarRouted { id: 1, answer: Err(text()), given: Default::default() },
+            Action::AskBarLooked { id: 1, looks: Default::default() },
             Action::AskBarConfirm,
             Action::AskBarKey { enter: true, chord: false },
             Action::AskBarAnswer { ask: 1, send: true },
@@ -22289,6 +22326,7 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarLater
                     | Action::AskBarHover { .. }
+                    | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
@@ -22299,6 +22337,8 @@ mod tests {
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
+                    | Action::AskBarLooked { .. }
+                    | Action::AskBarDrawn { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
@@ -22587,6 +22627,8 @@ mod tests {
                     // A count of the key that turned it on, say: no input to it.
                     Action::KeyUsed { .. } | Action::ResetKeyUse | Action::RestoreKeyUse { .. } => false,
                     Action::NoticeDismiss { .. } | Action::NoticeSaid { .. } => false,
+                    // Only a note that a key is on its way.
+                    Action::AskBarElsewhere => false,
                     // A device's alone: refused from anyone else.
                     _ if remote::sent_by_devices(action) => false,
                     // A worker's status, a pairing or a lost link from the wrong sender.
@@ -33930,6 +33972,7 @@ mod tests {
                     | Action::AskBarClose
                     | Action::AskBarLater
                     | Action::AskBarHover { .. }
+                    | Action::AskBarElsewhere
                     | Action::AskBarSubmit { .. }
                     | Action::AskBarConfirm
                     | Action::AskBarKey { .. }
@@ -33940,6 +33983,8 @@ mod tests {
                     | Action::AskUndo { .. }
                     | Action::AskBarOffer { .. } => Some(ask_bar::USERS_ALONE),
                     Action::AskBarRouted { .. }
+                    | Action::AskBarLooked { .. }
+                    | Action::AskBarDrawn { .. }
                     | Action::AskTaskFiled { .. }
                     | Action::AskTodoWritten { .. }
                     | Action::AskIdeaFiled { .. }
