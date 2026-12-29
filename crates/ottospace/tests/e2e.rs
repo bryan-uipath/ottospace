@@ -33510,7 +33510,8 @@ fn a_words_definition_is_gone_to_and_back_from() {
     let drawn = otto.drawn();
     let (lines, first) = (rect(&drawn["viewers"]["2"]["lines_rect"]), rect(&drawn["viewers"]["2"]["caret_rect"]));
     assert!(first[0] > lines[0]);
-    let cell = drawn["cell"][0].as_f64().unwrap();
+    // The editor's letters are 12 points: narrower than a terminal's `cell`.
+    let cell = 7.22;
     let click = |action: &str| {
         let [x, y] = [first[0] + cell * 6.5, first[1] + first[3] / 2.];
         otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "modifiers": ["cmd"], "as": "user"}));
