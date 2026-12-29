@@ -265,6 +265,9 @@ pub struct Confirm {
     /// state as `true`: its id is made from its name.
     #[serde(serialize_with = "named")]
     pub applet: Option<String>,
+    /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
+    #[serde(serialize_with = "named")]
+    pub config_ts: Option<String>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -337,6 +340,7 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
+            _ if self.config_ts.is_some() => ("Cancel", "Turn on"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
@@ -384,6 +388,9 @@ impl Confirm {
         if self.applet.is_some() {
             return "Delete this app?".into();
         }
+        if self.config_ts.is_some() {
+            return "Turn on config.ts?".into();
+        }
         match &self.reviews()[..] {
             [] => {}
             [one] => return format!("Submit review to PR #{}?", one.of.number),
@@ -405,9 +412,9 @@ impl Confirm {
             || self.applet.is_some()
     }
 
-    /// Its yes cannot be taken back, or others see it at once: ⌘↵, never ↵ alone, answers it.
+    /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || !self.review.is_empty()
+        self.destroys() || !self.review.is_empty() || self.config_ts.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -3565,6 +3572,8 @@ pub enum Action {
     SideRail(side_rail::Act),
     /// A language server's: the hover, its repository turned on, what the shell heard (`language`).
     Language(language::Step),
+    /// The user's `config.ts`: turned on or off, what the shell read and heard of it (`config_ts`).
+    ConfigTs(config_ts::Step),
     /// The desktop's windows as the shell read them. Only the shell's (System).
     DesktopWindows {
         windows: Vec<desktop::Window>,
@@ -5157,6 +5166,7 @@ impl Action {
             | Action::SetDisplays { .. }
             | Action::SideRail(_)
             | Action::Language(_)
+            | Action::ConfigTs(_)
             | Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
@@ -5481,6 +5491,7 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
+            Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
@@ -6532,6 +6543,16 @@ pub enum Effect {
     LanguagePlace {
         file: String,
     },
+    /// The user turned `config.ts` on: keep its text, if the file still is that of `hash`.
+    ConfigTsOn {
+        hash: String,
+    },
+    /// The user turned it off: forget the text kept.
+    ConfigTsOff,
+    /// Run the text kept, of `hash`, for what it registers (`config_ts::Step::Ran`).
+    ConfigTsRun {
+        hash: String,
+    },
     /// The user turned a language server on in `repo`: write it in the settings' `language_repos`.
     SaveLanguageRepo {
         repo: String,
@@ -7482,6 +7503,7 @@ pub mod ask_here;
 mod ask_search;
 pub mod call_box;
 pub mod completion;
+pub mod config_ts;
 pub mod crumbs;
 mod cursors;
 pub mod desktop;
@@ -7641,6 +7663,8 @@ pub struct Model {
     /// Language servers and their hover (`language`). Not in the state: it is of the user's code.
     #[serde(skip)]
     pub(crate) language: language::Language,
+    #[serde(skip)]
+    pub(crate) config_ts: config_ts::ConfigTs,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8652,6 +8676,7 @@ impl Default for Model {
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
             language: language::Language::default(),
+            config_ts: Default::default(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -9970,6 +9995,11 @@ impl Model {
             {
                 Some(agents::USERS_ALONE)
             }
+            Action::QuitConfirm | Action::QuitCancel
+                if self.confirm.as_ref().is_some_and(|c| c.config_ts.is_some()) =>
+            {
+                Some(config_ts::USERS_ALONE)
+            }
             Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 Some(pr_post::USERS_ALONE)
             }
@@ -10092,6 +10122,7 @@ impl Model {
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
             Action::Language(step) => Self::language_refusal(step, origin),
+            Action::ConfigTs(step) => Self::config_ts_refusal(step, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it,
             // moves to it or closes it.
             Action::EditorOpen => Some(editor::USERS_ALONE),
@@ -11182,6 +11213,8 @@ impl Model {
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
         // "Submit review?" goes once it would post anything else than it shows.
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
+        let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
+        let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -11206,6 +11239,8 @@ impl Model {
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
                 // "Delete this app?" too.
                 None if let Some(id) = &confirm.applet => self.applets.owns(id),
+                // "Turn on config.ts?" goes once the file is another.
+                None if confirm.config_ts.is_some() => config_stands,
                 None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
@@ -13210,6 +13245,11 @@ impl Model {
                 self.confirm = None;
                 self.applet_trash(id, effects);
             }
+            // Yes to "Turn on config.ts?".
+            Action::QuitConfirm if let Some(hash) = self.confirm.as_ref().and_then(|c| c.config_ts.clone()) => {
+                self.confirm = None;
+                self.config_ts_turn_on(hash, effects);
+            }
             // Yes to "Submit review?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 let reviews = self.confirm.take().map(|c| c.review).unwrap_or_default();
@@ -13946,6 +13986,7 @@ impl Model {
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
             Action::SideRail(act) => self.side_rail_act(act, effects),
             Action::Language(step) => self.language_step(step, effects),
+            Action::ConfigTs(step) => self.config_ts_step(step, effects),
             // Carried out in `update`, with its origin.
             Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
@@ -14348,6 +14389,9 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::ConfigTs) {
+            self.config_ts = Default::default();
+        }
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -20351,6 +20395,7 @@ mod tests {
         Action::SetDisplays { .. },
         Action::SideRail(_),
         Action::Language(_),
+        Action::ConfigTs(_),
         Action::DesktopWindows { .. },
         Action::DesktopGrant { .. },
         Action::WindowPlace { .. },
@@ -21195,6 +21240,7 @@ mod tests {
             Action::SetDisplays { displays: Vec::new(), main: None },
             Action::SideRail(side_rail::Act::Pin),
             Action::Language(language::Step::Hover),
+            Action::ConfigTs(config_ts::Step::Toggle),
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
@@ -22628,6 +22674,7 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
+                    Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
                     Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
                         Some(desktop::SHELLS_ALONE)
                     }
@@ -34372,6 +34419,7 @@ mod tests {
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
+                    Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
                     Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
                         Some(desktop::SHELLS_ALONE)
                     }

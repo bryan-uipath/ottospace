@@ -3859,6 +3859,16 @@ const MAKERS: &[Make] = &[
     },
     |g| g.desktop_windows(),
     |g| {
+        use crate::model::config_ts::Step;
+        let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
+        Action::ConfigTs(match g.rng.below(6) {
+            0 | 1 => Step::Toggle,
+            2 => Step::Ran { hash: hash(g), said: Err(g.text()) },
+            3 => Step::Ran { hash: hash(g), said: Ok(vec![g.text()]) },
+            _ => Step::Read { file: g.rng.coin().then(|| hash(g)), on: g.rng.coin().then(|| hash(g)) },
+        })
+    },
+    |g| {
         use crate::model::completion::Offer;
         use crate::model::language::{Place, Spot, Step};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
@@ -6426,6 +6436,7 @@ fn check(m: &Model) -> Result<(), String> {
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
+            None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
@@ -10875,8 +10886,10 @@ impl Run {
                     let unheard = origin != Origin::Socket
                         && matches!(&action, Action::DictateClosed { .. })
                         && text == crate::dictation::NOTHING_HEARD;
+                    // Or that their `config.ts` changed, so it is off, or what it said once run.
+                    let config = origin == Origin::System && matches!(&action, Action::ConfigTs(_));
                     ensure!(
-                        (user || answered || shut || failed || unheard) && !text.is_empty(),
+                        (user || answered || shut || failed || unheard || config) && !text.is_empty(),
                         "{origin:?} is told {text:?}"
                     )
                 }
@@ -11064,6 +11077,13 @@ impl Run {
                     ensure!(m.language_on(repo), "{action:?} asked a server of {repo}, not turned on")
                 }
                 // A repository is turned on by the user's own word, and asked of only then.
+                Effect::ConfigTsOn { .. } | Effect::ConfigTsOff => {
+                    ensure!(user, "{action:?} turned config.ts on or off, not the user")
+                }
+                Effect::ConfigTsRun { hash } => ensure!(
+                    m.features.on(Feature::ConfigTs) && m.config_ts.on.as_ref() == Some(hash),
+                    "{action:?} runs a config.ts the user did not turn on"
+                ),
                 Effect::SaveLanguageRepo { .. } => ensure!(
                     user && matches!(action, Action::Language(_) | Action::ViewerKey { .. }),
                     "{origin:?}'s {action:?} wrote language_repos"

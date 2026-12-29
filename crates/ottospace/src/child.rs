@@ -2,6 +2,7 @@
 //! its standard input, its output read up to a cap, killed if it takes too long.
 
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -11,6 +12,14 @@ pub struct Said {
     pub ok: bool,
     pub out: String,
     pub err: String,
+}
+
+/// Program `name` in `PATH`, Homebrew's folders or `more`: an app started from the Dock has a short `PATH`.
+pub fn installed(name: &str, more: &[PathBuf]) -> Option<PathBuf> {
+    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let dirs = path.into_iter().filter(|dir| dir.is_absolute());
+    let dirs = dirs.chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from)).chain(more.iter().cloned());
+    dirs.map(|dir| dir.join(name)).find(|p| p.is_file())
 }
 
 /// Runs `command` (its argv and environment set by the caller) for at most `timeout`.
