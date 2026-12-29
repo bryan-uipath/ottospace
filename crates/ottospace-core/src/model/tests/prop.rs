@@ -2638,6 +2638,10 @@ const MAKERS: &[Make] = &[
             .collect(),
         panes: g.m.panes.iter().map(|p| (p.id, [p.id as f64 * 100.0, 40.0, 100.0, 800.0])).collect(),
         picture: g.rng.coin(),
+        beside: g.rng.coin().then(|| {
+            let side = g.rng.pick(&[1920.0, 0.0, f64::NAN]);
+            ([side, 1080.0], vec![("side-rail:file-1".into(), [0.0, 0.0, 300.0, 24.0])])
+        }),
         motion: Vec::new(),
         at: g.m.now,
     },
@@ -2724,6 +2728,7 @@ const MAKERS: &[Make] = &[
         Action::BugRemove { mark: g.one_of(&marks, Gen::stray) }
     },
     |g| Action::BugApps { on: g.rng.maybe(Rng::coin) },
+    |g| Action::BugShow { beside: g.rng.coin() },
     |_| Action::BugCancel,
     |g| Action::BugSend {
         build: g.name(&["ottospace 0.1.0 (local build)", "<<<end x>>>"]),
@@ -10631,7 +10636,14 @@ impl Run {
                     // Or why the user's save failed (seed 805).
                     let failed = origin != Origin::Socket
                         && matches!(&action, Action::ViewerSaved { saved: crate::caret::Saved::Failed { .. }, .. });
-                    ensure!((user || answered || shut || failed) && !text.is_empty(), "{origin:?} is told {text:?}")
+                    // Or that the user's dictation, its mic closed, heard nothing (seed 1240).
+                    let unheard = origin != Origin::Socket
+                        && matches!(&action, Action::DictateClosed { .. })
+                        && text == crate::dictation::NOTHING_HEARD;
+                    ensure!(
+                        (user || answered || shut || failed || unheard) && !text.is_empty(),
+                        "{origin:?} is told {text:?}"
+                    )
                 }
                 // Only a window that did not come in time, by a tick.
                 // Or why the ask itself failed, as the shell said it.
@@ -11583,6 +11595,7 @@ const MODES: &[(Mode, Setup)] = &[
                 controls: vec![("top:fill".into(), [1300.0, 0.0, 28.0, 22.0])],
                 panes: m.panes.iter().map(|p| (p.id, [300.0, 40.0, 800.0, 800.0])).collect(),
                 picture: true,
+                beside: None,
                 motion: Vec::new(),
                 at: 0,
             },
@@ -12588,6 +12601,18 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A dictation kept with nothing heard says so once its mic has closed, which the shell tells.
+#[test]
+fn a_dictation_that_heard_nothing_says_so() {
+    replay(&[
+        Action::Split { axis: Axis::Right, kind: Kind::Terminal }.into(),
+        Action::DictateToggle { id: "d2".into(), at: 1 }.into(),
+        Action::DictateToggle { id: "d1".into(), at: 0 }.into(),
+        Action::DictateClosed { id: "d2".into() }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// An idea made a project moved its pane to another file: its mark still stood for the pane.
 #[test]

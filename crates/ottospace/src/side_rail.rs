@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, MouseButton, ScrollHandle, SharedString, UniformListScrollHandle, Window, div,
-    img, point, prelude::*, px, svg,
+    AnyElement, App, Bounds, Context, MouseButton, Pixels, ScrollHandle, SharedString, UniformListScrollHandle, Window,
+    div, img, point, prelude::*, px, svg,
 };
 use ottospace_core::ax::Frame;
 use ottospace_core::model::city::At;
@@ -77,6 +77,8 @@ fn row_moved(id: &str, was: &Rows, now: &Rows) -> bool {
 
 /// Its panels whose controls sneak mode labels: the rail, its grid, the code view, an app's menu.
 const LABELLED: [usize; 4] = [0, 5, 6, 8];
+/// The code view's.
+const CODE: usize = 6;
 
 /// ottospace is the app in front: its window has the keyboard, and labels the rail's display as well.
 fn ottospace_front() -> bool {
@@ -255,6 +257,11 @@ fn still_meant(press: Press, apps: &[Pinned], out: bool) -> bool {
         Press::App(at) => apps.get(at).is_some_and(|app| app.path.is_some()),
         _ => out,
     }
+}
+
+/// A window's number, as the window server has it. Not for one being updated.
+fn number_of(handle: gpui::AnyWindowHandle, cx: &mut App) -> Option<u32> {
+    handle.update(cx, |_, window, _| crate::comment::own_window(window)).ok().flatten()
 }
 
 /// A click in the grid: an app to open, or to pin or unpin.
@@ -845,6 +852,49 @@ impl Workspace {
             Some((handle.window_id(), [frame.x - screen.x, frame.y - screen.y]))
         };
         LABELLED.into_iter().filter(|at| seen(*at)).filter_map(place).collect()
+    }
+
+    /// Its open windows as the window server numbers them, for comment mode: those it points at (the rail out,
+    /// the grid, an app's menu, the code view), then those clicks go through, which it looks through.
+    pub(crate) fn side_rail_numbers(&self, cx: &mut Context<Self>) -> (Vec<u32>, Vec<u32>) {
+        let out = self.model.side_rail().is_some_and(|rail| rail.out);
+        let (mut picked, mut through) = (Vec::new(), Vec::new());
+        for (at, panel) in self.side_rail.panels.iter().enumerate() {
+            let Some(number) = panel.handle().and_then(|handle| number_of(handle, cx)) else { continue };
+            match at {
+                // The new-task box: neither.
+                3 => {}
+                0 if !out => through.push(number),
+                _ if LABELLED.contains(&at) => picked.push(number),
+                _ => through.push(number),
+            }
+        }
+        (picked, through)
+    }
+
+    /// The window `number` of the side rail's, and whether it is the code view's.
+    pub(crate) fn side_rail_numbered(&self, number: u32, cx: &mut Context<Self>) -> Option<(gpui::WindowId, bool)> {
+        LABELLED.into_iter().find_map(|at| {
+            let handle = self.side_rail.panels[at].handle()?;
+            (number_of(handle, cx) == Some(number)).then(|| (handle.window_id(), at == CODE))
+        })
+    }
+
+    /// The code view's window on the second display: its number, its size in points and its controls. A test
+    /// run draws it in ottospace's window, `main`: that one stands for it.
+    pub(crate) fn side_rail_code_drawn(
+        &self,
+        main: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(u32, gpui::Size<Pixels>, std::collections::BTreeMap<String, Bounds<Pixels>>)> {
+        self.model.side_rail().filter(|rail| rail.code)?;
+        if test_run() {
+            let number = crate::comment::own_window(main)?;
+            return Some((number, main.viewport_size(), self.controls.drawn_with("side-rail:")));
+        }
+        let handle = self.side_rail.panels[CODE].handle()?;
+        let size = handle.update(cx, |_, window, _| window.viewport_size()).ok()?;
+        Some((number_of(handle, cx)?, size, self.controls.drawn_beside(handle.window_id())))
     }
 
     /// Next: ottospace forward, then its control `id` as chosen there.

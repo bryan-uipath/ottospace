@@ -323,8 +323,8 @@ impl Model {
         let truncated = truncated || comment.refining;
         let (window, size) = (under.id, [under.frame.w, under.frame.h]);
         let guess = match &under.source {
-            Source::App { title, .. } => self.repo_in_title(title),
-            Source::Terminal { .. } => None,
+            Source::App { title, .. } if !under.own => self.repo_in_title(title),
+            _ => None,
         };
         let taken = crate::capture_model::BlockTaken { under, root, truncated, block: outline.frame };
         let Some(chat) = comment.chat else {
