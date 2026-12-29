@@ -216,6 +216,8 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "steer_stop_carried" | "steer_queue_early" => &["race", "task", "runner", "session"],
         // A line of an agent no rule reads (`conversation::log_unknown`): its kind, a name, never the
         // line; `n`: that kind's count since the start, logged at the 1st, 2nd, 4th, 8th.. of them.
+        // One known and drawn as no row of its own (`ottospace_agents::is_quiet`), the same way.
+        "quiet_output" => &["kind", "n", "task", "runner", "session"],
         "unknown_output" => &["level", "kind", "n", "task", "runner", "session"],
         // By id alone: never the names or the words.
         "session_send" => &["draft", "from", "to", "status"],
