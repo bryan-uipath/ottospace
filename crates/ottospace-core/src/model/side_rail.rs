@@ -221,6 +221,14 @@ pub struct Shown {
 }
 
 impl Shown {
+    /// What is there lies among the apps' windows: a pane stays over those behind it as one comes over it; the code
+    /// goes under them all.
+    pub fn among(&self) -> bool {
+        self.code_front || self.stage.is_some()
+    }
+}
+
+impl Shown {
     /// It comes and goes with the pointer.
     fn follows(&self) -> bool {
         !self.boxed && (!self.pinned || self.grid || self.menu)

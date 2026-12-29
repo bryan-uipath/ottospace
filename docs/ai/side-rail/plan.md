@@ -267,6 +267,8 @@ web page there, in the city's place, and back ([mock](watch.html)). `model/stage
 - It goes home when its display goes, when another tab shows in its place, when any pane is in zen, and to be drawn on (a capture).
 - Going to it (a click, ⌘J, the line's name) brings its workspace forward. Switching workspaces leaves it there.
 - A web page there is seen (`Model::seen`: drawn in either window), so it paints, has the keys and shows an agent's cursor.
+- An app that comes over it covers it alone: it stays over the windows behind (Bryan, 2026-12-28: under them all, as
+  the city goes, it "just kind of disappeared").
 
 Next: files, diffs and the explorer; then app panes, with an eye button on the rail that moves the app an agent is using.
 Not built: dragging a header there.

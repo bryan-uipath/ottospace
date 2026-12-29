@@ -234,6 +234,21 @@ mod tests {
         assert!(m.stage_keys() && m.side_rail().unwrap().code_front);
     }
 
+    /// One app over it, it is not under every other as well; the code is.
+    #[test]
+    fn an_app_over_it_leaves_it_among_the_windows() {
+        let (mut m, ..) = two();
+        let covered = |m: &mut Model| {
+            m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
+            m.side_rail().map(|rail| (rail.code_front, rail.among()))
+        };
+        moves(&mut m, None);
+        assert_eq!(covered(&mut m), Some((false, true)));
+        user(&mut m, Action::SideRail(Act::Code));
+        assert_eq!(m.side_rail().map(|rail| (rail.stage, rail.among())), Some((None, true)));
+        assert_eq!(covered(&mut m), Some((false, false)));
+    }
+
     #[test]
     fn it_is_home_once_closed_shown_alone_or_with_no_second_display() {
         let (mut m, left, right) = two();
