@@ -1264,6 +1264,7 @@ impl Gen<'_> {
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
             runs: Vec::new(),
+            waits: None,
             notes: None,
             loads: self.rng.one_in(8),
             said: self.rng.one_in(8).then(|| "done there".into()),
@@ -5510,6 +5511,13 @@ fn check(m: &Model) -> Result<(), String> {
         ensure!(task.runs.len() <= crate::dispatch::RUNS_MOST, "task {} keeps {} runs", task.id, task.runs.len());
         ensure!(task.runs.is_sorted_by(|a, b| a.n < b.n), "task {}'s runs are out of order", task.id);
         ensure!(ids.len() == rows.len() && rows.len() >= task.runs.len(), "task {} shows a run twice or not", task.id);
+    }
+    // What waits in a task for Send is kept with it, and nothing answered is.
+    for d in &m.dispatches {
+        let Some(task) = m.tasks.get(d.task) else { continue };
+        let kept = task.waits.as_ref().map(|waits| &waits.proposal);
+        let lasting = d.proposal.as_ref().filter(|p| super::ask_bar::lasts(p));
+        ensure!(kept == lasting, "task {} keeps {kept:?}, not {lasting:?}", d.task);
     }
     // Another theme than the one in use is drawn only while Color Theme… is open.
     if m.theme_previewed() && m.palette.as_ref().is_none_or(|p| p.themes.is_none()) {
@@ -13472,6 +13480,18 @@ fn a_page_past_the_end_ends_at_the_carets_line() {
         Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) }.sent_by(Origin::User),
         Action::ViewerScrolled { pane: 1, top: 127, most: 280, page: 16 }.sent_by(Origin::User),
         Action::ViewerKey { key: "ctrl-u".into() }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// An idea not kept, then a to-do of the same ask: the task keeps the newer for a restart (seed 252).
+#[test]
+fn what_waits_in_a_task_is_kept_as_it_is_now() {
+    let change = crate::todo::Change::Add { words: "a made-up to-do".into() };
+    replay(&[
+        Action::AskIdeaFiled { ask: 0, text: "a made-up idea".into(), filed: Err("no room".into()) }
+            .sent_by(Origin::System),
+        Action::AskTodoWritten { ask: 0, change, written: Err("no room".into()), undo: None }.sent_by(Origin::System),
     ])
     .unwrap();
 }

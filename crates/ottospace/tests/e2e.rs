@@ -5087,6 +5087,51 @@ fn the_asks_close_takes_the_press_before_the_page_draws_the_card() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A proposal on the card as ottospace quits waits in a task of its own after the restart, its words in its private
+/// file alone; only the user's Send there carries it out, the conversation then going over to the task it messaged.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_proposal_on_the_card_waits_in_its_task_after_a_restart() {
+    let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
+    let (root, _record, mut env) = native_setup("ask-restart", &fixtures, &[]);
+    let script = r#"#!/bin/sh
+in=$(cat)
+case "$in" in *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login"}'; exit ;; esac
+t=$(printf '%s\n' "$in" | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -n 1)
+echo "{\"do\":\"message\",\"task\":$t,\"text\":\"Hurry up.\"}"
+"#;
+    env.push(("OTTOSPACE_SAY".into(), executable(&root, "router", script)));
+    let mut otto = launch_env("ask-restart", &env);
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let task = |o: &Otto, title: &str| {
+        let list = state(o)["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
+        list.into_iter().find(|t| t["title"] == title)
+    };
+    otto.call(json!({"cmd": "ask_bar", "text": "fix the login"}));
+    let login = otto.wait_for("the task filed", |o| task(o, "fix the login").or_else(|| task(o, "Fix the login")));
+    otto.call(json!({"cmd": "ask_bar", "text": "tell it to hurry"}));
+    otto.wait_for("the proposal", |o| (state(o)["ask_bar"]["step"]["name"] == "proposal").then_some(()));
+    otto.call(json!({"cmd": "quit"}));
+    exits(&mut otto);
+
+    let otto = launch_env("ask-restart-again", &env);
+    let hurry = otto.wait_for("it waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
+    let file = |dir: &str| std::fs::read_to_string(root.join(format!("home/{dir}/{}.json", hurry["id"]))).unwrap();
+    assert!(file("runs").contains("Hurry up.") && !file("tasks").contains("Hurry up."), "{}", file("tasks"));
+    // Its row opens its preamble, with Send. A client's click sends nothing.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = format!("task:{}", hurry["id"]);
+    otto.user_click(at(otto.wait_for("its row", |o| o.control_opt(&row)), 0.3, 0.3));
+    let send = otto.wait_for("Send drawn", |o| o.control_opt("talk:ask-send"));
+    otto.click(at(send, 0.5, 0.5), 1);
+    assert_eq!(task(&otto, "tell it to hurry").unwrap()["state"], "needs_you");
+    otto.user_click(at(otto.control("talk:ask-send"), 0.5, 0.5));
+    otto.wait_for("sent, done", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "done"));
+    otto.wait_for("the conversation went over", |o| (state(o)["state"]["talk"]["task"] == login["id"]).then_some(()));
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// While an ask waits its card has Reply, Make it a task and Cancel. Esc and × cancel it; Reply listens, and adds to
 /// what was asked; Make it a task, the user's click alone, starts the words as a task at once, and the answer, late,
 /// does nothing.

@@ -10683,6 +10683,7 @@ impl Model {
         if self.talk_open_task() != talk_was {
             self.runs_seen(talk_was);
         }
+        self.ask_store();
         effects
     }
 
@@ -11444,6 +11445,7 @@ impl Model {
             }
             Action::RestoreTasks { tasks, floor } => {
                 self.tasks.restore(tasks, floor);
+                self.ask_restore();
                 // Tasks read again are not the ones that waited: none starts by an answer for those.
                 self.making.clear();
                 self.city_due.clear();
@@ -13035,7 +13037,7 @@ impl Model {
                     // ⌘Q again over the quit question, or over "Close this workspace?".
                     || self.confirm.as_ref().is_some_and(|confirm| confirm.quits() || confirm.close.is_some()) =>
             {
-                effects.push(Effect::Quit)
+                self.ask_quit(effects)
             }
             Action::QuitAsked { running } => {
                 // The question is ottospace's own UI: a live window would cover it.
@@ -13177,9 +13179,9 @@ impl Model {
                     self.hide_space(Some(at), effects);
                 }
             }
-            Action::QuitConfirm if self.confirm.is_some() => effects.push(Effect::Quit),
+            Action::QuitConfirm if self.confirm.is_some() => self.ask_quit(effects),
             Action::QuitConfirm | Action::QuitCancel => {}
-            Action::Quit => effects.push(Effect::Quit),
+            Action::Quit => self.ask_quit(effects),
             Action::RestoreMarks { marks, extra } => self.restore_marks(marks, extra),
             Action::MarkAdd { of, name, key, uid, cwds } => self.mark_add(of, name, key, uid, &cwds),
             Action::MarkToggle { of, uid, cwds } => self.mark_toggle(of, uid, &cwds),
