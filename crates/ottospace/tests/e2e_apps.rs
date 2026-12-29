@@ -3001,6 +3001,8 @@ FAKE_DIR="$ROOT/$who" FAKE_FIXTURES="$ROOT/$who" exec "$ROOT/bin/stand-in" "$@"
             ("OTTOSPACE_REPOS", repo.to_str().expect("a plain path")),
             ("OTTOSPACE_AGENTS_DIR", bin.to_str().expect("a plain path")),
             ("OTTOSPACE_FEATURES", "calls"),
+            // The new-task box is a page.
+            ("OTTOSPACE_E2E_WEB", "1"),
             ("OTTOSPACE_SHELL", "/bin/sh"),
             ("FAKE_SAY_PASS", "1"),
         ],

@@ -22572,9 +22572,6 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             assert_eq!(reply["ok"], shared, "{request}: {reply}");
             assert!(shared || reply["error"].as_str().is_some_and(|why| why.contains("apart")), "{request}: {reply}");
         }
-        // Her own app is asked for as any task's (`e2e_apps.rs` hosts one): only the test run's rule stops it.
-        let app = by(&alice, json!({"cmd": "open_app", "name": "Finder"}));
-        assert!(app["error"].as_str().is_some_and(|why| why.contains("hosting is off")), "{app}");
         if !shared {
             // A letter given moves to the mark given it: not bob's, for alice's own pane.
             let hers = by(&alice, json!({"cmd": "terminal_open"}))["pane"].clone();
@@ -22738,6 +22735,10 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             let reply = by(pass, json!({"cmd": "capture", "pane": pane}));
             assert_eq!(reply["ok"], true, "{reply}");
         }
+        // Her own app is asked for as any task's (`e2e_apps.rs` hosts one): only the test run's rule stops it.
+        // Last: its error stands as the notice.
+        let app = by(&alice, json!({"cmd": "open_app", "name": "Finder"}));
+        assert!(app["error"].as_str().is_some_and(|why| why.contains("hosting is off")), "{app}");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
