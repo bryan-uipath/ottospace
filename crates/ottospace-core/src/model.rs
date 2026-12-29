@@ -6415,7 +6415,7 @@ pub enum Effect {
     /// A review's tour gave the camera of the city at `at` back (`model::city`): it eases there from `from`.
     CityBack {
         at: city::At,
-        from: crate::scene::View,
+        from: crate::space::View,
     },
     /// The user answered `task`'s card while the city at `at` showed it: its building glows once.
     CityGlow {
