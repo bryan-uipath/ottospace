@@ -11,6 +11,7 @@ mod local;
 mod panel;
 mod places;
 mod review;
+mod stage;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -291,8 +292,8 @@ pub(crate) struct SideRail {
     pub(crate) saved: bool,
     /// Test runs: how many there were.
     pub(crate) surges: usize,
-    /// Whether the backdrop is over the apps, as last set.
-    front: Option<bool>,
+    /// Whether the backdrop is over the apps, and among their windows, as last set.
+    front: Option<(bool, bool)>,
     chosen: Vec<Chosen>,
     /// The grid's icons, by where the app is; none: it has none.
     icons: HashMap<String, Option<Arc<gpui::Image>>>,
@@ -345,6 +346,14 @@ pub(crate) struct SideRail {
     /// How far out it is drawn, 0 to 1.
     share: f32,
     slide: Slide,
+    /// A pane was on its display at the last tick (`stage`).
+    staged: bool,
+    /// Its window had the keyboard then; the app it took it from; the user acted since.
+    pub(crate) stage_has: bool,
+    /// A pane is there, and its window or ottospace's own had the keyboard.
+    pub(crate) ours_has: bool,
+    stage_from: Option<i32>,
+    pub(crate) stage_user: bool,
     /// The code backdrop's city, on its way between its display and the map; none: at rest there.
     map: Option<Slide>,
     /// While it waits for an image of its city to glide.
@@ -387,7 +396,7 @@ impl Workspace {
             || !test_run() && self.model.side_rail_waits()
             || rail.surge.is_some()
             // The backdrop opens, then goes where it belongs among the apps.
-            || !test_run() && self.model.side_rail().is_some_and(|rail| rail.code) && self.side_rail.front.is_none()
+            || !test_run() && self.model.side_rail_backdrop().is_some() && self.side_rail.front.is_none()
     }
 
     /// The code backdrop, drawn again at once, typing or not.
@@ -607,7 +616,7 @@ impl Workspace {
 
     /// Looks whether an app's window came over the code backdrop.
     pub(crate) fn side_rail_covered(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if !self.model.side_rail().is_some_and(|rail| rail.code_front) || self.side_rail.front != Some(true) {
+        if !self.model.side_rail().is_some_and(|rail| rail.code_front) || self.side_rail.front != Some((true, true)) {
             return;
         }
         let Some(handle) = self.side_rail.panels[6].handle() else { return };
@@ -726,7 +735,7 @@ impl Workspace {
             let (f, w) = (rail.frame, f64::from(BESIDE));
             Frame { x: if rail.side == Side::Left { f.x + f.w } else { f.x - w }, w, ..f }
         });
-        let code = self.model.side_rail_code_frame();
+        let code = self.model.side_rail_backdrop();
         let redraw = drawn != self.side_rail.drawn;
         self.side_rail.drawn = drawn;
         let slot: float_panel::Slot = |ws, at| &mut ws.side_rail.panels[at];
@@ -755,7 +764,7 @@ impl Workspace {
             self.side_rail.panels[at].rail = true;
             self.side_rail.panels[at].sync(frame, redraw, at, Self::draw_side_rail, slot, cx);
         }
-        let front = shown.is_some_and(|rail| rail.code_front);
+        let front = shown.map_or((false, false), |rail| (rail.code_front, rail.among()));
         match self.side_rail.panels[6].handle() {
             None => self.side_rail.front = None,
             Some(handle) if self.side_rail.front != Some(front) => {
@@ -764,7 +773,7 @@ impl Workspace {
                     let _ = handle.update(cx, |_, window, _| {
                         if let Some(view) = ns_view(window) {
                             // SAFETY: GPUI's own view of a live window, on the main thread.
-                            unsafe { ottospace_mac::window::backdrop_front(view, front) };
+                            unsafe { ottospace_mac::window::backdrop_front(view, front.0, front.1) };
                         }
                     });
                 });
@@ -799,6 +808,10 @@ impl Workspace {
             let says = div().px_4().py_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(says);
             return area.child(says).into_any_element();
         }
+        // An agent's cursor over a moved pane: where its header was is last frame's, read before it is cleared.
+        if at == CODE && self.model.stage().is_some() {
+            self.render_ghosts(window, cx);
+        }
         if LABELLED.contains(&at) {
             let open = LABELLED.iter().filter_map(|at| Some(self.side_rail.panels[*at].handle()?.window_id()));
             self.controls.begin_beside(window, &open.collect::<Vec<_>>());
@@ -811,7 +824,10 @@ impl Workspace {
             6 => self.model.side_rail_code_room().and_then(|room| {
                 let of = |x: f64| px(x as f32);
                 let room = Bounds::new(point(of(room.x), of(room.y)), gpui::size(of(room.w), of(room.h)));
-                self.side_rail_code_view(room, window, cx)
+                match self.model.stage() {
+                    Some(pane) => self.stage_view(pane, room, window, cx),
+                    None => self.side_rail_code_view(room, window, cx),
+                }
             }),
             7 => self.projector_view(window),
             8 => self.layout_panel_view(cx),
@@ -830,10 +846,17 @@ impl Workspace {
         // As the workspace's root: the diff's keys, and a comment's field, while it has the focus.
         window.focus(&self.focus);
         let keys = cx.listener(move |this, event, window, cx| match at {
+            6 if this.model.stage().is_some() => this.stage_key(event, window, cx),
             6 => this.rail_diff_key(event, window, cx),
             _ => this.rail_float_key(event, window, cx),
         });
-        root.track_focus(&self.focus).on_key_down(keys).into_any_element()
+        // A page moved there hears a key let go, as in ottospace's window.
+        let up = cx.listener(move |this, event: &gpui::KeyUpEvent, _, _| {
+            if at == CODE && this.model.stage_keys() {
+                this.web_key_up(event);
+            }
+        });
+        root.track_focus(&self.focus).on_key_down(keys).on_key_up(up).into_any_element()
     }
 
     /// Its windows whose controls sneak mode labels, while the user sees them: each and its top left on the
@@ -929,7 +952,7 @@ impl Workspace {
     }
 
     /// In a test run: the rail over the window, at its side.
-    pub(crate) fn render_side_rail(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_side_rail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !test_run() {
             return None;
         }
@@ -967,7 +990,11 @@ impl Workspace {
             let at = div().occlude().absolute().top(px(crate::TOP_BAR)).bottom_0().left_0().right_0();
             let at = if side == Side::Left { at.left(inset) } else { at.right(inset) };
             let area = window.viewport_size() - gpui::size(inset, px(crate::TOP_BAR));
-            Some(at.child(self.side_rail_code_view(Bounds::new(point(px(0.), px(0.)), area), window, cx)?))
+            let room = Bounds::new(point(px(0.), px(0.)), area);
+            Some(at.child(match rail.stage {
+                Some(pane) => self.stage_view(pane, room, window, cx)?,
+                None => self.side_rail_code_view(room, window, cx)?,
+            }))
         });
         let shines = self.projector_view(window).map(|view| {
             let at = div().absolute().top(px(crate::TOP_BAR)).bottom_0().left_0().right_0();
@@ -1224,8 +1251,8 @@ impl Workspace {
     /// Each tick: the diff's window takes the keyboard as it is clicked, and gives it back at Esc; the core is told
     /// whether it has it, however it went (another window clicked).
     fn rail_diff_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
-        // In ottospace's window its keys are the core's to say (`code_flip`).
-        if self.model.code_here() {
+        // In ottospace's window its keys are the core's to say (`code_flip`). A pane's go with it.
+        if self.model.code_here() || self.stage_keys_follow(window, cx) {
             return;
         }
         let handle = self.side_rail.panels[6].handle();
@@ -1279,7 +1306,7 @@ impl Workspace {
             match self.side_rail.float_keys.take() {
                 // The new-task box's by now, opened over it.
                 _ if self.side_rail.keys.is_some() => {}
-                Some((_, true)) if self.model.side_rail_code_seen() => {
+                Some((_, true)) if self.model.side_rail_code_seen() || self.model.stage().is_some() => {
                     self.side_rail.code_take = true;
                     ottospace_mac::wake::post();
                 }
@@ -1391,6 +1418,9 @@ impl Workspace {
 
     /// A ⌘ key there: ⌘C, ⌘↵ and the like; no binding of ottospace's window runs there.
     fn rail_diff_typed(&mut self, keystroke: &gpui::Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        if self.model.stage().is_some() {
+            return self.stage_typed(keystroke, cx);
+        }
         if crate::sneak::is_own(keystroke) {
             return self.toggle_sneak(window, cx);
         }
@@ -1418,9 +1448,10 @@ impl Workspace {
         }
     }
 
-    /// `window` is the box's panel.
+    /// `window` is the box's panel, or a moved pane's.
     pub(crate) fn side_rail_box_window(&self, window: &Window) -> bool {
         self.side_rail.panels[3].handle().is_some_and(|handle| handle == Window::window_handle(window))
+            || self.stage_window(window)
     }
 
     /// An action sent from the box's panel, carried out in ottospace's window, which its effects are

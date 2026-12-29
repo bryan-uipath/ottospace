@@ -168,6 +168,16 @@ fn rain(s: f32, window: &Window) -> gpui::Div {
     rain.opacity((s / 0.25).min(1.)).children((0..rows).map(line))
 }
 
+fn checks_color(checks: ottospace_core::prs::Checks) -> theme::Token {
+    use ottospace_core::prs::Checks;
+    match checks {
+        Checks::Passing => theme::DONE,
+        Checks::Running => theme::WARNING,
+        Checks::Failing => theme::ERROR,
+        Checks::None | Checks::NotRead => theme::MUTED,
+    }
+}
+
 impl Workspace {
     /// Each tick: the open file's diff read, again once its change moved.
     pub(super) fn rail_diff_tick(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -305,9 +315,11 @@ impl Workspace {
                 }
                 _ => None,
             }).collect::<Vec<_>>(),
+            "checks": self.model.empty_folder(At::Rail).and_then(|root| self.model.shown_pr(root)?.checks_word()),
             "last": self.model.rail_is_last(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
+            "brief": self.model.rail_brief_shown(),
             "open_uncommitted": self.model.rail_is_local(),
             "function": self.model.rail_function().map(|picked| serde_json::json!({
                 "name": picked.of.name,
@@ -334,6 +346,12 @@ impl Workspace {
         self.dispatch(Action::SideRail(Act::Review(Step::File { path, local })), self.input, window, cx);
         self.rail_take(window, cx);
         cx.notify();
+    }
+
+    /// The user's click on the pull request's title.
+    pub(super) fn rail_brief(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.rail_step(Step::Brief, window, cx);
+        self.rail_take(window, cx);
     }
 
     pub(super) fn rail_mark(&self, id: String) -> AnyElement {
@@ -436,7 +454,7 @@ impl Workspace {
         // Opened by the checkout's name, the others are in the files' place.
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
-        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files));
+        let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files, cx));
         let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
         let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
@@ -501,7 +519,7 @@ impl Workspace {
             .children((!open).then(|| dialog::segments(shapes, false)))
     }
 
-    fn rail_counts(&self, dir: &str, files: &[File]) -> impl IntoElement + use<> {
+    fn rail_counts(&self, dir: &str, files: &[File], cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
         let change = self.model.city_change(At::Rail);
         let listing = change.map(|change| &change.listing);
@@ -523,8 +541,33 @@ impl Workspace {
             Some(Listing::NoBase) => "No base branch to compare with".into(),
             Some(Listing::Read { .. }) => "No changes from the base".into(),
         };
-        let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center();
-        line.text_xs().text_color(rgb(theme::MUTED)).child(says)
+        let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center().gap_2();
+        let line = line.text_xs().text_color(rgb(theme::MUTED)).child(cut_text(says).flex_1());
+        line.children(self.rail_pr_mark(dir, cx))
+    }
+
+    /// The pull request that shows and how its checks do, `#684 failing`: its card on hover, a click opens it.
+    fn rail_pr_mark(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let pr = self.model.shown_pr(dir)?;
+        let (card, color) = (pr.card(), checks_color(pr.summary().checks));
+        let mark = div().id("side-rail-pr").relative().flex_none().flex().items_center().gap_1().px_1().rounded_sm();
+        let mark = mark
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(theme::BORDER_STRONG)))
+            .child(format!("#{}", pr.number))
+            .children(pr.checks_word().map(|word| div().text_color(rgb(color)).child(word)))
+            .child(self.rail_mark("pr".into()))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::progress::PrCard(card.clone(), color))));
+        Some(mark.on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
+            this.rail_pr_open(e.modifiers().platform, window, cx);
+        })))
+    }
+
+    pub(super) fn rail_pr_open(&mut self, browser: bool, window: &Window, cx: &mut Context<Self>) {
+        let Some(root) = self.model.empty_folder(At::Rail) else { return };
+        let Some((repo, pr)) = self.model.pr_repo(root).zip(self.model.shown_pr(root)) else { return };
+        let open = Action::CityPrOpen { repo: repo.to_string(), number: pr.number, browser };
+        self.dispatch(open, self.input, window, cx);
     }
 
     /// `moves`: the list's room changes, the city on its way.
@@ -536,7 +579,8 @@ impl Workspace {
         moves: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let open = self.model.rail_diff().map(|(path, _)| (path.to_string(), self.model.rail_is_local()));
+        let open = self.model.rail_diff().filter(|_| !self.model.rail_brief_shown());
+        let open = open.map(|(path, _)| (path.to_string(), self.model.rail_is_local()));
         let shown = open.clone().map(|open| (dir.to_string(), open));
         if self.side_rail.diff.listed != shown {
             let at = |line: &Line| matches!((line, &open), (Line::File { at, local, .. }, Some((path, of))) if files[*at].path == *path && local == of);
@@ -568,6 +612,30 @@ impl Workspace {
         div().size_full().flex().flex_col().child(list).into_any_element()
     }
 
+    /// The pull request's title: a click opens its description.
+    fn rail_brief_row(&self, at: usize, done: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let tick = crate::review_pane::done_box(("side-rail-done", at), done)
+            .child(self.rail_mark(format!("done-{at}")))
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.rail_step(Step::BriefDone, window, cx);
+            }));
+        let row = div().id(("side-rail-file", at)).h(px(ROW)).w_full().px_3().flex().items_center().gap_2().text_sm();
+        row.cursor_pointer()
+            .when(self.model.rail_brief_shown(), |row| row.bg(rgb(theme::SELECTED)))
+            .hover(|s| s.bg(rgb(theme::BORDER)))
+            .child(self.rail_mark(format!("file-{at}")))
+            .child(cut_text(self.rail_brief_title()).flex_1().when(done, |d| d.opacity(0.55)))
+            .child(tick)
+            .on_click(cx.listener(|this, _, window, cx| this.rail_brief(window, cx)))
+    }
+
+    /// `#684 store: next is pub`.
+    fn rail_brief_title(&self) -> String {
+        let pr = self.model.empty_folder(At::Rail).and_then(|root| self.model.shown_pr(root));
+        pr.map_or_else(|| ottospace_core::review::BRIEF_NAME.into(), |pr| pr.card().title)
+    }
+
     /// A folder, folded by a click; or a file, whose diff a click opens. Each with its lines and its box.
     fn rail_row(
         &self,
@@ -577,11 +645,11 @@ impl Workspace {
         open: Option<&(String, bool)>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let tree = self.model.rail_tree();
         let (path, depth, done, local) = match line {
             Line::Group { local, files, added, removed } => return rail_group(at, *local, *files, *added, *removed),
+            Line::Brief { done } => return self.rail_brief_row(at, *done, cx),
             Line::Folder { path, depth, done, local, .. } => (path.clone(), *depth, *done, *local),
-            Line::File { at, depth, done, local } => {
+            Line::File { at, depth, done, local, .. } => {
                 (files.get(*at).map(|file| file.path.clone()).unwrap_or_default(), *depth, *done, *local)
             }
         };
@@ -605,7 +673,7 @@ impl Workspace {
             .child(self.rail_mark(format!("file-{at}")));
         let faded = |d: gpui::Div| d.flex_1().min_w_0().flex().items_center().gap_2().when(done, |d| d.opacity(0.55));
         match line {
-            Line::Group { .. } => row,
+            Line::Group { .. } | Line::Brief { .. } => row,
             Line::Folder { name, shut, added, removed, .. } => {
                 let says = faded(div())
                     .text_color(rgb(theme::MUTED))
@@ -615,18 +683,18 @@ impl Workspace {
                     move |this, _, window, cx| this.rail_step(Step::Folder { path: path.clone(), local }, window, cx),
                 ))
             }
-            Line::File { at, .. } => {
+            Line::File { at, dir: said, .. } => {
                 let area = if local { Area::Uncommitted } else { Area::Branch };
                 let Some(file) = files.get(*at) else { return row };
                 let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
                 let letter = div().flex_none().w(px(10.)).text_xs().text_color(rgb(crate::look::change(file.status)));
                 let name = div()
                     .flex_none()
-                    .max_w(gpui::relative(if tree { 1. } else { 0.6 }))
+                    .max_w(gpui::relative(if *said { 0.6 } else { 1. }))
                     .truncate()
                     .child(name.to_string());
                 let name = name.when(file.status == Status::Removed, |name| name.line_through());
-                let dir = (!tree).then(|| cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)));
+                let dir = said.then(|| cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)));
                 let says = faded(div()).child(letter.child(file.status.letter())).child(name).children(dir);
                 row.child(says)
                     .children(file.binary.then(|| count("binary".into(), theme::MUTED)))
@@ -661,7 +729,10 @@ impl Workspace {
             return pane.child(said(says)).into_any_element();
         };
         let (path, view) = (path.to_string(), view.clone());
-        let (dir, name) = path.rsplit_once('/').unwrap_or(("", &path));
+        let brief = self.model.rail_brief_shown();
+        let title = if brief { self.rail_brief_title() } else { path.clone() };
+        // A title's `/` is none of a path.
+        let (dir, name) = title.rsplit_once('/').filter(|_| !brief).unwrap_or(("", &title));
         let done = self.model.rail_shown_done();
         let lines = match &view.read {
             Read::Diff { added, removed, .. } => Some(counts(*added, *removed)),
@@ -690,6 +761,10 @@ impl Workspace {
         let inset =
             |body: gpui::Div| body.when(over, |body| if side == Side::Left { body.ml(clear) } else { body.mr(clear) });
         let body = match (&view.read, self.side_rail.diff.rows.is_some()) {
+            _ if brief => {
+                let body = inset(div()).flex_1().min_h_0().child(self.viewer_body(RAIL, &path, cx));
+                body.capture_any_mouse_down(cx.listener(|this, _, window, cx| this.rail_take(window, cx)))
+            }
             (Read::Diff { .. }, true) => {
                 let list = self.rail_list();
                 let diff = &mut self.side_rail.diff;

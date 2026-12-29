@@ -437,7 +437,7 @@ impl Model {
     pub(super) fn open_brief(&mut self, list: PaneId, base: Base, effects: &mut Vec<Effect>) {
         let path = format!("{}/{}", base.root.trim_end_matches('/'), crate::review::BRIEF_NAME);
         let id = self.viewer_beside(&path, Some(list), effects);
-        self.viewers.insert(id, Viewer::brief(list, base));
+        self.viewers.insert(id, Viewer::brief(Some(list), base));
         effects.push(Effect::ViewFile { pane: id });
         self.focus(id, effects);
     }

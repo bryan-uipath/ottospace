@@ -476,8 +476,8 @@ impl Viewer {
     }
 
     /// The page of a review's brief: drawn markdown, of no file.
-    pub fn brief(opener: PaneId, base: crate::review::Base) -> Self {
-        Viewer { shows: Shows::Markdown, opener: Some(opener), base: Some(base), ..Viewer::default() }
+    pub fn brief(opener: Option<PaneId>, base: crate::review::Base) -> Self {
+        Viewer { shows: Shows::Markdown, opener, base: Some(base), ..Viewer::default() }
     }
 
     /// Whether it shows a review's brief: its pane's path is no file's.

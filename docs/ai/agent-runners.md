@@ -498,10 +498,13 @@ each held by code named here:
   API key's `authentication_failed`); a `result` subtype or a record no table has still gives
   its kind, and a record that looks like an error (`is_error`, an `error` field, "error" in its
   kind) is an error. Every other line no rule reads, but for the known quiet ones
-  (`ottospace_agents::QUIET`: hooks, status, a call's 30 s heartbeat), is a row where it first
+  (`ottospace_agents::is_quiet`: hooks, status, a call's 30 s heartbeat), is a row where it first
   came: "(unknown output) <kind>", its kind again before the user's next message counted on it (`× 3`). The state has
   the count alone (`not_understood`); the event log its kind (`unknown_output`, a `WARN`, at its 1st, 2nd,
-  4th, 8th.. time).
+  4th, 8th.. time; a quiet one's as `quiet_output`, no `WARN`). A quiet one that says the runner did or
+  noticed something (`ottospace_agents::ACTIVITY`: git state, a hook's start, a thought, a permission check,
+  Codex's plan and diff, MCP servers, skills) is counted on one closed row at the end of its turn,
+  "Runner activity · 4", each kind under it (setting `runner_activity`). Not on a phone.
 - **Not built:** images attached from the composer (the runner takes them; no picker
   yet), syntax colouring, drag selection, other rich tool results, the
   radial activity view (2c), mailto links, bare paths as links.
@@ -622,14 +625,14 @@ Lines no rule reads (`Unknown`), and what becomes of them:
 
 | Runner | Kind | Decision |
 |---|---|---|
-| Claude | `system.hook_started`, `system.hook_response` (the user's hooks) | stay `Unknown`, quiet (`QUIET`); later the activity view's Hooks station |
+| Claude | `system.hook_started`, `system.hook_response` (the user's hooks) | a start: on the Runner activity row; the rest quiet; later the activity view's Hooks station |
 | Claude | `system.status` | stay `Unknown` (turn events say the same) |
 | Claude | `rate_limit_event` | `Limit`: when the refusing window resets (Resume after a limit) |
 | Claude | `command_lifecycle` with a `wakeup_source` | `WakeOver`: a wake the agent set fired; its time is `Wakes`, from the `tool_use_result` of `ScheduleWakeup` (`scheduledFor`) or a one-off `CronCreate` (`nextFireAt`). Seen in 2.1.356. A repeating schedule's later times are never said: not read |
-| Claude | `system.vcs_state_changed` | stay `Unknown`, quiet: git is read by ottospace itself. Seen in 2.1.358; its fields not recorded |
-| Claude | `system.thinking_tokens` | later an event: a "thinking" indicator (stage 2a) |
+| Claude | `system.vcs_state_changed` | on the Runner activity row (`ACTIVITY`). Seen in 2.1.358; its fields not recorded |
+| Claude | `system.thinking_tokens` | on the Runner activity row, once a thought; later a "thinking" indicator (stage 2a) |
 | Codex | `thread.status.changed`, `account.updated`, `remoteControl.status.changed` | stay `Unknown` |
-| Codex | `mcpServer.startupStatus.updated` | later an event: MCP servers on the activity view (stage 2c) |
+| Codex | `mcpServer.startupStatus.updated` | on the Runner activity row; later an event: MCP servers on the activity view (stage 2c) |
 | Codex | `account.rateLimits.updated` | `Limit`, by quota (`limitId`), as Claude's |
 
 Still UNVERIFIED:
