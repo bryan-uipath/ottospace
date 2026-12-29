@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 mod support;
+use support::{asks_to_run, git};
 
 /// How long a wait may take. Generous: a loaded machine can take over 10s to start a shell.
 const TIMEOUT: Duration = Duration::from_secs(40);
@@ -1959,13 +1960,6 @@ fn a_long_repos_list_keeps_each_name_over_its_checkouts() {
     let reply = otto.wait_for("the Repos list to go", shut);
     assert!(reply["repos_bar"][0]["rows"][0]["row"].is_null(), "{}", reply["repos_bar"][0]);
     let _ = std::fs::remove_dir_all(&root);
-}
-
-/// git with none of the user's settings, on the test's own repository: no signing, no hooks.
-fn git(dir: &Path, args: &[&str]) {
-    let mut git = Command::new("git");
-    git.arg("-C").arg(dir).args(args).env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
-    assert!(git.stdin(std::process::Stdio::null()).status().unwrap().success(), "git {args:?}");
 }
 
 /// A right click on a workspace: Rename types its name in place; ↵ keeps it.
@@ -22845,6 +22839,10 @@ fn a_calls_agents_reach_each_others_panes_only_when_shared_in_chromium() {
             let reply = by(pass, json!({"cmd": "capture", "pane": pane}));
             assert_eq!(reply["ok"], true, "{reply}");
         }
+        // Her own app is asked for as any task's (`e2e_apps.rs` hosts one): only the test run's rule stops it.
+        // Last: its error stands as the notice.
+        let app = by(&alice, json!({"cmd": "open_app", "name": "Finder"}));
+        assert!(app["error"].as_str().is_some_and(|why| why.contains("hosting is off")), "{app}");
         drop(otto);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -22888,18 +22886,6 @@ fn a_mediator_that_died_at_its_start_is_told_all_again_in_chromium() {
     }
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
-}
-
-/// A turn that asks to run `command`: its card's ticket is its process's first, so any two's are the same.
-fn asks_to_run(command: &str) -> String {
-    const S: &str = r#""session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003""#;
-    let init =
-        format!(r#"{{"type":"system","subtype":"init",{S},"model":"claude-opus-5-5","permissionMode":"default"}}"#);
-    let block = json!({"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": command}});
-    let tool = format!(r#"{{"type":"assistant",{S},"parent_tool_use_id":null,"message":{{"content":[{block}]}}}}"#);
-    let ask = json!({"type": "control_request", "request_id": "1", "request": {"subtype": "can_use_tool",
-        "tool_name": "Bash", "input": {"command": command}, "tool_use_id": "toolu_1"}});
-    [init, tool, ask.to_string()].join("\n")
 }
 
 /// The card the page says it drew: whose, its ticket and its Deny's words, counted.

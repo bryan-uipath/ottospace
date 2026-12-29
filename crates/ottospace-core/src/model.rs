@@ -11626,6 +11626,11 @@ impl Model {
                 {
                     return;
                 }
+                // A window the app opened by an agent's pane is that agent's too (`apart`); one the
+                // user took is the user's.
+                if !self.by_user {
+                    self.agent.asker = beside.and_then(|pane| self.agent.made.get(&pane).copied());
+                }
                 // A window opened beside a pane of a closing workspace joins the tab on show: what
                 // that workspace's Undo brings back stays as it was.
                 let beside = beside.filter(|pane| !self.in_closing(*pane)).map(|id| self.shown_of(id));

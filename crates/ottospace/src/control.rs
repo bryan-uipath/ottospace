@@ -1357,7 +1357,6 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::Swap { .. }
         | Request::Sneak
         | Request::AxOverlay { .. }
-        | Request::OpenApp { .. }
         | Request::NewTab
         | Request::PaneTabNew
         | Request::CycleTab { .. }
@@ -1432,8 +1431,9 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::MarkRename { .. }
         | Request::Marks
         | Request::State => Ok(()),
-        // They open a pane of the caller's own, in no other's place (`Model::asker_reaches`).
-        Request::OpenRepo { .. } | Request::WebOpen { .. } | Request::TerminalOpen => Ok(()),
+        // They open a pane of the caller's own, in no other's place (`Model::asker_reaches`). An app another
+        // member has in a pane is refused once its window is found (`try_open_app`).
+        Request::OpenRepo { .. } | Request::OpenApp { .. } | Request::WebOpen { .. } | Request::TerminalOpen => Ok(()),
         // The caller's own task's alone, or by the posts' rule (`call_waits`).
         Request::TaskDecision { .. }
         | Request::TaskHandoff { .. }
