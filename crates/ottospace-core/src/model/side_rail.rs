@@ -315,8 +315,8 @@ impl Model {
         saved.map_or(&[], Vec::as_slice)
     }
 
-    /// The windows of `look` a layout is of: those on the desktop (not a floating panel: none moves
-    /// one), none a pane's. With none on it the app is hidden: all of them.
+    /// The windows of `look` a layout is of: those on the desktop, one that floats too (Zoom's
+    /// popped-out chat), none a pane's. With none on it the app is hidden: all of them.
     fn side_rail_windows<'a>(&self, look: &'a Look) -> Vec<&'a Seen> {
         let mut all = window_layout::windows(look, &self.window_rules);
         all.retain(|seen| !self.holds(seen.window));
@@ -1047,7 +1047,16 @@ mod tests {
 
     fn window(id: u32, name: &str) -> crate::model::desktop::Window {
         let (app, frame) = (format!("com.example.{name}"), Frame::new(100., 100., 600., 400.));
-        crate::model::desktop::Window { id, pid: 7, app, name: name.into(), frame, title: String::new(), front: false }
+        crate::model::desktop::Window {
+            id,
+            pid: 7,
+            app,
+            name: name.into(),
+            frame,
+            title: String::new(),
+            front: false,
+            floats: false,
+        }
     }
 
     fn windows(m: &mut Model, windows: Vec<crate::model::desktop::Window>) -> Vec<Effect> {
@@ -1275,6 +1284,44 @@ mod tests {
         // Only one a window rule leaves alone: to the front, not moved.
         m.window_rules = vec![serde_json::from_str(r#"{"app": "Zoom", "do": "ignore"}"#).unwrap()];
         assert_eq!(moved(&user(&mut m, snap(&look(&[seen(1, was)])))), []);
+    }
+
+    #[test]
+    fn a_window_that_floats_is_saved_placed_and_put_back_with_the_rest() {
+        let (mut m, _) = two();
+        let app = || "Zoom".to_string();
+        let (left, right) = ([-1920., 30., 1280., 1050.], [-640., 30., 640., 1050.]);
+        let read = |frames: [[f64; 4]; 2]| {
+            let of = |id, [x, y, w, h]: [f64; 4]| crate::model::desktop::Window {
+                frame: Frame::new(x, y, w, h),
+                floats: id == 2,
+                ..window(id, "Zoom")
+            };
+            vec![of(2, frames[1]), of(1, frames[0])]
+        };
+        // Zoom's popped-out chat is a dialog.
+        let look = |frames: [[f64; 4]; 2]| {
+            let mut look = look(&[(2, "Meeting chat", frames[1]), (1, "Zoom Meeting", frames[0])]);
+            look.windows[0].subrole = "AXSystemDialog".into();
+            look
+        };
+        windows(&mut m, read([left, right]));
+        assert!(m.desktop().reads(&read([left, right])) && !m.desktop().reads(&read([left, left])));
+        let ids = |m: &Model| m.desktop().windows().iter().map(|w| w.id).collect::<Vec<_>>();
+        assert_eq!(ids(&m), [1], "no tool's");
+        user(&mut m, Act::Menu { app: app(), bundle: None, y: 100., look: look([left, right]) });
+        assert_eq!(m.side_rail_menu_plan().unwrap().left, ["Meeting chat"], "not saved yet: left alone, and said");
+        user(&mut m, Act::Keep { app: app(), bundle: None, look: look([left, right]) });
+        assert_eq!(m.side_rail_menu_plan().unwrap().places.len(), 2);
+        let away = [[200., 200., 500., 500.], [900., 200., 500., 500.]];
+        windows(&mut m, read(away));
+        let to = |[x, y, w, h]: [f64; 4]| Frame::new(x, y, w, h);
+        let snapped = user(&mut m, Act::Snap { app: app(), bundle: None, look: look(away) });
+        assert_eq!(moved(&snapped), [(1, to(left)), (2, to(right))]);
+        // Read again where they were put: Undo still knows both.
+        windows(&mut m, read([left, right]));
+        let back = user(&mut m, Act::Back { app: app(), bundle: None });
+        assert_eq!(moved(&back), [(1, to(away[0])), (2, to(away[1]))]);
     }
 
     #[test]

@@ -21,7 +21,7 @@ macOS does not say what a window is for. In turn:
 1. The very window saved, while it stays open and ottospace runs, whatever its title is by then.
 2. The app's own name for it (`AXIdentifier`): Zoom's meeting is `zm.meeting.window.main`.
 3. Its kind and title, digits aside: `Participants (4)`. A blank title says nothing.
-4. What is left, of the same kind (a dialog never stands in for a window), in the order they opened: Slack's titles are what they show.
+4. What is left, of the same kind (a dialog never stands in for a window, nor for another dialog), in the order they opened: Slack's titles are what they show.
 
 ## Which layout
 
@@ -40,7 +40,9 @@ pointer is the bright one. It takes no click and goes with the panel. It flicker
 ## Measured in a real meeting
 
 2026-12-28, someone sharing: the meeting (`zm.meeting.window.main`) and the share (no id), both titled `Zoom Meeting`, and the meeting's
-chat in `Zoom Workplace`, Zoom's home window; no `Meeting chat`. 2026-12-23, Zoom 7.3.0: a meeting titled by its topic, with no id.
+chat in `Zoom Workplace`, Zoom's home window; no `Meeting chat`. 2026-12-29, someone sharing: `Meeting chat` popped out,
+over the others. It floats (not the window server's layer 0), so the desktop's read passed it over and the panel did not name it. Now such a
+window is read, marked `floats`: layouts and Undo alone use it, no tool of an agent's. 2026-12-23, Zoom 7.3.0: a meeting titled by its topic, with no id.
 
 ## Weakest points
 

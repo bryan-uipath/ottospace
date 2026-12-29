@@ -402,11 +402,12 @@ impl Gen<'_> {
                 frame,
                 title: String::new(),
                 front: false,
+                floats: self.rng.below(4) == 0,
             });
         }
         if !windows.is_empty() && self.rng.coin() {
             let front = self.rng.below(windows.len());
-            windows[front].front = true;
+            windows[front].front = !windows[front].floats;
         }
         Action::DesktopWindows { windows }
     }

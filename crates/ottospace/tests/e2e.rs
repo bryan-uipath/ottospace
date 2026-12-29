@@ -26745,6 +26745,30 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     press("side-rail:menu-forget");
     press("side-rail:app-0");
     are("the front one fills the display", [[1600., 0., 1920., 1080.], arranged[1]]);
+    // One that floats over the rest, a dialog (Zoom's popped-out chat), is saved with them.
+    let window = |id: usize, subrole: &str, title: &str| {
+        let [x, y, w, h] = arranged[id - 1];
+        let frame = json!({"x": x, "y": y, "w": w, "h": h});
+        let listed = json!({"id": id, "pid": 20, "app": "com.example.editor", "name": "Editor", "frame": frame,
+            "title": "", "front": id == 1, "floats": id == 2});
+        let seen =
+            json!({"pid": 20, "window": id, "title": title, "identifier": null, "subrole": subrole, "frame": frame});
+        (listed, seen)
+    };
+    let (text, chat) = (window(1, "AXStandardWindow", "Text"), window(2, "AXSystemDialog", "Chat"));
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [chat.0, text.0]}));
+    let look = json!({"bundle": "com.example.editor", "name": "Editor", "running": true, "displays": [],
+        "frontmost": null, "windows": [chat.1, text.1]});
+    otto.call(json!({"cmd": "slot_windows", "look": look}));
+    menu();
+    press("side-rail:menu-keep");
+    middle("side-rail:window-1");
+    otto.wait_for("the floating one in the settings", |_| {
+        let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
+        let settings: Value = serde_json::from_str(&text).ok()?;
+        let spot = &settings["window_layouts"]["com.example.editor"][0][1];
+        (spot["title"] == "Chat" && spot["at"].is_array()).then_some(())
+    });
 }
 
 /// `windows` lists the desktop's windows (a test run's made-up ones), a title of none until its app

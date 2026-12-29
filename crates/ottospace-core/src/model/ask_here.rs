@@ -584,6 +584,7 @@ mod tests {
             frame: Frame::new(0., 0., 400., 300.),
             title: "made up".into(),
             front: false,
+            floats: false,
         };
         let windows = vec![window(1, "Slack"), window(2, "Notes")];
         m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));

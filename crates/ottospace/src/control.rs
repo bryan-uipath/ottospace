@@ -701,7 +701,7 @@ pub enum Request {
         rect: Option<[f64; 4]>,
     },
     /// For tests (`test_refusal`): made-up windows of the desktop, as if read (a test run reads
-    /// none), each `id`, `pid`, `app`, `name`, `frame`, `title`, `front`. Never for an agent: only
+    /// none), each `id`, `pid`, `app`, `name`, `frame`, `title`, `front`, `floats` (left out: no). Never for an agent: only
     /// ottospace reads the desktop.
     DesktopFixture {
         windows: Vec<ottospace_core::model::desktop::Window>,
