@@ -6340,6 +6340,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
+            None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
@@ -10539,6 +10540,12 @@ impl Run {
                 // A routine's file to the Trash: only the user's yes to "Delete this routine?".
                 Effect::TrashRoutine { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
+                }
+                // An app's: only the user's yes to "Delete this app?", no pane of it left to write its data.
+                Effect::AppletTrash { id } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed an app");
+                    let page = crate::model::web::Page::App { id: id.clone() };
+                    ensure!(m.page_pane(&page).is_none(), "app {id} is trashed with a pane open");
                 }
                 Effect::Clone { remote, staging, dest, .. } => {
                     ensure!(user && matches!(action, Action::CloneChoose { .. }), "{origin:?}'s {action:?} cloned");

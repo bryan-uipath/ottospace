@@ -279,6 +279,26 @@ impl Workspace {
         .detach();
     }
 
+    /// `Effect::AppletTrash`: its folder, what it keeps and its draft, to the Trash. A test run's are removed instead.
+    pub(crate) fn applet_trash(&mut self, id: &str) {
+        let Some(place) = Place::own(id) else { return };
+        let there = |dir: &PathBuf| dir.symlink_metadata().is_ok();
+        // Its folder first: if that stays, so does the rest.
+        let dirs = [Some(place.dir), Some(place.data), config::applet_draft(id)];
+        for dir in dirs.into_iter().flatten().filter(there) {
+            let done = match std::env::var_os("OTTOSPACE_E2E") {
+                Some(_) => std::fs::remove_dir_all(&dir).map_err(|why| why.to_string()),
+                None => ottospace_mac::trash::trash(&dir),
+            };
+            if done.is_err() {
+                // No path in the toast: its words reach socket replies.
+                self.broke("Couldn't move the app to the Trash".into());
+                break;
+            }
+        }
+        self.applets_read();
+    }
+
     /// The apps folders are read again now.
     fn applets_read(&self) {
         if let Some(of) = &self.applets.of {

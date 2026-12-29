@@ -2413,7 +2413,10 @@ was. Either way the app gets a folder of its own and opens in Design (below), yo
 version; Keep makes it the app. Leave before it is made and pointing at it again (below) asks again (until Taloplex
 quits). While you type or another app is being changed, the new one waits in the section instead.
 A file is one page: what it loads from beside it or from the web is left out, and its `localStorage` starts empty.
-Only you make an app, never a client. To remove one, delete its folder (and `~/.ottospace/app-data/<id>`, what it kept).
+Only you make an app, never a client.
+
+**Delete one of yours.** Its row's ⋯, **Delete app…**, asks, then (⌘↵) closes its panes and moves its folder, what it kept
+(`~/.ottospace/app-data/<id>`) and its draft to the Trash. Leave Design first. A repository's you remove with git.
 
 **A repository's apps** are the folders of its `.ottospace/apps`, made as yours are, and shared as its files are: move an app's
 folder there and commit it. In a workspace of a listed repository they are listed first, under its name, then **Yours**;

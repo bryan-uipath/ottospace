@@ -3457,6 +3457,7 @@ impl Workspace {
                 Effect::IdeaPromote { path, name } => self.idea_promote(path, name, window, cx),
                 Effect::IdeaBack { note, idea } => self.idea_back(note, idea, window, cx),
                 Effect::NoteTrash { path } => self.note_trash(path),
+                Effect::AppletTrash { id } => self.applet_trash(id),
                 // A test run's made-up file is removed, never put in the user's Trash. Then read again.
                 Effect::TrashRoutine { file } => {
                     let done = match std::env::var_os("OTTOSPACE_E2E") {

@@ -40560,6 +40560,36 @@ done
         (page("wheel").as_str(), std::fs::read_to_string(&file).unwrap().as_str()),
         ("<title>Wheel</title><p>hi", "<title>Wheel</title><p>hi")
     );
+
+    // Delete app…: asked; a client's ↵ and the user's ↵ alone answer nothing; ⌘↵ removes all of it.
+    otto.user_key("escape");
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let delete = |otto: &Otto| {
+        let dots = otto.wait_for("the last row's ⋯, at rest", |o| {
+            let drawn = o.drawn();
+            drawn["overlays"]["sidebar"].as_array()?;
+            let row = &drawn["apps_bar"]["rows"][1]["row"];
+            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1. && !row.is_null();
+            let [x, y] = rest.then(|| at(rect(row), 0.3, 0.5))?;
+            o.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
+            o.control_opt("applet-menu:1")
+        });
+        otto.user_click(at(dots, 0.5, 0.5));
+        otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+        assert_eq!(otto.drawn()["state"]["confirm"]["applet"], true, "its name is not said");
+    };
+    delete(&otto);
+    otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
+    otto.user_key("enter");
+    assert_eq!(otto.drawn()["state"]["confirm"]["applet"], true);
+    otto.user_key("escape");
+    assert!(home.join("apps/wheel").is_dir(), "Esc keeps it");
+    delete(&otto);
+    otto.user_key("cmd-enter");
+    otto.wait_for("its row gone", |o| (o.drawn()["apps_bar"]["rows"].as_array()?.len() == 1).then_some(()));
+    let left = ["apps/wheel", "app-data/wheel", "app-drafts/wheel"].map(|dir| home.join(dir).exists());
+    assert_eq!(left, [false; 3]);
+    assert!(home.join("apps/tea-timer").is_dir() && file.is_file(), "the other app and the user's file stay");
 }
 
 /// Design (`apps` flag): the user's Comment on an open app, a change said and drawn in its pane with what was

@@ -107,6 +107,8 @@ pub enum Item {
     /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
     Archive,
     DeleteNote,
+    /// An app's ⋯, the user's own: moved to the Trash, after a question.
+    DeleteApplet,
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -279,6 +281,7 @@ impl Item {
             Item::Promote => "promote",
             Item::Archive => "archive",
             Item::DeleteNote => "delete_note",
+            Item::DeleteApplet => "delete_app",
             Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
@@ -379,6 +382,7 @@ impl Item {
             Item::Promote => "Promote to project…",
             Item::Archive => "Archive",
             Item::DeleteNote => "Delete…",
+            Item::DeleteApplet => "Delete app…",
             Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
@@ -615,6 +619,8 @@ impl Model {
             }
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
+            // A repository's is a file of its checkout: git's to remove.
+            MenuOf::Row(ListRow::Applet(id)) if self.applets.owns(id) => &[Item::Discuss, Item::DeleteApplet],
             MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
@@ -1358,6 +1364,8 @@ impl Model {
             (MenuOf::Row(ListRow::RoutineRun(_) | ListRow::Applet(_)), Item::Discuss) => {
                 return Some(Action::RowMenuClose);
             }
+            // Asked as the menu closes (`applet_delete_ask`).
+            (MenuOf::Row(ListRow::Applet(_)), Item::DeleteApplet) => return Some(Action::RowMenuClose),
             // Waits as the row's `diff` does (visual mode).
             (MenuOf::Row(ListRow::Routine(name)), Item::OpenDiff) => {
                 return Some(Action::RoutineDiff { name: name.clone() });
@@ -1412,6 +1420,11 @@ impl Model {
             && let Some(Item::DeleteRoutine) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.routine_delete_ask(name.clone(), effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Applet(id)), selected, items, .. }) = &menu
+            && let Some(Item::DeleteApplet) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.applet_delete_ask(id.clone(), effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
             && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row
