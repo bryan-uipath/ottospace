@@ -353,7 +353,7 @@ fn messages(proposal: &Option<Decision>) -> bool {
 pub struct Preamble {
     /// `You said: …`.
     pub words: String,
-    /// `The dispatcher answered in 1.2 s`; none: its card had no record of it.
+    /// `The dispatcher answered in 1.2 s`; none: no answer came.
     pub answered: Option<String>,
     /// What it proposes, for Send or Drop: `Send to Rebase it: “hurry up”`.
     pub proposal: Option<String>,
@@ -1462,7 +1462,8 @@ impl Model {
         let Some(proposal) = bar.proposal.take() else { return };
         let (words, id, since, ask) = (bar.heard.take().unwrap_or_default(), bar.id, bar.at, bar.ask.take());
         let offered = bar.offered;
-        let answered = ask.as_ref().map(|ask| since.saturating_add(ask.took));
+        let came = ask.as_ref().filter(|ask| ask.answer.is_some());
+        let answered = came.map(|ask| since.saturating_add(ask.took));
         let whole = bar.context.whole(&words);
         let context = std::mem::take(&mut bar.context);
         let task = self.file(ask_quote(&words), 3, State::NeedsYou);

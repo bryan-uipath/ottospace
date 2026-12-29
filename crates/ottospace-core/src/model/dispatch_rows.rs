@@ -210,12 +210,6 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         let quiet = format!("refused: {} at most", crate::dispatch::LOOKS_MOST);
         lines.push(Line { time: String::new(), ..line("robot", text, &quiet, 0) });
     }
-    let its = |text: &str, look| {
-        let quiet = if look == LineLook::Gone { "" } else { "its words, not yours" };
-        let mut l = Line { look, ..line("robot", words(text), quiet, ask.took) };
-        exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
-        l
-    };
     let why = || {
         let said = ask.why.as_deref().map(clean).unwrap_or_else(|| match bare {
             true => NOT_HERE.into(),
@@ -225,6 +219,16 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
             return line("you", said, "", ask.took);
         }
         let mut l = Line { look: LineLook::Why, ..line("robot", said, "", ask.took) };
+        exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
+        l
+    };
+    let its = |text: &str, look| {
+        // Never answered, no words are its own.
+        if early {
+            return why();
+        }
+        let quiet = if look == LineLook::Gone { "" } else { "its words, not yours" };
+        let mut l = Line { look, ..line("robot", words(text), quiet, ask.took) };
         exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
         l
     };

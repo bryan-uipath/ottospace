@@ -1561,8 +1561,15 @@ pub(super) mod tests {
         assert_eq!(m.update(make.sent_by(Origin::User)), []);
         let late = Action::AskBarRouted { id: 1, answer: Ok("{}".into()), given: Default::default() };
         m.update(late.sent_by(Origin::System));
-        let held = m.ask_bar.take().and_then(|bar| bar.proposal);
-        assert!(matches!(&held, Some(Decision::NewTask { machine: Some(m), .. }) if m == "atlas"), "{held:?}");
+        // Its words are the user's, no answer's: on the card, and where it is kept if left alone.
+        let lines = m.ask_slip().unwrap().lines;
+        assert!(lines.iter().any(|line| line.text == crate::dispatch::UNANSWERED), "{lines:?}");
+        assert!(lines.iter().all(|line| line.quiet != "its words, not yours"), "{lines:?}");
+        m.ask_bar_keep(&mut Vec::new());
+        let kept = m.dispatches.pop().unwrap();
+        assert_eq!(kept.answered, None);
+        assert!(matches!(&kept.proposal, Some(Decision::NewTask { machine: Some(m), .. }) if m == "atlas"));
+        (m.ask_bar, _) = (None, m.tasks.list.pop());
         for kept in [
             "fix the build here",
             "fix the build, not on atlas",
