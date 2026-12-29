@@ -610,9 +610,13 @@ impl Workspace {
             }
             // The level a button of the row's question names.
             ("host-access-ask" | "host-access-auto" | "host-access-full", _) => {
-                let to = kind.strip_prefix("host-access-").and_then(Access::named)?;
-                let Some(Ask::Levels(host, runner)) = self.model.hosts.asked.clone() else { return None };
-                Some(Action::HostDo { ask: Ask::Access(host, runner, to) })
+                let to = kind.strip_prefix("host-access-").and_then(Access::named);
+                match (to, self.model.hosts.asked.clone()) {
+                    (Some(to), Some(Ask::Levels(host, runner))) => {
+                        Some(Action::HostDo { ask: Ask::Access(host, runner, to) })
+                    }
+                    _ => None,
+                }
             }
             ("host-unclone", _) => {
                 let hosts = &self.model.hosts;

@@ -190,7 +190,7 @@ pub enum Item {
     Terminal,
     /// The user's editor on a machine, by its provider's command.
     Editor,
-    /// Let its agents do anything there, or ask again: its row confirms.
+    /// What a runner may do there unasked: its row asks which.
     Access(crate::runner::RunnerId),
     /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
     /// row at its place closes the menu).

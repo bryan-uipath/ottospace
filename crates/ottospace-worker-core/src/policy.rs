@@ -86,9 +86,13 @@ impl Shell {
 #[serde(default)]
 pub struct Policy {
     pub folders: Vec<Folder>,
-    /// This user's home folder, as `HOME_ALIAS`: there while a runner has `Access::Full`, for that runner's jobs.
+    /// This user's home folder, as `HOME_ALIAS`: there while Claude has `Access::Full`, and all a worker before
+    /// levels reads of them, as Claude's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub full: Option<Folder>,
+    /// The same, while another runner has it and Claude has not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub home: Option<Folder>,
     /// What each runner, by its name, does unasked; one not in it asks. `Full`: what the user can, any file,
     /// command or address. For a machine kept for agents, and only this machine's user's to give.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -114,6 +118,7 @@ impl Default for Policy {
         Self {
             folders: Vec::new(),
             full: None,
+            home: None,
             access: BTreeMap::new(),
             shell: Shell::Ask,
             // Shown checked on the pairing screen: *Allow* there is the grant.
@@ -246,7 +251,7 @@ impl Why {
 impl Policy {
     /// The folder granted as `alias`, whatever its case: as the main matches it (`>App` is `app`).
     pub fn folder(&self, alias: &str) -> Option<&Folder> {
-        self.folders.iter().chain(&self.full).find(|f| f.alias.eq_ignore_ascii_case(alias))
+        self.folders.iter().chain(self.whole()).find(|f| f.alias.eq_ignore_ascii_case(alias))
     }
 
     /// What `runner` may do unasked.
@@ -266,12 +271,25 @@ impl Policy {
         self.access.insert(FIRST.into(), first);
         self.access.insert(runner.into(), level);
         self.access.retain(|_, a| *a != Access::Ask);
-        self.full = self.access.values().any(|a| *a == Access::Full).then_some(home);
+        self.full = None;
+        self.give_home(home);
+    }
+
+    /// `home` where the levels have it.
+    pub fn give_home(&mut self, home: Folder) {
+        let (first, any) = (self.level(FIRST) == Access::Full, self.gives_all());
+        self.full = first.then(|| home.clone());
+        self.home = (any && !first).then_some(home);
+    }
+
+    /// The home folder, while a runner has all of it.
+    pub fn whole(&self) -> Option<&Folder> {
+        self.full.as_ref().or(self.home.as_ref())
     }
 
     /// Every runner asks again.
     pub fn ask_first(&mut self) {
-        (self.full, self.access) = (None, BTreeMap::new());
+        (self.full, self.home, self.access) = (None, None, BTreeMap::new());
     }
 
     pub fn decide(&self, request: &Request, origin: Origin, host: Host) -> Decision {
@@ -385,14 +403,15 @@ impl Policy {
             }
         }
         // It holds the worker's own files, as an unasked command reaches them wherever it starts.
-        if self.full.as_ref().is_some_and(|f| f.alias != HOME_ALIAS || !is_plain_absolute(&f.path)) {
+        if self.full.iter().chain(&self.home).any(|f| f.alias != HOME_ALIAS || !is_plain_absolute(&f.path)) {
             return Err(Why::Invalid("full access is to the home folder alone"));
         }
-        if self.full.is_some() != self.gives_all() {
+        let first = self.level(FIRST) == Access::Full;
+        if self.full.is_some() != first || self.home.is_some() != (self.gives_all() && !first) {
             return Err(Why::Invalid("the home folder is given with full access alone"));
         }
         // One of the two is not meant: the stricter stands. Nor is a read-only folder held from either.
-        if self.shell == Shell::Off && (self.full.is_some() || self.access.values().any(|a| *a != Access::Ask)) {
+        if self.shell == Shell::Off && (self.whole().is_some() || self.access.values().any(|a| *a != Access::Ask)) {
             return Err(Why::Invalid("the shell is off: full access and auto need it on"));
         }
         if self.shell == Shell::Allowed && !host.sandbox {
@@ -719,6 +738,12 @@ mod tests {
         // The last to have all of it takes the home folder with it.
         p.set_level("claude", Access::Ask, home());
         assert_eq!((p.level("claude"), p.level("codex"), &p.full), (Access::Ask, Access::Auto, &None));
+        // Another's is no older worker's to read as Claude's.
+        p.set_level("codex", Access::Full, home());
+        assert_eq!((&p.full, p.folder(HOME_ALIAS)), (&None, Some(&home())));
+        assert!(shell_on().change(p.clone(), Origin::Local, Host::default(), &data).is_ok());
+        p.set_level("codex", Access::Auto, home());
+        assert_eq!(p.whole(), None);
         // Auto writes unasked: never beside a folder only the shell's being off keeps read-only.
         let mut off = policy();
         off.set_level("claude", Access::Auto, home());
@@ -915,7 +940,7 @@ mod tests {
                         assert!(res.is_ok() || p == before, "seed {seed} step {step}");
                         let given = ["claude", "codex"].iter().any(|r| p.level(r) != Access::Ask);
                         assert!(!given || p.shell != Shell::Off, "seed {seed} step {step}");
-                        assert_eq!(p.full.is_some(), p.gives_all(), "seed {seed} step {step}");
+                        assert_eq!(p.whole().is_some(), p.gives_all(), "seed {seed} step {step}");
                         let ro = p.folders.iter().any(|f| !f.write);
                         assert!(
                             res.is_err() || host.sandbox || !ro || p.shell == Shell::Off,

@@ -412,7 +412,8 @@ impl Model {
             self.tasks.set_alias(task, None);
         }
         let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.alias.is_none()) else { return };
-        let full = self.workers.iter().any(|w| Some(w.id) == t.machine && w.full());
+        let agent = t.agent.as_deref().or(t.persona.as_deref());
+        let full = self.workers.iter().any(|w| Some(w.id) == t.machine && self.gives_home(w, agent));
         let name = t.repo.as_deref().and_then(|path| self.repo_name(path));
         let alias = name.map(|name| self.repo_of(&name).map_or(name.clone(), str::to_string));
         // Never for one that names a folder not found.
@@ -1262,11 +1263,16 @@ impl Model {
         draft.machine.as_deref().and_then(|name| self.worker_named(name))
     }
 
+    /// Whether `agent`'s task runs in `worker`'s home folder, no repository named: its runner has all of the machine.
+    pub(super) fn gives_home(&self, worker: &Worker, agent: Option<&str>) -> bool {
+        worker.access(self.agent_runner(agent).unwrap_or(crate::runner::RunnerId::DEFAULT)) == workers::Access::Full
+    }
+
     /// The folder a task on `worker` runs in with none named: the repository the box would use here, if shared
-    /// there too, else the only one shared. A folder of this Mac the user took is not there: none. All of the machine given: its home.
-    pub(super) fn machine_folder(&self, worker: &Worker) -> Option<String> {
+    /// there too, else the only one shared. A folder of this Mac the user took is not there: none. All of the machine `agent`'s: its home.
+    pub(super) fn machine_folder(&self, worker: &Worker, agent: Option<&str>) -> Option<String> {
         // Not `compose_folder`: that asks for this very folder.
-        if self.taken_named().is_some() || worker.full() {
+        if self.taken_named().is_some() || self.gives_home(worker, agent) {
             return None;
         }
         let at = self.box_shared_place().0;
@@ -1330,7 +1336,7 @@ impl Model {
         // One it names, not found, or this Mac's: never the home folder in its place.
         let named = not_found(&draft.title).or_else(|| self.taken_named().map(|taken| taken.typed.clone()));
         let named = named.filter(|_| alias.is_none());
-        if let Some(named) = named.as_ref().filter(|_| worker.full()) {
+        if let Some(named) = named.as_ref().filter(|_| self.gives_home(worker, draft.agent.as_deref())) {
             return Some(format!("{name} has no {named}: name a folder shared there, or none for its home"));
         }
         let why = workers::unfit(worker, &ask)?;
@@ -3536,6 +3542,20 @@ pub(super) mod tests {
         let none = "atlas shares no folder a > tag can name: rename one there";
         assert_eq!(said(&mut m, "fix it %atlas").as_deref(), Some(none));
         assert!(m.tasks.list.is_empty());
+    }
+
+    /// One runner given all of a machine takes no folder from another's task.
+    #[test]
+    fn a_folder_is_guessed_by_the_tasks_own_runner() {
+        let mut m = paired();
+        m.workers[0].runners.push(RunnerId::Codex);
+        m.workers[0].access = [(RunnerId::Codex, Access::Full)].into();
+        m.update(Action::OpenCompose { text: "fix it %atlas".into() });
+        assert_eq!(m.compose_draft().and_then(|d| d.repo).as_deref(), Some("app"));
+        m.workers[0].access = [(RunnerId::Claude, Access::Full)].into();
+        assert_eq!(m.compose_draft().and_then(|d| d.repo), None, "its home");
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.tasks.list.last().and_then(|t| t.alias.as_deref()), Some("~"));
     }
 
     /// Picked, then removed in Machines: said, never this Mac by itself.

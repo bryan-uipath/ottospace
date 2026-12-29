@@ -2132,7 +2132,7 @@ fn shared_disk(policy: &Policy) -> (u64, u64) {
     let mut last = lock(&LAST);
     if !last.1 {
         last.1 = true;
-        let paths: Vec<String> = policy.folders.iter().chain(&policy.full).map(|f| f.path.clone()).collect();
+        let paths: Vec<String> = policy.folders.iter().chain(policy.whole()).map(|f| f.path.clone()).collect();
         std::thread::spawn(move || {
             let read = paths.iter().filter(|p| still_granted(p)).map(|p| disk(Path::new(p)));
             *lock(&LAST) = (tightest(read).unwrap_or((0, 0)), false);

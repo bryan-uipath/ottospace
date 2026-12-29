@@ -1052,7 +1052,7 @@ impl Workspace {
             };
             // A click opens all of it under it, or closes it: a heading, as a repository's name in Repos.
             let open = self.model.machines_open.contains(&id);
-            let tip = SharedString::from(match worker.full {
+            let tip = SharedString::from(match worker.full() {
                 true => format!("{} · full access: a task tagged %{0} runs there unasked", worker.name),
                 false => format!("{} · a task tagged %{0} runs there", worker.name),
             });
