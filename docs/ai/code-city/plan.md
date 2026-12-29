@@ -147,7 +147,7 @@ Windows). It replaces the 2D plan this note first recommended.
 - **A lit building is never hidden**: it stands above every terrace, and any building in the
   line from the camera to its top is cut down below that line (tested over many lit buildings,
   one and two at a time). Two lit buildings in line with each other may still overlap.
-- **The shell renders it offscreen** (`city_gpu.rs`, wgpu, the platform's own backends): boxes
+- **The shell renders it offscreen** (`city_gpu.rs` on `boxes_gpu.rs`, wgpu, the platform's own backends): boxes
   instanced, a depth buffer, 4× multisampling, ambient light and one from above (sides darker
   than tops), fog into the background colour, a lit building in its task's colour, unlit by the
   light and the fog. **Edges** (the owner's city outlines its plates and buildings): drawn by the

@@ -671,7 +671,7 @@ mod tests {
     }
 
     use crate::model::city::{At, CameraStep};
-    use crate::scene::View;
+    use crate::space::View;
 
     /// `reviewed`, its tour of two stops offered, and a city pane of its checkout beside, turned by the
     /// user; the diff has the keyboard. The city, and that view.

@@ -270,7 +270,7 @@ Design note: `docs/ai/attention/plan.md`.
   `worker-windows-latest` prerelease's assets (its `publish` job, the only one with a write token).
   Never on pull requests; not in "main is red" yet.
 - `.github/workflows/site-city.yml`, on pull requests and pushes to `main` that change `ottospace-core`,
-  `city_gpu.rs`, `city_text.rs`, `site-src/city-wasm/` or the root `Cargo.toml`, on `ubuntu-latest`: `cargo check` of the
+  `boxes_gpu.rs`, `city_gpu.rs`, `city_text.rs`, `site-src/city-wasm/` or the root `Cargo.toml`, on `ubuntu-latest`: `cargo check` of the
   home page's code city for wasm. A source `build.rs` starts to copy is added to its `paths`. Not a required check.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.

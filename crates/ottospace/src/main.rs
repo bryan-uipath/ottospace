@@ -83,6 +83,7 @@ mod ask_panel;
 mod awake;
 mod ax_debug;
 mod ax_mode;
+mod boxes_gpu;
 mod btw;
 mod bug;
 mod calendar;
@@ -1675,7 +1676,7 @@ struct Workspace {
     /// The code city's last wheel or trackpad step: its place moves until `city::WHEELING` after it.
     city_wheeled: Cell<Option<(ottospace_core::model::city::At, std::time::Instant)>>,
     /// The district view a roof's breadcrumb framed: shortcuts stay off while the camera holds it.
-    city_crumb: Cell<Option<(ottospace_core::model::city::At, ottospace_core::scene::View)>>,
+    city_crumb: Cell<Option<(ottospace_core::model::city::At, ottospace_core::space::View)>>,
     city_frames: Cell<usize>,
     /// The developer's timed turn of a city in flight, and the last one's numbers.
     city_spin: Option<city::Spin>,
