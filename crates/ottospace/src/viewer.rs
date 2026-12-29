@@ -1386,10 +1386,10 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y.
-fn hover_key(event: &KeyDownEvent) -> Option<String> {
+/// ⌘Y, F12.
+fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (name == "cmd-y" && !event.is_held).then_some(name)
+    (matches!(name.as_str(), "cmd-y" | "f12") && !event.is_held).then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -2160,7 +2160,7 @@ impl Workspace {
             let named = crate::editing::edit_name(event)
                 .or_else(|| arrow_name(event))
                 .or_else(|| wrap_key(event, types).filter(|key| self.model.viewer_takes(key)))
-                .or_else(|| hover_key(event))
+                .or_else(|| language_key(event))
                 .or_else(|| (scrolls || commands).then(|| key_name(event)).flatten())
                 .or_else(|| commands.then(|| alt_typed(event)).flatten());
             let Some(key) = named.filter(|key| self.model.viewer_takes(key)) else { return false };
@@ -2238,6 +2238,16 @@ impl Workspace {
             view.motion.dragging.set(false);
         }
         cx.notify();
+    }
+
+    /// ⌘-click in viewer `id`: to where that word is defined, if a server may be asked.
+    fn definition_click(&mut self, id: PaneId, line: usize, column: u32, window: &Window, cx: &mut Context<Self>) {
+        if self.model.language_reads(id) {
+            self.viewer_point(id, line, column, Pointer::Down { clicks: 1, shift: false }, window, cx);
+            self.viewer_point(id, line, column, Pointer::Up, window, cx);
+            let step = ottospace_core::model::language::Step::Definition;
+            self.dispatch(Action::Language(step), self.input, window, cx);
+        }
     }
 
     /// The gutter's slot left of viewer `id`'s line `at`: a speech bubble on the caret's line, whose click
@@ -2595,7 +2605,9 @@ impl Workspace {
                                         gpui::MouseButton::Left,
                                         cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                                             if e.modifiers.platform {
-                                                return;
+                                                // On the character under the pointer, not the nearest gap.
+                                                let column = in_line(column_at(&press, &down, e.position, false));
+                                                return this.definition_click(id, at, column, window, cx);
                                             }
                                             let clicks = e.click_count.clamp(1, 3) as u8;
                                             let mut column = in_line(column_at(&press, &down, e.position, clicks == 1));

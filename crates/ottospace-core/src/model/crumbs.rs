@@ -178,6 +178,20 @@ impl Model {
     pub(super) fn row_go(&mut self, pane: PaneId, row: u32, effects: &mut Vec<Effect>) {
         let head = self.viewer_buffer(pane).map(|buffer| vim_edit::first_non_blank(buffer, row as usize));
         self.vim_goes(pane, head);
+        self.head_go(pane, row, head, effects);
+    }
+
+    /// As `row_go`, to byte `head` of it; `jump`: vim's ⌃O comes back.
+    pub(super) fn caret_go(&mut self, pane: PaneId, row: u32, head: usize, jump: bool, effects: &mut Vec<Effect>) {
+        if jump {
+            self.vim_goes(pane, Some(head));
+        } else {
+            self.vim_escape(pane);
+        }
+        self.head_go(pane, row, Some(head), effects);
+    }
+
+    fn head_go(&mut self, pane: PaneId, row: u32, head: Option<usize>, effects: &mut Vec<Effect>) {
         if let Some((_, doc)) = self.view_doc(pane) {
             doc.after = None;
         }

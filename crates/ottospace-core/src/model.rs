@@ -6455,6 +6455,7 @@ pub enum Effect {
     /// Ask `repo`'s server, once it is ready, what is at `byte` of `file` (`language::Step::Answer`).
     LanguageAsk {
         ask: u64,
+        want: language::Want,
         repo: String,
         file: String,
         byte: usize,
