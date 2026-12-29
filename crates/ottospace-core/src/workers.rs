@@ -249,6 +249,16 @@ impl Worker {
         self.link == Link::Up && !self.limits
     }
 
+    /// Its runners and what each may do unasked, for its row: `claude · asks first`. None: not heard from yet.
+    pub fn runners_line(&self) -> Option<String> {
+        if self.runners.is_empty() {
+            return (self.link == Link::Up).then(|| "no agent there: install Claude Code, on its PATH".into());
+        }
+        let access = if self.full { "full access" } else { "asks first" };
+        let each = self.runners.iter().map(|r| format!("{} · {access}", r.name()));
+        Some(each.collect::<Vec<_>>().join(", "))
+    }
+
     pub fn state(&self, now: u64) -> State {
         match self.link {
             Link::Up if self.vitals.as_ref().is_some_and(|v| v.jobs > 0) => State::Busy,
@@ -766,6 +776,21 @@ mod tests {
         assert!(own.text.is_some_and(|text| text.starts_with("Use the skill `b`")));
         // Quoted on Windows, each of these takes two.
         assert_eq!(tell(Some(&"\"".repeat(MAX_TOLD / 2 + 1)), Vec::new()).text, None);
+    }
+
+    #[test]
+    fn a_workers_row_says_its_runners_and_what_they_may_do() {
+        let mut w = worker(1, "atlas", Os::Linux);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · asks first"));
+        w.full = true;
+        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
+        // Its last word stands while it is away; none said yet, nothing is claimed.
+        w.link = Link::Lost { since: 0 };
+        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
+        w.runners.clear();
+        assert_eq!(w.runners_line(), None);
+        w.link = Link::Up;
+        assert!(w.runners_line().is_some_and(|line| line.contains("install Claude Code")));
     }
 
     #[test]

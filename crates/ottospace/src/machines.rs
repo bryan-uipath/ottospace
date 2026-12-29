@@ -1092,6 +1092,7 @@ impl Workspace {
                 rows.push(hint(detail_line(worker, now)));
             }
             rows.extend(load_line(worker).filter(|_| open));
+            rows.extend(worker.runners_line().filter(|_| open).map(hint));
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
             let port = self.model.workers_reach.port();
