@@ -6,6 +6,7 @@ on:
   pull_request:
     paths: &sources
       - 'crates/ottospace-core/**'
+      - 'crates/ottospace/src/boxes_gpu.rs'
       - 'crates/ottospace/src/city_gpu.rs'
       - 'crates/ottospace/src/city_text.rs'
       - 'site-src/city-wasm/**'

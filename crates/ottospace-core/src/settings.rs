@@ -426,7 +426,7 @@ pub struct Developer {
     #[serde(default)]
     pub city_opaque: bool,
     /// Where the code city's fitted middle sits, a share of the room between a tall pane's hints
-    /// and the new-task box (`scene::framed`), from its top (0.3 to 0.8; none: 0.66, `scene::LOWER`,
+    /// and the new-task box (`space::framed`), from its top (0.3 to 0.8; none: 0.66, `space::LOWER`,
     /// 0.72 over the box, `FOOT_LOWER`): for picking. Not documented for users.
     #[serde(default)]
     pub city_frame: Option<f32>,

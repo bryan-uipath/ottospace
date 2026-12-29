@@ -774,7 +774,6 @@ impl Model {
             MenuOf::Pane(id) if self.slots.contains_key(id) => return self.slot_items(*id),
             MenuOf::Pane(id) => match self.pane(*id).map(|pane| &pane.kind) {
                 Some(Kind::App { .. }) => &[Item::SlotKeep],
-                Some(Kind::Terminal) => return self.stage_item(*id).into_iter().collect(),
                 // A page with no address yet has no DevTools (`web_tools_of`).
                 Some(Kind::Web { url, .. }) if url.is_empty() => &[Item::CookieImport, Item::ProfileRules],
                 Some(Kind::Web { .. }) if self.local_kept.contains(id) => &[
@@ -799,7 +798,12 @@ impl Model {
                 None => &[],
             },
         };
-        items.to_vec()
+        let mut items = items.to_vec();
+        // To the second display and back.
+        if let MenuOf::Pane(id) = of {
+            items.extend(self.stage_item(*id));
+        }
+        items
     }
 
     /// A slot's menu: Edit slot…, Offer again (while it passed over any), Give back the window
@@ -1055,7 +1059,7 @@ impl Model {
             | MenuOf::ReviewOthers(At::Pane(id)) => self.shown_panes().contains(id) && self.review(*id).is_some(),
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
             // On the tab on show.
-            MenuOf::Pane(id) => self.shown_panes().contains(id) || self.stage() == Some(*id),
+            MenuOf::Pane(id) => self.on_show(*id),
             // A row of an explorer on show; a file pane's title on show.
             MenuOf::Explorer(pane, _) | MenuOf::Title(pane) | MenuOf::Crumb(pane, _) => {
                 self.shown_panes().contains(pane)
