@@ -231,27 +231,32 @@ Three of the last five start from something already in `~/code`. "Tried" means r
 
 **The review itself**, on another's pull request (decided). You read the change first; what `xreview` found waits until you want it.
 
-1. The task's review opens: its list and diffs, at the pull request's head. `xreview` runs behind it, changing no file
-   there.
-2. It ends: the review list's header says `7 findings`, and nothing else happens. No focus moved, nothing scrolled, no
-   toast, sound or needs-you, no mark in a diff or its margins.
+1. The review opens on that pull request, its list and diffs, not the task's conversation. `xreview` runs behind it,
+   changing no file there.
+2. It ends: the review list's header says `7 findings`, or `No findings`, and nothing else happens. No focus moved,
+   nothing scrolled, no toast, sound or needs-you, no mark in a diff or its margins.
 3. You open them, when you are ready: a list, the worst first. ↵ goes to a finding's lines; Esc, back to the list; Esc
    there, to the file and line you were reading.
-4. Each has its draft comment: keep it, edit it or drop it. A kept one is a draft on its lines, as one you wrote.
-5. **Submit review…** posts what you kept, as one review. Only you submit.
+4. Each on a line of the diff has its draft comment: keep it, edit it or drop it. A kept one is a draft there, as one you
+   wrote. One on no line of the diff is only listed.
+5. **Submit review…** posts what you kept, as one review (100 comments at most, today's limit). Only you submit.
 
 - There today (`docs/reference.md`, "Diff comments", "Review changes"): with `pr_threads` and `pr_post` on, drafts on a
   pull request's lines, kept on this Mac over new commits, and Submit review. `gp` makes a draft of words the agent gave
   in a thread or of a note.
-- Nearest to it: the tour (`review_tour`). An agent's stops wait, unseen, until you start them. But it takes 12 at most,
-  and is refused unless the review is open.
+- Nearest to it: the tour (`review_tour`), whose stops wait, unseen, until you start them. But it takes 12 at most, and is
+  refused unless the review is open.
 - To build:
+  - the checkout knows its pull request by number. Today it is found by its branch's name or upstream (`prs::pick`), and
+    this branch has neither: no base, no thread, no draft, no Submit;
+  - the review opens as the task starts, and nothing later moves it;
   - a call for the agent to hand in findings (file, lines, how bad, why, the draft comment), kept though the review is
-    closed;
-  - the count, the list, and the way back to where you were;
-  - `gp` on a finding; one whose lines are not in the diff is listed, with no draft to keep;
-  - a turn that ends with findings handed in is not needs-you (each turn's end is, today). A question it asks still is.
-- `xreview` itself changes too: it writes a table in its conversation today.
+    closed. `xreview` uses it in place of its table;
+  - the count, the list, the way back to where you were, and `gp` on a finding;
+  - no turn's end of such a task is needs-you, before its findings are in or after. A question it asks is, and a run that
+    failed;
+  - `xreview`'s reviewers are CLIs of their own, started in that checkout. They too load no settings, hooks or MCP servers
+    from it ([api.md](api.md), "Another's head is untrusted").
 
 **Reviews: am I the top reviewer?** A third tab, everyone's reviews in one repository over the last 7 days, both to
 pick. It takes the place of your `review-stats` script, so it has its columns, a row a person: total, approved, changes
@@ -274,20 +279,13 @@ requested, commented, dismissed, and lines (added and removed, each pull request
 - how long your own waited for a first review, from when each was opened or left draft: the median, by week;
 - one line for today: "4 to review · 2 mergeable".
 
-All four fit `wide`, just. If one must go it is the wait. The times are GitHub's own (`submittedAt`,
+All four just fit; the wait goes first. The times are GitHub's own (`submittedAt`,
 `ReadyForReviewEvent`), so nothing collects while it is closed. Tried: eight weeks of one person's, given and got, was
 about ten pages of 50, 4 s for two. Kept, as above.
 
-**Team review stats, the rest** (velocity, time, longer than a week). Who reviewed how much is PR Dashboard's now. This
-is what needs a history: it keeps each read. By `otto.fetch`; what follows was tried with `gh pr list` on a busy
-repository:
-
-- One `gh pr list` with a `--jq` filter gives 300 pull requests with every review in about 20 s, an eighth of
-  the unfiltered size.
-- 300 pull requests can be a week there. So the app keeps each read in its store, by pull request, and its
-  history grows. Not opened for a week, it has a gap, and says so.
-- `latestReviews` leaves most reviews out: use `reviews`.
-- A review counts as in PR Dashboard; medians for time to first review and to merge.
+**Team review stats, the rest** (velocity, time, longer than a week). Who reviewed how much is PR Dashboard's now, and this
+starts from what its Reviews tab keeps. A review counts as there; medians for time to first review and to merge. Read
+`reviews`: `latestReviews` leaves most out.
 
 **Drawing: Excalidraw in ottospace.** The real package (0.18.1, MIT). Tried in headless Chrome under an
 app's limits (own origin, not secure, no network, strict policy): it loads and draws shapes made by code.
@@ -400,5 +398,4 @@ throwaway copy; then what you draw while designing would be lost at Keep. Discar
 
 1. **Commands an agent wrote, run on a timer after one approval.** Recommended, with the limits above.
    No: `ff-matrix` needs a call built in Rust.
-2. **What counts as a review, and so who is first?** Proposed: one a person for each pull request, never on their own,
-   no bots.
+2. **Who is the top reviewer?** Proposed: the rule under "Reviews: am I the top reviewer?".
