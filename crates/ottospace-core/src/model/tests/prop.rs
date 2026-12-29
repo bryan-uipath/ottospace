@@ -10040,13 +10040,13 @@ impl Run {
                         && matches!(action, Action::SideRail(crate::model::side_rail::Act::Drop { .. })),
                     "{origin:?}'s {action:?} moved Taloplex"
                 ),
-                // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
+                // Only known windows move; an agent's never while arrange is off, nor the one the user is in, nor one that floats.
                 Effect::MoveWindows { moves, by_user } => {
-                    let known = |id: u32| m.desktop().windows.iter().find(|w| w.id == id);
+                    let known = |id: u32| m.desktop().window(id);
                     ensure!(moves.iter().all(|mv| known(mv.window).is_some()), "{action:?} moved an unknown window");
                     let agents =
                         origin != Origin::User && !matches!(action, Action::DesktopWindows { .. }) && !said_to_ask;
-                    let front = moves.iter().any(|mv| known(mv.window).is_some_and(|w| w.front));
+                    let front = moves.iter().any(|mv| known(mv.window).is_some_and(|w| w.front || w.floats));
                     ensure!(!agents || !by_user, "{origin:?}'s {action:?} moved windows as the user");
                     ensure!(!agents || (m.desktop().arrange && !front), "{origin:?}'s {action:?} moved {moves:?}");
                 }

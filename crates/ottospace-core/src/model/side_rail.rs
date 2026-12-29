@@ -316,13 +316,15 @@ impl Model {
     }
 
     /// The windows of `look` a layout is of: those on the desktop, one that floats too (Zoom's
-    /// popped-out chat), none a pane's. With none on it the app is hidden: all of them.
+    /// popped-out chat) after the rest, none a pane's. With none on it the app is hidden: all of them.
     fn side_rail_windows<'a>(&self, look: &'a Look) -> Vec<&'a Seen> {
         let mut all = window_layout::windows(look, &self.window_rules);
         all.retain(|seen| !self.holds(seen.window));
         if look.windows.iter().any(|seen| self.frame_of(seen.window).is_some()) {
             all.retain(|seen| self.frame_of(seen.window).is_some());
         }
+        // Nothing saved, the first fills the display: never a note kept on top.
+        all.sort_by_key(|seen| self.desktop.window(seen.window).is_some_and(|w| w.floats));
         all
     }
 
@@ -1047,16 +1049,7 @@ mod tests {
 
     fn window(id: u32, name: &str) -> crate::model::desktop::Window {
         let (app, frame) = (format!("com.example.{name}"), Frame::new(100., 100., 600., 400.));
-        crate::model::desktop::Window {
-            id,
-            pid: 7,
-            app,
-            name: name.into(),
-            frame,
-            title: String::new(),
-            front: false,
-            floats: false,
-        }
+        crate::model::desktop::Window { id, pid: 7, app, name: name.into(), frame, ..Default::default() }
     }
 
     fn windows(m: &mut Model, windows: Vec<crate::model::desktop::Window>) -> Vec<Effect> {
@@ -1322,6 +1315,17 @@ mod tests {
         windows(&mut m, read([left, right]));
         let back = user(&mut m, Act::Back { app: app(), bundle: None });
         assert_eq!(moved(&back), [(1, to(away[0])), (2, to(away[1]))]);
+        // Hidden: placed all the same, the chat still no tool's.
+        windows(&mut m, Vec::new());
+        assert_eq!(moved(&user(&mut m, Act::Snap { app: app(), bundle: None, look: look(away) })).len(), 2);
+        assert_eq!(ids(&m), [1]);
+        // Nothing saved, a standard window kept on top in front: the ordinary one fills the display.
+        m.side_rail.layouts.clear();
+        windows(&mut m, read(away));
+        let mut note = look(away);
+        note.windows[0].subrole = "AXStandardWindow".into();
+        let filled = moved(&user(&mut m, Act::Snap { app: app(), bundle: None, look: note }));
+        assert_eq!(filled.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1]);
     }
 
     #[test]

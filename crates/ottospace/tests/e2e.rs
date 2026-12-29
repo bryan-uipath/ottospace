@@ -26679,23 +26679,23 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
     let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
-    let put = |frames: [[f64; 4]; 2]| {
+    let put = |frames: [[f64; 4]; 2], second: &str| {
         let of = |[x, y, w, h]: [f64; 4]| json!({"x": x, "y": y, "w": w, "h": h});
         let window = |id: usize| {
             json!({"id": id, "pid": 20, "app": "com.example.editor", "name": "Editor", "frame": of(frames[id - 1]),
-                "title": "", "front": id == 1})
+                "title": "", "front": id == 1, "floats": id == 2 && second != "AXStandardWindow"})
         };
         otto.call(json!({"cmd": "desktop_fixture", "windows": [window(1), window(2)]}));
-        let seen = |id: usize, title: &str| {
-            json!({"pid": 20, "window": id, "title": title, "identifier": null, "subrole": "AXStandardWindow",
+        let seen = |id: usize, title: &str, subrole: &str| {
+            json!({"pid": 20, "window": id, "title": title, "identifier": null, "subrole": subrole,
                 "frame": of(frames[id - 1])})
         };
         let look = json!({"bundle": "com.example.editor", "name": "Editor", "running": true, "displays": [],
-            "frontmost": null, "windows": [seen(1, "Text"), seen(2, "Preview")]});
+            "frontmost": null, "windows": [seen(1, "Text", "AXStandardWindow"), seen(2, "Preview", second)]});
         otto.call(json!({"cmd": "slot_windows", "look": look}));
     };
     let arranged = [[1600., 0., 1280., 1080.], [2880., 0., 640., 1080.]];
-    put(arranged);
+    put(arranged, "AXStandardWindow");
     for now in [1000, 1200] {
         otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
     }
@@ -26731,7 +26731,7 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     });
     assert_eq!(otto.call(json!({"cmd": "state"}))["counts"]["surges"], 1, "a save shows");
     let away = [[10., 100., 600., 400.], [700., 100., 600., 400.]];
-    put(away);
+    put(away, "AXStandardWindow");
     press("side-rail:app-0");
     are("both snapped", arranged);
     menu();
@@ -26746,20 +26746,7 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
     press("side-rail:app-0");
     are("the front one fills the display", [[1600., 0., 1920., 1080.], arranged[1]]);
     // One that floats over the rest, a dialog (Zoom's popped-out chat), is saved with them.
-    let window = |id: usize, subrole: &str, title: &str| {
-        let [x, y, w, h] = arranged[id - 1];
-        let frame = json!({"x": x, "y": y, "w": w, "h": h});
-        let listed = json!({"id": id, "pid": 20, "app": "com.example.editor", "name": "Editor", "frame": frame,
-            "title": "", "front": id == 1, "floats": id == 2});
-        let seen =
-            json!({"pid": 20, "window": id, "title": title, "identifier": null, "subrole": subrole, "frame": frame});
-        (listed, seen)
-    };
-    let (text, chat) = (window(1, "AXStandardWindow", "Text"), window(2, "AXSystemDialog", "Chat"));
-    otto.call(json!({"cmd": "desktop_fixture", "windows": [chat.0, text.0]}));
-    let look = json!({"bundle": "com.example.editor", "name": "Editor", "running": true, "displays": [],
-        "frontmost": null, "windows": [chat.1, text.1]});
-    otto.call(json!({"cmd": "slot_windows", "look": look}));
+    put(arranged, "AXSystemDialog");
     menu();
     press("side-rail:menu-keep");
     middle("side-rail:window-1");
@@ -26767,7 +26754,7 @@ fn a_layout_saved_from_the_side_rail_snaps_an_apps_windows_and_unsnaps_them() {
         let text = std::fs::read_to_string(root.join("home/settings.json")).unwrap();
         let settings: Value = serde_json::from_str(&text).ok()?;
         let spot = &settings["window_layouts"]["com.example.editor"][0][1];
-        (spot["title"] == "Chat" && spot["at"].is_array()).then_some(())
+        (spot["kind"] == "AXSystemDialog" && spot["at"].is_array()).then_some(())
     });
 }
 

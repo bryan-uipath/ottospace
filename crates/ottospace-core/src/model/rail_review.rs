@@ -1226,8 +1226,7 @@ mod tests {
             name: "Slack".into(),
             frame,
             title,
-            front: false,
-            floats: false,
+            ..Default::default()
         };
         m.update(Action::DesktopWindows { windows: vec![slack] }.sent_by(Origin::System));
         m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));

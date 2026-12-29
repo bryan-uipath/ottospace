@@ -73,13 +73,15 @@ pub fn covered(under: u32) -> bool {
     listed[..at].iter().any(over)
 }
 
-/// Those of `listed` that are the desktop's, and whether each floats: an app's ordinary windows (layer 0),
-/// and what such an app has over them (Zoom's popped-out chat), but no strip or tooltip.
-fn of_desktop(listed: Vec<Listed>, ours: impl Fn(&Listed) -> bool) -> Vec<(Listed, bool)> {
-    let own = |w: &Listed| w.layer == 0 && w.frame.w >= 2. && w.frame.h >= 2. && !ours(w);
+/// Those of `listed` that are the desktop's: an app's ordinary windows (layer 0), and its floating ones
+/// (Zoom's popped-out chat), but no strip or tooltip. Above `TOP_LAYER` are the Dock's and the menu bar's
+/// too: there only an app with an ordinary window.
+fn of_desktop(mut listed: Vec<Listed>) -> Vec<Listed> {
+    let own = |w: &Listed| w.layer == 0 && w.frame.w >= 2. && w.frame.h >= 2.;
     let apps: std::collections::HashSet<i32> = listed.iter().filter(|w| own(w)).map(|w| w.pid).collect();
-    let floats = |w: &Listed| w.layer > 0 && w.frame.w.min(w.frame.h) >= 100. && apps.contains(&w.pid) && !ours(w);
-    listed.into_iter().filter(|w| own(w) || floats(w)).map(|w| (w, w.layer > 0)).collect()
+    let app = |w: &Listed| w.layer <= ottospace_core::block::TOP_LAYER || apps.contains(&w.pid);
+    listed.retain(|w| own(w) || w.layer > 0 && w.frame.w.min(w.frame.h) >= 100. && app(w));
+    listed
 }
 
 /// The desktop's windows, front to back: an app's own (`of_desktop`), not this
@@ -99,7 +101,8 @@ pub fn desktop(
     let mut desktop = Vec::new();
     // `only`: no other process is asked anything (an app-window test run's canary).
     let ours = |w: &Listed| w.pid == me || skip.contains(&w.id) || only.is_some_and(|pid| pid != w.pid);
-    for (listed, floats) in of_desktop(windows(), ours) {
+    for listed in of_desktop(windows().into_iter().filter(|w| !ours(w)).collect()) {
+        let floats = listed.layer > 0;
         // Its bundle id, else its name: `com.tinyspeck.slackmacgap`, `Slack`.
         let (app, name) = (apps.entry(listed.pid))
             .or_insert_with(|| {
@@ -203,13 +206,12 @@ mod tests {
             of(1, 7, 3, 400., 500.), // Zoom's chat
             of(2, 7, 3, 961., 58.),  // its toolbar
             of(3, 8, 25, 300., 300.), // an app with no ordinary window
-            of(4, 9, 3, 400., 500.), // ottospace's
+            of(4, 9, 3, 400., 500.),  // one whose ordinary windows are minimized
             of(5, 7, 0, 800., 600.),
-            of(6, 9, 0, 800., 600.),
-            of(7, 7, 0, 1., 1.),
+            of(6, 7, 0, 1., 1.),
         ];
-        let found: Vec<_> = super::of_desktop(listed, |w| w.pid == 9).iter().map(|(w, f)| (w.id, *f)).collect();
-        assert_eq!(found, [(1, true), (5, false)]);
+        let found: Vec<_> = super::of_desktop(listed).iter().map(|w| w.id).collect();
+        assert_eq!(found, [1, 4, 5]);
     }
 
     /// No title is read of an app not named, and ottospace's own windows are never listed.
