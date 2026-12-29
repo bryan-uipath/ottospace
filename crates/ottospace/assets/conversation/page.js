@@ -2257,7 +2257,7 @@
         if (e.closest(".line:not([open]) > .raw")) continue;
         const r = e.getBoundingClientRect();
         // The transcript's own are cut by its scroll; the dock's by the page.
-        const list = e.closest(".fswitch .rows, .c8-menu, .c8-opts, .c8-body");
+        const list = e.closest(".fswitch .rows, .c8-menu, .c8-opts, .c8-body, .slip > .lines");
         const by = scroll.contains(e) ? clip : asksBox.contains(e) ? asksBox.getBoundingClientRect() : list ? list.getBoundingClientRect() : view;
         // A question's rows are cut by their own scroll and by the card's.
         const whole = list && list.matches(".c8-opts") ? list.parentElement.getBoundingClientRect() : by;
@@ -2271,6 +2271,8 @@
   }
   scroll.addEventListener("scroll", () => { latest(); report(); }, { passive: true });
   asksBox.addEventListener("scroll", () => report(), { passive: true });
+  // Its lines' own scroll, which does not bubble.
+  slipBox.addEventListener("scroll", () => report(), { passive: true, capture: true });
   addEventListener("resize", () => { cutAsks(); latest(); report(); });
   new ResizeObserver(() => { cutAsks(); latest(); }).observe(asksBox);
 
