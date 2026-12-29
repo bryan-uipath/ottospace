@@ -16029,7 +16029,8 @@ impl Model {
         Some(id)
     }
 
-    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set.
+    /// The left rail's sections, as drawn: Calendar only while a calendar feed is set, Changes only without the code
+    /// view (`side_rail`), which lists the same.
     pub fn sections(&self) -> Vec<Section> {
         let set = |s: &Section| match s {
             Section::Calendar => self.calendar.on,
@@ -16039,6 +16040,7 @@ impl Model {
             Section::Skills => self.skills.on,
             Section::History => self.history.on,
             Section::Machines => self.features.on(Feature::Workers),
+            Section::Changes => !self.features.on(Feature::SideRail),
             _ => true,
         };
         zones::SECTIONS.into_iter().filter(set).collect()

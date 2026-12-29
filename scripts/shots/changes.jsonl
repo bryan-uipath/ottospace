@@ -21,7 +21,7 @@
 {"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
 {"until": "repos_bar.0"}
 {"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
-{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"cmd": "section", "section": "changes", "as": "user"}
 {"until": "changes_bar.branch", "is": "read"}
 {"until": "changes_bar.rows", "len": 8}
 {"settle": 400}
@@ -29,13 +29,13 @@
 {"shot": "list"}
 {"click": {"rect": "changes_bar.rows.0.row"}}
 {"until": "viewers.2.body", "is": "diff"}
-{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"cmd": "section", "section": "changes", "as": "user"}
 {"settle": 600}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "diff"}
 {"click": {"rect": "changes_bar.rows.1.row"}}
 {"settle": 600}
-{"cmd": "key", "keys": "cmd-shift-g", "as": "user"}
+{"cmd": "section", "section": "changes", "as": "user"}
 {"settle": 600}
 {"cmd": "mouse", "action": "move", "x": -50, "y": -50, "as": "user"}
 {"shot": "unstaged"}

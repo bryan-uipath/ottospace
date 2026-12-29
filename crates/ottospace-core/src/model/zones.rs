@@ -412,11 +412,21 @@ mod tests {
         let mut m = Model::default();
         m.skills.on = true;
         m.calendar.on = true;
-        // Without Machines: four tools.
-        m.features = m.features.with(crate::features::Feature::Workers, false);
+        // Without Machines, and with no code view in place of Changes: four tools.
+        let off = |m: &Model, feature| m.features.with(feature, false);
+        m.features = off(&m, crate::features::Feature::Workers);
+        m.features = off(&m, crate::features::Feature::SideRail);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::RailRoom { cells });
         m
+    }
+
+    #[test]
+    fn changes_is_on_the_rail_only_without_the_code_view() {
+        let mut m = rail_of(0);
+        assert!(m.sections().contains(&Section::Changes));
+        m.features = m.features.with(crate::features::Feature::SideRail, true);
+        assert!(!m.sections().contains(&Section::Changes));
     }
 
     #[test]

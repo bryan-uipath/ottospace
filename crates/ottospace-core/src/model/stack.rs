@@ -44,6 +44,13 @@ impl Model {
         all
     }
 
+    /// Those of `stack_prs` the strip does not show: its tasks' others, or with no strip all of them.
+    pub fn strip_others(&self, root: &str) -> Vec<&Pr> {
+        let strip = self.stack_strip(root);
+        let shown = |pr: &&Pr| strip.iter().any(|chip| chip.number == Some(pr.number));
+        self.stack_prs(root).into_iter().filter(|pr| !shown(pr)).collect()
+    }
+
     /// The open pull requests of the tasks of the checkout at `root`: the checkout's own first, then
     /// each its tasks' briefs name in the same repository (`#985 · #991`).
     fn task_prs(&self, root: &str) -> Vec<&Pr> {
