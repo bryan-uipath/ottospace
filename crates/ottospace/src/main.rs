@@ -8008,7 +8008,10 @@ impl Workspace {
             return;
         }
         // The code view's files and its diff have their keys from its own window; in a test run there is but this one.
-        if ask_panel::test_run() && self.rail_rows_key(&event.keystroke, event.is_held, window, cx) {
+        if ask_panel::test_run()
+            && (self.rail_rows_key(&event.keystroke, event.is_held, window, cx)
+                || self.rail_escape_key(&event.keystroke, event.is_held, window, cx))
+        {
             return cx.stop_propagation();
         }
         let elsewhere =

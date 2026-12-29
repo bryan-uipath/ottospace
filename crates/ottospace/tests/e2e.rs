@@ -26134,6 +26134,8 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     });
     otto.user_key("k enter");
     until("its diff there", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["open"] == "src/f39.rs");
+    otto.user_key("escape");
+    until("its row there", &|s| !s["rail_review"]["row"].is_null() && s["rail_review"]["open"] == "src/f39.rs");
     otto.user_key("cmd-ctrl-c");
     until("closed there", &|s| s["side_rail"]["code"] == false);
 }

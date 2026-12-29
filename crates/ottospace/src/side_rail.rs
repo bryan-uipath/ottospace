@@ -1219,7 +1219,7 @@ impl Workspace {
         if self.model.rail_window_keys() != has {
             self.rail_keys_told(has, window, cx);
             // Its row was nobody's before.
-            self.rail_row_shown(cx);
+            self.rail_row_shown();
         }
     }
 
@@ -1322,7 +1322,9 @@ impl Workspace {
         if menu && plain && self.row_menu_key(&event.keystroke.key, window, cx) {
             return;
         }
-        if self.rail_rows_key(&event.keystroke, event.is_held, window, cx) {
+        if self.rail_rows_key(&event.keystroke, event.is_held, window, cx)
+            || self.rail_escape_key(&event.keystroke, event.is_held, window, cx)
+        {
             return cx.stop_propagation();
         }
         let field = self.rail_field_keys();
@@ -1331,12 +1333,6 @@ impl Workspace {
         }
         let ends = field.is_none() || !self.model.rail_writing() && !self.model.viewer_takes("escape");
         if event.keystroke.key == "escape" && ends {
-            if let Some(back) = self.model.rail_escape() {
-                if !event.is_held {
-                    self.dispatch(Action::SideRail(back), self.input, window, cx);
-                }
-                return cx.notify();
-            }
             self.side_rail.diff_give |= !event.is_held;
             return ottospace_mac::wake::post();
         }

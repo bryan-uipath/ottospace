@@ -57,7 +57,7 @@ impl Workspace {
         if self.model.code_open() {
             self.rail_step(Step::Rows { on: true }, window, cx);
             self.rail_window_take(window, cx);
-            self.rail_row_shown(cx);
+            self.rail_row_shown();
         }
     }
 
@@ -78,12 +78,31 @@ impl Workspace {
             Some(ListKey::Open { .. }) => self.rail_step(Step::RowOpen, window, cx),
             _ => return false,
         }
-        self.rail_row_shown(cx);
+        self.rail_row_shown();
+        true
+    }
+
+    /// Esc in the diff opened from its files, with nothing of its own to end: back to them. False: not that.
+    pub(crate) fn rail_escape_key(
+        &mut self,
+        key: &gpui::Keystroke,
+        held: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if key.key != "escape" || self.model.rail_writing() || self.model.viewer_takes("escape") {
+            return false;
+        }
+        let Some(back) = self.model.rail_escape() else { return false };
+        if !held {
+            self.dispatch(Action::SideRail(back), self.input, window, cx);
+        }
+        cx.notify();
         true
     }
 
     /// The row the keyboard is on in view; its diff read ahead, as under the pointer.
-    pub(super) fn rail_row_shown(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn rail_row_shown(&mut self) {
         let lines = self.model.rail_lines();
         let Some(at) = self.model.rail_row(&lines) else { return };
         self.side_rail.code_list.scroll_to_item(at, gpui::ScrollStrategy::Center);
