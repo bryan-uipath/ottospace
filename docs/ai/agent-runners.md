@@ -500,7 +500,7 @@ each held by code named here:
   kind) is an error. Every other line no rule reads, but for the known quiet ones
   (`ottospace_agents::QUIET`: hooks, status, a call's 30 s heartbeat), is a row where it first
   came: "(unknown output) <kind>", its kind again before the user's next message counted on it (`× 3`). The state has
-  the count alone (`not_understood`); the event log its kind (`unknown_output`, at its 1st, 2nd,
+  the count alone (`not_understood`); the event log its kind (`unknown_output`, a `WARN`, at its 1st, 2nd,
   4th, 8th.. time).
 - **Not built:** images attached from the composer (the runner takes them; no picker
   yet), syntax colouring, drag selection, other rich tool results, the

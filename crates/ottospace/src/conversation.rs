@@ -2593,7 +2593,7 @@ fn log_unknown(subject: &Subject, kind: &str) {
     let n = crate::event_log::nth(&mut SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), kind);
     if let Some(n) = n {
         let mut fields = ottospace_core::drafts::whom(subject);
-        (fields["kind"], fields["n"]) = (kind.into(), n.into());
+        (fields["level"], fields["kind"], fields["n"]) = ("WARN".into(), kind.into(), n.into());
         crate::event_log::event("unknown_output", fields);
     }
 }

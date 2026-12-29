@@ -21095,7 +21095,9 @@ fn the_page_draws_notes_unknown_output_and_a_divider_and_its_stop_and_jump_to_la
         let log = std::fs::read_to_string(home.join("home/log")).ok()?;
         log.lines().find(|line| line.contains("unknown_output")).map(str::to_string)
     });
-    assert!(logged.contains(r#""kind":"system.made_up_kind""#) && logged.contains(r#""task":1"#), "{logged}");
+    for field in [r#""level":"WARN""#, r#""kind":"system.made_up_kind""#, r#""task":1"#] {
+        assert!(logged.contains(field), "{field}: {logged}");
+    }
 
     // At the foot: no Jump to latest. Scrolled up: it shows over the stream, nothing moves.
     std::thread::sleep(Duration::from_millis(600));
