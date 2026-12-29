@@ -1527,6 +1527,12 @@ impl Transcript {
         !self.open.is_empty()
     }
 
+    /// Its turn over, only background commands run (a build, a CI watch): no sub-agent, which works on.
+    pub fn waits_on_commands(&self) -> bool {
+        let agent = |open: &Open| self.subs.iter().any(|sub| sub.id == open.id);
+        self.waiting().is_some() && !self.open.iter().any(agent)
+    }
+
     /// It goes on by itself once its turn is over: a subtask runs, or it wakes later.
     pub fn goes_on(&self) -> bool {
         self.waits_on_subtasks() || self.sleeping().is_some()

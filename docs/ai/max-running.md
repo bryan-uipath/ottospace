@@ -10,7 +10,7 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
 |---|---|
 | The limit | `working` (5); `curtain` (10) while the Curtain is up, a call apart. `0`: none |
 | Counts | a task whose agent starts or works on this Mac, a routine's too; a call of several is one |
-| Does not count | one that waits for you, sleeps or is done; a worker's (it counts on that machine); a session of your own in a terminal |
+| Does not count | one that waits for you or on a background command (a build, a CI watch; a sub-agent there counts), sleeps or is done; a worker's (it counts on that machine); a session of your own in a terminal |
 | Waits | your ⌘↵ (new task, quick note), Ask's start, a timed start whose time came |
 | Never waits | a message or Resume, Start in a conversation, a routine, a phone's start |
 | Order | priority, then oldest; a new start does not pass those in line |
