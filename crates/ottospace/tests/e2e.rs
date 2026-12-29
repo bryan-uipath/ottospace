@@ -28421,6 +28421,15 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     // The dot's list opens on a click, and shuts again.
     otto.user_click(at(to_dot(), 0.5, 0.5));
     otto.wait_for("its list", |o| (chat(o)["context"]["open"] == true).then_some(()));
+    // Never over a menu of the foot's, however short: gone while it is open, then back.
+    let drawn = |o: &Otto| o.controls().iter().any(|(id, _)| id == "chat-context:1");
+    assert!(drawn(&otto));
+    // By its label: in a small window the list lies over the chip.
+    let label = sneak(&otto).1["talk:talk-effort"].clone();
+    otto.user_key(&letters(&label));
+    otto.wait_for("the menu alone", |o| (o.control_opt("row-menu:0").is_some() && !drawn(o)).then_some(()));
+    otto.user_key("escape");
+    otto.wait_for("its list again", |o| (drawn(o) && chat(o)["context"]["open"] == true).then_some(()));
     otto.user_click(at(to_dot(), 0.5, 0.5));
     otto.wait_for("its list shut", |o| (chat(o)["context"]["open"] == false).then_some(()));
     drop(otto);
