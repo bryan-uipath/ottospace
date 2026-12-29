@@ -396,6 +396,7 @@ impl Workspace {
                     "btw" => ROWS,
                     "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" => ROWS,
+                    "applet" => 3,
                     _ => 1,
                 },
             })

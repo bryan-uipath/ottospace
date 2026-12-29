@@ -528,6 +528,7 @@ mod tests {
             now: 2_000,
             calm: false,
             still: true,
+            activity: true,
         }
     }
 

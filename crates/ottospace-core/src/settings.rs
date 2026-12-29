@@ -374,6 +374,9 @@ pub struct Settings {
     /// How much shows of the files a change leaves alone: `solid`, `glass`, `faint` or `outlines`. Default: faint.
     #[serde(default)]
     pub city_unchanged: crate::city_layers::Rest,
+    /// `false`: no Runner activity row in a chat (`transcript::Did`). On by default.
+    #[serde(default)]
+    pub runner_activity: Option<bool>,
     /// `false`: a slate city, not the indigo one with cyan and pink grid lighting. On by default.
     #[serde(default)]
     pub city_synthwave: Option<bool>,
@@ -1504,6 +1507,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         city_changes: _,
         city_unchanged: _,
         city_synthwave: _,
+        // Read each time a chat's page is made.
+        runner_activity: _,
         // Read at each Done.
         done_style: _,
         // The code city reads it for each read of a checkout.

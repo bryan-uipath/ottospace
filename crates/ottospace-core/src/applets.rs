@@ -191,6 +191,11 @@ impl Apps {
         (self.on, self.listed) = (on, listed);
     }
 
+    /// App `id` is listed and the user's own, not a repository's.
+    pub(crate) fn owns(&self, id: &str) -> bool {
+        self.listed.iter().any(|app| app.id == id && app.about.repo.is_none())
+    }
+
     /// App `id`'s name, else its id.
     pub fn name<'a>(&'a self, id: &'a str) -> &'a str {
         self.names.get(id).map_or(id, |name| name)
@@ -591,7 +596,7 @@ mod tests {
         m.update(Action::ToggleSection { section: Section::Apps });
         let row = MenuOf::Row(ListRow::Applet("wheel".into()));
         m.update(Action::RowMenu { row, dots: None, keys: false });
-        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::Discuss]));
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::Discuss, Item::DeleteApplet]));
         assert_eq!(m.update(Action::RowMenuChoose { index: Some(0) }), vec![], "the shell sends it");
         let of = |id: &str| Action::AppletDiscuss {
             id: id.into(),

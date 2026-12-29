@@ -123,6 +123,15 @@ impl Reader {
     }
 }
 
+/// `path` to the Trash. A test run's made-up file or folder is removed instead: never put in the user's Trash.
+pub(crate) fn trash(path: &Path) -> Result<(), String> {
+    match std::env::var_os("OTTOSPACE_E2E") {
+        Some(_) if path.is_dir() => fs::remove_dir_all(path).map_err(|why| why.to_string()),
+        Some(_) => fs::remove_file(path).map_err(|why| why.to_string()),
+        None => ottospace_mac::trash::trash(path),
+    }
+}
+
 impl Workspace {
     /// The notes folder to the core, set up once named, and a read of it while its names show
     /// (`projects::due`).
@@ -438,17 +447,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The user's yes to Delete…: to the Trash. A test run's made-up file is removed instead.
+    /// The user's yes to Delete…: to the Trash.
     pub(crate) fn note_trash(&mut self, path: &str) {
         if self.note_unsaved(path) {
             return;
         }
-        let path = Path::new(path);
-        let done = match std::env::var_os("OTTOSPACE_E2E") {
-            Some(_) if path.is_dir() => fs::remove_dir_all(path).map_err(|why| why.to_string()),
-            Some(_) => fs::remove_file(path).map_err(|why| why.to_string()),
-            None => ottospace_mac::trash::trash(path),
-        };
+        let done = trash(Path::new(path));
         if done.is_err() {
             self.broke("Couldn't move it to the Trash".into());
         }
