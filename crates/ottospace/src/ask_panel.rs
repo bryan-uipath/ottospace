@@ -343,9 +343,19 @@ impl Workspace {
         // Once the panel is key the window is no more, so away holds while it does.
         self.ask.away = !window.is_window_active() && !test_run();
         self.ask.panel.keys = Some(Self::ask_panel_key);
-        // An app's pane has the keyboard: what is typed there is not seen.
-        if self.model.live.is_some() {
+        // Words go elsewhere unseen: an app's pane has the keyboard, or other dictation runs.
+        let dictates = self.model.dictation.as_ref().is_some_and(|on| on.target != Target::Ask);
+        if self.model.live.is_some() || dictates {
             self.ask_elsewhere(Origin::User, window, cx);
+        }
+        // An answer's ↵ arms once it is painted, in front.
+        let painted = match self.ask_page_shown() {
+            true => self.ask.step_drawn == Some("answer"),
+            false => !self.chat_page_on() || self.ask.opened.is_some_and(|at| at.elapsed() >= PAGE_WAIT),
+        };
+        let on = painted && !self.ask.away && self.model.ask_makes();
+        if on != self.model.ask_drawn() {
+            self.dispatch(Action::AskBarDrawn { on }, Origin::System, window, cx);
         }
         if let Some(enter) = self.ask.pressed.take() {
             self.dispatch(Action::AskBarKey { enter, chord: false }, Origin::User, window, cx);

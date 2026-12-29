@@ -289,8 +289,9 @@ come first.
 
    **A question starts nothing** (`question.rs`, `say_decided`). `new_task` for the user's question is `No answer`
    (`Did::NoAnswer`) with Make it a task, on the card or in its task in the background. On the card ↵ makes it
-   too, as on any answer (`Model::ask_makes`): armed as a proposal, and the pane's again once the user types or
-   clicks elsewhere (`AskBarElsewhere`). A request in a question's form ("can you", "what about", "why don't we") starts as before; what may be either ("is there a way to", a
+   too, as on any answer, but only where a plain ↵ does nothing else (`Model::ask_makes`: an empty pane, a
+   conversation with nothing to send or answer), armed 500 ms after it is painted in front (`AskBarDrawn`), and no
+   more once the user types or clicks elsewhere (`AskBarElsewhere`). A request in a question's form ("can you", "what about", "why don't we") starts as before; what may be either ("is there a way to", a
    question and an order, words said to a question that asks back) is a proposal. By the words' form, in English: other
    languages read as requests but for a `?`, which waits for ↵. On a device a question's new task, and one that may be
    a question's, comes back as a proposal, no longer carried out at once.

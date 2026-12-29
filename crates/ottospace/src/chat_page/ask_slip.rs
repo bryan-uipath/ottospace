@@ -6,6 +6,7 @@
 //! card draws it.
 
 use ottospace_core::chat_page::SlipAct;
+use ottospace_core::model::ask_bar::Step;
 
 use super::*;
 use crate::{Mark, Marks, mark};
@@ -183,8 +184,11 @@ impl Workspace {
                         SlipAct::Drop => Action::AskBarAnswer { ask, send: false },
                         SlipAct::Read => Action::AskBarRead { ask },
                         SlipAct::Close => Action::AskBarClose,
-                        // As ⌥Esc: it reaches the card whatever has the keyboard.
-                        SlipAct::Esc => Action::AskBarKey { enter: false, chord: true },
+                        // Listening, Esc goes back to what it was said over; else it closes the card.
+                        SlipAct::Esc if self.model.ask_step() == Some(Step::Listening) => {
+                            Action::AskBarKey { enter: false, chord: true }
+                        }
+                        SlipAct::Esc => Action::AskBarClose,
                         SlipAct::Later => Action::AskBarLater,
                         SlipAct::Offer(offer) => Action::AskBarOffer { ask, offer },
                         SlipAct::Reply => continue,
