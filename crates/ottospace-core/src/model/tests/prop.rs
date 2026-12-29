@@ -13489,6 +13489,29 @@ fn a_snoozed_tasks_conversation_focused_is_in_front_again() {
     .unwrap();
 }
 
+/// Seed 791: the last pane beside the inspector's closed, and its empty tab went with it, the inspector left behind.
+#[test]
+fn seed_791_the_inspector_goes_with_a_tab_that_went_after_it() {
+    let app = Repo { name: "app".into(), path: "app".into(), branch: Some("main".into()), worktrees: vec![] };
+    replay(&[
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::PaneTabNew.sent_by(Origin::User),
+        Action::WorktreeAdded {
+            repo: "/code/canvas".into(),
+            path: "app".into(),
+            asked: "/tmp".into(),
+            fresh: true,
+            repos: vec![app],
+        }
+        .sent_by(Origin::User),
+        Action::SelectTab { index: 2 }.sent_by(Origin::User),
+        Action::InspectorOpen { pane: 2, app: "Notes".into() }.sent_by(Origin::User),
+        Action::Close { pane: Some(1) }.sent_by(Origin::User),
+        Action::Tick { now: 200000000 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
 /// Seed 123: a device's message to a held task filled the user's empty tab with its conversation, focused.
 #[test]
 fn seed_123_a_remote_message_to_a_held_task_leaves_the_view_alone() {

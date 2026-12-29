@@ -10401,6 +10401,8 @@ impl Model {
         }
         if self.tabs.len() != tabs {
             self.settle_spaces(origin, &home);
+            // The inspected pane went with its workspace: the inspector too (seed 791).
+            self.inspector = self.inspector.take().filter(|i| self.panes.iter().any(|pane| pane.id == i.pane));
         }
         // A conversation's pane put over a slot's after the step's slots were settled: once more (seed 1839).
         if self.layout.as_ref().map(Node::leaves) != shown {
