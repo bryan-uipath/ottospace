@@ -17,7 +17,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use ottospace_link::code::PairingCode;
 use ottospace_link::frame::Decoder;
-use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Work};
+use ottospace_link::msg::{self, Answer, Event, JobId, Rejection, Reply, ToMain, ToWorker, Tree, Work};
 use ottospace_link::pairing::{Notice, PairingWindow, Pin, PinState};
 use ottospace_link::reconnect::{Accept, Greeted, Reconciled};
 use ottospace_link::{Error, Keypair, Session};
@@ -1359,7 +1359,36 @@ fn each_task_works_in_a_worktree_of_its_own() {
     }
     assert_eq!(git(&w.work, &["branch", "--show-current"]), "main");
     assert_eq!(std::fs::read_to_string(w.work.join("a.txt")).unwrap(), "theirs\n");
+
+    // Listed with who works there; one goes only once its agent ended, and as it was seen.
+    let ask = |conn: &mut Conn, msg: ToWorker| -> (Vec<Tree>, Option<String>) {
+        conn.send(&msg);
+        let said = conn.until(|m| matches!(m, ToMain::Trees { .. }), 20).pop();
+        let Some(ToMain::Trees { mut trees, why }) = said else { panic!("{said:?}") };
+        trees.sort_by(|a, b| a.name.cmp(&b.name));
+        (trees, why)
+    };
+    let drop = |name: &str, changes| ToWorker::DropTree { alias: "app".into(), name: name.into(), changes };
     stop(&mut conn, "own-0001");
+    std::fs::write(w.work.join(".ottospace/worktrees/fix-the-thing/new.txt"), "new\n").unwrap();
+    let (trees, why) = ask(&mut conn, ToWorker::ReadTrees);
+    let short: Vec<_> = trees.iter().map(|t| (t.name.as_str(), t.busy, t.changes, t.commits)).collect();
+    assert_eq!(short, [("fix-the-thing", false, Some(1), 0), ("fix-the-thing-2", true, Some(0), 0)]);
+    assert_eq!((trees[0].alias.as_str(), trees[0].job.clone()), ("app", Some(JobId("own-0001".into()))));
+    assert_eq!((trees[0].branch.as_deref(), why), (Some("ottospace/fix-the-thing"), None));
+    for (name, changes, said) in
+        [("fix-the-thing-2", 0, "an agent works there"), ("fix-the-thing", 0, "changed"), ("../..", 0, "not there")]
+    {
+        let (trees, why) = ask(&mut conn, drop(name, changes));
+        assert_eq!(trees.len(), 2, "{name}");
+        assert!(why.as_deref().is_some_and(|why| why.contains(said)), "{name}: {why:?}");
+    }
+    let (trees, why) = ask(&mut conn, drop("fix-the-thing", 1));
+    assert_eq!((trees.len(), why), (1, None));
+    assert!(!w.work.join(".ottospace/worktrees/fix-the-thing").exists());
+    // Its agent cannot go on there: it says why.
+    conn.send(&ToWorker::Resume { job: JobId("own-0001".into()) });
+    conn.until(|m| noted(m, "moved or deleted"), 20);
     stop(&mut conn, "own-0002");
 }
 

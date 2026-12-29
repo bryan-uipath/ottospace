@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use gpui::{Context, Window};
 use ottospace_core::features::Feature;
 use ottospace_core::hosts::{Ask, Gh, Host, HostId, Login, Step, VarsDo};
+use ottospace_core::model::trees::Tree;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
@@ -730,9 +731,9 @@ impl Workspace {
                             limits: hello.version >= ottospace_link::msg::LIMITS,
                             gives: hello.version >= ottospace_link::msg::GIVES,
                         };
-                        self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
                         self.workers.jobs.hello(worker, rev, version);
+                        self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
                         let out = self.workers.jobs.outgoing(worker, true);
                         self.send_to(worker, out);
                     }
@@ -808,6 +809,26 @@ impl Workspace {
         }
     }
 
+    /// Its worktrees asked for, one removed first (`Effect::TreesRead`): an older worker cannot say.
+    pub(crate) fn trees_read(
+        &mut self,
+        worker: WorkerId,
+        gone: Option<(String, String, u32)>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.workers.jobs.version(worker) < ottospace_link::msg::TREES {
+            let why = Some("Its worker is older: set it up again to see the worktrees of its tasks".into());
+            let said = Action::TreesSaid { worker, list: None, why };
+            return drop(self.dispatch(said, Origin::System, window, cx));
+        }
+        let ask = match gone {
+            Some((alias, name, changes)) => ToWorker::DropTree { alias, name, changes },
+            None => ToWorker::ReadTrees,
+        };
+        self.send_to(worker, vec![ask]);
+    }
+
     /// Its link dropped: a task's work on its way there or back is not gone on with.
     fn worker_lost(&mut self, worker: WorkerId, window: &Window, cx: &mut Context<Self>) {
         let ended = self.workers.moves.lost(worker);
@@ -838,6 +859,19 @@ impl Workspace {
 
     /// A worker's message after its `Hello`: its load now. Jobs' messages come with sending tasks.
     fn worker_message(&mut self, worker: WorkerId, msg: ToMain, window: &Window, cx: &mut Context<Self>) {
+        if let ToMain::Trees { trees, why } = msg {
+            let tree = |t: ottospace_link::msg::Tree| Tree {
+                alias: t.alias,
+                name: t.name,
+                branch: t.branch,
+                job: t.job.map(|job| job.0),
+                busy: t.busy,
+                changes: t.changes,
+                commits: t.commits,
+            };
+            let said = Action::TreesSaid { worker, list: Some(trees.into_iter().map(tree).collect()), why };
+            return drop(self.dispatch(said, Origin::System, window, cx));
+        }
         if !matches!(msg, ToMain::Vitals(_)) {
             let (next, ended) = self.workers.moves.heard(worker, &msg);
             self.send_to(worker, next.into_iter().collect());
@@ -1454,6 +1488,7 @@ impl Workspace {
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
                     "tasks": tasks,
+                    "worktrees": self.trees_state(w.id),
                     "run_here": run_here,
                 })
             })
@@ -1475,6 +1510,19 @@ impl Workspace {
 }
 
 impl Workspace {
+    /// A worker's worktrees in the state, once its row was opened.
+    fn trees_state(&self, worker: WorkerId) -> serde_json::Value {
+        let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+        let Some(trees) = self.model.trees.get(&worker).filter(|_| test) else { return serde_json::Value::Null };
+        let row = |t: &Tree| {
+            serde_json::json!({ "repo": t.alias, "name": t.name, "branch": t.branch, "changes": t.changes,
+                "commits": t.commits, "says": self.model.tree_words(worker, t),
+                "task": self.model.tree_task(worker, t).map(|t| t.id) })
+        };
+        serde_json::json!({ "list": trees.list.as_ref().map(|l| l.iter().map(row).collect::<Vec<_>>()),
+            "reading": trees.reading, "why": trees.why })
+    }
+
     /// The providers' machines in the state, a test run's alone: their names are the user's.
     fn hosts_state(&self) -> serde_json::Value {
         let providers = &self.model.workers_reach.providers;
@@ -1502,6 +1550,7 @@ impl Workspace {
                 Ask::Delete(_) => "delete",
                 Ask::Access(..) => "access",
                 Ask::Remove(_) => "remove",
+                Ask::Tree(..) => "tree",
             }),
             "deleting": h.deleting.is_some(),
             // Whether its code is known, never the code.

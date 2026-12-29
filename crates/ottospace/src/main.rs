@@ -3538,6 +3538,7 @@ impl Workspace {
                 Effect::WorkSend { task, worker, alias, dir, name } => {
                     self.work_send((*task, *worker), (alias, dir, name), window, cx);
                 }
+                Effect::TreesRead { worker, gone } => self.trees_read(*worker, gone.clone(), window, cx),
                 Effect::WorkFetch { task, worker, job, dir, repo, root, name } => {
                     let (task, worker, listed) = (*task, *worker, self.model.repos.clone());
                     let [job, dir, repo, root, name] = [job, dir, repo, root, name].map(String::clone);

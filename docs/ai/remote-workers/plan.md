@@ -347,6 +347,9 @@ A task started here goes on on a worker, its work with it; *Bring back* (below) 
   every object checked (`index-pack --strict`). A linked worktree, a sparse checkout, or files past 8 GB or half
   the free disk: refused. One move at a time from a main; a stop while it lands starts nothing. Changes not committed here are
   not committed there either.
+- **Listed and removed** (link version 7): `ReadTrees` answers with each worktree in `<folder>/.ottospace/worktrees`, its job,
+  files not committed and commits on no other branch. `DropTree` names one and that count of files: another count, an agent
+  in it, or commits on no branch, and it stays. Its branch goes only with no such commit. The user's word alone, in Machines.
 - **What the agent there knows:** the task's words and the handoff, labelled another agent's. Not the conversation:
   a session's file stays on the machine that ran it.
 - **In the conversation:** a row where it moved, `Moved to atlas`: the commits and files that went, what stayed,

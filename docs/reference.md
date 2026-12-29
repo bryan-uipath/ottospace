@@ -2497,7 +2497,9 @@ worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline, and under it its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
-row shows its tasks not done; again hides them. **+ New task** on it, also New task… in its menu, opens the new-task
+row shows its tasks not done and, by repository, the worktrees tasks got there: each one's branch, who has it (an agent `at
+work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…** on one whose task is
+done asks, then removes it there; its branch stays while it has such commits. Another click hides them. **+ New task** on it, also New task… in its menu, opens the new-task
 box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
 tells it, if connected).
 

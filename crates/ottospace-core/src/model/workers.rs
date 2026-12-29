@@ -15,6 +15,7 @@ impl Model {
     fn prune_open(&mut self) {
         let here: Vec<WorkerId> = self.workers.iter().map(|w| w.id).collect();
         self.machines_open.retain(|id| here.contains(id));
+        self.trees.retain(|id, _| here.contains(id));
     }
 
     /// A worker's, or the user's, action on the list or a task's machine.
@@ -145,6 +146,7 @@ impl Model {
             Action::HostVars { host, does } => self.host_vars(host, does, effects),
             Action::HostVarsClose => self.hosts.vars = None,
             Action::HostVarsSaid { ask, result } => self.host_vars_said(ask, result),
+            Action::TreesSaid { worker, list, why } => self.trees_said(worker, list, why, effects),
             Action::HostSignHelp { copy } => match self.hosts.signing.as_ref().and_then(|s| s.code.clone()) {
                 Some(text) if copy => {
                     effects.push(Effect::CopyText { text });
@@ -269,6 +271,7 @@ impl Model {
                     self.machines_open.retain(|w| *w != worker);
                 } else if self.workers.iter().any(|w| w.id == worker) {
                     self.machines_open.push(worker);
+                    self.read_trees(worker, effects);
                 }
             }
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
@@ -317,6 +320,8 @@ impl Model {
                         if let Some(host) = host {
                             self.ask_signed(host, effects);
                         }
+                        self.trees_lost(worker);
+                        self.read_trees(worker, effects);
                     }
                     // A disk of no size is none said; never more free than its size.
                     Said::Vitals(vitals) => {
@@ -333,11 +338,13 @@ impl Model {
             Action::WorkerLost { worker, at } => {
                 if let Some(w) = self.workers.iter_mut().find(|w| w.id == worker && w.link == Link::Up) {
                     w.link = Link::Lost { since: at };
+                    self.trees_lost(worker);
                 }
             }
             Action::TaskJob { task, job } => {
                 self.move_landed(task, job.as_ref(), effects);
                 self.keep_job(task, job);
+                self.trees_moved(task, effects);
             }
             // The worker cannot have it: dropped there, and it runs here, once its worker's
             // conversation has ended.
@@ -645,6 +652,7 @@ impl Model {
                 worker.is_some() && self.host_clones(id)
             }
             HostAsk::Remove(id) => self.workers.iter().any(|w| w.id == *id),
+            HostAsk::Tree(worker, alias, name) => self.tree_may_go(*worker, alias, name),
         }
     }
 
@@ -675,6 +683,7 @@ impl Model {
                 effects.push(Effect::HostAccess { host, full });
             }
             HostAsk::Remove(worker) => self.remove_worker(worker, effects),
+            HostAsk::Tree(worker, alias, name) => self.drop_tree(worker, alias, name, effects),
         }
     }
 
@@ -1018,7 +1027,7 @@ impl Model {
             }
         }
         self.workers.retain(|w| w.id != worker);
-        self.machines_open.retain(|w| *w != worker);
+        self.prune_open();
         let unstarted: Vec<TaskId> = (self.tasks.all())
             .filter(|t| t.machine == Some(worker))
             .map(|t| t.id)
@@ -1309,7 +1318,7 @@ pub(super) mod tests {
         m.update(Action::HostDo { ask })
     }
 
-    fn paired() -> Model {
+    pub(in crate::model) fn paired() -> Model {
         let mut m = Model::default();
         m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
         m
@@ -1790,7 +1799,7 @@ pub(super) mod tests {
     }
 
     /// A started task of atlas's, its job kept as `state`.
-    fn on_atlas(m: &mut Model, state: crate::workers::JobState) -> TaskId {
+    pub(in crate::model) fn on_atlas(m: &mut Model, state: crate::workers::JobState) -> TaskId {
         let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);
         m.tasks.set_folder(id, Some("/code/app".into()));
         m.tasks.set_machine(id, Some(WorkerId(9)));

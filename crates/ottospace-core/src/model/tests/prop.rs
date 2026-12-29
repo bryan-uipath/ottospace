@@ -667,8 +667,9 @@ impl Gen<'_> {
 
     fn host_ask(&mut self) -> crate::hosts::Ask {
         use crate::hosts::Ask;
-        match self.rng.below(5) {
+        match self.rng.below(6) {
             0 => Ask::Connect(self.host_id()),
+            5 => Ask::Tree(self.worker_id(), "app".into(), self.rng.pick(&["one", "two"]).into()),
             4 => Ask::Access(self.host_id(), self.rng.coin()),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
             2 => Ask::Remove(self.worker_id()),
@@ -2368,6 +2369,19 @@ const MAKERS: &[Make] = &[
     |g| Action::HostVarsSaid {
         ask: g.m.hosts.var_asks,
         result: g.rng.pick(&[None, Some(Ok(vec!["TOKEN".into()])), Some(Err("no".into()))]),
+    },
+    |g| {
+        let tree = |g: &mut Gen, name: &str| crate::model::trees::Tree {
+            alias: "app".into(),
+            name: name.into(),
+            branch: g.rng.coin().then(|| name.into()),
+            job: g.rng.coin().then(|| g.job().id),
+            busy: g.rng.below(4) == 0,
+            changes: g.rng.pick(&[None, Some(0), Some(2)]),
+            commits: 0,
+        };
+        let list = g.rng.coin().then(|| vec![tree(g, "one"), tree(g, "two")]);
+        Action::TreesSaid { worker: g.worker_id(), list, why: g.rng.coin().then(|| "no".into()) }
     },
     |g| Action::HostDo { ask: g.m.hosts.asked.clone().unwrap_or_else(|| g.host_ask()) },
     |g| Action::HostDone { ask: g.host_ask(), result: if g.rng.coin() { Ok(()) } else { Err("no".into()) } },
@@ -5329,6 +5343,10 @@ fn check_workers(m: &Model) -> Result<(), String> {
     for (at, id) in m.machines_open.iter().enumerate() {
         ensure!(m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s row open, not paired");
         ensure!(!m.machines_open[..at].contains(id), "worker {id:?}'s row open twice");
+    }
+    for (id, trees) in &m.trees {
+        ensure!(m.workers.iter().any(|w| w.id == *id), "worker {id:?}'s worktrees kept, not paired");
+        ensure!(trees.reading || trees.going.is_none(), "a worktree of {id:?} goes, and nothing says when");
     }
     Ok(())
 }
@@ -9433,6 +9451,17 @@ impl Run {
                         user && matches!(action, Action::HostDo { .. }) && at && fit,
                         "{origin:?}'s {action:?} set up {host:?}"
                     )
+                }
+                // A worktree goes at the user's yes alone, no agent in it.
+                Effect::TreesRead { worker, gone: None } => {
+                    ensure!(m.machines_open.contains(worker), "{origin:?}'s {action:?} read {worker:?}'s, closed")
+                }
+                Effect::TreesRead { worker, gone: Some((alias, name, _)) } => {
+                    let asked = crate::hosts::Ask::Tree(*worker, alias.clone(), name.clone());
+                    let said = matches!(action, Action::HostDo { ref ask } if *ask == asked);
+                    let list = m.trees.get(worker).and_then(|t| t.list.as_ref());
+                    let busy = list.iter().flat_map(|l| l.iter()).any(|t| t.name == *name && t.busy);
+                    ensure!(user && said && !busy, "{origin:?}'s {action:?} removed {name} on {worker:?}")
                 }
                 Effect::WorkerForget(worker) => {
                     let removed =
