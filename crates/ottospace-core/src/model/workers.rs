@@ -2774,6 +2774,9 @@ pub(super) mod tests {
         let file = format!("{:?}", m.layout_file(&cwds, &[(pane, history)], 100));
         assert!(!file.contains("s3cret") && !file.contains("atlas"), "{file}");
         assert!(m.mark_refusal(crate::marks::MarkOf::Pane(Some(pane))).is_some());
+        let refs = m.named_refs(&[]);
+        let named = refs.iter().find(|(r, _)| r.id == Some(pane) && r.kind == crate::tasks::RefKind::Pane);
+        assert!(named.is_some_and(|(r, _)| r.name == "atlas" && r.cwd.is_none()), "{refs:?}");
         // Any client's only once the user picks it.
         assert!(m.pane_reads(pane, crate::tasks::Caller::Anyone).is_err() && !m.remote_terminals().contains(&pane));
         m.agent.chosen.insert(pane, crate::agent_mode::Level::See);

@@ -15511,6 +15511,7 @@ impl Model {
                     let program = info.and_then(|info| info.program.clone());
                     // As a mark of the pane is named: its directory, else `shell`.
                     let name = cwd.as_deref().and_then(marks::directory_name).unwrap_or("shell").to_string();
+                    let name = self.shell_title(pane.id).unwrap_or(name);
                     let place = cwd.as_deref().map(|cwd| short(self.home.as_deref(), cwd)).unwrap_or_default();
                     let detail = ["terminal", program.as_deref().unwrap_or("shell"), &place];
                     let detail = detail.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ");

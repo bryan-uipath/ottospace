@@ -1898,7 +1898,8 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(terminal) = self.terminals.get(&id) else { return false };
+        // A path a machine printed is not this Mac's file.
+        let Some(terminal) = self.terminals.get(&id).filter(|t| !t.is_elsewhere()) else { return false };
         let Some((typed, lines)) = terminal.lines().get(at.row).and_then(|line| viewer::path_at(line, at.col)) else {
             return false;
         };

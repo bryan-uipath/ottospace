@@ -1345,7 +1345,7 @@ impl Workspace {
         let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
         let mut argv = argv.unwrap_or_else(failed);
         argv.insert(1, ended.into());
-        crate::Terminal::run(RUN, argv, vars, None)
+        crate::Terminal::run(RUN, argv, vars, None).map(crate::Terminal::elsewhere)
     }
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
