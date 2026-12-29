@@ -10514,6 +10514,7 @@ impl Model {
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
+        self.settle_replies();
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -13599,6 +13600,8 @@ impl Model {
                     return self.chat_act(Action::TalkSend, effects);
                 }
                 if let Some(subject) = self.talk_lane() {
+                    // The user's Resume: its messages in line go with it.
+                    self.unline(&subject);
                     self.talk_to(subject, true, effects);
                 }
             }
@@ -13794,6 +13797,10 @@ impl Model {
                 }
             }
             Action::TaskStop { id } => {
+                // Its reply in line would start it again.
+                if let Some(chat) = self.chat_mut(&id).filter(|chat| chat.lined) {
+                    chat.held = true;
+                }
                 if let Some(task) = id.task() {
                     self.move_drop(task);
                     self.back_drop(task, effects);
@@ -18019,7 +18026,7 @@ impl Model {
     /// Tasks under Needs you by state that the user snoozed in their header: listed under Later.
     pub(crate) fn snoozed_needing(&self) -> usize {
         let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
-        self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
+        self.tasks.list.iter().filter(|task| self.snoozed(task.id) && needs(task.id)).count()
     }
 
     /// The pane a session runs in, as found there, in any tab.

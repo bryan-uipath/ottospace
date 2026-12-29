@@ -45,7 +45,8 @@ impl Model {
         let closing = closing.filter(|id| self.call_phase(*id) == Some(Phase::Closing));
         // Those that ran at the last quit go on once their sessions are read.
         let resumed = self.resume_left.iter().chain(&self.resume_reads).copied().filter(|id| !paused(id));
-        let starting = self.starting.iter().filter_map(|(of, _)| of.task());
+        // A resume whose session is still read is on its way too.
+        let starting = self.starting.iter().map(|(of, _)| of).chain(&self.awaiting).filter_map(Subject::task);
         let all = self.agents.iter().filter_map(Subject::task).filter(works).chain(starting);
         let all = all.chain(self.making.iter().map(|m| m.task)).chain(closing).chain(resumed);
         let here = all.filter(|id| !self.on_worker(&Subject::Task(*id))).map(|id| self.tasks.host(id));
@@ -78,10 +79,96 @@ impl Model {
 
     /// The tasks that wait for room on a machine (none: this Mac), the next to start first: by priority, then oldest.
     pub(crate) fn room_line(&self, on: Option<WorkerId>) -> Vec<TaskId> {
-        let waits = |task: &&Task| waits_for_room(task) && task.machine == on;
+        let replies = self.replies();
+        let waits = |task: &&Task| (waits_for_room(task) || replies.contains(&task.id)) && task.machine == on;
         let mut line: Vec<&Task> = self.tasks.list.iter().filter(waits).collect();
         line.sort_by_key(|task| (task.priority, task.id));
         line.into_iter().map(|task| task.id).collect()
+    }
+
+    /// The tasks whose agent rests and gets the user's reply once there is room.
+    pub(super) fn replies(&self) -> BTreeSet<TaskId> {
+        let lined = self.chats.iter().filter(|chat| chat.lined).filter_map(|chat| chat.subject.task());
+        lined.filter(|id| self.reply_in_line(*id)).collect()
+    }
+
+    /// Not while its agent works on by itself, or asks: that needs the user first.
+    pub(super) fn reply_in_line(&self, id: TaskId) -> bool {
+        let subject = Subject::Task(id);
+        let rests = |chat: &super::chat::Chat| chat.lined && !chat.transcript.busy();
+        self.chat(&subject).is_some_and(rests)
+            && !self.queue_of(&subject).is_empty()
+            && self.tasks.live(id).is_some_and(|task| task.undone() && !task.asks)
+            && !self.agent_works(id)
+            && !self.starting.iter().any(|(of, _)| *of == subject)
+    }
+
+    /// `subject` is a started task whose replies the limit holds: not a call's, nor the dispatcher's.
+    pub(super) fn limited(&self, subject: &Subject) -> bool {
+        let Some(task) = subject.task().and_then(|id| self.tasks.live(id)) else { return false };
+        let alone = task.board.is_none() && self.tasks.host(task.id) == task.id && !task.dispatched;
+        let begun = self.chat(subject).is_some_and(|chat| !chat.transcript.preview);
+        self.later.read && self.room_on(task.machine).is_some() && alone && begun && task.undone()
+    }
+
+    /// The user's ↵ to `subject`, its agent idle or ended, would wait: no room, or its last one waits already.
+    pub fn reply_waits(&self, subject: &Subject) -> bool {
+        let Some(id) = subject.task().filter(|_| self.limited(subject)) else { return false };
+        let chat = self.chat(subject);
+        let busy = chat.is_some_and(|chat| chat.transcript.busy()) || self.is_ending(subject) || self.agent_works(id);
+        let moves = self.handing(id).is_some() || self.starting.iter().any(|(of, _)| of == subject);
+        let on = self.tasks.get(id).and_then(|task| task.machine);
+        let before = || self.room_line(on).into_iter().filter(|of| *of != id).count();
+        let full = || self.room_on(on).is_some_and(|room| room <= before());
+        // One that only the user's Resume brings back (its worktree is gone) does not wait.
+        let starts = || self.talk_live(subject) || self.agent_would(subject).is_some();
+        !busy && !moves && starts() && (chat.is_some_and(|chat| chat.lined) || full())
+    }
+
+    /// `subject`'s queue waits in line from here on.
+    pub(super) fn in_line(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        let Some(chat) = self.chat_mut(subject) else { return };
+        (chat.lined, chat.held) = (true, false);
+        let on = subject.task().and_then(|id| self.tasks.get(id)).and_then(|task| task.machine);
+        effects.push(Effect::Notice { text: format!("Later · sends when there's room · {}", self.running_on(on)) });
+    }
+
+    /// `subject`'s queue waits for room no more: it goes as its agent takes it.
+    pub(super) fn unline(&mut self, subject: &Subject) {
+        if let Some(chat) = self.chat_mut(subject).filter(|chat| chat.lined) {
+            (chat.lined, chat.held) = (false, false);
+        }
+    }
+
+    /// Room for task `id`'s reply: sent, its agent started first if it ended. Never shown.
+    pub(super) fn reply_go(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        let subject = Subject::Task(id);
+        self.unline(&subject);
+        if !self.talk_live(&subject) {
+            self.read_before_resume(&subject, false, effects);
+        }
+        if self.talk_live(&subject) {
+            return self.send_queued(&subject, effects);
+        }
+        let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
+        match self.agent_start(&subject) {
+            Some(start) => self.launch(subject, start, brief, effects),
+            // Nothing here to start: the message waits for the user's ↵, under Needs you.
+            None => self.chat_mut(&subject).into_iter().for_each(|chat| chat.held = true),
+        }
+    }
+
+    /// After every step: a line of no message is none, a stop or hold of the user's takes it out of the line, and
+    /// a task done or dismissed leaves it, its messages held.
+    pub(super) fn settle_replies(&mut self) {
+        let lined = self.chats.iter().filter(|chat| chat.lined).map(|chat| chat.subject.clone());
+        for subject in lined.collect::<Vec<_>>() {
+            let empty = self.queue_of(&subject).is_empty();
+            let open = subject.task().and_then(|id| self.tasks.live(id)).is_some_and(|task| task.undone());
+            if let Some(chat) = self.chat_mut(&subject).filter(|chat| chat.held || empty || !open) {
+                (chat.lined, chat.held) = (false, chat.held || !empty);
+            }
+        }
     }
 
     /// Every line, this Mac's first.
@@ -161,11 +248,14 @@ impl Model {
 
     /// Whether task `id` waits to start by itself, at a time or for room: its menu starts it now.
     pub(crate) fn waits_to_start(&self, id: TaskId) -> bool {
-        self.tasks.get(id).is_some_and(|task| super::later_start::waits(task, u64::MAX))
+        self.tasks.get(id).is_some_and(|task| super::later_start::waits(task, u64::MAX)) || self.reply_in_line(id)
     }
 
     /// The user's Start now, over the limit.
     pub(crate) fn start_over(&mut self, id: TaskId, effects: &mut Vec<Effect>) {
+        if self.by_user && self.reply_in_line(id) {
+            return self.reply_go(id, effects);
+        }
         if self.by_user && self.waits_to_start(id) {
             self.talk_to(Subject::Task(id), true, effects);
         }
@@ -514,6 +604,147 @@ pub(super) mod tests {
             let effects = tick(&mut m, 1_100);
             assert_eq!(began(&mut m, &effects), if runs == 0 { vec![next] } else { vec![] }, "{tool}");
         }
+    }
+
+    /// The user writes `text` to task `id` and presses ↵, or ⌘↵ (`now`).
+    fn says(m: &mut Model, id: TaskId, text: &str, now: bool) -> Vec<Effect> {
+        m.update(Action::TaskTalk { id }.sent_by(Origin::User));
+        m.update(Action::TalkKeys { on: true }.sent_by(Origin::User));
+        crate::model::chat::tests::typed(m, text);
+        assert!(!now || m.talk_sends(), "⌘↵ with words is never Done");
+        m.update(if now { Action::TalkSendNow } else { Action::TalkSend }.sent_by(Origin::User))
+    }
+
+    fn sent(effects: &[Effect], id: TaskId) -> bool {
+        effects.iter().any(|e| matches!(e, Effect::AgentSend { task, .. } if task.task() == Some(id)))
+    }
+
+    /// At most one at once: `asks`, a P4, waits for the user; `works` runs.
+    fn one_asks() -> (Model, TaskId, TaskId) {
+        let mut m = limited(1, 1);
+        let (asks, _) = enter(&mut m, "asks p4");
+        ends(&mut m, asks);
+        let (works, started) = enter(&mut m, "works");
+        assert_eq!(started, [works]);
+        (m, asks, works)
+    }
+
+    /// The owner's case: a P2 in line goes before the user's reply to a P4.
+    #[test]
+    fn a_reply_with_no_room_waits_under_later_by_its_priority() {
+        let (mut m, asks, works) = one_asks();
+        assert_eq!(m.next_task(), Some(asks));
+        let (urgent, _) = enter(&mut m, "urgent p2");
+        assert!(!sent(&says(&mut m, asks, "go on", false), asks));
+        assert_eq!((m.room_line(None), m.next_task()), (vec![urgent, asks], None));
+        let sections = m.task_sections(1_000);
+        let later = sections.iter().find(|s| s.heading == Heading::Later).unwrap();
+        let facts: Vec<_> = later.rows.iter().map(|row| (row.id, row.fact.clone().unwrap())).collect();
+        assert_eq!(facts, [(urgent, "next in line".into()), (asks, "2nd in line".into())]);
+        // A second one joins it.
+        assert!(!sent(&says(&mut m, asks, "and this", false), asks));
+        assert_eq!(m.queue_of(&Subject::Task(asks)).len(), 2);
+        ends(&mut m, works);
+        let effects = tick(&mut m, 1_100);
+        assert_eq!((began(&mut m, &effects), sent(&effects, asks)), (vec![urgent], false));
+        ends(&mut m, urgent);
+        assert!(m.due(1_200));
+        assert!(sent(&tick(&mut m, 1_200), asks));
+        assert!(m.room_line(None).is_empty() && m.running_here() == 1);
+        assert_eq!(m.tasks.get(asks).unwrap().state, State::Running);
+    }
+
+    #[test]
+    fn a_reply_goes_at_once_with_room_or_by_command_enter_or_start_now() {
+        let (mut m, asks, works) = one_asks();
+        assert!(sent(&says(&mut m, asks, "now", true), asks), "over the limit");
+        let (mut m2, asks2, works2) = one_asks();
+        ends(&mut m2, works2);
+        assert!(sent(&says(&mut m2, asks2, "go on", false), asks2), "with room");
+        ends(&mut m, asks);
+        says(&mut m, asks, "go on", false);
+        // An empty box: ⌘↵ sends what waits.
+        assert!(m.talk_sends());
+        assert!(sent(&m.update(Action::TalkSendNow.sent_by(Origin::User)), asks));
+        ends(&mut m, asks);
+        says(&mut m, asks, "again", false);
+        assert!(m.waits_to_start(asks));
+        m.by_user = true;
+        let mut effects = Vec::new();
+        m.start_over(asks, &mut effects);
+        assert!(sent(&effects, asks));
+        // Mid-turn a message waits for its own agent alone.
+        says(&mut m, works, "and this", false);
+        assert!(m.room_line(None).is_empty());
+    }
+
+    /// Its agent ended: gone on with once there is room, or at once by ⌘↵, then sent the message.
+    #[test]
+    fn a_reply_to_an_ended_agent_starts_it_once_there_is_room() {
+        const ID: &str = "8f14e45f-ceea-467f-a8d3-0242ac130003";
+        for now in [false, true] {
+            let (mut m, asks, works) = one_asks();
+            let of = Subject::Task(asks);
+            m.tasks.link(asks, crate::sessions::Link { runner: "claude".into(), id: ID.into(), state: None });
+            m.update(Action::AgentExited { task: of.clone() }.sent_by(Origin::System));
+            assert!(!m.talk_live(&of));
+            let mut effects = says(&mut m, asks, "go on", now);
+            if !now {
+                assert!(!effects.iter().any(|e| matches!(e, Effect::ReadSession { .. })), "{effects:?}");
+                assert_eq!(m.room_line(None), [asks]);
+                m.update(Action::TaskTalk { id: works }.sent_by(Origin::User));
+                ends(&mut m, works);
+                effects = tick(&mut m, 1_100);
+                assert_eq!(m.tab_task(), Some(works), "never shown");
+            }
+            // Its session is read first: its place is taken meanwhile.
+            assert!(effects.iter().any(|e| matches!(e, Effect::ReadSession { .. })), "{effects:?}");
+            assert_eq!(m.running_here(), if now { 2 } else { 1 });
+            let read = Action::SessionRead { runner: "claude".into(), id: ID.into(), found: None, past: Vec::new() };
+            let effects = m.update(read.sent_by(Origin::System));
+            assert!(effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+            let up = Action::AgentStarted { task: of.clone(), session: None, at: 1_101 };
+            let up = m.update(up.sent_by(Origin::System));
+            assert!(sent(&up, asks), "{up:?}");
+        }
+    }
+
+    /// The user's stop, of a turn its agent began by itself or of the agent: what waited is theirs to send again.
+    #[test]
+    fn a_stop_takes_a_reply_out_of_the_line() {
+        for turn in [true, false] {
+            let (mut m, asks, works) = one_asks();
+            let of = Subject::Task(asks);
+            says(&mut m, asks, "go on", false);
+            if turn {
+                let events = vec![Event::TurnStarted];
+                m.update(Action::AgentEvents { task: of.clone(), events, at: 1_050 }.sent_by(Origin::System));
+                m.update(Action::TalkInterrupt.sent_by(Origin::User));
+                ends(&mut m, asks);
+            } else {
+                m.update(Action::TaskStop { id: of.clone() }.sent_by(Origin::User));
+                m.update(Action::AgentExited { task: of.clone() }.sent_by(Origin::System));
+            }
+            ends(&mut m, works);
+            assert!(m.room_line(None).is_empty() && !m.due(1_100), "turn {turn}");
+            assert!(tick(&mut m, 1_100).is_empty(), "turn {turn}");
+            assert!(m.chat(&of).is_some_and(|chat| chat.held) && m.queue_of(&of).len() == 1);
+        }
+    }
+
+    /// Done, or its message taken back: out of the line, nothing sent.
+    #[test]
+    fn a_reply_in_line_leaves_it_with_its_task_or_its_message() {
+        let (mut m, asks, works) = one_asks();
+        says(&mut m, asks, "go on", false);
+        let id = m.queue_of(&Subject::Task(asks))[0].id;
+        m.update(Action::QueueRemove { id }.sent_by(Origin::User));
+        assert_eq!((m.room_line(None), m.next_task()), (vec![], Some(asks)));
+        says(&mut m, asks, "go on", false);
+        m.update(Action::TaskDone { id: asks }.sent_by(Origin::User));
+        assert!(m.room_line(None).is_empty());
+        ends(&mut m, works);
+        assert!(!sent(&tick(&mut m, 1_100), asks));
     }
 
     #[test]

@@ -119,8 +119,12 @@ impl Model {
         self.finish.away.contains(&id)
     }
 
-    /// True if the user snoozed the task and it has not needed them since.
+    /// True if the user snoozed the task and it has not needed them since, or their reply to it waits for room.
     pub fn snoozed(&self, id: TaskId) -> bool {
+        self.put_off(id) || self.reply_in_line(id)
+    }
+
+    fn put_off(&self, id: TaskId) -> bool {
         self.finish.snoozed.iter().any(|snooze| snooze.task == id)
     }
 
@@ -154,7 +158,7 @@ impl Model {
     pub(crate) fn end_snooze(&mut self, subject: &Subject) {
         // A member's is the snooze of the task it shows as.
         let Some(id) = subject.task().map(|id| self.tasks.host(id)) else { return };
-        if self.snoozed(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
+        if self.put_off(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
             self.bring_back(id);
             // One held too is back as its agent is: at work, not needing them.
             self.chat_state(&Subject::Task(id));
