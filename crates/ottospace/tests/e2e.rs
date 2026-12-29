@@ -33044,18 +33044,37 @@ fn a_word_is_explained_by_the_users_language_server() {
     assert!(asked.as_str().is_some_and(|repo| repo.ends_with("/harbour")), "{asked}");
     assert_eq!(otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string())["ok"], false, "a client's");
     assert_eq!(otto.call(json!({"cmd": "state"}))["language"]["servers"], json!([]));
-    otto.user_key("enter");
+    otto.user_click(at(otto.control("language:on"), 0.5, 0.5));
     let text = otto.wait_for("the answer", |o| hover(o, "text"));
     assert!(text.as_str().is_some_and(|text| text.contains("const tide")), "{text}");
     let saved =
         || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(saved()["language_repos"], json!([asked]));
+    // Written by another: the hover goes, and the next is of the new text, though nothing was typed.
+    std::fs::write(&file, "boat;\n".repeat(400)).unwrap();
+    otto.wait_for("the file read again", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["language"]["hover"].is_null() && state["viewers"]["2"]["lines"] == 400).then_some(())
+    });
+    // From far down, the caret comes back into sight with its hover under it.
+    let lines = rect(&otto.drawn()["viewers"]["2"]["lines_rect"]);
+    otto.wheel([lines[0] + 200., lines[1] + 100.], -200., false);
+    otto.wait_for("the lines scrolled", |o| {
+        (view(&o.call(json!({"cmd": "state"})), 2)["top"].as_u64() > Some(100)).then_some(())
+    });
+    otto.user_key("cmd-y");
+    let text = otto.wait_for("the new text's", |o| hover(o, "text"));
+    assert!(text.as_str().is_some_and(|text| text.contains("const boat")), "{text}");
+    let state = caret_shows(&otto, "the hover");
+    let (caret, card) = (rect(&state["viewers"]["2"]["caret_rect"]), rect(&state["language"]["rect"]));
+    assert!((card[1] - caret[1] - caret[3]).abs() < 12. && (card[0] - caret[0]).abs() < 12., "{card:?} by {caret:?}");
+    otto.user_key("escape");
     // Typed: the hover goes, and the next is of the text as it now is.
     let reply = otto.user_key("x");
     assert_eq!(reply["language"]["hover"], Value::Null);
     otto.user_key("left cmd-y");
     let text = otto.wait_for("the new word", |o| hover(o, "text"));
-    assert!(text.as_str().is_some_and(|text| text.contains("const xtide")), "{text}");
+    assert!(text.as_str().is_some_and(|text| text.contains("const xboat")), "{text}");
     assert_eq!(otto.user_key("escape")["language"]["hover"], Value::Null);
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     otto.wait_for("the server gone", |o| {
