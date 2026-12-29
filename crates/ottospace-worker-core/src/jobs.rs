@@ -146,12 +146,17 @@ impl Jobs {
         self.jobs.get(&(*main, job.clone()))
     }
 
-    /// Jobs not yet exited.
     /// The job last accepted, or ended, in `path`'s own worktree `dir`.
     pub fn last_in(&self, path: &str, dir: &str) -> Option<&Job> {
         self.jobs.values().filter(|j| j.path == path && j.dir.as_deref() == Some(dir)).max_by_key(|j| j.at)
     }
 
+    /// Each worktree of its own a job got in `path`, gone or not.
+    pub fn dirs(&self, path: &str) -> Vec<String> {
+        self.jobs.values().filter(|j| j.path == path).filter_map(|j| j.dir.clone()).collect()
+    }
+
+    /// Jobs not yet exited.
     pub fn running(&self) -> impl Iterator<Item = &Job> {
         self.jobs.values().filter(|j| j.state == State::Accepted)
     }

@@ -320,6 +320,7 @@ impl Model {
                         if let Some(host) = host {
                             self.ask_signed(host, effects);
                         }
+                        self.trees_lost(worker);
                         self.read_trees(worker, effects);
                     }
                     // A disk of no size is none said; never more free than its size.
@@ -1026,8 +1027,7 @@ impl Model {
             }
         }
         self.workers.retain(|w| w.id != worker);
-        self.machines_open.retain(|w| *w != worker);
-        self.trees.remove(&worker);
+        self.prune_open();
         let unstarted: Vec<TaskId> = (self.tasks.all())
             .filter(|t| t.machine == Some(worker))
             .map(|t| t.id)

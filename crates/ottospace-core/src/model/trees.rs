@@ -35,6 +35,8 @@ pub struct Trees {
     again: bool,
     /// The one going (alias, name).
     pub going: Option<(String, String)>,
+    /// It is asked for once the read under way ends, by the changes the user saw.
+    next: Option<u32>,
     /// Why the last read or removal did not come about.
     pub why: Option<String>,
 }
@@ -82,7 +84,13 @@ impl Model {
     pub(super) fn drop_tree(&mut self, worker: WorkerId, alias: String, name: String, effects: &mut Vec<Effect>) {
         let Some(changes) = self.listed_tree(worker, &alias, &name).and_then(|t| t.changes) else { return };
         let Some(trees) = self.trees.get_mut(&worker) else { return };
-        (trees.reading, trees.why, trees.going) = (true, None, Some((alias.clone(), name.clone())));
+        (trees.why, trees.going) = (None, Some((alias.clone(), name.clone())));
+        // One answer at a time: that of the read under way is not this one's.
+        if trees.reading {
+            trees.next = Some(changes);
+            return;
+        }
+        trees.reading = true;
         effects.push(Effect::TreesRead { worker, gone: Some((alias, name, changes)) });
     }
 
@@ -95,7 +103,8 @@ impl Model {
         effects: &mut Vec<Effect>,
     ) {
         let Some(trees) = self.trees.get_mut(&worker).filter(|t| t.reading) else { return };
-        (trees.reading, trees.going) = (false, None);
+        let next = trees.next.take().zip(trees.going.clone());
+        (trees.reading, trees.going) = (next.is_some(), trees.going.take().filter(|_| next.is_some()));
         trees.why = why.map(|why| crate::agents::plain(&why).chars().take(200).collect());
         if let Some(mut list) = list {
             // A name asks for it as it is: one that is not plain is none of ours.
@@ -108,7 +117,9 @@ impl Model {
             list.sort_by_cached_key(|t| (t.alias.to_lowercase(), t.name.clone()));
             trees.list = Some(list);
         }
-        if std::mem::take(&mut trees.again) {
+        if let Some((changes, (alias, name))) = next {
+            effects.push(Effect::TreesRead { worker, gone: Some((alias, name, changes)) });
+        } else if std::mem::take(&mut trees.again) {
             // What is said of a removal stays through the read after it.
             let why = trees.why.take();
             self.read_trees(worker, effects);
@@ -116,11 +127,15 @@ impl Model {
         }
     }
 
-    /// Its link dropped: no answer is coming.
+    /// Its link dropped, or a new one came in its place: no answer is coming.
     pub(super) fn trees_lost(&mut self, worker: WorkerId) {
         if let Some(trees) = self.trees.get_mut(&worker).filter(|t| t.reading) {
             (trees.reading, trees.again) = (false, false);
-            trees.why = trees.going.take().map(|_| "its link was lost: it may be gone".into());
+            let sent = trees.next.take().is_none();
+            trees.why = trees.going.take().map(|_| match sent {
+                true => "its link was lost: it may be gone".into(),
+                false => "its link was lost: not removed".into(),
+            });
         }
     }
 
@@ -137,7 +152,7 @@ impl Model {
     /// Whether the user may have it removed: its agent ended, its task done, or gone, and git could say what is in it.
     pub fn tree_may_go(&self, worker: WorkerId, alias: &str, name: &str) -> bool {
         let up = self.workers.iter().any(|w| w.id == worker && w.link == Link::Up);
-        let free = self.trees.get(&worker).is_some_and(|t| !t.reading);
+        let free = self.trees.get(&worker).is_some_and(|t| t.going.is_none());
         let fits = |t: &Tree| !t.busy && t.changes.is_some() && self.tree_task(worker, t).is_none_or(|t| !t.undone());
         up && free && self.machines_open.contains(&worker) && self.listed_tree(worker, alias, name).is_some_and(fits)
     }
@@ -290,6 +305,26 @@ mod tests {
         };
         let back = m.update(Action::WorkerSaid { worker: ATLAS, said: hello }.sent_by(Origin::Worker(ATLAS)));
         assert!(back.contains(&Effect::TreesRead { worker: ATLAS, gone: None }), "{back:?}");
+    }
+
+    /// A read under way neither takes the question away nor answers it.
+    #[test]
+    fn a_question_outlives_a_read_and_its_yes_waits_for_it() {
+        let mut m = opened();
+        let id = crate::model::workers::tests::on_atlas(&mut m, JobState::Running);
+        said(&mut m, vec![tree("one")]);
+        said(&mut m, vec![tree("one")]);
+        let ask = Ask::Tree(ATLAS, "app".into(), "one".into());
+        m.update(Action::HostAsk { ask: Some(ask.clone()) });
+        let job = m.tasks.get(id).and_then(|t| t.job.clone());
+        m.update(Action::TaskJob { task: id, job }.sent_by(Origin::System));
+        assert!(m.trees[&ATLAS].reading && m.tree_asked(ATLAS).is_some());
+        assert!(m.update(Action::HostDo { ask: ask.clone() }).is_empty(), "after the read");
+        let gone = Some(("app".to_string(), "one".to_string(), 0));
+        assert_eq!(said(&mut m, vec![tree("one")]), [Effect::TreesRead { worker: ATLAS, gone }]);
+        assert_eq!(m.tree_words(ATLAS, &tree("one")), "removing…");
+        assert!(said(&mut m, Vec::new()).is_empty() && names(&m).is_empty());
+        assert!(!m.trees[&ATLAS].reading);
     }
 
     #[test]

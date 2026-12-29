@@ -41582,7 +41582,8 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     );
     let ask = |o: &Otto| o.controls().into_iter().find(|(id, _)| id == "tree-ask:0").map(|(_, at)| at);
     assert_eq!(ask(otto), None, "its task is not done");
-    otto.call(json!({"cmd": "task_set_state", "id": 1, "state": "done"}));
+    // The user's Done ends its agent there: the list is read again.
+    otto.user_click(at(otto.control("talk:talk-done"), 0.5, 0.5));
     let remove = otto.wait_for("Remove… once it is done", ask);
     otto.user_click(at(remove, 0.5, 0.5));
     assert!(made.exists(), "asked first");

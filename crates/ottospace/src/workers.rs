@@ -1512,7 +1512,8 @@ impl Workspace {
 impl Workspace {
     /// A worker's worktrees in the state, once its row was opened.
     fn trees_state(&self, worker: WorkerId) -> serde_json::Value {
-        let Some(trees) = self.model.trees.get(&worker) else { return serde_json::Value::Null };
+        let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+        let Some(trees) = self.model.trees.get(&worker).filter(|_| test) else { return serde_json::Value::Null };
         let row = |t: &Tree| {
             serde_json::json!({ "repo": t.alias, "name": t.name, "branch": t.branch, "changes": t.changes,
                 "commits": t.commits, "says": self.model.tree_words(worker, t),
