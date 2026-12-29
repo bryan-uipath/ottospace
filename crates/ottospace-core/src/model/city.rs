@@ -14,7 +14,7 @@ use crate::model::rail_review::Page;
 use crate::model::spaces::Owner;
 use crate::model::{Action, Effect, Model, Origin};
 use crate::runner::{RunnerId, Support};
-use crate::scene::View;
+use crate::space::View;
 use crate::talk::{self, Subject};
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::{Event, Transcript};
@@ -1707,7 +1707,7 @@ mod tests {
     use crate::layout::Axis;
     use crate::model::{Action, Effect, Kind, Origin};
     use crate::repos::{Repo, Worktree};
-    use crate::scene::View;
+    use crate::space::View;
     use crate::transcript::{Event, Outcome, Text};
 
     /// A task started in the listed checkout `/code/app`, its workspace on show.
@@ -3356,9 +3356,9 @@ src/main.rs:9:loop
         };
         assert_eq!(step(&mut m, CameraStep::Orbit { yaw: 30., pitch: 0. }, Origin::Socket), Some(View::default()));
         let turned = step(&mut m, CameraStep::Orbit { yaw: 30., pitch: 90. }, Origin::User).unwrap();
-        assert_eq!((turned.yaw, turned.pitch), (View::default().yaw + 30., crate::scene::PITCH_RANGE.1));
+        assert_eq!((turned.yaw, turned.pitch), (View::default().yaw + 30., crate::space::PITCH_RANGE.1));
         let near = step(&mut m, CameraStep::Zoom { factor: 0.001, about: [0.; 3] }, Origin::User).unwrap();
-        assert_eq!(near.zoom, crate::scene::ZOOM_RANGE.0);
+        assert_eq!(near.zoom, crate::space::ZOOM_RANGE.0);
         let moved =
             step(&mut m, CameraStep::Pan { dx: 5., dz: f32::NAN, up: f32::INFINITY, lower: f32::NAN }, Origin::User)
                 .unwrap();
@@ -3875,7 +3875,7 @@ src/main.rs:9:loop
         let go = |m: &mut Model, step| drop(m.update(Action::CityCamera { at, step }));
         go(&mut m, CameraStep::Grab);
         go(&mut m, CameraStep::Orbit { yaw: 40., pitch: -5. });
-        go(&mut m, CameraStep::Pan { dx: 0.2, dz: 0.1, up: 0.1, lower: crate::scene::LOWER });
+        go(&mut m, CameraStep::Pan { dx: 0.2, dz: 0.1, up: 0.1, lower: crate::space::LOWER });
         assert!(m.camera_grabbed());
         go(&mut m, CameraStep::Cancel);
         assert_eq!((m.city_view(at), m.camera_grabbed()), (View::default(), false));

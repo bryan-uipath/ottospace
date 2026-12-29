@@ -41,14 +41,16 @@ use ottospace_core::model::city::{
 };
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::Status;
-use ottospace_core::scene::{self, Block, Camera, Kind, Layout, RowOf, Scene, View};
+use ottospace_core::scene::{self, Block, Kind, Layout, RowOf, Scene};
 use ottospace_core::settings::expand_home;
+use ottospace_core::space::{self, Camera, View};
 use ottospace_core::stats::rank;
 use ottospace_core::tasks::{Group, TaskId};
 use ottospace_core::transcript::{Mood, Work};
 use ottospace_core::{status_bar, strata, theme};
 
-use crate::city_gpu::{Boxes, Gpu, Picture};
+use crate::boxes_gpu::{Gpu, Picture};
+use crate::city_gpu::Boxes;
 use crate::city_text::Label;
 use crate::home::Floor;
 use crate::look::rgb;
@@ -627,7 +629,7 @@ struct Key {
     rise: u16,
     /// The camera's view, as bits: yaw, pitch, zoom, pan, lift, elevation.
     view: [u32; 7],
-    /// How far below the picture's middle the fitted city's is, as bits (`scene::LOWER`).
+    /// How far below the picture's middle the fitted city's is, as bits (`space::LOWER`).
     lower: u32,
     /// The shares of its height kept clear over its top (under a tall tab's hints) and bottom
     /// (the new-task box), as bits.
@@ -1392,10 +1394,10 @@ fn refused() -> bool {
 fn open_gpu(backoff: &Locked<Backoff>, lost: &Arc<std::sync::atomic::AtomicBool>) -> Result<Gpu, String> {
     let since = lock(backoff).displays;
     let opened = if refused() {
-        Err(crate::city_gpu::NoGpu { stage: "test", error: "no GPU (test)".into(), adapter: None })
+        Err(crate::boxes_gpu::NoGpu { stage: "test", error: "no GPU (test)".into(), adapter: None })
     } else {
         std::panic::catch_unwind(Gpu::new).unwrap_or_else(|_| {
-            Err(crate::city_gpu::NoGpu { stage: "panic", error: "opening the GPU panicked".into(), adapter: None })
+            Err(crate::boxes_gpu::NoGpu { stage: "panic", error: "opening the GPU panicked".into(), adapter: None })
         })
     };
     let now = Instant::now();
@@ -1732,7 +1734,7 @@ fn make(
         }
     }
     let ink = |hex, a: f32| {
-        let [r, g, b] = crate::city_gpu::rgb(hex);
+        let [r, g, b] = crate::boxes_gpu::rgb(hex);
         [r, g, b, a]
     };
     let rgba = |token, a| ink(crate::look::hex(token), a);
@@ -2241,7 +2243,7 @@ impl Workspace {
                     }
                 }
                 // No drawable from a live layer (covered, resized): asked again, not failed.
-                Err(why) if key.live && why.starts_with(crate::city_gpu::NO_DRAWABLE) => {}
+                Err(why) if key.live && why.starts_with(crate::boxes_gpu::NO_DRAWABLE) => {}
                 // The standing picture failed: the place says why, and none of its frames is asked again.
                 Err(why) => drop(drawn.failed.insert(key, why)),
             }
@@ -2722,11 +2724,11 @@ impl Workspace {
                     // Over its repository's name.
                     _ if floor == Floor::Curtain => 0.45,
                     _ if centred => 0.5,
-                    _ if foot > px(0.) => 0.5 + scene::FOOT_LOWER,
-                    _ => 0.5 + scene::LOWER,
+                    _ if foot > px(0.) => 0.5 + space::FOOT_LOWER,
+                    _ => 0.5 + space::LOWER,
                 });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
-                let (lower, room) = scene::framed(middle, share(head), share(foot));
+                let (lower, room) = space::framed(middle, share(head), share(foot));
                 // Not the roof of the folder it showed before, a file of that name there.
                 let same = place.of.as_ref() == Some(&dir);
                 let open = place.roof.as_ref().filter(|_| same).and_then(roof::Roof::lined);
@@ -3014,12 +3016,12 @@ impl Workspace {
     }
 
     /// The camera a place's picture shows, where it is, and its fit: for the ground under the pointer.
-    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
+    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, space::Fit)> {
         self.city_camera_of(floor, &self.eased_view(at, self.model.city_view(at)))
     }
 
     /// `city_camera`, seen from `view`.
-    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
+    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, space::Fit)> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
         let fit = drawn.fitted(place)?.scene.fit?;
@@ -4289,7 +4291,7 @@ fn paint(
         // the hints' words are dark.
         let panel = match crate::look::theme().is_light() {
             true => Hsla::from(rgb(theme::BACKGROUND)).opacity(0.5),
-            false => Hsla::from(rgb(crate::city_gpu::on_ground(0))).opacity(0.25),
+            false => Hsla::from(rgb(crate::boxes_gpu::on_ground(0))).opacity(0.25),
         };
         window.paint_quad(fill(hints.dilate(px(HINTS_PAD)), panel).corner_radii(px(theme::RADIUS_MD)));
     }
@@ -6276,7 +6278,7 @@ mod tests {
             synthwave: false,
             rise: 1000,
             view: [0; 7],
-            lower: scene::LOWER.to_bits(),
+            lower: space::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
             moving: false,
@@ -6298,7 +6300,7 @@ mod tests {
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
         let t = Instant::now();
-        let layout = scene::layout(plan, &[], w as f32 / h as f32, scene::LOWER);
+        let layout = scene::layout(plan, &[], w as f32 / h as f32, space::LOWER);
         let layout_ms = ms(t);
         let t = Instant::now();
         let tints = city_colours::tints(plan, &layout.blocks, &FolderColours::built_in());
@@ -6476,7 +6478,7 @@ mod tests {
                 let v = View::default();
                 bits(&v)
             },
-            lower: scene::LOWER.to_bits(),
+            lower: space::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
             moving: false,
@@ -6500,7 +6502,7 @@ mod tests {
                 .expect("the grid's picture");
         assert_eq!(made.scene.blocks.len(), 1, "its ground alone");
         let picture = gpu.render(&made.scene, 400, 250, 1., true, &[]).expect("drawn");
-        let bg = crate::city_gpu::rgb(crate::look::on_dark::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
+        let bg = crate::boxes_gpu::rgb(crate::look::on_dark::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
         let lit = picture.bgra.chunks(4).filter(|p| (i32::from(p[1]) - bg[1]).abs() > 8).count();
         assert!(lit > 1000, "grid lines drawn: {lit} pixels");
     }
@@ -6525,7 +6527,7 @@ mod tests {
             synthwave: false,
             rise: 1000,
             view: [0; 7],
-            lower: scene::LOWER.to_bits(),
+            lower: space::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
             moving: false,

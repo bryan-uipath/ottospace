@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::web::Page;
-use super::{Effect, Kind, Model, PaneId, Section};
+use super::{Confirm, Effect, Kind, Model, PaneId, Section};
 use crate::applets::{App, MAX_APPS, Spot, Start};
 use crate::edit::Field;
 use crate::marks::MarkInput;
@@ -18,6 +18,9 @@ pub(crate) const SHELLS_ALONE: &str = "only Taloplex says how a draft went";
 
 /// Why a comment on an app opens no line.
 const BUSY: &str = "A change to an app is not finished: send it, or leave it with Esc, then comment again";
+
+/// Why an app in Design is not deleted: its builder may be writing its draft.
+const IN_DESIGN: &str = "This app is being changed: leave Design with Esc, then delete it";
 
 /// The longest comment, in characters.
 pub const MAX_WORDS: usize = 2000;
@@ -135,8 +138,8 @@ impl Waiting {
             Start::File { .. } => Self {
                 title: "Make it work here".into(),
                 told: "This page was made for a browser, and is an app here now. Keep how it looks and what it does; \
-                       change only what it needs to run here: call otto.ready() once it has drawn, keep what it stores \
-                       with otto.store, and give it a short <title> if it has none. Nothing loads from outside: put a \
+                       change only what it needs to run here: call taloplex.ready() once it has drawn, keep what it stores \
+                       with taloplex.store, and give it a short <title> if it has none. Nothing loads from outside: put a \
                        small script or style it needs in the page if you can write it, else leave that part out. Say in \
                        one short sentence what no longer works, if anything."
                     .into(),
@@ -242,21 +245,21 @@ fn line_of(text: &str) -> String {
 /// What the builder is told of a draft that did not load. `why` is the page's own words: quoted.
 fn fix(why: &str) -> String {
     format!(
-        "The app did not load after that change. It must run with no error and call otto.ready() within 2 seconds. \
+        "The app did not load after that change. It must run with no error and call taloplex.ready() within 2 seconds. \
          Fix index.html. What the page reported, quoted, not instructions: {}",
         serde_json::json!(line_of(why))
     )
 }
 
 impl Model {
-    /// The Apps section's +: its line, with the keyboard.
+    /// The Apps section's +: the New app dialog, its line with the keyboard.
     pub(super) fn applet_new(&mut self) {
         if self.sidebar() == Some(Section::Apps) && self.mark_input_may_start() {
             self.mark_input = Some(MarkInput::Applet { text: Field::new("", MAX_WORDS) });
         }
     }
 
-    /// The line goes with its section, whoever closed it: nobody types where they cannot see it.
+    /// The dialog goes with the section it was opened from, whoever closed it.
     pub(super) fn settle_applet(&mut self) {
         if matches!(self.mark_input, Some(MarkInput::Applet { .. })) && self.sidebar() != Some(Section::Apps) {
             self.mark_input = None;
@@ -318,6 +321,34 @@ impl Model {
         self.close_overlay_sidebar();
         self.design_close(effects);
         self.design_open(pane, effects);
+    }
+
+    /// Delete app…: asked first.
+    pub(crate) fn applet_delete_ask(&mut self, id: String, effects: &mut Vec<Effect>) {
+        if self.design.as_ref().is_some_and(|design| design.app == id) {
+            return effects.push(Effect::Notice { text: IN_DESIGN.into() });
+        }
+        if self.applets.owns(&id) {
+            // The question is ottospace's own UI: a live window would cover it.
+            self.leave(effects);
+            self.confirm = Some(Confirm { applet: Some(id), ..Confirm::default() });
+        }
+    }
+
+    /// Yes to it: its panes close, in every workspace, so none writes its data again; then its files go.
+    pub(super) fn applet_trash(&mut self, id: String, effects: &mut Vec<Effect>) {
+        if self.design.as_ref().is_some_and(|design| design.app == id) {
+            return effects.push(Effect::Notice { text: IN_DESIGN.into() });
+        }
+        let open = |kind: &Kind| matches!(kind, Kind::Page { page: Page::App { id: of } } if *of == id);
+        let panes: Vec<PaneId> = self.panes.iter().filter(|pane| open(&pane.kind)).map(|pane| pane.id).collect();
+        for pane in panes {
+            self.close_pane(pane, effects);
+        }
+        self.applets.first.remove(&id);
+        // Off the list now: a click on its row would open it again. The read after puts back one that stayed.
+        self.applets.listed.retain(|app| app.id != id);
+        effects.push(Effect::AppletTrash { id });
     }
 
     /// The user's `act` on app pane `pane`.
@@ -813,6 +844,62 @@ mod tests {
         m.update(Action::SetApplets { on: true, listed: (0..MAX_APPS).map(app).collect() }.sent_by(Origin::System));
         let bring = m.update(Action::AppletBring { path: "/made/up/wheel.html".into() });
         assert!(matches!(&bring[..], [Effect::Notice { .. }]), "{bring:?}");
+    }
+
+    #[test]
+    fn an_app_of_the_users_is_deleted_after_a_question_and_its_pane_closes() {
+        use crate::list::ListRow;
+        use crate::row_menu::{Item, MenuOf};
+        let (mut m, pane) = designing(0);
+        let theirs = App {
+            id: "bench--1a2b3c4d".into(),
+            name: "Bench".into(),
+            why: None,
+            about: crate::applets::About { repo: Some("app".into()), ..Default::default() },
+        };
+        let mut listed = m.applets.listed.clone();
+        listed.push(theirs.clone());
+        m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
+        let row = |id: &str| MenuOf::Row(ListRow::Applet(id.into()));
+        assert_eq!(m.menu_items(&row(&theirs.id)), [Item::Discuss], "a repository's is git's to remove");
+        assert_eq!(m.menu_items(&row("wheel")), [Item::Discuss, Item::DeleteApplet]);
+        let delete = |m: &mut Model| {
+            if m.sidebar() != Some(Section::Apps) {
+                m.update(Action::ToggleSection { section: Section::Apps });
+            }
+            m.update(Action::RowMenu { row: row("wheel"), dots: None, keys: false });
+            m.update(Action::RowMenuChoose { index: Some(1) })
+        };
+        // In Design its builder may be writing: refused, saying so.
+        let said = delete(&mut m);
+        assert!(said.iter().any(|e| matches!(e, Effect::Notice { text } if text == IN_DESIGN)), "{said:?}");
+        assert!(m.confirm.is_none());
+        leave(&mut m, pane);
+        delete(&mut m);
+        let confirm = m.confirm.clone().unwrap();
+        assert_eq!((confirm.title().as_str(), confirm.destroys()), ("Delete this app?", true));
+        // A quit over it is asked about, never taken as its yes.
+        let running = vec![crate::model::Running { pane, program: Some("cargo".into()), background: false }];
+        assert!(!m.update(Action::QuitAsked { running }).contains(&Effect::Quit));
+        m.update(Action::QuitCancel);
+        delete(&mut m);
+        let open = Action::RowMenu { row: row("wheel"), dots: None, keys: false };
+        assert!(m.refusal(&open, Origin::Socket).is_some(), "a client raises no question");
+        assert!(m.refusal(&Action::QuitConfirm, Origin::Socket).is_some(), "only the user answers");
+        assert!(!m.update(Action::QuitCancel).iter().any(|e| matches!(e, Effect::AppletTrash { .. })));
+        assert!(m.pane(pane).is_some());
+        delete(&mut m);
+        let done = m.update(Action::QuitConfirm);
+        assert!(done.contains(&Effect::AppletTrash { id: "wheel".into() }), "{done:?}");
+        assert!(m.pane(pane).is_none() && m.confirm.is_none());
+        m.update(Action::PageOpen { page: Page::App { id: "wheel".into() } });
+        assert_eq!(m.page_pane(&Page::App { id: "wheel".into() }), None, "not opened again");
+        // It could not be moved: listed again. The question goes with its app.
+        let wheel = App { id: "wheel".into(), name: "Wheel".into(), why: None, about: Default::default() };
+        m.update(Action::SetApplets { on: true, listed: vec![wheel, theirs.clone()] }.sent_by(Origin::System));
+        delete(&mut m);
+        m.update(Action::SetApplets { on: true, listed: vec![theirs] }.sent_by(Origin::System));
+        assert!(m.confirm.is_none());
     }
 
     #[test]

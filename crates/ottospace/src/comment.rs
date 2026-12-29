@@ -799,7 +799,9 @@ impl Workspace {
         if let Some(room) = self.model.side_rail_code_room().filter(|_| code) {
             let of = |x: f64| px(x as f32);
             let room = Bounds::new(gpui::point(of(room.x), of(room.y)), gpui::size(of(room.w), of(room.h)));
-            parts.push(own_control(at, "side-rail:code-view", room));
+            // Or the pane moved there.
+            let id = self.model.stage().map_or("side-rail:code-view".into(), |pane| format!("pane:{pane}"));
+            parts.push(own_control(at, &id, room));
         }
         parts.extend(self.controls.drawn_beside(of).into_iter().map(|(id, b)| own_control(at, &id, b)));
         if code {

@@ -87,7 +87,7 @@ pub struct Layout {
     pub extra: Extra,
 }
 
-/// A code city's camera as the user left it: its checkout and its view (`scene::View`).
+/// A code city's camera as the user left it: its checkout and its view (`space::View`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedCamera {
     pub folder: String,
@@ -622,7 +622,7 @@ impl Model {
         let (fill, extra) = (self.layout_fill(), Extra::new());
         // A camera moved from its fitted view, of a folder that is a path.
         let cameras = (self.cameras.views.iter())
-            .filter(|(folder, view)| folded_path(folder) && **view != crate::scene::View::default())
+            .filter(|(folder, view)| folded_path(folder) && **view != crate::space::View::default())
             .take(MAX_CAMERAS)
             .map(|(folder, v)| SavedCamera {
                 folder: folder.clone(),
@@ -726,7 +726,7 @@ impl Model {
         }
         // A camera out of its clamps (a file edited by hand) is not kept.
         for c in &layout.cameras {
-            let view = crate::scene::View {
+            let view = crate::space::View {
                 yaw: c.yaw,
                 pitch: c.pitch,
                 zoom: c.zoom,
@@ -1064,9 +1064,9 @@ mod tests {
     #[test]
     fn a_moved_city_camera_is_kept_by_its_folder() {
         let mut m = workspace();
-        let moved = crate::scene::View::default().orbited(40., -10.).zoomed(0.5, [0.1, 0., 0.]).panned(0., 0., 0.2);
+        let moved = crate::space::View::default().orbited(40., -10.).zoomed(0.5, [0.1, 0., 0.]).panned(0., 0., 0.2);
         m.cameras.views.insert("/code/app".into(), moved);
-        m.cameras.views.insert("/code/web".into(), crate::scene::View::default());
+        m.cameras.views.insert("/code/web".into(), crate::space::View::default());
         let file = m.layout_file(&[], &[], 0);
         assert_eq!(file.cameras.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), ["/code/app"]);
         let file = parse(&write(&file)).unwrap();

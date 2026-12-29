@@ -164,7 +164,7 @@ pub(crate) fn theme_script() -> String {
 /// How an app looks until it says otherwise.
 const PARTS: &str = include_str!("../assets/applet/parts.css");
 
-/// What comes before an app's own page: `otto`, the theme's colours, then the sizes and parts, which no theme changes.
+/// What comes before an app's own page: `taloplex`, the theme's colours, then the sizes and parts, which no theme changes.
 /// `load`: which load of it in Design this is, for its word that it drew.
 fn app_head(theme: &ottospace_core::theme::Theme, load: Option<u64>) -> String {
     let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
@@ -172,7 +172,7 @@ fn app_head(theme: &ottospace_core::theme::Theme, load: Option<u64>) -> String {
     let sizes = ottospace_core::applets::sizes();
     format!(
         "<!doctype html><meta charset=utf-8>{load}<script>{otto}</script><style id=otto-theme>{css}</style>\
-         <style>@layer otto {{ {sizes}{PARTS} }}</style>"
+         <style>@layer taloplex {{ {sizes}{PARTS} }}</style>"
     )
 }
 
@@ -4456,7 +4456,7 @@ mod tests {
             assert!(head.contains(&format!("{used}:")), "{used}");
         }
         assert!(!PARTS.contains("!important") && !PARTS.contains("rgb") && !PARTS.contains(['<', '#']));
-        assert!(head.contains("<style>@layer otto { :root{--otto-space-0-5:2px;"), "all of it in the layer");
+        assert!(head.contains("<style>@layer taloplex { :root{--taloplex-space-0-5:2px;"), "all of it in the layer");
     }
 
     #[test]
