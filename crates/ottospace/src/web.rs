@@ -161,12 +161,19 @@ pub(crate) fn theme_script() -> String {
     format!("window.__ottoTheme({})", serde_json::json!(ottospace_core::applets::css(crate::look::theme())))
 }
 
-/// What comes before an app's own page: `otto`, and the theme's colours.
+/// How an app looks until it says otherwise.
+const PARTS: &str = include_str!("../assets/applet/parts.css");
+
+/// What comes before an app's own page: `otto`, the theme's colours, then the sizes and parts, which no theme changes.
 /// `load`: which load of it in Design this is, for its word that it drew.
 fn app_head(theme: &ottospace_core::theme::Theme, load: Option<u64>) -> String {
     let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
     let load = load.map(|n| format!("<script>window.__ottoLoad={n}</script>")).unwrap_or_default();
-    format!("<!doctype html><meta charset=utf-8>{load}<script>{otto}</script><style id=otto-theme>{css}</style>")
+    let sizes = ottospace_core::applets::sizes();
+    format!(
+        "<!doctype html><meta charset=utf-8>{load}<script>{otto}</script><style id=otto-theme>{css}</style>\
+         <style>{sizes}{PARTS}</style>"
+    )
 }
 
 /// The most a page of ours reads of its file.
@@ -4439,6 +4446,27 @@ mod cef_pages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name the head does not give would draw as nothing; a colour by value no theme could change; and a rule
+    /// out of the layer, or `!important`, would beat the app's own.
+    #[test]
+    fn an_apps_parts_use_the_heads_names_and_give_way_to_the_apps_own() {
+        let head = app_head(&ottospace_core::theme::Theme::DARK, None);
+        for used in PARTS.split("var(").skip(1).filter_map(|rest| rest.split([')', ',']).next()) {
+            assert!(head.contains(&format!("{used}:")), "{used}");
+        }
+        assert!(!PARTS.contains("!important") && !PARTS.contains("rgb") && !PARTS.contains('<'));
+        let hex = |rest: &str| rest.bytes().take_while(u8::is_ascii_hexdigit).count() >= 3;
+        assert!(!PARTS.split('#').skip(1).any(hex), "a colour by value");
+        let rules = PARTS.split_once("@layer otto {").and_then(|(_, rules)| rules.trim_end().strip_suffix('}'));
+        let depth = rules.unwrap().chars().try_fold(0, |depth, c| match c {
+            '{' => Some(depth + 1),
+            '}' if depth == 0 => None,
+            '}' => Some(depth - 1),
+            _ => Some(depth),
+        });
+        assert_eq!(depth, Some(0), "every rule is in the layer");
+    }
 
     #[test]
     fn a_desktops_page_loads_what_is_under_its_secret_alone() {

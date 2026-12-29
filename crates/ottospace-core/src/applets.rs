@@ -373,7 +373,7 @@ pub fn ask(line: &str) -> Option<Ask> {
 }
 
 /// The theme's colours an app is told, by variable: `var(--otto-ground)`.
-const INKS: [(&str, Token); 12] = [
+const INKS: [(&str, Token); 20] = [
     ("ground", theme::BACKGROUND),
     ("raised", theme::RAISED),
     ("well", theme::WELL),
@@ -386,6 +386,31 @@ const INKS: [(&str, Token); 12] = [
     ("ok", theme::DONE),
     ("warn", theme::WARNING),
     ("error", theme::ERROR),
+    ("needs-you", theme::NEEDS_YOU),
+    ("running", theme::RUNNING),
+    ("sleeping", theme::SLEEPING),
+    ("on-accent", theme::ON_ACCENT),
+    ("danger", theme::CONFIRM),
+    ("focus", theme::LIST),
+    ("thumb-hover", theme::SCROLL_THUMB_HOVER),
+    ("thumb-held", theme::SCROLL_THUMB_HELD),
+];
+
+/// The shell's sizes an app is told, in points: `var(--otto-space-2)`.
+const SIZES: [(&str, f32); 13] = [
+    ("space-0-5", theme::SPACE_0_5),
+    ("space-1", theme::SPACE_1),
+    ("space-1-5", theme::SPACE_1_5),
+    ("space-2", theme::SPACE_2),
+    ("space-3", theme::SPACE_3),
+    ("space-4", theme::SPACE_4),
+    ("text-2xs", theme::TEXT_2XS),
+    ("text-xs", theme::TEXT_XS),
+    ("text-row", theme::TEXT_ROW),
+    ("text-sm", theme::TEXT_SM),
+    ("radius-sm", theme::RADIUS_SM),
+    ("radius-md", theme::RADIUS_MD),
+    ("control", theme::CONTROL),
 ];
 
 /// The style before an app's own: `theme`'s colours, and a page in them until the app says more.
@@ -397,6 +422,12 @@ pub fn css(theme: &Theme) -> String {
         ":root{{color-scheme:{kind};{inks}}}body{{margin:0;background:var(--otto-ground);color:var(--otto-text);\
          font:14px/1.5 -apple-system,system-ui,sans-serif}}"
     )
+}
+
+/// The sizes, the same in every theme: apart from `css`, which a theme change replaces.
+pub fn sizes() -> String {
+    let sizes: String = SIZES.iter().map(|(name, points)| format!("--otto-{name}:{points}px;")).collect();
+    format!(":root{{{sizes}}}")
 }
 
 /// What an app keeps: JSON values by key, each as the page wrote it (no number read and rounded).
@@ -531,8 +562,12 @@ mod tests {
     fn an_apps_colours_are_the_themes() {
         let css = css(&Theme::DARK);
         assert!(css.starts_with(":root{color-scheme:dark;--otto-ground:#09090b;"), "{css}");
-        assert!(css.contains("--otto-error:#ff8484;}body{margin:0;"), "{css}");
+        assert!(css.contains("--otto-error:#ff8484;--otto-needs-you:#ffb900;"), "{css}");
+        assert!(css.contains("--otto-thumb-held:#71717a;}body{margin:0;"), "{css}");
         assert!(super::css(&Theme::LIGHT).starts_with(":root{color-scheme:light;"));
+        let sizes = sizes();
+        assert!(sizes.starts_with(":root{--otto-space-0-5:2px;--otto-space-1:4px;"), "{sizes}");
+        assert!(sizes.ends_with("--otto-radius-md:6px;--otto-control:22px;}"), "{sizes}");
     }
 
     #[test]

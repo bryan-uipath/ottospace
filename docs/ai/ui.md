@@ -61,6 +61,12 @@ A shadow or a dim is `look::veil()`, black, weaker under a light theme; the ligh
 | `divider` | the grab of the line between two panes | by `Axis`: `Right` a vertical line, `Down` a horizontal one. `DIVIDER_GRAB` across (a pane's border and padding each side), the resize pointer; hover lights a line down its middle, `Pressed` (dragging) brighter |
 | `shimmer` | an agent's working words (the drawer's working line, a running task's row) | by `phase`: a brighter band sweeping across, or none (still: Reduce Motion, waiting on the user). Colours only, `MUTED` to `TEXT`, never amber; `Sweep` asks for its frames while one is drawn |
 
+## In an app of the user's
+
+The same looks as CSS, for the pages in Apps: `crates/ottospace/assets/applet/parts.css`, its sizes and colours printed from
+`theme.rs` (`applets::sizes`, `applets::css`). A change to `button`, `chip`, `list_row`, `section_heading`, `notice_line`,
+`segments` or `text_box` is made there too. `scripts/shot apps-gallery` draws every part, `scripts/shot ui-gallery` the shell's.
+
 ## Long sidebar lists
 
 Use `Workspace::virtual_row` for rows whose height you know before shaping text.

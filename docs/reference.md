@@ -2415,7 +2415,20 @@ network and no file but one you pick or drop in it, and its links open nothing. 
 
 A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The theme's colours are CSS
 variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
-`accent`, `ok`, `warn`, `error`), changed in place with it. What an app keeps is in
+`accent`, `ok`, `warn`, `error`; the states' `needs-you`, `running`, `sleeping`), changed in place with it.
+
+An app looks like ottospace until it says otherwise, with nothing to import: any style of its own wins.
+
+| | |
+|---|---|
+| Plain HTML | `button`, `input`, `select`, `textarea`, `table`, headings, links, the focus ring and the scrollbar are the shell's |
+| Sizes | `--otto-space-0-5`, `1`, `1-5`, `2`, `3`, `4`; `--otto-text-2xs`, `xs`, `row`, `sm`; `--otto-radius-sm`, `md`; `--otto-control`, a button's height |
+| On a `button` | `otto-primary` (one a page), `otto-ghost`, `otto-danger` |
+| Lists | `otto-row` (its fact in `<small>`; a `button` or an `a` lights under the pointer), `otto-section` (a heading, its count in `<small>`; on a `summary` it folds), `otto-empty` |
+| Bars | `otto-toolbar`, `otto-tabs` (buttons, the chosen one `aria-pressed="true"`) |
+| Facts | `otto-chip`, `otto-notice` (its level: `border-left-color`), `otto-stat` (`<b>` the number, `<span>` its label, `<small>` its change), `otto-spark` (an `<svg>` with a `<polyline>`) |
+
+What an app keeps is in
 `~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
 it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
