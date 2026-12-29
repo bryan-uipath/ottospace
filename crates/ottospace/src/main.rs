@@ -14487,6 +14487,7 @@ mod tests {
             "app_activated",
             "side_rail",
             "ask_bar",
+            "ask_front",
         ];
         // As a word: `pane_record_start` is not `record_start`.
         let word = |text: &str, name: &str| {

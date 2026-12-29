@@ -5099,14 +5099,14 @@ fn the_asks_close_takes_the_press_before_the_page_draws_the_card() {
 fn a_waiting_ask_takes_a_reply_or_is_made_a_task_by_the_users_click() {
     let fixtures = [("turn1.jsonl", said("On it.")), ("turn2.jsonl", said("Noted."))];
     let (root, _record, mut env) = native_setup("ask-make", &fixtures, &[]);
-    // Each ask's words, and each answer given, once `hold` is gone: a message to task 1.
+    // What each ask was given; once `hold` is gone, its answer: a message to task 1.
     let script = r#"#!/bin/sh
 in=$(cat)
 case "$in" in *'<words>fix the login</words>'*) echo '{"do":"new_task","title":"Fix the login","text":"fix the login"}'; exit ;; esac
-printf '%s\n' "$in" | sed -n 's/.*<words>/asked /p' >> 'ROOT/given'
+printf '%s\n' "$in" >> 'ROOT/given'
 while [ -e 'ROOT/hold' ]; do sleep 0.05; done
 echo '{"do":"message","task":1,"text":"Hurry up."}'
-echo answered >> 'ROOT/given'
+case "$in" in *'and add a test'*) echo 'answered both' >> 'ROOT/given' ;; esac
 "#;
     std::fs::write(root.join("hold"), "").unwrap();
     env.push(("OTTOSPACE_SAY".into(), executable(&root, "router", &script.replace("ROOT", root.to_str().unwrap()))));
@@ -5154,7 +5154,7 @@ echo answered >> 'ROOT/given'
     });
     std::thread::sleep(Duration::from_millis(300));
     otto.call(json!({"cmd": "key", "keys": "enter", "as": "user"}));
-    otto.wait_for("both asked", |_| given().contains("search and add a test").then_some(()));
+    otto.wait_for("both asked", |_| given().contains("search\nand add a test").then_some(()));
 
     // Make it a task: the user's click alone; ↵ is not it.
     let make = button(&otto, "asking", "task");
@@ -5173,7 +5173,7 @@ echo answered >> 'ROOT/given'
     assert!(words.contains("speed up the made-up search") && words.contains("and add a test"), "{task}");
     // The answer, late: nothing sent, nothing filed, the card as it was.
     std::fs::remove_file(root.join("hold")).unwrap();
-    otto.wait_for("it answered", |_| given().contains("answered").then_some(()));
+    otto.wait_for("it answered", |_| given().contains("answered both").then_some(()));
     std::thread::sleep(Duration::from_millis(800));
     let after = state(&otto);
     assert_eq!((titles(&otto).len(), after["ask_bar"]["said"].as_str()), (2, Some(started.as_str())));
