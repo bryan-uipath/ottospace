@@ -41124,6 +41124,36 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     );
 }
 
+/// A task filed for later goes to a paired worker by *Start on atlas* in its row's menu: it runs there, in the folder
+/// it shares, the new worktree chosen for this Mac not made.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_filed_for_later_starts_on_a_machine_from_its_menu() {
+    let turn = vec![rig_init(), rig_text("Hello from atlas."), rig_result()];
+    let rig = Rig::new("machines-start-on", &[("turn1.jsonl", turn)]);
+    let otto = rig.otto();
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.user_key("cmd-n");
+    otto.user_key("s a y space h i space > a p p space cmd-shift-enter");
+    let task = otto.wait_for("the task filed", |_| rig.tasks().first().cloned());
+    assert!(!task["later"].is_null() && task["machine"].is_null() && rig.stdin().is_empty(), "{task}");
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let p = at(otto.control("task:1"), 0.3, 0.3);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let item = otto.wait_for("Start on atlas", |o| {
+        let items = o.drawn()["row_menu"]["items"].as_array()?.clone();
+        items.into_iter().find(|i| i["label"] == "Start on atlas" && i["rect"].is_array())
+    });
+    assert!(item["why"].is_null(), "{item}");
+    otto.user_click(at(rect(&item["rect"]), 0.5, 0.5));
+    otto.wait_for("the prompt on the worker", |_| Some(rig.stdin()).filter(|s| s.contains("say hi")));
+    let task = rig.tasks()[0].clone();
+    assert!(task["machine"].is_u64() && task["alias"] == "app" && task["later"].is_null(), "{task}");
+    assert!(!rig.home.join("worktrees").exists(), "no worktree here");
+}
+
 /// A worker's conversation says its own account's usage limits in the status bar, the machine's name
 /// first, read over the link with no turn.
 #[test]

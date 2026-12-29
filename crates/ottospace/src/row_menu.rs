@@ -557,6 +557,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)
+                | ottospace_core::row_menu::Item::StartOn(_)
                 | ottospace_core::row_menu::Item::DesktopApp(_)
                 | ottospace_core::row_menu::Item::Grant(_)
                 | ottospace_core::row_menu::Item::Front(_) => self.model.menu_label(*item),

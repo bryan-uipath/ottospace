@@ -1899,7 +1899,7 @@ Call mode is the phone before the ☕: while you are in a call, what agents run 
 
 A task whose agent's builds and tests use a tenth of the Mac or more is heavy work; while it runs slower its row in Tasks says `slowed`. The phone's menu lists each one, the most urgent first: a pick (or **Run at full speed** in the task's own menu) pushes it to full speed, even in a call, until that work ends or you pick it again; its row says `full speed`. With the `full_speed` flag the Mac being busy (CPU 90% or more) slows work outside a call too: the two most urgent tasks (P1 first; among equals, the first to be heavy) keep full speed, the others wait their turn at it, slowed, never stopped. Priority alone decides, not which task is on show. Under the Curtain all run at full speed; in a call none does, the Curtain up or not.
 
-At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, from the new-task box, a quick note or Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends, when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. **Start now** in its menu, or Start in its conversation, starts it over the limit. Never held: a message to a task already started, a routine's run, a start from a phone, a task on another machine. A lower limit stops nothing that runs.
+At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, from the new-task box, a quick note or Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends, when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. **Start now** in its menu, or Start in its conversation, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. Never held: a message to a task already started, a routine's run, a start from a phone, a task on another machine. A lower limit stops nothing that runs.
 
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off, See, and See and act. See shows agents its windows' titles in `windows`; Off hides them; See and act grants no more than See until agents have a tool that acts on the desktop. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
@@ -2578,6 +2578,10 @@ is made from the conversation: the last handoff, your last messages, the last re
 the conversation's, for you to read first. The brief says which task it is from and where that agent works. Nothing
 starts until your ↵: edit it, copy it, pick another agent (the other runner's first model is set) or place. A new
 worktree has none of the first agent's changes that are not committed.
+
+**Start a waiting task on a machine.** **Start on atlas** in the menu of a task not started yet (in line, at a time, or filed
+for later) starts it there now, in the shared folder of its repository. One that cannot go is dimmed and says why (`atlas
+has no web`), and stays in line. A new worktree chosen for this Mac is not made. Only you do it.
 
 **Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
 task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a message or alone. Its agent saves a
