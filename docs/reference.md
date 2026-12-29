@@ -2417,8 +2417,9 @@ network and no file but one you pick or drop in it, and its links open nothing. 
 
 A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The theme's colours are CSS
 variables (`--taloplex-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
-`accent`, `ok`, `warn`, `error`; the states' `needs-you`, `running`, `sleeping`), changed in place with it. The names from before, `otto` and `--otto-…`, are the
-same object and the same first twelve colours: an app written with them needs no change.
+`accent`, `ok`, `warn`, `error`; the states' `needs-you`, `running`, `sleeping`), changed in place with
+it. The names from before, `otto` and `--otto-…`, are the same object and the same first twelve colours:
+an app written with them needs no change.
 
 An app looks like Taloplex until it says otherwise, with nothing to import: what a style of its own sets on an element wins.
 

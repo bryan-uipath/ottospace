@@ -4455,6 +4455,7 @@ mod tests {
         for used in PARTS.split("var(").skip(1).filter_map(|rest| rest.split([')', ',']).next()) {
             assert!(head.contains(&format!("{used}:")), "{used}");
         }
+        assert!(PARTS.contains(".taloplex-row"));
         assert!(!PARTS.contains("!important") && !PARTS.contains("rgb") && !PARTS.contains(['<', '#']));
         assert!(head.contains("<style>@layer taloplex { :root{--taloplex-space-0-5:2px;"), "all of it in the layer");
     }
