@@ -7,6 +7,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::ax::truncate;
+use crate::model::remote_say::{Context, Decision};
+use crate::tasks::Task;
 use crate::transcript::clean;
 
 /// The most bytes kept of what the dispatcher was given, and of its answer.
@@ -275,6 +277,17 @@ impl Asked {
         self.read || self.looks.read_brief()
     }
 
+    /// Its credential-shaped parts; its exact texts were hidden as they were kept (`Exact::new`).
+    fn hide(&mut self) {
+        let hide = |text: &mut String| *text = hidden(text).0;
+        hide(&mut self.words);
+        self.on.iter_mut().for_each(|(_, name)| hide(name));
+        self.here.iter_mut().for_each(|(said, _)| hide(said));
+        self.why.iter_mut().for_each(hide);
+        self.did.texts().into_iter().for_each(hide);
+        self.looks.texts().for_each(hide);
+    }
+
     /// `Run::bare`: an ask always has words.
     pub fn bare(&self) -> bool {
         self.words.is_empty()
@@ -336,20 +349,57 @@ pub fn keep(runs: &mut Vec<Run>, mut run: Run) {
     runs.drain(..runs.len().saturating_sub(RUNS_MOST));
 }
 
-/// The runs' private file: whole, their credential-shaped parts hidden.
-pub fn written(runs: &[Run]) -> Vec<u8> {
-    let mut runs = runs.to_vec();
-    runs.iter_mut().for_each(Run::hide);
-    serde_json::to_vec(&runs).unwrap_or_default()
+/// A proposal that waits in its task for the user's Send (`ask_bar::Dispatch`), kept over a restart. Its
+/// words are whole, a credential's too: they are what Send sends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Waits {
+    pub words: String,
+    pub context: Context,
+    pub since: u64,
+    pub answered: Option<u64>,
+    pub offered: bool,
+    pub proposal: Decision,
+    pub ask: Asked,
 }
 
-/// Puts back into a task's runs, read from its file, what the private file `bytes` has of them. A run
-/// is known by its number and its time: another task's of the same number is left alone.
-pub fn put_back(runs: &mut [Run], bytes: &[u8]) {
+/// `Waits` in the private file, an entry beside the runs: an older build reads past it. `filed`: its
+/// task's `created`, as another folder's task may have the same number.
+#[derive(Serialize, Deserialize)]
+struct Waiting {
+    filed: Option<u64>,
+    waits: Waits,
+}
+
+/// A task's private file: its runs whole, their credential-shaped parts hidden, then what waits in it.
+pub fn written(task: &Task) -> Vec<u8> {
+    let mut runs = task.runs.clone();
+    runs.iter_mut().for_each(Run::hide);
+    let mut kept: Vec<serde_json::Value> = runs.iter().filter_map(|run| serde_json::to_value(run).ok()).collect();
+    if let Some(waits) = &task.waits {
+        let mut waits = Waits::clone(waits);
+        waits.ask.hide();
+        kept.extend(serde_json::to_value(Waiting { filed: task.created, waits }).ok());
+    }
+    serde_json::to_vec(&kept).unwrap_or_default()
+}
+
+/// The private file `bytes` without what waited, answered since. None: nothing did.
+pub fn answered(bytes: &[u8]) -> Option<Vec<u8>> {
+    let mut kept: Vec<serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+    let had = kept.len();
+    kept.retain(|entry| entry.get("waits").is_none());
+    (kept.len() < had).then(|| serde_json::to_vec(&kept).unwrap_or_default())
+}
+
+/// Puts back into a task, read from its file, what the private file `bytes` has of its runs, and what
+/// waits in it. A run is known by its number and its time: another task's of the same number is left alone.
+pub fn put_back(task: &mut Task, bytes: &[u8]) {
     let kept: Vec<serde_json::Value> = serde_json::from_slice(bytes).unwrap_or_default();
+    let waiting = kept.iter().find_map(|entry| Waiting::deserialize(entry).ok());
+    task.waits = waiting.filter(|kept| kept.filed == task.created).map(|kept| Box::new(kept.waits));
     // Each by itself: one that does not read takes no other's words with it.
     let kept: Vec<Run> = kept.into_iter().filter_map(|run| serde_json::from_value(run).ok()).collect();
-    for run in runs {
+    for run in &mut task.runs {
         if let Some(whole) = kept.iter().find(|kept| (kept.n, kept.at) == (run.n, run.at)) {
             run.what = whole.what.clone();
         }
@@ -397,19 +447,10 @@ impl Run {
         }
     }
 
-    /// Its exact texts were hidden as they were kept (`Exact::new`).
     fn hide(&mut self) {
-        let hide = |text: &mut String| *text = hidden(text).0;
         match &mut self.what {
-            What::Handover(h) => hide(&mut h.summary),
-            What::Ask(a) => {
-                hide(&mut a.words);
-                a.on.iter_mut().for_each(|(_, name)| hide(name));
-                a.here.iter_mut().for_each(|(said, _)| hide(said));
-                a.why.iter_mut().for_each(hide);
-                a.did.texts().into_iter().for_each(hide);
-                a.looks.texts().for_each(hide);
-            }
+            What::Handover(h) => h.summary = hidden(&h.summary).0,
+            What::Ask(a) => a.hide(),
         }
     }
 
@@ -501,7 +542,11 @@ mod tests {
             }
             keep(&mut runs, run);
         }
-        assert!(written(&runs).len() < 1_500_000);
+        assert!(written(&holding(runs)).len() < 1_500_000);
+    }
+
+    fn holding(runs: Vec<Run>) -> Task {
+        Task { runs, ..task(asked("")) }
     }
 
     fn task(run: Run) -> crate::tasks::Task {
@@ -537,7 +582,7 @@ mod tests {
         let mut back: crate::tasks::Task = serde_json::from_str(&file).unwrap();
         assert!(back.runs.iter().all(|run| run.bare() && !run.open()));
         // Its private file puts all of it back, folded.
-        put_back(&mut back.runs, &written(&task.runs));
+        put_back(&mut back, &written(&task));
         let folded: Vec<Run> = task.runs.iter().map(|run| Run { fresh: false, ..run.clone() }).collect();
         assert_eq!(back.runs, folded);
     }
@@ -567,9 +612,9 @@ mod tests {
                 let mut back: crate::tasks::Task = serde_json::from_value(task.file_json()).unwrap();
                 assert_eq!(back.runs.len(), 1, "{:?}", task.runs[0].what);
                 // One beside it that does not read takes nothing with it.
-                let mut kept: Vec<serde_json::Value> = serde_json::from_slice(&written(&task.runs)).unwrap();
+                let mut kept: Vec<serde_json::Value> = serde_json::from_slice(&written(&task)).unwrap();
                 kept.push(serde_json::json!({ "n": 2 }));
-                put_back(&mut back.runs, &serde_json::to_vec(&kept).unwrap());
+                put_back(&mut back, &serde_json::to_vec(&kept).unwrap());
                 assert_eq!(back.runs[0].what, task.runs[0].what);
             }
         }
@@ -594,12 +639,25 @@ mod tests {
     #[test]
     fn another_tasks_private_file_or_a_broken_one_puts_nothing_back() {
         let task = task(asked("go on"));
-        let bare = vec![task.runs[0].facts()];
-        for bytes in [written(&[Run { at: 6, ..task.runs[0].clone() }]), b"[{".to_vec(), Vec::new()] {
-            let mut runs = bare.clone();
-            put_back(&mut runs, &bytes);
-            assert_eq!(runs, bare);
+        let bare = holding(vec![task.runs[0].facts()]);
+        let mut other = Task { created: Some(7), ..holding(vec![Run { at: 6, ..task.runs[0].clone() }]) };
+        let What::Ask(ask) = task.runs[0].what.clone() else { panic!() };
+        let proposal = Decision::Todo { text: "water the plants".into() };
+        let (words, context) = ("the plants".into(), Context::default());
+        let waits = Waits { words, context, since: 5, answered: None, offered: false, proposal, ask };
+        other.waits = Some(Box::new(waits));
+        for bytes in [written(&other), b"[{".to_vec(), Vec::new()] {
+            let mut read = bare.clone();
+            put_back(&mut read, &bytes);
+            assert_eq!(read, bare);
         }
+        // Its own: there, then answered. Its file has no word of it.
+        let mut read = Task { waits: None, ..other.clone() };
+        put_back(&mut read, &written(&other));
+        assert_eq!(read.waits, other.waits);
+        assert!(!other.file_json().to_string().contains("plants"));
+        let left = answered(&written(&other)).unwrap();
+        assert_eq!((left.clone(), answered(&left)), (written(&Task { waits: None, ..other }), None));
     }
 
     #[test]
@@ -610,13 +668,13 @@ mod tests {
         let key = "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----";
         a.given = Some(Exact::new(&format!("before\n{key}\nTOKEN={token}"), GIVEN_MOST));
         (a.why, a.did) = (Some(token.clone()), Did::Sent { text: token.clone() });
-        let bytes = written(&[run]);
+        let bytes = written(&holding(vec![run]));
         let text = String::from_utf8(bytes.clone()).unwrap();
         assert!(!text.contains(&token) && !text.contains("abc") && text.contains("[hidden]"), "{text}");
         let back: Vec<Run> = serde_json::from_slice(&bytes).unwrap();
         let What::Ask(Asked { given: Some(given), .. }) = &back[0].what else { panic!() };
         assert_eq!((given.hid, given.text.starts_with("before\n")), (3, true));
         // Written again, still said.
-        assert_eq!(written(&back), bytes);
+        assert_eq!(written(&holding(back)), bytes);
     }
 }

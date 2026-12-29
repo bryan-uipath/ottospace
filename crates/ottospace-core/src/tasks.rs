@@ -622,6 +622,9 @@ pub struct Task {
     /// Its file has their facts, a private one their words (`dispatch.rs`): they quote other tasks.
     #[serde(default, skip_serializing, deserialize_with = "valid_each")]
     pub runs: Vec<crate::dispatch::Run>,
+    /// The dispatcher's proposal that waits here for the user's Send. In its private file alone.
+    #[serde(skip)]
+    pub waits: Option<Box<crate::dispatch::Waits>>,
     /// Back from a worker with settings an agent here loads by itself: none starts but by the user's own act.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loads: bool,
@@ -785,6 +788,7 @@ impl Task {
             asleep: None,
             // Their words quote other tasks: in a private file (`dispatch::written`).
             runs: self.runs.iter().map(crate::dispatch::Run::facts).collect(),
+            waits: None,
             ..self.clone()
         }
     }
@@ -1331,6 +1335,7 @@ impl Tasks {
             report: None,
             handoff: None,
             runs: Vec::new(),
+            waits: None,
             notes: None,
             loads: false,
             said: None,
@@ -2078,6 +2083,7 @@ mod tests {
             report: None,
             handoff: None,
             runs: Vec::new(),
+            waits: None,
             notes: None,
             loads: false,
             said: None,

@@ -5116,7 +5116,7 @@ esac
     std::fs::write(&router, script.replace("HOLD", hold.to_str().unwrap())).unwrap();
     std::fs::set_permissions(&router, std::fs::Permissions::from_mode(0o755)).unwrap();
     env.push(("OTTOSPACE_SAY".into(), router.to_str().unwrap().into()));
-    let otto = launch_env("ask-moved", &env);
+    let mut otto = launch_env("ask-moved", &env);
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let task = |o: &Otto, title: &str| {
         let list = state(o)["state"]["tasks"]["list"].as_array().cloned().unwrap_or_default();
@@ -5163,6 +5163,12 @@ esac
     std::fs::remove_file(&hold).unwrap();
     let hurry =
         otto.wait_for("the proposal waits", |o| task(o, "tell it to hurry").filter(|t| t["state"] == "needs_you"));
+    // Over a restart too: its words in its private file, none in the task's own.
+    otto.call(json!({"cmd": "quit"}));
+    exits(&mut otto);
+    let file = |dir: &str| std::fs::read_to_string(root.join(format!("home/{dir}/{}.json", hurry["id"]))).unwrap();
+    assert!(file("runs").contains("Hurry up.") && !file("tasks").contains("Hurry up."), "{}", file("tasks"));
+    let otto = launch_env("ask-moved-again", &env);
     // Its row opens its preamble, with Send (⌘J goes there too: a core test). A client's click sends nothing.
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let row = format!("task:{}", hurry["id"]);
