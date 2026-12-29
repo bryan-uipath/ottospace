@@ -131,7 +131,7 @@ pub(super) fn waits_for_room(task: &Task) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::model::{Action, Origin};
     use crate::row_menu::{Item, MenuOf};
@@ -143,7 +143,7 @@ mod tests {
     }
 
     /// The tasks whose agents these start, each then running.
-    fn began(m: &mut Model, effects: &[Effect]) -> Vec<TaskId> {
+    pub(in crate::model) fn began(m: &mut Model, effects: &[Effect]) -> Vec<TaskId> {
         let started = effects.iter().filter_map(|e| match e {
             Effect::StartAgent { task, .. } => task.task(),
             _ => None,
@@ -163,14 +163,14 @@ mod tests {
     }
 
     /// The user's ⌘↵ on `line`: its task, and what started.
-    fn enter(m: &mut Model, line: &str) -> (TaskId, Vec<TaskId>) {
+    pub(in crate::model) fn enter(m: &mut Model, line: &str) -> (TaskId, Vec<TaskId>) {
         m.update(Action::OpenCompose { text: line.into() }.sent_by(Origin::User));
         let effects = m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::User));
         let started = began(m, &effects);
         (m.tasks.list.iter().map(|task| task.id).max().unwrap(), started)
     }
 
-    fn limited(working: usize, curtain: usize) -> Model {
+    pub(in crate::model) fn limited(working: usize, curtain: usize) -> Model {
         let mut m = Model::default();
         m.later.read = true;
         m.update(Action::MaxRunning { limits: Limits { working, curtain } }.sent_by(Origin::System));

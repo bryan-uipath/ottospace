@@ -149,8 +149,8 @@ pub enum Item {
     StopAgent,
     /// A task that waits to start by itself, at a time or for room: started now.
     StartNow,
-    /// A task not started: started on a paired machine, by its place in `Model::starters`.
-    StartOn(u8),
+    /// A task not started: started on that paired machine.
+    StartOn(crate::workers::WorkerId),
     /// A choice of the bar over an agent's file: a place in `Model::front_choices`.
     Front(u8),
     /// The ‹ button's list: the space that many places back, 0 the nearest (`SpaceHistory`).
@@ -611,7 +611,7 @@ impl Model {
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
                 return (self.waits_to_start(*id).then_some(Item::StartNow).into_iter())
-                    .chain((0..self.starters(*id).len().min(u8::MAX.into()) as u8).map(Item::StartOn))
+                    .chain(self.starters(*id).into_iter().map(|w| Item::StartOn(w.id)))
                     .chain([Item::Rename])
                     .chain(self.briefable(*id).then_some(Item::Brief))
                     .chain(self.full_speed.listed.iter().map(|work| Item::FullSpeed(*work)))
@@ -931,8 +931,8 @@ impl Model {
                 let to = Self::menu_task(&menu.row).and_then(|id| self.movers(id).into_iter().nth(usize::from(at)));
                 to.map(|w| format!("Move to {}", w.name)).unwrap_or_default()
             }
-            Item::StartOn(at) => {
-                let on = Self::menu_task(&menu.row).and_then(|id| self.starters(id).into_iter().nth(usize::from(at)));
+            Item::StartOn(worker) => {
+                let on = self.workers.iter().find(|w| w.id == worker);
                 on.map(|w| format!("Start on {}", w.name)).unwrap_or_default()
             }
             // Its level, the task's own checked: `✓ P3 · default`.
@@ -1114,10 +1114,9 @@ impl Model {
             return None;
         }
         if let Some((menu, items)) = self.row_menu()
-            && let (Some(Item::StartOn(at)), Some(id)) = (items.get(index), Self::menu_task(&menu.row))
+            && let (Some(Item::StartOn(worker)), Some(id)) = (items.get(index), Self::menu_task(&menu.row))
         {
-            let on = self.starters(id).get(usize::from(*at))?.id;
-            return self.starts_on(id, on).err();
+            return self.starts_on(id, *worker).err();
         }
         match self.row_menu_action(Some(index))? {
             Action::TaskMove { task, to } => self.move_fits(task, to).err(),
@@ -1434,10 +1433,9 @@ impl Model {
             return self.start_over(*id, effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
-            && let Some(Item::StartOn(at)) = index.or(*selected).and_then(|at| items.get(at))
+            && let Some(Item::StartOn(worker)) = index.or(*selected).and_then(|at| items.get(at))
         {
-            let on = self.starters(*id).get(usize::from(*at)).map(|w| w.id);
-            return on.into_iter().for_each(|worker| self.start_on(*id, worker, effects));
+            return self.start_on(*id, *worker, effects);
         }
         if let Some(RowMenu { row: MenuOf::TaskProject(id) | MenuOf::HeadProject(id), selected, .. }) = &menu {
             if let Some(at) = index.or(*selected) {

@@ -41136,7 +41136,7 @@ fn a_task_filed_for_later_starts_on_a_machine_from_its_menu() {
     otto.user_key("cmd-n");
     otto.user_key("s a y space h i space > a p p space cmd-shift-enter");
     let task = otto.wait_for("the task filed", |_| rig.tasks().first().cloned());
-    assert!(!task["later"].is_null() && task["machine"].is_null() && rig.stdin().is_empty(), "{task}");
+    assert!(!task["fresh"].is_null() && task["machine"].is_null() && rig.stdin().is_empty(), "{task}");
     otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
     let p = at(otto.control("task:1"), 0.3, 0.3);
     for action in ["down", "up"] {

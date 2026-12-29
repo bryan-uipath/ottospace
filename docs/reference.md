@@ -2581,7 +2581,8 @@ worktree has none of the first agent's changes that are not committed.
 
 **Start a waiting task on a machine.** **Start on atlas** in the menu of a task not started yet (in line, at a time, or filed
 for later) starts it there now, in the shared folder of its repository. One that cannot go is dimmed and says why (`atlas
-has no web`), and stays in line. A new worktree chosen for this Mac is not made. Only you do it.
+has no web`), and stays in line: so is one with captures, images or a permission mode of its own, which would not go
+along. A new worktree chosen for this Mac is not made. Only you do it.
 
 **Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
 task's menu (its ⋯ or a right click), or `%atlas` in its conversation, with a message or alone. Its agent saves a

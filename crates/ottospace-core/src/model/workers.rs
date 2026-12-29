@@ -1235,7 +1235,7 @@ impl Model {
 }
 
 /// A `>name` left in the title: no folder of that name was found.
-fn not_found(title: &str) -> Option<String> {
+pub(super) fn not_found(title: &str) -> Option<String> {
     title.split_whitespace().find_map(|word| crate::compose::name(word, '>')).map(|name| format!(">{name}"))
 }
 

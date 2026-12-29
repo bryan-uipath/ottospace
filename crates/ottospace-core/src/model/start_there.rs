@@ -1,20 +1,22 @@
-//! A task not started here (in line for room, at a time, or filed) started on a paired machine instead:
+//! A task not started (in line for room, at a time, or filed) started on a paired machine:
 //! *Start on atlas* in its menu. The user's alone; it takes no place of this Mac's (`room`).
 
+use super::workers::not_found;
 use super::{Effect, Model, Subject};
 use crate::features::Feature;
-use crate::tasks::TaskId;
-use crate::workers::{Worker, WorkerId};
+use crate::tasks::{Task, TaskId};
+use crate::workers::{HOME_ALIAS, Worker, WorkerId};
 
 impl Model {
     /// The machines task `id`'s menu offers to start it on: every one paired, one that cannot saying why.
-    pub fn starters(&self, id: TaskId) -> Vec<&Worker> {
-        let here = self.start_open(id).is_some_and(|task| task.machine.is_none());
-        self.workers.iter().filter(|_| here && self.features.on(Feature::Workers)).collect()
+    pub(crate) fn starters(&self, id: TaskId) -> Vec<&Worker> {
+        let open = self.features.on(Feature::Workers) && self.start_open(id).is_some();
+        self.workers.iter().filter(|_| open).collect()
     }
 
-    /// Whether task `id` can start on `worker` now, or why not.
-    pub(crate) fn starts_on(&self, id: TaskId, worker: WorkerId) -> Result<(), String> {
+    /// The folder task `id` starts in on `worker`, by its alias there, or why it cannot start there now.
+    /// Nothing of the task is left behind unsaid: what a worker's `Start` does not carry refuses.
+    pub(crate) fn starts_on(&self, id: TaskId, worker: WorkerId) -> Result<String, String> {
         const GONE: &str = "only a task not started yet starts there";
         let w = self.starters(id).into_iter().find(|w| w.id == worker).ok_or(GONE)?;
         let task = self.tasks.get(id).ok_or(GONE)?;
@@ -24,20 +26,44 @@ impl Model {
         if Self::bug_saved(task) {
             return Err("a bug report starts in a worktree of this Mac's".into());
         }
-        if task.member_of.is_some() || task.board.is_some() || self.call_waits(id) {
+        if task.member_of.is_some() || task.board.is_some() {
             return Err("it is in a call".into());
+        }
+        if task.materials_dir().is_some() || !task.images.is_empty() {
+            return Err("its captures and images stay on this Mac".into());
+        }
+        if let Some(mode) = task.permission {
+            return Err(format!("{} has its own permission mode, not {}", w.name, mode.label()));
         }
         // One picked by name may be on this Mac alone.
         if let Some(branch) = task.new_worktree().and_then(|fresh| fresh.branch.as_ref()) {
             return Err(format!("it starts on this Mac's branch {branch}"));
         }
-        // As `keep_alias` names its folder there.
-        let repo = task.repo.as_deref().and_then(|path| self.repo_name(path));
-        let repo = repo.map(|name| self.repo_of(&name).map_or(name.clone(), str::to_string)).or(task.alias.clone());
-        if repo.is_none() && task.dir().is_some() {
-            return Err("it has no repository to work in there".into());
+        let alias = self.folder_there(w, task)?;
+        let agent = task.agent.as_deref().or(task.persona.as_deref());
+        self.worker_takes(w, alias.as_deref(), agent)?;
+        self.agent_would(&Subject::Task(id)).ok_or("its agent cannot start")?;
+        Ok(alias.unwrap_or_else(|| HOME_ALIAS.into()))
+    }
+
+    /// The alias on `w` of the folder `task` works in: the folder it took, a `>name` only a machine has, or its
+    /// repository. None: it names no folder.
+    fn folder_there(&self, w: &Worker, task: &Task) -> Result<Option<String>, String> {
+        let named = task.alias.as_deref().filter(|alias| *alias != HOME_ALIAS && task.folder.is_none());
+        if let Some(alias) = named {
+            return Ok(Some(self.alias_there(w, alias).to_string()));
         }
-        self.worker_takes(w, repo.as_deref(), task.agent.as_deref().or(task.persona.as_deref()))
+        let Some(path) = task.dir() else {
+            let missing = not_found(&task.title).map(|name| format!("{} has no {name}", w.name));
+            return missing.map_or(Ok(None), Err);
+        };
+        // By its path: two repositories may share a name. A worktree's own alias first, as `alias_there`.
+        let there = self.repos.iter().find_map(|repo| {
+            let tree = repo.worktrees.iter().find(|tree| tree.path == *path);
+            let own = tree.filter(|tree| w.shares(&tree.name)).map(|tree| tree.name.clone());
+            (repo.path == *path || tree.is_some()).then(|| own.unwrap_or_else(|| repo.name.clone()))
+        });
+        there.map(Some).ok_or_else(|| "it works in a folder of this Mac's".into())
     }
 
     /// The user's *Start on* `worker`: it leaves Later and starts there, the tab on show left alone.
@@ -46,19 +72,16 @@ impl Model {
         if !self.by_user {
             return;
         }
-        let Some(was) = self.tasks.get(id).map(|task| task.alias.clone()) else { return };
-        let fits = self.starts_on(id, worker).and_then(|()| {
-            self.tasks.set_machine(id, Some(worker));
-            self.keep_alias(id);
-            self.agent_start(&Subject::Task(id)).map(drop).ok_or_else(|| {
-                self.tasks.set_machine(id, None);
-                self.tasks.set_alias(id, was);
-                "its agent cannot start".to_string()
-            })
-        });
-        let text = match fits {
+        let text = match self.starts_on(id, worker) {
             Err(why) => format!("Not started: {why}"),
-            Ok(()) => {
+            Ok(alias) => {
+                self.tasks.set_machine(id, Some(worker));
+                self.tasks.set_alias(id, Some(alias));
+                // Its time goes, the new worktree chosen stays: Run here, refused there, makes it.
+                if let Some(task) = self.tasks.get_mut(id) {
+                    task.fresh = task.new_worktree().cloned();
+                }
+                self.end_snooze(&Subject::Task(id));
                 self.start_now(id, effects);
                 let name = self.workers.iter().find(|w| w.id == worker).map(|w| w.name.as_str());
                 format!("Starting on {}", name.unwrap_or_default())
@@ -70,103 +93,164 @@ impl Model {
 
 #[cfg(test)]
 mod tests {
-    use crate::call_mode::Mode;
+    use crate::agents::Permission;
+    use crate::later::{Fresh, Later};
     use crate::list::ListRow;
-    use crate::model::room::Limits;
+    use crate::model::room::tests::{began, enter, limited};
     use crate::model::workers::tests::atlas;
-    use crate::model::{Action, Effect, Model, Origin, Section, Subject};
-    use crate::repos::Repo;
+    use crate::model::{Action, Effect, Model, Origin, Section};
+    use crate::repos::{Repo, Worktree};
     use crate::row_menu::{Item, MenuOf};
-    use crate::tasks::TaskId;
-    use crate::workers::{Link, WorkerId};
+    use crate::tasks::{Task, TaskId};
+    use crate::workers::{HOME_ALIAS, Link, WorkerId};
 
     const ATLAS: WorkerId = WorkerId(9);
 
-    /// The user's ⌘↵ on `line`: its task, its agent running if it started.
-    fn enter(m: &mut Model, line: &str) -> TaskId {
-        m.update(Action::OpenCompose { text: line.into() }.sent_by(Origin::User));
-        let effects = m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::User));
-        for id in starts(&effects) {
-            let at = m.now + 1;
-            m.update(Action::AgentStarted { task: Subject::Task(id), session: None, at }.sent_by(Origin::System));
-        }
-        m.tasks.list.iter().map(|task| task.id).max().unwrap()
-    }
-
-    fn starts(effects: &[Effect]) -> Vec<TaskId> {
-        let started = effects.iter().filter_map(|e| match e {
-            Effect::StartAgent { task, .. } => task.task(),
-            _ => None,
-        });
-        started.collect()
-    }
-
     /// `atlas` paired, sharing `app`, not `web`; one task at work, the most at once.
     fn full() -> Model {
-        let mut m = Model::default();
-        m.later.read = true;
-        m.update(Action::CallMode { mode: Mode::Off }.sent_by(Origin::System));
-        let limits = Limits { working: 1, curtain: 1 };
-        m.update(Action::MaxRunning { limits }.sent_by(Origin::System));
-        m.update(Action::Tick { now: 1_000 }.sent_by(Origin::System));
-        let repo = |name: &str| Repo { name: name.into(), path: format!("/r/{name}"), branch: None, worktrees: vec![] };
-        m.update(Action::SetRepos { repos: vec![repo("app"), repo("web")] }.sent_by(Origin::System));
+        let mut m = limited(1, 1);
+        let tree = Worktree { name: "app-2".into(), path: "/r/app-2".into(), branch: None, locked: false };
+        let repo =
+            |name: &str, worktrees| Repo { name: name.into(), path: format!("/r/{name}"), branch: None, worktrees };
+        let repos = vec![repo("app", vec![tree]), repo("web", vec![])];
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         m.update(Action::WorkerPaired { worker: atlas() }.sent_by(Origin::User));
         enter(&mut m, "one >app");
         m.open_section(Section::Tasks, &mut Vec::new());
         m
     }
 
+    fn task(m: &mut Model, id: TaskId) -> &mut Task {
+        m.tasks.get_mut(id).unwrap()
+    }
+
     /// The user opens task `id`'s menu: where *Start on atlas* is in it.
     fn menu(m: &mut Model, id: TaskId) -> Option<usize> {
+        m.update(Action::RowMenuClose.sent_by(Origin::User));
         let row = MenuOf::Row(ListRow::Task(id));
         m.update(Action::RowMenu { row, dots: None, keys: false }.sent_by(Origin::User));
-        m.row_menu().unwrap().1.iter().position(|item| *item == Item::StartOn(0))
+        m.row_menu().unwrap().1.iter().position(|item| *item == Item::StartOn(ATLAS))
+    }
+
+    /// The user's *Start on atlas* for task `id`: whether it started.
+    fn sends(m: &mut Model, id: TaskId) -> bool {
+        let at = menu(m, id).expect("offered");
+        assert_eq!(m.row_menu_why(at), None);
+        let effects = m.update(Action::RowMenuChoose { index: Some(at) }.sent_by(Origin::User));
+        began(m, &effects) == [id]
     }
 
     #[test]
     fn a_task_in_line_starts_on_a_machine_by_the_user_alone() {
         let mut m = full();
-        let id = enter(&mut m, "two >app");
+        let (id, _) = enter(&mut m, "two >app");
         assert_eq!(m.room_line(), [id]);
         let tab = m.active;
-        for (origin, goes) in [(Origin::Socket, false), (Origin::User, true)] {
-            let at = menu(&mut m, id).expect("offered");
-            let item = m.row_menu().unwrap().1[at];
-            assert_eq!((m.menu_label(item), m.row_menu_why(at)), ("Start on atlas".into(), None));
-            let effects = m.update(Action::RowMenuChoose { index: Some(at) }.sent_by(origin));
-            assert_eq!(starts(&effects) == [id], goes, "{origin:?}");
-            m.update(Action::RowMenuClose.sent_by(Origin::User));
-        }
-        let task = m.tasks.get(id).unwrap();
-        assert_eq!((task.machine, task.alias.as_deref()), (Some(ATLAS), Some("app")));
-        assert!(task.later.is_none() && m.later.arms.is_empty() && m.room_line().is_empty());
+        let at = menu(&mut m, id).expect("offered");
+        assert_eq!(m.menu_label(m.row_menu().unwrap().1[at]), "Start on atlas");
+        let effects = m.update(Action::RowMenuChoose { index: Some(at) }.sent_by(Origin::Socket));
+        assert!(began(&mut m, &effects).is_empty() && m.room_line() == [id]);
+        assert!(sends(&mut m, id));
+        let sent = task(&mut m, id).clone();
+        assert_eq!((sent.machine, sent.alias.as_deref()), (Some(ATLAS), Some("app")));
+        assert!(sent.later.is_none() && m.later.arms.is_empty() && m.room_line().is_empty());
         assert_eq!((m.running_here(), m.active), (1, tab), "no place of this Mac's, nor its tab");
         assert_eq!(menu(&mut m, id), None, "started");
     }
 
     #[test]
-    fn a_task_its_machine_cannot_take_says_why_and_stays_in_line() {
+    fn a_task_its_machine_cannot_take_says_why_and_stays_as_it_was() {
         let mut m = full();
-        let (web, none) = (enter(&mut m, "two >web"), enter(&mut m, "three"));
-        let app = enter(&mut m, "four >app");
-        // Filed from a workspace, it took its repository.
-        m.tasks.get_mut(none).unwrap().repo = None;
-        let refused = |m: &mut Model, id: TaskId, why: &str| {
-            let line = m.room_line();
-            let at = menu(m, id).expect("offered");
+        let (id, _) = enter(&mut m, "two >app");
+        let was = task(&mut m, id).clone();
+        let down = |m: &mut Model| m.workers[0].link = Link::Lost { since: 0 };
+        let cases: [(fn(&mut Task), &str); 9] = [
+            (|t| t.repo = Some("/r/web".into()), "atlas has no web"),
+            (|t| t.repo = None, "atlas needs a repository"),
+            (|t| (t.repo, t.title) = (None, "fix >ghost".into()), "atlas has no >ghost"),
+            // Only another machine has it, the workspace's repository beside it.
+            (|t| t.alias = Some("api".into()), "atlas has no api"),
+            (|t| t.folder = Some("/tmp/x".into()), "it works in a folder of this Mac's"),
+            (|t| t.permission = Some(Permission::Plan), "atlas has its own permission mode, not plan"),
+            (|t| t.note = Some(format!("{}-k3f9a2c41b7d", t.id)), "its captures and images stay on this Mac"),
+            (|t| t.agent = Some("gone-agent".into()), "its agent cannot start"),
+            (
+                |t| {
+                    let branch = Some("fix/x".into());
+                    t.later = Some(Later::room(Some(Fresh { repo: "/r/app".into(), seed: 1, branch })));
+                },
+                "it starts on this Mac's branch fix/x",
+            ),
+        ];
+        for (n, (change, why)) in cases.into_iter().enumerate() {
+            // Full access: a name not found is still said, never run in its home.
+            m.workers[0].full = n == 2;
+            *task(&mut m, id) = was.clone();
+            change(task(&mut m, id));
+            let (before, arms) = (task(&mut m, id).clone(), m.later.arms.clone());
+            let at = menu(&mut m, id).expect("offered");
             assert_eq!(m.row_menu_why(at).as_deref(), Some(why));
             let effects = m.update(Action::RowMenuChoose { index: Some(at) }.sent_by(Origin::User));
-            assert!(starts(&effects).is_empty());
             assert!(effects.contains(&Effect::Notice { text: format!("Not started: {why}") }), "{effects:?}");
-            assert_eq!((m.tasks.get(id).unwrap().machine, m.room_line()), (None, line));
-        };
-        refused(&mut m, web, "atlas has no web");
-        refused(&mut m, none, "atlas needs a repository");
-        m.workers[0].link = Link::Lost { since: 0 };
-        let down = m.workers[0].state(m.now).word();
-        refused(&mut m, app, &format!("atlas is {down}"));
+            assert_eq!((m.tasks.get(id), &m.later.arms), (Some(&before), &arms), "{why}");
+        }
+        *task(&mut m, id) = was;
+        down(&mut m);
+        let at = menu(&mut m, id).expect("offered");
+        let state = m.workers[0].state(m.now).word();
+        assert_eq!(m.row_menu_why(at), Some(format!("atlas is {state}")));
         m.workers.clear();
-        assert_eq!(menu(&mut m, app), None);
+        assert_eq!(menu(&mut m, id), None);
+    }
+
+    /// The folder it asks for there; one filed for another machine goes too; a snooze ends.
+    #[test]
+    fn it_starts_there_in_its_own_folder_and_leaves_later() {
+        let cases: [(fn(&mut Model, TaskId), &str); 4] = [
+            (|m, id| task(m, id).repo = Some("/r/app-2".into()), "app"),
+            (
+                |m, id| {
+                    task(m, id).repo = Some("/r/app-2".into());
+                    m.workers[0].aliases.push("app-2".into());
+                },
+                "app-2",
+            ),
+            (
+                |m, id| {
+                    task(m, id).repo = None;
+                    m.workers[0].full = true;
+                },
+                HOME_ALIAS,
+            ),
+            (
+                |m, id| {
+                    m.workers.push(crate::workers::Worker { id: WorkerId(8), name: "studio".into(), ..atlas() });
+                    m.tasks.set_machine(id, Some(WorkerId(8)));
+                    m.tasks.set_alias(id, Some("app".into()));
+                    task(m, id).later = Some(Later::back_at(m.now + 60_000));
+                },
+                "app",
+            ),
+        ];
+        for (change, alias) in cases {
+            let mut m = full();
+            let (id, _) = enter(&mut m, "two >app");
+            change(&mut m, id);
+            assert!(sends(&mut m, id), "{alias}");
+            let sent = task(&mut m, id);
+            assert_eq!((sent.machine, sent.alias.as_deref()), (Some(ATLAS), Some(alias)));
+            assert!(sent.later.is_none() && sent.group().is_some(), "{:?}", sent.later);
+        }
+    }
+
+    /// Refused there, Run here still makes the worktree its line chose.
+    #[test]
+    fn the_new_worktree_chosen_is_kept_for_run_here() {
+        let mut m = full();
+        let (id, _) = enter(&mut m, "two >app");
+        let fresh = Fresh { repo: "/r/app".into(), seed: 1, branch: None };
+        task(&mut m, id).later = Some(Later::room(Some(fresh.clone())));
+        assert!(sends(&mut m, id));
+        assert_eq!(task(&mut m, id).fresh, Some(fresh));
     }
 }
