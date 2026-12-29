@@ -57,7 +57,7 @@ fn space_hint(done: bool, next: Option<&str>, unseen: usize, tour: Option<&str>)
     if done {
         return match next {
             Some(next) => format!("space goes on to {next}"),
-            None => std::iter::once("all read").chain(tour).collect::<Vec<_>>().join(" · "),
+            None => tour.map_or("all read".into(), |tour| format!("all read · {tour}")),
         };
     }
     let next = next.map(|next| format!(", on to {next}")).unwrap_or_default();
@@ -331,30 +331,30 @@ impl Workspace {
     fn review_progress(&self, id: PaneId, pages: &[Page], shown: Option<usize>, cx: &Context<Self>) -> gpui::Div {
         let width = self.frames.get(&id).map_or(0., |frame| f32::from(frame.get().size.width));
         let piece = |page: &Page| (format!("review-piece:{id}:{}", page.row), shown == Some(page.row));
-        self.progress_bar(width, pages.iter(), piece, cx, move |this, page, window, cx| {
+        self.progress_bar(width, pages, piece, cx, move |this, page, window, cx| {
             this.dispatch(Action::ReviewClick { pane: id, row: page.row }, this.input, window, cx);
         })
     }
 
     /// How far a review is: each page a piece as wide as its change is long, full once read, else as far as its
     /// changes were seen; a click opens it. No room for each: one bar. `piece`: its control, and whether it is open.
-    pub(crate) fn progress_bar<'a>(
+    pub(crate) fn progress_bar(
         &self,
         width: f32,
-        pages: impl ExactSizeIterator<Item = &'a Page> + Clone,
+        pages: &[Page],
         piece: impl Fn(&Page) -> (String, bool),
         cx: &Context<Self>,
         open: impl Fn(&mut Self, &Page, &mut Window, &mut Context<Self>) + Clone + 'static,
     ) -> gpui::Div {
         let bar =
-            div().flex_none().h(px(if pages.len() == 0 { 1. } else { 8. })).px_2().flex().items_center().gap(px(2.));
+            div().flex_none().h(px(if pages.is_empty() { 1. } else { 8. })).px_2().flex().items_center().gap(px(2.));
         let bar = bar.border_b_1().border_color(rgb(theme::BORDER));
         if pages.len() as f32 * PIECE + 16. > width {
-            let share = pages.clone().filter(|page| page.done).count() as f32 / pages.len() as f32;
+            let share = pages.iter().filter(|page| page.done).count() as f32 / pages.len() as f32;
             let whole = div().w_full().h(px(3.)).rounded_full().bg(rgb(theme::SELECTED));
             return bar.child(whole.child(filled(share, theme::PRIMARY)));
         }
-        bar.children(pages.map(|page| {
+        bar.children(pages.iter().map(|page| {
             let (control, at) = piece(page);
             let (share, colour) = match page.done {
                 true => (1., theme::PRIMARY),
@@ -396,7 +396,9 @@ impl Workspace {
     pub(crate) fn meter_marks(&self, id: PaneId) -> (usize, f32) {
         let changes = self.model.viewer(id).map_or(0, |view| view.changes().len());
         let each = (MARKS_WIDTH / changes.max(1) as f32).min(11.);
-        match changes > MARKS || self.header_under(id, 440. + changes as f32 * each) {
+        let least = 440. + changes as f32 * each;
+        let narrow = if id == RAIL { self.rail_diff_under(least) } else { self.header_under(id, least) };
+        match changes > MARKS || narrow {
             true => (0, 0.),
             false => (changes, each),
         }
@@ -456,11 +458,12 @@ impl Workspace {
     pub(crate) fn review_hint(&self) -> Option<String> {
         let id = self.model.keyboard_viewer()?;
         if id == RAIL {
-            self.model.rail_diff()?;
-            let next = self.model.rail_next().map(|(_, path)| path);
+            let (marks, next) = (self.model.rail_marks(), self.model.rail_next_page());
             let seen = self.model.rail_seen_changes();
             let unseen = seen.iter().filter(|seen| !**seen).count();
-            return Some(space_hint(self.model.rail_shown_done(), next, unseen, None));
+            // One it does not mark: only on, if there is another.
+            let done = self.model.rail_shown_done() || !marks;
+            return (marks || next.is_some()).then(|| space_hint(done, next, unseen, None));
         }
         let (list, page, next) = self.model.review_page(id)?;
         let tour = match self.model.review(list)?.tour.touring() {

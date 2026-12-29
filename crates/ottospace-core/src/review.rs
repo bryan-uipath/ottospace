@@ -868,7 +868,24 @@ pub struct Page {
     pub seen: Vec<bool>,
 }
 
+/// The brief's piece of the progress bar is as wide as a change of this many lines.
+const BRIEF_SIZE: u32 = 20;
+
 impl Page {
+    pub(crate) fn brief(row: usize, done: bool) -> Self {
+        Page { row, pick: Pick::Brief, size: BRIEF_SIZE, done, seen: Vec::new() }
+    }
+
+    pub(crate) fn file(row: usize, file: &File, done: bool, seen: Option<&Seen>) -> Self {
+        Page {
+            row,
+            pick: Pick::File(file.path.clone()),
+            size: file.added.saturating_add(file.removed).max(1),
+            done,
+            seen: seen.map(Seen::whole).unwrap_or_default(),
+        }
+    }
+
     /// Its file's path, or what the brief is called.
     pub fn name(&self) -> &str {
         match &self.pick {

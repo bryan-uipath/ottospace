@@ -1482,6 +1482,12 @@ impl Workspace {
         told
     }
 
+    /// The rail's diff was drawn narrower than `least`.
+    pub(crate) fn rail_diff_under(&self, least: f32) -> bool {
+        let width = self.viewers.get(&RAIL).map_or(0., |view| f32::from(view.handle().bounds().size.width));
+        width > 1. && width < least
+    }
+
     /// Where the rail's diff is scrolled.
     pub(crate) fn rail_list(&self) -> UniformListScrollHandle {
         self.viewers.get(&RAIL).map(|view| view.lines.clone()).unwrap_or_default()
@@ -1747,12 +1753,14 @@ impl Workspace {
         }
         // SAFETY: GPUI's own view, on the main thread.
         let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
+        let rail_seen = self.rail_diff_seen(cx).unwrap_or(seen);
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let mut drawn = self.model.drawn_panes();
         drawn.extend(self.model.editor_drawn().then_some(DRAFT));
         drawn.extend((self.rail_diff_drawn() || self.model.rail_brief_shown()).then_some(RAIL));
         // Out of sight, no view is still: its moment starts when it is on show again.
         for (id, view) in &mut self.viewers {
+            let seen = if *id == RAIL { rail_seen } else { seen };
             if view.still.is_some() && (!seen || !drawn.contains(id)) {
                 view.still = Some(Instant::now());
             }

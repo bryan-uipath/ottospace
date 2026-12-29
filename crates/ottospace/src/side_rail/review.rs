@@ -277,6 +277,17 @@ impl Workspace {
         }
     }
 
+    /// Whether its window, on the rail's display, is in sight; none: it is drawn in ottospace's.
+    pub(crate) fn rail_diff_seen(&self, cx: &mut Context<Self>) -> Option<bool> {
+        if self.model.code_here() {
+            return None;
+        }
+        let view = self.side_rail.panels[6].handle()?.update(cx, |_, window, _| crate::ns_view(window)).ok()??;
+        // SAFETY: GPUI's own view of a live window, on the main thread.
+        let shows = unsafe { ottospace_mac::window::visible(view) };
+        Some(shows && self.model.side_rail_code_seen() && self.model.stage().is_none())
+    }
+
     /// Its rows are on show.
     pub(crate) fn rail_diff_drawn(&self) -> bool {
         self.side_rail.diff.rows.is_some()
@@ -551,28 +562,23 @@ impl Workspace {
 
     /// How far the change is read, over its files (`progress_bar`).
     fn rail_progress(&self, cx: &Context<Self>) -> Option<gpui::Div> {
-        let pages = self.model.rail_pages();
+        let (locals, pages) = self.model.rail_pages();
         if pages.is_empty() {
             return None;
         }
         let (brief, local) = (self.model.rail_brief_shown(), self.model.rail_is_local());
         let open = self.model.rail_diff().map(|(path, _)| path);
-        // What is not committed comes first in `rail_files`.
-        let locals = pages.iter().filter(|(local, _)| *local).map(|(_, page)| page.row + 1).max().unwrap_or(0);
-        let piece = move |page: &Sheet| match page.pick {
+        let piece = |page: &Sheet| match page.pick {
             Pick::File(_) => {
                 let at = !brief && open == Some(page.name()) && local == (page.row < locals);
                 (format!("side-rail:piece-{}", page.row), at)
             }
             _ => ("side-rail:piece-brief".into(), brief),
         };
-        let bar =
-            self.progress_bar(COLUMN, pages.iter().map(|(_, page)| page), piece, cx, move |this, page, window, cx| {
-                match &page.pick {
-                    Pick::File(path) => this.rail_file(path.clone(), page.row < locals, window, cx),
-                    _ => this.rail_brief(window, cx),
-                }
-            });
+        let bar = self.progress_bar(COLUMN, &pages, piece, cx, move |this, page, window, cx| match &page.pick {
+            Pick::File(path) => this.rail_file(path.clone(), page.row < locals, window, cx),
+            _ => this.rail_brief(window, cx),
+        });
         Some(bar)
     }
 
@@ -773,6 +779,9 @@ impl Workspace {
         let tick = crate::review_pane::done_mark(("side-rail-diff-done", 0), done, tip)
             .child(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
+        let seen = self.model.rail_seen_changes();
+        let marks = if seen.is_empty() { None } else { self.change_marks(RAIL, &seen, cx) };
+        let marks = marks.map(|marks| marks.text_xs());
         // Clear of the rail, out over it.
         let over = self.model.side_rail().is_some_and(|rail| !rail.pinned);
         let clear = px(if over { WIDTH as f32 + 12. } else { 16. });
@@ -786,7 +795,7 @@ impl Workspace {
             .children(self.model.rail_is_local().then(|| count("uncommitted".into(), theme::MUTED)))
             .children(self.model.rail_commit().map(|commit| count(commit.id[..7].to_string(), theme::MUTED)))
             .children(lines)
-            .children(self.change_marks(RAIL, &self.model.rail_seen_changes(), cx).map(|marks| marks.text_xs()))
+            .children(marks)
             .child(tick);
         // Its rows, threads' buttons and foot too; the file before's the same, so nothing shifts.
         let inset =

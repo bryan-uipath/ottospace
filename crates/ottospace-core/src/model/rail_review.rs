@@ -8,12 +8,11 @@ use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Serialize};
 
 use super::city::{At, Hunk};
-use super::review::BRIEF_SIZE;
 use super::{Effect, Kind, Model, Pane, PaneId};
 use crate::changes::{Area, Done, Tree, tree};
 use crate::marks::MarkInput;
 use crate::review::{
-    BRIEF, BRIEF_NAME, Base, File, Listing, MAX_FILES, Page as Sheet, Pick, Seen, UNCOMMITTED, generated, order,
+    BRIEF, BRIEF_NAME, Base, File, Listing, MAX_FILES, Page as Sheet, Seen, UNCOMMITTED, generated, order,
 };
 use crate::viewer::{Read, Viewer};
 
@@ -513,8 +512,12 @@ impl Model {
 
     /// `file` is still to be read: not one a tool wrote, unless those are open.
     fn rail_unread(&self, root: &str, area: Area, file: &File) -> bool {
-        !self.done.contains(&Self::rail_tick(root, area, file))
-            && !(generated(&file.path) && self.rail_shut(root, area == Area::Uncommitted, GENERATED))
+        !self.done.contains(&Self::rail_tick(root, area, file)) && !self.rail_tucked(root, area, file)
+    }
+
+    /// A generated file, those folded away.
+    fn rail_tucked(&self, root: &str, area: Area, file: &File) -> bool {
+        generated(&file.path) && self.rail_shut(root, area == Area::Uncommitted, GENERATED)
     }
 
     /// The file after the open one not read yet, round from the end to the start, or with none open the first with
@@ -575,35 +578,27 @@ impl Model {
         self.side_rail.reading.seen.entry(tick.clone()).or_default().rest(tick.3, changes, rows);
     }
 
-    /// Each change of the open diff, whether it was on show.
+    /// Each change of the open diff, whether it was on show. None of one strip's commits alone.
     pub fn rail_seen_changes(&self) -> Vec<bool> {
-        let changes = self.viewer(RAIL).map(Viewer::changes).unwrap_or_default();
+        let whole = self.rail_open().filter(|open| open.pinned.is_none()).and_then(|_| self.viewer(RAIL));
+        let changes = whole.map(Viewer::changes).unwrap_or_default();
         let seen = self.rail_shown_tick().and_then(|tick| self.side_rail.reading.seen.get(&tick));
         seen.filter(|seen| seen.changes == changes).map_or(vec![false; changes.len()], Seen::whole)
     }
 
-    /// What there is to read, as listed: the description, then each file (`row`, its place in `rail_files`) and whether
-    /// it is of what is not committed. Generated files only while they are open.
-    pub fn rail_pages(&self) -> Vec<(bool, Sheet)> {
-        let Some((root, files)) = self.rail_change() else { return Vec::new() };
-        let brief = self.rail_brief().map(|_| {
-            let done = self.brief_done(root);
-            (false, Sheet { row: 0, pick: Pick::Brief, size: BRIEF_SIZE, done, seen: Vec::new() })
-        });
+    /// What there is to read, as listed: the description, then each file (`row`, its place in `rail_files`), generated
+    /// ones only while they are open; and how many of `rail_files`, the first, are not committed.
+    pub fn rail_pages(&self) -> (usize, Vec<Sheet>) {
+        let Some((root, files)) = self.rail_change() else { return Default::default() };
+        let brief = self.rail_brief().map(|_| Sheet::brief(0, self.brief_done(root)));
         let page = |at: usize| {
             let (area, file) = files[at];
-            let local = area == Area::Uncommitted;
             let tick = Self::rail_tick(root, area, file);
-            let page = Sheet {
-                row: at,
-                pick: Pick::File(file.path.clone()),
-                size: file.added.saturating_add(file.removed).max(1),
-                done: self.done.contains(&tick),
-                seen: self.side_rail.reading.seen.get(&tick).map(Seen::whole).unwrap_or_default(),
-            };
-            (!generated(&file.path) || !self.rail_shut(root, local, GENERATED)).then_some((local, page))
+            let seen = self.side_rail.reading.seen.get(&tick);
+            (!self.rail_tucked(root, area, file)).then(|| Sheet::file(at, file, self.done.contains(&tick), seen))
         };
-        brief.into_iter().chain(self.rail_order(&files).into_iter().filter_map(page)).collect()
+        let locals = files.iter().filter(|(area, _)| *area == Area::Uncommitted).count();
+        (locals, brief.into_iter().chain(self.rail_order(&files).into_iter().filter_map(page)).collect())
     }
 
     /// The same, while its rows are the change as listed now: moved since, they are read again first.
@@ -616,7 +611,6 @@ impl Model {
     /// Not drawn yet, or not as listed now: it waits. Its change gone, or one strip's commits alone: on, nothing read.
     pub(super) fn rail_reads_on(&mut self) {
         let Some((open, view)) = self.rail_open().zip(self.viewer(RAIL)) else { return };
-        let whole = self.rail_base(open.area, &open.path);
         if open.brief {
             // Its words came and are not drawn yet: it waits. None came: on.
             match self.rail_shown_tick() {
@@ -624,16 +618,33 @@ impl Model {
                 None if view.read == Read::Reading && self.brief_tick(&open.root).is_some() => return,
                 None => {}
             }
-        } else if whole.is_some() && (open.pinned.is_none() || view.base == whole) {
+        } else if self.rail_marks() {
             let drawn = !matches!(view.read, Read::Reading | Read::Unreadable | Read::Missing);
             let Some(tick) = self.rail_shown_now().filter(|_| drawn) else { return };
             self.done.insert(tick);
         }
         if let Some((area, path)) = self.rail_next().map(|(area, path)| (area, path.to_string())) {
             self.rail_file(area, &path, None);
-        } else if self.rail_lines().first() == Some(&Line::Brief { done: false }) {
+        } else if self.rail_brief_left() {
             self.rail_brief_open();
         }
+    }
+
+    /// Space marks the open page read: not one no longer of the change, nor one strip's commits alone.
+    pub fn rail_marks(&self) -> bool {
+        let Some((open, view)) = self.rail_open().zip(self.viewer(RAIL)) else { return false };
+        let whole = self.rail_base(open.area, &open.path);
+        open.brief || whole.is_some() && (open.pinned.is_none() || view.base == whole)
+    }
+
+    fn rail_brief_left(&self) -> bool {
+        self.rail_brief().is_some() && self.rail_change().is_some_and(|(root, _)| !self.brief_done(root))
+    }
+
+    /// The page Space goes on to: the next file not read (`rail_next`), else the description if it is another.
+    pub fn rail_next_page(&self) -> Option<&str> {
+        let brief = || (self.rail_brief_left() && !self.rail_brief_shown()).then_some(BRIEF_NAME);
+        self.rail_next().map(|(_, path)| path).or_else(brief)
     }
 
     /// The pull request whose description is the first page of what is listed there: the one that shows, its change
@@ -852,6 +863,12 @@ impl Model {
             view.base = Some(of.base);
         }
         self.viewer_read(RAIL, &of.path, read);
+        // Its changes are others now (white space hidden): none of them seen. One strip's say nothing of the file's.
+        let whole = self.rail_open().is_some_and(|open| open.pinned.is_none());
+        if let Some((tick, view)) = self.rail_shown_tick().filter(|_| whole).zip(self.viewer(RAIL)) {
+            let changes = view.changes();
+            self.side_rail.reading.seen.retain(|of, seen| *of != tick || seen.changes == changes);
+        }
     }
 
     /// What the open diff's rows are in came.
@@ -1920,6 +1937,17 @@ mod tests {
         assert_eq!(m.rail_lines()[0], Line::Brief { done: true });
         step(&mut m, Step::RowOpen);
         assert!(shown(&m).0);
+        // The page Space's hint names.
+        assert_eq!(m.rail_next_page(), Some("a.rs"));
+        m.side_rail.reading.open = None;
+        while let Some((area, path)) = m.rail_next().map(|(area, path)| (area, path.to_string())) {
+            step(&mut m, Step::Done { path, folder: false, local: area == Area::Uncommitted });
+        }
+        assert_eq!(m.rail_next_page(), None, "all read");
+        step(&mut m, Step::BriefDone);
+        assert_eq!(m.rail_next_page(), Some(BRIEF_NAME), "the files read, not it");
+        step(&mut m, Step::Brief);
+        assert_eq!(m.rail_next_page(), None, "it is the open one");
         // A picked commit has none, a file named as it is in it or not.
         commits(&mut m, vec![commit(2, &["a.rs", BRIEF_NAME])]);
         step(&mut m, Step::Commit { id: Some("2".repeat(40)) });
@@ -2021,11 +2049,17 @@ mod tests {
         assert_eq!(m.rail_seen_changes(), [true]);
         show(&mut m, "b.rs");
         assert_eq!(m.rail_seen_changes(), [false]);
-        let pages =
-            |m: &Model| m.rail_pages().into_iter().map(|(_, p)| (p.name().to_string(), p.seen())).collect::<Vec<_>>();
+        let pages = |m: &Model| m.rail_pages().1.iter().map(|p| (p.name().to_string(), p.seen())).collect::<Vec<_>>();
         assert_eq!(pages(&m), [("a.rs".into(), 1), ("b.rs".into(), 0)], "none folded away");
         show(&mut m, "a.rs");
         assert_eq!(m.rail_seen_changes(), [true]);
+        // One strip's commits of it: none of them were, and Space only goes on.
+        let hunk = Some(Hunk { row: 0, base: "1".repeat(40), head: "2".repeat(40) });
+        m.update(Action::CityDiff { at: At::Rail, id: "a.rs".into(), hunk }.sent_by(Origin::User));
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(80));
+        assert_eq!((m.rail_seen_changes(), m.rail_marks()), (vec![], false));
+        assert_eq!(pages(&m)[0], ("a.rs".into(), 1), "the file's own stay seen");
         listed(&mut m, vec![File { seen: "2".into(), ..file("a.rs") }]);
         assert_eq!(pages(&m), [("a.rs".into(), 0)]);
     }

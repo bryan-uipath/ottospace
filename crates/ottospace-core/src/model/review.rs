@@ -7,13 +7,11 @@ use super::city::At;
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::changes::{Area, Done};
 use crate::layout::Axis;
-use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review, Seen};
+use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review};
 use crate::viewer::Read;
 
 /// Why a client's report of a change is refused: only the shell reads it.
 pub(crate) const SHELLS_ALONE: &str = "only Taloplex reads a checkout's change";
-/// The brief's piece of the progress bar is as wide as a change of this many lines.
-pub(super) const BRIEF_SIZE: u32 = 20;
 /// Said when Review finds no checkout to show.
 pub(crate) const NO_CHECKOUT: &str = "No checkout on show: open one from Repos or ⌘P, then Review";
 
@@ -224,21 +222,14 @@ impl Model {
         let page = |(row, entry)| {
             let at = match entry {
                 Entry::Brief => {
-                    let done = self.review_brief_done(pane);
-                    return Some(Page { row, pick: Pick::Brief, size: BRIEF_SIZE, done, seen: Vec::new() });
+                    return Some(Page::brief(row, self.review_brief_done(pane)));
                 }
                 Entry::File { at, .. } => at,
                 _ => return None,
             };
             let file = files.get(at)?;
             let seen = review.seen.get(&file.path).filter(|seen| seen.of == file.seen);
-            Some(Page {
-                row,
-                pick: Pick::File(file.path.clone()),
-                size: file.added.saturating_add(file.removed).max(1),
-                done: done.contains(&file.path),
-                seen: seen.map(Seen::whole).unwrap_or_default(),
-            })
+            Some(Page::file(row, file, done.contains(&file.path), seen))
         };
         review.rows().into_iter().enumerate().filter_map(page).collect()
     }

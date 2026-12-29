@@ -26288,9 +26288,6 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     });
     assert!(city["on"] == "rail" && panes(&otto) == before, "the map is drawn, no pane is taken");
     let drawn = |id: &str| otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id));
-    review("its change seen, at rest", &|r| {
-        r["seen"].as_array().is_some_and(|seen| !seen.is_empty() && seen.iter().all(|seen| *seen == true))
-    });
     drawn("side-rail:piece-0");
     // The click gave it the keyboard: vim's keys move its caret, V picks lines and gm comments on them.
     let diff = |s: &Value| {
@@ -26299,6 +26296,15 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     };
     let first = review("the keyboard there", &|r| r["keys"] == true);
     assert!(first["on"] == "rail");
+    // Longer than the view: seen once each part of it was on show at rest.
+    otto.wait_for("its change seen", |o| {
+        for keys in ["g g", "shift-g"] {
+            o.user_key(keys);
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        let seen = o.call(json!({"cmd": "state"}))["rail_review"]["seen"].clone();
+        seen.as_array().is_some_and(|seen| !seen.is_empty() && seen.iter().all(|seen| *seen == true)).then_some(())
+    });
     let reply = otto.user_key("g g 2 j shift-v 3 j");
     let picked = diff(&reply)["select"].clone();
     assert_eq!(picked[1].as_u64().unwrap() - picked[0].as_u64().unwrap(), 3, "{picked}");
