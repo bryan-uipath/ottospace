@@ -8,10 +8,13 @@ use std::hash::{Hash, Hasher};
 use serde::{Deserialize, Serialize};
 
 use super::city::{At, Hunk};
+use super::review::BRIEF_SIZE;
 use super::{Effect, Kind, Model, Pane, PaneId};
 use crate::changes::{Area, Done, Tree, tree};
 use crate::marks::MarkInput;
-use crate::review::{BRIEF, BRIEF_NAME, Base, File, Listing, MAX_FILES, UNCOMMITTED, generated, order};
+use crate::review::{
+    BRIEF, BRIEF_NAME, Base, File, Listing, MAX_FILES, Page as Sheet, Pick, Seen, UNCOMMITTED, generated, order,
+};
 use crate::viewer::{Read, Viewer};
 
 /// The viewer that shows the diff there.
@@ -149,6 +152,8 @@ pub(super) struct Reading {
     pub(super) commit: Option<(String, String)>,
     pub(super) commits_shut: bool,
     pub(super) rows: super::rail_rows::Rows,
+    /// What was on show of each diff opened, by what its tick would be.
+    seen: HashMap<Done, Seen>,
     /// The pull requests whose commits are folded, each with its checkout; none: those of none.
     pub(super) prs_shut: BTreeSet<(String, Option<u32>)>,
 }
@@ -171,6 +176,7 @@ impl Default for Reading {
             commit: None,
             commits_shut: false,
             rows: Default::default(),
+            seen: HashMap::new(),
             prs_shut: BTreeSet::new(),
         }
     }
@@ -558,6 +564,46 @@ impl Model {
             return self.brief_tick(&open.root).filter(|_| drawn);
         }
         Some((open.root.clone(), open.area, open.path.clone(), open.seen.clone()?))
+    }
+
+    /// Its view was still for a moment: the changed rows on show in it were seen. One strip's commits alone: not the
+    /// file's.
+    pub(super) fn rail_rested(&mut self) {
+        let whole = self.rail_open().is_some_and(|open| !open.brief && open.pinned.is_none());
+        let Some((tick, view)) = self.rail_shown_tick().filter(|_| whole).zip(self.viewer(RAIL)) else { return };
+        let (changes, rows) = (view.changes(), view.rows_shown());
+        self.side_rail.reading.seen.entry(tick.clone()).or_default().rest(tick.3, changes, rows);
+    }
+
+    /// Each change of the open diff, whether it was on show.
+    pub fn rail_seen_changes(&self) -> Vec<bool> {
+        let changes = self.viewer(RAIL).map(Viewer::changes).unwrap_or_default();
+        let seen = self.rail_shown_tick().and_then(|tick| self.side_rail.reading.seen.get(&tick));
+        seen.filter(|seen| seen.changes == changes).map_or(vec![false; changes.len()], Seen::whole)
+    }
+
+    /// What there is to read, as listed: the description, then each file (`row`, its place in `rail_files`) and whether
+    /// it is of what is not committed. Generated files only while they are open.
+    pub fn rail_pages(&self) -> Vec<(bool, Sheet)> {
+        let Some((root, files)) = self.rail_change() else { return Vec::new() };
+        let brief = self.rail_brief().map(|_| {
+            let done = self.brief_done(root);
+            (false, Sheet { row: 0, pick: Pick::Brief, size: BRIEF_SIZE, done, seen: Vec::new() })
+        });
+        let page = |at: usize| {
+            let (area, file) = files[at];
+            let local = area == Area::Uncommitted;
+            let tick = Self::rail_tick(root, area, file);
+            let page = Sheet {
+                row: at,
+                pick: Pick::File(file.path.clone()),
+                size: file.added.saturating_add(file.removed).max(1),
+                done: self.done.contains(&tick),
+                seen: self.side_rail.reading.seen.get(&tick).map(Seen::whole).unwrap_or_default(),
+            };
+            (!generated(&file.path) || !self.rail_shut(root, local, GENERATED)).then_some((local, page))
+        };
+        brief.into_iter().chain(self.rail_order(&files).into_iter().filter_map(page)).collect()
     }
 
     /// The same, while its rows are the change as listed now: moved since, they are read again first.
@@ -1947,6 +1993,41 @@ mod tests {
         step(&mut m, made());
         let dirs = |m: &Model| m.rail_lines().iter().filter(|l| matches!(l, Line::File { dir: true, .. })).count();
         assert_eq!(dirs(&m), 2);
+    }
+
+    /// A change is seen once each row of it was on show at rest; another file and back, it still is; the file's change
+    /// another's, it is not.
+    #[test]
+    fn the_changes_on_show_in_the_diff_are_seen() {
+        let mut m = reading();
+        listed(&mut m, vec![file("a.rs"), file("b.rs"), file("Cargo.lock")]);
+        let rest = |m: &mut Model, top| {
+            m.update(Action::ViewerScrolled { pane: RAIL, top, most: 90, page: 10 }.sent_by(Origin::System));
+            m.update(Action::ViewerRested { pane: RAIL }.sent_by(Origin::System));
+        };
+        let show = |m: &mut Model, path: &str| {
+            open(m, path);
+            let of = m.rail_reads().unwrap();
+            read(m, of, diff(90));
+            m.update(Action::DiffFold { pane: RAIL, at: None }.sent_by(Origin::User));
+        };
+        show(&mut m, "a.rs");
+        assert_eq!(m.rail_seen_changes(), [false]);
+        let row = m.viewer(RAIL).unwrap().insets.clone();
+        let at = (0..90).find(|at| row.at(*at) == crate::insets::Shown::Line(40)).unwrap();
+        rest(&mut m, at - 9);
+        assert_eq!(m.rail_seen_changes(), [false], "its last row is under the view");
+        rest(&mut m, at - 5);
+        assert_eq!(m.rail_seen_changes(), [true]);
+        show(&mut m, "b.rs");
+        assert_eq!(m.rail_seen_changes(), [false]);
+        let pages =
+            |m: &Model| m.rail_pages().into_iter().map(|(_, p)| (p.name().to_string(), p.seen())).collect::<Vec<_>>();
+        assert_eq!(pages(&m), [("a.rs".into(), 1), ("b.rs".into(), 0)], "none folded away");
+        show(&mut m, "a.rs");
+        assert_eq!(m.rail_seen_changes(), [true]);
+        listed(&mut m, vec![File { seen: "2".into(), ..file("a.rs") }]);
+        assert_eq!(pages(&m), [("a.rs".into(), 0)]);
     }
 
     /// Space on a row of the files: it alone, or its whole folder; again, no longer.

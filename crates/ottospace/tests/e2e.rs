@@ -26287,6 +26287,11 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
             == (&json!("map"), &json!("src/a.rs"), &json!("diff"), &json!(true))
     });
     assert!(city["on"] == "rail" && panes(&otto) == before, "the map is drawn, no pane is taken");
+    let drawn = |id: &str| otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id));
+    review("its change seen, at rest", &|r| {
+        r["seen"].as_array().is_some_and(|seen| !seen.is_empty() && seen.iter().all(|seen| *seen == true))
+    });
+    drawn("side-rail:piece-0");
     // The click gave it the keyboard: vim's keys move its caret, V picks lines and gm comments on them.
     let diff = |s: &Value| {
         let views = s["state"]["viewers"].as_object().unwrap().clone();

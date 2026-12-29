@@ -840,6 +840,14 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// `rows` were on show at rest, the file as `of` and its changes `changes`: others than before, from none seen.
+    pub(crate) fn rest(&mut self, of: String, changes: Vec<[u32; 2]>, rows: Vec<u32>) {
+        if self.of != of || self.changes != changes {
+            *self = Seen { of, changes, rows: Default::default() };
+        }
+        self.rows.extend(rows);
+    }
+
     /// Which changes were on show, every row of each, in one view or over several.
     pub fn whole(&self) -> Vec<bool> {
         let all = |[first, last]: &[u32; 2]| self.rows.range(first..=last).count() as u32 == last - first + 1;

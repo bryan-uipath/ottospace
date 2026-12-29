@@ -592,6 +592,18 @@ impl Viewer {
         hunks.iter().zip(ends).map(|(first, last)| [*first, *last]).collect()
     }
 
+    /// A diff's rows on show.
+    pub(crate) fn rows_shown(&self) -> Vec<u32> {
+        use crate::insets::Shown;
+        let row = |at| match self.insets.at(at) {
+            Shown::Line(row) => row..row + 1,
+            // Moved code folded: its one row says all of it.
+            Shown::Fold { first, last } => first..last + 1,
+            Shown::Wrap { .. } | Shown::Inset { .. } => 0..0,
+        };
+        (self.top..self.top.saturating_add(self.page)).flat_map(row).collect()
+    }
+
     /// Its lines can be picked to comment on: a diff's rows, or a file's lines not drawn as markdown.
     pub fn selectable(&self) -> bool {
         self.shows != Shows::Markdown && matches!(self.read, Read::Diff { .. } | Read::Shown { .. })

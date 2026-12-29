@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{AnyElement, Context, ElementId, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list};
 use ottospace_core::model::city::At;
+use ottospace_core::model::rail_review::RAIL;
 use ottospace_core::model::tour::Touring;
 use ottospace_core::review::{self, BRIEF_NAME, Entry, File, LAST_COMMIT, Listing, Page, commit_id, parse_change};
 use ottospace_core::{Action, Origin, PaneId, theme};
@@ -48,6 +49,24 @@ const MARKS_WIDTH: f32 = 110.;
 /// A bar filled to `share` of it.
 fn filled(share: f32, colour: theme::Token) -> gpui::Div {
     div().h_full().w(gpui::relative(share)).rounded_full().bg(rgb(colour))
+}
+
+/// What Space does in a review's diff, `next` the page after it; all read: what the `tour` does.
+fn space_hint(done: bool, next: Option<&str>, unseen: usize, tour: Option<&str>) -> String {
+    let next = next.map(file_name);
+    if done {
+        return match next {
+            Some(next) => format!("space goes on to {next}"),
+            None => std::iter::once("all read").chain(tour).collect::<Vec<_>>().join(" · "),
+        };
+    }
+    let next = next.map(|next| format!(", on to {next}")).unwrap_or_default();
+    let unseen = match unseen {
+        0 => String::new(),
+        1 => " · 1 change not seen yet".into(),
+        n => format!(" · {n} changes not seen yet"),
+    };
+    format!("space marks it read{next}{unseen}")
 }
 
 pub struct Job {
@@ -308,21 +327,35 @@ impl Workspace {
         true
     }
 
-    /// How far review `id` is: each file a piece as wide as its change is long, full once read, else
-    /// as far as its changes were seen; a click opens it. No room for each: one bar.
+    /// How far review `id` is (`progress_bar`).
     fn review_progress(&self, id: PaneId, pages: &[Page], shown: Option<usize>, cx: &Context<Self>) -> gpui::Div {
-        let bar =
-            div().flex_none().h(px(if pages.is_empty() { 1. } else { 8. })).px_2().flex().items_center().gap(px(2.));
-        let bar = bar.border_b_1().border_color(rgb(theme::BORDER));
         let width = self.frames.get(&id).map_or(0., |frame| f32::from(frame.get().size.width));
+        let piece = |page: &Page| (format!("review-piece:{id}:{}", page.row), shown == Some(page.row));
+        self.progress_bar(width, pages.iter(), piece, cx, move |this, page, window, cx| {
+            this.dispatch(Action::ReviewClick { pane: id, row: page.row }, this.input, window, cx);
+        })
+    }
+
+    /// How far a review is: each page a piece as wide as its change is long, full once read, else as far as its
+    /// changes were seen; a click opens it. No room for each: one bar. `piece`: its control, and whether it is open.
+    pub(crate) fn progress_bar<'a>(
+        &self,
+        width: f32,
+        pages: impl ExactSizeIterator<Item = &'a Page> + Clone,
+        piece: impl Fn(&Page) -> (String, bool),
+        cx: &Context<Self>,
+        open: impl Fn(&mut Self, &Page, &mut Window, &mut Context<Self>) + Clone + 'static,
+    ) -> gpui::Div {
+        let bar =
+            div().flex_none().h(px(if pages.len() == 0 { 1. } else { 8. })).px_2().flex().items_center().gap(px(2.));
+        let bar = bar.border_b_1().border_color(rgb(theme::BORDER));
         if pages.len() as f32 * PIECE + 16. > width {
-            let share = pages.iter().filter(|page| page.done).count() as f32 / pages.len() as f32;
+            let share = pages.clone().filter(|page| page.done).count() as f32 / pages.len() as f32;
             let whole = div().w_full().h(px(3.)).rounded_full().bg(rgb(theme::SELECTED));
             return bar.child(whole.child(filled(share, theme::PRIMARY)));
         }
-        bar.children(pages.iter().map(|page| {
-            let row = page.row;
-            let control = format!("review-piece:{id}:{row}");
+        bar.children(pages.map(|page| {
+            let (control, at) = piece(page);
             let (share, colour) = match page.done {
                 true => (1., theme::PRIMARY),
                 false => (page.seen() as f32 / page.seen.len().max(1) as f32, theme::MUTED),
@@ -340,13 +373,13 @@ impl Workspace {
                     move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(name.clone())))
                 })
                 .child(self.controls.mark(control))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(Action::ReviewClick { pane: id, row }, this.input, window, cx);
+                .on_click(cx.listener({
+                    let (page, open) = (page.clone(), open.clone());
+                    move |this, _, window, cx| open(this, &page, window, cx)
                 }));
             // As wide as it is long, by the square root: one long file leaves the rest to be seen.
             piece.style().flex_grow = Some((page.size as f32).sqrt());
             piece.style().flex_basis = Some(px(0.).into());
-            let at = shown == Some(row);
             piece.child(
                 div()
                     .w_full()
@@ -373,7 +406,6 @@ impl Workspace {
     /// lit once seen (`Model::viewer_rested`); a click goes to one.
     pub(crate) fn review_meter(&self, id: PaneId, cx: &Context<Self>) -> Option<gpui::Div> {
         let (list, page, _) = self.model.review_page(id)?;
-        let changes = self.model.viewer(id)?.changes().len();
         let row = page.row;
         let tick = done_box(("review-read", id as usize), page.done)
             .relative()
@@ -383,11 +415,16 @@ impl Workspace {
                 this.dispatch(Action::ReviewDone { pane: list, row }, this.input, window, cx);
             }));
         let meter = div().flex().flex_none().items_center().gap(px(6.)).child(tick);
+        Some(meter.children(self.change_marks(id, &page.seen, cx)))
+    }
+
+    /// Diff `id`'s changes, a mark each, lit once `seen`; a click goes to one. None without a change.
+    pub(crate) fn change_marks(&self, id: PaneId, seen: &[bool], cx: &Context<Self>) -> Option<gpui::Div> {
+        let changes = self.model.viewer(id)?.changes().len();
         if changes == 0 {
-            return Some(meter);
+            return None;
         }
-        let seen = page.seen();
-        let lit = |n: usize| page.seen.get(n).copied().unwrap_or_default();
+        let lit = |n: usize| seen.get(n).copied().unwrap_or_default();
         let (marks, each) = self.meter_marks(id);
         let marks = div().flex().flex_none().children((0..marks).map(|n| {
             let control = format!("diff-change:{id}:{n}");
@@ -405,18 +442,26 @@ impl Workspace {
                     this.dispatch(Action::DiffChange { pane: id, n }, this.input, window, cx);
                 }))
         }));
+        let seen = seen.iter().filter(|seen| **seen).count();
         let tip = gpui::SharedString::from(format!("{seen} of {changes} changes seen"));
         let count = div()
             .id(("review-seen", id as usize))
             .text_color(rgb(theme::MUTED))
             .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone()))))
             .child(format!("{seen}/{changes}"));
-        Some(meter.child(marks).child(count))
+        Some(div().flex().flex_none().items_center().gap(px(6.)).child(marks).child(count))
     }
 
     /// What Space does in the focused diff of a review, for the status bar.
     pub(crate) fn review_hint(&self) -> Option<String> {
         let id = self.model.keyboard_viewer()?;
+        if id == RAIL {
+            self.model.rail_diff()?;
+            let next = self.model.rail_next().map(|(_, path)| path);
+            let seen = self.model.rail_seen_changes();
+            let unseen = seen.iter().filter(|seen| !**seen).count();
+            return Some(space_hint(self.model.rail_shown_done(), next, unseen, None));
+        }
         let (list, page, next) = self.model.review_page(id)?;
         let tour = match self.model.review(list)?.tour.touring() {
             Touring::At(at, of) => {
@@ -427,20 +472,8 @@ impl Workspace {
             Touring::Asked => "the tour is on its way".into(),
             Touring::Ready(n) => format!("gt takes the tour, {n} stop{}", if n == 1 { "" } else { "s" }),
         };
-        let to = next.map(|next| file_name(next.name()).to_string());
-        Some(match (page.done, to) {
-            (true, None) => format!("all read · {tour}"),
-            (true, Some(to)) => format!("space goes on to {to}"),
-            (false, to) => {
-                let to = to.map(|to| format!(", on to {to}")).unwrap_or_default();
-                let unseen = match page.seen.len() - page.seen() {
-                    0 => String::new(),
-                    1 => " · 1 change not seen yet".into(),
-                    n => format!(" · {n} changes not seen yet"),
-                };
-                format!("space marks it read{to}{unseen}")
-            }
-        })
+        let next = next.as_ref().map(Page::name);
+        Some(space_hint(page.done, next, page.seen.len() - page.seen(), Some(&tour)))
     }
 
     /// The tour of review `id`: a click asks the agent for it, starts it, or goes on to its next stop.

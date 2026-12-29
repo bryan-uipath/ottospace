@@ -15,7 +15,7 @@ use ottospace_core::model::rail_commits::CommitLine;
 use ottospace_core::model::rail_review::{Line, Page, RAIL, Reads, Step};
 use ottospace_core::model::side_rail::{Act, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
-use ottospace_core::review::{File, Listing, Status};
+use ottospace_core::review::{File, Listing, Page as Sheet, Pick, Status};
 use ottospace_core::viewer::{Read, Viewer};
 use ottospace_core::{Action, Origin, theme};
 
@@ -329,6 +329,7 @@ impl Workspace {
                 "arcs": self.city_arcs_drawn(),
             })),
             "diff": view.map(|view| &view.read),
+            "seen": self.model.rail_seen_changes(),
             "keys": self.model.rail_keys(),
             "row": self.model.rail_row(&self.model.rail_lines()),
             "stack": self.model.empty_folder(At::Rail).map(|root| self.stack_json(root, At::Rail)),
@@ -455,6 +456,7 @@ impl Workspace {
         let places = self.rail_places_view(theme::RAISED, cx);
         let links = if places.is_none() { self.rail_links_view(cx) } else { None };
         let counts = (places.is_none() && links.is_none()).then(|| self.rail_counts(dir, &files, cx));
+        let progress = counts.is_some().then(|| self.rail_progress(cx)).flatten();
         let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
         let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
@@ -466,6 +468,7 @@ impl Workspace {
             .child(self.rail_head(dir, page, cx))
             .children(strip)
             .children(counts)
+            .children(progress)
             .child(list)
             .children(commits);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
@@ -544,6 +547,33 @@ impl Workspace {
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center().gap_2();
         let line = line.text_xs().text_color(rgb(theme::MUTED)).child(cut_text(says).flex_1());
         line.children(self.rail_pr_mark(dir, cx))
+    }
+
+    /// How far the change is read, over its files (`progress_bar`).
+    fn rail_progress(&self, cx: &Context<Self>) -> Option<gpui::Div> {
+        let pages = self.model.rail_pages();
+        if pages.is_empty() {
+            return None;
+        }
+        let (brief, local) = (self.model.rail_brief_shown(), self.model.rail_is_local());
+        let open = self.model.rail_diff().map(|(path, _)| path);
+        // What is not committed comes first in `rail_files`.
+        let locals = pages.iter().filter(|(local, _)| *local).map(|(_, page)| page.row + 1).max().unwrap_or(0);
+        let piece = move |page: &Sheet| match page.pick {
+            Pick::File(_) => {
+                let at = !brief && open == Some(page.name()) && local == (page.row < locals);
+                (format!("side-rail:piece-{}", page.row), at)
+            }
+            _ => ("side-rail:piece-brief".into(), brief),
+        };
+        let bar =
+            self.progress_bar(COLUMN, pages.iter().map(|(_, page)| page), piece, cx, move |this, page, window, cx| {
+                match &page.pick {
+                    Pick::File(path) => this.rail_file(path.clone(), page.row < locals, window, cx),
+                    _ => this.rail_brief(window, cx),
+                }
+            });
+        Some(bar)
     }
 
     /// The pull request that shows and how its checks do, `#684 failing`: its card on hover, a click opens it.
@@ -756,6 +786,7 @@ impl Workspace {
             .children(self.model.rail_is_local().then(|| count("uncommitted".into(), theme::MUTED)))
             .children(self.model.rail_commit().map(|commit| count(commit.id[..7].to_string(), theme::MUTED)))
             .children(lines)
+            .children(self.change_marks(RAIL, &self.model.rail_seen_changes(), cx).map(|marks| marks.text_xs()))
             .child(tick);
         // Its rows, threads' buttons and foot too; the file before's the same, so nothing shifts.
         let inset =
