@@ -477,6 +477,10 @@ impl Gen<'_> {
                 ListRow::Agent(self.rng.pick(&keys)).into()
             }
             0 => ListRow::Task(self.task()).into(),
+            8 if self.rng.coin() => {
+                let apps: Vec<String> = self.m.applets.listed.iter().map(|app| app.id.clone()).collect();
+                ListRow::Applet(self.one_of(&apps, |_| "made-up".into())).into()
+            }
             8 => MenuOf::Link(
                 crate::links::Target::Web("https://example.com/a".into()),
                 self.rng.one_in(2).then(|| self.pane()),
@@ -6377,6 +6381,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
+            None if let Some(id) = &confirm.applet => m.applets.owns(id),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
@@ -10584,6 +10589,13 @@ impl Run {
                 // A routine's file to the Trash: only the user's yes to "Delete this routine?".
                 Effect::TrashRoutine { .. } => {
                     ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed a routine")
+                }
+                // An app's: only the user's yes to "Delete this app?", no pane of it left to write its data.
+                Effect::AppletTrash { id } => {
+                    ensure!(user && matches!(action, Action::QuitConfirm), "{origin:?}'s {action:?} trashed an app");
+                    let page = crate::model::web::Page::App { id: id.clone() };
+                    let open = m.panes.iter().any(|p| matches!(&p.kind, Kind::Page { page: of } if *of == page));
+                    ensure!(!open, "app {id} is trashed with a pane open");
                 }
                 Effect::Clone { remote, staging, dest, .. } => {
                     ensure!(user && matches!(action, Action::CloneChoose { .. }), "{origin:?}'s {action:?} cloned");

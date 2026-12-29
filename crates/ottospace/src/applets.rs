@@ -65,6 +65,12 @@ impl Place {
     }
 }
 
+/// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
+enum Work {
+    Ask(PaneId, PathBuf, Ask),
+    Then(Box<dyn FnOnce() + Send>),
+}
+
 /// The reader thread, the one that answers pages, and which pages said they drew.
 pub struct Reader {
     asks: Sender<Of>,
@@ -74,7 +80,7 @@ pub struct Reader {
     places: HashMap<String, Place>,
     last: Option<u64>,
     open: bool,
-    calls: Sender<(PaneId, PathBuf, Ask)>,
+    calls: Sender<Work>,
     answers: Receiver<(PaneId, String)>,
     ready: BTreeSet<PaneId>,
     designs: design::Designs,
@@ -111,11 +117,18 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        let (calls, called) = channel::<(PaneId, PathBuf, Ask)>();
+        let (calls, called) = channel::<Work>();
         let (answer, answers) = channel();
         // One at a time, in the order asked: a get after a set reads it.
         std::thread::spawn(move || {
-            while let Ok((pane, dir, ask)) = called.recv() {
+            while let Ok(work) = called.recv() {
+                let (pane, dir, ask) = match work {
+                    Work::Ask(pane, dir, ask) => (pane, dir, ask),
+                    Work::Then(then) => {
+                        then();
+                        continue;
+                    }
+                };
                 let script = script(&ask, ask.call.clone().and_then(|call| answered(&dir, call)));
                 if answer.send((pane, script)).is_err() {
                     return;
@@ -279,6 +292,34 @@ impl Workspace {
         .detach();
     }
 
+    /// `Effect::AppletTrash`: what it keeps, its draft, then its folder, to the Trash: one that stays leaves it listed,
+    /// to try again. After what Design's thread and then the pages' were given before: a save would make its folder again.
+    pub(crate) fn applet_trash(&mut self, id: &str, window: &gpui::Window, cx: &mut Context<Self>) {
+        let Some(place) = Place::own(id) else { return };
+        let there = |dir: &PathBuf| dir.symlink_metadata().is_ok();
+        let dirs = [Some(place.data), config::applet_draft(id), Some(place.dir)];
+        let (done, moved) = channel();
+        let trash = move || {
+            let moved = dirs.into_iter().flatten().filter(there).try_for_each(|dir| crate::projects::trash(&dir));
+            let _ = done.send(moved.is_ok());
+        };
+        let calls = self.applets.calls.clone();
+        self.applets.designs.after(move || drop(calls.send(Work::Then(Box::new(trash)))));
+        let moved = cx.background_executor().spawn(async move { moved.recv().unwrap_or(false) });
+        cx.spawn_in(window, async move |this, cx| {
+            let moved = moved.await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                if !moved {
+                    // No path in the toast: its words reach socket replies.
+                    this.broke("Couldn't move the app to the Trash".into());
+                }
+                this.applets_read();
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// The apps folders are read again now.
     fn applets_read(&self) {
         if let Some(of) = &self.applets.of {
@@ -368,7 +409,7 @@ impl Workspace {
                 _ => {}
             }
             if let Some(place) = self.applet_place(&id) {
-                let _ = self.applets.calls.send((pane, place.data, ask));
+                let _ = self.applets.calls.send(Work::Ask(pane, place.data, ask));
             }
         }
         for (pane, script) in self.applets.answers.try_iter() {

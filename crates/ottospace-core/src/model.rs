@@ -261,6 +261,10 @@ pub struct Confirm {
     /// the Trash. In the state as `true`: its name is the user's.
     #[serde(serialize_with = "named")]
     pub note: Option<String>,
+    /// Not the quit question: "Delete this app?" for the user's own of this id: yes moves it to the Trash. In the
+    /// state as `true`: its id is made from its name.
+    #[serde(serialize_with = "named")]
+    pub applet: Option<String>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -331,7 +335,7 @@ impl Confirm {
             _ if self.done.is_some() => ("Cancel", "Done, close workspace"),
             _ if self.delete.is_some() => ("Keep it", "Delete worktree"),
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
-            _ if self.routine.is_some() || self.note.is_some() => ("Keep it", "Move to Trash"),
+            _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
@@ -377,6 +381,9 @@ impl Confirm {
         if self.note.is_some() {
             return "Delete it from your notes?".into();
         }
+        if self.applet.is_some() {
+            return "Delete this app?".into();
+        }
         match &self.reviews()[..] {
             [] => {}
             [one] => return format!("Submit review to PR #{}?", one.of.number),
@@ -395,6 +402,7 @@ impl Confirm {
             || self.discard.is_some()
             || self.routine.is_some()
             || self.note.is_some()
+            || self.applet.is_some()
     }
 
     /// Its yes cannot be taken back, or others see it at once: ⌘↵, never ↵ alone, answers it.
@@ -6624,6 +6632,10 @@ pub enum Effect {
     TrashRoutine {
         file: String,
     },
+    /// Move this app of the user's to the Trash, with what it keeps and its draft (their Delete app…).
+    AppletTrash {
+        id: String,
+    },
     /// Clone `remote` of `provider` into `staging` (`clone::staging`: a crashed run's is removed
     /// first), then rename it to `dest` (`<clone_dir>/<name>`), never over anything there; then
     /// send `CloneDone`. `make_dir`: `clone_dir` may be made first.
@@ -11159,6 +11171,8 @@ impl Model {
                 None if confirm.routine.is_some() => routine_listed,
                 // "Delete it?" goes once it is not listed.
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
+                // "Delete this app?" too.
+                None if let Some(id) = &confirm.applet => self.applets.owns(id),
                 None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
@@ -13153,6 +13167,11 @@ impl Model {
             Action::QuitConfirm if let Some(path) = self.confirm.as_ref().and_then(|c| c.note.clone()) => {
                 self.confirm = None;
                 self.note_trash(path, effects);
+            }
+            // Yes to "Delete this app?": its panes close, its files go to the Trash.
+            Action::QuitConfirm if let Some(id) = self.confirm.as_ref().and_then(|c| c.applet.clone()) => {
+                self.confirm = None;
+                self.applet_trash(id, effects);
             }
             // Yes to "Submit review?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
