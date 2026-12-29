@@ -477,8 +477,7 @@ impl Access {
     pub fn words(self) -> &'static str {
         match self {
             Access::Ask => "asks first",
-            Access::Auto => "auto",
-            Access::Full => "full access",
+            other => other.label(),
         }
     }
 }

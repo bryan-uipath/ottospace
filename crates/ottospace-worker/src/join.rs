@@ -149,10 +149,18 @@ pub(crate) fn raise(home: &Home, edit: impl FnOnce(&mut BTreeMap<String, bool>))
     let mut policy = control::current(home)?;
     let (rev, was) = (policy.rev, policy.raises.clone());
     edit(&mut policy.raises);
-    if policy.raises == was {
+    let raises = policy.raises.clone();
+    if raises == was {
         return Ok(());
     }
-    control::replace(home, policy, Some(rev)).map(drop)
+    control::replace(home, policy, Some(rev))?;
+    // An older worker, running until it is started again next, saves what it knows alone.
+    let mut kept = home.policy()?;
+    if kept.raises != raises {
+        kept.raises = raises;
+        home.save_policy(&kept)?;
+    }
+    Ok(())
 }
 
 /// This user's repositories added to the policy.

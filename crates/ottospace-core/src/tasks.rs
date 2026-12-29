@@ -1796,12 +1796,16 @@ impl Tasks {
 
 /// `Task::access` as its file has it: `ask`, or nothing. More would be an agent's to write; read back, *auto* asks and
 /// *full access* is its runner's level: never more than was picked.
-mod stricter {
+pub(crate) mod stricter {
     use super::*;
     use crate::workers::Access;
 
+    pub fn kept(access: Option<Access>) -> Option<Access> {
+        access.filter(|a| *a != Access::Full).map(|_| Access::Ask)
+    }
+
     pub fn none(access: &Option<Access>) -> bool {
-        !matches!(access, Some(Access::Ask | Access::Auto))
+        kept(*access).is_none()
     }
 
     pub fn serialize<S: serde::Serializer>(_: &Option<Access>, to: S) -> Result<S::Ok, S::Error> {

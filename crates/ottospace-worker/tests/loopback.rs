@@ -869,6 +869,16 @@ fn a_job_has_a_level_of_its_own_where_let() {
     drop(conn);
     let mut conn = w.accept();
     conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j2"), 10);
+    // Its runner's default lowered stops one given as much for itself, though this main may still give more.
+    assert!(tasks(&w, "on") && w.command(&["access", "full", "claude"]).output().unwrap().status.success());
+    drop(conn);
+    let mut conn = w.accept();
+    conn.send(&start("j4", Some("full"), 5));
+    conn.until(done, 10);
+    assert!(w.command(&["access", "ask", "claude"]).output().unwrap().status.success());
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j4"), 10);
 }
 
 /// Codex runs on the worker's own sign-in and an empty config, its thread held to its level: each file of a

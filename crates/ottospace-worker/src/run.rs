@@ -35,7 +35,7 @@ use ottospace_worker_core::Origin;
 use ottospace_worker_core::approvals::{self, Approvals, Pending, Who};
 use ottospace_worker_core::jobs::{Bind, Job, Jobs, Record, Spec, Start, State};
 use ottospace_worker_core::lease::{Due, Lease};
-use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why, main_id};
+use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why};
 
 use crate::control::{self, Reply, Req};
 use crate::convert::{self, Carried};
@@ -164,8 +164,8 @@ struct Shared {
     keys: Keypair,
     mains: BTreeMap<Key, home::Main>,
     hello: Hello,
-    /// `Policy::raises`, for each main's own `Hello`.
-    raises: BTreeMap<String, bool>,
+    /// The one in force: whose main may raise a job (`Hello.raises`).
+    policy: Policy,
     /// Mains that refused `REFUSALS` dials in a row (`Failed::Refused`), with the pairing they
     /// refused: shown "pair again" while it is still theirs.
     refused: BTreeMap<Key, Key>,
@@ -291,8 +291,14 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         raises: false,
     };
     let dialing = mains.keys().copied().collect();
-    let shared =
-        Arc::new(Mutex::new(Shared { keys, mains, hello, raises: BTreeMap::new(), refused: BTreeMap::new(), dialing }));
+    let shared = Arc::new(Mutex::new(Shared {
+        keys,
+        mains,
+        hello,
+        policy: Policy::default(),
+        refused: BTreeMap::new(),
+        dialing,
+    }));
     let mut w = Worker::new(home, shared.clone(), policy, (journal, jobs), lifeline, crate::screen::locked, tx.clone());
     w.hello_changed();
     w.recover();
@@ -409,7 +415,7 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
     loop {
         let Some((keys, entry, hello)) = ({
             let mut s = lock(shared);
-            let raises = s.raises.get(&main_id(&main)) == Some(&true);
+            let raises = s.policy.raised(Origin::Main(main));
             let hello = || Hello { raises, ..s.hello.clone() };
             let found = s.mains.get(&main).map(|m| (s.keys.clone(), m.clone(), hello()));
             if found.is_none() {
@@ -1899,7 +1905,7 @@ impl Worker<'_> {
         let mut s = lock(&self.shared);
         s.hello.aliases = self.policy.folders.iter().map(|f| f.alias.clone()).collect();
         s.hello.access = self.policy.access.iter().map(|(r, a)| (r.clone(), a.id().to_string())).collect();
-        s.raises = self.policy.raises.clone();
+        s.policy = self.policy.clone();
         // An older main knows this alone, and one runner.
         s.hello.full = self.policy.level("claude") == Access::Full;
         s.hello.apps = self.policy.apps.clone();
@@ -2087,8 +2093,12 @@ impl Worker<'_> {
             .jobs
             .running()
             .filter(|j| {
-                let level = of_job(was, j).level(&j.spec.runner);
-                of_job(&self.policy, j).level(&j.spec.runner) < level
+                let runner = &j.spec.runner;
+                let level = of_job(was, j).level(runner);
+                // Its runner's default lowered: a level of its own picked before that goes with it.
+                let lowered = self.policy.level(runner) < was.level(runner) && self.policy.level(runner) < level;
+                lowered
+                    || of_job(&self.policy, j).level(runner) < level
                     || (level != Access::Ask && shut(j))
                     || self.policy.folder(&j.spec.alias).is_none_or(|f| f.path != j.path)
             })
@@ -2235,7 +2245,7 @@ mod tests {
         };
         Arc::new(Mutex::new(Shared {
             keys: Keypair::from_private([7; 32]),
-            raises: BTreeMap::new(),
+            policy: Policy::default(),
             mains: BTreeMap::new(),
             hello,
             refused: BTreeMap::new(),

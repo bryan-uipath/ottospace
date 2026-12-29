@@ -276,9 +276,9 @@ impl Policy {
         if saved_before { Access::Full } else { self.access.get(runner).copied().unwrap_or_default() }
     }
 
-    /// Whether `by`'s user may give a job more than its runner's level.
+    /// Whether `by`'s user may give a job more than its runner's level. With the shell off, as `check` has it: none.
     pub fn raised(&self, by: Origin) -> bool {
-        matches!(by, Origin::Main(main) if self.raises.get(&main_id(&main)) == Some(&true))
+        self.shell != Shell::Off && matches!(by, Origin::Main(main) if self.raises.get(&main_id(&main)) == Some(&true))
     }
 
     /// What a job of `runner` may do unasked, started with `mode`: a level of its own, else its runner's.
@@ -286,9 +286,7 @@ impl Policy {
     pub fn job_level(&self, runner: &str, mode: Option<&str>, by: Origin) -> Option<Access> {
         let had = self.level(runner);
         let Some(mode) = mode else { return Some(had) };
-        // As `check` has it: neither with the shell off.
-        let more = self.raised(by) && self.shell != Shell::Off;
-        Access::named(mode).filter(|a| *a <= had || more)
+        Access::named(mode).filter(|a| *a <= had || self.raised(by))
     }
 
     /// This, as a job of `runner` started with `mode` has it: what it may no longer have, it asks for.
@@ -328,9 +326,10 @@ impl Policy {
         self.full.as_ref().or(self.home.as_ref())
     }
 
-    /// Every runner asks again.
+    /// Every runner asks again, and no job has more.
     pub fn ask_first(&mut self) {
         (self.full, self.home, self.access) = (None, None, BTreeMap::new());
+        self.raises.values_mut().for_each(|on| *on = false);
     }
 
     pub fn decide(&self, request: &Request, origin: Origin, host: Host) -> Decision {
@@ -472,6 +471,18 @@ impl Policy {
         Ok(())
     }
 
+    /// What runs unasked, a line each: what `ask_first` takes back.
+    pub fn given(&self) -> Vec<String> {
+        let runners = ottospace_core::runner::RunnerId::ALL.map(|r| r.name());
+        let given = runners.iter().filter_map(|r| match self.level(r) {
+            Access::Ask => None,
+            Access::Auto if *r == "codex" => Some(format!("{r}: {AUTO_HELD}")),
+            Access::Auto => Some(format!("{r}: {AUTO}")),
+            Access::Full => Some(format!("{r}: {FULL}")),
+        });
+        given.chain(self.raises.values().any(|on| *on).then(|| RAISES.to_string())).collect()
+    }
+
     /// What it allows, a line each: the pairing screen shows them.
     pub fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
@@ -485,15 +496,7 @@ impl Policy {
         if lines.is_empty() {
             lines.push("no folders".into());
         }
-        let runners = ottospace_core::runner::RunnerId::ALL.map(|r| r.name());
-        let given = runners.iter().filter_map(|r| match self.level(r) {
-            Access::Ask => None,
-            Access::Auto if *r == "codex" => Some(format!("{r}: {AUTO_HELD}")),
-            Access::Auto => Some(format!("{r}: {AUTO}")),
-            Access::Full => Some(format!("{r}: {FULL}")),
-        });
-        let given = given.chain(self.raises.values().any(|on| *on).then(|| RAISES.to_string()));
-        lines.splice(0..0, given.collect::<Vec<_>>());
+        lines.splice(0..0, self.given());
         lines.push(
             match self.shell {
                 Shell::Off => "shell: off",
