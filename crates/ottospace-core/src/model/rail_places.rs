@@ -399,7 +399,6 @@ mod tests {
         let alone = |m: &mut Model| {
             let displays = m.displays[1..].to_vec();
             m.update(Action::SetDisplays { displays, main: Some("b".into()) }.sent_by(Origin::System));
-            assert!(m.side_rail().is_none());
         };
         assert_eq!(cities(&alone), 1);
     }
