@@ -174,6 +174,13 @@ impl Machines {
                 Ask::Connect(_) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
             };
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
+            let done = done.map(|mut run| {
+                // The editor may keep what it is started with: its own terminals would lose their colours.
+                if matches!(ask, Ask::Editor(_)) {
+                    run.env_remove("NO_COLOR");
+                }
+                run
+            });
             let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
             let _ = tx.send(News::Done(ask, done));
             ottospace_mac::wake::post();

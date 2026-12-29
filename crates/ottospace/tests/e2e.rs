@@ -41246,8 +41246,8 @@ echo $! > "$D/run"
     otto.click(at(editor, 0.5, 0.5), 1);
     assert!(!vm.0.join("edited").exists(), "a client's click opens none");
     otto.user_click(at(editor, 0.5, 0.5));
-    let edited = || std::fs::read_to_string(vm.0.join("edited")).is_ok_and(|said| said == "a-1\n");
-    otto.wait_for("the editor", |_| edited().then_some(()));
+    otto.wait_for("the editor", |_| (std::fs::read_to_string(vm.0.join("edited")).ok()? == "a-1\n").then_some(()));
+    otto.wait_for("its command ended", |o| (hosts(o)["opening"] == false).then_some(()));
     // Variables: what is copied goes there if it is NAME=value lines, and no state has a value.
     press("host-more:0");
     otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));

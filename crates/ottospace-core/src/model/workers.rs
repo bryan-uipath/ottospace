@@ -117,7 +117,10 @@ impl Model {
                         return;
                     }
                     HostAsk::Editor(host) if self.hosts.opening.take_if(|at| *at == host).is_some() => {
-                        self.hosts.failed = result.err().map(|why| (host, format!("Editor not opened: {why}")));
+                        // Well: what another machine's row says of its own stays.
+                        if let Err(why) = result {
+                            self.hosts.failed = Some((host, format!("Editor not opened: {why}")));
+                        }
                         return;
                     }
                     _ => return,
@@ -696,7 +699,8 @@ impl Model {
             }
             HostAsk::Editor(host) => {
                 let Some(by) = by(&host.provider) else { return };
-                self.hosts.begin(&host);
+                // Nothing on it changes: what a clone there said stays.
+                self.hosts.failed = self.hosts.failed.take().filter(|(of, _)| *of != host);
                 self.hosts.opening = Some(host.clone());
                 effects.push(Effect::HostEditor { host, by });
             }
@@ -2786,11 +2790,21 @@ pub(super) mod tests {
         let Some(Effect::HostEditor { host: on, by }) = done.first() else { panic!("{done:?}") };
         assert_eq!((on, by.editor_argv(&on.id)), (&host, Some(vec!["code".into(), "up".into()])));
         assert!(m.update(open.clone().sent_by(Origin::User)).is_empty(), "one at a time");
-        let failed = Action::HostDone { ask, result: Err("no code here".into()) };
+        let failed = Action::HostDone { ask: ask.clone(), result: Err("no code here".into()) };
         m.update(failed.sent_by(Origin::System));
-        assert_eq!(m.hosts.failed, Some((host, "Editor not opened: no code here".into())));
+        assert_eq!(m.hosts.failed, Some((host.clone(), "Editor not opened: no code here".into())));
         assert_eq!(m.update(open.sent_by(Origin::User)).len(), 1);
-        assert_eq!((m.hosts.failed.is_none(), m.hosts.opening.is_some()), (true, true));
+        assert!(m.hosts.failed.is_none() && m.hosts.opening.is_some());
+        // Neither its end nor the flag off and on again takes what is not its own.
+        let other = Some((HostId { provider: "lab".into(), id: "b".into() }, "Access not changed".to_string()));
+        m.hosts.failed = other.clone();
+        let flag = |on| Action::SetFeatures { features: Features::all().with(Feature::Workers, on) };
+        m.update(flag(false).sent_by(Origin::System));
+        m.update(flag(true).sent_by(Origin::System));
+        assert!(m.hosts.opening.is_some(), "one at a time still");
+        m.hosts.failed = other.clone();
+        m.update(Action::HostDone { ask, result: Ok(()) }.sent_by(Origin::System));
+        assert_eq!((&m.hosts.failed, &m.hosts.opening), (&other, &None));
     }
 
     /// Open terminal: the user's, from its menu, beside what is there, its link up or not; kept over no
