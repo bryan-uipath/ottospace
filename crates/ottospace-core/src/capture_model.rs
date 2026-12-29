@@ -388,6 +388,7 @@ impl Model {
         // The box's draft with nothing in it, not marking up: gone, the box as it was.
         if let Some(bar) = self.capture.take_if(|bar| bar.materials.is_empty() && bar.annotating.is_none()) {
             effects.push(Effect::CaptureDropped { draft: bar.draft, material: None });
+            self.leave(effects); // the box has the keys again, not an app entered meanwhile
         }
         if let Some(bar) = &mut self.capture
             && let Some(n) = bar.annotating

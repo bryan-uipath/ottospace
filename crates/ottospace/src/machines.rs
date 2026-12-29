@@ -6,7 +6,7 @@ use ottospace_core::hosts::{Ask, HostId, Login, Vars, VarsDo};
 use ottospace_core::load::{cores_text, ram_text};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::bytes_text;
-use ottospace_core::workers::{Os, Pairing, Peer, State, Worker};
+use ottospace_core::workers::{Os, Pairing, Peer, State, Worker, WorkerId};
 use ottospace_core::{Action, PaneId, progress, theme};
 use ottospace_worker_core::policy::folds;
 
@@ -59,8 +59,8 @@ fn state_colour(worker: &Worker, now: u64) -> theme::Token {
     }
 }
 
-/// How many cores' dots a machine's row draws side by side: they fit the narrowest sidebar.
-const CORES_WIDE: usize = 24;
+/// How many cores' dots a machine's row draws side by side: they fit the narrowest sidebar beside the CPU's figure.
+const CORES_WIDE: usize = 16;
 
 /// A muted line under a heading: what is there when nothing is.
 fn hint(text: impl Into<SharedString>) -> gpui::AnyElement {
@@ -81,7 +81,7 @@ pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
     }
 }
 
-/// What it is, then its load while up (`Windows PC · x86_64 · CPU 12% of 8 cores · memory 6.4/16 GB · 120 GB free`), or how long its jobs
+/// What it is, then its load while up (`Windows PC · x86_64 · 8 cores · memory 6.4/16 GB · 120 GB free`), or how long its jobs
 /// go on without this Mac.
 fn detail_line(worker: &Worker, now: u64) -> String {
     let os = format!("{} · {}", machine_kind(worker.os), worker.arch);
@@ -104,10 +104,13 @@ fn detail_line(worker: &Worker, now: u64) -> String {
         Some(v) => {
             let battery = if v.on_battery { " · on battery" } else { "" };
             let disk = v.disk.map(|(free, _)| format!(" · {} free", bytes_text(free))).unwrap_or_default();
-            // An older worker says neither its cores nor its memory's size.
-            let cores = if v.cores.is_empty() { String::new() } else { format!(" of {}", cores_text(v.cores.len())) };
+            // An older worker says neither its cores nor its memory's size: its CPU has no line of its own.
+            let cpu = match v.cores.len() {
+                0 => format!("CPU {}%", v.cpu),
+                n => cores_text(n),
+            };
             let memory = v.ram.map_or_else(|| format!("{}%", v.memory), ram_text);
-            format!("{os} · CPU {}%{cores} · memory {memory}{disk}{battery}", v.cpu)
+            format!("{os} · {cpu} · memory {memory}{disk}{battery}")
         }
         None => os,
     }
@@ -670,15 +673,8 @@ impl Workspace {
             (None, false) if hosts.granting.as_ref() == Some(id) => {
                 Some("Changing what agents there may do…".to_string())
             }
-            (None, false) if hosts.cloning.as_ref() == Some(id) => {
-                let mut asked = hosts.clones.iter().map(|r| r.name.as_str());
-                let first = asked.next().unwrap_or("a repository");
-                let next = match asked.collect::<Vec<_>>().join(", ") {
-                    next if next.is_empty() => next,
-                    next => format!(" Next: {next}."),
-                };
-                Some(format!("Cloning {first} there… it can take minutes.{next}"))
-            }
+            // Its rows say it.
+            (None, false) if hosts.cloning.as_ref() == Some(id) => None,
             // Said above.
             (None, false) if signing.is_some() => None,
             (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
@@ -709,7 +705,10 @@ impl Workspace {
             (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
         });
         rows.extend(signs.into_iter().chain(said).map(hint));
-        let mut acts = Vec::new();
+        if free && hosts.cloning.as_ref() == Some(id) {
+            rows.extend(self.render_clones(id, cx));
+        }
+        let mut acts = Vec::from_iter(worker.and_then(|w| self.new_task_button(w.id, cx)));
         if signing.is_some_and(|s| s.code.is_some()) {
             acts.push(button("host-code", ghost_label("Copy code"), Action::HostSignHelp { copy: true }, cx));
             acts.push(button("host-page", ghost_label("Open GitHub"), Action::HostSignHelp { copy: false }, cx));
@@ -764,6 +763,45 @@ impl Workspace {
         div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(words).into_any_element()
     }
 
+    /// The clones asked for on `id`: the one on its way (how far, the command, git's last line), then each
+    /// waiting, with × to take it off.
+    fn render_clones(&self, id: &HostId, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let hosts = &self.model.hosts;
+        let said = &hosts.clone_said;
+        let line = || div().flex().items_center().gap_2().px_2().text_xs();
+        let mono = |text: String| {
+            let text = cut_text(text).font_family(crate::terminal::font_family());
+            line().text_color(rgb(theme::MUTED)).child(text.flex_1()).into_any_element()
+        };
+        let mut rows = Vec::new();
+        for (n, remote) in hosts.clones.iter().enumerate() {
+            let name = cut_text(remote.slug()).flex_1();
+            if n > 0 {
+                let off = Action::HostUnclone { host: id.clone(), remote: remote.clone() };
+                let off = self.machine_act("host-unclone", remote.key() as usize, ghost_label("×"), off, cx);
+                let row = line().text_color(rgb(theme::MUTED)).child(name).child(row_meta("waiting"));
+                rows.push(row.child(off).into_any_element());
+                continue;
+            }
+            let percent = ottospace_core::clone::percent(&said.line);
+            let state = percent.map_or("cloning…".to_string(), |n| format!("cloning · {n}%"));
+            rows.push(line().child(name).child(row_meta(state)).into_any_element());
+            if let Some(percent) = percent {
+                let done = div().h_full().w(gpui::relative(f32::from(percent) / 100.)).bg(rgb(theme::PRIMARY));
+                let bar = div().h(px(2.)).w_full().bg(rgb(theme::BORDER)).child(done);
+                rows.push(div().px_2().py_1().child(bar).into_any_element());
+            }
+            if !said.command.is_empty() {
+                rows.push(mono(format!("$ {}", said.command)));
+            }
+            rows.push(match said.line.is_empty() {
+                true => hint("Starting… a large repository can take minutes."),
+                false => div().pb_1().child(mono(said.line.clone())).into_any_element(),
+            });
+        }
+        rows
+    }
+
     /// A machine's variables under its row: each name with Remove, and the ways to add more.
     fn render_vars(&self, vars: &Vars, name: &str, at: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let act = |does| Action::HostVars { host: vars.host.clone(), does };
@@ -795,6 +833,18 @@ impl Workspace {
         acts.push(self.machine_act("host-var-done", at, ghost_label("Done"), Action::HostVarsClose, cx));
         rows.push(div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element());
         rows
+    }
+
+    /// A paired machine's + New task: the box with it picked. None while it is being deleted.
+    fn new_task_button(&self, worker: WorkerId, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let at = self.model.workers.iter().position(|w| w.id == worker && self.model.takes_new_task(worker))?;
+        let button = ui::button(("machine-task", at), ghost_label("+ New task"), ui::State::Rest)
+            .child(self.controls.mark(format!("machine-task:{at}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.machine_new_task(worker, window, cx);
+            }));
+        Some(button.into_any_element())
     }
 
     /// A machine row's button: its act alone, never the row's click too.
@@ -848,6 +898,8 @@ impl Workspace {
                 asks = !parts.ends.is_empty();
                 parts.ends.into_iter().chain(parts.dots).collect()
             } else {
+                let act = self.new_task_button(id, cx);
+                under.push(div().flex().justify_end().px_2().pb_1().children(act).into_any_element());
                 let dots = self.row_dots(("machine-more", at), format!("machine-more:{at}"), menu.clone(), cx);
                 vec![dots.into_any_element()]
             };
@@ -871,11 +923,13 @@ impl Workspace {
                 }));
             rows.push(row.into_any_element());
             rows.push(hint(detail_line(worker, now)));
-            // Each core a dot, by how pegged it is.
+            // Each core a dot, by how pegged it is, on one line with the figure they are of.
             let up = worker.link == ottospace_core::workers::Link::Up && worker.folders > 0;
             if let Some(v) = worker.vitals.as_ref().filter(|v| up && !v.cores.is_empty()) {
+                let cpu = format!("CPU {}%", v.cpu);
+                let line = div().flex().items_center().gap_2().px_2().pb_1().text_xs().text_color(rgb(theme::MUTED));
                 let dots = crate::status_bar::core_dots(&v.cores, CORES_WIDE);
-                rows.push(div().px_2().pb_1().child(dots).into_any_element());
+                rows.push(line.child(div().flex_none().child(cpu)).child(dots).into_any_element());
             }
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);

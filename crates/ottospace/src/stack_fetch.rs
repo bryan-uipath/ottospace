@@ -29,13 +29,16 @@ enum Came {
         round: u64,
         root: String,
         stack: Stack,
-        seen: Option<(usize, Vec<String>)>,
+        seen: Option<Seen>,
     },
     Fetched {
         root: String,
         why: Option<Why>,
     },
 }
+
+/// The commits missing, the refs of ours here, and which of `Stack::on` lack the one they are on.
+type Seen = (Vec<String>, Vec<String>, Vec<usize>);
 
 /// A check asked, not to be asked again: under way, or `failed` till the next look at all.
 struct Asked {
@@ -82,19 +85,19 @@ impl Fetcher {
 }
 
 /// A read of `top`: local objects only, a partial clone fetches nothing.
-fn read(top: &Path) -> Command {
+pub(crate) fn read(top: &Path) -> Command {
     let mut git = crate::child::git_read(top);
     git.env("GIT_NO_LAZY_FETCH", "1");
     git
 }
 
-/// How many of `stack`'s commits `top` lacks, and the refs of ours it has of it; none: git could not say.
-fn check(top: &Path, stack: &Stack) -> Option<(usize, Vec<String>)> {
+/// How `stack` is in `top`; none: git could not say.
+fn check(top: &Path, stack: &Stack) -> Option<Seen> {
     let mut ask = read(top);
     ask.args(["cat-file", "--batch-check"]);
     let input: String = stack.prs.iter().map(|(oid, _)| format!("{oid}\n")).collect();
     let said = crate::child::run_with(ask, input, READ_TIME, MOST).ok().filter(|said| said.ok)?;
-    let missing = said.out.lines().filter(|line| line.ends_with(" missing")).count();
+    let missing = said.out.lines().filter_map(|line| line.strip_suffix(" missing")).map(str::to_string).collect();
     let mut wanted: Vec<String> = stack.prs.iter().map(|(oid, branch)| ours_pr(oid, branch)).collect();
     let mut refs = refs_in(top, OURS)?;
     let root = ours_root(&stack.root);
@@ -104,7 +107,10 @@ fn check(top: &Path, stack: &Stack) -> Option<(usize, Vec<String>)> {
         wanted.push(ours_pr(&at.oid, &stack.root));
     }
     refs.retain(|r| !r.symbolic && wanted.contains(&r.name));
-    Some((missing, refs.into_iter().map(|r| r.name).collect()))
+    // One not here is not told (git fails): Fetch stack is offered.
+    let lacks = |(at, (over, under)): (usize, &(String, String))| (!holds(top, under, over)?).then_some(at);
+    let behind = stack.on.iter().enumerate().filter_map(lacks).collect();
+    Some((missing, refs.into_iter().map(|r| r.name).collect(), behind))
 }
 
 /// A ref, and when its commit was made.
@@ -152,20 +158,23 @@ fn why(said: &str) -> Why {
     }
 }
 
+/// Whether commit `new` has `old` under it. None: git could not say (it fails too, but says why).
+fn holds(top: &Path, old: &str, new: &str) -> Option<bool> {
+    let mut git = read(top);
+    git.args(["merge-base", "--is-ancestor", old, new]);
+    let said = crate::child::run(git, READ_TIME, 256).ok()?;
+    (said.ok || said.err.is_empty()).then_some(said.ok)
+}
+
 /// Whether `ours` of the branch is behind `origin`'s: the user fetched since. Parted (one of them is from before a
 /// force push): the older commit is. None: git could not say.
 fn behind(top: &Path, ours: &Ref, branch: &str) -> Option<bool> {
     let theirs = format!("refs/remotes/origin/{branch}");
     let Some(theirs) = refs_in(top, &theirs)?.into_iter().find(|r| r.name == theirs) else { return Some(false) };
-    let holds = |old: &Ref, new: &Ref| {
-        let mut git = read(top);
-        git.args(["merge-base", "--is-ancestor", &old.oid, &new.oid]);
-        Some(crate::child::run(git, READ_TIME, 256).ok()?.ok)
-    };
-    if holds(&theirs, ours)? {
+    if holds(top, &theirs.oid, &ours.oid)? {
         return Some(false);
     }
-    Some(holds(ours, &theirs)? || theirs.made > ours.made)
+    Some(holds(top, &ours.oid, &theirs.oid)? || theirs.made > ours.made)
 }
 
 /// `git` that writes refs of ours: no hook, in a file or named by the config (`hooks`), no prompt, no remote helper
@@ -267,12 +276,12 @@ impl Workspace {
                         continue;
                     };
                     // What was known stays; asked again at the next look at all.
-                    let Some((missing, refs)) = seen else {
+                    let Some((missing, refs, behind)) = seen else {
                         fetcher.asked[at].failed = true;
                         continue;
                     };
                     fetcher.asked.remove(at);
-                    Action::StackSeen { root, stack, missing, refs }
+                    Action::StackSeen { root, stack, missing, refs, behind }
                 }
                 Came::Fetched { root, why } => {
                     fetcher.round += 1;
@@ -312,8 +321,8 @@ mod tests {
         git(&far, &["checkout", "-q", "-b", "a/b"]);
         git(&far, &["commit", "-q", "--allow-empty", "-m", "three"]);
         let oid = git(&far, &["rev-parse", "HEAD"]);
-        let stack = Stack { prs: vec![(oid.clone(), "a/b".into())], root: "main".into() };
-        assert_eq!(check(&near, &stack), Some((1, vec![])));
+        let stack = Stack { prs: vec![(oid.clone(), "a/b".into())], root: "main".into(), on: Vec::new() };
+        assert_eq!(check(&near, &stack), Some((vec![oid.clone()], vec![], vec![])));
         let old = ours_pr(&git(&near, &["rev-parse", "HEAD"]), "closed");
         git(&near, &["update-ref", &old, "HEAD"]);
 
@@ -351,7 +360,7 @@ mod tests {
         let main = git(&far, &["rev-parse", "main"]);
         let mut refs = vec![ours_pr(&oid, "a/b"), ours_pr(&main, "main")];
         refs.sort();
-        assert_eq!(check(&near, &stack), Some((0, refs.clone())));
+        assert_eq!(check(&near, &stack), Some((vec![], refs.clone(), vec![])));
         let mut names: Vec<String> = refs_in(&near, OURS).unwrap().into_iter().map(|r| r.name).collect();
         names.retain(|name| *name != ours_root("main"));
         assert_eq!(names, refs, "the closed one's is gone");
@@ -378,6 +387,10 @@ mod tests {
         assert!(check(&near, &stack).unwrap().1.contains(&new));
 
         // A root under the name of one that was: both kept.
+        // The tag is on the commit under it; `near`'s own is not under a commit of no history.
+        let on =
+            vec![(oid.clone(), git(&near, &["rev-parse", "HEAD"])), (git(&near, &["rev-parse", "HEAD"]), oid.clone())];
+        assert_eq!(check(&near, &Stack { on, ..stack.clone() }).unwrap().2, [1], "the lower one lacks the upper");
         let under = Stack { root: "main/1".into(), ..stack.clone() };
         git(&far, &["checkout", "-q", "new"]);
         git(&far, &["branch", "-qD", "main"]);
@@ -397,7 +410,7 @@ mod tests {
         git(&near, &["config", "remote.origin.url", &url]);
 
         // Nothing there: why.
-        let gone = Stack { prs: vec![("1".repeat(40), "x".into())], root: "main".into() };
+        let gone = Stack { prs: vec![("1".repeat(40), "x".into())], root: "main".into(), on: Vec::new() };
         assert_eq!(fetch(&near, &gone, None), Err(Why::Moved));
     }
 }

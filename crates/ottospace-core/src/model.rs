@@ -267,8 +267,8 @@ pub struct Confirm {
     /// Not the quit question: "Close <task>'s workspace?" for this task's Done, whose workspace's
     /// terminals in `running` end with it.
     pub done: Option<TaskId>,
-    /// Not the quit question: "Submit review to PR #7?" (`pr_post`): yes posts it.
-    pub review: Option<pr_post::Submission>,
+    /// Not the quit question: "Submit review to PR #7?" (`pr_post`): yes posts it; a stack's, each its own. None: empty.
+    pub review: Vec<pr_post::Submission>,
     /// The quit question's agents quitting stops, by their conversation's name (`quit_agents`).
     pub agents: Vec<String>,
     /// The quit question's drafts quitting loses (`Model::unsent`).
@@ -286,6 +286,11 @@ fn left_section<S: serde::Serializer>(left: &Option<Left>, serializer: S) -> Res
 }
 
 impl Confirm {
+    /// The reviews yes posts: those with a comment that can go.
+    pub fn reviews(&self) -> Vec<&pr_post::Submission> {
+        self.review.iter().filter(|one| one.count() > 0).collect()
+    }
+
     /// What a key does to the question. The user's: ↵, Q or ⌘Q quits; every other key or
     /// shortcut cancels, and does nothing else, e.g. ⌘W cancels and closes nothing. A socket
     /// client's: ↵ or Q quits and Esc cancels, so a test can answer; `None` for any other key,
@@ -328,7 +333,8 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
-            _ if self.review.is_some() => ("Cancel", "Submit review"),
+            _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
+            _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
         };
         let (look, keys): (Look, &'static [&'static str]) = match self.destroys() {
@@ -371,8 +377,13 @@ impl Confirm {
         if self.note.is_some() {
             return "Delete it from your notes?".into();
         }
-        if let Some(review) = &self.review {
-            return format!("Submit review to PR #{}?", review.of.number);
+        match &self.reviews()[..] {
+            [] => {}
+            [one] => return format!("Submit review to PR #{}?", one.of.number),
+            all => {
+                let n = all.iter().map(|one| one.count()).sum();
+                return format!("Submit {} to {} pull requests?", pr_post::counted(n), all.len());
+            }
         }
         "Quit Taloplex?".into()
     }
@@ -388,7 +399,7 @@ impl Confirm {
 
     /// Its yes cannot be taken back, or others see it at once: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || self.review.is_some()
+        self.destroys() || !self.review.is_empty()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -432,6 +443,13 @@ struct KeptDraft {
     brief: Option<new_brief::NewBrief>,
     /// A brief put aside takes no line of the user's: theirs, back in this place after it.
     under: Option<Box<KeptDraft>>,
+}
+
+impl KeptDraft {
+    /// A routine's, an agent's or a quick note's: a task's line put aside over it keeps it under.
+    fn own(&self) -> bool {
+        self.routine || self.agent.is_some() || self.quick.is_some()
+    }
 }
 
 /// What the box's pickers chose (`ComposePick`), kept off the line: the line is only what is asked.
@@ -1678,6 +1696,20 @@ pub enum Action {
     CallHeard {
         in_call: bool,
     },
+    /// Whose agents' commands load the Mac, and whether it is busy, on each change (`full_speed`). The
+    /// shell's alone.
+    WorkHeard {
+        heavy: Vec<(u32, spaces::Owner)>,
+        busy: bool,
+    },
+    /// The settings' `max_running_tasks` (`model::room`). The shell's alone.
+    MaxRunning {
+        limits: room::Limits,
+    },
+    /// The user's push of slowed work to full speed, or its end (`full_speed::Work::id`).
+    WorkPush {
+        work: u32,
+    },
     /// Draw the Curtain over ottospace: the user's palette command or menu item.
     CurtainDraw {
         now: u64,
@@ -1780,9 +1812,24 @@ pub enum Action {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
     },
+    /// A machine's New task…: the new-task box, that machine picked in it. Only the user's.
+    MachineNewTask {
+        worker: crate::workers::WorkerId,
+    },
     /// The user's Add repo…: the clone dialog, for that machine.
     HostClone {
         host: crate::hosts::HostId,
+    },
+    /// A repository waiting to be cloned there, taken off. The user's alone.
+    HostUnclone {
+        host: crate::hosts::HostId,
+        remote: crate::clone::Remote,
+    },
+    /// A line its worker printed while it clones `remote` (`clone::RAN`, `clone::AT`). The shell's alone.
+    HostCloneSaid {
+        host: crate::hosts::HostId,
+        remote: crate::clone::Remote,
+        line: String,
     },
     /// Its clone's end there: shared with this Mac, or why not. The shell's alone.
     HostCloned {
@@ -2754,17 +2801,24 @@ pub enum Action {
         root: String,
         number: Option<u32>,
     },
+    /// The change of the checkout at `root` is its whole stack's, as one, or one pull request's again.
+    ChangesWhole {
+        root: String,
+        whole: bool,
+    },
     /// Fetch stack: what of the stack at `root` is not on this Mac, fetched. Only the user's.
     StackFetch {
         root: String,
     },
-    /// What of the stack at `root` is here (`Model::stack_asks`): how many commits are `missing`, and the refs of
+    /// What of the stack at `root` is here (`Model::stack_asks`): the commits `missing`, and the refs of
     /// ours. The shell's alone.
     StackSeen {
         root: String,
         stack: stack_fetch::Stack,
-        missing: usize,
+        missing: Vec<String>,
         refs: Vec<String>,
+        /// Those of `Stack::on`, by place, that lack the commit they are on.
+        behind: Vec<usize>,
     },
     /// `Effect::StackFetch` ended; `why` it failed. The shell's alone.
     StackFetched {
@@ -2779,7 +2833,7 @@ pub enum Action {
         quote: Vec<String>,
         lines: Option<[u32; 2]>,
         /// Those as a pull request's, at its commit (`pr_threads::spot`).
-        on: Option<crate::pr_threads::Lines>,
+        on: Option<pr_post::On>,
     },
     /// Where viewer `pane`'s comments are after a read (`Effect::CommentsAnchor`): found again by
     /// their quote, or outdated. The shell's alone.
@@ -2801,10 +2855,10 @@ pub enum Action {
         pane: PaneId,
         placed: Vec<pr_comments::Placed>,
     },
-    /// The tray's Submit review (`pr_post`): asks, then posts what the user wrote for a pull request
-    /// as one review. Only the user's.
+    /// The tray's Submit review (`pr_post`): asks, then posts what the user wrote as one review
+    /// for each pull request it shows. Only the user's.
     ReviewSubmit,
-    /// The tray's × for a pull request: what was written for it discarded, Undo offered. Only the user's.
+    /// The tray's Discard: what was written for each pull request it shows, Undo offered. Only the user's.
     ReviewDiscard,
     /// What came of `Effect::ThreadResolve`: whether the user may turn it back, or why it is not. The shell's alone.
     ThreadResolved {
@@ -4928,6 +4982,9 @@ impl Action {
             | Action::AwakeUnlocked { .. }
             | Action::CallMode { .. }
             | Action::CallHeard { .. }
+            | Action::WorkHeard { .. }
+            | Action::WorkPush { .. }
+            | Action::MaxRunning { .. }
             | Action::CurtainStir { .. }
             | Action::CurtainPoint { .. }
             | Action::CurtainAnswer { .. }
@@ -4949,6 +5006,8 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -4957,6 +5016,7 @@ impl Action {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -5212,6 +5272,7 @@ impl Action {
             | Action::ChangesOpen { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::ChangesWhole { .. }
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
@@ -5338,6 +5399,8 @@ impl Action {
             | Action::AppletMade { .. } => Some(Feature::Apps),
             Action::SetZone { .. } | Action::SetPower { .. } | Action::Awake { .. } | Action::AwakeUnlocked { .. } => None,
             Action::CallMode { .. } | Action::CallHeard { .. } => None,
+            // The flag is the ranking's alone: a call's slowed work is listed and pushed without it.
+            Action::WorkHeard { .. } | Action::WorkPush { .. } | Action::MaxRunning { .. } => None,
             Action::CityLayers { .. } | Action::LimitsAsk { .. } => None,
             // A command begun ends, the flag on or off.
             Action::HostDone { .. } => None,
@@ -5356,6 +5419,8 @@ impl Action {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -5363,6 +5428,7 @@ impl Action {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -5526,6 +5592,7 @@ impl Action {
             | Action::TodoFold { .. }
             | Action::ChangesBase { .. }
             | Action::ChangesPr { .. }
+            | Action::ChangesWhole { .. }
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
@@ -7267,6 +7334,7 @@ pub mod zones;
 
 pub mod ask_bar;
 pub mod ask_here;
+mod ask_search;
 pub mod call_box;
 pub mod crumbs;
 mod cursors;
@@ -7291,6 +7359,7 @@ pub mod remote_city;
 pub mod remote_prs;
 pub mod remote_routines;
 pub mod remote_say;
+pub mod room;
 pub mod shelve;
 pub mod side_rail;
 mod space_history;
@@ -7310,6 +7379,7 @@ mod agent;
 pub mod agent_front;
 mod apart;
 mod ax_mode;
+pub mod box_read;
 pub mod btw;
 mod bug;
 pub mod call_rows;
@@ -7353,6 +7423,7 @@ pub mod pr_comments;
 pub mod pr_post;
 mod profile_rules;
 pub mod program_edit;
+mod question;
 pub mod quick;
 pub mod quick_look;
 pub mod quit;
@@ -8015,6 +8086,9 @@ pub struct Model {
     /// What each runner's CLI said it offers (`ModelsRead`).
     #[serde(skip)]
     models_found: std::collections::BTreeMap<RunnerId, Vec<agents::Found>>,
+    /// The CLIs were asked once, answered or not: who starts a task is not read before (`later_now`).
+    #[serde(skip)]
+    models_heard: bool,
     /// The last `ReadModels` asked: only its answer counts.
     #[serde(skip)]
     models_asked: u64,
@@ -8136,6 +8210,12 @@ pub struct Model {
     /// Whether agents' commands give way to a call (`call_mode`).
     #[serde(skip)]
     pub call_mode: crate::call_mode::CallMode,
+    /// The most tasks that run at once (`room`): none until the settings say.
+    #[serde(skip)]
+    pub limits: room::Limits,
+    /// The work that loads the Mac, and what the user pushed (`full_speed`).
+    #[serde(skip)]
+    pub full_speed: crate::full_speed::FullSpeed,
     /// What the code city shows (`city_layers`).
     #[serde(skip)]
     pub city_layers: crate::city_layers::Layers,
@@ -8263,8 +8343,11 @@ pub struct Model {
     /// The user's answers to them, not posted.
     #[serde(skip)]
     pub(crate) pr_replies: Vec<pr_post::Reply>,
-    /// The review on its way to GitHub.
-    pub posting: Option<pr_post::Submission>,
+    /// The review on its way to GitHub, then those that go after it.
+    pub posting: Vec<pr_post::Submission>,
+    /// What went of them so far: each pull request and how many comments, told together at the end.
+    #[serde(skip)]
+    pub(crate) posted: Vec<(u32, Result<usize, String>)>,
     /// GitHub's ids of the threads on their way to resolved, or reopened.
     #[serde(skip)]
     pub(crate) resolving: Vec<String>,
@@ -8579,6 +8662,7 @@ impl Default for Model {
             models: agents::Models::default(),
             models_named: Default::default(),
             models_found: Default::default(),
+            models_heard: false,
             models_asked: 0,
             models_told: None,
             saved_agents: Vec::new(),
@@ -8632,6 +8716,8 @@ impl Default for Model {
             city_layers: Default::default(),
             awake: crate::awake::Awake::default(),
             call_mode: crate::call_mode::CallMode::default(),
+            full_speed: crate::full_speed::FullSpeed::default(),
+            limits: room::Limits::NONE,
             limits_seen: None,
             curtain: None,
             curtain_noted: false,
@@ -8673,7 +8759,8 @@ impl Default for Model {
             diff_comments: Vec::new(),
             pr_threads: Vec::new(),
             pr_replies: Vec::new(),
-            posting: None,
+            posting: Vec::new(),
+            posted: Vec::new(),
             resolving: Vec::new(),
             review_left: Vec::new(),
             next_comment: 0,
@@ -8751,7 +8838,12 @@ pub(crate) fn short_title(title: &str) -> String {
 
 impl Model {
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.iter().chain(&self.side_rail.reading.pane).find(|p| p.id == id)
+        self.all_panes().find(|p| p.id == id)
+    }
+
+    /// Every pane there is, the side rail's too.
+    fn all_panes(&self) -> impl Iterator<Item = &Pane> {
+        self.panes.iter().chain(&self.side_rail.reading.pane)
     }
 
     /// What the right drawer shows, and whether it has the keyboard.
@@ -9205,6 +9297,9 @@ impl Model {
             Action::SetPower { .. } if origin != Origin::System => Some(crate::awake::POWER_SHELLS),
             Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::CallHeard { .. } if origin != Origin::System => Some(crate::call_mode::CALL_SHELLS),
+            Action::MaxRunning { .. } if origin != Origin::System => Some(room::LIMITS_SETTINGS),
+            Action::WorkHeard { .. } if origin != Origin::System => Some(crate::full_speed::LOAD_SHELLS),
+            Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
             Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
             Action::LimitsAsk { .. } if origin != Origin::System => Some(crate::limits::CLOCKS),
             Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -9356,6 +9451,12 @@ impl Model {
             Action::RowMenu { row: crate::row_menu::MenuOf::CallMode, .. } => Some(crate::call_mode::USERS_ALONE),
             Action::RowMenuMove { .. } | Action::RowMenuChoose { .. } | Action::RowMenuClose
                 if self.row_menu.as_ref().is_some_and(|menu| menu.row == crate::row_menu::MenuOf::CallMode) =>
+            {
+                Some(crate::call_mode::USERS_ALONE)
+            }
+            // A task's menu pushes its work, as `WorkPush`: the user's alone.
+            Action::RowMenuChoose { index }
+                if matches!(self.row_menu_action(*index), Some(Action::WorkPush { .. })) =>
             {
                 Some(crate::call_mode::USERS_ALONE)
             }
@@ -9670,7 +9771,7 @@ impl Model {
             {
                 Some(agents::USERS_ALONE)
             }
-            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| c.review.is_some()) => {
+            Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 Some(pr_post::USERS_ALONE)
             }
             // "Done, and close its workspace?" too: Done is theirs.
@@ -10008,10 +10109,14 @@ impl Model {
         }
         // So does the clone dialog, but from the +'s own menu, which closes as it opens.
         let held = (self.holds_keyboard() && self.row_menu.is_none()) || self.mark_input.is_some();
+        // The open box takes the machine itself.
+        let held = held && !(matches!(action, Action::MachineNewTask { .. }) && self.composing());
         if matches!(
             action,
             Action::CloneOpen
                 | Action::HostClone { .. }
+                | Action::HostUnclone { .. }
+                | Action::MachineNewTask { .. }
                 | Action::ProfileRulesOpen { .. }
                 | Action::SpeechCompare(crate::speech_compare::Act::Open { .. })
         ) && held
@@ -10175,7 +10280,7 @@ impl Model {
         let zen = self.zen_before();
         let code = self.code_before();
         let states: Vec<(TaskId, State)> = self.tasks.all().map(|task| (task.id, task.state)).collect();
-        let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front(&space.of)).collect();
+        let fronts_were: Vec<TaskId> = self.spaces.iter().filter_map(|space| self.front_in(space)).collect();
         let task_spaces_held = self.task_spaces_held(origin);
         let listed = self.sidebar().zip(self.list);
         let undo = matches!(sent.action, Action::TaskUndo | Action::ListUndo);
@@ -10485,7 +10590,10 @@ impl Model {
                 && matches!(
                     action,
                     Action::DiffCommentNow
-                        | Action::Thread { act: threads::ThreadAct::To(_) | threads::ThreadAct::Tall, .. }
+                        | Action::Thread {
+                            act: threads::ThreadAct::To(_) | threads::ThreadAct::Pr(_) | threads::ThreadAct::Tall,
+                            ..
+                        }
                 ));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
@@ -10753,6 +10861,8 @@ impl Model {
                 let filed = newest(self).filter(|id| Some(*id) > was);
                 self.comments_boxed(boxed, &line, filed);
             }
+            // Why there is no whole stack, to the user who asked alone.
+            _ if !user && matches!(action, Action::ChangesWhole { .. }) => self.act(action, &mut Vec::new()),
             _ => self.act(action, &mut effects),
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
@@ -10842,8 +10952,7 @@ impl Model {
         let routine = self.confirm.as_ref().and_then(|c| c.routine.as_ref());
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
         // "Submit review?" goes once it would post anything else than it shows.
-        let review = self.confirm.as_ref().and_then(|c| c.review.as_ref());
-        let review_stands = review.is_some_and(|on| self.submission() == Some(Ok(on.clone())));
+        let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -10866,7 +10975,7 @@ impl Model {
                 None if confirm.routine.is_some() => routine_listed,
                 // "Delete it?" goes once it is not listed.
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
-                None if confirm.review.is_some() => review_stands,
+                None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
                     !confirm.running.is_empty() && self.tasks.live(id).is_some_and(|t| t.state != State::Done)
@@ -12844,9 +12953,9 @@ impl Model {
                 self.note_trash(path, effects);
             }
             // Yes to "Submit review?".
-            Action::QuitConfirm if let Some(review) = self.confirm.as_ref().and_then(|c| c.review.clone()) => {
-                self.confirm = None;
-                self.review_post(review, effects);
+            Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
+                let reviews = self.confirm.take().map(|c| c.review).unwrap_or_default();
+                self.review_post(reviews, effects);
             }
             // Yes to "Delete N done worktrees?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.delete_all.is_empty()) => {
@@ -13034,8 +13143,11 @@ impl Model {
             Action::ChangesOpen { row } => self.changes_open(row, effects),
             Action::ChangesBase { root, base } => self.pick_base(&root, base),
             Action::ChangesPr { root, number } => self.pick_pr(&root, number),
+            Action::ChangesWhole { root, whole } => self.pick_whole(&root, whole, effects),
             Action::StackFetch { root } => self.fetch_stack(root, effects),
-            Action::StackSeen { root, stack, missing, refs } => self.stack_seen(root, stack, missing, refs),
+            Action::StackSeen { root, stack, missing, refs, behind } => {
+                self.stack_seen(root, stack, missing, refs, behind, effects)
+            }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
@@ -13701,6 +13813,9 @@ impl Model {
             Action::CallMode { mode } => self.set_call_mode(mode, effects),
             Action::CallHeard { in_call } if !self.by_user => self.call_mode.in_call = in_call,
             Action::CallHeard { .. } => {}
+            Action::WorkHeard { heavy, busy } => self.work_heard(crate::full_speed::Heard { heavy, busy }),
+            Action::WorkPush { work } => self.push_work(work),
+            Action::MaxRunning { limits } => self.limits = limits,
             Action::CurtainDraw { now, seed } => self.curtain_draw(now, seed, effects),
             Action::CurtainStir { now } => self.curtain_stir(now, effects),
             Action::CurtainPoint { now, dx, dy } => self.curtain_point(now, dx, dy),
@@ -13733,6 +13848,8 @@ impl Model {
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
             | Action::HostClone { .. }
+            | Action::HostUnclone { .. }
+            | Action::MachineNewTask { .. }
             | Action::HostVars { .. }
             | Action::HostVarsClose
             | Action::HostSignHelp { .. }
@@ -13741,6 +13858,7 @@ impl Model {
             | Action::HostSigned { .. }
             | Action::HostSignCode { .. }
             | Action::HostCloned { .. }
+            | Action::HostCloneSaid { .. }
             | Action::HostVarsSaid { .. }
             | Action::HostOffers { .. }
             | Action::HostStepped { .. }
@@ -13947,7 +14065,7 @@ impl Model {
             (self.hosts.making, self.hosts.deleting) = (was.making, was.deleting.filter(|_| was.ended.is_none()));
             // An open sign-in's terminal stays: its text is still in no file.
             (self.hosts.signing, self.hosts.sign_asks) = (was.signing, was.sign_asks);
-            self.hosts.cloning = was.cloning;
+            (self.hosts.cloning, self.hosts.clone_said) = (was.cloning, was.clone_said);
             (self.hosts.varying, self.hosts.var_asks) = (was.varying, was.var_asks);
             // The one on its way goes on; none after it.
             self.hosts.clones = was.clones.into_iter().take(1).collect();
@@ -14774,6 +14892,7 @@ impl Model {
 
     /// `ModelsRead`: each list read kept; one not read leaves the last. The user's recheck is told.
     fn models_read(&mut self, models: Vec<(RunnerId, Vec<agents::Found>)>, effects: &mut Vec<Effect>) {
+        self.models_heard = true;
         let mut said = Vec::new();
         for (runner, ids) in models {
             let ids = agents::found(ids);
@@ -14876,7 +14995,7 @@ impl Model {
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
-            let was = self.compose_kept.take().filter(|kept| brief.is_some() && !kept.theirs);
+            let was = self.compose_kept.take().filter(|kept| (brief.is_some() || kept.own()) && !kept.theirs);
             let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
             self.compose_kept = Some(KeptDraft {
                 line,
@@ -14953,9 +15072,7 @@ impl Model {
 
     /// What the box's line would file, with its pickers' choices where the line names none.
     pub(crate) fn compose_draft(&self) -> Option<Draft> {
-        let mut draft = self.draft(self.compose_line()?);
-        self.with_picks(&mut draft);
-        Some(draft)
+        self.box_read().draft
     }
 
     /// `draft`, the box's, with its pickers' choices where its line names none.
@@ -15102,8 +15219,9 @@ impl Model {
     }
 
     fn compose_taken(&self) -> Option<&Taken> {
-        let taken = self.taken_named()?;
-        (!compose::relative(&taken.typed) || self.compose_repo() == taken.repo).then_some(taken)
+        // None taken: the line is not read.
+        self.taken_named()?;
+        self.box_read().compose_taken()
     }
 
     /// The folder taken, while the line names it, whichever repository a `./` one is in.
@@ -15437,40 +15555,7 @@ impl Model {
     /// repository (none: the home folder), on its branch; or in the folder taken from the
     /// dropdown, which wins. `None`: the box is closed.
     pub fn compose_plan(&self) -> Option<Plan> {
-        let draft = self.compose_draft()?;
-        let default = self.default_agent();
-        let agent = draft.agent.clone().unwrap_or_else(|| default.to_string());
-        // The quick note box's ↵ files it: nothing starts.
-        let starts = self.quick.is_none() && self.launches(&agent);
-        // On a worker: the folder it shares, by name.
-        if draft.machine.is_some() {
-            return Some(Plan { agent, starts, dir: draft.repo, branch: None });
-        }
-        if let Some(folder) = self.compose_folder() {
-            return Some(Plan { agent, starts, dir: Some(folder.to_string()), branch: None });
-        }
-        let path = draft.repo.as_deref().and_then(|name| self.repo_named(name));
-        // A routine's line names no repository: it is written in the routines folder (`routine_draft`).
-        if self.compose_routine && path.is_none() {
-            return Some(Plan { agent, starts, dir: self.routines.dir.clone(), branch: None });
-        }
-        // An agent's line too: it is written in the agents folder (`agent_draft`).
-        if self.compose_agent.is_some() {
-            return Some(Plan { agent, starts, dir: self.agents_dir.clone(), branch: None });
-        }
-        // None on the line: the folder of the workspace it would join.
-        let (repo, folder) = if path.is_none() { self.box_shared_place() } else { (None, None) };
-        if let Some(folder) = folder {
-            return Some(Plan { agent, starts, dir: Some(folder), branch: None });
-        }
-        let path = path.or(repo);
-        let checkouts = self.repos.iter().flat_map(|repo| {
-            let worktrees = repo.worktrees.iter().map(|w| (&w.path, &w.name, &w.branch));
-            std::iter::once((&repo.path, &repo.name, &repo.branch)).chain(worktrees)
-        });
-        let found = path.and_then(|path| checkouts.into_iter().find(|(at, ..)| **at == path));
-        let (dir, branch) = found.map_or((None, None), |(_, name, branch)| (Some(name.clone()), branch.clone()));
-        Some(Plan { agent, starts, dir, branch })
+        self.box_read().compose_plan()
     }
 
     /// `compose_status` as the socket's state gives it: with no name of the notes' alone (`notes_alone`).
@@ -15487,74 +15572,7 @@ impl Model {
     /// the box is closed. `↵ start · ⌘⇧↵ later · ⌃G editor · Esc`, `↵ takes >app · Esc closes the list`,
     /// `↵ file for later · ⌘↵ start now · Esc`.
     pub fn compose_status(&self) -> Option<String> {
-        let plan = self.compose_plan()?;
-        // A draft's "Discard?": Esc again discards it (`capture_model`), ↵ keeps it; a list's row first.
-        if self.capture.as_ref().is_some_and(|draft| draft.asked) && self.enter() == Enter::Add {
-            return Some("Esc again discards the capture · ↵ keeps it".into());
-        }
-        // A picker's list: ↵ takes its row; in the agent's, ⌥↵ makes it the default.
-        if let Some(menu) = self.picker_menu() {
-            let row = menu.selected.and_then(|at| menu.rows.get(at));
-            // By name alone, as the picker shows it: the marks are the line's.
-            let name = row.map_or("", |row| row.name.as_str());
-            match menu.mark {
-                pickers::ATTACHED_MENU => return Some("↵ removes it · Esc closes the list".into()),
-                pickers::MORE_MENU => return Some("↵ opens it · Esc closes the list".into()),
-                _ if row.is_some_and(|row| row.kind == pickers::BACK) => {
-                    return Some("↵ lists the repositories · Esc closes the list".into());
-                }
-                pickers::ADD_MENU => return Some("↵ takes it · Esc closes the list".into()),
-                _ => {}
-            }
-            let default = if self.picker_default().is_some() { " · ⌥↵ makes it the default" } else { "" };
-            return Some(format!("↵ takes {name}{default} · Esc closes the list"));
-        }
-        if let Some(menu) = self.dropdown() {
-            match self.enter() {
-                Enter::Wait => return Some("↵ waits for the list · Esc closes it".into()),
-                Enter::Take(row) => {
-                    let name = menu.rows.get(row).map_or("", |row| row.name.as_str());
-                    let name = if menu.mark == '/' { name.to_string() } else { format!("{}{name}", menu.mark) };
-                    let does = match self.taking(row) {
-                        Some(_) => format!("↵ takes {name}"),
-                        None => format!("↵: no room in the line for {name}"),
-                    };
-                    return Some(format!("{does} · Esc closes the list"));
-                }
-                Enter::Add => {}
-            }
-        }
-        // A time on the clock: ↵ files it for then.
-        if let Some(when) = self.compose_choices().and_then(|c| c.when).filter(|when| when != "now") {
-            return Some(format!("↵ files it · {when} · Esc"));
-        }
-        // Terse: the pickers above it say who, where and on which branch.
-        if self.quick.is_some() {
-            let place = match self.compose_worktree() {
-                Some(choice) if choice.new => {
-                    let on = if choice.there { format!(" on {}", choice.branch) } else { String::new() };
-                    format!(" in a new worktree of {}{on}", choice.repo)
-                }
-                Some(_) if self.compose_joined().is_some() && !self.compose_elsewhere() => BINDS_TOO.into(),
-                Some(choice) => format!(" in {}", choice.repo),
-                None => String::new(),
-            };
-            return Some(format!("↵ file for later · ⌘↵ start now{place} · Esc"));
-        }
-        if !plan.starts {
-            return Some("↵ file; nothing starts · Esc".into());
-        }
-        // A workspace with something in it is about to be the task's: said, whatever else is.
-        // Not "this workspace" while the box goes to another: its pinned line names that one.
-        // Where the box offers the choice, always one or the other: it is what differs.
-        let takes = match self.compose_where() {
-            Some(_) if self.compose_joined().is_none() => OWN_TOO,
-            Some(_) if !self.compose_elsewhere() => BINDS_TOO,
-            _ => "",
-        };
-        // ⌃G only where it edits this line.
-        let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
-        Some(format!("↵ start{takes} · ⌘⇧↵ later{editor} · Esc"))
+        self.box_read().compose_status()
     }
 
     /// The tags the box's line may hold: `%machine` once a worker is paired.
@@ -15861,7 +15879,7 @@ impl Model {
     /// The path of the repository the box's line names, else its picker's: where its `./` paths
     /// and skills are read.
     pub fn compose_repo(&self) -> Option<String> {
-        self.compose_draft()?.repo.and_then(|name| self.repo_named(&name))
+        self.box_read().compose_repo()
     }
 
     /// A task's tags as one line: `#canvas · >app · @claude · 2 paths · 1 skill`.
@@ -16779,6 +16797,9 @@ impl Model {
         // Only the user's own ↵ starts an agent, in the drawer. A client's "open" starts nothing,
         // and a new task has no tab to go to.
         if open && self.by_user {
+            if self.hold_for_room(id, shares, None, effects) {
+                return;
+            }
             self.later_drop(id, effects);
             if self.agent_start(&Subject::Task(id)).is_some() {
                 // A worker's takes no folder of this Mac's (Run here would run it there).
@@ -16816,31 +16837,13 @@ impl Model {
     /// The workspace the box's ↵ puts its task in, as `joins`; none while the box's choice is a new
     /// worktree or workspace (`compose_where`): the task gets its own.
     pub fn compose_joined(&self) -> Option<Owner> {
-        // A quick note with no choice to show gets its own; so does a worker's task: this workspace's
-        // folder is not where it runs.
-        let own = self.box_sends() || self.quick.is_some() && self.compose_where().is_none();
-        self.joins().filter(|_| !own && !(self.box_makes() && self.compose_where().is_some()))
+        self.box_read().compose_joined()
     }
 
     /// The box's choice of where its task goes: a new worktree or a checkout there is; with no worktree to offer, a new workspace or this one. None: nothing to choose
     /// (nothing starts now, Home, or an empty workspace, which the task takes).
     pub fn compose_where(&self) -> Option<&'static str> {
-        // On a worker it runs in the folder shared there.
-        if self.box_sends() {
-            return None;
-        }
-        if let Some(choice) = self.compose_worktree() {
-            return Some(if choice.new { "new worktree" } else { "this checkout" });
-        }
-        let of = self.joins()?;
-        let now = self.compose_picked.when == crate::later::Clock::Now;
-        let starts = now && self.compose_plan().is_some_and(|plan| plan.starts);
-        // ⌘T's workspace holds one `Kind::Empty` pane: still empty.
-        let filled = |id: &PaneId| self.pane(*id).is_some_and(|pane| pane.kind != Kind::Empty);
-        let mut tabs = self.tabs.iter().zip(self.tab_panes());
-        let holds =
-            !self.members(&of).is_empty() || tabs.any(|(tab, panes)| tab.space == of && panes.iter().any(filled));
-        (starts && holds).then_some(if self.compose_worktree { "new workspace" } else { "this workspace" })
+        self.box_read().compose_where()
     }
 
     /// The repository and folder a task started now with none of its own would share: the
@@ -17050,7 +17053,7 @@ impl Model {
         self.settle_left();
         // The front task is one of the space's.
         for at in 0..self.spaces.len() {
-            let members = self.members(&self.spaces[at].of.clone());
+            let members = self.members_in(&self.spaces[at]);
             self.spaces[at].front = self.spaces[at].front.filter(|id| members.contains(id));
         }
         let done = |m: &Model, id: TaskId| m.tasks.get(id).is_some_and(|task| task.state == State::Done);
@@ -17092,8 +17095,11 @@ impl Model {
         }
         // Stable: within a heading the inbox's order (this week's focus first under Needs you).
         // Under Later, by When: a time (soonest first), then when it needs you, then someday.
+        // One waiting for room first, in its line.
+        let line = self.room_line();
         let when = |place: &TaskPlace| match self.back_at(place.task) {
             _ if place.heading != Heading::Later => (0, 0),
+            None if let Some(at) = line.iter().position(|id| *id == place.task.id) => (0, at as u64),
             Some(until) => (0, until),
             None if self.snoozed(place.task.id) => (1, 0),
             None => (2, 0),
@@ -17230,6 +17236,7 @@ impl Model {
             pr,
             glyph,
             worktree,
+            pace: self.task_pace(task.id).map(|(_, pace)| pace),
             pending,
             more,
             needs,
@@ -17244,6 +17251,7 @@ impl Model {
         let mut sections: Vec<TaskSection> = Vec::new();
         let places = self.task_places();
         let folds = self.run_folds_of(&places);
+        let line = self.room_line();
         for TaskPlace { heading, group, task } in places {
             if sections.last().is_none_or(|s| s.heading != heading) {
                 let collapsed = self.collapsed.contains(&heading);
@@ -17257,6 +17265,7 @@ impl Model {
                     // Captured and on hold keep their age: the heading says they wait.
                     row.fact = Some(tasks::when(self.back_at(task), now));
                 }
+                row.fact = Self::line_fact(&line, task.id).or(row.fact);
                 row.fold = folds.fold(task.id);
                 section.rows.push(row);
             }
@@ -18294,7 +18303,11 @@ impl Model {
 
     /// Keeps each space's tabs side by side, in row order. The tab on show stays on show.
     pub(crate) fn regroup(&mut self) {
-        let ranks: Vec<usize> = self.tabs.iter().map(|tab| self.space_rank(&tab.space)).collect();
+        // `space_rank` of each, the row looked through once.
+        let places: std::collections::HashMap<&Owner, usize> =
+            self.spaces.iter().enumerate().map(|(at, s)| (&s.of, at)).collect();
+        let rank = |tab: &Tab| spaces::rank_at(&tab.space, places.get(&tab.space).copied());
+        let ranks: Vec<usize> = self.tabs.iter().map(rank).collect();
         if ranks.is_sorted() {
             return;
         }
@@ -19294,7 +19307,7 @@ mod tests {
 
     fn control(id: &str, x: f64) -> Target {
         let frame = crate::ax::Frame { x, y: 0., w: 20., h: 20. };
-        Target { frame, source: crate::ax::Source::Own { id: id.into() }, clip: None, key: None }
+        Target { beside: false, frame, source: crate::ax::Source::Own { id: id.into() }, clip: None, key: None }
     }
 
     /// `n` controls in a row: `c0`, `c1`, ...
@@ -19902,6 +19915,7 @@ mod tests {
         Action::ChangesOpen { .. },
         Action::ChangesBase { .. },
         Action::ChangesPr { .. },
+        Action::ChangesWhole { .. },
         Action::StackFetch { .. },
         Action::StackSeen { .. },
         Action::StackFetched { .. },
@@ -20051,6 +20065,9 @@ mod tests {
         Action::AwakeUnlocked { .. },
         Action::CallMode { .. },
         Action::CallHeard { .. },
+        Action::WorkHeard { .. },
+        Action::WorkPush { .. },
+        Action::MaxRunning { .. },
         Action::CurtainDraw { .. },
         Action::CurtainStir { .. },
         Action::CurtainPoint { .. },
@@ -20073,6 +20090,8 @@ mod tests {
         Action::HostAsk { .. },
         Action::HostSignIn { .. },
         Action::HostClone { .. },
+        Action::HostUnclone { .. },
+        Action::MachineNewTask { .. },
         Action::HostVars { .. },
         Action::HostVarsClose,
         Action::HostVarsSaid { .. },
@@ -20082,6 +20101,7 @@ mod tests {
         Action::HostSigned { .. },
         Action::HostSignCode { .. },
         Action::HostCloned { .. },
+        Action::HostCloneSaid { .. },
         Action::HostOffers { .. },
         Action::HostStepped { .. },
         Action::WorkersRestore { .. },
@@ -20699,8 +20719,15 @@ mod tests {
             Action::ChangesOpen { row: 0 },
             Action::ChangesBase { root: text(), base: None },
             Action::ChangesPr { root: text(), number: None },
+            Action::ChangesWhole { root: text(), whole: true },
             Action::StackFetch { root: text() },
-            Action::StackSeen { root: text(), stack: Default::default(), missing: 0, refs: Vec::new() },
+            Action::StackSeen {
+                root: text(),
+                stack: Default::default(),
+                missing: Vec::new(),
+                refs: Vec::new(),
+                behind: Vec::new(),
+            },
             Action::StackFetched { root: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
@@ -20865,6 +20892,9 @@ mod tests {
             Action::AwakeUnlocked { on: false },
             Action::CallMode { mode: crate::call_mode::Mode::On },
             Action::CallHeard { in_call: true },
+            Action::WorkHeard { heavy: Vec::new(), busy: true },
+            Action::WorkPush { work: 1 },
+            Action::MaxRunning { limits: room::Limits::default() },
             Action::CurtainDraw { now: 0, seed: 0 },
             Action::CurtainStir { now: 0 },
             Action::CurtainPoint { now: 0, dx: 0, dy: 0 },
@@ -20904,6 +20934,13 @@ mod tests {
             Action::HostDo { ask: crate::hosts::Ask::Connect(host.clone()) },
             Action::HostSignIn { host: host.clone(), login: crate::hosts::Login::GitHub },
             Action::HostClone { host: host.clone() },
+            Action::HostUnclone { host: host.clone(), remote: crate::clone::Remote::new("octo", "app").unwrap() },
+            Action::HostCloneSaid {
+                host: host.clone(),
+                remote: crate::clone::Remote::new("octo", "app").unwrap(),
+                line: text(),
+            },
+            Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
             Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
@@ -22093,6 +22130,8 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostUnclone { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
@@ -22107,6 +22146,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
@@ -22297,6 +22337,9 @@ mod tests {
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
+                    Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::MaxRunning { .. } if origin == Origin::Socket => Some(crate::model::room::LIMITS_SETTINGS),
+                    Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {
@@ -33665,6 +33708,8 @@ mod tests {
                     | Action::HostAsk { .. }
                     | Action::HostSignIn { .. }
                     | Action::HostClone { .. }
+                    | Action::HostUnclone { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::HostVars { .. }
                     | Action::HostVarsClose
                     | Action::HostSignHelp { .. }
@@ -33679,6 +33724,7 @@ mod tests {
                     | Action::HostSigned { .. }
                     | Action::HostSignCode { .. }
                     | Action::HostCloned { .. }
+                    | Action::HostCloneSaid { .. }
                     | Action::HostVarsSaid { .. }
                     | Action::HostOffers { .. }
                     | Action::HostStepped { .. }
@@ -33869,6 +33915,9 @@ mod tests {
                     Action::SetPower { .. } if origin == Origin::Socket => Some(crate::awake::POWER_SHELLS),
                     Action::CallMode { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::CallHeard { .. } if origin == Origin::Socket => Some(crate::call_mode::CALL_SHELLS),
+                    Action::WorkHeard { .. } if origin == Origin::Socket => Some(crate::full_speed::LOAD_SHELLS),
+                    Action::MaxRunning { .. } if origin == Origin::Socket => Some(crate::model::room::LIMITS_SETTINGS),
+                    Action::WorkPush { .. } if origin == Origin::Socket => Some(crate::call_mode::USERS_ALONE),
                     Action::NoticeSaid { .. } if origin != Origin::System => Some(crate::notice::LOG_SHELLS),
                     Action::LimitsAsk { .. } if origin == Origin::Socket => Some(crate::limits::CLOCKS),
                     Action::CurtainDraw { .. } | Action::CurtainStir { .. } | Action::CurtainPoint { .. } => {

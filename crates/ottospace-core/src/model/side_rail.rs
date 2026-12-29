@@ -107,13 +107,15 @@ pub enum Act {
     Local { root: String, head: Option<String>, files: Option<Vec<crate::review::File>>, cut: bool },
     /// The commits of `root`'s change were read (`Model::rail_commits_asked`), for its ask `asking`; none: git could
     /// not. The shell's.
-    Commits { root: String, asking: u64, commits: Option<Vec<crate::review::Commit>>, cut: bool },
+    Commits { root: String, asking: u64, commits: Option<Vec<crate::review::Commit>>, cut: bool, by_pr: bool },
     /// The callers of its caret's function were found (`Model::rail_links_asked`); none: no such one. The shell's.
     Linked { of: super::rail_uses::Of, change: u64, links: Option<super::rail_uses::Links> },
     /// A checkout's change was read for the list of them (`Model::rail_places_asked`). The shell's.
     Counted { path: String, lines: Option<super::rail_places::Lines> },
     /// An app's window is over the code backdrop, as the shell sees them lie: that is under them all from then on.
     Covered,
+    /// The grid or a menu was opened by a key, the pointer elsewhere: it stays until the pointer was on it.
+    Kept,
     /// `app` pinned to the rail, or unpinned. The user's.
     PinApp { app: String },
     /// A pinned app dragged to place `to` among them: the top ones show on a rail too short for all. The user's.
@@ -133,6 +135,8 @@ pub struct SideRail {
     pub(super) boxed: bool,
     /// Since when the pointer is at the edge (in), or off the rail (out).
     since: Option<u64>,
+    /// `Act::Kept`.
+    kept: bool,
     /// The displays as last read with their bars shown: while ottospace fills its own, macOS says no
     /// display has any (`docs/ai/fill-display.md`).
     areas: Vec<Display>,
@@ -255,7 +259,7 @@ fn carried(window: Frame, from: Frame, to: Frame) -> Frame {
 impl SideRail {
     /// What is open beside it by a click closes.
     fn shut(&mut self) {
-        (self.grid, self.menu) = (false, None);
+        (self.grid, self.menu, self.kept) = (false, None, false);
     }
 
     /// The settings' `rail_tree` and `rail_city`.
@@ -516,7 +520,7 @@ impl Model {
 
     /// The code backdrop is what the user sees there: over the apps' windows, or none is on its display.
     /// `code_front` alone stays false once the app over it is gone.
-    pub(super) fn side_rail_code_seen(&self) -> bool {
+    pub fn side_rail_code_seen(&self) -> bool {
         let bare = || !self.desktop.windows.iter().any(|w| self.side_rail_has(w.frame));
         self.side_rail().is_some_and(|rail| rail.code && (rail.code_front || bare()))
     }
@@ -535,7 +539,8 @@ impl Model {
     /// (`Act::Pointer`) only then.
     pub fn side_rail_minds(&self, x: f64, y: f64) -> bool {
         self.side_rail().is_some_and(|rail| {
-            rail.follows() && (self.side_rail.since.is_some() || self.side_rail_at(rail, x, y) != rail.out)
+            let on = self.side_rail_at(rail, x, y);
+            rail.follows() && if self.side_rail.kept { on } else { self.side_rail.since.is_some() || on != rail.out }
         })
     }
 
@@ -585,6 +590,7 @@ impl Model {
             Act::Review(super::rail_review::Step::Keys { .. }) => (origin == Origin::Socket).then_some(USERS_ALONE),
             Act::Pointer { .. }
             | Act::Covered
+            | Act::Kept
             | Act::Seen { .. }
             | Act::Read { .. }
             | Act::Local { .. }
@@ -614,7 +620,10 @@ impl Model {
                 let Some(rail) = self.side_rail().filter(Shown::follows) else { return };
                 // At its edge while in, or off it while out: the wait runs. Else none does.
                 if self.side_rail_at(rail, x, y) == rail.out {
-                    self.side_rail.since = None;
+                    (self.side_rail.since, self.side_rail.kept) = (None, false);
+                    return;
+                }
+                if self.side_rail.kept {
                     return;
                 }
                 let since = *self.side_rail.since.get_or_insert(now);
@@ -632,10 +641,13 @@ impl Model {
                 }
             }
             Act::Covered => self.side_rail_under(),
+            Act::Kept => self.side_rail.kept = self.side_rail.grid || self.side_rail.menu.is_some(),
             Act::Review(step) => self.rail_step(step, effects),
             Act::Read { of, read } => self.rail_read(of, read),
             Act::Local { root, head, files, cut } => self.rail_local(&root, head, files, cut),
-            Act::Commits { root, asking, commits, cut } => self.rail_commits_read(&root, asking, commits, cut),
+            Act::Commits { root, asking, commits, cut, by_pr } => {
+                self.rail_commits_read(&root, asking, commits, cut, by_pr)
+            }
             Act::Linked { of, change, links } => self.rail_linked(&of, change, links),
             Act::Counted { path, lines } => self.rail_counted(path, lines),
             Act::Seen { look } => {
@@ -1124,6 +1136,25 @@ mod tests {
         windows(&mut m, vec![window(3, "Mail")]);
         assert_eq!(moved(&user(&mut m, app("Mail"))), [(3, Frame::new(-1920., 30., 1920., 1050.))]);
         assert_eq!(m.side_rail_grid_frame(), None);
+    }
+
+    /// By its sneak label, the pointer on ottospace's display: it waits for the pointer, then goes with it.
+    #[test]
+    fn a_grid_opened_by_a_key_stays_until_the_pointer_was_on_it() {
+        let (mut m, _) = two();
+        user(&mut m, Act::Pin);
+        user(&mut m, Act::Grid { recent: Vec::new() });
+        m.update(Action::SideRail(Act::Kept).sent_by(Origin::System));
+        let grid = |m: &Model| m.side_rail().unwrap().grid;
+        assert!(!m.side_rail_minds(500., 500.));
+        at(&mut m, 500., 0);
+        at(&mut m, 500., LEAVE_MS);
+        assert!(grid(&m), "never on it");
+        assert!(m.side_rail_minds(-1900., 500.));
+        at(&mut m, -1900., 1000);
+        at(&mut m, 500., 2000);
+        at(&mut m, 500., 2000 + LEAVE_MS);
+        assert!(!grid(&m), "on it, then off");
     }
 
     #[test]

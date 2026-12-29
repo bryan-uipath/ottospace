@@ -1,6 +1,8 @@
 //! Pane tabs (`docs/ai/pane-tabs.md`): contents shown one at a time in one pane's
 //! place. A layout leaf names the shown one; the others are in no layout, kept until shown again.
 
+use std::collections::HashMap;
+
 use super::{Action, Axis, Effect, Kind, Model, Owner, Pane, PaneId};
 use crate::layout::Node;
 
@@ -179,13 +181,15 @@ impl Model {
     /// show, else the space's last, else the first that holds a pane.
     pub(crate) fn settle_one_layout(&mut self, effects: &mut Vec<Effect>) {
         let mut folded = false;
-        let spaces: Vec<Owner> =
-            self.spaces.iter().map(|space| space.of.clone()).filter(|of| *of != Owner::Home).collect();
+        // Nearly every space has one tab: only those with more are looked at.
+        let mut tabs: HashMap<&Owner, usize> = HashMap::new();
+        for tab in &self.tabs {
+            *tabs.entry(&tab.space).or_default() += 1;
+        }
+        let more = |of: &&Owner| **of != Owner::Home && tabs.get(of).is_some_and(|n| *n > 1);
+        let spaces: Vec<Owner> = self.spaces.iter().map(|space| &space.of).filter(more).cloned().collect();
         for of in spaces {
             let tabs = self.space_tabs(&of);
-            if tabs.len() < 2 {
-                continue;
-            }
             let leaves = Model::leaves_of;
             let last = self.spaces.iter().find(|space| space.of == of).and_then(|space| space.last);
             let holds = |m: &Model, at: &usize| !leaves(m, *at).is_empty();

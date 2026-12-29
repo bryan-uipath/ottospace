@@ -241,7 +241,7 @@ come first.
    message decision: one-shot under the user's settings 5.4 to 7.6 s, with none 2.2 to 2.4 s; the
    kept router started 3 s before the words 0.7 to 1.0 s. Its first token comes 0.07 s before the
    whole answer, so the card shows no partial "leaning" step: there is nothing to show in between.
-   Each ask's time, router and count of look-ups go to the event log (`ask_routed`), and what each ⌘⌘ did
+   Each ask's time, router and counts of look-ups and of what was found go to the event log (`ask_routed`), and what each ⌘⌘ did
    (`say_pressed`), never its words.
 
    **ottospace itself** (`model/ask_here.rs`). The router is told the settings Ask may change, each with its
@@ -268,9 +268,31 @@ come first.
    bytes of it at most, saying what it left out. Never given: a pane, a capture, a call's members, what a call's
    agents came to while they work apart, or what a quick note's agent wrote (it may name a meeting). Eight
    an ask at most, inside the ask's own 30 s. A router that failed after looking something up is
-   replaced by a one-shot that saw none of it: its block shows none.
+   replaced by a one-shot that saw none of it: its block shows none (what the search found, below, both are given).
 
    A look-up counts as a say towards the router's end (its context grows with both).
+
+   **What is searched first** (`model/ask_search.rs`). A router seldom looks before it files a question as new
+   work, so the core looks: pure, over what the model holds, before the ask is sent. The ask's words but the
+   empty ones ("the", "what", "task"), by their stems, against each task a look-up may tell of: its title and
+   2,000 bytes of each text its brief tells, nothing the brief keeps back. A task that shares two words and half
+   of them is close: up to 5 titles go with the ask. A brief goes only when the user asks something or speaks of
+   a task (`question.rs`) and the match is strong: two of the words side by side in it too, three of them and two
+   thirds of all, or both of two in its title; "fix", "add" and the like count for none of these. Two briefs, 8,000
+   bytes in all, fenced as `brief`'s; more than four tasks that match alike: titles alone. It must
+   match in what the brief will show, its credentials hidden and its cut made. "What time does the
+   database backup run" and "the one about the token cache" bring one; "split the pane right", "open slack" and
+   "fix the login" none. All that is given is in the ask itself, so the one-shot asked in a failed router's place
+   has it too. A brief given so is a brief read (`Looks::read_brief`), titles are not. A line each: `Found
+   <title>`, `Searched the tasks`. In release 600 tasks of 7 KB each take 1 to 3 ms, on the main thread. A device's
+   say is not searched for: its router is told no more than before.
+
+   **A question starts nothing** (`question.rs`, `say_decided`). `new_task` for the user's question is `No answer`
+   (`Did::NoAnswer`) with Make it a task, on the card or in its task in the background. A request in a question's
+   form ("can you", "what about", "why don't we") starts as before; what may be either ("is there a way to", a
+   question and an order, words said to a question that asks back) is a proposal. By the words' form, in English: other
+   languages read as requests but for a `?`, which waits for ↵. On a device a question's new task, and one that may be
+   a question's, comes back as a proposal, no longer carried out at once.
 
    **After a brief, it asks.** A brief is others' words (an agent's handoff, a pasted report). Once an ask read
    one, whatever it answers waits for ↵ on the card (`ask_decide`), the user's own words too: `Split the pane

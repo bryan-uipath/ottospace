@@ -147,6 +147,8 @@ pub struct Pick {
     pub pr: Option<u32>,
     /// Its base (`Model::base_choices`), a ref (`HEAD~1`: `review::LAST_COMMIT`); none: its own.
     pub base: Option<String>,
+    /// The whole stack as one change, from under it to its top; `pr`: the one to go back to.
+    pub whole: bool,
     /// What was picked went (merged): the default again, said while its branch is out.
     pub gone: bool,
     /// Picked just now, its change not read yet: then the open diffs of the checkout's change follow it.
@@ -286,7 +288,7 @@ pub struct Choice {
 }
 
 /// The bases a branch may be read from, the default first. With a pull request (`stack`): it alone,
-/// with each parent in turn, the whole stack; then the last commit. With none, the default branch.
+/// with each parent in turn, with all under it; then the last commit. With none, the default branch.
 pub(crate) fn choices(stack: &[Chip]) -> Vec<Choice> {
     let choice = |base: Option<&str>, label: String, why: String| Choice { base: base.map(String::from), label, why };
     let mut all = Vec::new();
@@ -310,7 +312,7 @@ pub(crate) fn choices(stack: &[Chip]) -> Vec<Choice> {
             }
             if me > 1 {
                 let why = format!("{}–{} vs {}", number(&stack[1]), number(&stack[me]), stack[0].name);
-                all.push(choice(Some(&stack[0].name), "The whole stack".into(), why));
+                all.push(choice(Some(&stack[0].name), "With all under it".into(), why));
             }
         }
         _ => all.push(choice(None, "The default branch".into(), "default".into())),

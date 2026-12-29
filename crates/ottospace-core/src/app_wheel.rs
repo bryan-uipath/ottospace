@@ -98,6 +98,7 @@ mod tests {
     fn no_entry_under_sneak_mode_or_the_palette() {
         let mut m = hosted();
         let pane = Target {
+            beside: false,
             frame: Frame { x: 0., y: 0., w: 9., h: 9. },
             source: Source::Own { id: "pane:1".into() },
             clip: None,

@@ -52,6 +52,11 @@ impl Remote {
         self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
     }
 
+    /// A number for its control's id: stable as a queue moves, and no name in it.
+    pub fn key(&self) -> u32 {
+        self.slug().to_lowercase().bytes().fold(0x811c_9dc5, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
+    }
+
     /// `owner/name`.
     pub fn slug(&self) -> String {
         format!("{}/{}", self.owner, self.name)
@@ -180,8 +185,7 @@ impl Failure {
                 {
                     "Could not reach GitHub: check the network".into()
                 } else {
-                    let line = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("it failed");
-                    format!("gh: {}", one_line(line))
+                    format!("gh: {}", one_line(last_line(said).unwrap_or("it failed")))
                 }
             }
         }
@@ -191,6 +195,22 @@ impl Failure {
 /// The folder a destination is in.
 fn parent(dest: &str) -> &str {
     dest.rsplit_once('/').map_or(dest, |(dir, _)| if dir.is_empty() { "/" } else { dir })
+}
+
+/// How a machine's worker starts a line that says what it runs, and one with git's last line.
+pub const RAN: &str = "ran: ";
+pub const AT: &str = "at: ";
+
+/// The last line git or gh wrote, by `\r` (its progress) or `\n`.
+pub fn last_line(said: &str) -> Option<&str> {
+    said.split(['\r', '\n']).map(str::trim).rfind(|line| !line.is_empty())
+}
+
+/// How far git's line says its step is: 45 of `Receiving objects:  45% (9/20)`.
+pub fn percent(line: &str) -> Option<u8> {
+    let before = line.split_once('%')?.0;
+    let digits = before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    before[digits..].parse().ok().filter(|n| *n <= 100)
 }
 
 /// Another program's text, to show: no escapes or control characters, one line, cut short.
@@ -278,6 +298,20 @@ mod tests {
             assert_eq!(slug(text).as_deref(), Some("octo/hello"), "{text}");
         }
         assert_eq!(slug("my-org/a.b_c-d").as_deref(), Some("my-org/a.b_c-d"));
+    }
+
+    #[test]
+    fn gits_progress_is_its_last_line_and_its_percent() {
+        let said = "Cloning into 'x'...\nReceiving objects:   9% (1/11)\rReceiving objects:  45% (5/11), 2 MiB\r";
+        let last = last_line(said).unwrap();
+        assert_eq!((last, percent(last)), ("Receiving objects:  45% (5/11), 2 MiB", Some(45)));
+        assert_eq!(last_line(" \r\n"), None);
+        // Why it failed, not the progress before it.
+        let failed = Failure::Said(format!("{said}fatal: oops\n"));
+        assert_eq!(failed.explain(&Remote::new("octo", "x").unwrap(), ""), "gh: fatal: oops");
+        for (line, is) in [("done: 100%", Some(100)), ("Cloning into 'x'...", None), ("%", None), ("é 999%", None)] {
+            assert_eq!(percent(line), is, "{line}");
+        }
     }
 
     /// A name from a paste or from gh becomes a folder and an argument: nothing that is a path,
