@@ -9724,6 +9724,10 @@ fn bad_requests_are_refused_and_quit_exits() {
     let reply = otto.raw(r#"{"cmd":"open_app","name":"Finder"}"#);
     assert_eq!(reply["ok"], false, "{reply}");
     assert!(reply["error"].as_str().is_some_and(|e| e.contains("e2e")), "{reply}");
+    // A dead pass is refused before any window is looked for.
+    let dead = json!({"cmd": "open_app", "name": "Finder", "pass": "0123456789abcdef0123456789abcdef"});
+    let reply = otto.raw(&dead.to_string());
+    assert!(reply["error"].as_str().is_some_and(|e| e.contains("no running agent")), "{reply}");
     // The failure does not ride on later replies.
     let reply = otto.call(json!({"cmd": "state"}));
     assert_eq!(reply.get("error"), None, "{reply}");
@@ -15507,7 +15511,7 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
     otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
     // Picked at its draw, or at the next look once the agent is seen.
-    let city = json!({"name": "Made-Up/App", "working": 1, "needs_you": 0, "typed": 11, "dark": 0.0});
+    let city = json!({"name": "Made-Up/App", "working": 1, "waiting": 0, "needs_you": 0, "typed": 11, "dark": 0.0});
     otto.wait_for("its repository's city, out of the dark, its name typed", |o| (shown(o) == city).then_some(()));
     let drawn = |o: &Otto| Some(state(o)["city"].clone()).filter(|c| c["on"] == "curtain" && !c["picture"].is_null());
     let picture = otto.wait_for("its picture", drawn);
@@ -15544,7 +15548,7 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
 }
 
 /// The other displays' board (`OTTOSPACE_CURTAIN_BOARD` draws it in the window): the command typed, then each
-/// repository with an agent, one cursor at a time, the last blinking.
+/// repository with an agent and those in none, one cursor at a time, the last blinking.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_curtains_board_lists_each_repository_with_an_agent() {
@@ -15569,9 +15573,11 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
         otto.call(json!({"cmd": "open_repo", "path": repo}));
         otto.call(json!({"cmd": "type", "text": "/bin/bash -c 'exec -a claude sleep 120'\r"}));
     }
+    otto.call(json!({"cmd": "task_add", "title": "made-up", "state": "needs_you"}));
     otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
-    let row = |name: &str, here: bool| json!({"name": name, "working": 1, "needs_you": 0, "here": here});
-    let rows = json!([row("Made-Up/app", true), row("Made-Up/web", false)]);
+    let row = |name: &str, here: bool| json!({"name": name, "working": 1, "waiting": 0, "needs_you": 0, "here": here});
+    let none = json!({"name": null, "working": 0, "waiting": 0, "needs_you": 1, "here": false});
+    let rows = json!([row("Made-Up/app", true), row("Made-Up/web", false), none]);
     otto.wait_for("both listed, none for the one with no agent", |o| {
         let board = board(o);
         (board["rows"] == rows && board["typing"] == false && board["typed"] == 12).then_some(())
@@ -15579,7 +15585,7 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
     for lit in [false, true] {
         otto.wait_for("its cursor blinks", |o| (board(o)["cursor"] == lit).then_some(()));
     }
-    let moved = json!([row("Made-Up/app", false), row("Made-Up/web", true)]);
+    let moved = json!([row("Made-Up/app", false), row("Made-Up/web", true), none]);
     let (began, longest) = (Instant::now(), Duration::from_secs(30));
     while board(&otto)["rows"] != moved {
         assert!(began.elapsed() < longest, "its cursor goes with the city: {}", board(&otto));
@@ -28417,6 +28423,15 @@ fn the_first_message_is_the_users_words_and_the_dot_holds_what_ottospace_added()
     // The dot's list opens on a click, and shuts again.
     otto.user_click(at(to_dot(), 0.5, 0.5));
     otto.wait_for("its list", |o| (chat(o)["context"]["open"] == true).then_some(()));
+    // Never over a menu of the foot's, however short: gone while it is open, then back.
+    let drawn = |o: &Otto| o.controls().iter().any(|(id, _)| id == "chat-context:1");
+    assert!(drawn(&otto));
+    // By its label: in a small window the list lies over the chip.
+    let label = sneak(&otto).1["talk:talk-effort"].clone();
+    otto.user_key(&letters(&label));
+    otto.wait_for("the menu alone", |o| (o.control_opt("row-menu:0").is_some() && !drawn(o)).then_some(()));
+    otto.user_key("escape");
+    otto.wait_for("its list again", |o| (drawn(o) && chat(o)["context"]["open"] == true).then_some(()));
     otto.user_click(at(to_dot(), 0.5, 0.5));
     otto.wait_for("its list shut", |o| (chat(o)["context"]["open"] == false).then_some(()));
     drop(otto);
@@ -41540,6 +41555,10 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
     otto.wait_for("its branch, said", |_| {
         rig.chat()["transcript"]["entries"].as_array()?.iter().any(noted).then_some(())
     });
+    // Its row in Tasks says where it runs.
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = otto.drawn()["tasks_bar"]["sections"][0]["rows"][0].clone();
+    assert_eq!((&row["id"], &row["machine"]), (&json!(1), &json!("atlas")), "{row}");
     // Its row in Machines lists it while it is not done, and its shared folder's free disk.
     otto.call(json!({"cmd": "section", "section": "machines", "as": "user"}));
     assert_eq!(otto.drawn()["machines"]["workers"][0]["tasks"], 1);

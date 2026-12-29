@@ -3163,6 +3163,10 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let foot = view.foot.as_ref();
             let head = view.head.as_ref();
             let known = |name: &str| {
+                // The open menu's box, or the @ list's: a native part it reaches makes room.
+                if name == "talk:menu" {
+                    return (view.menu.is_some() || foot.is_some_and(|foot| foot.mention.is_some())).then_some(());
+                }
                 if let Some(talk) = name.strip_prefix("talk:") {
                     let wakes = talk == "offer-wake" && view.working.as_ref().is_some_and(|w| w.wakes.is_some());
                     let footed = wakes || foot.is_some_and(|foot| foot_control(foot, talk));
@@ -5089,6 +5093,8 @@ mod tests {
         let mut shown = view(&Transcript::default(), &look(&none, &none));
         let pick = |shown: &View, n: u64| ask(&json!({"t": "menu", "key": "1", "n": n}).to_string(), shown, "1");
         assert!(pick(&shown, 0).is_err(), "no menu");
+        let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(ask(&rects("talk:menu"), &shown, "1").is_err(), "no menu's box");
         let row = |on| MenuRow { name: "opus-5.5".into(), on, next: false, colour: None, handover: false };
         shown.menu = Some(MenuView {
             head: "Model",
@@ -5099,7 +5105,7 @@ mod tests {
         assert!(matches!(pick(&shown, 1), Ok(Ask::Menu(1))));
         assert!(pick(&shown, 1).is_ok_and(|ask| ask.reach() == Reach::Act));
         assert!(pick(&shown, 2).is_err(), "no such row");
-        let rects = |name: &str| json!({"t": "controls", "key": "1", "rects": [[name, 0, 0, 10, 10]]}).to_string();
+        assert!(ask(&rects("talk:menu"), &shown, "1").is_ok());
         assert!(ask(&rects("row-menu:1"), &shown, "1").is_ok());
         assert!(ask(&rects("row-menu:2"), &shown, "1").is_err());
     }

@@ -932,7 +932,7 @@
   // The model's or effort's chip menu (mockup §8.4), opened upward over the transcript: nothing
   // moves. The one it runs on checked, the one picked for the next turn said, when a pick takes effect.
   function menuEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     const h = el("div", "h");
     h.appendChild(el("span", null, m.head));
     d.appendChild(h);
@@ -959,7 +959,7 @@
 
   // The composer's @ list (`foot.mention`), upward as the model menu: each agent's dot, name, what it runs.
   function mentionEl(m) {
-    const d = el("div", "c8-menu c8-up");
+    const d = ctl(el("div", "c8-menu c8-up"), "talk:menu");
     m.rows.forEach((r, n) => {
       const i = ctl(el("div", "c8-mi" + (n === m.selected ? " cur" : "")), "talk:mention:" + n);
       i.dataset.mention = n;

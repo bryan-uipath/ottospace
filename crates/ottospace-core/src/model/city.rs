@@ -844,7 +844,12 @@ impl Model {
                 Who::Pane { pane, .. } => self.in_panes.iter().any(|at| at.pane == pane && quiet(at)),
                 _ => false,
             };
-            agents.retain(|agent| !agent.over && !idle(agent.who));
+            // One between turns that goes on by itself stays, dimmed; a done one goes.
+            let waiting = |who: Who| match who {
+                Who::Task(id) => self.tasks.live(id).is_some_and(|t| t.group() == Some(crate::tasks::Group::Running)),
+                _ => false,
+            };
+            agents.retain(|agent| (!agent.over || waiting(agent.who)) && !idle(agent.who));
             agents.iter_mut().for_each(|agent| (agent.line, agent.edited) = (None, None));
         }
         // A session's files are lit too, in its task's colour if a task has it, else in none: as a
@@ -2987,7 +2992,7 @@ src/main.rs:9:loop
         let draw = |m: &mut Model| {
             m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         };
-        let shown = |m: &Model| m.curtain_shown().map(|c| (c.dir.to_string(), c.working, c.needs_you));
+        let shown = |m: &Model| m.curtain_shown().map(|c| (c.dir.to_string(), c.count.working, c.count.needs_you));
         let looks = |m: &mut Model, now: u64| {
             m.update(Action::Tick { now }.sent_by(Origin::System));
         };
@@ -2995,13 +3000,16 @@ src/main.rs:9:loop
             held: true,
             ..crate::model::tests::session("claude", id, repo, true, 2)
         };
+        // As `SetSessions` has them: listed, and at work.
+        let works = |m: &mut Model, all: &[crate::sessions::Found]| (m.found, m.at_work) = (all.to_vec(), all.to_vec());
         // No agent anywhere: the plain Curtain, its face.
         let mut m = listed();
         draw(&mut m);
         assert_eq!((shown(&m), m.curtain.map(|c| c.city)), (None, Some(false)));
         assert!(!m.empty_places().contains(&At::Curtain) && m.city_at(At::Curtain).is_none());
         // One at work in a worktree comes: its repository's city, at the next look.
-        m.at_work = vec![session("s1", "/code/app-fix")];
+        let (s1, s2, s3) = (session("s1", "/code/app-fix"), session("s2", "/code/web"), session("s3", "/code/web"));
+        works(&mut m, std::slice::from_ref(&s1));
         assert_eq!(shown(&m), None, "not before the next look");
         looks(&mut m, 1_000 + crate::curtain::PICK_MS);
         assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
@@ -3010,7 +3018,7 @@ src/main.rs:9:loop
         looks(&mut m, 60_000);
         assert_eq!((shown(&m), m.curtain.unwrap().turn.ends), (Some(("/code/app".into(), 1, 0)), None));
         // More at work elsewhere: that one's turn, once this one's is over and it has left.
-        m.at_work.extend([session("s2", "/code/web"), session("s3", "/code/web")]);
+        works(&mut m, &[s1, s2.clone(), s3.clone()]);
         looks(&mut m, 70_000);
         let gone = 70_000 + crate::curtain::turn::OUT_MS;
         looks(&mut m, gone - 1);
@@ -3021,12 +3029,12 @@ src/main.rs:9:loop
         // Every one with an agent is on the board, the city's marked; one with none only while its city shows.
         let board = |m: &Model, city: &str| {
             let rows = m.curtain_board(city).into_iter();
-            rows.map(|row| (row.dir, row.working, row.here)).collect::<Vec<_>>()
+            rows.map(|row| (row.dir.unwrap_or_default(), row.count.working, row.here)).collect::<Vec<_>>()
         };
         let (app, web) = (("/code/app".to_string(), 1), ("/code/web".to_string(), 2));
         let on = |here: bool, (dir, working): &(String, usize)| (dir.clone(), *working, here);
         assert_eq!(board(&m, "/code/web"), [on(false, &app), on(true, &web)]);
-        let quiet = Model { at_work: vec![], repos: m.repos.clone(), ..Model::default() };
+        let quiet = Model { repos: m.repos.clone(), ..Model::default() };
         assert_eq!(board(&quiet, "/code/web"), [("/code/web".to_string(), 0, true)]);
         let begun = m.curtain.unwrap();
         let first = begun.since + crate::curtain::PICK_MS;
@@ -3037,16 +3045,16 @@ src/main.rs:9:loop
         looks(&mut m, ends);
         assert_eq!(shown(&m), Some(("/code/app".into(), 1, 0)));
         // Its agent done: it leaves at the next look.
-        m.at_work.remove(0);
+        works(&mut m, &[s2.clone(), s3.clone()]);
         looks(&mut m, 100_000);
         looks(&mut m, 100_000 + crate::curtain::turn::OUT_MS);
         assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
         // None at work: its face, once the city has left.
-        let left = std::mem::take(&mut m.at_work);
+        works(&mut m, &[]);
         looks(&mut m, 110_000);
         looks(&mut m, 110_000 + crate::curtain::turn::OUT_MS);
         assert_eq!((shown(&m), m.curtain.map(|c| c.city)), (None, Some(false)));
-        m.at_work = left;
+        works(&mut m, &[s2, s3]);
         looks(&mut m, 120_000);
         assert_eq!(shown(&m), Some(("/code/web".into(), 2, 0)));
         // It turns on the power adapter alone.
@@ -3055,7 +3063,7 @@ src/main.rs:9:loop
         assert!(!m.curtain_spins(false));
         // Drawn at the clock's end, two at work: no overflow.
         let mut end = listed();
-        end.at_work = vec![session("s1", "/code/app"), session("s2", "/code/web")];
+        works(&mut end, &[session("s1", "/code/app"), session("s2", "/code/web")]);
         end.update(Action::CurtainDraw { now: u64::MAX, seed: 7 }.sent_by(Origin::User));
         assert_eq!(end.curtain.unwrap().turn.ends, Some(u64::MAX));
         // Unlisted: none at once, its face back at the next look.
@@ -3087,10 +3095,72 @@ src/main.rs:9:loop
                 cwd: None,
                 busy: false,
             }));
-            m.curtain_counted("/code/app").working
+            m.curtain_counted("/code/app").count.working
         };
         assert_eq!((counted(None), counted(Some(0))), (1, 1), "its session not known, or at work");
         assert_eq!(counted(Some(2 * crate::sessions::QUIET_MS)), 0);
+    }
+
+    /// Its rows add up to the status bar's counts: a task between turns waits on its background task, dimmed
+    /// on its city; one in no listed repository has a row of its own; a done one is in none.
+    #[test]
+    fn the_curtains_board_adds_up_to_the_status_bar() {
+        use crate::curtain::Count;
+        use crate::tasks::{Assign, State};
+        let mut m = task_in_app();
+        m.update(Action::SetRepos { repos: listed().repos });
+        let add = |m: &mut Model, state: State| {
+            let (title, assign) = ("made-up".into(), Assign::default());
+            m.update(Action::TaskAdd { title, priority: 3, state, tab: None, assign }.sent_by(Origin::Socket));
+        };
+        [State::NeedsYou, State::Running, State::Done].into_iter().for_each(|state| add(&mut m, state));
+        m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
+        let check = |m: &Model, app: Count| {
+            let rows: Vec<_> = m.curtain_board("/code/app").into_iter().map(|row| (row.dir, row.count)).collect();
+            let away = Count { working: 0, waiting: 1, needs_you: 1 };
+            assert_eq!(rows, [(Some("/code/app".to_string()), app), (None, away)]);
+            let sum = |of: fn(&Count) -> usize| rows.iter().map(|(_, n)| of(n)).sum::<usize>();
+            let bar = m.agents();
+            assert_eq!((sum(|n| n.working + n.waiting), sum(|n| n.needs_you)), (bar.working, bar.needs_you));
+        };
+        events(&mut m, vec![Event::TurnStarted, call("r", Station::Files, "src/lib.rs"), end("r")]);
+        check(&m, Count { working: 1, ..Count::default() });
+        let runs = Event::Subtask { id: Some("k".into()), description: Text::new("made-up") };
+        events(&mut m, vec![runs, Event::TurnFinished { outcome: Outcome::Completed }]);
+        check(&m, Count { waiting: 1, ..Count::default() });
+        assert_eq!(m.curtain_counted("/code/app").parts(), (Some("1 waiting".into()), None));
+        let agents = m.city_at(At::Curtain).unwrap().agents;
+        assert!(agents.len() == 1 && agents[0].over && agents[0].line.is_none());
+        // Terminal sessions, each once: between turns, not yet quiet (no city draws it); hidden: in none.
+        let session = |id: &str, active: bool| crate::sessions::Found {
+            held: true,
+            ..crate::model::tests::session("claude", id, "/code/app", active, 2)
+        };
+        m.update(Action::SetSessions { found: vec![session("s1", false), session("s2", true)], day: 0 });
+        check(&m, Count { working: 2, waiting: 1, needs_you: 0 });
+        m.update(Action::SessionHide { runner: "claude".into(), id: "s2".into() }.sent_by(Origin::User));
+        check(&m, Count { working: 1, waiting: 1, needs_you: 0 });
+        // One a pane runs, not listed, asks: its repository's.
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        let pane = m.panes.iter().find(|p| p.kind == Kind::Terminal).unwrap().id;
+        let runner = "claude".to_string();
+        m.pane_agents = vec![crate::sessions::PaneAgent { pane, runner: runner.clone(), cwd: "/code/app".into() }];
+        m.in_panes = vec![crate::sessions::InPane {
+            pane,
+            runner,
+            id: "s3".into(),
+            last_activity: Some(1),
+            len: None,
+            waits_for: Some(crate::sessions::WaitsFor::Permission),
+            cwd: None,
+            busy: false,
+        }];
+        check(&m, Count { working: 1, waiting: 1, needs_you: 1 });
+        // Snoozed in its turn: counted nowhere, though its city draws it at work.
+        events(&mut m, vec![Event::TurnStarted]);
+        check(&m, Count { working: 2, waiting: 0, needs_you: 1 });
+        m.tasks.list[0].later = Some(crate::later::Later::back_at(u64::MAX));
+        check(&m, Count { working: 1, waiting: 0, needs_you: 1 });
     }
 
     /// The Curtain's city names nothing: no line of what an agent does or asks, no change, no pull request,
@@ -3122,7 +3192,7 @@ src/main.rs:9:loop
         assert!(m.city_at(at).unwrap().agents[0].line.is_some(), "its own city says what it asks");
         m.update(Action::CurtainDraw { now: 1_000, seed: 7 }.sent_by(Origin::User));
         let shown = m.curtain_shown().unwrap();
-        assert_eq!((shown.dir, shown.working, shown.needs_you), ("/code/app", 0, 1));
+        assert_eq!((shown.dir, shown.count.working, shown.count.needs_you), ("/code/app", 0, 1));
         assert_eq!(shown.parts(), (None, Some("1 needs you".into())));
         let city = m.city_at(At::Curtain).unwrap();
         assert!(city.agents.iter().all(|a| a.needs && a.line.is_none() && a.edited.is_none()));

@@ -121,12 +121,14 @@ pub(crate) fn url() -> &'static str {
 }
 
 /// The parts the page reports for the drawer and tests, never controls (no sneak label): the
-/// header, the matrix, the open hover, the room for the native strip; a card, its request, a Deny's words.
-const PARTS: [&str; 9] = [
+/// header, the matrix, the open hover, the room for the native strip, the foot's open menu; a card, its
+/// request, a Deny's words.
+const PARTS: [&str; 10] = [
     "talk:head",
     "talk:matrix",
     "talk:spent",
     "talk:strip",
+    "talk:menu",
     "talk:chat-card",
     "talk:chat-card-payload",
     "talk:deny-note",
@@ -1049,12 +1051,18 @@ impl Workspace {
             return None;
         }
         let [x, y, w, h] = sent.rect("talk:strip")?;
+        let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
+        // So does a foot chip's menu or the @ list, tall enough to reach it. Its list, opened, may
+        // reach down to any.
+        let foot = if open { f32::MAX } else { y + h };
+        if sent.rect("talk:menu").is_some_and(|[_, top, ..]| top < foot) {
+            return None;
+        }
         drop(sent);
         let added = self.model.chat(subject)?.added.clone()?;
         let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
         // Opened, its list drops over the transcript on the drawer's ground, as a menu does; shut,
         // over a city behind (`city_behind`), the header's own see-through ground.
-        let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
         let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();
         let strip = strip.when(open || !self.chat_clear(host, subject), |d| d.bg(rgb(theme::BACKGROUND)));
         Some(strip.occlude().child(dot))
