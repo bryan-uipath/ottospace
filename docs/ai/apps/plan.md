@@ -262,7 +262,7 @@ Three of the last five start from something already in `~/code`. "Tried" means r
 pick. It takes the place of your `review-stats` script, so it has its columns, a row a person: total, approved, changes
 requested, commented, dismissed, and lines (added and removed, each pull request once).
 
-- **Ranked by** (proposed) the pull requests a person reviewed, each once, their own and bots left out. The script's
+- **Ranked by** (decided) the pull requests a person reviewed, each once, their own and bots left out. The script's
   total is a column, to compare.
 - Tried on a busy repository, 7 days: 5,686 reviews, of which 3,523 were on the reviewer's own pull request (an answer
   in a thread is a review to GitHub) and 1,532 were bots'. The orders differ: the first by total is not the first by
@@ -398,4 +398,3 @@ throwaway copy; then what you draw while designing would be lost at Keep. Discar
 
 1. **Commands an agent wrote, run on a timer after one approval.** Recommended, with the limits above.
    No: `ff-matrix` needs a call built in Rust.
-2. **Who is the top reviewer?** Proposed: the rule under "Reviews: am I the top reviewer?".
