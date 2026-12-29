@@ -15,6 +15,7 @@ use crate::complete::{self, Dropdown, Row};
 use crate::compose;
 use crate::later::{CLOCKS, Clock};
 use crate::runner::RunnerId;
+use crate::workers::Access;
 
 /// Why a client's ⌥↵ in the agent list is refused: it writes the user's settings.
 pub const DEFAULT_USERS: &str = "only the user sets the default agent";
@@ -163,6 +164,11 @@ impl Model {
         self.compose_picked.permission.filter(|_| {
             self.by_user && !self.box_sends() && self.compose_plan().is_some_and(|plan| self.takes_mode(&plan.agent))
         })
+    }
+
+    /// The level the box's task starts with on its worker: the user's own ↵ alone, as `chosen_permission`.
+    pub(super) fn chosen_access(&self) -> Option<Access> {
+        self.compose_picked.access.filter(|_| self.by_user && self.box_sends())
     }
 
     /// The effort levels the box's agent takes (`Models::levels`): none, no effort picker.
@@ -363,6 +369,7 @@ impl Model {
             // None picked or typed is the none row.
             '!' => draft.and_then(|draft| draft.effort.clone()),
             '@' if self.compose_applet.is_some() => draft.and_then(|draft| draft.agent.clone()),
+            '?' if self.box_sends() => self.compose_picked.access.map(|access| access.label().into()),
             '?' => self.compose_picked.permission.map(|mode| mode.label().into()),
             ADD_MENU | ATTACHED_MENU | MORE_MENU => None,
             // Now is the none row.
@@ -431,6 +438,12 @@ impl Model {
                 let own = own.map_or_else(|| "default effort".into(), |level| format!("default · {level}"));
                 let levels = self.compose_efforts().into_iter().map(|level| row("effort", level, String::new()));
                 std::iter::once(none(&own)).chain(levels).collect()
+            }
+            // On a worker: its runner's level there first, then this task's own.
+            '?' if self.box_sends() => {
+                let (now, levels) = self.box_read().box_levels().unwrap_or_default();
+                let levels = levels.into_iter().map(|a| row("mode", a.label().into(), String::new()));
+                std::iter::once(none(&format!("default · {}", now.label()))).chain(levels).collect()
             }
             '?' => {
                 let modes = agents::Permission::ALL.map(|mode| row("mode", mode.label().into(), String::new()));

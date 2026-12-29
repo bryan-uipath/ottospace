@@ -12,6 +12,7 @@ use super::worktrees::{NewWorktree, WorktreeChoice, paths};
 use super::*;
 use crate::agents::Permission;
 use crate::later::Clock;
+use crate::workers::Access;
 
 pub struct BoxRead<'a> {
     model: &'a Model,
@@ -318,9 +319,21 @@ impl<'a> BoxRead<'a> {
         shown.into_iter().filter(|(_, on)| *on).map(|(mark, _)| mark).collect()
     }
 
-    /// The box's agent takes a permission mode, or one its call has. A worker's task: its `Start` carries none.
+    /// On the worker the box names: its agent's level there, and those this task may have of its own.
+    pub(super) fn box_levels(&self) -> Option<(Access, Vec<Access>)> {
+        let draft = self.draft.as_ref()?;
+        let (worker, runner) = (self.box_machine(draft)?, self.agent_runner(draft.agent.as_deref())?);
+        Some((worker.access(runner), worker.task_levels(runner)))
+    }
+
+    /// The box's agent takes a permission mode, or one its call has; on a worker, a level of the task's own.
     fn compose_modes(&self) -> bool {
-        let Some(plan) = self.compose_plan().filter(|_| !self.box_sends()) else { return false };
+        if self.box_sends() {
+            // One picked still shows where it cannot be had, to pick another.
+            let some = self.box_levels().is_some_and(|(_, levels)| !levels.is_empty());
+            return some || self.compose_picked.access.is_some();
+        }
+        let Some(plan) = self.compose_plan() else { return false };
         let called = || self.draft.as_ref().filter(|draft| self.box_calls(draft)).map(|draft| &draft.agents);
         self.takes_mode(&plan.agent) || called().is_some_and(|all| all.iter().any(|(name, _)| self.takes_mode(name)))
     }
@@ -348,10 +361,11 @@ impl<'a> BoxRead<'a> {
         let project = if self.quick.is_some() { self.quick_project() } else { draft.project };
         let machine = draft.machine.clone().unwrap_or_else(|| HERE.to_string());
         let machine = self.compose_pickers().contains(&'%').then_some(machine);
-        let permission = self.compose_pickers().contains(&'?').then(|| match self.compose_picked.permission {
-            Some(mode) => mode.label().into(),
-            None => "mode".into(),
-        });
+        let mode = match self.box_sends() {
+            true => self.compose_picked.access.map(Access::label),
+            false => self.compose_picked.permission.map(|mode| mode.label()),
+        };
+        let permission = self.compose_pickers().contains(&'?').then(|| mode.unwrap_or("mode").into());
         Some(Choices { project, place, machine, agent: plan.agent, default, effort, permission, when })
     }
 
@@ -380,7 +394,7 @@ impl<'a> BoxRead<'a> {
                     Shown { colour, ..shown(label, !choices.default) }
                 }
                 '!' => shown(choices.effort.clone()?, draft.effort.is_some()),
-                '?' => shown(choices.permission.clone()?, self.compose_picked.permission.is_some()),
+                '?' => shown(choices.permission.clone()?, choices.permission.as_deref() != Some("mode")),
                 '~' => shown(choices.when.clone()?, self.compose_picked.when != Clock::Now),
                 '%' => match &draft.machine {
                     Some(name) => shown(format!("on {name}"), true),

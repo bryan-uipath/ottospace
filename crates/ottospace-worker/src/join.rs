@@ -3,6 +3,7 @@
 //! worker's key; `carry` says where that main listens for as long as its SSH session lasts. Each
 //! reads one JSON line on its stdin, never an argument.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use ottospace_core::workers::{Access, HOME_ALIAS};
 use ottospace_link::Key;
 use ottospace_link::pairing::{Pin, PinState};
-use ottospace_worker_core::policy::{Folder, Policy, alias_for};
+use ottospace_worker_core::policy::{Folder, Policy, alias_for, main_id};
 use serde::Deserialize;
 
 use crate::control;
@@ -53,6 +54,10 @@ pub(crate) fn join(home: &Home) -> Result<(), String> {
         return Err("a task runs there: set it up again once it is done".into());
     }
     share(home)?;
+    // This user's own SSH: this main may start a task with more than its runner has here. Said not to: still not.
+    raise(home, |raises| {
+        raises.entry(main_id(&ask.main)).or_insert(true);
+    })?;
     let mut pairing = ask.pairing;
     home.edit_mains(|mains| {
         // Paired already: that pairing stays, as a running worker may dial with it at any time and the
@@ -127,6 +132,26 @@ pub(crate) fn access(home: &Home, to: &str, name: &str) -> Result<(), String> {
     }
     let rev = policy.rev;
     policy.set_level(name, level, whole()?);
+    control::replace(home, policy, Some(rev)).map(drop)
+}
+
+/// `access tasks on|off`: whether the mains paired here may give a job more than its runner's level.
+pub(crate) fn tasks(home: &Home, on: bool) -> Result<(), String> {
+    let mains: Vec<Key> = home.mains()?.iter().map(|m| m.pin.peer).collect();
+    if mains.is_empty() {
+        return Err("no Mac is paired here".into());
+    }
+    raise(home, |raises| raises.extend(mains.iter().map(|main| (main_id(main), on))))
+}
+
+/// `Policy::raises` changed.
+pub(crate) fn raise(home: &Home, edit: impl FnOnce(&mut BTreeMap<String, bool>)) -> Result<(), String> {
+    let mut policy = control::current(home)?;
+    let (rev, was) = (policy.rev, policy.raises.clone());
+    edit(&mut policy.raises);
+    if policy.raises == was {
+        return Ok(());
+    }
     control::replace(home, policy, Some(rev)).map(drop)
 }
 

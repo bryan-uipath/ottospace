@@ -833,6 +833,44 @@ fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
     conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j3"), 10);
 }
 
+/// One job may be given more than its runner's level only where this machine lets it; taken back, it stops.
+#[test]
+fn a_job_has_a_level_of_its_own_where_let() {
+    let (mut w, conn) = World::started("task-level", 3_600_000, false);
+    let tasks = |w: &World, on| w.command(&["access", "tasks", on]).output().unwrap().status.success();
+    drop(conn);
+    let mut conn = w.accept();
+    let start = |job: &str, mode: Option<&str>, rev| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: "app".into(),
+        mode: mode.map(str::to_string),
+        prompt: "hi".into(),
+        policy_rev: rev,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    conn.send(&start("j1", Some("full"), 1));
+    conn.until(|m| matches!(m, ToMain::Rejected { job, .. } if job.0 == "j1"), 10);
+    assert!(tasks(&w, "on"));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.send(&start("j2", Some("full"), 2));
+    let done = |m: &ToMain| matches!(m, ToMain::Ev { event: Event::TurnFinished { .. }, .. });
+    let seen = conn.until(done, 10);
+    assert!(!seen.iter().any(|m| matches!(m, ToMain::Pending { .. })), "asked: {seen:#?}");
+    // Its runner's level is as it was.
+    conn.send(&start("j3", None, 2));
+    conn.until(|m| matches!(m, ToMain::Pending { job, .. } if job.0 == "j3"), 10);
+    assert!(tasks(&w, "off"));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j2"), 10);
+}
+
 /// Codex runs on the worker's own sign-in and an empty config, its thread held to its level: each file of a
 /// patch is decided, and a session it named itself is the one resumed.
 #[cfg(unix)]
@@ -1419,11 +1457,20 @@ fn a_main_over_ssh_joins_and_the_worker_dials_where_carry_says() {
     // pairing stays, whatever the main offers: the worker may dial with it before the main hears.
     std::fs::create_dir_all(w.dir.0.join("nohome/web/.git")).unwrap();
     std::fs::remove_dir_all(w.dir.0.join("nohome/workspace/app")).unwrap();
+    // This main may give a task more, until said not to here: joined again, still not.
+    let raised = |w: &World| {
+        let policy: serde_json::Value =
+            serde_json::from_slice(&w.command(&["policy"]).output().unwrap().stdout).unwrap();
+        policy["raises"].as_object().unwrap().values().map(|on| on == true).collect::<Vec<_>>()
+    };
+    assert_eq!(raised(&w), [true]);
+    assert!(w.command(&["access", "tasks", "off"]).output().unwrap().status.success());
     let again = serde_json::json!({"main": main, "name": "test-main", "pairing": random32(8)});
     let (child, _) = say(&w, &["join"], &again);
     let said: serde_json::Value = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
     assert_eq!(said["pairing"], serde_json::json!(pairing));
     assert_eq!(folders(&w), ["web"]);
+    assert_eq!(raised(&w), [false]);
 }
 
 /// Joined again, its service would be started again: not while a job runs.

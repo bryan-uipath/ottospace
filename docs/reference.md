@@ -816,7 +816,7 @@ review the export PR >canvas-app @codex $code-review /src/export
 - **A permission mode.** Claude Code's `manual`, `accept edits`, `plan` or `auto`, from the picker after
   the effort's (`mode`: your own Claude Code default); never `bypass`. In a conversation the mode's chip
   changes it at once, also mid-turn, and a resume keeps it. Yours alone to pick: no client can. In a call (`calls`) it is every agent's that has modes, and the box
-  says who acts unasked and who keeps its own rules; changed later on a tab, that agent's alone. Codex and a worker's task (`%`) have none.
+  says who acts unasked and who keeps its own rules; changed later on a tab, that agent's alone. Codex has none; a task on a machine (`%`) has the machine's levels there in their place (**One task's own**, below).
 - **A saved agent.** `~/.ottospace/agents/<name>.md`: its frontmatter's `runner:` (`claude` or
   `codex`), `model:` (`gpt-6-astra`, or ottobot's `codex/gpt-6-astra@high`, its effort kept;
   alone, `codex` or `codex-gpt-6-astra` names the runner too; an alias is its runner's `--model`:
@@ -2615,6 +2615,13 @@ machine's home folder, `%atlas fix it >app` in `app`. Only you change it, here o
 ask|auto|full`), never an agent; less than it had stops the tasks running there. With Auto or Full access an agent can read all that machine
 holds, the worker's own key too, so keep nothing on it that agents may not have. A worker an older Taloplex installed
 has no Auto: Set up again… first.
+
+**One task's own.** With a machine named (`%atlas`), the new-task box's mode picker lists its agent's level there (`default · ask
+first`) and the levels this task alone may have: `ask first`, `auto`, `full access`. Yours to pick, no agent can; the machine's
+default stays as it is. More than the default needs a machine set up from here (Connect, or Set up again… on one an older
+Taloplex installed): one paired by a code gives less alone, until `ottospace-worker access tasks on` there. `access tasks off`
+takes it back, stops what runs with more, and a set-up again keeps it so. A task filed for later whose level was more starts at the default after
+a restart of Taloplex, `auto` asks: its file, which an agent can write, never gives one.
 
 **Open desktop**, in the menu (⋯) of a machine set up and connected whose provider has `desktop`: its screen in a
 pane, to click and type in, over SSH. The pane says so while it connects, and tries again by itself. The page

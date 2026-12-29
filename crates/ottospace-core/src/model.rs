@@ -477,6 +477,8 @@ pub(crate) struct Picked {
     pub(crate) effort: Option<String>,
     /// The permission mode's picker's: `None`, the CLI's own.
     pub(crate) permission: Option<agents::Permission>,
+    /// The same picker's on a worker: `None`, its runner's level there.
+    pub(crate) access: Option<crate::workers::Access>,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
@@ -12120,6 +12122,7 @@ impl Model {
                 let routine = self.compose_routine;
                 let agent = self.compose_agent.clone();
                 let permission = self.chosen_permission();
+                let access = self.chosen_access();
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
                 // Read while the box is open: its choice goes with it.
@@ -12139,6 +12142,7 @@ impl Model {
                         }
                     }
                     self.tasks.set_permission(id, permission);
+                    self.tasks.set_access(id, access);
                     if self.compose_brief.is_some() {
                         self.brief_filed(id);
                     }
@@ -15777,6 +15781,13 @@ impl Model {
             return;
         }
         // Nor the permission mode's, and what an agent may do unasked is the user's alone.
+        if mark == '?' && self.box_sends() {
+            if self.by_user {
+                let access = crate::workers::Access::ALL.into_iter().find(|a| name.as_deref() == Some(a.label()));
+                self.compose_picked.access = access;
+            }
+            return;
+        }
         if mark == '?' {
             if self.by_user {
                 let mode = agents::Permission::ALL.into_iter().find(|mode| name.as_deref() == Some(mode.label()));
@@ -20686,6 +20697,7 @@ mod tests {
             gives: true,
             access: Default::default(),
             levels: true,
+            raises: None,
             limits: false,
             host: None,
         }

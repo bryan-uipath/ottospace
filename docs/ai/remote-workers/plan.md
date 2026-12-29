@@ -188,6 +188,10 @@ Neither auto nor full with the shell off.
 
 A main still cannot give either over the link: the Mac's menu runs `ottospace-worker access` over the provider's SSH, as its user.
 
+**One task's level** (`Start.mode`: `ask`, `auto`, `full`; `msg::TASKS`) is less than its runner's always, more only from a main
+in `Policy.raises`: `join` puts it there, as it runs over that user's own SSH, `access tasks off` is remembered, a pairing by
+code clears it. It is the user's ↵ alone, kept in the job's record; the task's file never holds more than `ask`.
+
 **Nothing confines a granted shell to the folders yet.** What holds: the path checks on each file
 request (inside the job's folder, never the worker's own files or runner settings), the CLI's
 confinement (its tools listed, no user settings), and the main's approval of each command and

@@ -479,6 +479,7 @@ pub(super) mod tests {
             gives: true,
             access: Default::default(),
             levels: true,
+            raises: None,
         };
         m.update(Action::WorkerPaired { worker }.sent_by(Origin::User));
         let path = "/code/app".to_string();
@@ -575,6 +576,7 @@ pub(super) mod tests {
             told: None,
             work: Some(moved().work),
             own: None,
+            access: None,
             branch: branch.map(String::from),
             stage,
             stopped: false,

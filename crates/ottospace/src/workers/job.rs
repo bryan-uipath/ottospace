@@ -177,7 +177,8 @@ impl Jobs {
             runner: record.runner.clone(),
             model: record.model.clone(),
             alias: record.alias.clone(),
-            mode: None,
+            // An older worker refuses it: a stricter one is never dropped.
+            mode: record.access.map(|a| a.id().into()),
             prompt: record.prompt.clone(),
             policy_rev: rev,
             effort: record.effort.clone(),

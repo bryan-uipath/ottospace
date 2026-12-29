@@ -5706,6 +5706,7 @@ pub(in crate::model) mod tests {
         let hello = crate::workers::Said::Hello {
             access: Default::default(),
             levels: true,
+            raises: None,
             moves: false,
             gives: true,
             os: atlas.os,
