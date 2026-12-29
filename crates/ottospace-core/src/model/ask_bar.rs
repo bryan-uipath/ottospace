@@ -111,20 +111,11 @@ pub struct AskBar {
     pub(crate) went: Option<Went>,
     /// What the user looked at as they asked: a pick or a task of its words is of that.
     pub(crate) context: Context,
-    /// It came back with the user (`ask_front`): they may be typing, so ↵ is its only where free.
+    /// It came back with the user (`ask_front`): they may be typing, so ↵ and Esc are its only where free.
     pub(crate) returned: bool,
     /// The answer the user replies to, or the ask or proposal they add to (⌘⌘ on it): what they say next
     /// goes with it; Esc, or nothing heard, goes back to it.
     pub(crate) back: Option<Box<AskBar>>,
-}
-
-/// What an unanswered proposal came to while the user was in another app: said as they come back.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Left {
-    /// Dropped at `at`: its card comes back.
-    Card { bar: Box<AskBar>, at: u64 },
-    /// Kept in this task.
-    Task(TaskId),
 }
 
 /// What the card offers after the dispatcher's answer, besides a reply (⌘⌘).
@@ -764,7 +755,9 @@ impl Model {
         // (vim's Esc, a palette's); ⌥Esc does there. Over a conversation it is the card's: there it
         // would stop the agent's turn.
         AskKeys {
-            escape: listening.is_some() || bar.proposal.is_some() || (!bar.empty() && self.ask_free()),
+            escape: listening.is_some()
+                || (bar.proposal.is_some() && !bar.returned)
+                || (!bar.empty() && self.ask_free()),
             enter: listening == Some(Press::HandsFree) || enter || (self.ask_makes() && bar.armed(self.now)),
             send: armed,
             dismiss: listening.is_some() || !bar.empty(),
@@ -1042,8 +1035,12 @@ impl Model {
         if *bar.until.get_or_insert(now.saturating_add(life)) <= now {
             if bar.keeps() {
                 self.ask_bar_keep(effects);
-            } else if self.ask_away && bar.proposal.is_some() {
-                self.ask_left = self.ask_bar.take().map(|bar| Left::Card { bar: Box::new(bar), at: now });
+            } else if self.ask_away && bar.proposal.is_some() && !bar.returned {
+                // One comes back: the one before it is said.
+                let before = std::mem::replace(&mut self.ask_left, self.ask_bar.take().map(Box::new));
+                if let Some(proposal) = before.and_then(|bar| bar.proposal) {
+                    self.ask_undone(&proposal, effects);
+                }
             } else if let Some(proposal) = bar.proposal.take() {
                 self.ask_undone(&proposal, effects);
             }
@@ -1058,41 +1055,45 @@ impl Model {
     }
 
     /// ottospace's window came to the front, or another app did. In front again, what was left unanswered
-    /// meanwhile is asked again, or said: not one done since, nor "open ottospace".
+    /// meanwhile is asked again, or said: not one done since.
     fn ask_front(&mut self, front: bool, effects: &mut Vec<Effect>) {
         self.ask_away = !front;
         if !front {
             return;
         }
-        match self.ask_left.take() {
-            Some(Left::Card { bar, at }) => {
-                let Some(proposal) = bar.proposal.clone() else { return };
-                let here = |app: &str| ["ottospace", "taloplex"].contains(&app.to_lowercase().as_str());
-                let words = bar.heard.as_deref().unwrap_or_default();
-                let moot = matches!(&proposal, Decision::Windows(Intent::Open { app, .. }) if here(app))
-                    || Trust::of(&self.ask_sent(proposal.clone(), words, bar.offered)).is_none();
-                if moot {
-                    return;
-                }
-                if self.ask_bar.is_some() || self.now.saturating_sub(at) >= BACK_MS {
-                    return self.ask_undone(&proposal, effects);
-                }
-                let (until, left, shown, over) = (None, None, None, false);
-                self.ask_bar = Some(AskBar { until, left, shown, over, returned: true, ..*bar });
-            }
-            Some(Left::Task(task)) => {
-                let kept = self.dispatches.iter().find(|d| d.task == task).and_then(|d| d.proposal.as_ref());
-                if let Some(proposal) = kept.filter(|_| self.tasks.live(task).is_some()) {
-                    effects.push(self.ask_waits(proposal));
-                }
-            }
-            None => {}
+        let kept = self.ask_kept.take().filter(|task| self.tasks.live(*task).is_some());
+        let kept = kept.and_then(|task| self.dispatches.iter().find(|d| d.task == task)?.proposal.as_ref());
+        effects.extend(kept.map(|proposal| self.ask_waits(proposal)));
+        let Some(bar) = self.ask_left.take() else { return };
+        let Some(proposal) = bar.proposal.clone() else { return };
+        let words = bar.heard.as_deref().unwrap_or_default();
+        let done = match self.ask_sent(proposal.clone(), words, bar.offered) {
+            Decision::Windows(Intent::Open { app, region: None }) => self.app_runs(&app),
+            Decision::Reply { .. } => true,
+            // Not to be done now: said, as one too old.
+            Decision::Nothing { .. } => return self.ask_undone(&proposal, effects),
+            _ => false,
+        };
+        if done {
+            return;
         }
+        // From when its time was up: a Mac asleep since woke to it late.
+        let old = bar.until.is_none_or(|until| self.now.saturating_sub(until) >= BACK_MS);
+        if self.ask_bar.is_some() || old {
+            return self.ask_undone(&proposal, effects);
+        }
+        self.ask_bar = Some(AskBar { until: None, shown: None, returned: true, ..*bar });
     }
 
     /// The toast of a proposal kept in a task: what it does, and the key to it.
     fn ask_waits(&self, proposal: &Decision) -> Effect {
         Effect::Told { text: format!("{}? ⌘J", self.ask_proposal_what(proposal).0) }
+    }
+
+    /// `proposal` kept in `task`: said, and again as the user comes back.
+    fn ask_keep(&mut self, task: TaskId, proposal: &Decision, effects: &mut Vec<Effect>) {
+        effects.push(self.ask_waits(proposal));
+        self.ask_kept = self.ask_away.then_some(task);
     }
 
     /// The pointer came over the card, or left it: its time stands still meanwhile.
@@ -1502,10 +1503,7 @@ impl Model {
         let context = std::mem::take(&mut bar.context);
         let task = self.file(ask_quote(&words), 3, State::NeedsYou);
         self.tasks.mark_dispatched(task);
-        effects.push(self.ask_waits(&proposal));
-        if self.ask_away {
-            self.ask_left = Some(Left::Task(task));
-        }
+        self.ask_keep(task, &proposal, effects);
         self.dispatches.push(Dispatch {
             answered,
             to: proposal.task(),
@@ -1540,10 +1538,7 @@ impl Model {
         };
         match decision {
             (decision, false, offered) if Trust::of(&decision).is_some() => {
-                effects.push(self.ask_waits(&decision));
-                if self.ask_away {
-                    self.ask_left = Some(Left::Task(task));
-                }
+                self.ask_keep(task, &decision, effects);
                 ask.did = self.held(&decision);
                 if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
                     (d.to, d.ask) = (decision.task(), Some(ask));
@@ -1996,7 +1991,7 @@ impl Model {
         }
         // "Clear the card": closed, what it held and waited for with it.
         if clears(&text) {
-            self.ask_bar = None;
+            (self.ask_bar, self.ask_left) = (None, None);
             return;
         }
         // More of an ask not answered yet: one ask, of what the user looked at then.
@@ -3420,6 +3415,33 @@ mod tests {
         tick(&mut m, 100_000 + PROPOSAL_MS + BACK_MS);
         assert!(matches!(&front(&mut m, true)[..], [Effect::Told { text }] if text.starts_with("Not done")));
         assert_eq!(m.ask_bar, None);
+        // From when its time was up, though the Mac slept through it.
+        let mut m = with_task();
+        front(&mut m, false);
+        submit(&mut m, "hide it please, the dock");
+        routed(&mut m, 1, hide);
+        tick(&mut m, 100_000);
+        tick(&mut m, 100_000 + PROPOSAL_MS + BACK_MS);
+        assert!(!front(&mut m, true).is_empty() && m.ask_bar.is_none());
+        // Back, then left again: said, it does not come back twice.
+        let mut m = left(hide);
+        front(&mut m, true);
+        front(&mut m, false);
+        tick(&mut m, 200_000);
+        let gone = m.update(Action::Tick { now: 200_000 + PROPOSAL_MS }.sent_by(Origin::System));
+        assert!(gone.iter().any(|e| matches!(e, Effect::Told { .. })) && front(&mut m, true).is_empty());
+        // Another left after it: a message is said, and its card is back.
+        let mut m = left(hide);
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 2, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        tick(&mut m, 200_000);
+        tick(&mut m, 200_000 + PROPOSAL_MS);
+        assert_eq!(front(&mut m, true), [Effect::Told { text: "Send to Rebase it? ⌘J".into() }]);
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.returned));
+        // Over a terminal its Esc is the terminal's.
+        let split = Action::Split { axis: super::super::Axis::Right, kind: super::super::Kind::Terminal };
+        m.update(split.sent_by(Origin::User));
+        assert!(!m.ask_keys().escape && m.ask_keys().dismiss);
         // Done by hand meanwhile: nothing to ask.
         let mut m = left(hide);
         let settings = super::super::ask_here::known(r#"{"hide_dock":true}"#);

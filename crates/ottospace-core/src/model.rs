@@ -7538,9 +7538,12 @@ pub struct Model {
     /// Another app is in front, as last said (`AskFront`).
     #[serde(skip)]
     pub(crate) ask_away: bool,
-    /// What went unanswered meanwhile.
+    /// The card left unanswered meanwhile: it comes back with the user.
     #[serde(skip)]
-    ask_left: Option<ask_bar::Left>,
+    ask_left: Option<Box<ask_bar::AskBar>>,
+    /// The task a proposal was kept in meanwhile: said again as they come back.
+    #[serde(skip)]
+    ask_kept: Option<TaskId>,
     /// Asks sent to the dispatcher so far: the next one's id.
     #[serde(skip)]
     ask_bar_asks: u64,
@@ -8524,6 +8527,7 @@ impl Default for Model {
             ask_bar: None,
             ask_away: false,
             ask_left: None,
+            ask_kept: None,
             ask_bar_asks: 0,
             dispatches: Vec::new(),
             ask_filings: Vec::new(),
