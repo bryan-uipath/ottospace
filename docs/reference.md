@@ -2579,6 +2579,10 @@ gives no agent on this Mac a way to see it or act in it. (A program that runs as
 run your provider's SSH itself.) The machine's own agents can use the same screen. Keys Taloplex binds (⌘) stay its
 own; the desktop's own page has its clipboard.
 
+**Open terminal**, in the menu (⋯) of a machine set up: a login shell there, beside the focused pane and named after
+the machine, over its provider's `ssh`, also while its worker is offline. Only you open one; no agent or device reads it or types in
+it, unless you give agents See in its pane's menu. It is not kept when Taloplex quits.
+
 **Variables** every task on a machine gets in its environment (a feed's token, a tool's sign-in): **Variables…**, in the
 menu (⋯) of a machine set up and connected, lists their names. Paste (what you copied) and Import .env… take `NAME=value` lines and send
 them over SSH: a value is never shown, kept on this Mac or put in an argument, and what is not `NAME=value`, a comment too, is not sent.

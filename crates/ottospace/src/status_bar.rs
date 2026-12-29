@@ -289,6 +289,10 @@ impl Workspace {
     /// Where the focused pane is (`status_bar::place`).
     pub(crate) fn status_place(&self) -> Option<Place> {
         let pane = self.model.status_pane();
+        // On a machine: its name, no folder of this Mac's.
+        if let Some(machine) = pane.and_then(|p| self.model.shell_title(p.id)) {
+            return Some(Place::App(machine));
+        }
         let cwd = pane.filter(|p| p.kind == Kind::Terminal).and_then(|p| self.terminals.get(&p.id)?.cwd());
         status_bar::place(pane, cwd.as_deref())
     }

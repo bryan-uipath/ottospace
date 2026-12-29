@@ -432,6 +432,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }
@@ -450,6 +451,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
             | Action::HostSignIn { .. }
+            | Action::HostShell { .. }
             | Action::HostClone { .. }
             | Action::HostUnclone { .. }
             | Action::MachineNewTask { .. }

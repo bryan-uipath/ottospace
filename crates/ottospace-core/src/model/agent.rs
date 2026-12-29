@@ -446,10 +446,12 @@ impl Model {
     }
 
     /// What `caller` may do in terminal `pane`: the user's pick, for every client. With none, a task's
-    /// agent at See, or at See and act in one it opened; a client with no pass anything, as ever.
+    /// agent at See, or at See and act in one it opened; a client with no pass anything, as ever. One on a
+    /// machine: nothing, as its desktop.
     pub fn terminal_level(&self, pane: PaneId, caller: Caller) -> Level {
         match (self.agent.chosen.get(&pane), caller) {
             (Some(level), _) => *level,
+            (None, _) if self.shell_host(pane).is_some() => Level::Off,
             (None, Caller::Anyone) => Level::Act,
             (None, Caller::Task(task)) if self.agent.terminals.get(&pane) == Some(&task) => Level::Act,
             (None, _) => Level::See,

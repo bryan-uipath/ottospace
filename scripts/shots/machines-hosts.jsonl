@@ -1,6 +1,6 @@
 # Machines (`workers` flag) with a made-up provider: its machines before they are listed, listed (one
 # set up already, its SSH down; then Claude signed in there), its menu, Add repo…'s list, the confirms before one is set up,
-# made and deleted (none is), and GitHub's code while signing in there.
+# made and deleted (none is), GitHub's code while signing in there, and a terminal there.
 {"write": "repos/web/README.md", "text": "Made up\n"}
 {"commit": "repos/web", "remote": "git@github.com:octo/web.git"}
 {"write": "repos/app/README.md", "text": "Made up\n"}
@@ -58,3 +58,10 @@
 {"section": "machines"}
 {"settle": 600}
 {"shot": "signing"}
+{"section": "machines"}
+{"settle": 300}
+{"click": "host-more:0"}
+{"settle": 300}
+{"click": "row-menu:1"}
+{"settle": 1200}
+{"shot": "terminal"}
