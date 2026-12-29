@@ -82,6 +82,10 @@ impl Model {
                     task.fresh = task.new_worktree().cloned();
                 }
                 self.end_snooze(&Subject::Task(id));
+                // At its own limit it waits there.
+                if self.hold_for_room(id, false, None, effects) {
+                    return;
+                }
                 self.start_now(id, effects);
                 let name = self.workers.iter().find(|w| w.id == worker).map(|w| w.name.as_str());
                 format!("Starting on {}", name.unwrap_or_default())
@@ -144,16 +148,16 @@ mod tests {
     fn a_task_in_line_starts_on_a_machine_by_the_user_alone() {
         let mut m = full();
         let (id, _) = enter(&mut m, "two >app");
-        assert_eq!(m.room_line(), [id]);
+        assert_eq!(m.room_line(None), [id]);
         let tab = m.active;
         let at = menu(&mut m, id).expect("offered");
         assert_eq!(m.menu_label(m.row_menu().unwrap().1[at]), "Start on atlas");
         let effects = m.update(Action::RowMenuChoose { index: Some(at) }.sent_by(Origin::Socket));
-        assert!(began(&mut m, &effects).is_empty() && m.room_line() == [id]);
+        assert!(began(&mut m, &effects).is_empty() && m.room_line(None) == [id]);
         assert!(sends(&mut m, id));
         let sent = task(&mut m, id).clone();
         assert_eq!((sent.machine, sent.alias.as_deref()), (Some(ATLAS), Some("app")));
-        assert!(sent.later.is_none() && m.later.arms.is_empty() && m.room_line().is_empty());
+        assert!(sent.later.is_none() && m.later.arms.is_empty() && m.room_line(None).is_empty());
         assert_eq!((m.running_here(), m.active), (1, tab), "no place of this Mac's, nor its tab");
         assert_eq!(menu(&mut m, id), None, "started");
     }

@@ -41702,6 +41702,15 @@ fn a_new_task_with_no_room_here_starts_on_the_machine_its_box_offers() {
     otto.user_key("m o r e space > a p p space");
     let alone = |said: String| said.starts_with("↵ wait in line · ") && !said.contains("atlas");
     otto.wait_for("no offer", |o| alone(says(o)).then_some(()));
+    // Sent there all the same, it waits in that machine's line, and starts once there is room.
+    otto.user_key("% a t l a s space");
+    otto.wait_for("no room there", |o| says(o).starts_with("↵ wait in line · ").then_some(()));
+    otto.user_key("enter");
+    let waits = otto.wait_for("it filed", |_| rig.tasks().get(4).cloned());
+    assert!(waits["later"]["when"] == "room" && waits["machine"].is_u64(), "{waits}");
+    settings["workers"]["max_running_tasks"] = json!({"atlas": 3});
+    std::fs::write(&file, settings.to_string()).unwrap();
+    otto.wait_for("it started there", |_| (rig.tasks()[4]["state"] == "running").then_some(()));
 }
 
 /// A worker's conversation says its own account's usage limits in the status bar, the machine's name

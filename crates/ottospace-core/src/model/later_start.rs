@@ -10,6 +10,7 @@ use crate::later::{AT_ONCE, Fired, Later, Runs, Starts, Then, When, Who};
 use crate::notice::{Kind, Notice};
 use crate::runner::RunnerId;
 use crate::tasks::{Task, TaskId};
+use crate::workers::WorkerId;
 
 /// What a due task's time does now.
 #[derive(Clone, Debug, PartialEq)]
@@ -229,8 +230,8 @@ impl Model {
         // By priority, then oldest: a runner's slot goes to the most urgent.
         let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(|task| waits(task, now)).collect();
         waiting.sort_by_key(|task| (task.priority, task.id));
-        // Counted only if one waits: `due` asks on each pass of the shell's loop.
-        let mut room = (!waiting.is_empty()).then(|| self.room()).flatten();
+        // Each machine's, counted only if one waits for it: `due` asks on each pass of the shell's loop.
+        let mut rooms: Vec<(Option<WorkerId>, Option<usize>)> = Vec::new();
         for task in waiting {
             let passed = self
                 .later
@@ -264,16 +265,19 @@ impl Model {
             if !roomy && busy.iter().filter(|r| **r == runner).count() >= AT_ONCE {
                 continue;
             }
-            // A worker's runs elsewhere: it takes no place of this Mac's.
-            if !self.on_worker(&Subject::Task(task.id)) {
-                match &mut room {
-                    Some(0) => {
-                        due.extend((!roomy).then_some((task.id, Due::Line)));
-                        continue;
-                    }
-                    Some(left) => *left -= 1,
-                    None => {}
+            // A place on the machine it runs on: a worker's takes none of this Mac's.
+            let on = self.runs_on(task);
+            let at = rooms.iter().position(|(of, _)| *of == on).unwrap_or_else(|| {
+                rooms.push((on, self.room_on(on)));
+                rooms.len() - 1
+            });
+            match &mut rooms[at].1 {
+                Some(0) => {
+                    due.extend((!roomy).then_some((task.id, Due::Line)));
+                    continue;
                 }
+                Some(left) => *left -= 1,
+                None => {}
             }
             if !roomy {
                 busy.push(runner);
@@ -352,8 +356,11 @@ impl Model {
             let later_at = later.at();
             let fresh = later.worktree.clone().filter(|_| task.machine.is_none());
             task.later = None;
-            // Kept until git makes it (`worktree_made`): failing, the next Start makes it.
-            task.fresh = fresh.clone();
+            // Kept until git makes it (`worktree_made`): failing, the next Start makes it. A worker's keeps its own,
+            // for a Run here.
+            if task.machine.is_none() {
+                task.fresh = fresh.clone();
+            }
             // Its agent waits for git, or for its members: who was armed is looked at again then.
             let waits = fresh.is_some() || task.board.is_some();
             let (at, now) = (later_at.unwrap_or(self.now), self.later_who(&was));
