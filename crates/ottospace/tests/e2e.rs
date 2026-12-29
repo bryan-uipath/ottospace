@@ -3729,10 +3729,12 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     assert!(!state.to_string().contains("Secret title"), "a title is in the state");
     // gh was asked with the fixed argv.
     let argv = std::fs::read_to_string(root.join("gh.argv")).unwrap();
-    assert!(
-        argv.starts_with("auth status --hostname github.com\npr list --state open --limit 100 --json number,"),
-        "{argv}"
-    );
+    assert!(argv.starts_with("auth status --hostname github.com\n"), "{argv}");
+    // Every open one, without their checks (GitHub is slow to say them), and the newest's checks.
+    let calls: Vec<&str> = argv.lines().collect();
+    let all = calls.iter().find(|call| call.starts_with("pr list --state open --limit 1000 --json number,title,"));
+    assert!(all.is_some_and(|call| !call.contains("statusCheckRollup")), "{argv}");
+    assert!(argv.contains("pr list --state open --limit 24 --json number,headRefName,headRefOid,"), "{argv}");
     // Then each linked worktree's branch, all its pull requests: whether a done one has merged.
     let head = "pr list --head ready --state all --limit 30 --json number,state,headRefName,";
     assert!(argv.contains(head), "{argv}");
@@ -42659,7 +42661,10 @@ fn a_long_stack_stays_on_one_row_and_its_dots_pick_the_rest() {
     }
     std::fs::write(root.join("answer.json"), json!(prs).to_string()).unwrap();
     let gh = root.join("gh");
-    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    // Their checks are never said, as GitHub in a busy repository: the stack shows without them.
+    let slow = "case \"$*\" in *statusCheckRollup*) exit 1;; esac";
+    let answer = root.join("answer.json");
+    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\n{slow}\ncat '{}'\n", answer.display());
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let app = app.canonicalize().unwrap();
