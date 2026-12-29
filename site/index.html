@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ottospace: the command center for your software factory</title>
-<meta name="description" content="ottospace puts your coding agents, terminals, browser and Mac apps in one workspace, and shows you which agent needs you next.">
-<meta property="og:title" content="ottospace: the command center for your software factory">
-<meta property="og:description" content="ottospace puts your coding agents, terminals, browser and Mac apps in one workspace, and shows you which agent needs you next.">
-<meta property="og:image" content="https://bryan-uipath.github.io/ottospace/share.jpg">
-<meta property="og:url" content="https://bryan-uipath.github.io/ottospace/">
+<title>Taloplex: the command center for your software factory</title>
+<meta name="description" content="Taloplex puts your coding agents, terminals, browser and Mac apps in one workspace, and shows you which agent needs you next.">
+<meta property="og:title" content="Taloplex: the command center for your software factory">
+<meta property="og:description" content="Taloplex puts your coding agents, terminals, browser and Mac apps in one workspace, and shows you which agent needs you next.">
+<meta property="og:image" content="https://bryan-uipath.github.io/taloplex/share.jpg">
+<meta property="og:url" content="https://bryan-uipath.github.io/taloplex/">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#000000">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c0c0f'/%3E%3Cpath d='M6 8h20v16H6zM14.5 8v16M14.5 16H26' fill='none' stroke='%2300b8db' stroke-width='2'/%3E%3Ccircle cx='14.5' cy='16' r='3.5' fill='%23ffb900'/%3E%3C/svg%3E">
+<link rel="icon" href="icon.svg">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
 <style>
@@ -41,7 +41,7 @@ kbd{font:500 .74em/1 var(--mono);padding:.3em .48em;border:1px solid #ffffff38;b
 .words h2,.words p,.intro h1,.intro p{text-shadow:0 0 28px #000,0 0 10px #000c}
 main,.top{position:relative;z-index:2}
 .top{position:absolute;inset:0 0 auto;display:flex;align-items:center;justify-content:space-between;height:80px;padding:0 var(--edge);z-index:3}
-.brand{display:flex;gap:11px;align-items:center;font:600 20px var(--display);letter-spacing:-.02em;text-decoration:none}.brand svg{width:30px;height:30px}
+.brand{display:flex;gap:11px;align-items:center;font:600 20px var(--display);letter-spacing:-.02em;text-decoration:none}.brand img{width:40px;height:40px;margin-left:-4px}.brand .word{width:132px;height:auto}
 .top nav{display:flex;gap:30px;align-items:center;font-size:16px}.top nav a{text-decoration:none;color:#c9cdda}.top nav a:hover{color:#fff}
 .top nav .get{color:#fff;border:1px solid #ffffff40;padding:8px 16px;border-radius:8px;background:#000000a0}
 
@@ -52,7 +52,7 @@ h1{font-size:clamp(42px,5vw,72px)}
 .acts{display:flex;gap:12px;margin-top:36px;flex-wrap:wrap}
 .btn{display:inline-block;text-decoration:none;font-weight:600;font-size:17px;padding:13px 22px;border-radius:9px;border:1px solid #ffffff40;background:#0a0b12;transition:transform .2s}
 .btn:hover{background:#1a1c28}.btn:active{transform:scale(.98)}
-.btn.main{background:#50dffa;border-color:#50dffa;color:#00161c}.btn.main:hover{background:#8aebfd}
+.btn.main{background:linear-gradient(100deg,#ffb869,#ff6fa3);border-color:#ff8f8f;color:#24061f}.btn.main:hover{background:linear-gradient(100deg,#ffc988,#ff8bb5)}
 body.asking .intro{opacity:0;transform:translateX(-20px);visibility:hidden;transition:opacity .45s,transform .45s,visibility 0s .45s}
 
 .leg{padding:0 var(--edge) 22vh}
@@ -228,27 +228,8 @@ button.run{position:relative;display:flex;align-items:center;gap:10px;width:100%
 <div id="shade" aria-hidden="true"></div>
 
 <header class="top">
-  <a class="brand" href="#top"><svg viewBox="100 100 824 824" aria-hidden="true"><defs>
-    <radialGradient id="tile-glow" cx="512" cy="330" r="720" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#1c2a30"/><stop offset="1" stop-color="#0c0c0f" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="#0c0c0f"/>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile-glow)"/>
-  <rect x="101" y="101" width="822" height="822" rx="185" stroke="#3f3f46" stroke-width="2"/>
-  
-  <g transform="translate(72.5 72.5) scale(1.7167)">
-    <g stroke="#00b8db" stroke-width="24" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="96" y="124" width="320" height="264" rx="40"/>
-      <path d="M240 124V388"/>
-      <path d="M240 262H416"/>
-    </g>
-    <circle cx="240" cy="262" r="83" fill="#ffb900" fill-opacity=".10"/>
-    <circle cx="240" cy="262" r="56" fill="#ffb900" fill-opacity=".22"/>
-    <circle cx="240" cy="262" r="36" fill="#ffb900"/>
-    <circle cx="230" cy="252" r="13" fill="#fff" fill-opacity=".8"/>
-  </g></svg>ottospace</a>
-  <nav><a href="docs.html">Docs</a><a href="https://github.com/bryan-uipath/ottospace">GitHub</a><a class="get" href="#install">Install</a></nav>
+  <a class="brand" href="#top"><img src="icon.svg" width="40" height="40" alt=""><svg class="word" role="img" aria-label="Taloplex" xmlns="http://www.w3.org/2000/svg" viewBox="-4 -4 602.64 142" fill="none"><path transform="translate(8 0)" d="M14 8L14 84L30 100H44.64M0 34H44.64" stroke="var(--w1,#ffcf8a)" stroke-width="16" stroke-miterlimit="8"/><path transform="translate(84.64 0)" d="M6.2 34L46 34L62 50V108.0M47.0 100L16 100L0 84L0 78.2L11.2 67H47.0" stroke="var(--w1,#ffcf8a)" stroke-width="16" stroke-miterlimit="8"/><path transform="translate(178.64 0)" d="M0 0V108.0" stroke="var(--w1,#ffcf8a)" stroke-width="16" stroke-miterlimit="8"/><path transform="translate(210.64 0)" d="M0 63.5L0 50L16 34L46 34L62 50V63.5M62 70.5L62 84L46 100L16 100L0 84V70.5" stroke="var(--w1,#ffcf8a)" stroke-width="16" stroke-miterlimit="8"/><path transform="translate(304.64 0)" d="M0 134V34L46 34L62 50L62 84L46 100H0" stroke="var(--w2,#ff4f98)" stroke-width="16" stroke-miterlimit="8"/><path transform="translate(398.64 0)" d="M0 0V108.0" stroke="var(--w2,#ff4f98)" stroke-width="16" stroke-miterlimit="8"/><path transform="translate(430.64 0)" d="M15.0 67H70.0M62 75.0L62 50L46 34L16 34L0 50L0 84L16 100H58.28" stroke="var(--w2,#ff4f98)" stroke-width="16" stroke-miterlimit="8"/><path transform="translate(524.64 0)" d="M-5.6 26L13.5578 26L67.6 108L48.4422 108ZM13.5578 108L-5.6 108L48.4422 26L67.6 26Z" fill="var(--w2,#ff4f98)"/></svg></a>
+  <nav><a href="docs.html">Docs</a><a href="https://github.com/bryan-uipath/taloplex">GitHub</a><a class="get" href="#install">Install</a></nav>
 </header>
 
 <main id="top">
@@ -318,16 +299,16 @@ button.run{position:relative;display:flex;align-items:center;gap:10px;width:100%
   <section class="install" id="install" data-stop="install">
     <div class="panel"><h2>Grab the keys to the control room</h2>
       <p>For macOS 15 or later on Apple silicon. Bring your own Claude Code or Codex.</p>
-      <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/<wbr>bryan-uipath/ottospace/<wbr>main/install.sh | sh</code><button data-copy>Copy</button></div>
+      <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/<wbr>bryan-uipath/taloplex/<wbr>main/install.sh | sh</code><button data-copy>Copy</button></div>
       <div class="seal" aria-hidden="true"></div>
-      <p class="links"><a href="docs.html">Read the docs</a><a href="https://github.com/bryan-uipath/ottospace">Source on GitHub</a></p></div>
+      <p class="links"><a href="docs.html">Read the docs</a><a href="https://github.com/bryan-uipath/taloplex">Source on GitHub</a></p></div>
   </section>
 </main>
 
 <aside id="ask" hidden aria-label="A question from an agent"></aside>
 
 <footer class="line">
-  <span class="spot"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2.5 6.5 3.75v7.5L10 17.5l-6.5-3.75v-7.5zM3.500 6.250 10 10l6.500-3.750M10 10v7.500" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linejoin="round"/></svg><b>ottospace</b><i>/</i><span id="spot">code city</span></span>
+  <span class="spot"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2.5 6.5 3.75v7.5L10 17.5l-6.5-3.75v-7.5zM3.500 6.250 10 10l6.500-3.750M10 10v7.500" fill="none" stroke="currentColor" stroke-width="1.300" stroke-linejoin="round"/></svg><b>taloplex</b><i>/</i><span id="spot">code city</span></span>
   <button id="next"><span class="run"><i></i><b id="nrun">2</b> working</span><span class="need"><i></i><b id="nneed">2</b> waiting</span><span class="clear" hidden>✓ all clear</span><kbd><span class="k">⌘J</span><span class="tap">Next</span></kbd></button>
 </footer>
 </body>

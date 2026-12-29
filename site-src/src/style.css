@@ -23,7 +23,7 @@ kbd{font:500 .74em/1 var(--mono);padding:.3em .48em;border:1px solid #ffffff38;b
 .words h2,.words p,.intro h1,.intro p{text-shadow:0 0 28px #000,0 0 10px #000c}
 main,.top{position:relative;z-index:2}
 .top{position:absolute;inset:0 0 auto;display:flex;align-items:center;justify-content:space-between;height:80px;padding:0 var(--edge);z-index:3}
-.brand{display:flex;gap:11px;align-items:center;font:600 20px var(--display);letter-spacing:-.02em;text-decoration:none}.brand svg{width:30px;height:30px}
+.brand{display:flex;gap:11px;align-items:center;font:600 20px var(--display);letter-spacing:-.02em;text-decoration:none}.brand img{width:40px;height:40px;margin-left:-4px}.brand .word{width:132px;height:auto}
 .top nav{display:flex;gap:30px;align-items:center;font-size:16px}.top nav a{text-decoration:none;color:#c9cdda}.top nav a:hover{color:#fff}
 .top nav .get{color:#fff;border:1px solid #ffffff40;padding:8px 16px;border-radius:8px;background:#000000a0}
 
@@ -34,7 +34,7 @@ h1{font-size:clamp(42px,5vw,72px)}
 .acts{display:flex;gap:12px;margin-top:36px;flex-wrap:wrap}
 .btn{display:inline-block;text-decoration:none;font-weight:600;font-size:17px;padding:13px 22px;border-radius:9px;border:1px solid #ffffff40;background:#0a0b12;transition:transform .2s}
 .btn:hover{background:#1a1c28}.btn:active{transform:scale(.98)}
-.btn.main{background:#50dffa;border-color:#50dffa;color:#00161c}.btn.main:hover{background:#8aebfd}
+.btn.main{background:linear-gradient(100deg,#ffb869,#ff6fa3);border-color:#ff8f8f;color:#24061f}.btn.main:hover{background:linear-gradient(100deg,#ffc988,#ff8bb5)}
 body.asking .intro{opacity:0;transform:translateX(-20px);visibility:hidden;transition:opacity .45s,transform .45s,visibility 0s .45s}
 
 .leg{padding:0 var(--edge) 22vh}
