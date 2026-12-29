@@ -360,7 +360,7 @@ pub enum Tree {
 
 /// `paths` as a tree, as GitHub draws a change's: folders first, then files, each by name;
 /// a folder with one folder and no file in it shares its line (`crates/app/src`).
-fn tree(paths: &[&str]) -> Vec<Tree> {
+pub(crate) fn tree(paths: &[&str]) -> Vec<Tree> {
     #[derive(Default)]
     struct Node<'a> {
         dirs: Vec<(&'a str, Node<'a>)>,

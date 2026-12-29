@@ -645,12 +645,11 @@ impl Workspace {
         open: Option<&(String, bool)>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let tree = self.model.rail_tree();
         let (path, depth, done, local) = match line {
             Line::Group { local, files, added, removed } => return rail_group(at, *local, *files, *added, *removed),
             Line::Brief { done } => return self.rail_brief_row(at, *done, cx),
             Line::Folder { path, depth, done, local, .. } => (path.clone(), *depth, *done, *local),
-            Line::File { at, depth, done, local } => {
+            Line::File { at, depth, done, local, .. } => {
                 (files.get(*at).map(|file| file.path.clone()).unwrap_or_default(), *depth, *done, *local)
             }
         };
@@ -684,18 +683,18 @@ impl Workspace {
                     move |this, _, window, cx| this.rail_step(Step::Folder { path: path.clone(), local }, window, cx),
                 ))
             }
-            Line::File { at, .. } => {
+            Line::File { at, dir: said, .. } => {
                 let area = if local { Area::Uncommitted } else { Area::Branch };
                 let Some(file) = files.get(*at) else { return row };
                 let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
                 let letter = div().flex_none().w(px(10.)).text_xs().text_color(rgb(crate::look::change(file.status)));
                 let name = div()
                     .flex_none()
-                    .max_w(gpui::relative(if tree { 1. } else { 0.6 }))
+                    .max_w(gpui::relative(if *said { 0.6 } else { 1. }))
                     .truncate()
                     .child(name.to_string());
                 let name = name.when(file.status == Status::Removed, |name| name.line_through());
-                let dir = (!tree).then(|| cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)));
+                let dir = said.then(|| cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)));
                 let says = faded(div()).child(letter.child(file.status.letter())).child(name).children(dir);
                 row.child(says)
                     .children(file.binary.then(|| count("binary".into(), theme::MUTED)))
