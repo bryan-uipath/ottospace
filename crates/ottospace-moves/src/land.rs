@@ -4,7 +4,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -129,6 +129,7 @@ fn fits(folder: &Path, commit: &str, at: &Path) -> Result<(), String> {
 /// committed there as here. Its folder, from the shared one. Never one that was there before.
 pub fn land(folder: &Path, work: &Work, pack: File) -> Result<String, String> {
     named(work)?;
+    let _one = one();
     whole(folder)?;
     let off = programs(folder, WITHIN)?;
     unpack(folder, &off, work, pack)?;
@@ -138,6 +139,7 @@ pub fn land(folder: &Path, work: &Work, pack: File) -> Result<String, String> {
 /// A new branch named for `name` and its worktree, at the commit the repository at `folder` (canonical) is on.
 /// What is not committed there stays there. Its folder, from the shared one.
 pub fn fresh(folder: &Path, name: &str) -> Result<String, String> {
+    let _one = one();
     whole(folder)?;
     let commit = ask(folder, &["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
         .map_err(|_| "the repository there has no commit yet")?;
@@ -145,11 +147,14 @@ pub fn fresh(folder: &Path, name: &str) -> Result<String, String> {
     own(folder, &off, &Work { name: name.into(), head: commit.clone(), commit })
 }
 
+/// One lands at a time: two of one title would pick one name, and a config read before a wait is an old one.
+fn one() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// `work`, its commits here, in a new branch and worktree inside `folder`.
 fn own(folder: &Path, off: &[String], work: &Work) -> Result<String, String> {
-    // One at a time: two of one title would pick one name.
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     fits(folder, &work.commit, folder)?;
     let parent = parent(folder)?;
     let has_branch =
@@ -402,10 +407,9 @@ mod tests {
         assert!(fresh(&app, "x").unwrap_err().contains("no commit"));
         let commit = repo(&app);
         std::fs::write(app.join("a"), "changed").unwrap();
-        let both = std::thread::scope(|s| {
+        let mut both = std::thread::scope(|s| {
             [(); 2].map(|_| s.spawn(|| fresh(&app, "Fix it"))).map(|made| made.join().unwrap().unwrap())
         });
-        let mut both = both.to_vec();
         both.sort();
         assert_eq!(both, [format!("{PLACE}/fix-it"), format!("{PLACE}/fix-it-2")]);
         for dir in both {

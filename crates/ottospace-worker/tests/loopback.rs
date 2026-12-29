@@ -1303,8 +1303,8 @@ fn pack(dir: &Path, commit: &str, base: &str) -> Vec<u8> {
     child.wait_with_output().unwrap().stdout
 }
 
-/// Two tasks of one title sent at once: a branch and worktree each, the shared checkout as it was. The same
-/// `Start` again says its branch again. In a folder that is no repository: that folder, and why.
+/// Two tasks of one title sent at once: a branch and worktree each, the shared checkout as it was.
+/// In a folder that is no repository: that folder, and why.
 #[test]
 fn each_task_works_in_a_worktree_of_its_own() {
     let mut w = World::new("trees");
@@ -1330,7 +1330,9 @@ fn each_task_works_in_a_worktree_of_its_own() {
         conn.until(|m| matches!(m, ToMain::Exited { job: of, .. } if of.0 == job), 20);
     };
     conn.send(&start("own-0000"));
-    conn.until(|m| matches!(m, ToMain::Shared { why, .. } if why.contains("not a git repository")), 20);
+    let noted =
+        |m: &ToMain, said: &str| matches!(m, ToMain::Ev { event: Event::Note { text }, .. } if text.contains(said));
+    conn.until(|m| noted(m, "not a git repository"), 20);
     stop(&mut conn, "own-0000");
 
     git(&w.work, &["init", "-q", "-b", "main"]);
@@ -1341,24 +1343,22 @@ fn each_task_works_in_a_worktree_of_its_own() {
     std::fs::write(w.work.join("a.txt"), "theirs\n").unwrap();
     conn.send(&start("own-0001"));
     conn.send(&start("own-0002"));
-    let mut branches = Vec::new();
-    while branches.len() < 2 {
-        let seen = conn.until(|m| matches!(m, ToMain::Landed { .. }), 20);
-        let Some(ToMain::Landed { job, branch }) = seen.last() else { panic!("{seen:?}") };
-        branches.push((branch.clone(), job.clone()));
+    let mut said = Vec::new();
+    while said.len() < 2 {
+        said.extend(conn.until(|m| noted(m, "on the branch"), 20).into_iter().filter_map(|m| match m {
+            ToMain::Ev { event: Event::Note { text }, .. } => Some(text),
+            _ => None,
+        }));
     }
-    branches.sort_by(|a, b| a.0.cmp(&b.0));
-    let names: Vec<&str> = branches.iter().map(|(branch, _)| branch.as_str()).collect();
-    assert_eq!(names, ["ottospace/fix-the-thing", "ottospace/fix-the-thing-2"]);
+    said.sort();
+    let on = |branch: &str| format!("It works in a worktree of its own there, on the branch ottospace/{branch}.");
+    assert_eq!(said, [on("fix-the-thing-2"), on("fix-the-thing")]);
     for name in ["fix-the-thing", "fix-the-thing-2"] {
         let made = w.work.join(".ottospace/worktrees").join(name);
         assert_eq!(std::fs::read_to_string(made.join("a.txt")).unwrap(), "one\n");
     }
     assert_eq!(git(&w.work, &["branch", "--show-current"]), "main");
     assert_eq!(std::fs::read_to_string(w.work.join("a.txt")).unwrap(), "theirs\n");
-    let (first, job) = branches[0].clone();
-    conn.send(&start(&job.0));
-    conn.until(|m| matches!(m, ToMain::Landed { branch, .. } if *branch == first), 10);
     stop(&mut conn, "own-0001");
     stop(&mut conn, "own-0002");
 }

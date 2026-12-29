@@ -310,8 +310,8 @@ impl Jobs {
                     continue;
                 }
                 // Kept as sent to a newer worker, which may have it: this one would journal another job.
-                let (tells, owns) = (j.record.effort.is_some() || j.record.told.is_some(), j.record.own.is_some());
-                if (tells && version < msg::TELLS) || (owns && version < msg::OWNS) {
+                let tells = j.record.effort.is_some() || j.record.told.is_some();
+                if (tells && version < msg::TELLS) || (j.record.own.is_some() && version < msg::OWNS) {
                     if connected {
                         let text =
                             "Waiting: the worker now runs an older Taloplex than this task was sent to. Update it.";
@@ -328,7 +328,13 @@ impl Jobs {
                     out.push(ToWorker::Stop { job: job.clone() });
                 }
             }
-            for msg in j.queued.drain(..) {
+            // Before its answer it may not be there yet (its worktree is made first): only a Stop goes.
+            let (now, later) = std::mem::take(&mut j.queued)
+                .into_iter()
+                .partition(|m| j.answered || matches!(m, ToWorker::Stop { .. }));
+            j.queued = later;
+            let now: Vec<ToWorker> = now;
+            for msg in now {
                 // An older worker would end the session at it.
                 if matches!(msg, ToWorker::ReadLimits { .. }) && version < msg::LIMITS {
                     continue;
@@ -372,8 +378,7 @@ impl Jobs {
             | M::Gap { job, .. }
             | M::Survivors { job, .. }
             | M::Limits { job, .. }
-            | M::Landed { job, .. }
-            | M::Shared { job, .. } => job.clone(),
+            | M::Landed { job, .. } => job.clone(),
             M::Hello(_)
             | M::Vitals(_)
             | M::Artifacts { .. }
@@ -391,22 +396,12 @@ impl Jobs {
         }
         match msg {
             M::Accepted { .. } => j.answered = true,
-            // Drawn on its move's row; a task's own from its start said once.
+            // Drawn on its move's row.
             M::Landed { branch, .. } => {
-                let (moved, own) = (j.record.work.is_some(), j.record.own.is_some());
-                let new = j.record.branch.as_ref() != Some(&branch);
-                if (moved || own) && new && ottospace_core::repos::check_branch(&branch).is_ok() {
-                    if !moved {
-                        let text = format!("It works in a worktree of its own there, on the branch {branch}.");
-                        say(j, Event::Note { text: note(&text) });
-                    }
+                if j.record.work.is_some() && ottospace_core::repos::check_branch(&branch).is_ok() {
                     j.record.branch = Some(branch);
                     self.changes.push((j.task, Some(j.record.clone())));
                 }
-            }
-            M::Shared { why, .. } => {
-                let text = format!("It works in the shared folder itself, with no worktree of its own: {why}.");
-                say(j, Event::Note { text: note(&text) });
             }
             // Once it runs, a refusal is of an answer: the request stays the worker's to close.
             M::Rejected { .. } if j.answered => {
@@ -419,12 +414,7 @@ impl Jobs {
                 self.end(&job, None);
             }
             M::Rejected { reason, .. } => {
-                let why = match &reason {
-                    // No moved work: its own worktree was not made, or it was stopped first.
-                    Rejection::Work { why } => why.clone(),
-                    reason => refused(reason),
-                };
-                let text = format!("The worker did not start it: {why}. {RUN_HERE}");
+                let text = format!("The worker refused it: {}. {RUN_HERE}", refused(&reason));
                 say(j, Event::Note { text: note(&text) });
                 self.end_as(&job, None, Some(JobState::Gone));
             }
@@ -814,9 +804,9 @@ mod tests {
         }
     }
 
-    /// A worktree of its own is asked of a worker that makes them; its branch is said once, as is why it has none.
+    /// A worktree of its own is asked of a worker that makes them; of an older one, that it has none is said.
     #[test]
-    fn its_own_worktree_is_asked_of_a_newer_worker_and_its_branch_said_once() {
+    fn its_own_worktree_is_asked_of_a_newer_worker() {
         for (version, sent) in [(msg::OWNS - 1, false), (msg::OWNS, true)] {
             let mut jobs = Jobs::default();
             let record = Kept { own: Some("Fix it".into()), told: Some("x".into()), ..kept("j", JobState::Unsent) };
@@ -829,14 +819,6 @@ mod tests {
             let [ToWorker::Start { own, told, .. }] = &out[..] else { panic!("{out:?}") };
             assert_eq!((own.is_some(), told.is_some()), (sent, true));
             assert_eq!(remote.events.try_iter().count(), usize::from(!sent), "an older one's is said");
-            let job = JobId("j".into());
-            jobs.heard(WorkerId(1), ToMain::Accepted { job: job.clone() });
-            let landed = ToMain::Landed { job: job.clone(), branch: "ottospace/fix-it".into() };
-            jobs.heard(WorkerId(1), landed.clone());
-            jobs.heard(WorkerId(1), landed);
-            assert_eq!(remote.events.try_iter().count(), usize::from(sent), "once");
-            jobs.heard(WorkerId(1), ToMain::Shared { job, why: "no commit yet".into() });
-            assert_eq!(remote.events.try_iter().count(), 1);
         }
     }
 

@@ -123,8 +123,7 @@ pub(crate) enum In {
         n: u64,
         found: Result<Vec<String>, String>,
     },
-    /// Move `n`'s work landed (its folder, from `path`, the shared one), or not.
-    /// A new task's own worktree is made in `path`, or why not.
+    /// A new task's own worktree is made in `path`, the shared folder, or why not.
     Made {
         main: Key,
         job: JobId,
@@ -132,6 +131,7 @@ pub(crate) enum In {
         path: String,
         dir: Result<String, String>,
     },
+    /// Move `n`'s work landed (its folder, from `path`, the shared one), or not.
     Landed {
         main: Key,
         n: u64,
@@ -210,8 +210,9 @@ struct Worker<'h> {
     conns: BTreeMap<Key, Conn>,
     /// Each main's task moving here, one at a time, and how many there were.
     moves: BTreeMap<Key, Move>,
-    making: BTreeMap<(Key, JobId), Making>,
     moved: u64,
+    /// New tasks' own worktrees being made.
+    making: BTreeMap<(Key, JobId), Making>,
     /// The lifeline's read end, put on each guard's fd 3. Its write end is held, never written.
     #[cfg_attr(windows, allow(dead_code, reason = "Windows has no lifeline: the Job Object is it"))]
     lifeline: Lifeline,
@@ -858,7 +859,8 @@ impl Worker<'_> {
         }
     }
 
-    /// A new task's worktree is made: the job starts there. None could be: in the shared folder, and why is said.
+    /// A new task's worktree is made: the job starts there, or in the shared folder if none could be. Which is
+    /// said as one of its events, so again after a lost connection.
     fn made(&mut self, main: Key, job: JobId, n: u64, path: String, dir: Result<String, String>) {
         let key = (main, job.clone());
         // Another number, or none: its main was removed meanwhile.
@@ -866,16 +868,26 @@ impl Worker<'_> {
         let Some(Making { spec, stopped, .. }) = ours.then(|| self.making.remove(&key)).flatten() else {
             return dir.into_iter().for_each(|dir| discard(path.clone(), dir));
         };
-        match stopped {
-            true => self.reject(main, job.clone(), Rejection::Work { why: "stopped before it started".into() }),
+        if stopped {
+            // Kept as ended: the same `Start` again never runs it.
+            if self.accept(main, job.clone(), spec, path.clone(), None) {
+                self.not_started(main, job, false, "stopped before it started");
+            }
+        } else {
             // Every check of a `Start` again: the policy may have changed meanwhile.
-            false => self.start_in(main, job.clone(), spec, Some((path.clone(), dir.clone().ok()))),
+            self.start_in(main, job.clone(), spec, Some((path.clone(), dir.clone().ok())));
+            if self.live.get(&key).is_some_and(|live| live.driver.is_some()) {
+                let text = match &dir {
+                    Ok(dir) => {
+                        format!("It works in a worktree of its own there, on the branch {}.", land::branch_at(dir))
+                    }
+                    Err(why) => format!("It works in the shared folder itself, with no worktree of its own: {why}."),
+                };
+                return self.emit(main, &job, msg::Event::Note { text });
+            }
         }
-        match (self.jobs.get(&main, &job).is_some(), dir) {
-            (true, Ok(dir)) => self.send(main, &ToMain::Landed { job, branch: land::branch_at(&dir) }),
-            (true, Err(why)) => self.send(main, &ToMain::Shared { job, why }),
-            (false, dir) => dir.into_iter().for_each(|dir| discard(path.clone(), dir)),
-        }
+        // It never began.
+        dir.into_iter().for_each(|dir| discard(path.clone(), dir));
     }
 
     /// `main` asks for `job`'s move: one half sent either way gives way, said if it was another's.
@@ -1022,20 +1034,15 @@ impl Worker<'_> {
     }
 
     fn start(&mut self, main: Key, job: JobId, spec: Spec) {
-        // Its work is landing: it starts once it has. Another's under its id is refused, as below.
-        if let Some(Move { job: of, stage: Stage::Landing { spec: landing, .. }, .. }) = self.moves.get(&main)
-            && *of == job
-        {
-            return match **landing == spec {
-                true => {}
-                false => self.reject(main, job, Rejection::Conflict),
-            };
-        }
-        if let Some(making) = self.making.get(&(main, job.clone())) {
-            return match making.spec == spec {
-                true => {}
-                false => self.reject(main, job, Rejection::Conflict),
-            };
+        // Its worktree is on its way: it starts once it is there. Another under its id is refused, as below.
+        let pending = match self.moves.get(&main) {
+            Some(Move { job: of, stage: Stage::Landing { spec, .. }, .. }) if *of == job => Some(&**spec),
+            _ => self.making.get(&(main, job.clone())).map(|making| &making.spec),
+        };
+        match pending.map(|pending| *pending == spec) {
+            Some(true) => return,
+            Some(false) => return self.reject(main, job, Rejection::Conflict),
+            None => {}
         }
         self.start_in(main, job, spec, None);
     }
@@ -1071,9 +1078,10 @@ impl Worker<'_> {
             // The alias names another folder since: what landed is not in it.
             (_, Some((at, _))) if at != path => return self.reject(main, job, Rejection::Stale),
             (_, Some((_, dir))) => dir,
-            (None, None) => match spec.own.clone().filter(|_| self.makes(&spec.alias, &path)) {
-                Some(name) => return self.make(main, job, spec, path, name),
-                None => None,
+            // A folder no longer as granted: `launch` says so, and no git runs there.
+            (None, None) => match spec.own.clone().filter(|_| spec.alias != HOME_ALIAS && still_granted(&path)) {
+                Some(name) if self.home.may_grant(&path) => return self.make(main, job, spec, path, name),
+                _ => None,
             },
             (Some(work), None) => {
                 // Only into the folder its commits were asked of.
@@ -1102,6 +1110,13 @@ impl Worker<'_> {
                 };
             }
         };
+        if self.accept(main, job.clone(), spec, path, dir) {
+            self.launch(main, job, false);
+        }
+    }
+
+    /// Journals a new job: whether it is one, to run now.
+    fn accept(&mut self, main: Key, job: JobId, spec: Spec, path: String, dir: Option<String>) -> bool {
         let bind = Bind { path, dir, session: home::uuid(), token: home::hex(&home::random::<16>()) };
         match self.jobs.start(main, job.clone(), spec, bind, home::now()) {
             Start::Conflict => self.reject(main, job, Rejection::Conflict),
@@ -1109,42 +1124,38 @@ impl Worker<'_> {
             Start::New(record) => {
                 // Journalled before it runs: a crash after this finds it and ends what it left.
                 if self.journal.append(&record).is_err() {
-                    return self.reject(main, job, Rejection::Policy);
+                    self.reject(main, job, Rejection::Policy);
+                    return false;
                 }
                 self.jobs.apply(&record);
-                self.launch(main, job, false);
+                return true;
             }
         }
+        false
     }
 
-    /// Whether a job there gets a worktree of its own: a repository its agent may change, still as granted
-    /// (`launch` says when it is not).
-    fn makes(&self, alias: &str, path: &str) -> bool {
-        let writes = self.policy.folder(alias).is_some_and(|f| f.write);
-        alias != HOME_ALIAS && writes && still_granted(path) && self.home.may_grant(path)
-    }
-
-    /// Its worktree, made on a thread: the job starts once it is (`made`).
+    /// Its worktree, made on a thread: the job starts once it is, or once none could be (`made`).
     fn make(&mut self, main: Key, job: JobId, spec: Spec, path: String, name: String) {
         self.moved += 1;
-        let (n, tx, of) = (self.moved, self.tx.clone(), job.clone());
-        let making = std::thread::Builder::new().spawn(move || {
-            let dir = land::fresh(Path::new(&path), &name);
-            let _ = tx.send(In::Made { main, job: of, n, path, dir });
-        });
-        match making {
-            Ok(_) => drop(self.making.insert((main, job), Making { n, spec, stopped: false })),
-            Err(e) => self.reject(main, job, Rejection::Work { why: format!("no room for its worktree: {e}") }),
+        let n = self.moved;
+        let made = |dir| In::Made { main, job: job.clone(), n, path: path.clone(), dir };
+        if self.policy.folder(&spec.alias).is_none_or(|f| !f.write) {
+            let _ = self.tx.send(made(Err(READ_ONLY.into())));
+        } else {
+            let (tx, of, at) = (self.tx.clone(), job.clone(), path.clone());
+            let making = std::thread::Builder::new().spawn(move || {
+                let dir = land::fresh(Path::new(&at), &name);
+                let _ = tx.send(In::Made { main, job: of, n, path: at, dir });
+            });
+            if let Err(e) = making {
+                let _ = self.tx.send(made(Err(e.to_string())));
+            }
         }
+        self.making.insert((main, job), Making { n, spec, stopped: false });
     }
 
     fn again(&mut self, main: Key, job: JobId, state: State) {
         self.send(main, &ToMain::Accepted { job: job.clone() });
-        // Said again: it may be lost as `Accepted` was.
-        if let Some(dir) = self.jobs.get(&main, &job).and_then(|j| j.dir.as_deref()) {
-            let branch = land::branch_at(dir);
-            self.send(main, &ToMain::Landed { job: job.clone(), branch });
-        }
         if let State::Exited { code, signal } = state {
             self.send(main, &ToMain::Exited { job, code, signal });
         }
@@ -2133,7 +2144,8 @@ mod tests {
             write: true,
             bypass: false,
         });
-        let mut w = Worker::new(&home, shared(), policy, journal, Lifeline::default(), screen, mpsc::channel().0);
+        let (tx, rx) = mpsc::channel();
+        let mut w = Worker::new(&home, shared(), policy, journal, Lifeline::default(), screen, tx);
         let main = [1; 32];
         let id = |name: &str| JobId(name.into());
         let spec = Spec {
@@ -2166,16 +2178,26 @@ mod tests {
         w.control(Req::Stop { job: Some("k".into()), main: None });
         made(&mut w, "k", 2);
         assert_eq!(w.making.len(), 1);
+        // Asked again, its answer lost: it stays stopped.
+        for name in ["j", "k"] {
+            w.start(main, id(name), spec.clone());
+            let job = w.jobs.get(&main, &id(name)).unwrap();
+            assert!(matches!(job.state, State::Exited { .. }) && job.dir.is_none(), "{name}");
+        }
+        assert_eq!(w.moved, 3);
+        // Read only: no git, and why.
+        w.policy.folders[0].write = false;
+        w.start(main, id("m"), spec.clone());
+        let Some(In::Made { dir: Err(why), .. }) = rx.try_iter().find(|i| matches!(i, In::Made { n: 4, .. })) else {
+            panic!("said at once")
+        };
+        assert_eq!(why, READ_ONLY);
         w.forget(main).unwrap();
         assert!(w.making.is_empty());
         made(&mut w, "l", 3);
         for name in ["j", "k", "l"] {
             assert!(w.jobs.get(&main, &id(name)).is_none(), "{name}");
         }
-        // Read only, or the home folder: none is made.
-        assert!(w.makes("app", &app) && !w.makes(HOME_ALIAS, &app));
-        w.policy.folders[0].write = false;
-        assert!(!w.makes("app", &app));
     }
 
     /// An ended job's work goes only where nothing else is at work, while its folder is still granted; asked

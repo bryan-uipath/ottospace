@@ -182,8 +182,8 @@ pub enum ToWorker {
         /// The work it goes on with, its pack sent whole before (`Part`). Only to a worker of `MOVES` or later.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         work: Option<Work>,
-        /// Names a new branch and worktree of its own, made there at the folder's `HEAD`: answered, once it is
-        /// accepted, with `Landed` or `Shared` too. Only to a worker of `OWNS` or later.
+        /// Names a new branch and worktree of its own, made there at the folder's `HEAD` before it is accepted. Its
+        /// branch, or why it has none, is a `Note` of its events. Only to a worker of `OWNS` or later.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         own: Option<String>,
     },
@@ -348,15 +348,10 @@ pub enum ToMain {
         ask: u64,
         why: String,
     },
-    /// The branch made for a `Start`, its work's or its own: after its `Accepted`, and again with a later one.
+    /// The branch a `Start`'s work is on there, made for it: after its `Accepted`.
     Landed {
         job: JobId,
         branch: String,
-    },
-    /// No worktree could be made for a `Start` that asked for its own: it works in the shared folder, and why.
-    Shared {
-        job: JobId,
-        why: String,
     },
     Rejected {
         job: JobId,

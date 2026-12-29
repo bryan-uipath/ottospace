@@ -2595,8 +2595,7 @@ there, `.ottospace/worktrees/<title>`, on the branch `ottospace/<title>`, so two
 files, and the checkout there stays as it is. Its conversation says the branch. It starts at the commit that checkout is on: it
 is not fetched first, and what is not committed or is ignored there (`.env`, `node_modules`, builds) is not in it. Git LFS's files stay
 pointers until `git lfs pull`. Where none can be made, it works in the shared folder itself and the conversation says why:
-not a git repository, no commit yet, a linked worktree, a sparse checkout, no room on its disk. So does one in a
-read-only folder, or on a worker an older Taloplex installed (Set up again…). The worktree and
+not a git repository, no commit yet, a linked worktree, a sparse checkout, a read-only folder, no room on its disk. So does one on a worker an older Taloplex installed (Set up again…). The worktree and
 branch stay there when the task is done: remove them there.
 
 **Move to a machine.** A task started here goes on on a worker that shares its repository: **Move to atlas** in the
