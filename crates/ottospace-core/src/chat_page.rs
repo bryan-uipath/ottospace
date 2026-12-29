@@ -3348,7 +3348,14 @@ fn box_ask(kind: &str, value: &Value, foot: &Foot, task: &TaskBox) -> Result<Ask
             key.chars().next().filter(|_| on).map(Ask::Tag).ok_or_else(|| "no such tag".into())
         }
         "switch" if task.goes.is_some() => Ok(Ask::Switch),
-        "there" if task.waits.as_ref().is_some_and(|waits| waits.on.is_some()) => Ok(Ask::There),
+        // The machine the user saw: another offered since is not it.
+        "there"
+            if value["on"]
+                .as_str()
+                .is_some_and(|on| task.waits.as_ref().is_some_and(|w| w.on.as_deref() == Some(on))) =>
+        {
+            Ok(Ask::There)
+        }
         "chip" => {
             let id = value["id"].as_str().ok_or("no chip")?;
             let on = task.chips.iter().any(|chip| chip.id == id);
@@ -4164,8 +4171,9 @@ mod tests {
             let offers = on.is_some();
             let waits = Some(crate::model::box_waits::Waits { line: "1 running here".into(), on });
             view.foot.as_mut().and_then(|foot| foot.task.as_mut()).unwrap().waits = waits;
-            let there = ask(r#"{"t":"there","key":"box"}"#, &view, "box");
-            assert_eq!(there.ok(), offers.then_some(Ask::There));
+            let there =
+                |name: &str| ask(&json!({"t": "there", "on": name, "key": "box"}).to_string(), &view, "box").ok();
+            assert_eq!((there("atlas"), there("birch")), (offers.then_some(Ask::There), None));
         }
         let chip = asked(json!({"t": "chip", "id": "compose-folder-clear"}));
         assert_eq!(chip, Ok(Ask::Chip("compose-folder-clear".into())));

@@ -1431,7 +1431,7 @@
       if (t.waits.on) {
         const b = ctl(el("span", "there"), "compose-there");
         b.appendChild(el("span", "dot")); b.appendChild(el("span", "n", "Start on " + t.waits.on)); b.appendChild(el("kbd", null, "⌃↵"));
-        b.dataset.act = "there"; b.title = "Starts it on " + t.waits.on + ", which takes no place here";
+        b.dataset.there = t.waits.on; b.title = "Starts it on " + t.waits.on + ", which takes no place here";
         w.appendChild(b);
       }
       c.appendChild(w);
@@ -2364,7 +2364,8 @@
     const act = t.closest("[data-act]"), q = t.closest("[data-queue]"), b = t.closest("[data-brief]"), cp = t.closest("[data-card-proof]");
     const o = t.closest("[data-offer]"), img = t.closest("[data-image]"), c = t.closest("[data-card]");
     const k = t.closest("[data-ask]"), mi = t.closest("[data-menu]"), mn = t.closest("[data-mention]");
-    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]");
+    const mo = t.closest("[data-more]"), ov = t.closest("[data-over]"), tg = t.closest("[data-tag]"), ch = t.closest("[data-chip]"), th = t.closest("[data-there]");
+    if (th) { e.preventDefault(); return post({ t: "there", on: th.dataset.there }); }
     if (act || q || b || cp || o || img || c || k || mi || mn || mo || ov || tg || ch) e.preventDefault();
     const ln = t.closest("a[data-link]");
     if (ln) { e.preventDefault(); return askLink(ln, { cmd: e.metaKey }); }

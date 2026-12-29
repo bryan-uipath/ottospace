@@ -204,10 +204,12 @@ impl Workspace {
             mic: self.dictate_mic_state(Spot::Compose),
             comment: true,
             start: Some(
-                match () {
-                    _ if quick => "File ↵",
-                    _ if waits.is_some() => "Wait in line ↵",
-                    _ => crate::new_task::start_label(when.as_deref(), call.is_some()),
+                if quick {
+                    "File ↵"
+                } else if waits.is_some() {
+                    "Wait in line ↵"
+                } else {
+                    crate::new_task::start_label(when.as_deref(), call.is_some())
                 }
                 .into(),
             ),

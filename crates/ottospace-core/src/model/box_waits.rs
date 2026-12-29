@@ -3,8 +3,8 @@
 
 use super::box_read::BoxRead;
 use super::workers::not_found;
-use super::worktrees::paths;
-use super::{Action, Model, State, Subject};
+use super::{Action, Enter, Model, Subject};
+use crate::compose::{self, Draft};
 use crate::later::Clock;
 use crate::workers::{Worker, WorkerId};
 
@@ -20,71 +20,69 @@ pub struct Waits {
     pub on: Option<String>,
 }
 
-/// The machine offered, and the folder there: none, its home (all of the machine given).
-struct Spare<'a> {
-    worker: &'a Worker,
-    repo: Option<String>,
-}
-
 impl BoxRead<'_> {
     /// None: ↵ starts it here at once, or starts nothing now.
     pub fn waits(&self) -> Option<Waits> {
         let starts = self.compose_plan()?.starts && self.compose_picked.when == Clock::Now && !self.box_sends();
-        let line = self.room_line();
-        // As `over_limit`, before the task is filed.
-        if !starts || !self.later.read || self.room().is_none_or(|room| room > line.len()) {
+        if !starts || !self.no_room() {
             return None;
         }
         let priority = self.draft.as_ref()?.priority.unwrap_or(crate::tasks::default_priority());
+        let line = self.room_line();
         let before = line.iter().filter_map(|id| self.tasks.get(*id)).filter(|task| task.priority <= priority);
         let place = Model::nth_in_line(before.count() + 1);
         let line = format!("{} running here · this would be {place}", self.running_here());
-        Some(Waits { line, on: self.spare().map(|spare| spare.worker.name.clone()) })
+        Some(Waits { line, on: self.spare().map(|(worker, _)| worker.name.clone()) })
     }
 
-    /// The machine to offer: online, with the box's own repository, the fewest tasks at work on it. None when
-    /// the task would leave something of this Mac's behind (`starts_on`'s rules, before it is filed).
-    fn spare(&self) -> Option<Spare<'_>> {
+    /// The machine to offer, and the box's repository (none: its home, all of the machine given): online, with that
+    /// repository, the fewest agents of this Mac's at work on it. None when something of this Mac's would stay behind.
+    fn spare(&self) -> Option<(&Worker, Option<String>)> {
         let draft = self.draft.as_ref().filter(|_| self.box_machines())?;
         let theirs = self.compose_theirs || self.compose_picked.theirs;
         let holds = self.capture.is_some() || !self.compose_images.is_empty() || self.compose_brief.is_some();
-        let names = !draft.refs.is_empty() || !draft.paths.is_empty() || not_found(&draft.title).is_some();
-        let here = self.compose_picked.permission.is_some() || self.box_branch().is_some() || self.box_calls(draft);
+        let names = !draft.refs.is_empty() || self.names_paths(draft) || not_found(&draft.title).is_some();
+        // A checkout of this Mac's chosen, on its branch: not what a machine's folder is on.
+        let checkout = self.compose_worktree().is_some_and(|choice| !choice.new) || self.box_branch().is_some();
+        let here = checkout || self.compose_picked.permission.is_some() || self.box_calls(draft);
         if theirs || holds || names || here || self.compose_taken().is_some() {
             return None;
         }
-        let repo = match &draft.repo {
-            Some(repo) => Some(self.repo_of(repo).filter(|_| self.repo_listed(repo)).unwrap_or(repo).to_string()),
-            None => match self.box_shared_place() {
-                (_, Some(_)) => return None,
-                (Some(at), None) => {
-                    let of = self.repos.iter().find(|repo| paths(repo).any(|path| path == at))?;
-                    Some(of.name.clone())
-                }
-                // Its project's notes folder is on this Mac.
-                (None, None) if draft.project.as_deref().is_some_and(|name| self.project_home(name).is_some()) => {
-                    return None;
-                }
-                (None, None) => None,
-            },
+        let repo = match (&draft.repo, self.box_shared_place()) {
+            (Some(repo), _) => Some(repo.clone()),
+            (None, (_, Some(_))) => return None,
+            (None, (Some(at), None)) => Some(self.repo_of(&at)?.to_string()),
+            // Its project's notes folder is on this Mac.
+            (None, (None, None)) if draft.project.as_deref().is_some_and(|p| self.project_home(p).is_some()) => {
+                return None;
+            }
+            (None, (None, None)) => None,
         };
         let agent = draft.agent.as_deref();
         let can = self.workers.iter().filter(|w| self.worker_takes(w, repo.as_deref(), agent).is_ok());
-        let worker = can.min_by_key(|w| self.at_work_on(w.id))?;
-        Some(Spare { worker, repo })
+        Some((can.min_by_key(|w| self.at_work_on(w.id))?, repo))
+    }
+
+    /// The line names files of this Mac's: in its title as found, or not looked up yet; in its body, as typed.
+    fn names_paths(&self, draft: &Draft) -> bool {
+        let typed = |text: &str| !compose::path_words(text).is_empty();
+        let unread = !self.compose_read() && self.compose_line().is_some_and(|line| typed(line));
+        !draft.paths.is_empty() || unread || draft.body.as_deref().is_some_and(typed)
     }
 }
 
 impl Model {
-    /// How many tasks run or start on `worker`.
+    /// How many agents of this Mac's tasks work or start on `worker`.
     fn at_work_on(&self, worker: WorkerId) -> usize {
         let starts = |id| self.starting.iter().any(|(of, _)| *of == Subject::Task(id));
-        self.worker_tasks(worker).into_iter().filter(|t| t.shown() == State::Running || starts(t.id)).count()
+        self.worker_tasks(worker).into_iter().filter(|t| self.agent_works(t.id) || starts(t.id)).count()
     }
 
-    /// ⌃↵ is ↵, but while the task would wait in line here.
+    /// ⌃↵ is ↵, but while the task would wait in line here and a machine is paired.
     pub(super) fn there_or_enter(&self) -> Action {
-        let waits = self.enter() == super::Enter::Add && self.box_read().waits().is_some();
+        // ↵ answers a capture's "Discard?".
+        let asked = self.capture.as_ref().is_some_and(|draft| draft.asked);
+        let waits = self.box_machines() && !asked && self.enter() == Enter::Add && self.box_read().waits().is_some();
         if waits { Action::ComposeThere } else { Action::ComposeEnter }
     }
 
@@ -92,10 +90,11 @@ impl Model {
     pub(super) fn send_there(&mut self) -> Action {
         let read = self.box_read();
         let titled = read.draft.as_ref().is_some_and(|draft| !draft.title.is_empty());
-        let Some((name, repo)) = read.spare().map(|spare| (spare.worker.name.clone(), spare.repo)) else {
+        let named = read.draft.as_ref().is_some_and(|draft| draft.repo.is_some());
+        let Some((name, repo)) = read.spare().map(|(worker, repo)| (worker.name.clone(), repo)) else {
+            self.compose_note = Some(NONE_FREE.into());
             return Action::ComposeThere;
         };
-        let named = read.draft.as_ref().is_some_and(|draft| draft.repo.is_some());
         // Nothing to file: no machine is picked for the next line.
         if titled {
             self.compose_pick('%', Some(name));
@@ -105,13 +104,6 @@ impl Model {
             }
         }
         Action::ComposeSubmit { open: true }
-    }
-
-    /// ⌃↵ with no machine to offer.
-    pub(super) fn none_there(&mut self) {
-        if self.composing() {
-            self.compose_note = Some(NONE_FREE.into());
-        }
     }
 }
 
@@ -124,7 +116,7 @@ mod tests {
     use crate::model::room::tests::{began, enter, limited};
     use crate::model::workers::tests::atlas;
     use crate::model::{Action, Model, Origin};
-    use crate::repos::Repo;
+    use crate::repos::{Repo, Worktree};
     use crate::tasks::{State, Task};
     use crate::workers::{Link, USERS_ALONE, WorkerId};
 
@@ -268,6 +260,39 @@ mod tests {
         m.compose_picked.when = Clock::Tonight;
         assert_eq!(m.box_read().waits(), None);
         assert_eq!(says(&mut m, "two >app %atlas"), None);
+    }
+
+    #[test]
+    fn a_line_with_this_macs_files_or_checkout_is_offered_no_machine() {
+        let mut m = busy(1);
+        // Pasted, not looked up yet; then not there: words of the title.
+        assert_eq!(offered(&mut m, "two >app /tmp/a.log "), None);
+        let line = m.compose_line().cloned().unwrap();
+        m.known_line = Some(line);
+        assert_eq!(m.box_read().waits().unwrap().on.as_deref(), Some("atlas"));
+        // Under the title it is read as text: never looked up.
+        assert_eq!(offered(&mut m, "two >app\nsee ~/a.log"), None);
+        assert!(offered(&mut m, "two >app\nand its tests").is_some());
+        // A new worktree of it, or an existing checkout: its branch is this Mac's.
+        let tree =
+            Worktree { name: "app-2".into(), path: "/r/app-2".into(), branch: Some("fix".into()), locked: false };
+        m.repos[0].worktrees = vec![tree];
+        m.repo_dirs.worktrees = Some("/w".into());
+        assert!(offered(&mut m, "two >app").is_some());
+        says(&mut m, "two");
+        user(&mut m, Action::ComposeWorktree { new: Some(false) });
+        user(&mut m, Action::ComposePick { mark: '>', name: Some("/r/app-2".into()) });
+        assert_eq!(m.compose_picked.repo.as_deref(), Some("/r/app-2"));
+        assert_eq!(m.box_read().waits().unwrap().on, None);
+    }
+
+    #[test]
+    fn with_no_machine_paired_control_enter_waits_in_line_as_enter() {
+        let mut m = busy(1);
+        m.workers.clear();
+        assert_eq!(offered(&mut m, "two >app"), None);
+        user(&mut m, Action::ComposeThere);
+        assert_eq!(m.room_line(), [newest(&m).id]);
     }
 
     #[test]

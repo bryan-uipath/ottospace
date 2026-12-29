@@ -11737,7 +11737,8 @@ impl Model {
             Action::OpenCompose { .. } if self.by_user && self.compose_elsewhere() => self.compose_here(),
             Action::ComposeHere if self.compose_elsewhere() => self.compose_here(),
             Action::ComposeHere => {}
-            Action::ComposeThere => self.none_there(),
+            // `send_there` said why.
+            Action::ComposeThere => {}
             Action::OpenCompose { text } => self.open_box(text, true, effects),
             Action::QuickOpen { now, word, transcript } => self.quick_open(now, word, transcript, effects),
             Action::QuickPill { kind } => self.quick_pill_off(kind),
@@ -16032,7 +16033,7 @@ impl Model {
         let folder = self.compose_taken().filter(|_| own).map(|taken| taken.place.clone());
         // Only the user's own line picks a worker.
         let machine = (own && self.by_user && !self.compose_theirs).then(|| self.tagged_machine(&draft)).flatten();
-        let id = self.file(draft.title, draft.priority.unwrap_or(3), State::Captured);
+        let id = self.file(draft.title, draft.priority.unwrap_or(crate::tasks::default_priority()), State::Captured);
         self.tasks.set_machine(id, machine);
         // A repository only a worker has: kept by its alias, as this Mac has no path for it. Kept
         // with no worker picked too, so the line loses nothing. A worker's task keeps the alias
