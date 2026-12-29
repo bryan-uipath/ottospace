@@ -1563,10 +1563,12 @@ says so.
   resolved starts folded; one outdated, or on a whole file, is not shown. `]n`, `za` and a click work as on yours; with `pr_post` off, `r` does not;
   `gm` on one again, or `V` then `c`, writes a comment of your own there. Their words are never in the state.
   With `pr_post` on too, `r` answers one, and a new comment on the diff may be for `PR #n` (⇥, or a click on it; the
-  default on another's pull request, the agent on your own and on Review's pages). **gp** (or **Write up**) on a
+  default on another's pull request, the agent on your own and on Review's pages). On a whole stack ⇥ goes on through each pull
+  request that shows the line, the last that changed it first; kept, **→ PR #n** on the comment changes it. **gp** (or **Write up**) on a
   thread the agent answered, or on a note, starts one with those words, to edit; the thread stays. Each stays on this Mac, `draft`, until **Submit review…** in the
   viewer's foot: it names the pull request, the repository and each comment, and ⌘↵ there posts them all as one
-  review under your GitHub account. `x` takes an answer back, Discard all of them, each with Undo. Nothing goes
+  review under your GitHub account. On a whole stack **Submit reviews…** asks once for all its pull requests, then posts
+  one review each, the bottom one first; one GitHub refuses keeps its comments and the rest still go. `x` takes an answer back, Discard all of them, each with Undo. Nothing goes
   if the pull request has new commits (open its diff again: comments still on their lines go with it), if you have an
   unfinished review on GitHub, or if GitHub refuses any part: then all is kept here. Only you submit.
   A push does not lose a draft: it is found again by its text, `outdated` where that is gone or there twice. One with
@@ -1595,7 +1597,7 @@ says so.
   row: `main › … › #1723 › #1724 › … › #1730`, `8/14`, a `…`'s menu the rest), and so
   have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
   `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that
-  one changes it too, else shows its first file not done. `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of Taloplex's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. A pick is the checkout's, in every view
+  one changes it too, else shows its first file not done. **One | Whole** over the files, or `ga` in the list or a diff, turns the whole stack into one change, from the branch under it to its top, and back to the pull request you came from, the file kept (in Changes: The whole stack in the `▾` menu). There each changed line has its pull request's number beside it: the last one that changed it. `#685 is behind #684` says a pull request lacks the last commit of the one it is on; a line with no number is in none of them, as one you have not pushed is. With `pr_post` a comment there may be for the pull request of its line (none while one is behind). `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of Taloplex's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. A pick is the checkout's, in every view
   of it, until another branch is checked out; it is not kept over a restart. With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
   as a page of its own, ticked as a file is (one edited since is no longer done). `gt` (or Tour in the header)
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
@@ -2057,7 +2059,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `workers` | Experimental | off | Remote workers: Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md) |
 | `change_dots` | Experimental | off | Change dots in the city: In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it |
 | `pr_threads` | Experimental | off | Pull request threads in diffs: A pull request's review threads on GitHub shown in its diffs, between the lines they are on, and its description as the first page of Review: read with gh while such a diff or its Review is open, every minute; a settled thread folded. Answering them is `pr_post` (design: docs/ai/editor/plan.md) |
-| `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account. `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
+| `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account (a whole stack: one per pull request). `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
 | `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from Taloplex: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or Taloplex, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
 | `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md) |
@@ -2469,7 +2471,8 @@ worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline, and under it its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
 lost with jobs running, how long they go on before it stops them (its offline limit). A click on the
-row shows its tasks not done; again hides them. ⋯ or a right click opens its menu: Remove… asks (Remove or Keep), then forgets its key (and
+row shows its tasks not done; again hides them. **+ New task** on it, also New task… in its menu, opens the new-task
+box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
 tells it, if connected).
 
 **Machine providers.** Whatever makes your machines (a cloud's CLI, a script) gets a section of its own once
@@ -2614,7 +2617,7 @@ onto the default branch, from the merge base, with `+n −m`. Each group is a tr
 pull request's files: folders open, folders first, then files, by name; a folder holding only one
 folder shares its line (`crates/app/src`). The heading's base is a button (`vs #684 ▾`, or `b` in list mode): its
 menu reads the change from another base, everywhere it shows (this section, Review lists, the city, the
-second display): this pull request alone (the default), with each parent in turn, the whole stack, the
+second display): this pull request alone (the default), with each parent in turn, with all under it, the
 last commit (`HEAD~1`); with no pull request, the default branch or the last commit. A pick shows
 the button in the accent colour and lasts while its branch is checked out; a parent that merged
 takes its pick back to the default, said under the heading. The heading names the pull request

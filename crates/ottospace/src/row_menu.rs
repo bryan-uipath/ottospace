@@ -239,6 +239,10 @@ impl Workspace {
                         _ => None,
                     }
                 });
+                // A machine's New task…, as its button.
+                if self.input == Origin::User && matches!(stood, Some(Action::MachineNewTask { .. })) {
+                    self.read_for_box(cx);
+                }
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
                 if let Some(act) = routine {
                     self.dispatch(act, self.input, window, cx);

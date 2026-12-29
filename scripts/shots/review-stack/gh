@@ -1,12 +1,33 @@
 #!/bin/sh
-# A stand-in for gh: logged in; the stack's pull requests, each at its branch's commit.
+# A stand-in for gh: logged in; the stack's pull requests, each at its branch's commit, another's, with no threads.
+# A review sent to it is kept beside it, a request a line (`posted`).
 [ "$1" = auth ] && exit 0
+here=$(dirname "$0")
+head() { cat "$here/head-$1"; }
 pr() {
+  git rev-parse "$3" > "$here/head-$1"
   printf '%s{"number":%s,"title":"%s","headRefName":"%s","baseRefName":"%s","headRefOid":"%s","isDraft":false,' \
-    "$5" "$1" "$2" "$3" "$4" "$(git rev-parse "$3")"
+    "$5" "$1" "$2" "$3" "$4" "$(head "$1")"
   printf '"headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,'
   printf '"url":"https://github.com/o/notes/pull/%s"}' "$1"
 }
+case "$*" in
+  *--input*)
+    asked=$(cat); printf '%s\n' "$asked" >> "$here/posted"
+    case "$asked" in
+      *submitPullRequestReview*) echo '{"data":{"submitPullRequestReview":{"pullRequestReview":{"state":"COMMENTED"}}}}' ;;
+      *addPullRequestReview*) echo '{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"R","comments":{"totalCount":1}}}}}' ;;
+      *states:PENDING*)
+        printf '%s' "$asked" | sed 's/.*"number":\([0-9]*\).*/\1/' > "$here/going"
+        printf '{"data":{"repository":{"pullRequest":{"id":"P","headRefOid":"%s","reviews":{"nodes":[]}}}}}\n' "$(head "$(cat "$here/going")")" ;;
+      *) printf '{"data":{"node":{"state":"PENDING","pullRequest":{"headRefOid":"%s"}}}}\n' "$(head "$(cat "$here/going")")" ;;
+    esac
+    exit 0 ;;
+  *graphql*)
+    number=$(printf '%s' "$*" | sed 's/.*number=\([0-9]*\).*/\1/')
+    printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","viewerDidAuthor":false,"title":"Made up","body":"","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\n' "$(head "$number")"
+    exit 0 ;;
+esac
 printf '['
 pr 683 "store: a made-up store" store main
 pr 684 "store: next is pub" store-new store ,

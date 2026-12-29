@@ -703,6 +703,13 @@ impl Workspace {
             ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
                 Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
             }),
+            // A machine's + New task, by its place.
+            ("machine-task", _) => {
+                if let Some(w) = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id) {
+                    self.machine_new_task(w, window, cx);
+                }
+                None
+            }
             // A Projects row, by its place: it unfolds, or opens; its + is the new-task box.
             ("projects-row" | "project-new", _) => {
                 let path = name.parse().ok().and_then(|at| self.project_at(at)).map(|project| project.path.clone());
