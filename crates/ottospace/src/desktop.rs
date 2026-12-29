@@ -10,13 +10,15 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
 use ottospace_core::agent_mode::AppUse;
-use ottospace_core::ax::{Frame, Pick};
-use ottospace_core::model::{STALE_PASS, desktop};
-use ottospace_core::tasks::Caller;
+use ottospace_core::ax::{Frame, Node, Pick, Tree};
+use ottospace_core::block;
+use ottospace_core::model::STALE_PASS;
+use ottospace_core::model::desktop::{self, UseStep};
+use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Effect, Origin};
 use ottospace_mac::display;
 
-use crate::agent_mode::{picked, window_answer};
+use crate::agent_mode::{answered, picked};
 use crate::pass::Pass;
 use crate::{Workspace, control};
 
@@ -240,13 +242,15 @@ impl Workspace {
     }
 
     /// Where window `id` is now and what is over it, front to back; in a test run by its made-up windows, but
-    /// the canary's in an app-window run. None: not on screen.
+    /// the canary's in an app-window run. None: not on screen, or the screen is locked.
     fn seen(&self, id: u32) -> Option<desktop::Seen> {
         let listed: Vec<(u32, Frame)> = match movable(self.host_only) {
-            // Ordinary windows alone: the menu bar, the Dock and overlays that let clicks through cover none.
+            Some(_) if ottospace_mac::auth::system_in_front() => return None,
+            // Not the menu bar, the Dock, or an overlay that lets clicks through: they cover none.
             Some(_) => {
-                let windows = ottospace_mac::on_screen::windows();
-                windows.into_iter().filter(|w| w.layer == 0).map(|w| (w.id, w.frame)).collect()
+                let displays: Vec<Frame> = self.model.displays().iter().map(|d| d.usable()).collect();
+                let windows = ottospace_mac::on_screen::windows().into_iter();
+                windows.filter(|w| block::solid(w, &displays)).map(|w| (w.id, w.frame)).collect()
             }
             None => self.model.desktop().windows().iter().map(|w| (w.id, w.frame)).collect(),
         };
@@ -267,39 +271,50 @@ impl Workspace {
     ) {
         let (at, caller) = (crate::now_ms(), self.caller(pass.as_ref()));
         let may = pick.check().and_then(|()| self.model.window_turn(caller, id, self.seen(id).as_ref(), at));
-        if let Caller::Task(task) = caller {
-            let refused = may.as_ref().err().cloned();
-            self.dispatch(
-                Action::WindowUsed { task, window: id, what: AppUse::Read, refused, at },
-                Origin::System,
-                window,
-                cx,
-            );
-        }
         let task = match may {
             Ok(task) => task,
-            Err(why) => return drop(reply.send(control::error(&why))),
+            Err(why) => {
+                if let Caller::Task(task) = caller {
+                    self.window_used(task, id, UseStep::Refused(why.clone()), window, cx);
+                }
+                return drop(reply.send(control::error(&why)));
+            }
         };
-        let pid = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| w.pid);
-        // A test run asks no app of the user's: only its canary.
-        let pid = pid.filter(|pid| movable(self.host_only).is_some_and(|only| only.is_none_or(|only| only == *pid)));
-        let Some(pid) = pid else { return drop(reply.send(control::error("a test run reads no real window"))) };
+        self.window_used(task, id, UseStep::Started, window, cx);
+        let listed = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| (w.pid, w.frame));
+        // A test run asks no app of the user's, only its canary: a made-up window's tree is empty.
+        let only = movable(self.host_only);
         let (pick, (depth, nodes)) = picked(pick, limits);
-        let read = cx.background_executor().spawn(async move { crate::ax_debug::read_within(pid, id, depth, nodes) });
-        cx.spawn(async move |this, cx| {
+        let read = cx.background_executor().spawn(async move {
+            let (pid, frame) = listed.ok_or(desktop::NO_WINDOW)?;
+            match only {
+                Some(only) if only.is_none_or(|only| only == pid) => {
+                    crate::ax_debug::read_within(pid, id, depth, nodes)
+                }
+                _ => Ok((frame, 0., Tree { root: Node::default(), count: 1, truncated: Default::default() })),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
             let read = read.await;
-            let still = this.update(cx, |this, _| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 let caller = this.caller(pass.as_ref());
-                this.model.window_may(caller, id, this.seen(id).as_ref())
+                let still = this.model.window_may(caller, id, this.seen(id).as_ref());
+                let answer = still.and(read).and_then(|read| {
+                    let head = serde_json::json!({ "ok": true, "pane": null, "id": id });
+                    answered(head, Some(task), read, (None, None), pick)
+                });
+                let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
+                this.window_used(task, id, step, window, cx);
+                let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
             });
-            let answer = match (still, read) {
-                (Ok(Err(why)), _) | (Ok(Ok(_)), Err(why)) => control::error(&why),
-                (Ok(Ok(_)), Ok(read)) => window_answer(id, task, read, pick),
-                (Err(_), _) => return,
-            };
-            let _ = reply.send(answer);
         })
         .detach();
+    }
+
+    /// Tells the core how far `task`'s read of window `id` is.
+    fn window_used(&mut self, task: TaskId, id: u32, step: UseStep, window: &Window, cx: &mut Context<Self>) {
+        let used = Action::WindowUsed { task, window: id, what: AppUse::Read, step, at: crate::now_ms() };
+        self.dispatch(used, Origin::System, window, cx);
     }
 
     /// The `displays` request, and where ottospace's window is (none off every display).

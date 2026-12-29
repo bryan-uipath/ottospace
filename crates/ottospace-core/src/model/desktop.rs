@@ -11,7 +11,6 @@ use crate::agent_mode::{self, AppUse, Level};
 use crate::ax::Frame;
 use crate::features::Feature;
 use crate::tasks::{Caller, TaskId};
-use crate::transcript::Notice;
 
 /// Why a client may not say what the desktop's windows are.
 pub const SHELLS_ALONE: &str = "only Taloplex reads the desktop's windows";
@@ -39,8 +38,7 @@ pub const NO_WINDOWS: &str = "name one window or more";
 pub const BAD_APP: &str = "give an app's name or bundle id: not empty, no `/`, no leading `-`";
 
 /// Why `window_read` is refused: the user cannot see the window (`in_view`).
-pub const NOT_IN_VIEW: &str =
-    "that window is not in view: it is covered, minimized or on another Space. Ask the user to bring it up";
+pub const NOT_IN_VIEW: &str = "that window is not in view: it is covered, minimized, on another Space, or the screen is locked. Ask the user to bring it up";
 /// Why `window_read` with no task's pass is refused.
 pub const NO_PASS: &str =
     "only a task's agent reads a window: run it from the agent Taloplex started for the task (its pass)";
@@ -146,19 +144,27 @@ pub struct Seen {
     pub over: Vec<Frame>,
 }
 
+/// How far a task's use of a desktop window is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UseStep {
+    /// Let through: its time counts for the limit. No row yet.
+    Started,
+    Served,
+    /// As it started or as it ended: why.
+    Refused(String),
+}
+
 /// Whether half or more of a window shows on `displays`, under the windows over it.
 fn in_view(seen: &Seen, displays: &[Frame]) -> bool {
     let whole = seen.frame;
     if whole.w <= 0. || whole.h <= 0. {
         return false;
     }
-    let near: Vec<Frame> = seen.over.iter().chain(displays).map(|f| f.clip(&whole)).collect();
     // The window cut in cells by every edge over it: each cell is wholly covered or not.
     let cuts = |from: f64, to: f64, edges: fn(&Frame) -> [f64; 2]| {
-        let mut cuts: Vec<f64> = near.iter().flat_map(edges).chain([from, to]).collect();
+        let mut cuts: Vec<f64> = seen.over.iter().chain(displays).flat_map(edges).chain([from, to]).collect();
         cuts.retain(|at| (from..=to).contains(at));
         cuts.sort_by(f64::total_cmp);
-        cuts.dedup();
         cuts
     };
     let xs = cuts(whole.x, whole.x + whole.w, |f| [f.x, f.x + f.w]);
@@ -382,9 +388,8 @@ impl Model {
         if !self.features.on(Feature::DesktopApps) {
             return Err(Feature::DesktopApps.off().into());
         }
-        let pane = self.panes.iter().find(|p| matches!(p.kind, Kind::App { window, .. } if window == id));
-        if let Some(pane) = pane {
-            return Err(format!("pane {} holds that window: app_read it", pane.id));
+        if let Some(pane) = self.pane_holding(id) {
+            return Err(format!("pane {pane} holds that window: app_read it"));
         }
         let Some(window) = self.desktop.windows.iter().find(|w| w.id == id) else { return Err(NO_WINDOW.into()) };
         if self.desktop_level(&window.app) < Level::See {
@@ -394,7 +399,8 @@ impl Model {
             ));
         }
         let displays: Vec<Frame> = self.displays.iter().map(|d| d.frame).collect();
-        if !seen.is_some_and(|seen| in_view(seen, &displays)) {
+        // Under the Curtain the user sees no window.
+        if self.curtain.is_some() || !seen.is_some_and(|seen| in_view(seen, &displays)) {
             return Err(NOT_IN_VIEW.into());
         }
         Ok(task)
@@ -410,19 +416,20 @@ impl Model {
         Ok(task)
     }
 
-    /// The shell served (or refused) a task's read of a desktop window: a row in its conversation,
-    /// as an app pane's.
-    fn window_used(&mut self, task: TaskId, window: u32, what: AppUse, refused: Option<String>, at: u64) {
+    /// A task's read of a desktop window: its start is stamped, its end a row in the conversation.
+    fn window_used(&mut self, task: TaskId, window: u32, what: AppUse, step: UseStep, at: u64) {
+        let refused = match step {
+            UseStep::Started => {
+                self.desktop.read.retain(|_, last| at.saturating_sub(*last) < what.every_ms());
+                self.desktop.read.insert(window, at);
+                return;
+            }
+            UseStep::Served => None,
+            UseStep::Refused(why) => Some(why),
+        };
         let name = self.desktop.windows.iter().find(|w| w.id == window).map(|w| crate::capture::plain(&w.name, 60));
         let app = name.filter(|name| !name.is_empty()).unwrap_or_else(|| agent_mode::NO_NAME.into());
-        if refused.is_none() && self.desktop.windows.iter().any(|w| w.id == window) {
-            self.desktop.read.insert(window, at);
-        }
-        let (label, failed) = (format!("{} {app}", what.verb()), refused.is_some());
-        if let Some(chat) = self.chat_mut(&crate::talk::Subject::Task(task)) {
-            let used = Notice::AppUsed { what, app, pane: agent_mode::NO_PANE, refused, at, picture: None };
-            chat.transcript.app_used(used, &label, failed, at);
-        }
+        self.use_told(task, (app, agent_mode::NO_PANE), what, refused, at);
     }
 
     /// The displays, numbered as `window_place` takes them.
@@ -516,14 +523,12 @@ impl Model {
                 windows.retain(|w| !self.holds(w.id));
                 let was = self.side_rail_user_in();
                 self.desktop.windows = windows;
-                let listed = &self.desktop.windows;
-                self.desktop.read.retain(|id, _| listed.iter().any(|w| w.id == *id));
                 self.side_rail_fronted(was);
                 self.place_pending(effects);
             }
             // The shell's own news, never the user's hand.
-            Action::WindowUsed { task, window, what, refused, at } if !by_user => {
-                self.window_used(task, window, what, refused, at);
+            Action::WindowUsed { task, window, what, step, at } if !by_user => {
+                self.window_used(task, window, what, step, at);
             }
             // Its level already: nothing written.
             Action::DesktopGrant { app, level } if self.desktop_level(&app) == level => {}
@@ -915,6 +920,11 @@ mod tests {
         // Mostly off every display.
         let off = Seen { frame: Frame::new(-400., 100., 600., 400.), over: Vec::new() };
         assert_eq!(m.window_may(task, 1, Some(&off)), hidden);
+        // Under the Curtain: none.
+        m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
+        assert!(m.curtain.is_some());
+        assert_eq!(may(&m, task, &[]), hidden);
+        m.curtain = None;
         // Its flag off: no window at all.
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopApps, false) });
         assert_eq!(may(&m, task, &[]), Err(Feature::DesktopApps.off().into()));
@@ -925,7 +935,7 @@ mod tests {
         assert!(may(&m, task, &[]).is_err_and(|why| why.contains("app_read")));
     }
 
-    /// Each read is a row in the task's conversation, and one a second a window; a refused one counts for none.
+    /// Each read is a row in the task's conversation, as it ended, and one a second a window; one refused at its start counts for none.
     #[test]
     fn a_window_read_is_told_in_the_conversation_and_paced() {
         let mut m = model();
@@ -936,20 +946,23 @@ mod tests {
         m.update(Action::DesktopGrant { app: "com.example.slack".into(), level: Level::See }.sent_by(Origin::User));
         let seen = Seen { frame: Frame::new(0., 100., 600., 400.), over: Vec::new() };
         let turn = |m: &Model, now| m.window_turn(Caller::Task(task), 1, Some(&seen), now);
-        let used = |refused: Option<&str>, at| {
-            let refused = refused.map(String::from);
-            Action::WindowUsed { task, window: 1, what: AppUse::Read, refused, at }
-        };
-        assert_eq!(m.refusal(&used(None, 5_000), Origin::Socket), Some(SHELLS_ALONE));
-        m.update(used(Some("covered"), 5_000).sent_by(Origin::System));
+        let used = |step, at| Action::WindowUsed { task, window: 1, what: AppUse::Read, step, at };
+        let covered = || UseStep::Refused("covered".into());
+        assert_eq!(m.refusal(&used(UseStep::Started, 5_000), Origin::Socket), Some(SHELLS_ALONE));
+        m.update(used(covered(), 5_000).sent_by(Origin::System));
         assert_eq!(turn(&m, 5_000), Ok(task));
-        m.update(used(None, 5_000).sent_by(Origin::System));
+        m.update(used(UseStep::Started, 5_000).sent_by(Origin::System));
+        // Off the list for a moment (minimized): its limit stands.
+        let windows = m.desktop.windows.clone();
+        m.update(Action::DesktopWindows { windows: Vec::new() }.sent_by(Origin::System));
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
         assert!(turn(&m, 5_500).is_err_and(|why| why.contains("less than a second")));
+        m.update(used(UseStep::Served, 5_600).sent_by(Origin::System));
         assert_eq!(turn(&m, 6_000), Ok(task));
         let chat = m.chat(&crate::talk::Subject::Task(task)).expect("its conversation");
         let told: Vec<_> = (chat.transcript.items())
             .filter_map(|item| match &item.entry {
-                crate::transcript::Entry::Notice(Notice::AppUsed { app, pane, refused, .. }) => {
+                crate::transcript::Entry::Notice(crate::transcript::Notice::AppUsed { app, pane, refused, .. }) => {
                     Some((app.as_str(), *pane, refused.as_deref()))
                 }
                 _ => None,

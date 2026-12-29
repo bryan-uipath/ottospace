@@ -3891,7 +3891,11 @@ const MAKERS: &[Make] = &[
         task: g.task(),
         window: g.window_id(),
         what: AppUse::Read,
-        refused: g.rng.pick(&[None, Some("covered".into())]),
+        step: g.rng.pick(&[
+            crate::model::desktop::UseStep::Started,
+            crate::model::desktop::UseStep::Served,
+            crate::model::desktop::UseStep::Refused("covered".into()),
+        ]),
         at: g.time(),
     },
     |g| Action::WindowPlace {

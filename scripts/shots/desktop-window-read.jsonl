@@ -21,6 +21,5 @@
 {"settle":1100}
 {"cmd":"desktop_fixture","windows":[{"id":1,"pid":10,"app":"com.example.notes","name":"Notes","frame":{"x":0,"y":100,"w":600,"h":400},"title":"","front":false},{"id":2,"pid":20,"app":"com.example.mail","name":"Mail","frame":{"x":600,"y":100,"w":600,"h":400},"title":"","front":false}]}
 {"ask":{"cmd":"window_read","window":1,"pass":"{PASS}"}}
-{"settle":1100}
 {"settle":1500}
 {"shot":"reads"}

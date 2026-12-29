@@ -3594,12 +3594,12 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
-    /// The shell's: it served (`refused`: none) or refused a task's read of desktop window `window`.
+    /// The shell's: how far a task's read of desktop window `window` is.
     WindowUsed {
         task: TaskId,
         window: u32,
         what: crate::agent_mode::AppUse,
-        refused: Option<String>,
+        step: desktop::UseStep,
         at: u64,
     },
     /// ⌥Space: the Ask panel opens. Only the user's.
@@ -21160,7 +21160,13 @@ mod tests {
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
-            Action::WindowUsed { task: 1, window: 1, what: crate::agent_mode::AppUse::Read, refused: None, at: 0 },
+            Action::WindowUsed {
+                task: 1,
+                window: 1,
+                what: crate::agent_mode::AppUse::Read,
+                step: desktop::UseStep::Served,
+                at: 0,
+            },
             Action::WindowTile { windows: vec![1, 2], display: None },
             Action::AppOpen { app: "Notes".into(), region: None },
             Action::LayoutUndo,

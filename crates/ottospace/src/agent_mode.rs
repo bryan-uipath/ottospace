@@ -246,30 +246,23 @@ fn read_answer(
     page: (Option<String>, Option<&'static str>),
     pick: Option<(Pick, Limits)>,
 ) -> String {
-    answered(serde_json::json!({ "ok": true, "pane": pane }), task, read, page, pick)
+    let answer = answered(serde_json::json!({ "ok": true, "pane": pane }), task, read, page, pick);
+    answer.unwrap_or_else(|why| control::error(&why))
 }
 
-/// As `read_answer`, for desktop window `id`, in no pane.
-pub(crate) fn window_answer(id: u32, task: TaskId, read: (Frame, f64, Tree), pick: Option<(Pick, Limits)>) -> String {
-    answered(serde_json::json!({ "ok": true, "pane": null, "id": id }), Some(task), read, (None, None), pick)
-}
-
-/// What was read, in `answer`: no password's value, quoted as untrusted.
-fn answered(
+/// What was read, in `answer`: no password's value, quoted as untrusted. Err: nothing the pick asks for.
+pub(crate) fn answered(
     mut answer: serde_json::Value,
     task: Option<TaskId>,
     (window, millis, tree): (Frame, f64, Tree),
     (url, refused): (Option<String>, Option<&'static str>),
     pick: Option<(Pick, Limits)>,
-) -> String {
+) -> Result<String, String> {
     // Seen first: a pick never reaches under a secure field.
     let tree = Tree { root: agent_mode::seen(tree.root), ..tree };
     let tree = match pick {
         None => tree,
-        Some((pick, limits)) => match ottospace_core::ax::pick(tree, &pick, limits) {
-            Ok(tree) => tree,
-            Err(why) => return control::error(&why),
-        },
+        Some((pick, limits)) => ottospace_core::ax::pick(tree, &pick, limits)?,
     };
     let mut captured = serde_json::json!({
         "untrusted": true, "warning": ottospace_core::capture::WARNING,
@@ -286,7 +279,7 @@ fn answered(
     answer["window"] = serde_json::json!(window);
     answer["millis"] = millis.into();
     answer["captured"] = captured;
-    answer.to_string()
+    Ok(answer.to_string())
 }
 
 /// A read with a pick reads all it may, and the pick keeps the asked limits from its node.

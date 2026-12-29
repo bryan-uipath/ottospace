@@ -410,14 +410,14 @@ come first.
    it: on screen and uncovered, its app at the level. Not the frontmost app alone: that is the one the user
    types in. "Uncovered" to read is half or more of the window (`desktop::in_view`), checked as the read
    starts and as it ends; to act it will be the control itself. No tool brings a window forward, activates
-   an app or takes the focus: one out of view is refused, and the agent asks the user. Not checked yet: a
-   locked screen.
+   an app or takes the focus: one out of view is refused, and the agent asks the user. Under the
+   Curtain, the screen saver or a locked screen no window is in view; another app's floating window covers one too.
 
    **Tried on UiPath Studio (Avalonia, 2026-12-29), read only.** The app's own reader gave 652 nodes, 152 of
    them controls, in 1.6 s, the window covered and in the background. Its panels, tabs, tool buttons and
    trees are there by name. The designer of a case plan is not (an empty tab), so no canvas is read. Its
    first answer after a long time in the background took over a second: a first read may find no window.
-2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
+2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
 3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J. The control uncovered, the user not
    in that window, one task a window; a border and a label (`T551 is running Studio · Stop`) on the window

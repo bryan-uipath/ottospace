@@ -265,8 +265,9 @@ layout_undo {}
 `windows` lists them front to back, `front` the one the user is in, which none of these move. `rect` is
 from the top left of the display's `visible`. `window_read` (the `desktop_apps` flag) gives a window's
 accessibility tree, as `app_read` a pane's, while its app is at See or more and half or more of the window
-shows. Refused, ask the user to choose See for the app (the robot in the status bar) or to bring the window up. Arrange only as the user asked; `layout_undo` if they
-did not want it.
+shows. A second read of it within a second is refused: wait. Refused otherwise, ask the user
+to choose See for the app (the robot in the status bar) or to bring the window up. Arrange only as the
+user asked; `layout_undo` if they did not want it.
 
 ### City tours
 
