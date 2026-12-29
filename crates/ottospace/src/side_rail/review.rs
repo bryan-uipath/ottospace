@@ -667,7 +667,9 @@ impl Workspace {
             Read::Diff { added, removed, .. } => Some(counts(*added, *removed)),
             _ => None,
         };
-        let tick = crate::review_pane::done_box(("side-rail-diff-done", 0), done)
+        // Space there never clears it.
+        let tip = if done { "Done: click to clear" } else { "Mark as done · Space" };
+        let tick = crate::review_pane::done_mark(("side-rail-diff-done", 0), done, tip)
             .child(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
         // Clear of the rail, out over it.

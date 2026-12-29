@@ -81,9 +81,9 @@ impl Workspace {
             return false;
         }
         match list_key(&key.key, false) {
+            Some(ListKey::Move(delta)) => self.rail_step(Step::Row { down: delta > 0 }, window, cx),
             Some(ListKey::Open { .. }) if held => return true,
             _ if key.key == "space" => self.rail_step(Step::RowDone, window, cx),
-            Some(ListKey::Move(delta)) => self.rail_step(Step::Row { down: delta > 0 }, window, cx),
             Some(ListKey::Open { .. }) => self.rail_step(Step::RowOpen, window, cx),
             _ => return false,
         }

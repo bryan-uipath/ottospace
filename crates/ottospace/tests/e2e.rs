@@ -26482,7 +26482,7 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
     let read = |s: &Value| s["rail_review"]["read"].clone();
     assert_eq!((read(&otto.user_key("space")), read(&otto.user_key("space"))), (json!(1), json!(0)));
     otto.user_key("enter");
-    until("its diff drawn", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["drawn"] == true);
+    until("its diff read", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["diff"]["status"] == "diff");
     otto.user_key("space");
     until("the first not read", &|s| read(s) == 1 && s["rail_review"]["open"] == "src/a.rs");
     otto.user_key("escape");

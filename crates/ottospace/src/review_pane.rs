@@ -27,7 +27,11 @@ const ROW: f32 = 22.;
 
 /// A changed file's box, the user's to tick and clear, its hover saying what a click does.
 pub(crate) fn done_box(id: (&'static str, usize), done: bool) -> gpui::Stateful<gpui::Div> {
-    let tip = if done { "Done: click to clear · Space" } else { "Mark as done · Space" };
+    done_mark(id, done, if done { "Done: click to clear · Space" } else { "Mark as done · Space" })
+}
+
+/// The same, `tip` its hover.
+pub(crate) fn done_mark(id: (&'static str, usize), done: bool, tip: &'static str) -> gpui::Stateful<gpui::Div> {
     crate::conversation::task_box(done)
         .mt_0()
         .cursor_pointer()

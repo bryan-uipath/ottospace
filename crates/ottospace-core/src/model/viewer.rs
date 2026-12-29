@@ -99,7 +99,7 @@ impl Model {
         })
     }
 
-    /// Whether `key` in the focused viewer says its file is read (`review_read`): Space, in a diff a
+    /// Whether `key` in the focused viewer says its file is read: Space, in a diff a
     /// review list opened, or the code view's.
     pub fn viewer_reads(&self, key: &str) -> bool {
         // Not a search's or `f`'s own space.

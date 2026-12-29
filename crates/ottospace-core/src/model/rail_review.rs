@@ -468,19 +468,18 @@ impl Model {
     /// lines: most likely the next.
     pub fn rail_next(&self) -> Option<(Area, &str)> {
         let (open, (root, files)) = (self.rail_open(), self.rail_change()?);
-        let order: Vec<_> = self.rail_order(&files).into_iter().map(|at| files[at]).collect();
-        let (before, after) = match open {
-            Some(open) => {
-                let at = order.iter().position(|(area, file)| (*area, &file.path) == (open.area, &open.path))?;
-                (&order[..at], &order[at + 1..])
-            }
-            None => (&order[..0], &order[..]),
-        };
+        let mut order: Vec<_> = self.rail_order(&files).into_iter().map(|at| files[at]).collect();
+        // One no longer of the change: from the first.
+        let here = |(area, file): &(Area, &File)| open.is_some_and(|of| (*area, &file.path) == (of.area, &of.path));
+        if let Some(at) = order.iter().position(here) {
+            order.rotate_left(at);
+            order.remove(0);
+        }
         let lines = |file: &File| open.is_some() || !file.binary && file.added + file.removed > 0;
-        let mut files = after.iter().chain(before);
-        files
+        order
+            .into_iter()
             .find(|(area, file)| lines(file) && !self.done.contains(&Self::rail_tick(root, *area, file)))
-            .map(|(area, file)| (*area, file.path.as_str()))
+            .map(|(area, file)| (area, file.path.as_str()))
     }
 
     /// `]f` or `[f` in the open diff: the next or previous file's, as listed; at the end, none. From one no longer
@@ -510,9 +509,15 @@ impl Model {
     }
 
     /// Space in the open diff: its file is read, and on to the next not read yet (`rail_next`). It never clears one.
+    /// Not drawn yet, or not as listed now: it waits. Its change gone, or one strip's commits alone: on, nothing read.
     pub(super) fn rail_reads_on(&mut self) {
-        let Some(tick) = self.rail_shown_now() else { return };
-        self.done.insert(tick);
+        let Some((open, view)) = self.rail_open().zip(self.viewer(RAIL)) else { return };
+        let whole = self.rail_base(open.area, &open.path);
+        if whole.is_some() && (open.pinned.is_none() || view.base == whole) {
+            let drawn = !matches!(view.read, Read::Reading | Read::Unreadable | Read::Missing);
+            let Some(tick) = self.rail_shown_now().filter(|_| drawn) else { return };
+            self.done.insert(tick);
+        }
         if let Some((area, path)) = self.rail_next().map(|(area, path)| (area, path.to_string())) {
             self.rail_file(area, &path, None);
         }
@@ -1655,6 +1660,29 @@ mod tests {
         }
         space(&mut m, Origin::User);
         assert_eq!(m.rail_done(), files, "read, it stays so");
+    }
+
+    /// What was not seen is not read: git could not say it, a strip's commits alone, or its change is gone.
+    #[test]
+    fn space_marks_nothing_read_that_was_not_shown_whole() {
+        let space = |m: &mut Model| drop(m.update(Action::ViewerKey { key: "space".into() }.sent_by(Origin::User)));
+        let shown = |m: &Model| m.rail_diff().map(|(path, _)| path.to_string());
+        let mut m = reading();
+        step(&mut m, Step::Keys { on: true });
+        open(&mut m, "z.md");
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, Read::Unreadable);
+        space(&mut m);
+        assert_eq!((m.rail_done(), shown(&m).as_deref()), (0, Some("z.md")));
+        listed(&mut m, vec![file("a.rs"), file("b.rs")]);
+        space(&mut m);
+        assert_eq!((m.rail_done(), shown(&m).as_deref()), (0, Some("a.rs")), "gone from the change: on to the first");
+        let hunk = Some(Hunk { row: 0, base: "1".repeat(40), head: "2".repeat(40) });
+        m.update(Action::CityDiff { at: At::Rail, id: "a.rs".into(), hunk }.sent_by(Origin::User));
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(90));
+        space(&mut m);
+        assert_eq!((m.rail_done(), shown(&m).as_deref()), (0, Some("b.rs")), "one strip's commits");
     }
 
     /// Space on a row of the files: it alone, or its whole folder; again, no longer.
