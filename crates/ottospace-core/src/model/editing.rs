@@ -21,7 +21,7 @@ use crate::vim_op::Region;
 /// Why a client may not type in, save or answer for a file the user edits.
 pub(crate) const USERS_ALONE: &str = "only the user edits and saves a file in a viewer";
 /// Why a client may not say what a save did.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what a save wrote";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what a save wrote";
 /// Why a tab or a routine's other tab is not shown over unsaved text.
 pub(crate) const KEEP_FIRST: &str = "Unsaved changes: save them (⌘S) or close their pane (⌘W) first";
 /// Why a client may not close a viewer's unsaved text.

@@ -7,22 +7,27 @@ use crate::changes::Pick;
 use crate::review::{Change, Listing, commit_id, ours_branch, ours_pr, ref_name};
 
 pub const USERS_ALONE: &str = "only the user fetches a stack";
-pub const SHELLS_ALONE: &str = "only ottospace says what of a stack is here";
+pub const SHELLS_ALONE: &str = "only Taloplex says what of a stack is here";
 
 /// What a stack is made of: each open pull request's commit and branch, and the branch under them all.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stack {
     pub prs: Vec<(String, String)>,
     pub root: String,
+    /// While the whole stack shows: each one's commit and the one it is on, to see that it has it.
+    pub on: Vec<(String, String)>,
 }
 
 /// What of a checkout's stack this Mac has, as last checked.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Held {
     stack: Stack,
-    missing: usize,
+    /// The commits of it that are not here.
+    missing: Vec<String>,
     /// The refs of ours that are here (`ours_pr`: `Stack`'s, and the root's while it is not behind `origin`'s).
     refs: Vec<String>,
+    /// Those of `Stack::on`, by place, that lack the commit they are on.
+    behind: Vec<usize>,
     /// Fetched since: checked again, and the change read again.
     again: bool,
 }
@@ -69,7 +74,9 @@ impl Model {
             (commit_id(&oid) && ref_name(&branch)).then_some((oid, branch))
         };
         let prs = chips.iter().filter_map(|chip| chip.number).filter_map(commit).collect();
-        Some(Stack { prs, root: base.name.clone() })
+        let line = self.whole_at(root).unwrap_or_default();
+        let on = line.windows(2).map(|two| (two[1].1.clone(), two[0].1.clone())).collect();
+        Some(Stack { prs, root: base.name.clone(), on })
     }
 
     /// The stacks to check, by checkout: those whose change is read, new or pushed to since the last check; `all`:
@@ -83,29 +90,61 @@ impl Model {
         self.changes.keys().filter_map(ask).collect()
     }
 
-    /// The shell checked `stack` at `root`: how many of its commits are not here, and the refs of ours that are.
-    pub(super) fn stack_seen(&mut self, root: String, stack: Stack, missing: usize, refs: Vec<String>) {
+    /// The shell checked `stack` at `root`: which of its commits are not here, the refs of ours that are, and which lack the one they are on.
+    pub(super) fn stack_seen(
+        &mut self,
+        root: String,
+        stack: Stack,
+        missing: Vec<String>,
+        refs: Vec<String>,
+        behind: Vec<usize>,
+        effects: &mut Vec<Effect>,
+    ) {
         if self.pr_stack(&root).as_ref() != Some(&stack) {
             return;
         }
         // Fetched by us, or by the user meanwhile: read again only if it is from another commit, or can be read now.
-        let came = self.stacks_held.get(&root).is_some_and(|was| was.again || was.missing > missing);
+        let came = self.stacks_held.get(&root).is_some_and(|was| was.again || was.missing.len() > missing.len());
         let failed = |c: &std::sync::Arc<Change>| matches!(c.listing, Listing::Unread | Listing::NoBase);
         let failed = self.changes.get(&root).is_some_and(failed);
         let was = self.change_from(&root);
-        self.stacks_held.insert(root.clone(), Held { stack, missing, refs, again: false });
+        self.stacks_held.insert(root.clone(), Held { stack, missing, refs, behind, again: false });
         if (came && failed) || self.change_from(&root) != was {
             // Its open diffs follow, though nothing is picked.
             let branch = self.checkout_branch_name(&root);
             self.picks.entry(root.clone()).or_insert_with(|| Pick { branch, ..Default::default() });
             self.change_again(&root);
         }
+        // Its comments may be a pull request's now.
+        let whole =
+            |view: &crate::viewer::Viewer| view.base.as_ref().is_some_and(|b| b.root == root && !b.layers.is_empty());
+        let on: Vec<_> = self.viewers.iter().filter(|(_, view)| whole(view)).map(|(pane, _)| *pane).collect();
+        on.into_iter().for_each(|pane| self.comments_find(pane, effects));
+    }
+
+    /// The whole stack's pull requests that lack their parent's last commit, each with it: `#1712 is behind #1711`.
+    pub fn prs_behind(&self, root: &str) -> Vec<(u32, u32)> {
+        self.behind(root).unwrap_or_default()
+    }
+
+    /// The same; none: the stack as it is now is not checked yet.
+    pub(super) fn behind(&self, root: &str) -> Option<Vec<(u32, u32)>> {
+        let (held, line) = (self.stacks_held.get(root)?, self.whole_at(root)?);
+        let now = self.pr_stack(root).as_ref() == Some(&held.stack);
+        now.then(|| held.behind.iter().filter_map(|at| Some((line.get(at + 1)?.0, line.get(*at)?.0))).collect())
+    }
+
+    /// The whole stack's `line` as its diffs hold it: a commit not here is empty, so they are read again once it is.
+    pub(super) fn layers_here(&self, root: &str, line: Vec<(u32, String)>) -> Vec<(u32, String)> {
+        let missing = self.stacks_held.get(root).map(|held| held.missing.as_slice()).unwrap_or_default();
+        let here = |(number, oid): (u32, String)| (number, if missing.contains(&oid) { String::new() } else { oid });
+        line.into_iter().map(here).collect()
     }
 
     /// What the strip at `root` offers.
     pub fn stack_fetch(&self, root: &str) -> Option<Fetch> {
         let held = self.stacks_held.get(root).filter(|held| self.pr_stack(root).as_ref() == Some(&held.stack))?;
-        match held.missing {
+        match held.missing.len() {
             _ if self.stacks_fetching.contains(root) => Some(Fetch::Fetching),
             0 => None,
             n => Some(Fetch::Missing(n)),
@@ -162,8 +201,9 @@ mod tests {
     fn seen(m: &mut Model, missing: usize, ours: bool) {
         let (root, stack) = m.stack_asks(true).pop().expect("a stack to check");
         let refs = stack.prs.iter().map(|(oid, branch)| ours_pr(oid, branch)).chain([ours_pr(MAIN, &stack.root)]);
+        let missing = HEADS.iter().take(missing).map(|oid| oid.to_string()).collect();
         let refs = if ours { refs.collect() } else { Vec::new() };
-        m.update(Action::StackSeen { root, stack, missing, refs }.sent_by(Origin::System));
+        m.update(Action::StackSeen { root, stack, missing, refs, behind: Vec::new() }.sent_by(Origin::System));
     }
 
     fn fetch(m: &mut Model, origin: Origin) -> Vec<Effect> {
@@ -199,7 +239,10 @@ mod tests {
         let asked = m.changes[ROOT].asking;
         let (root, stack) = m.stack_asks(true).pop().unwrap();
         let refs = vec![ours.clone(), ours_pr(MAIN, "main")];
-        m.update(Action::StackSeen { root, stack, missing: 1, refs }.sent_by(Origin::System));
+        m.update(
+            Action::StackSeen { root, stack, missing: vec![HEADS[3].into()], refs, behind: Vec::new() }
+                .sent_by(Origin::System),
+        );
         assert_eq!(m.changes[ROOT].asking, asked);
         // The bottom one's: the root's.
         m.update(Action::ChangesPr { root: ROOT.into(), number: Some(683) });
@@ -230,6 +273,33 @@ mod tests {
         let asked = m.changes[ROOT].asking;
         seen(&mut m, 0, false);
         assert_eq!(m.changes[ROOT].asking, asked);
+    }
+
+    /// The whole stack's: who lacks the last commit of the one it is on, by number; one pull request alone says none.
+    #[test]
+    fn a_whole_stack_out_of_step_says_who_is_behind() {
+        let mut m = stacked();
+        m.update(Action::ChangesWhole { root: ROOT.into(), whole: true });
+        let (root, stack) = m.stack_asks(false).pop().expect("checked again");
+        assert_eq!((stack.on.len(), &stack.on[0]), (3, &(HEADS[1].to_string(), HEADS[0].to_string())));
+        let seen = Action::StackSeen { root, stack, missing: Vec::new(), refs: Vec::new(), behind: vec![1] };
+        m.update(seen.sent_by(Origin::System));
+        assert_eq!(m.prs_behind(ROOT), [(685, 684)]);
+        m.update(Action::ChangesWhole { root: ROOT.into(), whole: false });
+        assert_eq!(m.prs_behind(ROOT), []);
+    }
+
+    /// A commit in the middle comes: the whole stack's diffs are read again, now with every number.
+    #[test]
+    fn a_whole_stacks_diffs_are_read_again_once_a_commit_of_it_comes() {
+        let mut m = stacked();
+        m.update(Action::ChangesWhole { root: ROOT.into(), whole: true });
+        seen(&mut m, 1, false);
+        let change = m.changes[ROOT].clone();
+        assert_eq!((change.layers[0].1.as_str(), change.layers[1].1.as_str()), ("", HEADS[1]));
+        seen(&mut m, 0, false);
+        assert_eq!(m.changes[ROOT].layers[0].1, HEADS[0]);
+        assert!(m.changes[ROOT].asking > change.asking);
     }
 
     /// A branch as long as one may be: its ref of ours is longer, and still a base.

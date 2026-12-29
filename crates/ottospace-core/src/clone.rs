@@ -11,7 +11,7 @@ pub const USERS_ALONE: &str = "only the user clones a repository";
 /// Why what is behind the dialog waits.
 pub const OPEN: &str = "the clone dialog is open";
 /// Why a client says nothing of a clone's progress or end.
-pub const SHELLS_ALONE: &str = "only ottospace says how a clone went";
+pub const SHELLS_ALONE: &str = "only Taloplex says how a clone went";
 /// Why ↵ starts no second clone.
 pub const ONE_AT_A_TIME: &str = "A clone is running: wait for it, or Esc to cancel it";
 /// Why ↵ clones nothing: no `clone_dir`, as in a test run with no folder of its own.
@@ -50,6 +50,11 @@ impl Remote {
     /// The same repository: GitHub ignores case.
     pub fn is(&self, other: &Remote) -> bool {
         self.owner.eq_ignore_ascii_case(&other.owner) && self.name.eq_ignore_ascii_case(&other.name)
+    }
+
+    /// A number for its control's id: stable as a queue moves, and no name in it.
+    pub fn key(&self) -> u32 {
+        self.slug().to_lowercase().bytes().fold(0x811c_9dc5, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193))
     }
 
     /// `owner/name`.
@@ -180,8 +185,7 @@ impl Failure {
                 {
                     "Could not reach GitHub: check the network".into()
                 } else {
-                    let line = said.lines().map(str::trim).rfind(|line| !line.is_empty()).unwrap_or("it failed");
-                    format!("gh: {}", one_line(line))
+                    format!("gh: {}", one_line(last_line(said).unwrap_or("it failed")))
                 }
             }
         }
@@ -191,6 +195,22 @@ impl Failure {
 /// The folder a destination is in.
 fn parent(dest: &str) -> &str {
     dest.rsplit_once('/').map_or(dest, |(dir, _)| if dir.is_empty() { "/" } else { dir })
+}
+
+/// How a machine's worker starts a line that says what it runs, and one with git's last line.
+pub const RAN: &str = "ran: ";
+pub const AT: &str = "at: ";
+
+/// The last line git or gh wrote, by `\r` (its progress) or `\n`.
+pub fn last_line(said: &str) -> Option<&str> {
+    said.split(['\r', '\n']).map(str::trim).rfind(|line| !line.is_empty())
+}
+
+/// How far git's line says its step is: 45 of `Receiving objects:  45% (9/20)`.
+pub fn percent(line: &str) -> Option<u8> {
+    let before = line.split_once('%')?.0;
+    let digits = before.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    before[digits..].parse().ok().filter(|n| *n <= 100)
 }
 
 /// Another program's text, to show: no escapes or control characters, one line, cut short.
@@ -216,12 +236,14 @@ pub struct Dialog {
     pub selected: usize,
     pub said: Option<String>,
     pub make_dir: Option<String>,
+    /// The one said to have a folder of its name there: chosen again, it is asked for all the same.
+    pub warned: Option<Remote>,
 }
 
 impl Dialog {
     pub fn new(provider: Provider) -> Dialog {
         let query = Field::new("", crate::model::MAX_FILTER);
-        Dialog { provider, on: None, offers: Vec::new(), query, selected: 0, said: None, make_dir: None }
+        Dialog { provider, on: None, offers: Vec::new(), query, selected: 0, said: None, make_dir: None, warned: None }
     }
 
     /// Its rows: the repository the line names, if it names one.
@@ -278,6 +300,20 @@ mod tests {
             assert_eq!(slug(text).as_deref(), Some("octo/hello"), "{text}");
         }
         assert_eq!(slug("my-org/a.b_c-d").as_deref(), Some("my-org/a.b_c-d"));
+    }
+
+    #[test]
+    fn gits_progress_is_its_last_line_and_its_percent() {
+        let said = "Cloning into 'x'...\nReceiving objects:   9% (1/11)\rReceiving objects:  45% (5/11), 2 MiB\r";
+        let last = last_line(said).unwrap();
+        assert_eq!((last, percent(last)), ("Receiving objects:  45% (5/11), 2 MiB", Some(45)));
+        assert_eq!(last_line(" \r\n"), None);
+        // Why it failed, not the progress before it.
+        let failed = Failure::Said(format!("{said}fatal: oops\n"));
+        assert_eq!(failed.explain(&Remote::new("octo", "x").unwrap(), ""), "gh: fatal: oops");
+        for (line, is) in [("done: 100%", Some(100)), ("Cloning into 'x'...", None), ("%", None), ("é 999%", None)] {
+            assert_eq!(percent(line), is, "{line}");
+        }
     }
 
     /// A name from a paste or from gh becomes a folder and an argument: nothing that is a path,

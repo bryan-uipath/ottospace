@@ -40,5 +40,5 @@ const lit = p => fill(src(p), beacon).replace(/\{\{BEACON_\w+\}\}/, k => { throw
 
 const rust = at('crates/ottospace-core/src/routines.rs'), css = rust.match(/const REPORT_CSS: &str = "([\s\S]*?)";/)[1].replace(/\\\n\s*/g, '');
 // The page, its scripts, and the demos (with the app's page in them), read when near.
-const out = { 'index.html': fill(src('page.html'), { VARS: vars, CSS: lit('style.css'), SPRITE: sprite, ICON: inner(at('crates/ottospace/assets/icon.svg')) }), 'site.js': lit('site.js'), 'city.js': read(join(here, 'city.js'), 'utf8'), 'panes.js': `const CHAT_PAGE = ${JSON.stringify(page)};\nconst REPORT_CSS = ${JSON.stringify(css)};\n` + src('demos.js') };
+const out = { 'icon.svg': at('crates/ottospace/assets/icon-small.svg'), 'index.html': fill(src('page.html'), { VARS: vars, CSS: lit('style.css'), SPRITE: sprite }), 'site.js': lit('site.js'), 'city.js': read(join(here, 'city.js'), 'utf8'), 'panes.js': `const CHAT_PAGE = ${JSON.stringify(page)};\nconst REPORT_CSS = ${JSON.stringify(css)};\n` + src('demos.js') };
 for (const [name, text] of Object.entries(out)) { writeFileSync(join(site, name), text); console.log(`${name} ${(text.length / 1024).toFixed(0)} KB`); }

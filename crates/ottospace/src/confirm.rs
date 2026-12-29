@@ -3,6 +3,7 @@
 
 use gpui::{Context, Keystroke, SharedString, Window, div, prelude::*, px};
 use ottospace_core::keys::Mods;
+use ottospace_core::model::pr_post::counted;
 use ottospace_core::model::{Confirm, Look, Owner, Running, quit};
 use ottospace_core::{Action, Effect, Kind, Origin, theme};
 
@@ -193,19 +194,26 @@ impl Workspace {
                 .children(open.map(|open| div().child(open)));
             let says = "It moves to the Trash, with all it holds: put it back from there to restore it.";
             (format!("Delete {name}?"), says, Some(body))
-        } else if let Some(review) = &confirm.review {
-            // "Submit review to PR #7?": each comment's place and first line, at most 8.
+        } else if !confirm.review.is_empty() {
+            // "Submit review to PR #7?": each comment's place and first line, those of several pull requests
+            // under each one's number.
             let line = |at: String, words: &str| {
                 let words = words.lines().next().unwrap_or_default().to_string();
                 div().flex().gap_2().child(div().flex_none().child(at)).child(crate::cut_text(words))
             };
             let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_string();
-            let fresh = review.fresh.iter().map(|c| line(format!("{}:{}", name(&c.path), c.lines[1].1), &c.words));
-            let replies = review.replies.iter().map(|r| line(format!("Reply · {}", name(&r.path)), &r.words));
-            let more = review.count().saturating_sub(8);
-            let rows = fresh.chain(replies).take(8);
-            let body = muted().children(rows).children((more > 0).then(|| div().child(format!("and {more} more"))));
-            (confirm.title(), "", Some(body))
+            let going = confirm.reviews();
+            let several = going.len() > 1;
+            let each = going.into_iter().map(|review| {
+                let fresh = review.fresh.iter().map(|c| line(format!("{}:{}", name(&c.path), c.lines[1].1), &c.words));
+                let replies = review.replies.iter().map(|r| line(format!("Reply · {}", name(&r.path)), &r.words));
+                let head = format!("PR #{} · {}", review.of.number, review.counted());
+                let head = div().pt(px(theme::SPACE_1)).text_color(rgb(theme::TEXT)).child(head);
+                div().flex().flex_col().children(several.then_some(head)).children(fresh.chain(replies))
+            });
+            // A long list scrolls; the buttons stay in reach under it.
+            let list = div().id("review-sections").flex().flex_col().max_h(px(320.)).overflow_y_scroll().children(each);
+            (confirm.title(), "", Some(muted().child(list)))
         } else if !confirm.delete_all.is_empty() {
             // "Delete N done worktrees?": each one's branch, at most 8.
             let branch = |path: &String| {
@@ -296,21 +304,25 @@ impl Workspace {
             // No sentence: the section heads say it.
             (confirm.title(), "", Some(div().child(list)))
         };
-        let purpose: SharedString = match &confirm.review {
-            Some(review) => {
-                let (what, them) = if review.count() == 1 { ("goes", "it") } else { ("go", "them") };
-                let (n, slug) = (review.counted(), &review.of.slug);
-                let mut said = format!(
-                    "{n} {what} to {slug} as one review, under your GitHub account. Others see {them} at once."
-                );
-                if let Some(file) = review.stays.first() {
+        let purpose: SharedString = match &confirm.review[..] {
+            all @ [first, ..] => {
+                let count = all.iter().map(|review| review.count()).sum();
+                let (what, them) = if count == 1 { ("goes", "it") } else { ("go", "them") };
+                let (n, slug) = (counted(count), &first.of.slug);
+                let how = match confirm.reviews().len() {
+                    1 => "one review".to_string(),
+                    n => format!("{n} reviews"),
+                };
+                let mut said =
+                    format!("{n} {what} to {slug} as {how}, under your GitHub account. Others see {them} at once.");
+                for (review, file) in all.iter().filter_map(|review| Some((review, review.stays.first()?))) {
                     let (stay, n) = (review.stays.len(), review.of.number);
                     let where_ = if stay == 1 { format!("on {file} stays") } else { "stay".into() };
                     said += &format!(" {stay} more {where_} a draft: PR #{n} no longer has its lines or thread.");
                 }
                 said.into()
             }
-            None => purpose.into(),
+            [] => purpose.into(),
         };
         let answers = confirm.answers().into_iter().enumerate().map(|(at, answer)| {
             let kind = match answer.look {

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{Context, KeyDownEvent, Window, div, prelude::*, px};
-use ottospace_core::clone::{Dialog, Failure, Provider, Remote, STAGING, Standing, after_gh};
+use ottospace_core::clone::{Dialog, Failure, Provider, Remote, STAGING, Standing, after_gh, last_line};
 use ottospace_core::hosts::Gh;
 use ottospace_core::keys::FilterKey;
 use ottospace_core::repos::Repo;
@@ -287,7 +287,7 @@ fn clone(
         }
         if shown.elapsed() >= LINE_EVERY {
             shown = Instant::now();
-            let last = said.lock().ok().and_then(|said| last_line(&said));
+            let last = said.lock().ok().and_then(|said| last_line(&said).map(str::to_string));
             if let Some(last) = last {
                 line(last);
                 ottospace_mac::wake::post();
@@ -297,11 +297,6 @@ fn clone(
     let _ = reader.map(std::thread::JoinHandle::join);
     let said = said.lock().map(|said| said.clone()).unwrap_or_default();
     if status.success() { Ok(()) } else { Err(Failure::Said(said)) }
-}
-
-/// The last line git or gh wrote, by `\r` or `\n`.
-fn last_line(said: &str) -> Option<String> {
-    said.split(['\r', '\n']).map(str::trim).rfind(|line| !line.is_empty()).map(str::to_string)
 }
 
 impl Workspace {
@@ -358,7 +353,7 @@ impl Workspace {
                 Standing::New => ("", theme::MUTED),
                 Standing::Waiting => ("next · ↵ takes it off", theme::MUTED),
                 Standing::Cloning => ("◌ cloning…", theme::TEXT),
-                Standing::There => ("✓ there", theme::MUTED),
+                Standing::There => ("✓ already there", theme::MUTED),
             };
             let row = dialog::filter_row(("clone", i), i == dialog.selected)
                 .child(crate::cut_text(remote.slug()).flex_1())
@@ -398,7 +393,7 @@ impl Workspace {
         let private = (signed == Some(Gh::Out))
             .then_some("Private repositories need GitHub signed in there first: Sign in to GitHub… on its row");
         let hint = match (on, job) {
-            (Some(_), _) => "↵ clone, several one after another · esc close, clones go on",
+            (Some(_), _) => "↵ clone there, after any on its way · esc close",
             (None, Some(_)) => "esc stops the clone · click outside hides it",
             (None, None) => "↵ clone · esc close",
         };
@@ -572,14 +567,5 @@ mod tests {
         std::fs::remove_file(&staging).unwrap();
         std::fs::create_dir_all(staging.join(".git")).unwrap();
         assert!(crate::repos::found_in(&code).is_empty());
-    }
-
-    #[test]
-    fn the_last_line_is_gits_progress_or_its_last_message() {
-        assert_eq!(
-            last_line("Cloning into 'x'...\nReceiving objects:  10%\rReceiving objects:  42%\r").unwrap(),
-            "Receiving objects:  42%"
-        );
-        assert_eq!(last_line("\n\r \n"), None);
     }
 }

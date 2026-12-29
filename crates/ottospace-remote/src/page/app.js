@@ -388,7 +388,7 @@ function side() {
     class: 'item', 'aria-current': route.view === view ? 'page' : null, onclick: () => { menu(false); go(hash); },
   }, icon(name), h('span', null, label), count ? h('small', { class: hot ? 'n' : null }, count) : null);
   return [
-    h('div', { class: 'name' }, 'ottospace'),
+    h('div', { class: 'name' }, 'Taloplex'),
     h('div', { class: 'status' }, live(), h('span', { class: 'livetext' }, S.live ? 'live' : 'offline'), st ? h('span', null, '· ', counts()) : null),
     S.grants.start ? h('button', { class: 'start', onclick: () => { menu(false); go('#/new'); } }, icon('pen', 18), 'New task') : null,
     item('home', '#/', 'tasks', 'Tasks', st?.needs_you, true),

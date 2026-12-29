@@ -826,8 +826,8 @@ fn tip(
 ) -> String {
     let trigger = match &routine.trigger {
         Trigger::Cron { pattern } => format!("cron {pattern}"),
-        Trigger::Event { watch: false, .. } => "event: not run by ottospace yet".into(),
-        Trigger::Event { watch: true, .. } => "watch: not run by ottospace yet".into(),
+        Trigger::Event { watch: false, .. } => "event: not run by Taloplex yet".into(),
+        Trigger::Event { watch: true, .. } => "watch: not run by Taloplex yet".into(),
     };
     let model = routine.model.as_deref().map(|model| format!("model {model}"));
     let mode = match routine.bypasses() {
@@ -836,7 +836,7 @@ fn tip(
     };
     let armed = matches!(routine.trigger, Trigger::Cron { .. }).then_some(match armed {
         Armed::On if paused => "armed, but all are paused: fires nothing until Resume; ● disarms",
-        Armed::On => "armed: fires by itself while ottospace runs; ● disarms",
+        Armed::On => "armed: fires by itself while Taloplex runs; ● disarms",
         Armed::Changed => "changed since armed, see its diff: fires nothing; ◐ disarms, then ○ arms it as it is now",
         Armed::Off => "runs only by ▶; ○ arms it to fire by itself",
     });

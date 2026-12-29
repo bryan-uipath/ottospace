@@ -487,6 +487,7 @@ impl Gen<'_> {
             9 if self.rng.coin() => MenuOf::Effort(Subject::Task(self.task())),
             9 => MenuOf::Start(self.task(), self.rng.pick(&crate::model::start_picks::StartPick::ALL)),
             7 if self.rng.coin() => MenuOf::Awake,
+            7 if self.rng.coin() => MenuOf::CallMode,
             7 if self.rng.coin() => {
                 let places = self.m.empty_places();
                 MenuOf::CityLayers(self.one_of(&places, |g| crate::model::city::At::Pane(g.pane())))
@@ -1365,6 +1366,7 @@ impl Gen<'_> {
         let n = if self.rng.one_in(40) { 400 } else { self.rng.below(7) };
         let place = |g: &mut Self| g.rng.pick(&[0., 20., 30., 150., -4., f64::NAN, f64::INFINITY]);
         let target = |g: &mut Self, i: usize| Target {
+            beside: false,
             frame: Frame { x: place(g), y: place(g), w: place(g), h: place(g) },
             source: match g.rng.below(8) {
                 0 => Source::App { pane: g.pane(), path: vec![0, i], role: "AXButton".into(), at: Frame::default() },
@@ -2267,6 +2269,17 @@ const MAKERS: &[Make] = &[
         Action::Awake { mode: g.rng.pick(&modes) }
     },
     |g| Action::AwakeUnlocked { on: g.rng.coin() },
+    |g| Action::CallMode { mode: g.rng.pick(&crate::call_mode::PICKS) },
+    |g| Action::CallHeard { in_call: g.rng.coin() },
+    |g| {
+        let heavy = (0..g.rng.below(5)).map(|n| (n as u32, g.owner())).collect();
+        Action::WorkHeard { heavy, busy: g.rng.coin() }
+    },
+    |g| {
+        let (working, curtain) = (g.rng.below(3), g.rng.below(4));
+        Action::MaxRunning { limits: crate::model::room::Limits { working, curtain } }
+    },
+    |g| Action::WorkPush { work: g.rng.below(6) as u32 },
     |g| Action::CurtainDraw { now: g.time(), seed: g.time() },
     |g| Action::CurtainStir { now: g.time() },
     |g| Action::CurtainPoint { now: g.time(), dx: g.delta(), dy: g.delta() },
@@ -2303,10 +2316,20 @@ const MAKERS: &[Make] = &[
         login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
     },
     |g| Action::HostClone { host: g.host_id() },
+    |g| Action::MachineNewTask { worker: g.worker_id() },
     |g| Action::HostOffers {
         remotes: (0..g.rng.below(4))
             .filter_map(|_| crate::clone::Remote::new("octo", g.rng.pick(&["app", "api", "App"])))
             .collect(),
+    },
+    |g| Action::HostUnclone {
+        host: g.host_id(),
+        remote: crate::clone::Remote::new("octo", g.rng.pick(&["app", "api"])).unwrap(),
+    },
+    |g| Action::HostCloneSaid {
+        host: g.host_id(),
+        remote: crate::clone::Remote::new("octo", g.rng.pick(&["app", "api"])).unwrap(),
+        line: format!("{}{}", g.rng.pick(&[crate::clone::RAN, crate::clone::AT, ""]), g.line()),
     },
     |g| Action::HostCloned { host: g.host_id(), result: if g.rng.coin() { Ok(()) } else { Err(g.line()) } },
     |g| Action::HostSigned {
@@ -3072,6 +3095,13 @@ const MAKERS: &[Make] = &[
         Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin(), head: None }
     },
     |g| {
+        let root = match g.m.changes.keys().next() {
+            Some(root) if g.rng.coin() => root.clone(),
+            _ => g.name(DIRS),
+        };
+        Action::ReviewHead { root, head: g.rng.below(3).to_string(), listed: g.rng.coin() }
+    },
+    |g| {
         let keys = ["up", "down", "j", "k", "enter", "]", "[", "f", "escape", "x"];
         Action::ReviewKey { key: keys[g.rng.below(keys.len())].into() }
     },
@@ -3120,7 +3150,8 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         let at = g.rng.below(50) as u32;
-        let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
+        let placed =
+            crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None, off: None };
         Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
     },
     |g| {
@@ -3135,7 +3166,7 @@ const MAKERS: &[Make] = &[
         use crate::model::pr_post::Outcome;
         let left = g.rng.coin().then(|| "R".to_string());
         let failed = Outcome::Failed { why: "gh failed".into(), left };
-        let posted = g.m.posting.clone().filter(|_| g.rng.coin()).map(Outcome::Posted);
+        let posted = g.m.posting.first().cloned().filter(|_| g.rng.coin()).map(Outcome::Posted);
         Action::ReviewPosted { outcome: posted.unwrap_or(failed) }
     },
     |_| Action::DiffCommentsSend,
@@ -3153,6 +3184,8 @@ const MAKERS: &[Make] = &[
             ThreadAct::To(Audience::Me),
             ThreadAct::To(Audience::Agent),
             ThreadAct::To(Audience::Pr),
+            ThreadAct::Pr(7),
+            ThreadAct::Pr(8),
             ThreadAct::Tall,
             ThreadAct::WriteUp,
         ]);
@@ -3163,6 +3196,7 @@ const MAKERS: &[Make] = &[
         base: [None, Some("main"), Some("HEAD~1"), Some("feature")][g.rng.below(4) as usize].map(String::from),
     },
     |g| Action::ChangesPr { root: g.name(DIRS), number: [None, Some(1), Some(7)][g.rng.below(3) as usize] },
+    |g| Action::ChangesWhole { root: g.name(DIRS), whole: g.rng.coin() },
     |g| Action::StackFetch { root: g.name(DIRS) },
     |g| {
         use crate::review::ours_pr;
@@ -3172,7 +3206,10 @@ const MAKERS: &[Make] = &[
         let ours =
             stack.prs.iter().map(|(oid, branch)| ours_pr(oid, branch)).chain([ours_pr(&"9".repeat(40), &stack.root)]);
         let refs = if g.rng.coin() { ours.collect() } else { Vec::new() };
-        Action::StackSeen { root, stack, missing: g.rng.below(3) as usize, refs }
+        // One past the end too.
+        let behind = (0..=stack.on.len()).filter(|_| g.rng.coin()).collect();
+        let missing = stack.prs.iter().filter(|_| g.rng.coin()).map(|(oid, _)| oid.clone()).collect();
+        Action::StackSeen { root, stack, missing, refs, behind }
     },
     |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
     |g| {
@@ -3591,11 +3628,48 @@ const MAKERS: &[Make] = &[
     |g| g.displays(),
     |g| {
         use crate::model::side_rail::Act;
-        use crate::window_layout::Change;
         let (x, y) =
             (g.rng.pick(&[-1920., -1900., 0., 1., 900., 1727., 1728., 3455., 3000., 9000.]), g.rng.pick(&[0., 500.]));
         let window = Frame::new(g.rng.pick(&[0., -1900., 5000.]), 40., g.rng.pick(&[1., 900., 4000.]), 700.);
-        Action::SideRail(match g.rng.below(29) {
+        Action::SideRail(match g.rng.below(30) {
+            29 => {
+                use crate::review::{Commit, File, Status};
+                let reading: Vec<String> = g.m.changes.keys().cloned().collect();
+                let root = g.one_of(&reading, |g| g.checkout());
+                let asking = g.m.rail_commits_asked().map_or(1, |(_, asking)| asking);
+                let commit = |n: usize, g: &mut Gen| {
+                    let id = n.to_string().repeat(40);
+                    let paths = ["src/a.rs", "src/main.rs", "../x"];
+                    let file = |path: &str| File {
+                        path: path.into(),
+                        from: None,
+                        status: Status::Modified,
+                        added: 2,
+                        removed: 1,
+                        commits: 0,
+                        seen: id.clone(),
+                        binary: false,
+                    };
+                    let files = paths[..g.rng.below(4)].iter().map(|path| file(path)).collect();
+                    Commit {
+                        id: id.clone(),
+                        parent: "0".repeat(40),
+                        subject: "made up".into(),
+                        at: 1,
+                        files,
+                        cut: false,
+                        pr: g.rng.pick(&[None, Some(1), Some(2)]),
+                    }
+                };
+                let commits = (0..g.rng.below(4)).map(|n| commit(n + 1, g)).collect();
+                Act::Commits {
+                    root,
+                    asking,
+                    commits: (!g.rng.one_in(4)).then_some(commits),
+                    cut: g.rng.coin(),
+                    by_pr: g.rng.coin(),
+                }
+            }
             28 => {
                 use crate::review::{File, Status};
                 let reading: Vec<String> = g.m.changes.keys().cloned().collect();
@@ -3660,7 +3734,12 @@ const MAKERS: &[Make] = &[
                 let of = |line: Line| if let Line::Folder { path, .. } = line { Some(path) } else { None };
                 let folders: Vec<String> = g.m.rail_lines().into_iter().filter_map(of).collect();
                 let path = g.one_of(&folders, |g| g.rng.pick(&["src/a.rs", "src", "", "x"]).to_string());
-                Act::Review(match g.rng.below(10) {
+                Act::Review(match g.rng.below(14) {
+                    10 | 11 => Step::Commit {
+                        id: g.rng.pick(&[None, Some(1), Some(2), Some(9)]).map(|n: u32| n.to_string().repeat(40)),
+                    },
+                    12 => Step::Commits { on: g.rng.coin() },
+                    13 => Step::CommitsPr { number: g.rng.pick(&[None, Some(1), Some(2)]) },
                     8 => Step::Callers { on: g.rng.coin() },
                     9 => Step::Links { show: g.rng.pick(&[Links::Both, Links::Callers, Links::Uses]) },
                     0 => Step::City { on: g.rng.coin() },
@@ -3687,16 +3766,8 @@ const MAKERS: &[Make] = &[
                 });
                 Act::Read { of, read: g.rng.pick(&[R::NoChange, R::Binary, diff]) }
             }
-            15 => Act::Covered,
+            15 => g.rng.pick(&[Act::Covered, Act::Kept]),
             17 => Act::Seen { look: g.look() },
-            16 => {
-                let (app, bundle) = g.rng.pick(&[("zoom.us", None), ("Notes", None), ("x", Some("com.google.Chrome"))]);
-                let change = match g.rng.below(2) {
-                    0 => Change::Big(g.rng.pick(&[0., 0.5, 9e9])),
-                    _ => Change::Rank { role: g.rng.pick(&["chat", "main", "x"]).into(), to: g.rng.below(9) },
-                };
-                Act::Shape { app: app.into(), bundle: bundle.map(str::to_string), change, done: g.rng.coin() }
-            }
             0 => Act::Pin,
             1 => Act::Drop { x, y, window },
             2 => Act::Box { beside: g.rng.coin() },
@@ -3781,7 +3852,10 @@ const MAKERS: &[Make] = &[
         settings: super::super::ask_here::known(g.rng.pick(&["{}", r#"{"hide_dock":true}"#])),
     },
     |g| Action::AskBarSubmit {
-        text: g.rng.pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", ""]).into(),
+        text: g
+            .rng
+            .pick(&["open slack", "tile slack and zoom", "zoom left", "undo", "what is next?", "fix the login", ""])
+            .into(),
     },
     |g| {
         // Mostly the ask waiting, so its decision is checked and carried out; mostly of the task
@@ -3800,8 +3874,15 @@ const MAKERS: &[Make] = &[
         };
         Action::AskBarRouted {
             id,
-            given: crate::dispatch::Given { text: g.text(), ..Default::default() },
-            answer: match g.rng.below(7) {
+            given: {
+                let mut given = crate::dispatch::Given { text: g.text(), ..Default::default() };
+                // Sometimes a brief was found for it: held, whatever it says.
+                let name = g.text();
+                let sought = crate::dispatch::Sought::Found { task, name };
+                given.looks.found.extend(g.rng.coin().then_some(crate::dispatch::Look { sought, at: 0, said: None }));
+                given
+            },
+            answer: match g.rng.below(8) {
                 0 => Err("it took too long".into()),
                 1 => Ok(r#"{"do":"new_task","title":"What is next","text":"what is next?"}"#.into()),
                 2 => Ok(format!(r#"{{"do":"message","task":{task},"text":"hurry up"}}"#)),
@@ -3809,6 +3890,8 @@ const MAKERS: &[Make] = &[
                 3 => Ok(format!(r#"{{"do":"message","task":{task},"text":"what is next?"}}"#)),
                 4 => Ok(format!(r#"{{"do":"snooze","task":{task},"minutes":60}}"#)),
                 5 => Ok(r#"{"do":"reply","text":"It waits on you."}"#.into()),
+                // The words of a request, which files one.
+                6 => Ok(r#"{"do":"new_task","title":"Fix the login","text":"fix the login"}"#.into()),
                 _ => Ok("prose".into()),
             },
         }
@@ -3958,6 +4041,7 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::AgentDraft { name: g.rng.coin().then(|| g.name(AGENTS)) },
     |g| Action::DispatcherJob {
+        runner: g.rng.pick(&crate::runner::RunnerId::ALL),
         title: g.text(),
         session: g.rng.pick(&["0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "", "../x"]).into(),
         folder: g.rng.pick(&["/home/dispatcher/j", "rel"]).into(),
@@ -4258,7 +4342,11 @@ const MAKERS: &[Make] = &[
         Action::DictateEnded { id: g.dictate_id(), why }
     },
     |g| Action::DictateClosed { id: g.dictate_id() },
-    |g| Action::DictateCard { pane: g.pane(), words: g.text(), ask: g.rng.coin() },
+    |g| Action::DictateCard {
+        pane: g.pane(),
+        words: g.text(),
+        yes: g.rng.coin().then_some(g.rng.pick(&RunnerId::ALL)),
+    },
     |g| Action::DictateCardKey { enter: g.rng.coin() },
     |_| Action::DictateCardDrop,
     |g| {
@@ -4650,6 +4738,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::RepoClick { .. }
             | Action::RepoNewTask { .. }
             | Action::ProjectNewTask { .. }
+            | Action::MachineNewTask { .. }
             | Action::WorktreeAdded { .. }
             | Action::EditSettings { .. }
             | Action::HostSignIn { .. }
@@ -5192,6 +5281,9 @@ fn check_workers(m: &Model) -> Result<(), String> {
 
 /// A call's member is by id alone: on no list, in no space, and of a task on the list.
 fn check_members(m: &Model) -> Result<(), String> {
+    // A task is found by halving its list (`tasks::placed`).
+    let by_id = |tasks: &[crate::tasks::Task]| tasks.is_sorted_by(|a, b| a.id < b.id);
+    ensure!(by_id(&m.tasks.list) && by_id(&m.tasks.members), "the tasks are out of the order of their ids");
     ensure!(m.tasks.list.iter().all(|t| t.member_of.is_none()), "a member is on the list");
     let member = |id: &TaskId| m.tasks.members.iter().any(|t| t.id == *id);
     ensure!(!m.tasks.list.iter().any(|t| member(&t.id)), "a member's id is on the list too");
@@ -5344,7 +5436,7 @@ fn check(m: &Model) -> Result<(), String> {
     }
     // The side rail is never on ottospace's display, and pinned it is out.
     if let Some(rail) = m.side_rail() {
-        ensure!(Some(rail.display) != m.main_display(), "the side rail is on ottospace's display");
+        ensure!(Some(rail.display) != m.main_display(), "the side rail is on Taloplex's display");
         ensure!(rail.out || !rail.pinned, "a pinned side rail is in");
         let read = m.rail_lines().iter().filter(|l| matches!(l, rail_review::Line::File { done: true, .. })).count();
         ensure!(read <= m.rail_done(), "more files drawn read than are");
@@ -6170,7 +6262,7 @@ fn check(m: &Model) -> Result<(), String> {
             None if let Some(path) = &confirm.delete => m.deletable(path),
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
-            None if let Some(review) = &confirm.review => m.submission() == Some(Ok(review.clone())),
+            None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
         ensure!(loses, "the question asks about nothing: no terminal, agent or draft");
@@ -6483,7 +6575,7 @@ fn check(m: &Model) -> Result<(), String> {
                 m.shown_panes().contains(id) && m.review(*id).is_some()
             }
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) => false,
-            MenuOf::Awake => true,
+            MenuOf::Awake | MenuOf::CallMode => true,
             MenuOf::CityLayers(at) => m.empty_places().contains(at),
             MenuOf::DesktopApps | MenuOf::Notices => !items.is_empty(),
             MenuOf::DesktopApp(_) => true,
@@ -6525,6 +6617,8 @@ fn check(m: &Model) -> Result<(), String> {
         let base = pick.base.is_none() || m.base_choices(root).iter().any(|c| c.base == pick.base);
         let pr = pick.pr.is_none() || m.shown_pr(root).map(|pr| pr.number) == pick.pr;
         ensure!(!read || (base && pr), "a pick {pick:?} that is no choice at {root}");
+        let whole = m.whole_at(root).is_some_and(|line| line.len() > 1 && pick.base.is_none());
+        ensure!(!read || !pick.whole || whole, "the whole of no stack at {root}: {pick:?}");
         ensure!(m.repo_listed(root), "a pick at {root}, which Repos does not list");
     }
     // Workbooks: each is one file, named by its id, that reads back as it was written.
@@ -7269,6 +7363,7 @@ impl Run {
         let import_before = m.cookie_import.is_some();
         let rules_before = m.profile_rules.clone();
         let (addressed_before, lane_before) = (m.talk_addressed(), m.talk_lane());
+        let posting_before = m.posting.clone();
         let chats_before = m.chats.clone();
         let handing_before = m.handing.clone();
         let queued_before: Vec<TaskId> = m.tasks.list.iter().filter(|t| !t.queued.is_empty()).map(|t| t.id).collect();
@@ -8088,6 +8183,7 @@ impl Run {
                     | Action::RepoClick { .. }
                     | Action::RepoNewTask { .. }
                     | Action::ProjectNewTask { .. }
+                    | Action::MachineNewTask { .. }
                     | Action::MarkGo { .. }
                     | Action::MarkEdit { .. }
                     | Action::WorkbookEdit { .. }
@@ -8913,7 +9009,7 @@ impl Run {
         // And a copy from it (`Copied`): the name typed so far stays.
         let mark_own = mark_own || (typing && matches!(action, Action::FieldEdit { .. } | Action::Copied { .. }));
         // Who sees a comment being typed, and its box's height, are its own field's.
-        let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Tall, .. });
+        let shows = matches!(action, Action::Thread { act: ThreadAct::To(_) | ThreadAct::Pr(_) | ThreadAct::Tall, .. });
         let mark_own = mark_own || (typing && shows);
         // Or it is typed in the editor.
         let mark_own = mark_own || (comment_edited && action.edits_comment());
@@ -8932,7 +9028,7 @@ impl Run {
             );
         }
         if matches!(action, Action::SneakApp { .. }) && m.sneak.is_some() {
-            ensure!(own_labels(m) == own_before, "an app's tree changed ottospace's own labels");
+            ensure!(own_labels(m) == own_before, "an app's tree changed Taloplex's own labels");
         }
         if sneak.is_some() && !sneak_own {
             let now = m.sneak.as_ref().map(|sneak| sneak.typed.clone());
@@ -9372,10 +9468,15 @@ impl Run {
                     );
                 }
                 // Words go to the translator only while a card translates them.
-                Effect::Translate { .. } => {
+                Effect::Translate { by, .. } => {
                     let translating =
                         m.dictate_card.as_ref().is_some_and(|card| card.stage == crate::dictation::Stage::Translating);
                     ensure!(translating, "{action:?} translated with no card translating");
+                    // By the dispatcher as it is, and a yes given to it alone.
+                    ensure!(m.dispatcher(true).as_ref() == Ok(by), "{action:?} translated by {by:?}");
+                    if let Action::DictateCard { yes, .. } = &action {
+                        ensure!(*yes == Some(by.runner), "{action:?} translated by {by:?} unasked");
+                    }
                 }
                 Effect::ListenClose { id } => {
                     ensure!(listen_before.as_ref() == Some(id), "{action:?} closed {id:?}, not on");
@@ -9568,11 +9669,16 @@ impl Run {
                         "{origin:?}'s {action:?} wrote {path}"
                     );
                 }
-                // Posted by the user's yes alone, one at a time.
-                Effect::ReviewPost { submission, .. } => ensure!(
-                    user && matches!(action, Action::QuitConfirm) && m.posting.as_ref() == Some(submission),
-                    "{origin:?}'s {action:?} posted a review"
-                ),
+                // Posted by the user's yes alone, one at a time: the next of those said yes to, once one ends.
+                Effect::ReviewPost { submission, .. } => {
+                    let yes = user && matches!(action, Action::QuitConfirm) && posting_before.is_empty();
+                    let next = matches!(action, Action::ReviewPosted { .. })
+                        && posting_before.get(1..) == Some(&m.posting[..]);
+                    ensure!(
+                        (yes || next) && m.posting.first() == Some(submission),
+                        "{origin:?}'s {action:?} posted a review"
+                    )
+                }
                 Effect::StackFetch { .. } => ensure!(
                     user && matches!(action, Action::StackFetch { .. }),
                     "{origin:?}'s {action:?} fetched a stack"
@@ -9771,7 +9877,7 @@ impl Run {
                 Effect::MoveMain { .. } => ensure!(
                     origin == Origin::User
                         && matches!(action, Action::SideRail(crate::model::side_rail::Act::Drop { .. })),
-                    "{origin:?}'s {action:?} moved ottospace"
+                    "{origin:?}'s {action:?} moved Taloplex"
                 ),
                 // Only known windows move; an agent's never while arrange is off, nor the one the user is in.
                 Effect::MoveWindows { moves, by_user } => {
@@ -10197,7 +10303,7 @@ impl Run {
                 }
                 Effect::AxModeWrite { pid, on: false, .. } => {
                     let was = ax_before.iter().find(|app| app.pid == *pid);
-                    ensure!(was.is_some_and(|app| app.ours()), "{action:?} wrote {pid} off, not ottospace's: {was:?}");
+                    ensure!(was.is_some_and(|app| app.ours()), "{action:?} wrote {pid} off, not Taloplex's: {was:?}");
                     ensure!(m.ax_mode.app(*pid).is_none(), "{action:?} wrote {pid} off and kept it");
                 }
                 Effect::PressApp { pane, path, role, at, .. } => {
@@ -10219,13 +10325,20 @@ impl Run {
                     let fired = origin == Origin::System && matches!(action, Action::Tick { .. });
                     // Or any start of an armed task, which spends its arm.
                     let spent = arms.len() < later_before.len();
-                    ensure!(fired || spent || origin == Origin::User, "{origin:?}'s {action:?} wrote the arms");
+                    // What the user asked the dispatcher to start, over the limit: filed for room.
+                    let asked = origin == Origin::System
+                        && matches!(action, Action::AskRouted { .. })
+                        && !m.room_line().is_empty();
+                    ensure!(
+                        fired || spent || asked || origin == Origin::User,
+                        "{origin:?}'s {action:?} wrote the arms"
+                    );
                     ensure!(*arms == m.later.arms, "{action:?} wrote arms the model does not hold");
                     // Only the user's own ↵ with a time on the clock arms one more.
                     let files =
                         origin == Origin::User && matches!(action, Action::ComposeSubmit { .. } | Action::ComposeEnter);
                     ensure!(
-                        arms.len() <= later_before.len() + usize::from(files),
+                        arms.len() <= later_before.len() + usize::from(files || asked),
                         "{origin:?}'s {action:?} armed a task"
                     );
                 }
@@ -10686,6 +10799,12 @@ impl Run {
                     let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
                     ensure!(user && picked && held, "{origin:?}'s {action:?} wrote awake {mode:?}")
                 }
+                Effect::SaveCallMode { mode } => {
+                    let pick = |a: Option<&Action>| matches!(a, Some(Action::CallMode { .. }));
+                    let picked = pick(Some(&action)) || pick(menu_chose.as_ref());
+                    let held = m.call_mode.mode.saved() == *mode;
+                    ensure!(user && picked && held, "{origin:?}'s {action:?} wrote call mode {mode:?}")
+                }
                 // The system is asked by the user's key, once a prompt: never by a client's.
                 Effect::CurtainAsk { .. } => ensure!(
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
@@ -10703,7 +10822,7 @@ impl Run {
                 ),
                 Effect::SaveRailReading { .. } => ensure!(origin == Origin::User, "{origin:?} wrote rail_tree"),
                 Effect::Surge { .. } => ensure!(origin == Origin::User, "{origin:?} lit windows"),
-                Effect::SaveWindowLayout { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
+                Effect::SaveWindowLayouts { .. } => ensure!(origin == Origin::User, "{origin:?} wrote window_layouts"),
                 Effect::SaveCurtainNoted => ensure!(
                     user && matches!(action, Action::CurtainDraw { .. }) && m.curtain.is_some_and(|c| c.note),
                     "{origin:?}'s {action:?} wrote curtain_noted"
@@ -10720,7 +10839,7 @@ impl Run {
                     origin == Origin::System
                         && matches!(action, Action::CurtainFrontLost | Action::CurtainAnswer { ok: false, .. })
                         && m.curtain.is_some_and(|c| !c.asking),
-                    "{origin:?}'s {action:?} brought ottospace in front"
+                    "{origin:?}'s {action:?} brought Taloplex in front"
                 ),
                 // A hold is the model's judgement, said once at its change.
                 Effect::KeepAwake { hold } => ensure!(m.awake.held == *hold, "{origin:?}'s {action:?} held {hold:?}"),
@@ -11670,6 +11789,7 @@ fn code(sent: &Envelope) -> String {
         ("range", "sessions::Range"),
         ("waits_for", "WaitsFor"),
         ("runner", "RunnerId"),
+        ("yes", "RunnerId"),
         ("models", "RunnerId"),
         ("marks", "crate::explorer::Mark"),
         // A conversation's: `TaskStop { id: Task(1) }`.
@@ -11681,6 +11801,7 @@ fn code(sent: &Envelope) -> String {
         ("binding", "Binding"),
         ("notice", "crate::notice::Kind"),
         ("space", "Owner"),
+        ("heavy", "Owner"),
         ("row", "ListRow"),
         ("item", "RailItem"),
         ("dots", "Rect"),
@@ -11725,6 +11846,8 @@ fn code(sent: &Envelope) -> String {
         ("os", "Os"),
         ("link", "WorkerLink"),
         ("said", "WorkerSays"),
+        ("found", "crate::dispatch"),
+        ("sought", "crate::dispatch::Sought"),
         ("runners", "RunnerId"),
         ("runner", "Group"),
         ("scope", "Scope"),
@@ -11916,8 +12039,11 @@ fn code(sent: &Envelope) -> String {
     }
     if let Action::SideRail(act) = &sent.action {
         use crate::model::side_rail::Act;
-        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Shape { .. } | Act::Seen { .. })
-            || matches!(act, Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Linked { .. })
+        if matches!(act, Act::Snap { .. } | Act::Menu { .. } | Act::Keep { .. } | Act::Seen { .. })
+            || matches!(
+                act,
+                Act::Review(_) | Act::Read { .. } | Act::Local { .. } | Act::Commits { .. } | Act::Linked { .. }
+            )
         {
             let act = serde_json::to_string(act).unwrap_or_default();
             return format!("side_rail({act:?}).sent_by(Origin::{:?})", sent.origin);
@@ -12012,9 +12138,13 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
+            _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.
             _ if token == "WorkerId" => out += "WorkerId",
+            _ if field.as_deref() == Some("mode") && out.starts_with("Action::CallMode") => {
+                out += &format!("crate::call_mode::Mode::{token}")
+            }
             // `mode` is Stay awake's elsewhere.
             _ if field.as_deref() == Some("mode") && out.starts_with("Action::TalkPermission") => {
                 out += &format!("agents::Permission::{token}")
@@ -14764,7 +14894,7 @@ fn a_tab_opened_by_another_leaves_the_chat_typed_in() {
 #[test]
 fn a_notice_said_ends_no_sneak_mode() {
     let frame = Frame { x: 0.0, y: 0.0, w: 20.0, h: 20.0 };
-    let target = Target { frame, source: Source::Own { id: "c0".into() }, clip: None, key: None };
+    let target = Target { beside: false, frame, source: Source::Own { id: "c0".into() }, clip: None, key: None };
     let notice = crate::notice::Notice { kind: crate::notice::Kind::Told, text: "p1".into() };
     replay(&[Action::Sneak { targets: vec![target] }.into(), by(Origin::User, Action::NoticeSaid { notice, at: 1 })])
         .unwrap();
@@ -14804,6 +14934,7 @@ fn back_from_the_rail_under_the_inspector_shows_the_conversation() {
 #[test]
 fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
     let own = |id: &str, x: f64| Target {
+        beside: false,
         frame: Frame { x, y: 0., w: 20., h: 20. },
         source: Source::Own { id: id.into() },
         clip: None,
@@ -14836,6 +14967,7 @@ fn an_app_label_drawn_after_the_first_letter_is_not_pressed_by_the_second() {
 #[test]
 fn one_key_never_presses_in_an_app() {
     let own = Target {
+        beside: false,
         frame: Frame { x: 0., y: 0., w: 20., h: 20. },
         source: Source::Own { id: "c0".into() },
         clip: None,
@@ -16305,6 +16437,7 @@ fn seed_42928_a_pen_round_ends_with_its_tab_put_away() {
     let slack =
         Kind::App { window: 7, title: "general".into(), bundle: Some("com.slack".into()), name: "Slack".into() };
     let target = Target {
+        beside: false,
         frame: Frame { x: 0.0, y: 20.0, w: -4.0, h: 0.0 },
         source: Source::Own { id: "rail:apps".into() },
         clip: None,
@@ -17906,36 +18039,42 @@ fn seed_1136_a_refused_app_open_of_the_users_ends_no_sneak_mode() {
         Action::SneakEnter {
             targets: vec![
                 Target {
+                    beside: false,
                     frame: Frame { x: f32::INFINITY as _, y: 30.0, w: 20.0, h: f32::INFINITY as _ },
                     source: Source::Own { id: "@zǅ/src/export,".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 150.0, y: 0.0, w: 20.0, h: 150.0 },
                     source: Source::Own { id: "compose-start".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
                     source: Source::Own { id: "pane:1".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: -4.0, y: 20.0, w: 0.0, h: f32::NAN as _ },
                     source: Source::Own { id: "rail:apps".into() },
                     clip: None,
                     key: None,
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 150.0, y: f32::NAN as _, w: f32::NAN as _, h: -4.0 },
                     source: Source::Own { id: "$s/\r\n>".into() },
                     clip: None,
                     key: Some(Shortcut::Drawn),
                 },
                 Target {
+                    beside: false,
                     frame: Frame { x: 30.0, y: 20.0, w: 30.0, h: 150.0 },
                     source: Source::Own { id: "tab:1".into() },
                     clip: None,
@@ -18451,6 +18590,45 @@ fn a_call_members_end_leaves_no_keyboard_behind() {
         Action::AgentStarted { task: Subject::Task(3), session: None, at: 1 }.sent_by(Origin::System),
         Action::TaskCard { id: 3, ticket: Some(1) }.sent_by(Origin::User),
         Action::AgentExited { task: Subject::Task(3) }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
+
+/// A client's ⌘L in zen gave the keyboard to a conversation in a tab behind the zen pane (seed 164, with
+/// `ReviewHead`'s maker).
+#[test]
+fn a_clients_talk_keys_leave_the_keyboard_on_the_zen_pane() {
+    replay(&[
+        Action::TaskAdd {
+            title: "ana".into(),
+            priority: 2,
+            state: State::Triaged,
+            tab: None,
+            assign: Assign::default(),
+        }
+        .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::Zen.sent_by(Origin::User),
+        Action::NewTab.sent_by(Origin::User),
+        Action::CloseCompose.sent_by(Origin::System),
+        Action::TalkKeys { on: true }.sent_by(Origin::Socket),
+    ])
+    .unwrap();
+}
+
+/// An app entered while its capture was marked, that capture then removed: the box took the keys, the app still live
+/// (seed 80).
+#[test]
+fn a_box_whose_last_capture_goes_takes_the_keys_from_the_live_app() {
+    let window = Kind::App { window: 3, title: "w3".into(), bundle: None, name: "app".into() };
+    let word = "k3f9a2c41b7d".into();
+    replay(&[
+        Action::Open { kind: window, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None }.sent_by(Origin::User),
+        Action::CaptureStart { pane: None, draft: "d1".into(), word, facts: vec![], images: true }
+            .sent_by(Origin::User),
+        Action::Enter { pane: 1 }.sent_by(Origin::User),
+        Action::CaptureRemove { material: 1 }.sent_by(Origin::User),
     ])
     .unwrap();
 }

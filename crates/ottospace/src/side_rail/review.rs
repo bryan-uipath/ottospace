@@ -11,6 +11,7 @@ use gpui::{
 };
 use ottospace_core::changes::Area;
 use ottospace_core::model::city::At;
+use ottospace_core::model::rail_commits::CommitLine;
 use ottospace_core::model::rail_review::{Line, Page, RAIL, Reads, Step};
 use ottospace_core::model::side_rail::{Act, Side, WIDTH};
 use ottospace_core::motion::{Anim, Why};
@@ -30,7 +31,7 @@ use crate::{Workspace, cut_text};
 pub(super) const COLUMN: f32 = 360.;
 const MAP: f32 = 250.;
 const HEAD: f32 = 34.;
-const ROW: f32 = 26.;
+pub(super) const ROW: f32 = 26.;
 
 /// The diff drawn there.
 #[derive(Default)]
@@ -296,6 +297,14 @@ impl Workspace {
             "lines": self.model.rail_lines().len(),
             "read": self.model.rail_done(),
             "uncommitted": self.model.city_change(At::Rail).map(|change| change.local_files().len()),
+            "commits": self.model.rail_commits().len(),
+            "commit": self.model.rail_commit().map(|commit| &commit.subject),
+            "commit_prs": self.model.rail_commit_lines().iter().filter_map(|line| match line {
+                CommitLine::Pr { number, commits, shut, .. } => {
+                    Some(serde_json::json!({ "number": number, "commits": commits, "shut": shut }))
+                }
+                _ => None,
+            }).collect::<Vec<_>>(),
             "last": self.model.rail_is_last(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
@@ -326,8 +335,8 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn rail_mark(&self, id: String) -> Option<impl IntoElement + use<>> {
-        (test_run() || self.model.code_here()).then(|| self.controls.mark(format!("side-rail:{id}")))
+    pub(super) fn rail_mark(&self, id: String) -> AnyElement {
+        self.controls.mark(format!("side-rail:{id}"))
     }
 
     /// The files' column, far from the rail, and beside it the city; or a file's diff, the city a map over the
@@ -401,7 +410,7 @@ impl Workspace {
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(theme::SELECTED)))
                     .child(svg().path(icon).size(px(12.)).text_color(rgb(theme::TEXT)))
-                    .children(self.rail_mark(id.into()))
+                    .child(self.rail_mark(id.into()))
                     .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
                     .on_click(cx.listener(click))
             };
@@ -430,6 +439,7 @@ impl Workspace {
         let strip = counts.is_some().then(|| self.stack_strip(dir, At::Rail, cx)).flatten();
         let list = places.or(links).unwrap_or_else(|| self.rail_files(dir, files.clone(), lines, moves, cx));
         let list = div().flex_1().min_h_0().child(list);
+        let commits = counts.is_some().then(|| self.rail_commits_view(cx)).flatten();
         // The map's room stays open: a live layer shows through it.
         let below = div().flex_1().min_h_0().flex().flex_col().bg(rgb(theme::RAISED));
         let below = below
@@ -437,7 +447,8 @@ impl Workspace {
             .child(self.rail_head(dir, page, cx))
             .children(strip)
             .children(counts)
-            .child(list);
+            .child(list)
+            .children(commits);
         let column = column.children(map.is_some().then(|| div().flex_none().h(px(MAP * share)))).child(below);
         let page = div().absolute().inset_0().flex();
         let page = if side == Side::Left { page.flex_row_reverse() } else { page };
@@ -458,7 +469,7 @@ impl Workspace {
         let tree = self.model.rail_tree();
         let option = |id: &'static str, label: &'static str, on: bool, step: Step| {
             dialog::segment(id, label, None, on, ui::State::Rest)
-                .children(self.rail_mark(id.into()))
+                .child(self.rail_mark(id.into()))
                 .on_click(cx.listener(move |this, _, window, cx| this.rail_step(step.clone(), window, cx)))
         };
         let shapes = [
@@ -473,7 +484,7 @@ impl Workspace {
         let name = name
             .child(cut_text(ottospace_core::repos::name_of(dir)))
             .child(ui::fold_mark(open).flex_none().text_color(rgb(theme::MUTED)))
-            .children(self.rail_mark("places".into()))
+            .child(self.rail_mark("places".into()))
             .tooltip(|_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip("Your worktrees and repositories".into()))))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::Places { on: !open }, window, cx)));
         let keep = self.model.rail_pick_kept().map(|kept| self.rail_keep_button(kept, cx));
@@ -495,9 +506,13 @@ impl Workspace {
         let listing = change.map(|change| &change.listing);
         let cut = matches!(listing, Some(Listing::Read { cut: true, .. }))
             || change.is_some_and(|change| change.head.is_none() && matches!(change.local, Some((_, true))));
+        let cut = self.model.rail_commit().map_or(cut, |commit| commit.cut);
         let says = match listing {
             None | Some(Listing::Reading | Listing::Unlisted) => "Reading the change…".to_string(),
             Some(Listing::Unread) => self.model.unread_why(dir),
+            Some(_) if files.is_empty() && self.model.rail_commit().is_some() => {
+                "No file changed in this commit".into()
+            }
             // With no base, what is not committed is there all the same.
             Some(_) if !files.is_empty() => {
                 let (n, more) = (files.len(), if cut { "+" } else { "" });
@@ -568,7 +583,7 @@ impl Workspace {
         let tick = {
             let path = path.clone();
             crate::review_pane::done_mark(("side-rail-done", at), done, "")
-                .children(self.rail_mark(format!("done-{at}")))
+                .child(self.rail_mark(format!("done-{at}")))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.rail_step(Step::Done { path: path.clone(), folder, local }, window, cx);
@@ -581,7 +596,7 @@ impl Workspace {
             .cursor_pointer()
             .when(shown, |row| row.bg(rgb(theme::SELECTED)))
             .hover(|s| s.bg(rgb(theme::BORDER)))
-            .children(self.rail_mark(format!("file-{at}")));
+            .child(self.rail_mark(format!("file-{at}")));
         let faded = |d: gpui::Div| d.flex_1().min_w_0().flex().items_center().gap_2().when(done, |d| d.opacity(0.55));
         match line {
             Line::Group { .. } => row,
@@ -647,7 +662,7 @@ impl Workspace {
             _ => None,
         };
         let tick = crate::review_pane::done_mark(("side-rail-diff-done", 0), done, "")
-            .children(self.rail_mark("diff-done".into()))
+            .child(self.rail_mark("diff-done".into()))
             .on_click(cx.listener(move |this, _, window, cx| this.rail_step(Step::DoneShown, window, cx)));
         // Clear of the rail, out over it.
         let over = self.model.side_rail().is_some_and(|rail| !rail.pinned);
@@ -660,6 +675,7 @@ impl Workspace {
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
             .children(self.model.rail_is_local().then(|| count("uncommitted".into(), theme::MUTED)))
+            .children(self.model.rail_commit().map(|commit| count(commit.id[..7].to_string(), theme::MUTED)))
             .children(lines)
             .child(tick);
         // Its rows, threads' buttons and foot too; the file before's the same, so nothing shifts.

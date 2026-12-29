@@ -18,7 +18,7 @@ const MOST_LEFT: usize = 20;
 const MOST_TICK_MS: u64 = 60_000;
 
 /// Why a client's report of the disk or a member's worktree is refused.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what git and the disk say";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what git and the disk say";
 
 /// Why a line that tags more is not sent.
 pub(crate) const TOO_MANY: &str = "at most 4 agents in a call";

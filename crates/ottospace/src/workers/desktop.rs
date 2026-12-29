@@ -111,7 +111,7 @@ fn pass(mut caller: TcpStream, doors: &Mutex<HashMap<String, PathBuf>>) -> std::
         return refuse(caller, "403 Forbidden", "");
     };
     let Ok(mut machine) = UnixStream::connect(door) else {
-        return refuse(caller, "502 Bad Gateway", "The machine is not connected: ottospace connects it again.");
+        return refuse(caller, "502 Bad Gateway", "The machine is not connected: Taloplex connects it again.");
     };
     machine.write_all(given.as_bytes())?;
     if !socket {

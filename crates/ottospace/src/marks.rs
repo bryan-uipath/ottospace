@@ -148,7 +148,7 @@ impl Workspace {
         if let Some(theirs) = theirs {
             let read = |text: &str| marks::parse(text).ok().filter(|loaded| loaded.skipped.is_empty());
             let Some(theirs) = read(&theirs) else {
-                return self.leave_marks_alone("it was changed while ottospace ran, and does not read".into());
+                return self.leave_marks_alone("it was changed while Taloplex ran, and does not read".into());
             };
             let base = self.kept_marks.on_disk.as_deref().and_then(read).unwrap_or_default();
             let merged = marks::merge(&base.marks, &self.model.marks.list, &theirs.marks);
@@ -327,8 +327,8 @@ impl Workspace {
         {
             cx.stop_propagation();
             use ottospace_core::model::threads::ThreadAct;
-            let next = self.model.audience_next(pane, typed.id, typed.to);
-            let act = if tall { ThreadAct::Tall } else { ThreadAct::To(next) };
+            let next = self.model.seen_next(pane, typed.id, typed.to, typed.pr);
+            let act = if tall { ThreadAct::Tall } else { next };
             self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
             return cx.notify();
         }

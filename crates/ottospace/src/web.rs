@@ -2235,7 +2235,7 @@ mod cef_pages {
             let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
             // Chromium's profile in ottospace's folder: by default CEF writes ~/Library/Application Support/CEF.
             let Some(home) = crate::config::loaded().and_then(|config| config.home.clone()) else {
-                return Pages::Off("No ottospace folder to keep the browser's profile in");
+                return Pages::Off("No Taloplex folder to keep the browser's profile in");
             };
             // Its symlinks resolved, as Chromium resolves them (`/var` → `/private/var`): a profile's
             // folder is refused unless it is in this one as Chromium spells it.
@@ -3553,7 +3553,7 @@ mod cef_pages {
         /// Pane `pane`'s page of `url`; it follows the pane's size.
         pub(crate) fn body(&self, pane: PaneId, url: &str) -> AnyElement {
             let pages = match self {
-                Pages::Idle => return unavailable("Chromium starts with the app: restart ottospace", url),
+                Pages::Idle => return unavailable("Chromium starts with the app: restart Taloplex", url),
                 Pages::Off(why) => return unavailable(why, url),
                 Pages::Running(pages) => pages,
             };

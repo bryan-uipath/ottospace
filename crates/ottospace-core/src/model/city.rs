@@ -1533,7 +1533,7 @@ impl Model {
         let Some(change) = self.changes.get(dir).filter(|_| at != At::Curtain) else { return (&[], None) };
         // Not shown, a click on its file still opens its diff (`city_changed`).
         let changes = match self.city_layers.changes {
-            true if at == At::Rail => &change.lit,
+            true if at == At::Rail => self.rail_commit().map_or(&change.lit, |commit| &commit.files),
             true => change.files(),
             false => &[],
         };
@@ -1645,6 +1645,13 @@ impl Model {
 
     pub(super) fn base_of(&self, at: At, id: &str) -> Option<(crate::review::Status, crate::review::Base)> {
         let dir = self.empty_folder(at)?;
+        if let Some(commit) = self.rail_commit().filter(|_| at == At::Rail) {
+            let file = commit.files.iter().find(|f| f.path == id)?;
+            let (from, head) = (file.from.clone(), Some(commit.id.clone()));
+            // One commit's alone, with the whole stack on too: no pull request's change, so no numbers and no comment to one.
+            let base = commit.parent.clone();
+            return Some((file.status, crate::review::Base { root: dir.into(), base, from, head, layers: Vec::new() }));
+        }
         let change = self.changes.get(dir)?;
         let crate::review::Listing::Read { files, base, .. } = &change.listing else { return None };
         let file = files.iter().find(|f| f.path == id)?;
@@ -1657,7 +1664,7 @@ impl Model {
         let id = id.strip_suffix('/').unwrap_or(id);
         // Not committed yet: the code view alone has its diff.
         let local = || self.city_change(at).is_some_and(|change| change.local_files().iter().any(|f| f.path == id));
-        self.city_base(at, id).is_some() || at == At::Rail && local()
+        self.city_base(at, id).is_some() || at == At::Rail && self.rail_commit().is_none() && local()
     }
 
     /// The tab place `at` is on.
@@ -2383,7 +2390,7 @@ mod tests {
         assert_eq!(m.sessions_waiting(), [("claude".to_string(), "s1".to_string())]);
         // An earlier task that has it and does not wait: the session is that one's.
         let mut first = m.tasks.list[0].clone();
-        (first.id, first.dismissed) = (99, true);
+        (first.id, first.dismissed) = (0, true);
         m.tasks.list.insert(0, first);
         assert!(m.sessions_waiting().is_empty());
     }

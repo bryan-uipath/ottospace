@@ -18,6 +18,7 @@ use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::{Ask, VarsDo};
 use ottospace_core::list::ListRow;
 use ottospace_core::marks::Field;
+use ottospace_core::model::city::At;
 use ottospace_core::model::city_card::CardStep;
 use ottospace_core::projects::Add;
 use ottospace_core::skills::Scope;
@@ -36,7 +37,7 @@ pub const KEYS: [&str; 2] = ["cmd-;", "cmd-ctrl-g"];
 /// What a socket client is told when its request would get in the way of the user's labels.
 pub const ON: &str = "sneak mode is on";
 
-fn is_own(key: &Keystroke) -> bool {
+pub(crate) fn is_own(key: &Keystroke) -> bool {
     KEYS.iter().any(|own| Keystroke::parse(own).is_ok_and(|own| own.modifiers == key.modifiers && own.key == key.key))
 }
 
@@ -80,12 +81,16 @@ pub fn chip() -> Div {
 struct Painted {
     /// Counts frames, so a caller can wait for the next one.
     frame: u64,
-    /// The window drawn: a control in another (a panel's) is none of its.
+    /// The window drawn: a control in another (a panel's) is none of its, but may be in `beside`.
     window: Option<gpui::WindowId>,
     /// Each control's id, the part of it that shows, what its scroll area shows (window points),
     /// and its key if it has one (`mark_key`).
-    controls: BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)>,
+    controls: Drawn,
+    /// Those of the side rail's windows, each by its window.
+    beside: BTreeMap<gpui::WindowId, Drawn>,
 }
+
+type Drawn = BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)>;
 
 /// ottospace's own controls as the last frame drew them: what sneak mode puts labels on.
 #[derive(Clone, Default)]
@@ -98,6 +103,13 @@ impl Controls {
         painted.window = Some(window.window_handle().window_id());
         painted.frame += 1;
         painted.controls.clear();
+    }
+
+    /// A new frame of one of the side rail's windows, of those open.
+    pub fn begin_beside(&self, window: &Window, open: &[gpui::WindowId]) {
+        let mut painted = self.0.borrow_mut();
+        painted.beside.retain(|of, _| open.contains(of));
+        painted.beside.insert(window.window_handle().window_id(), Drawn::new());
     }
 
     /// An invisible layer over its parent that notes where the parent is. Goes beside a control's
@@ -115,9 +127,11 @@ impl Controls {
             let clip = window.content_mask().bounds;
             let shown = bounds.intersect(&clip);
             let mut painted = painted.borrow_mut();
-            let here = painted.window == Some(window.window_handle().window_id());
-            if here && shown.size.width > px(1.) && shown.size.height > px(1.) {
-                painted.controls.insert(id, (shown, clip, key.clone()));
+            let of = window.window_handle().window_id();
+            let here =
+                if painted.window == Some(of) { Some(&mut painted.controls) } else { painted.beside.get_mut(&of) };
+            if let Some(controls) = here.filter(|_| shown.size.width > px(1.) && shown.size.height > px(1.)) {
+                controls.insert(id, (shown, clip, key.clone()));
             }
         };
         canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
@@ -164,31 +178,60 @@ impl Controls {
         self.0.borrow().controls.contains_key(id)
     }
 
-    fn targets(&self) -> Vec<Target> {
-        let target =
-            |(id, (shown, clip, key)): (&String, &(Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>))| Target {
-                frame: frame(*shown),
-                source: Source::Own { id: id.clone() },
-                clip: Some(frame(*clip)),
-                key: key.clone(),
-            };
-        self.0.borrow().controls.iter().map(target).collect()
+    /// Whether `id` is a control of the side rail's windows `beside`, not of the main one's.
+    fn beside(&self, id: &str, beside: &[Beside]) -> bool {
+        let painted = self.0.borrow();
+        let there = |(of, _): &Beside| painted.beside.get(of).is_some_and(|drawn| drawn.contains_key(id));
+        !painted.controls.contains_key(id) && beside.iter().any(there)
+    }
+
+    /// `beside`: the side rail's windows on show, each with where it is on its display.
+    fn targets(&self, beside: &[Beside]) -> Vec<Target> {
+        let painted = self.0.borrow();
+        let own = painted.controls.iter().map(|drawn| target(drawn, None));
+        let there = beside.iter().filter_map(|(window, at)| Some((painted.beside.get(window)?, *at)));
+        own.chain(there.flat_map(|(drawn, at)| drawn.iter().map(move |drawn| target(drawn, Some(at))))).collect()
+    }
+}
+
+/// A window of the side rail's, and its top left on its display.
+type Beside = (gpui::WindowId, [f64; 2]);
+
+fn target(
+    (id, (shown, clip, key)): (&String, &(Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)),
+    beside: Option<[f64; 2]>,
+) -> Target {
+    let [x, y] = beside.unwrap_or_default();
+    let at = |bounds: Bounds<Pixels>| {
+        let f = frame(bounds);
+        Frame { x: f.x + x, y: f.y + y, ..f }
+    };
+    Target {
+        frame: at(*shown),
+        source: Source::Own { id: id.clone() },
+        clip: Some(at(*clip)),
+        key: key.clone(),
+        beside: beside.is_some(),
     }
 }
 
 /// The label pills where the core placed them (`sneak_place`): typed letters dimmed, labels the
 /// letters rule out not drawn. A pill beside its control, not on it, outlines the control.
-pub fn labels(sneak: &Sneak) -> impl IntoElement + use<> {
+/// `beside`: those of the side rail's display, in its window there; else the main window's.
+pub fn labels(sneak: &Sneak, beside: Option<[f64; 2]>) -> impl IntoElement + use<> {
+    let [x, y] = beside.unwrap_or_default();
+    let visible = || sneak.visible().filter(move |t| t.target.beside == beside.is_some());
     let dim = Hsla::from(rgb(theme::BACKGROUND)).opacity(0.35);
-    let rect = |f: Frame| div().absolute().left(px(f.x as f32)).top(px(f.y as f32)).w(px(f.w as f32)).h(px(f.h as f32));
+    let rect = |f: Frame| {
+        div().absolute().left(px((f.x - x) as f32)).top(px((f.y - y) as f32)).w(px(f.w as f32)).h(px(f.h as f32))
+    };
     // A label in another app is tinted as APP mode is: the press goes to that app.
     let tint =
         |t: &Labelled| rgb(if matches!(t.target.source, Source::App { .. }) { theme::APP } else { theme::SNEAK });
-    let outlines = sneak
-        .visible()
+    let outlines = visible()
         .filter(|t| t.pill.is_some_and(|p| !p.intersects(&t.target.frame)))
         .map(|t| rect(t.target.frame).rounded_sm().border_1().border_color(Hsla::from(tint(t)).opacity(0.6)));
-    let pills = sneak.visible().filter_map(|t| {
+    let pills = visible().filter_map(|t| {
         let (typed, rest) = t.text().split_at(sneak.typed.len().min(t.label.len()));
         let chip = chip()
             .bg(tint(t))
@@ -221,15 +264,35 @@ pub fn labels(sneak: &Sneak) -> impl IntoElement + use<> {
 impl Workspace {
     /// ⌘; or ⌘⌃G: labels on the controls of the last painted frame, or out of the mode if it is on.
     pub(crate) fn toggle_sneak(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let targets = self.controls.targets();
+        // From the second display, over an app live in a pane: it is parked first, or its window hides the labels.
+        if self.model.live.is_some() && window.window_handle() != self.main_window {
+            return self.next_in_main(cx, |ws, window, cx| {
+                ws.dispatch(Action::Leave, Origin::User, window, cx);
+                ws.toggle_sneak(window, cx);
+            });
+        }
+        self.side_rail_label_rows();
+        // A client's labels the window alone, as its `sneak`.
+        let user = self.input == Origin::User;
+        let targets = if user { self.sneak_targets() } else { self.controls.targets(&[]) };
         self.drawer.labelled = self.drawn_card();
+        // The rail's windows are drawn again at a tick.
+        ottospace_mac::wake::post();
         self.dispatch(Action::Sneak { targets }, self.input, window, cx);
+    }
+
+    /// The controls to label: the main window's, and for the user the side rail's on its display.
+    fn sneak_targets(&self) -> Vec<Target> {
+        self.side_rail_unmoved(self.controls.targets(&self.side_rail_labelled()))
     }
 
     /// Tells the core what the last painted frame drew, if a labelled control moved or went:
     /// its label follows it or goes with it. Every tick, and before a key is read as a label.
     pub(crate) fn sync_sneak(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let targets = self.controls.targets();
+        if self.model.sneak.is_none() {
+            return;
+        }
+        let targets = self.sneak_targets();
         if self.model.sneak.as_ref().is_some_and(|sneak| sneak.is_stale(&targets)) {
             self.dispatch(Action::SneakDrawn { targets }, Origin::System, window, cx);
         }
@@ -264,10 +327,11 @@ impl Workspace {
                     return drop(reply.send(control::error(why)));
                 }
                 // Enter only: if ⌘; / ⌘⌃G or another caller got here first, the mode stays on.
-                let enter = Action::SneakEnter { targets: this.controls.targets() };
+                let enter = Action::SneakEnter { targets: this.controls.targets(&[]) };
                 let refused = this.model.refusal(&enter, Origin::Socket);
                 if this.model.sneak.is_none() {
                     this.drawer.labelled = this.drawn_card();
+                    this.side_rail_label_rows();
                 }
                 this.dispatch(enter, Origin::Socket, window, cx);
                 this.sync_sneak(window, cx);
@@ -359,8 +423,15 @@ impl Workspace {
     /// runs. No mouse event is made, and no control inside another app is pressed. Only a control
     /// the last frame drew: an id that is not on screen does nothing.
     pub(crate) fn activate(&mut self, id: &str, window: &Window, cx: &mut Context<Self>) {
-        if !self.controls.drew(id) {
+        let beside = self.controls.beside(id, &self.side_rail_labelled());
+        // The side rail's are the user's alone, as its clicks.
+        if !(self.controls.drew(id) || beside && self.input == Origin::User) {
             return;
+        }
+        // Typed in the code view: ottospace comes forward first, so an app pane's app then ends in front, and
+        // what it does is measured in its own window.
+        if !beside && window.window_handle() != self.main_window {
+            return self.side_rail_activate(id.to_string(), cx);
         }
         let (kind, name) = id.split_once(':').unwrap_or((id, ""));
         let number = name.parse::<u32>().ok();
@@ -404,33 +475,33 @@ impl Workspace {
                 else {
                     return;
                 };
-                if part == "base" {
-                    let menu = ottospace_core::row_menu::MenuOf::ReviewBase(ottospace_core::model::city::At::Pane(id));
-                    return self.open_row_menu(menu, true, window, cx);
-                }
-                if part == "fetch" {
-                    self.dispatch(Action::StackFetch { root }, self.input, window, cx);
-                    return;
-                }
-                if let Some((from, to)) = part.strip_prefix("fold:").and_then(|run| run.split_once(':')) {
-                    let (Ok(from), Ok(to)) = (from.parse(), to.parse()) else { return };
-                    let at = ottospace_core::model::city::At::Pane(id);
-                    return self.open_row_menu(
-                        ottospace_core::row_menu::MenuOf::ReviewStack(at, from, to),
-                        true,
-                        window,
-                        cx,
-                    );
-                }
-                let at = part.strip_prefix("pr:").and_then(|at| at.parse::<usize>().ok());
-                let chip = at.and_then(|at| self.model.stack_strip(&root).into_iter().nth(at));
-                chip.and_then(|chip| chip.number).map(|number| Action::ChangesPr { root, number: Some(number) })
+                return self.stack_click(root, At::Pane(id), part, window, cx);
             }
             ("bar", "pin") => Some(Action::SidebarPin),
+            // The comments' tray under diff `3`: `tray:send:3`, `tray:submit:3`.
+            ("tray", part) => {
+                let action = match part.split_once(':') {
+                    Some(("send", _)) => Action::DiffCommentsSend,
+                    Some(("submit", _)) => Action::ReviewSubmit,
+                    _ => return,
+                };
+                return self.tray_go(action, self.input, window, cx);
+            }
+            ("city", "read:rail") => return self.read_roof(crate::home::Floor::Rail, window, cx),
             ("city", "read:tab") => return self.read_roof(crate::home::Floor::Main, window, cx),
             ("city", read) if read.starts_with("read:") => {
                 let pane = read.trim_start_matches("read:").parse().ok();
                 return pane.into_iter().for_each(|pane| self.read_roof(crate::home::Floor::Pane(pane), window, cx));
+            }
+            // A city's own buttons: `city:layers:3`, `city:reset:rail`, `city:tour:tab`.
+            ("city", part) => {
+                let Some((button, place)) = part.split_once(':') else { return };
+                let at = match place {
+                    "rail" => Some(At::Rail),
+                    "tab" => Some(self.at_of(crate::home::Floor::Main)),
+                    pane => pane.parse().ok().map(At::Pane),
+                };
+                return at.into_iter().for_each(|at| self.city_button(at, button, window, cx));
             }
             // Machines' buttons and a worker's row (`machine:0`) and its Remove: as their clicks.
             ("machines", "add" | "again") => Some(Action::MachinesPair),
@@ -511,6 +582,11 @@ impl Workspace {
                         _ => Action::HostDo { ask: Ask::Connect(host) },
                     })
                 })
+            }
+            ("host-unclone", _) => {
+                let hosts = &self.model.hosts;
+                let remote = number.and_then(|key| hosts.clones.iter().find(|r| r.key() == key));
+                hosts.cloning.clone().zip(remote.cloned()).map(|(host, remote)| Action::HostUnclone { host, remote })
             }
             // A tile of the overview (`zoom_out`): into its tab, as its click.
             ("zoom-tile", _) => number.map(|tab| Action::ZoomEnter { tab: Some(tab) }),
@@ -698,6 +774,13 @@ impl Workspace {
             ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
                 Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
             }),
+            // A machine's + New task, by its place.
+            ("machine-task", _) => {
+                if let Some(w) = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id) {
+                    self.machine_new_task(w, window, cx);
+                }
+                None
+            }
             // A Projects row, by its place: it unfolds, or opens; its + is the new-task box.
             ("projects-row" | "project-new", _) => {
                 let path = name.parse().ok().and_then(|at| self.project_at(at)).map(|project| project.path.clone());

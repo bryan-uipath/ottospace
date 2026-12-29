@@ -218,8 +218,11 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "session_send" => &["draft", "from", "to", "status"],
         "gpui" => &["level", "src", "said", "n"],
         "panic" => &["src", "thread"],
-        // An ask's dispatcher: how long, which router, whether it answered, how many look-ups; never the words.
-        "ask_routed" => &["ms", "router", "ok", "looks"],
+        // An ask's dispatcher: how long, which router, whether it answered, how many look-ups, and
+        // what the search gave it; never the words.
+        "ask_routed" => &["ms", "router", "ok", "looks", "found"],
+        // A dispatcher job on Codex whose session it did not delete (or, `kept`, did not make one to go on with).
+        "dispatcher_job_not_closed" => &["kept"],
         "say_pressed" => &["did", "unseen"],
         // The calendar's fetch: never its link, a title or curl's words.
         "calendar_fetch" => &["try"],
@@ -576,7 +579,8 @@ mod tests {
                 "key",
                 json!({ "keys": "cmd-;", "mode": "normal", "focus": {"pane": 1}, "by": "User", "taken": "ottospace::SneakMode" }),
             ),
-            ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true, "looks": 2 })),
+            ("ask_routed", json!({ "ms": 812, "router": "kept", "ok": true, "looks": 2, "found": 1 })),
+            ("dispatcher_job_not_closed", json!({ "kept": false })),
             ("say_pressed", json!({ "did": "opened", "unseen": true })),
             ("dictate_mic", json!({ "step": "open", "rate": 16_000, "ms": 180 })),
             ("dictate_mic", json!({ "step": "failed", "why": "NoInput" })),

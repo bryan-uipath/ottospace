@@ -212,7 +212,7 @@ const LOG_LINE: usize = 90;
 /// Why a client may not read the log: it holds paths and meetings' titles.
 pub const LOG_USERS: &str = "the notices said before are the user's to read";
 /// Why only the shell adds to it.
-pub const LOG_SHELLS: &str = "only ottospace says what its toast showed";
+pub const LOG_SHELLS: &str = "only Taloplex says what its toast showed";
 
 /// A notice the toast had, and when (ms since 1970). `n`: its own number, never used again.
 #[derive(Clone, Debug, PartialEq, Eq)]

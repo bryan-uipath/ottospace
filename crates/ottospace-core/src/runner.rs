@@ -78,12 +78,12 @@ pub struct RunnerSpec {
     /// user's allow rules, MCP servers, hooks, skills or commands, every tool asked. A remote
     /// worker runs only a runner that has it (plan §5). `None`: not known, so not run there.
     pub confined: Option<Confined>,
-    /// It answers Ask in a new isolated thread each: the two look-ups, no other tool, instructions, MCP
-    /// server or hook. `None`: Ask is as its other `jobs`.
+    /// It runs the dispatcher by threads of its app server: Ask, and a say with no tools, in an isolated
+    /// one (no tool but the look-ups given, no instructions, MCP server or hook); the jobs with tools as a
+    /// task's agent, its settings held to a floor of ours. `None`: by print mode (`no_tools`).
     pub asked: Option<Asked>,
-    /// It runs ottospace's other jobs: with no tools (the briefer's), or under the user's permission
-    /// rules, what they would ask about refused (a device's say, dictation's commands).
-    pub jobs: bool,
+    /// Its print mode runs with no tools by a flag: the briefer's jobs.
+    pub no_tools: bool,
 }
 
 /// `RunnerSpec::asked`: what it runs where the file names none, right on plain asks at the least wait (2026-12-27).
@@ -365,7 +365,7 @@ const CLAUDE: RunnerSpec = RunnerSpec {
     mcp: Some(McpAttach::ConfigJson),
     instructions: Instructions::SystemPrompt { flag: "--append-system-prompt" },
     asked: None,
-    jobs: true,
+    no_tools: true,
     // `.claude/skills` and its plugins' skills; not `.agents/skills`.
     skills: &[crate::skills::Group::Claude, crate::skills::Group::Plugins],
     // `claude --help` (2.1.353): `--setting-sources` (empty: no user, project or local settings,
@@ -489,8 +489,8 @@ const CODEX: RunnerSpec = RunnerSpec {
     instructions: Instructions::Config { flag: "-c", key: "developer_instructions" },
     // `isolatedDynamicTools` (0.179), checked in its answer: an older one is refused.
     asked: Some(Asked { model: "gpt-6.1-terra", effort: "low" }),
-    // Its sandbox reads any file, and with approval `never` runs what Claude's rules would refuse.
-    jobs: false,
+    // `codex exec` has no such flag: its sandbox reads any file.
+    no_tools: false,
     // `$CODEX_HOME/skills` and the shared `.agents/skills`.
     skills: &[crate::skills::Group::Codex, crate::skills::Group::Agents],
     // Not known: its approval policy and a trusted project's config are not shown to be pinned by
@@ -575,8 +575,8 @@ mod tests {
         table += &row("watch", &|spec| format!("{:?}", spec.attach.watch));
         table += &row("take over when idle", &|spec| format!("{:?}", spec.attach.take_over_when_idle));
         table += &row("attach live", &|spec| format!("{:?}", spec.attach.attach_live));
-        table += &row("told of ottospace", &|spec| format!("{:?}", spec.introduced));
-        table += &row("ottospace's MCP server", &|spec| format!("{:?}", spec.mcp));
+        table += &row("told of Taloplex", &|spec| format!("{:?}", spec.introduced));
+        table += &row("Taloplex's MCP server", &|spec| format!("{:?}", spec.mcp));
         let note = include_str!("../../../docs/ai/agent-runners.md");
         assert!(note.contains(&table), "docs/ai/agent-runners.md must hold:\n{table}");
     }

@@ -5,6 +5,7 @@
 use serde::Serialize;
 
 use super::ask_bar::Trust;
+use super::question::{self, Form};
 use super::remote::{Grants, Refused};
 use super::{Model, PaneId};
 use crate::summary::fence;
@@ -154,6 +155,9 @@ pub struct Choice {
     pub task: TaskId,
     pub title: Option<String>,
 }
+
+/// Why nothing came of a question the router would start work for (`Did::NoAnswer`).
+pub(super) const NO_ANSWER: &str = "No answer found in your tasks. Nothing was started.";
 
 fn nothing(why: &str) -> Decision {
     Decision::Nothing { why: why.into() }
@@ -843,11 +847,11 @@ impl Model {
                 };
                 Decision::NewTask { title, text, repo, agent, priority, project, machine, later: later && ask }
             }
-            Decision::Idea { .. } if !ask => nothing("ideas are kept from ottospace's own Ask"),
+            Decision::Idea { .. } if !ask => nothing("ideas are kept from Taloplex's own Ask"),
             Decision::Idea { .. } => Decision::Idea { text: whole.to_string() },
-            Decision::Todo { .. } if !ask => nothing("to-dos are added from ottospace's own Ask"),
+            Decision::Todo { .. } if !ask => nothing("to-dos are added from Taloplex's own Ask"),
             Decision::Setting { .. } | Decision::Windows(_) | Decision::Command { .. } if !ask => {
-                nothing("ottospace itself changes only from its own Ask")
+                nothing("Taloplex itself changes only from its own Ask")
             }
             Decision::Command { command, .. } => match self.ask_here_stands(command, words) {
                 Some(stands) => Decision::Reply { task: None, text: stands.into() },
@@ -855,6 +859,16 @@ impl Model {
             },
             decision => decision,
         };
+        // A question starts no work: at Ask it is said, on a device it waits for a yes. So does what may be
+        // one, what is said to one ("the backup one"), and an answer that only sounds like one.
+        let form = match (question::form(words), before.map(question::form)) {
+            (Form::Request, Some(Form::Question | Form::Unsure)) if !anew => Form::Unsure,
+            (Form::Question, Some(Form::Request)) if !anew => Form::Unsure,
+            (form, _) => form,
+        };
+        if ask && form == Form::Question && matches!(decision, Decision::NewTask { .. }) {
+            return (nothing(NO_ANSWER), false, whole.clone());
+        }
         // A machine only where the router was told them: a device's task runs on this Mac.
         if let Decision::NewTask { machine: Some(_), .. } = &decision
             && !context.machines
@@ -901,6 +915,7 @@ impl Model {
                     self.repos.len() == 1 || context.repo.as_ref().is_some_and(|at| at.eq_ignore_ascii_case(repo))
                 };
                 !(ask && unsure)
+                    && form == Form::Request
                     && (!ask
                         || repo.as_ref().is_none_or(|repo| {
                             !kept_out(repo, whole) && (here(repo) || (of_words(repo, whole) && !negated(repo, whole)))
@@ -1060,6 +1075,12 @@ fn stands_alone(words: &str) -> bool {
     let words: Vec<String> = words.skip_while(|w| w == "please").collect();
     let answers = ["yes", "yeah", "yep", "no", "ok", "okay", "sure", "in", "the", "that", "it", "do"];
     words.len() > 2 && !answers.contains(&words[0].as_str())
+}
+
+/// Over an answer the words are a new request, or question, of their own: nothing in them points back.
+pub(super) fn alone(words: &str) -> bool {
+    let back = ["it", "its", "that", "this", "them", "those", "these", "one", "they"];
+    (stands_alone(words) || question::orders(words)) && !lower_words(words).iter().any(|w| back.contains(&w.as_str()))
 }
 
 /// The words are about what was said before: "save that as an idea", "make a note of that".
@@ -1407,6 +1428,20 @@ mod tests {
             Decision::Message { task: 1, text: "go on".into() }
         );
         assert_eq!(m.remote_say_check(nothing("unsure"), ALL), nothing("unsure"));
+    }
+
+    /// A device's question is searched for nothing and refused nothing: its new task waits for a yes there.
+    #[test]
+    fn a_devices_question_is_a_proposal_and_its_request_is_carried_out() {
+        let m = model();
+        for (words, applies) in
+            [("why is it slow?", false), ("is there a way to fix it?", false), ("can you fix it?", true)]
+        {
+            let answer = serde_json::json!({ "do": "new_task", "title": words, "text": words }).to_string();
+            let (decision, apply) = m.remote_say_decide(&answer, words, &Context::default(), ALL);
+            assert!(matches!(decision, Decision::NewTask { .. }), "{words}");
+            assert_eq!(apply, applies, "{words}");
+        }
     }
 
     /// A device shows `text` and sends `body`: the same, whatever the router's words hid.

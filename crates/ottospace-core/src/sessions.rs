@@ -43,6 +43,9 @@ pub const QUIET_MS: u64 = 180_000;
 /// 30 s after which a session reads idle, and the next listing.
 pub const ENDED_MS: u64 = 60_000;
 
+/// How long a home session read in use (`SessionRead`) is taken to be: no listing reads it again.
+pub const HOME_BUSY_MS: u64 = 30_000;
+
 /// Our agent's last writes may land this long after the core was told it ended.
 pub const ENDED_GRACE_MS: u64 = 2_000;
 
@@ -61,7 +64,7 @@ pub struct Stray {
 }
 
 /// Only the user's Take over stops an earlier ottospace's agent.
-pub const STRAY_USERS: &str = "only the user stops an agent an earlier ottospace left running";
+pub const STRAY_USERS: &str = "only the user stops an agent an earlier Taloplex left running";
 
 /// A process may read as started this long after its record was written and still be its
 /// writer: the clock may have been set back in between. Wrongly held is the safe mistake.

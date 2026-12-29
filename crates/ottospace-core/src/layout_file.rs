@@ -31,7 +31,7 @@ const MAX_FOLDED: usize = 256;
 pub const USERS_ALONE: &str = "only the user starts fresh or opens a restored pane's app";
 
 /// Why no one else says the file is written.
-pub const SHELLS_ALONE: &str = "only ottospace writes the layout";
+pub const SHELLS_ALONE: &str = "only Taloplex writes the layout";
 
 /// `layout.json`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1100,7 +1100,8 @@ mod tests {
         m.update(Action::OpenDiff { path: "/r/a.rs".into(), beside: None });
         let place = m.comment_place(m.focused.unwrap_or_default()).unwrap();
         let of = Of { root: "/r".into(), number: 5, slug: "o/notes".into(), head: "0123abcd".repeat(5) };
-        let spot = Spot { of: of.clone(), path: "a.rs".into(), lines: Some([(Side::Left, 3), (Side::Right, 4)]) };
+        let spot =
+            Spot { of: of.clone(), path: "a.rs".into(), lines: Some([(Side::Left, 3), (Side::Right, 4)]), text: None };
         let one = |id: u32, to, said: &[&str]| crate::model::diff_comments::DiffComment {
             id,
             rows: [2, 3],
@@ -1112,8 +1113,11 @@ mod tests {
         };
         let mut sent = one(4, Audience::Agent, &["why?", "so", "and this"]);
         (sent.sent, sent.agents, sent.asked) = (2, vec![1], Some(1));
-        let posted =
-            crate::model::diff_comments::DiffComment { spot: Some(spot), ..one(6, Audience::Pr, &["for all"]) };
+        let posted = crate::model::diff_comments::DiffComment {
+            spots: vec![spot.clone()],
+            spot: Some(spot),
+            ..one(6, Audience::Pr, &["for all"])
+        };
         m.diff_comments = vec![sent, one(5, Audience::Me, &["mine"]), posted];
         m.pr_replies = vec![Reply { space: space.clone(), ..Reply::new(of, "a.rs", "T", "yes") }];
         m.next_comment = 8;
@@ -1187,10 +1191,10 @@ mod tests {
         m.diff_comments.remove(0);
         assert_eq!((kept(&m), m.comments_lost().len()), (vec![2], 0));
         let of = Of { root: "/r".into(), number: 5, slug: "o/notes".into(), head: "0123abcd".repeat(5) };
-        let spot = Some(Spot { of: of.clone(), path: "a.rs".into(), lines: None });
+        let spot = Some(Spot { of: of.clone(), path: "a.rs".into(), lines: None, text: None });
         m.diff_comments.push(DiffComment { spot, to: Audience::Pr, ..one(3, "y".into()) });
         assert_eq!((kept(&m), m.comments_lost().len()), (vec![2, 3], 0));
-        let submission = Submission { of, fresh: Vec::new(), replies: Vec::new(), stays: Vec::new() };
+        let submission = Submission::new(of, Vec::new(), Vec::new());
         m.review_left = vec![Left { review: "R".into(), submission }];
         assert_eq!((kept(&m), m.comments_lost().len()), (vec![2], 1));
     }

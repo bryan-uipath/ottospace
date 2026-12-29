@@ -597,7 +597,7 @@ impl Claude {
             *questions = shown;
         }
         if let Event::AutoDenied { reason, .. } = &event {
-            let deny = json!({"behavior": "deny", "message": format!("ottospace denied this tool call: {reason}.")});
+            let deny = json!({"behavior": "deny", "message": format!("Taloplex denied this tool call: {reason}.")});
             let reply = json!({"type": "control_response",
                     "response": {"subtype": "success", "request_id": id, "response": deny}});
             out.replies.push(reply.to_string());
