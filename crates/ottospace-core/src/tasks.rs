@@ -1372,7 +1372,7 @@ impl Tasks {
         }
     }
 
-    /// The dispatcher's (an ask moved into it), not yet done: listed under Dispatcher.
+    /// The dispatcher's (an ask kept in it), not yet done: listed under Dispatcher.
     pub fn mark_dispatched(&mut self, id: TaskId) {
         if let Some(task) = self.get_mut(id) {
             task.dispatched = true;

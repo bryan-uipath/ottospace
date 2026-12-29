@@ -134,7 +134,10 @@ impl Workspace {
                     gpui::MouseButton::Left,
                     cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
-                        this.dictate_say(crate::now_ms(), window, cx);
+                        // A client's click opens no microphone.
+                        if this.input == Origin::User {
+                            this.dictate_say(crate::now_ms(), window, cx);
+                        }
                         cx.notify();
                     }),
                 );

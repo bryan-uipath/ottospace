@@ -107,6 +107,8 @@ pub struct AskBar {
     pub(crate) elsewhere: bool,
     /// The tasks its question may mean (`Decision::Ask`).
     pub(crate) choices: Vec<TaskId>,
+    /// The first tick those were there (`ARM_MS`).
+    pub(super) landed: Option<u64>,
     /// What it made, once made: the card's Open.
     pub(crate) went: Option<Went>,
     /// What the user looked at as they asked: a pick or a task of its words is of that.
@@ -824,17 +826,16 @@ impl Model {
     }
 
     /// Send or Drop clicked on the card's proposal of ask `ask`: only while it still shows that one
-    /// (not listening again, no curtain over it), and Send only once armed (`ARM_MS`), as ↵: a click
-    /// on its way as it appeared sends nothing.
+    /// (not listening again, no curtain over it), and only once armed (`ARM_MS`), as ↵: a click on its
+    /// way to the waiting card's buttons, where these are now, sends and drops nothing.
     fn ask_bar_answer(&mut self, ask: u64, send: bool, effects: &mut Vec<Effect>) {
         let shows = self.curtain.is_none() && self.ask_listening().is_none();
         let Some(bar) = self.ask_bar.as_ref().filter(|bar| shows && bar.proposal.is_some() && bar.id == ask) else {
             return;
         };
-        let armed = bar.armed(self.now);
         match send {
-            true if armed => self.ask_bar_confirm(effects),
-            true => {}
+            _ if !bar.armed(self.now) => {}
+            true => self.ask_bar_confirm(effects),
             false => self.ask_bar = None,
         }
     }
@@ -861,7 +862,9 @@ impl Model {
             let ms = self.now.saturating_sub(asked.since).max(last);
             let mut record = self.ask_record(&asked, &Given { looks, ms, ..Given::default() }, None);
             record.why = Some(dispatch::UNANSWERED.into());
-            return self.ask_make_task(ask, Some(asked.words), asked.context, asked.since, record, effects);
+            let Asked { words, context, since: at, .. } = asked;
+            let (heard, record) = (Some(words), Some(record));
+            self.ask_bar = Some(AskBar { id: ask, heard, at, context, ask: record, ..AskBar::default() });
         }
         let Some(bar) = self.ask_bar.clone().filter(|bar| shows && bar.id == ask && bar.asked.is_none()) else {
             return;
@@ -885,10 +888,28 @@ impl Model {
                 effects.push(Effect::AskTodo { ask, note: Some(note), change: undo });
             }
             Offer::Task if bar.answers() || bar.armed(self.now) && messages(&bar.proposal) => {
-                let AskBar { heard, context, at, ask: Some(record), .. } = bar else { return };
-                self.ask_make_task(ask, heard, context, at, record, effects);
+                let words = remote_say::theirs(bar.heard.as_deref().unwrap_or_default(), &bar.context);
+                let decision = self.ask_new_task(&words, &bar.context);
+                let (decision, offered) = self.balanced(decision, &words);
+                let to = self.decided_agent(&decision);
+                let AskBar { heard, context, at, ask: Some(mut record), .. } = bar else { return };
+                // To another machine only on their yes to that.
+                if offered {
+                    record.did = self.held(&decision);
+                    let (proposal, id, ask) = (Some(decision), ask, Some(record));
+                    self.ask_bar =
+                        Some(AskBar { proposal, offered, heard, id, at, to, context, ask, ..AskBar::default() });
+                    return;
+                }
+                let (said, record) = self.ask_bar_carry(decision, (ask, at, record), By::Yours, effects);
+                let (said, record) = (Some(said), Some(record));
+                self.ask_bar = Some(AskBar { said, heard, id: ask, at, to, context, ask: record, ..AskBar::default() });
             }
-            Offer::Pick(task) if self.ask_choices().iter().any(|(id, _)| *id == task) => {
+            // Armed as Drop is.
+            Offer::Pick(task)
+                if bar.landed.is_some_and(|at| at.saturating_add(ARM_MS) <= self.now)
+                    && self.ask_choices().iter().any(|(id, _)| *id == task) =>
+            {
                 // Its question may be a brief's: the pick is no yes to what comes of it.
                 let read = bar.ask.as_ref().is_some_and(dispatch::Asked::after_brief);
                 let context = Context { task: Some(task), read, ..bar.context };
@@ -897,32 +918,6 @@ impl Model {
             }
             Offer::Task | Offer::Pick(_) | Offer::Here => {}
         }
-    }
-
-    /// The words `heard` of ask `ask`, asked at `at`, started as a task, no dispatcher: its card says so.
-    fn ask_make_task(
-        &mut self,
-        ask: u64,
-        heard: Option<String>,
-        context: Context,
-        at: u64,
-        mut record: dispatch::Asked,
-        effects: &mut Vec<Effect>,
-    ) {
-        let words = remote_say::theirs(heard.as_deref().unwrap_or_default(), &context);
-        let decision = self.ask_new_task(&words, &context);
-        let (decision, offered) = self.balanced(decision, &words);
-        let to = self.decided_agent(&decision);
-        // To another machine only on their yes to that.
-        if offered {
-            record.did = self.held(&decision);
-            let (proposal, id, ask) = (Some(decision), ask, Some(record));
-            self.ask_bar = Some(AskBar { proposal, offered, heard, id, at, to, context, ask, ..AskBar::default() });
-            return;
-        }
-        let (said, record) = self.ask_bar_carry(decision, (ask, at, record), By::Yours, effects);
-        let (said, record) = (Some(said), Some(record));
-        self.ask_bar = Some(AskBar { said, heard, id: ask, at, to, context, ask: record, ..AskBar::default() });
     }
 
     /// `Start here` on ask `ask`'s proposal to move its task, on the card or in the task it waits in:
@@ -1023,6 +1018,9 @@ impl Model {
         if bar.proposal.is_some() {
             bar.shown.get_or_insert(now);
         }
+        if !bar.choices.is_empty() {
+            bar.landed.get_or_insert(now);
+        }
         let Some(life) = bar.life_ms().filter(|_| !bar.over) else { return };
         if *bar.until.get_or_insert(now.saturating_add(life)) <= now {
             if bar.keeps() {
@@ -1108,32 +1106,28 @@ impl Model {
         Some(Life { left: secs(left), of: secs(life), paused: bar.over, keeps: bar.keeps() })
     }
 
-    /// The next whole second of a wait begun at `since`: when its count changes.
-    fn next_second(&self, since: u64) -> u64 {
-        let secs = self.now.saturating_sub(since) / 1_000;
-        since.saturating_add(secs.saturating_add(1).saturating_mul(1_000))
-    }
-
     /// When the panel's line closes it, or its proposal arms or is dropped, next: now, for one no
     /// tick has timed yet.
     pub(super) fn ask_bar_due(&self) -> Option<u64> {
         let bar = self.ask_bar.as_ref().filter(|_| self.ask_listening().is_none())?;
         // Waiting: the next whole second, for the card's count.
         if let Some(asked) = bar.asked.as_ref() {
-            return Some(self.next_second(asked.since));
+            let secs = self.now.saturating_sub(asked.since) / 1_000;
+            return Some(asked.since.saturating_add(secs.saturating_add(1).saturating_mul(1_000)));
         }
-        let arms = match (&bar.proposal, bar.shown) {
-            (Some(_), None) => Some(0),
-            (_, Some(shown)) => Some(shown.saturating_add(ARM_MS)).filter(|at| *at > self.now),
-            _ => None,
+        let arming = |there: bool, since: Option<u64>| match since {
+            None => there.then_some(0),
+            Some(at) => Some(at.saturating_add(ARM_MS)).filter(|at| *at > self.now),
         };
+        let arms = arming(bar.proposal.is_some(), bar.shown);
+        let picks = arming(!bar.choices.is_empty(), bar.landed);
         // The next whole second of its time left, which it says.
         let ends = bar.life_ms().filter(|_| !bar.over).map(|_| {
             let Some(until) = bar.until else { return 0 };
             let secs = until.saturating_sub(self.now).div_ceil(1_000);
             until.saturating_sub(secs.saturating_sub(1).saturating_mul(1_000))
         });
-        arms.into_iter().chain(ends).min()
+        arms.into_iter().chain(picks).chain(ends).min()
     }
 
     /// What the user looks at as they ask: the conversation shown (a session's: no task), else
@@ -1524,7 +1518,6 @@ impl Model {
         effects.push(Effect::Told { text: if cut == said { said.clone() } else { format!("{cut}…") } });
         if let Some(d) = self.dispatches.iter_mut().find(|d| d.task == task) {
             d.target = target;
-            d.to = d.to.or(target);
         }
         self.ask_task_end(task, said, state);
         if let Some(target) = target {
@@ -2673,6 +2666,12 @@ mod tests {
         submit(&mut m, "tell it to hurry");
         routed(&mut m, 2, r#"{"do":"ask","text":"Which one?","tasks":[1,2]}"#);
         assert_eq!(slip(&m).choices, [(1, "Rebase it".to_string()), (2, "Ship it".to_string())]);
+        // Not yet armed: the click was for a waiting card's button, in the same place.
+        assert_eq!(offer(&mut m, Offer::Pick(2)), []);
+        assert_eq!(m.ask_bar_due(), Some(0));
+        tick(&mut m, 1_000);
+        assert_eq!((offer(&mut m, Offer::Pick(2)), m.ask_bar_due()), (Vec::new(), Some(1_000 + ARM_MS)));
+        tick(&mut m, 1_000 + ARM_MS);
         assert_eq!(offer(&mut m, Offer::Pick(9)), []);
         let asked = offer(&mut m, Offer::Pick(2));
         let picked = |e: &Effect| matches!(e, Effect::AskDispatch { words, context, .. } if words == "tell it to hurry" && context.task == Some(2));
@@ -3299,7 +3298,7 @@ mod tests {
     }
 
     /// A brief is others' words, which may steer it: what it answers after one waits for a yes, said plainly
-    /// with why, on the card and in the background. A plain ask, or one that only listed the tasks, does not.
+    /// with why, on the card. A plain ask, or one that only listed the tasks, does not.
     #[test]
     fn an_ask_that_read_a_brief_does_nothing_by_itself() {
         let brief = Sought::Brief { task: 1, name: "Rebase it".into() };
@@ -3527,6 +3526,7 @@ mod tests {
             }
             let asks = r#"{"do":"ask","text":"Which one?","tasks":[1,2]}"#;
             m.update(Action::AskBarRouted { id: 1, answer: Ok(asks.into()), given: read }.sent_by(Origin::System));
+            [1_000, 1_000 + ARM_MS].into_iter().for_each(|now| tick(&mut m, now));
             m.update(Action::AskBarOffer { ask: 1, offer: Offer::Pick(2) }.sent_by(Origin::User));
             let split = Ok(r#"{"do":"command","id":"split_right"}"#.into());
             m.update(Action::AskBarRouted { id: 2, answer: split, given: given() }.sent_by(Origin::System));
@@ -3958,6 +3958,7 @@ mod tests {
         // Drop: closed, nothing sent.
         submit(&mut m, "tell the rebase to stop");
         routed(&mut m, 2, r#"{"do":"message","task":1,"text":"stop"}"#);
+        [3_000, 3_000 + ARM_MS].into_iter().for_each(|now| tick(&mut m, now));
         answer(&mut m, 2, false);
         assert_eq!(m.ask_bar, None);
     }
@@ -4046,8 +4047,14 @@ mod tests {
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        let drop = || Action::AskBarAnswer { ask: 1, send: false }.sent_by(Origin::User);
         assert_eq!(made(&mut m, 1, Origin::User), []);
+        // Nor drops it: a new task's Drop is where Make it a task was.
+        m.update(drop());
         assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_some()));
+        [1_000, 1_000 + ARM_MS].into_iter().for_each(|now| tick(&mut m, now));
+        m.update(drop());
+        assert_eq!(m.ask_bar, None);
     }
 
     /// A reply made a task before its answer takes what it replied to, as after one.

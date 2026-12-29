@@ -328,7 +328,8 @@ come first.
    (`Offer::Task` on the ask still waiting) ends the wait the same way and starts the user's words as a task, as on
    an answer: its repository, its worktree, what it replied to, a busy Mac's question, the receipt. It is a click
    only: an early ↵ starts no agent. The ask waits (`AskBar::asked`) until the click or the answer takes it, so one
-   of the two happens; the page's click counts only on the step it was painted at.
+   of the two happens; the page's click counts only on the step it was painted at, and the buttons that take
+   its place then (Send, Drop, a choice) do nothing for 500 ms.
 
    **Left alone, a proposal is kept in a task.** A message or a new task not answered in 30 s (`PROPOSAL_MS`)
    goes to a task of the dispatcher's (`Model::ask_bar_keep`, `dispatched`, titled with the words), which needs you
@@ -337,8 +338,6 @@ come first.
    the dispatcher took, its proposal or what it did, and the task it went on in. Only the user's Send there carries
    it out, checked again (`Action::AskTaskAnswer`); Drop sends nothing. A conversation on it goes over to the task it
    messaged or filed, a new one named there once filed (`Action::AskTaskFiled`). After a restart it is an open task.
-   Until 2026-12 an ask could also be put away while it waited (Finish in background): a task such an ask left
-   Running is done at the next tick.
 
    **Its block in the conversation.** In the web build each run that sent a task its words is a block
    right above the message it sent (`Model::dispatch_rows`, a `board::Board` as a call's): a step bar,

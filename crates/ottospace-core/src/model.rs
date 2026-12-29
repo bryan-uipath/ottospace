@@ -3611,7 +3611,7 @@ pub enum Action {
         ask: u64,
         send: bool,
     },
-    /// Send (`send`) or Drop on the proposal of an ask moved into task `task` (`Dispatch`), in its
+    /// Send (`send`) or Drop on the proposal of an ask kept in task `task` (`Dispatch`), in its
     /// conversation. Checked again, then carried out as the user's. Only the user's.
     AskTaskAnswer {
         task: crate::tasks::TaskId,
@@ -3655,7 +3655,7 @@ pub enum Action {
         undo: Option<crate::todo::Change>,
     },
     /// The task the dispatcher filed for ask `ask` (`Effect::AskFile`) was filed as `task`: its run
-    /// is kept there, and a conversation on the moved ask goes over to it. Only the shell's.
+    /// is kept there, and a conversation on the kept ask goes over to it. Only the shell's.
     AskTaskFiled {
         ask: u64,
         task: crate::tasks::TaskId,
@@ -14758,7 +14758,7 @@ impl Model {
         // other again; a done one's session gone on with.
         let mut revived = false;
         let start = match &subject {
-            // A moved ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
+            // A kept ask's task (`ask_bar::Dispatch`) is read, never revived: it has no agent.
             Subject::Task(id) if self.by_user && !self.dispatches.iter().any(|d| d.task == *id) => {
                 // A member's is its call's task's: that one comes back, its agent not started, also once its
                 // worktree is back, unless the user had opened it already.

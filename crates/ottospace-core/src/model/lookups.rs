@@ -79,7 +79,7 @@ pub(super) fn titled(task: &Task, clean: Hides) -> String {
 
 impl Model {
     /// The tasks a look-up may tell of: the open ones, the snoozed, the done. No member of a call,
-    /// dismissed one or moved ask's own.
+    /// dismissed one or kept ask's own.
     pub(super) fn lookup_tasks(&self) -> Vec<&Task> {
         let asks = |task: &&Task| self.dispatches.iter().any(|d| d.task == task.id);
         let mut rows: Vec<(Group, &Task)> = self.task_inbox();

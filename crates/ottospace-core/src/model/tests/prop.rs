@@ -3930,7 +3930,7 @@ const MAKERS: &[Make] = &[
         Action::AskBarAnswer { ask: ask.unwrap_or_else(|| g.rng.below(4) as u64), send: g.rng.coin() }
     },
     |g| {
-        // Mostly a moved ask's task with a proposal.
+        // Mostly a kept ask's task with a proposal.
         let proposed = g.m.dispatches.iter().filter(|d| d.proposal.is_some()).map(|d| d.task).last();
         let task = proposed.filter(|_| g.rng.below(4) > 0).unwrap_or_else(|| g.task());
         Action::AskTaskAnswer { task, send: g.rng.coin() }
@@ -4733,7 +4733,7 @@ fn selects_tab(action: &Action) -> bool {
             | Action::DoneBack { .. }
             | Action::WorkbookNew { .. }
             | Action::IdeaOpen { workspace: Some(_), .. }
-            // A moved ask's Send, and the task it filed: its conversation goes over to the target.
+            // A kept ask's Send, and the task it filed: its conversation goes over to the target.
             | Action::AskTaskAnswer { .. }
             | Action::AskTaskFiled { .. }
             | Action::AskIdeaFiled { .. }
@@ -7789,7 +7789,7 @@ impl Run {
             {
                 matches!(&ask_proposal_before, Some(Routed::Message { task, .. }) if *task == t)
             }
-            // Send on a moved ask's proposal, in its task.
+            // Send on a kept ask's proposal, in its task.
             Action::AskTaskAnswer { task: ask, send: true } if origin == Origin::User => moved_proposals
                 .iter()
                 .any(|(of, proposal)| of == ask && matches!(proposal, Routed::Message { task, .. } if *task == t)),
@@ -10773,7 +10773,7 @@ impl Run {
                     // A program the user ran waits for them, its file opened out of their way.
                     let waits = |step: &_| matches!(step, crate::model::program_edit::Step::Ask { .. });
                     let back = back || matches!(&action, Action::ProgramEdit { wait: step } if waits(step));
-                    // Where an ask moved, and what its answer did there.
+                    // Where an ask is kept, and what its answer did there.
                     let asked = (user
                         && matches!(
                             action,
@@ -13784,18 +13784,6 @@ fn talk_cycle_from_a_new_tab_focuses_a_pane_its_tab_holds() {
         set_features(&[]).sent_by(Origin::System),
         Action::NewEmptyTab.into(),
         Action::TalkCycle { delta: 1 }.into(),
-    ])
-    .unwrap();
-}
-
-/// A moved ask's answer from the user's origin (refused only from a client) tells where it went:
-/// the check allowed only the system's (seed 568, with the dispatch slip's makers).
-#[test]
-fn a_moved_asks_answer_of_any_origin_but_a_client_tells() {
-    replay(&[
-        Action::AskBarSubmit { text: "zoom left".into() }.sent_by(Origin::User),
-        Action::AskBarClose.sent_by(Origin::User),
-        Action::AskBarRouted { id: 1, answer: Ok("prose".into()), given: Default::default() }.sent_by(Origin::User),
     ])
     .unwrap();
 }
