@@ -40434,7 +40434,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let otto = Otto::launch_with("apps-off", &env[..1]);
     assert_eq!(
         otto.call(json!({"cmd": "state"}))["apps_bar"],
-        json!({"on": false, "rows": [], "ready": [], "design": null})
+        json!({"on": false, "rows": [], "ready": [], "design": null, "new": null})
     );
 }
 
@@ -40526,7 +40526,9 @@ done
     assert_ne!(otto.call(json!({"cmd": "state"}))["mode"], "mark", "a client makes no app");
     // The New app dialog, centred: a press beside it, × and Esc close it; one in it does not.
     let mode = || otto.call(json!({"cmd": "state"}))["mode"].clone();
-    let button = |name: &str| rect(&otto.drawn()["apps_bar"]["new"][name]);
+    // The user's pointer: a client's is refused while the field has the keys.
+    let look = || otto.call(json!({"cmd": "mouse", "action": "move", "x": -50., "y": -50., "as": "user"}));
+    let button = |name: &str| rect(&look()["apps_bar"]["new"][name]);
     let closes: [&dyn Fn(); 3] =
         [&|| drop(otto.user_click([700., 60.])), &|| drop(otto.user_click(at(button("close"), 0.5, 0.5))), &|| {
             drop(otto.user_key("escape"))
