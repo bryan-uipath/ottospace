@@ -194,6 +194,36 @@ fn cut_lines_and_random_bytes_are_read() {
     }
 }
 
+/// What a plain Codex turn says beside its items (0.179, a command and an edit; the reasoning, plan
+/// and MCP ones from its own schema) is quiet; a warning is not.
+#[test]
+fn a_codex_turns_routine_notifications_are_quiet() {
+    let quiet = |method: &str| {
+        let events = codex().read(&format!(r#"{{"method":"{method}","params":{{}}}}"#)).events;
+        events.iter().all(|e| matches!(e, Event::Unknown { kind } if ottospace_agents::is_quiet(kind)))
+    };
+    for method in [
+        "item/commandExecution/outputDelta",
+        "item/commandExecution/terminalInteraction",
+        "item/fileChange/outputDelta",
+        "item/mcpToolCall/progress",
+        "item/plan/delta",
+        "item/reasoning/textDelta",
+        "item/reasoning/summaryTextDelta",
+        "item/reasoning/summaryPartAdded",
+        "turn/diff/updated",
+        "turn/plan/updated",
+        "hook/started",
+        "hook/completed",
+        "skills/changed",
+        "thread/name/updated",
+        "thread/settings/updated",
+    ] {
+        assert!(quiet(method), "{method}");
+    }
+    assert!(!quiet("configWarning"));
+}
+
 #[test]
 fn unknown_records_are_kept_as_unknown() {
     let unknown = |kind: &str| vec![Event::Unknown { kind: kind.into() }];

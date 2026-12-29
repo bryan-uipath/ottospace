@@ -1,4 +1,4 @@
-# Lines no rule reads, a row each where they came (the same kind right after: one row, × 2), and a call's
+# Lines no rule reads, a row a kind where it first came (again: × 2), and a call's
 # 30 s heartbeats, which show nothing. The web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`.
 # The stand-in `claude` replays chat-unknown/fixtures.
 {"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1"}}

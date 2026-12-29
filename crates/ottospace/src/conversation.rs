@@ -2592,16 +2592,9 @@ fn log_unknown(subject: &Subject, kind: &str) {
     static SEEN: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
     let n = crate::event_log::nth(&mut SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), kind);
     if let Some(n) = n {
-        crate::event_log::event("unknown_output", unknown_fields(subject, kind, n));
-    }
-}
-
-fn unknown_fields(subject: &Subject, kind: &str, n: u64) -> serde_json::Value {
-    match subject {
-        Subject::Task(id) => serde_json::json!({ "kind": kind, "n": n, "task": id }),
-        Subject::Session { runner, id } => {
-            serde_json::json!({ "kind": kind, "n": n, "runner": runner, "session": id })
-        }
+        let mut fields = ottospace_core::drafts::whom(subject);
+        (fields["kind"], fields["n"]) = (kind.into(), n.into());
+        crate::event_log::event("unknown_output", fields);
     }
 }
 
@@ -3185,14 +3178,6 @@ mod tests {
             race_fields(&session, Race::QueueEarly).1,
             serde_json::json!({"race": 2, "runner": "claude", "session": "8f14e45f"})
         );
-    }
-
-    /// Its kind and whose, every field on the log's list: never the line.
-    #[test]
-    fn unknown_output_is_logged_by_its_kind() {
-        use super::*;
-        let fields = unknown_fields(&Subject::Task(7), "brand_new", 4);
-        assert_eq!(fields, serde_json::json!({"kind": "brand_new", "n": 4, "task": 7}));
     }
 
     /// A pasted image's file is only a regular file named as ottospace names one, in the folder

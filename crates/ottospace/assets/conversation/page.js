@@ -1553,14 +1553,12 @@
     const o = f.offer;
     // Spans, not text nodes: adjacent text is one flex item, with no gap between.
     const say = t => d.appendChild(el("span", "", t));
-    if (o) {
-      say("Hit a usage limit");
-      if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
-      if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
-      say("·");
-      if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
-      else say(UNSET);
-    }
+    say("Hit a usage limit");
+    if (o.resume != null) { say("·"); d.appendChild(link("again", "Resume at " + when(o.resume), "offer-resume", "resume")); }
+    if (o.resuming != null) { say("·"); say("Resumes at " + when(o.resuming)); d.appendChild(link("again", "Cancel", "offer-resume-cancel", "resume-cancel")); }
+    say("·");
+    if (o.restart) d.appendChild(link("again", "Try another account", "offer-restart", "restart"));
+    else say(UNSET);
     return d;
   }
 

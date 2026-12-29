@@ -21053,7 +21053,7 @@ fn the_page_model_menu_switches_under_a_proof_row() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// The page draws a subtask's notes, the lines no rule reads (a click lists their kinds) and, an
+/// The page draws a subtask's notes, the lines no rule reads and, an
 /// agent stopped then resumed, one divider. Scrolled up, "↓ Jump to latest" shows over the stream
 /// (the composer stays put) and the user's click goes back to the newest; at the foot it is gone.
 /// The page's Stop stops the turn alone. The state counts them, never a word.

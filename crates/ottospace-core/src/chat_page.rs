@@ -652,8 +652,8 @@ fn row(item: &Item, look: &Look) -> Option<Row> {
         }
         Entry::Note { note, text } => {
             let mut text = note_words(text.text());
-            if let NoteKind::Unknown { times: times @ 2.. } = note {
-                text += &format!(" × {times}");
+            if let NoteKind::Unknown { times } = note {
+                text = times_words(&text, *times);
             }
             Row::Note { id, lead: note_lead(*note, text.is_empty()), text }
         }
@@ -1153,6 +1153,16 @@ pub fn tool_line(tool: &str, label: &str) -> String {
 /// A call denied without asking: `Denied without asking (rule): Bash · rm`.
 pub fn denied_line(reason: &str, tool: &str, label: &str) -> String {
     format!("Denied without asking ({reason}): {}", tool_line(tool, label))
+}
+
+/// A line no rule reads, by its kind: `made_up_kind`, or `made_up_kind × 3`.
+fn times_words(kind: &str, times: usize) -> String {
+    if times > 1 { format!("{kind} × {times}") } else { kind.into() }
+}
+
+/// As a phone's one line says it: `(unknown output) made_up_kind × 3`.
+pub(crate) fn unknown_line(kind: &str, times: usize) -> String {
+    format!("{} {}", note_lead(NoteKind::Unknown { times }, false), times_words(kind, times))
 }
 
 /// The fixed words before a note's own, e.g. "Subtask done:".

@@ -488,6 +488,21 @@ const QUIET: &[&str] = &[
     "account.updated",
     "remoteControl.status.changed",
     "mcpServer.startupStatus.updated",
+    "skills.changed",
+    "thread.name.updated",
+    "thread.settings.updated",
+    // Codex's pieces of an item, which comes whole (`item/completed`), and its hooks.
+    "item.commandExecution.outputDelta",
+    "item.fileChange.outputDelta",
+    "item.mcpToolCall.progress",
+    "item.plan.delta",
+    "item.reasoning.textDelta",
+    "item.reasoning.summaryTextDelta",
+    "item.reasoning.summaryPartAdded",
+    "turn.diff.updated",
+    "turn.plan.updated",
+    "hook.started",
+    "hook.completed",
 ];
 
 /// True if an `Unknown` kind is read by nothing on purpose: one of `QUIET`, or any `system`

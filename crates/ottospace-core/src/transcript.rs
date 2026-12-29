@@ -608,7 +608,7 @@ pub enum NoteKind {
     Notification,
     /// "You answered 2 of 3 · <the answers>": a question card, sent.
     Answered { answered: usize, of: usize },
-    /// "(unknown output) <kind>": a line no rule reads, `times` in a row.
+    /// "(unknown output) <kind>": a line no rule reads, `times` of its kind since the user's last message.
     Unknown { times: usize },
 }
 
@@ -1263,8 +1263,6 @@ pub enum Work {
 
 /// The most running shell calls whose lines are kept.
 const MOST_SHELLS: usize = 8;
-
-/// The most kinds of line not understood kept apart; past it they count under the last.
 
 impl Transcript {
     /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
@@ -2168,18 +2166,21 @@ impl Transcript {
             }
             Event::Unknown { kind } => {
                 self.unread += 1;
-                // The same kind again right after counts on its row (a heartbeat), under a reply that streams.
+                // One row a kind since the user's last message: a chatty one must not push out the chat.
                 let rev = self.revision + 1;
-                let last =
-                    self.items.iter_mut().rev().find(|i| !matches!(i.entry, Entry::Assistant { streaming: true, .. }));
-                match last {
-                    Some(Item { rev: at, entry: Entry::Note { note: NoteKind::Unknown { times }, text }, .. })
-                        if text.text() == kind =>
-                    {
+                let since = self.items.iter_mut().rev().take_while(|i| !matches!(i.entry, Entry::User { .. }));
+                let mut row = since.filter_map(|item| match &mut item.entry {
+                    Entry::Note { note: NoteKind::Unknown { times }, text } if text.text() == kind => {
+                        Some((&mut item.rev, times))
+                    }
+                    _ => None,
+                });
+                match row.next() {
+                    Some((at, times)) => {
                         *times += 1;
                         (*at, self.revision) = (rev, rev);
                     }
-                    _ => self.aside(Entry::Note { note: NoteKind::Unknown { times: 1 }, text: Text::new(&kind) }),
+                    None => self.aside(Entry::Note { note: NoteKind::Unknown { times: 1 }, text: Text::new(&kind) }),
                 }
             }
             // Only a watched transcript is rebuilt; a live one is the stream's.
@@ -3138,7 +3139,7 @@ mod tests {
     }
 
     /// An end says whether anything came back since the process started; lines not understood
-    /// are counted by kind, and the summary has their count alone.
+    /// are counted.
     #[test]
     fn an_end_says_if_it_replied_and_unread_lines_are_counted() {
         let mut t = Transcript::default();
@@ -3159,8 +3160,8 @@ mod tests {
         assert_eq!(texts(&t).last(), Some(&format!("{ended:?}")));
     }
 
-    /// A line no rule reads is a row where it came; the same kind right after counts on that row,
-    /// and a reply that streams goes on under it.
+    /// A line no rule reads is a row where it first came; its kind again counts on that row until
+    /// the user's next message, and a reply that streams goes on under it.
     #[test]
     fn unknown_output_is_a_row_and_repeats_count_on_it() {
         let mut t = Transcript::default();
@@ -3173,8 +3174,11 @@ mod tests {
         }
         t.fold(Event::TextDelta { text: text("y") }, 3);
         let row = |times, kind: &str| format!("note:{:?}:{kind}", NoteKind::Unknown { times });
-        assert_eq!(texts(&t)[1..], [row(2, "beat"), row(1, "other"), row(1, "beat"), "live:hey".into()]);
+        assert_eq!(texts(&t)[1..], [row(3, "beat"), row(1, "other"), "live:hey".into()]);
         assert_eq!(t.summary().not_understood, 4);
+        t.send("again", 4);
+        t.fold(Event::Unknown { kind: "beat".into() }, 5);
+        assert!(texts(&t).contains(&row(1, "beat")), "a new message, a new row");
     }
 
     /// A cut request is not allowed until opened in full; each is answered once; a second
