@@ -69,7 +69,7 @@ impl Workspace {
         }
     }
 
-    /// A key while its files have the keyboard: `j` `k` or the arrows, ↵ or space. False: not theirs.
+    /// A key while its files have the keyboard: `j` `k` or the arrows, ↵, space (read, or not). False: not theirs.
     pub(crate) fn rail_rows_key(
         &mut self,
         key: &gpui::Keystroke,
@@ -83,6 +83,7 @@ impl Workspace {
         match list_key(&key.key, false) {
             Some(ListKey::Move(delta)) => self.rail_step(Step::Row { down: delta > 0 }, window, cx),
             Some(ListKey::Open { .. }) if held => return true,
+            _ if key.key == "space" => self.rail_step(Step::RowDone, window, cx),
             Some(ListKey::Open { .. }) => self.rail_step(Step::RowOpen, window, cx),
             _ => return false,
         }

@@ -26448,7 +26448,24 @@ fn the_side_rails_code_view_takes_the_panes_place_with_one_display() {
         review["open"] == "src/new.rs" && review["keys"] == true && review["row"].is_null()
     });
     otto.user_key("escape");
-    until("its row again", &|s| s["rail_review"]["row"] == 42 && s["rail_review"]["open"] == "src/new.rs");
+    let last = |s: &Value| s["rail_review"]["row"] == 42 && s["rail_review"]["open"] == "src/new.rs";
+    until("its row again", &last);
+    // Space marks the row read. In the diff it goes on to the next not read, round to the first.
+    let read = |s: &Value| s["rail_review"]["read"].clone();
+    assert_eq!((read(&otto.user_key("space")), read(&otto.user_key("space"))), (json!(1), json!(0)));
+    otto.user_key("enter");
+    until("its diff read", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["diff"]["status"] == "diff");
+    otto.user_key("space");
+    until("the first not read", &|s| read(s) == 1 && s["rail_review"]["open"] == "src/a.rs");
+    otto.user_key("escape");
+    until("that one's row", &|s| s["rail_review"]["row"] == 1);
+    row(&"j ".repeat(60).trim());
+    otto.user_key("enter");
+    until("the last file's diff again", &|s| {
+        s["rail_review"]["keys"] == true && s["rail_review"]["open"] == "src/new.rs"
+    });
+    otto.user_key("escape");
+    until("the last row again", &last);
     otto.user_key("escape");
     until("the city alone again", &|s| s["rail_review"]["page"] == "city" && s["rail_review"]["row"] == 42);
     otto.user_key("escape");

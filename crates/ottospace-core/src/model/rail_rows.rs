@@ -107,6 +107,16 @@ impl Model {
         self.side_rail.reading.rows.at = next.or_else(|| row(&lines[at]));
     }
 
+    /// Space: as a click on the row's box.
+    pub(super) fn rail_row_done(&mut self, effects: &mut Vec<Effect>) {
+        let lines = self.rail_lines();
+        let Some(row) = self.rail_row(&lines).and_then(|at| self.rail_row_of(&lines[at])) else { return };
+        let folder = matches!(row, Step::Folder { .. });
+        if let Step::Folder { path, local } | Step::File { path, local } = row {
+            self.rail_step(Step::Done { path, folder, local }, effects);
+        }
+    }
+
     /// ↵: as a click on the row, but Esc comes back to it.
     pub(super) fn rail_row_open(&mut self, effects: &mut Vec<Effect>) {
         let lines = self.rail_lines();
