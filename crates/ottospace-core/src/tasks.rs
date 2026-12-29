@@ -1375,7 +1375,7 @@ impl Tasks {
         }
     }
 
-    /// The dispatcher's (an ask moved into it), not yet done: listed under Dispatcher.
+    /// The dispatcher's (an ask kept in it), not yet done: listed under Dispatcher.
     pub fn mark_dispatched(&mut self, id: TaskId) {
         if let Some(task) = self.get_mut(id) {
             task.dispatched = true;
@@ -1704,14 +1704,6 @@ impl Tasks {
     pub fn snooze_unsaid(&mut self, id: TaskId, until: u64) {
         if let Some(task) = self.get_mut(id) {
             task.put_later(Some(Later::back_at(until)));
-        }
-    }
-
-    /// A device's or the dispatcher's snooze taken back: woken only while it is still the one that
-    /// ends at `until`. No move of the user's, so their Undo stays theirs.
-    pub fn wake_unsaid(&mut self, id: TaskId, until: u64) {
-        if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() == Some(until)) {
-            task.unsnooze();
         }
     }
 

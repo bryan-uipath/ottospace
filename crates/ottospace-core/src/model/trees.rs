@@ -1,4 +1,4 @@
-//! The worktrees tasks got on a machine, listed under its row in Machines while the user has it open, and one
+//! The worktrees tasks got on a machine, listed by repository in its Repos in Machines while the user has them open, and one
 //! removed at their word: never one an agent works in, or whose task is not done.
 
 use crate::hosts::Ask;
@@ -66,10 +66,43 @@ impl Tree {
 }
 
 impl Model {
-    /// `worker`'s are read again, if its row is open and its link up.
+    /// `worker`'s Repos, or `repo` in them, opened or closed. Opened, its worktrees are read.
+    pub(super) fn fold_repos(&mut self, worker: WorkerId, repo: Option<String>, effects: &mut Vec<Effect>) {
+        let known = |repo: &String| self.machine_repos(worker).contains(repo);
+        if !self.workers.iter().any(|w| w.id == worker) || !repo.as_ref().is_none_or(known) {
+            return;
+        }
+        let whole = repo.is_none();
+        let at = (worker, repo);
+        if self.machine_repos_open.contains(&at) {
+            self.machine_repos_open.retain(|open| *open != at);
+        } else {
+            self.machine_repos_open.push(at);
+            if whole {
+                self.read_trees(worker, effects);
+            }
+        }
+    }
+
+    /// Whether `worker`'s Repos are open, or with `repo`, that one in them.
+    pub fn repos_open(&self, worker: WorkerId, repo: Option<&str>) -> bool {
+        self.machine_repos_open.iter().any(|(of, open)| *of == worker && open.as_deref() == repo)
+    }
+
+    /// The repositories `worker` shares, by name, and any else a worktree on it is of.
+    pub fn machine_repos(&self, worker: WorkerId) -> Vec<String> {
+        let shared = self.workers.iter().filter(|w| w.id == worker).flat_map(|w| w.aliases.iter());
+        let trees = self.trees.get(&worker).and_then(|t| t.list.as_deref()).unwrap_or_default();
+        let mut names: Vec<String> = shared.chain(trees.iter().map(|t| &t.alias)).cloned().collect();
+        names.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+        names.dedup();
+        names
+    }
+
+    /// `worker`'s are read again, if its Repos are open and its link up.
     pub(super) fn read_trees(&mut self, worker: WorkerId, effects: &mut Vec<Effect>) {
         let up = self.workers.iter().any(|w| w.id == worker && w.link == Link::Up);
-        if !up || !self.machines_open.contains(&worker) {
+        if !up || !self.repos_open(worker, None) {
             return;
         }
         let trees = self.trees.entry(worker).or_default();
@@ -154,7 +187,8 @@ impl Model {
         let up = self.workers.iter().any(|w| w.id == worker && w.link == Link::Up);
         let free = self.trees.get(&worker).is_some_and(|t| t.going.is_none());
         let fits = |t: &Tree| !t.busy && t.changes.is_some() && self.tree_task(worker, t).is_none_or(|t| !t.undone());
-        up && free && self.machines_open.contains(&worker) && self.listed_tree(worker, alias, name).is_some_and(fits)
+        let shown = self.repos_open(worker, None) && self.repos_open(worker, Some(alias));
+        up && free && shown && self.listed_tree(worker, alias, name).is_some_and(fits)
     }
 
     /// Its row's words: who has it, then what only it holds.
@@ -212,13 +246,17 @@ mod tests {
         }
     }
 
-    /// Machines shown, atlas up, its row opened: read once.
+    fn fold(repo: Option<&str>) -> Action {
+        Action::MachineRepos { worker: ATLAS, repo: repo.map(str::to_string) }
+    }
+
+    /// Machines shown, atlas up, its Repos and `app` in them opened: read once.
     fn opened() -> Model {
         let mut m = crate::model::workers::tests::paired();
         m.workers[0].link = Link::Up;
         m.update(Action::ToggleSection { section: Section::Machines });
-        let read = m.update(Action::MachineOpen { worker: ATLAS });
-        assert_eq!(read, [Effect::TreesRead { worker: ATLAS, gone: None }]);
+        assert_eq!(m.update(fold(None)), [Effect::TreesRead { worker: ATLAS, gone: None }]);
+        assert!(m.update(fold(Some("app"))).is_empty());
         m
     }
 
@@ -230,19 +268,45 @@ mod tests {
         m.trees[&ATLAS].list.iter().flatten().map(|t| t.name.as_str()).collect()
     }
 
-    /// Read as its row opens, and again when a job there moves; asked for meanwhile, once more after.
+    /// Read as its Repos open, and again when a job there moves; asked for meanwhile, once more after.
     #[test]
-    fn a_machines_worktrees_are_read_while_its_row_is_open() {
+    fn a_machines_worktrees_are_read_while_its_repos_are_open() {
         let mut m = opened();
         let id = crate::model::workers::tests::on_atlas(&mut m, JobState::Running);
         assert!(said(&mut m, vec![tree("two"), tree("one"), tree("\u{1b}[31m")]).len() == 1, "read once more");
         assert_eq!(names(&m), ["one", "two"], "one whose name is not plain is none of ours");
         assert!(said(&mut m, vec![tree("one")]).is_empty());
         assert!(said(&mut m, Vec::new()).is_empty() && names(&m) == ["one"], "nobody asked");
-        m.update(Action::MachineOpen { worker: ATLAS });
+        m.update(fold(None));
         let job = m.tasks.get(id).and_then(|t| t.job.clone());
         let moved = Action::TaskJob { task: id, job };
         assert!(m.update(moved.sent_by(Origin::System)).is_empty(), "closed: not read");
+    }
+
+    /// Each repository shared is listed, one with no worktree too, and opens by itself; the user's click alone.
+    #[test]
+    fn a_machines_repositories_fold_by_the_users_click() {
+        let mut m = opened();
+        m.workers[0].aliases = vec!["web".into(), "app".into()];
+        said(&mut m, vec![tree("one"), Tree { alias: "Old".into(), ..tree("two") }]);
+        assert_eq!(m.machine_repos(ATLAS), ["app", "Old", "web"], "one shared no more: its worktree is there");
+        assert!(m.repos_open(ATLAS, Some("app")) && !m.repos_open(ATLAS, Some("web")));
+        m.update(fold(Some("web")).sent_by(Origin::Socket));
+        m.update(fold(Some("gone")));
+        assert!(!m.repos_open(ATLAS, Some("web")) && !m.repos_open(ATLAS, Some("gone")));
+        // A question goes with the repository it is in.
+        m.update(Action::HostAsk { ask: Some(Ask::Tree(ATLAS, "app".into(), "one".into())) });
+        assert!(m.tree_asked(ATLAS).is_some());
+        m.update(fold(Some("app")));
+        assert_eq!((m.tree_asked(ATLAS), m.tree_may_go(ATLAS, "app", "one")), (None, false));
+        // Open again after a restart, once its worker is back.
+        m.update(fold(Some("web")));
+        let restore = |layout| Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false };
+        let mut back = Model::default();
+        back.update(restore(Box::new(m.layout_file(&[], &[], 0))).sent_by(Origin::System));
+        assert!(back.repos_open(ATLAS, None) && back.repos_open(ATLAS, Some("web")));
+        back.update(Action::WorkersRestore { workers: Vec::new(), jobs: Vec::new() }.sent_by(Origin::System));
+        assert!(back.machine_repos_open.is_empty(), "its worker gone");
     }
 
     /// Only at the user's yes, of one no agent is in and whose task is done; by what they saw.
@@ -285,9 +349,9 @@ mod tests {
         assert!(!m.trees[&ATLAS].reading);
     }
 
-    /// Its link back: read again, by an open row alone.
+    /// Its link back: read again, by open Repos alone.
     #[test]
-    fn an_open_row_is_read_again_once_its_link_is_back() {
+    fn open_repos_are_read_again_once_its_link_is_back() {
         let mut m = opened();
         m.update(Action::WorkerLost { worker: ATLAS, at: 1 }.sent_by(Origin::System));
         let hello = Said::Hello {
