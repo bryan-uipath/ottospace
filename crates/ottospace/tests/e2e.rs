@@ -3734,7 +3734,7 @@ fn a_worktrees_pull_request_is_marked_from_a_stand_in_gh_and_only_the_users_clic
     let calls: Vec<&str> = argv.lines().collect();
     let all = calls.iter().find(|call| call.starts_with("pr list --state open --limit 1000 --json number,title,"));
     assert!(all.is_some_and(|call| !call.contains("statusCheckRollup")), "{argv}");
-    assert!(argv.contains("pr list --state open --limit 24 --json number,headRefOid,"), "{argv}");
+    assert!(argv.contains("pr list --state open --limit 24 --json number,headRefName,headRefOid,"), "{argv}");
     // Then each linked worktree's branch, all its pull requests: whether a done one has merged.
     let head = "pr list --head ready --state all --limit 30 --json number,state,headRefName,";
     assert!(argv.contains(head), "{argv}");

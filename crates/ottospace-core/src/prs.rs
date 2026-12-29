@@ -133,6 +133,8 @@ pub enum Look {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Checks {
+    /// Not asked for, or gh did not answer: unknown, never "none".
+    NotRead,
     None,
     Passing,
     Running,
@@ -142,6 +144,7 @@ pub enum Checks {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Review {
+    NotRead,
     None,
     Approved,
     ChangesRequested,
@@ -189,6 +192,7 @@ impl Pr {
         let checks = match () {
             _ if failed > 0 => Checks::Failing,
             _ if outcomes.contains(&Outcome::Running) => Checks::Running,
+            _ if self.status_check_rollup.is_none() => Checks::NotRead,
             _ if outcomes.is_empty() => Checks::None,
             _ => Checks::Passing,
         };
@@ -196,6 +200,8 @@ impl Pr {
             Some("APPROVED") => Review::Approved,
             Some("CHANGES_REQUESTED") => Review::ChangesRequested,
             Some("REVIEW_REQUIRED") => Review::Required,
+            // Read with the checks.
+            _ if self.status_check_rollup.is_none() => Review::NotRead,
             _ => Review::None,
         };
         let merge = match (self.mergeable.as_deref(), self.merge_state_status.as_deref()) {
@@ -224,7 +230,7 @@ impl Pr {
         let failing: Vec<String> =
             self.outcomes().filter(|(_, o)| *o == Outcome::Fail).map(|(c, _)| shown(c.name(), 40)).collect();
         let checks = match s.checks {
-            Checks::None if self.status_check_rollup.is_none() => "not read".to_string(),
+            Checks::NotRead => "not read".to_string(),
             Checks::None => "none".to_string(),
             Checks::Passing => "passing".to_string(),
             Checks::Running => "running".to_string(),
@@ -239,6 +245,7 @@ impl Pr {
             }
         };
         let review = match s.review {
+            Review::NotRead => "not read",
             Review::None => "none required",
             Review::Approved => "approved",
             Review::ChangesRequested => "changes requested",
@@ -314,17 +321,26 @@ pub fn parse(text: &str) -> Result<Vec<Pr>, String> {
     Ok(prs)
 }
 
-/// `open` with each one's checks, review and merge, from a read of those (`checked`), while at the same commit.
+/// `open` with each one's checks, review and merge, from a read of those (`checked`), by number.
 pub fn with_checks(open: &mut [Pr], checked: &[Pr]) {
     for read in checked {
-        let same = |pr: &&mut Pr| pr.number == read.number && pr.head_ref_oid == read.head_ref_oid;
-        if let Some(pr) = open.iter_mut().find(same) {
+        if let Some(pr) = open.iter_mut().find(|pr| pr.number == read.number) {
             (pr.mergeable, pr.merge_state_status) = (read.mergeable.clone(), read.merge_state_status.clone());
             pr.review_decision = read.review_decision.clone();
             // Read, and none: not the unread's `None`.
             pr.status_check_rollup = Some(read.status_check_rollup.clone().unwrap_or_default());
         }
     }
+}
+
+/// The checks to show: those read `now`, and of the `last` ones each whose read `failed`, open at the same commit
+/// still. One no longer read (past the newest, its checkout gone) goes: old checks are not said as today's.
+pub fn checks_kept(last: &[Pr], mut now: Vec<Pr>, open: &[Pr], failed: impl Fn(&Pr) -> bool) -> Vec<Pr> {
+    let same = |old: &Pr| open.iter().any(|pr| pr.number == old.number && pr.head_ref_oid == old.head_ref_oid);
+    let kept = last.iter().filter(|old| failed(old) && same(old) && !now.iter().any(|pr| pr.number == old.number));
+    let kept: Vec<Pr> = kept.cloned().collect();
+    now.extend(kept);
+    now
 }
 
 /// The branches on GitHub of `branches`' own pull requests that are not among those `checked`: a worktree's shows
@@ -637,12 +653,19 @@ mod tests {
             [on("new", None, "a"), on("old", None, "b"), on("robin", Some("me/fix"), "c"), on("none", None, "e")];
         let newest = vec![at(900, "new", "a")];
         assert_eq!(unchecked(&open, &branches, &newest), ["me/fix", "old"]);
-        // Read: none, or some; another commit's are not its.
         let read = Pr { status_check_rollup: Some(vec![run("COMPLETED", Some("FAILURE"))]), ..at(12, "old", "b") };
-        with_checks(&mut open, &[at(900, "new", "a"), read, at(11, "me/fix", "before")]);
+        // Of the last ones: a failed read's stays, not another commit's, nor one no longer asked for.
+        let last = [read, at(11, "me/fix", "before"), at(10, "nobodys", "d"), at(9, "shut", "f")];
+        let failed = |pr: &Pr| pr.number != 10;
+        let kept = checks_kept(&last, newest.clone(), &open, failed);
+        assert_eq!(kept.iter().map(|pr| pr.number).collect::<Vec<_>>(), [900, 12]);
+        assert_eq!(checks_kept(&last, vec![at(12, "old", "b")], &open, failed).len(), 1, "read again: the new one");
+        with_checks(&mut open, &kept);
         assert_eq!(open[1].summary().look, Look::Failing);
         let said: Vec<String> = open.iter().map(|pr| pr.card().checks).collect();
         assert_eq!(said, ["none", "failing: ci", "not read", "not read"]);
+        let unread = open[2].summary();
+        assert_eq!((unread.checks, unread.review, unread.look), (Checks::NotRead, Review::NotRead, Look::Open));
     }
 
     #[test]

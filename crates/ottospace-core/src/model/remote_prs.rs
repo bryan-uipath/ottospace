@@ -102,12 +102,13 @@ impl Model {
             _ => PrState::Open,
         };
         // A merged or closed one comes from its branch's read: its state, no title or checks.
-        let checks = pr.status_check_rollup.as_ref().map(|_| match pr.summary().checks {
-            Checks::Passing => CheckState::Passing,
-            Checks::Failing => CheckState::Failing,
-            Checks::Running => CheckState::Pending,
-            Checks::None => CheckState::None,
-        });
+        let checks = match pr.summary().checks {
+            Checks::NotRead => None,
+            Checks::Passing => Some(CheckState::Passing),
+            Checks::Failing => Some(CheckState::Failing),
+            Checks::Running => Some(CheckState::Pending),
+            Checks::None => Some(CheckState::None),
+        };
         // Other people's text, a fork's branch name too: cleaned, one line, cut.
         let shown = |text: &Option<String>| text.as_deref().map(|t| prs::shown(t, TITLE));
         PrRow {
@@ -278,7 +279,7 @@ mod tests {
     #[test]
     fn an_open_one_only_its_branch_read_found_is_left_out_and_a_forks_names_are_cleaned() {
         let mut m = listed();
-        // Past the open list (over gh's 100): the branch's read has its state alone.
+        // Past the open list: the branch's read has its state alone.
         let past = Pr { state: Some("OPEN".into()), ..pr(2, "old", "o") };
         let forked = Pr { base_ref_name: Some("ma\u{1b}[31min".into()), ..pr(8, "fix/\u{202e}gnp\nx", "mallory") };
         let branches = vec![branch("/code/app-old", "old", Some(vec![past]))];

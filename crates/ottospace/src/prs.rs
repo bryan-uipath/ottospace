@@ -12,6 +12,8 @@ use ottospace_core::prs::{self, Branch, Pr};
 
 /// How long gh and git may take for one repository.
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// And to list every open pull request: a page of 100 at a time, up to 4 s each in a busy repository.
+const LIST_TIMEOUT: Duration = Duration::from_secs(90);
 /// Why there is no gh to run: none found, or (a test run) no `OTTOSPACE_GH`.
 pub const NO_GH: &str = "gh is not installed";
 /// How long a missing or logged-out gh is believed before it is looked for again.
@@ -189,7 +191,7 @@ fn listed(gh: &Path, repo: &str, args: &[&str], fields: &str) -> Option<Vec<Pr>>
 }
 
 /// What a pull request's row and hover say of it, slow to read.
-const CHECKS: &str = "number,headRefOid,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup";
+const CHECKS: &str = "number,headRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup";
 
 /// One repository: where each checkout's branch pushes and its commit (git), then the open pull
 /// requests (gh, in the repository's folder), with the checks of the newest and of the checkouts' own.
@@ -227,20 +229,25 @@ fn read(gh: &Path, job: &Job, checked: &mut Vec<Pr>) -> Result<(Vec<Pr>, Vec<Bra
         "number,title,isDraft,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,\
          baseRefName,url",
     ]);
-    let said = crate::child::run(list, TIMEOUT, prs::MAX_BYTES as u64 + 1).map_err(|_| "gh did not answer")?;
+    let said = crate::child::run(list, LIST_TIMEOUT, prs::MAX_BYTES as u64 + 1).map_err(|_| "gh did not answer")?;
     if !said.ok {
         return Err("gh could not list pull requests");
     }
     let mut open = prs::parse(&said.out).map_err(|_| "gh's answer does not read")?;
     let newest = ["--state", "open", "--limit", &prs::MOST_CHECKED.to_string()];
-    let mut now = listed(gh, &job.repo, &newest, CHECKS).unwrap_or_default();
-    for name in prs::unchecked(&open, &branches, &now) {
-        let own = listed(gh, &job.repo, &["--head", &name, "--state", "open", "--limit", "30"], CHECKS);
-        now.extend(own.unwrap_or_default());
+    let newest = listed(gh, &job.repo, &newest, CHECKS);
+    let unanswered = newest.is_none();
+    let mut now = newest.unwrap_or_default();
+    // One not answered ends it: the list is not held up by each of the rest.
+    let mut failed = prs::unchecked(&open, &branches, &now);
+    while let Some(name) = failed.last() {
+        let args = ["--head", name, "--state", "open", "--limit", "30"];
+        let Some(own) = listed(gh, &job.repo, &args, CHECKS) else { break };
+        now.extend(own);
+        failed.pop();
     }
-    checked
-        .retain(|old| !now.iter().any(|pr| pr.number == old.number) && open.iter().any(|pr| pr.number == old.number));
-    checked.extend(now);
+    let lost = |pr: &Pr| unanswered || pr.head_ref_name.as_ref().is_some_and(|name| failed.contains(name));
+    *checked = prs::checks_kept(checked, now, &open, lost);
     prs::with_checks(&mut open, checked);
     // Each linked worktree's branch, all its pull requests (`prs::nothing_to_merge`): a failed
     // read is none, unknown, never "no pull request".
