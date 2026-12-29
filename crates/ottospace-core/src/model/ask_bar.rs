@@ -43,7 +43,7 @@ pub struct Life {
     pub of: u64,
     /// The pointer is over the card: the time stands still.
     pub paused: bool,
-    /// It then moves to Needs you (a proposal), else it closes.
+    /// It then moves to Needs you (a message or new work), else it closes.
     pub keeps: bool,
 }
 
@@ -459,9 +459,12 @@ fn plainly(words: &str) -> &str {
     words.strip_suffix(" please").unwrap_or(words).trim_end_matches(PAUSE)
 }
 
-/// The app the words bring forward: `bring slack back to the front`, `show me my slack window`.
-fn brought(words: &str) -> Option<&str> {
+/// What the words bring forward, as said, and less what may not be of its name: `show me my slack window`
+/// is `my slack window`, then `slack`.
+fn brought(words: &str) -> Option<[String; 2]> {
     const TO: &[&str] = &[" to the foreground", " to the front", " to front", " forward", " up", " back"];
+    let words = words.to_lowercase();
+    let words = plainly(&words);
     let app = match words.strip_prefix("bring ") {
         Some(rest) => {
             // Before its name or after: "bring back slack".
@@ -473,12 +476,12 @@ fn brought(words: &str) -> Option<&str> {
         }
         None => ["show me ", "show ", "switch to "].iter().find_map(|lead| words.strip_prefix(lead))?,
     };
-    let app = ["my ", "the "].iter().find_map(|its| app.strip_prefix(its)).unwrap_or(app);
-    let app = [" window", " app"].iter().find_map(|kind| app.strip_suffix(kind)).unwrap_or(app).trim();
-    (!app.is_empty()).then_some(app)
+    let bare = ["my ", "the "].iter().find_map(|its| app.strip_prefix(its)).unwrap_or(app);
+    let bare = [" window", " app"].iter().find_map(|kind| bare.strip_suffix(kind)).unwrap_or(bare);
+    Some([app.into(), bare.into()])
 }
 
-/// The words as an intent, if a local match knows them: `open slack on the left`, `bring slack back`,
+/// The words as an intent, if a local match knows them: `open slack on the left`,
 /// `tile slack and zoom`, `put zoom right`, `zoom full`, `undo`. Case and courtesies ignored.
 /// Apps are names as typed; `Model::ask_bar_submit` finds their windows.
 pub(crate) fn intent(words: &str) -> Option<Intent> {
@@ -490,9 +493,6 @@ pub(crate) fn intent(words: &str) -> Option<Intent> {
     if let Some(rest) = words.strip_prefix("open ") {
         let (app, region) = region_at_end(rest.trim());
         return (!app.is_empty()).then(|| Intent::Open { app: app.into(), region });
-    }
-    if let Some(app) = brought(words) {
-        return Some(Intent::Open { app: app.into(), region: None });
     }
     let rest = words.strip_prefix("put ").or_else(|| words.strip_prefix("move ")).unwrap_or(words);
     if let Some(list) = rest.strip_prefix("tile ") {
@@ -1006,7 +1006,7 @@ impl Model {
     }
 
     /// Each tick: a proposal's time to arm starts (`ARM_MS`); a card whose time is up (`life_ms`)
-    /// closes, a proposal kept in a task that needs you. Not while it listens again, nor under
+    /// closes, a message or new work kept in a task that needs you. Not while it listens again, nor under
     /// the pointer.
     pub(super) fn ask_bar_tick(&mut self, now: u64, effects: &mut Vec<Effect>) {
         self.ask_tasks_tick();
@@ -1957,7 +1957,9 @@ impl Model {
         });
         // An ask still waiting: kept, done locally or not at all. One router at a time.
         let mut asked = self.ask_bar.as_mut().and_then(|bar| bar.asked.take());
-        let local = intent(&text);
+        // Brought forward only if it runs: "show me the shortcuts" is ottospace's, not an app to start.
+        let running = || brought(&text)?.into_iter().find(|app| self.app_runs(app));
+        let local = intent(&text).or_else(|| running().map(|app| Intent::Open { app, region: None }));
         let bar = match local.and_then(|intent| self.ask_move(intent, effects)) {
             Some(said) => {
                 if let Some(asked) = &mut asked {
@@ -2087,28 +2089,37 @@ mod tests {
         assert_eq!(intent("put zoom to the right"), place("zoom", Region::Right));
         assert_eq!(intent("Zoom full screen"), place("zoom", Region::Full));
         assert_eq!(intent("undo"), Some(Intent::Undo));
-        for words in [
-            "Hey, can you bring Slack back to the foreground, please?",
-            "bring back slack",
-            "bring my Slack window to the front",
-            "show me Slack.",
-            "switch to slack",
-            "could you open slack?",
-        ] {
-            assert_eq!(intent(words), open("slack", None), "{words}");
-        }
+        assert_eq!(intent("hey, could you open slack, please?"), open("slack", None));
         // Anything else is the dispatcher's.
-        for words in [
-            "what did Sam ask me in Slack?",
-            "open",
-            "tile",
-            "tile zoom and slack left",
-            "bright",
-            "bring slack into the plan",
-            "bring back",
-            "please",
-        ] {
+        for words in ["what did Sam ask me in Slack?", "open", "tile", "tile zoom and slack left", "bright", "please"] {
             assert_eq!(intent(words), None, "{words}");
+        }
+    }
+
+    #[test]
+    fn an_app_that_runs_is_brought_forward_with_no_dispatcher() {
+        let running = |apps: &[&str]| {
+            let mut m = with_task();
+            let installed = |name: &str| crate::settings::Installed { name: name.into(), path: format!("/{name}.app") };
+            let running = apps.iter().map(|name| format!("/{name}.app")).collect();
+            let apps = vec![installed("Shortcuts"), installed("Notes")];
+            m.update(Action::SetInstalled { apps, running }.sent_by(Origin::System));
+            m
+        };
+        for (words, app) in [
+            ("Hey, can you bring ottospace back to the foreground, please?", "ottospace"),
+            ("bring back ottospace", "ottospace"),
+            ("bring my ottospace window to the front", "ottospace"),
+            ("show me ottospace.", "ottospace"),
+            // Its whole name first.
+            ("switch to My Notes", "my notes"),
+        ] {
+            let opened = submit(&mut running(&["ottospace", "My Notes", "Notes"]), words);
+            assert_eq!(opened, [Effect::OpenApp { app: app.into(), front: true }], "{words}");
+        }
+        // Ottospace's own, though an app of the name is installed; and work on a word.
+        for words in ["show me the shortcuts", "bring ottospace into the plan", "bring it back"] {
+            assert!(dispatched(&submit(&mut running(&["ottospace"]), words), words), "{words}");
         }
     }
 

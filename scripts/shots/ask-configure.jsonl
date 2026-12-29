@@ -25,7 +25,6 @@
 {"until":"ask_bar.waiting","is":false}
 {"settle":900}
 {"shot":"brought"}
-{"cmd":"key","keys":"escape","as":"user"}
 {"cmd":"ask_bar","text":"show the dock again"}
 {"until":"ask_bar.keys.send","is":true}
 {"settle":600}

@@ -250,7 +250,7 @@ come first.
    `windows`. A setting is `setting_ask`'s list and a few more (`MORE`), never one that grants, names a
    program or folder, or is private: always a proposal, written on ↵. Windows go the way of the same words
    typed (`desktop_act`), at once: Undo takes them back; an app the words do not name waits, unless
-   it runs and is only brought forward (`Model::app_runs`: a name misheard harms nothing). A command of
+   it runs and is only brought forward (`Model::app_runs`: a name misheard harms nothing; placed too, or a "no" in the words, it waits). A command of
    `QUICK` runs at once, one of `ASKED` (it closes, stops or covers) on ↵, any other never. A toggle that
    stands as asked is said, not toggled. A device's `say` gets none of these. In the background too, what
    waits for ↵ waits in its task. A yes changes the file as it is then, and the card says it saved once the

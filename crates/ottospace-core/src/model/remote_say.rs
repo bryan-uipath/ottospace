@@ -1145,7 +1145,7 @@ fn kept_out(name: &str, words: &str) -> bool {
 }
 
 /// A word that says no.
-fn is_no(word: &str) -> bool {
+pub(super) fn is_no(word: &str) -> bool {
     ["not", "no", "never", "don't", "dont", "without", "except"].contains(&word)
 }
 

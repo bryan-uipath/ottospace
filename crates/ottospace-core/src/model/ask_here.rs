@@ -288,9 +288,10 @@ impl Model {
         let back =
             || super::remote_say::lower_words(whole).iter().any(|w| ["undo", "back", "revert"].contains(&w.as_str()));
         match decision {
-            // Misheard too ("Autospace"): to bring forward what runs harms nothing.
-            Decision::Windows(Intent::Open { app, .. }) => {
-                self.app_runs(app) || super::remote_say::of_words(app, whole)
+            // Misheard too ("Autospace"): to bring forward what runs harms nothing. Placed, it is as moved.
+            Decision::Windows(Intent::Open { app, region }) => {
+                let no = || super::remote_say::lower_words(whole).iter().any(|w| super::remote_say::is_no(w));
+                super::remote_say::of_words(app, whole) || region.is_none() && self.app_runs(app) && !no()
             }
             Decision::Windows(Intent::Place { app, .. }) => named(app),
             Decision::Windows(Intent::Tile { apps }) => apps.iter().all(|app| named(app)),
@@ -593,6 +594,9 @@ mod tests {
         // One that runs comes forward though misheard; one to start waits for a yes, unless named.
         let open = r#"{"do":"windows","act":"open","apps":["Slack"]}"#;
         assert!(asked(&m, "open slack please", open).1 && asked(&m, "bring slag back", open).1);
+        assert!(!asked(&m, "don't bring slag back", open).1);
+        let placed = r#"{"do":"windows","act":"open","apps":["Slack"],"side":"full"}"#;
+        assert!(!asked(&m, "bring slag back", placed).1);
         let zoom = crate::settings::Installed { name: "Zoom".into(), path: "/Applications/Zoom.app".into() };
         let running = vec!["/Applications/ottospace.app".to_string()];
         m.update(Action::SetInstalled { apps: vec![zoom], running }.sent_by(Origin::System));
