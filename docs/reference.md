@@ -1565,7 +1565,8 @@ says so.
   box they are its draft, and in `compose` as any box text is.
   With `pr_threads` on, a pull request's own review threads show in its diff the same way, each with its author and
   `PR #n`: the diff from its base to its pushed head, read with `gh` while it is open and every minute after. One
-  resolved starts folded; one outdated, or on a whole file, is not shown. `]n`, `za` and a click work as on yours; with `pr_post` off, `r` does not;
+  resolved starts folded; one outdated, or on a whole file, is not shown. On a whole stack each of its
+  pull requests' show; one whose line a later one changed is where that was, `changed since in #n`. `]n`, `za` and a click work as on yours; with `pr_post` off, `r` does not;
   `gm` on one again, or `V` then `c`, writes a comment of your own there. Their words are never in the state.
   With `pr_post` on too, `r` answers one, and a new comment on the diff may be for `PR #n` (⇥, or a click on it; the
   default on another's pull request, the agent on your own and on Review's pages). On a whole stack ⇥ goes on through each pull

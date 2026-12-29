@@ -3,7 +3,7 @@
 //! runs git. Design: `docs/ai/review/stacks.md`.
 
 use crate::diff::Sign;
-use crate::pr_threads::{Lines, Side};
+use crate::pr_threads::{Lines, Side, Thread, near};
 use crate::review::{Patch, Row};
 
 /// One step from the stack's base to its top: a pull request's change of the file; `number` none: a change that is
@@ -88,6 +88,15 @@ fn carried(at: u32, from: &[u32], to: &[u32]) -> Option<u32> {
         if to[mid] - mid as u32 <= same { skipped.0 = mid + 1 } else { skipped.1 = mid }
     }
     Some(same + skipped.0 as u32)
+}
+
+/// Where line `at`, one of `from`, was, on the side whose changed lines are `to`: the one in its place there, by its
+/// order, and true; else, none, the next line and false.
+fn instead(at: u32, from: &[u32], to: &[u32]) -> (u32, bool) {
+    let before = (0..at).rev().find(|line| from.binary_search(line).is_err()).unwrap_or(0);
+    let first = carried(before, from, to).unwrap_or(0) + 1;
+    let there = (first..).take_while(|line| to.binary_search(line).is_ok()).count() as u32;
+    (first + (at - before - 1).min(there.saturating_sub(1)), there > 0)
 }
 
 /// Each of `rows`' pull request, of `layers` from the base up: the topmost that adds an added line, the one that
@@ -221,6 +230,63 @@ pub fn rows_of(rows: &[Row], layers: &[Layer], at: usize, lines: Lines) -> Optio
     Some([a.min(b), a.max(b)])
 }
 
+/// Why a thread is drawn beside its line, not on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Off {
+    /// A layer over its own changed the line: that pull request, the topmost; none: commits that are no one's.
+    Changed(Option<u32>),
+    /// The whole stack's diff does not show the line: e.g. its own pull request took away what one under it added.
+    Hidden,
+}
+
+/// The rows of the whole stack's diff for `thread` of layer `at`: its line's, else, never dropped, the row where that
+/// line was, and why. None: outdated on its own pull request, or other text there than was commented on.
+pub fn place(thread: &Thread, rows: &[Row], layers: &[Layer], at: usize) -> Option<([u32; 2], Option<Off>)> {
+    let [first, last] = thread.lines?;
+    if let Some([_, end]) = rows_of(rows, layers, at, [last; 2]) {
+        let same = matches!(&rows[end as usize], Row::Line { text, .. } if thread.quote.as_ref() == Some(text));
+        // GitHub's start may be stale, as in `pr_threads::rows_of`: then its last line alone.
+        let held = |start: &u32| *start <= end && (*start..end).all(|row| near(rows, row as usize));
+        let start = rows_of(rows, layers, at, [first; 2]).map(|[start, _]| start).filter(held);
+        return same.then_some(([start.unwrap_or(end), end], None));
+    }
+    let changed: Vec<Changed> = layers.iter().map(Changed::of).collect();
+    let (side, of) = last;
+    let (mut line, mut off) = (of, Off::Hidden);
+    // Taken away with none in its place: the lines about it are others, whoever changes them.
+    let mut gone = side == Side::Left;
+    // A line its own pull request took away: from where that was.
+    for layer in &changed[if gone { at } else { at + 1 }..] {
+        let (to, there) = match carried(line, &layer.removed, &layer.added) {
+            Some(to) => (to, true),
+            None => {
+                if !gone && (layer.number.is_some() || off == Off::Hidden) {
+                    off = Off::Changed(layer.number);
+                }
+                instead(line, &layer.removed, &layer.added)
+            }
+        };
+        (line, gone) = (to, gone || !there);
+    }
+    let nearest = |line: u32, new: bool| {
+        let by = |(row, on): (usize, &Row)| match on {
+            Row::Line { old, new: now, .. } => Some((if new { *now } else { *old }?.abs_diff(line), row as u32)),
+            Row::Hunk { .. } => None,
+        };
+        rows.iter().enumerate().filter_map(by).min().map(|(_, row)| row)
+    };
+    // A file all taken away has no line now: by the base's.
+    let base = || {
+        let under = &changed[..if side == Side::Left { at } else { at + 1 }];
+        let down = |line, layer: &Changed| {
+            carried(line, &layer.added, &layer.removed).unwrap_or_else(|| instead(line, &layer.added, &layer.removed).0)
+        };
+        nearest(under.iter().rev().fold(of, down), false)
+    };
+    let row = nearest(line, true).or_else(base)?;
+    Some(([row; 2], Some(off)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,6 +300,62 @@ mod tests {
         let rows = parse(whole).rows;
         let owners = owners(&rows, layers);
         rows.iter().zip(owners).filter(|(row, _)| row.changed()).map(|(_, owner)| owner).collect()
+    }
+
+    fn thread(side: Side, line: u32, quote: &str) -> Thread {
+        Thread {
+            id: "T".into(),
+            path: "1.rs".into(),
+            resolved: false,
+            turns: true,
+            lines: Some([(side, line); 2]),
+            said: Vec::new(),
+            more: 0,
+            quote: Some(quote.into()),
+        }
+    }
+
+    #[test]
+    fn a_thread_is_on_its_line_or_where_that_was() {
+        // a b c d › a B x c d › top a B2 x c
+        let one = layer(1, "@@ -2 +2,2 @@\n-b\n+B\n+x\n");
+        let two = layer(2, "@@ -0,0 +1 @@\n+top\n@@ -2 +3 @@\n-B\n+B2\n@@ -5 +5,0 @@\n-d\n");
+        let whole = parse("@@ -1,4 +1,5 @@\n+top\n a\n-b\n+B2\n+x\n c\n-d\n").rows;
+        let (right, left) = (Side::Right, Side::Left);
+        let at =
+            |side, line, quote: &str, at| place(&thread(side, line, quote), &whole, &[one.clone(), two.clone()], at);
+        assert_eq!(at(right, 3, "x", 0), Some(([5, 5], None)), "carried up by #2's line over it");
+        assert_eq!(at(left, 2, "b", 0), Some(([3, 3], None)), "taken away, by the base's line");
+        assert_eq!(at(right, 2, "B", 0), Some(([4, 4], Some(Off::Changed(Some(2))))), "on the line now in its place");
+        assert_eq!(at(right, 5, "d", 0), Some(([7, 7], None)), "taken away above: the whole shows it so");
+        assert_eq!(at(left, 2, "B", 1), Some(([4, 4], Some(Off::Hidden))), "added and taken away in the stack");
+        assert_eq!(at(right, 3, "else", 0), None, "other text there");
+        // Put back as it was by #2: the whole shows neither.
+        let back = layer(2, "@@ -2,2 +2 @@\n-B\n-x\n+b\n@@ -5 +4 @@\n-d\n+D\n");
+        let whole = parse("@@ -1,4 +1,4 @@\n a\n b\n c\n-d\n+D\n").rows;
+        let at = |line, quote: &str| place(&thread(right, line, quote), &whole, &[one.clone(), back.clone()], 0);
+        assert_eq!(at(2, "B"), Some(([2, 2], Some(Off::Changed(Some(2))))));
+        assert_eq!(at(3, "x"), Some(([2, 2], Some(Off::Changed(Some(2))))));
+        // Taken away by #2 with none in its place; #3 changes the line after: not that one's doing.
+        let gone = layer(2, "@@ -3 +2,0 @@\n-x\n");
+        let whole = parse("@@ -1,4 +1,4 @@\n a\n-b\n-c\n+B\n+C\n d\n").rows;
+        let stack = [one.clone(), gone, layer(3, "@@ -3 +3 @@\n-c\n+C\n")];
+        assert_eq!(place(&thread(right, 3, "x"), &whole, &stack, 0), Some(([5, 5], Some(Off::Changed(Some(2))))));
+        // Commits that are no one's over #2's change: still that one's.
+        let mine = Layer { patch: parse("@@ -3 +3 @@\n-B2\n+B3\n"), ..Default::default() };
+        let whole = parse("@@ -1,4 +1,5 @@\n+top\n a\n-b\n+B3\n+x\n c\n-d\n").rows;
+        let stack = [one.clone(), two.clone(), mine];
+        assert_eq!(place(&thread(right, 2, "B"), &whole, &stack, 0), Some(([4, 4], Some(Off::Changed(Some(2))))));
+        // A start GitHub left past its end.
+        let stale = Thread { lines: Some([(right, 4), (right, 3)]), ..thread(right, 3, "x") };
+        assert_eq!(place(&stale, &whole, &stack, 0), Some(([5, 5], None)));
+        // The file taken away: where the base had the line.
+        let all = parse("@@ -1,4 +0,0 @@\n-a\n-b\n-c\n-d\n").rows;
+        let stack = [one.clone(), layer(2, "@@ -1,5 +0,0 @@\n-a\n-B\n-x\n-c\n-d\n")];
+        assert_eq!(place(&thread(right, 2, "B"), &all, &stack, 0), Some(([2, 2], Some(Off::Changed(Some(2))))));
+        // Outdated on its own pull request; a diff with no rows.
+        assert_eq!(place(&Thread { lines: None, ..thread(right, 2, "B") }, &whole, &[one.clone()], 0), None);
+        assert_eq!(place(&thread(right, 2, "B"), &[], &[one.clone(), back], 0), None);
     }
 
     /// `b` edited by #1, again by #2: #2's. What #1 took away is #1's, and a line #2 left alone.

@@ -3150,7 +3150,8 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         let at = g.rng.below(50) as u32;
-        let placed = crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None };
+        let placed =
+            crate::model::pr_comments::Placed { thread: "T".into(), rows: [at, at + 1], lines: None, off: None };
         Action::PrThreadsPlaced { pane: g.file_pane(), placed: vec![placed] }
     },
     |g| {

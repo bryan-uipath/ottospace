@@ -1102,6 +1102,68 @@ pub(super) mod tests {
         assert_eq!((picked(&m).whole, picked(&m).pr), (false, Some(686)));
     }
 
+    /// The whole stack shows each pull request's threads, one of a file since renamed too; an answer is its own's.
+    #[test]
+    fn the_whole_stack_has_every_pull_requests_threads() {
+        use crate::layers::Off;
+        use crate::model::pr_comments::{Placed, tests::thread};
+        use crate::pr_threads::Thread;
+        let (mut m, id) = diffed();
+        for pr in m.prs.iter_mut().flat_map(|(_, open, _)| open) {
+            pr.url = Some(format!("https://github.com/o/app/pull/{}", pr.number));
+        }
+        keys(&mut m, &["g", "a"]);
+        answer(&mut m, "origin/main", &["a.rs"]);
+        let (root, stack) = m.stack_asks(false).pop().unwrap();
+        let seen = Action::StackSeen { root, stack, missing: Vec::new(), refs: Vec::new(), behind: vec![1] };
+        m.update(seen.sent_by(Origin::System));
+        let read = crate::viewer::Read::Diff {
+            rows: 40,
+            hunks: vec![0],
+            ends: vec![],
+            added: 3,
+            removed: 1,
+            cut: false,
+            gone: false,
+            folds: vec![],
+            moved: vec![],
+        };
+        m.update(Action::ViewerRead { pane: id, path: "/code/app/a.rs".into(), read }.sent_by(Origin::System));
+        // Out of step: nothing is posted from here, its threads show.
+        assert_eq!(m.viewer_prs(id), []);
+        for of in m.prs_viewed() {
+            let named = of.number.to_string();
+            let of_it = Thread { path: "old.rs".into(), ..thread(&named, false, &["why?"]) };
+            let threads = if of.number < 685 { vec![of_it] } else { Vec::new() };
+            let read = Action::SetPrThreads { of, threads, mine: false, brief: String::new() };
+            let said = m.update(read.sent_by(Origin::System));
+            assert!(said.contains(&Effect::CommentsAnchor { pane: id }), "{said:?}");
+        }
+        let off = Some(Off::Changed(Some(684)));
+        let place = |n: &str, row, off| Placed { thread: n.into(), rows: [row; 2], lines: None, off };
+        let placed = vec![place("683", 4, off), place("684", 4, None), place("gone", 5, None)];
+        m.update(Action::PrThreadsPlaced { pane: id, placed }.sent_by(Origin::System));
+        let on = |m: &Model| -> Vec<_> {
+            let all = m.viewer_comments(id).into_iter().filter_map(|c| c.github.as_ref());
+            all.map(|on| (on.of.number, on.off)).collect()
+        };
+        assert_eq!(on(&m), [(683, off), (684, None)]);
+        let first = m.viewer_comments(id)[0].id;
+        m.reply_keep(first, "so");
+        let reply = &m.pr_replies[0];
+        assert_eq!((reply.of.number, reply.path.as_str()), (683, "old.rs"), "as GitHub has it");
+        // From another diff of it, as `ga` leaves them: the same threads, once each, folded as they were.
+        let ids = |m: &Model| m.diff_comments.iter().map(|c| (c.id, c.folded)).collect::<Vec<_>>();
+        for c in &mut m.diff_comments {
+            (c.base, c.folded) = (Some("origin/store".into()), true);
+        }
+        let had = ids(&m);
+        assert_eq!(on(&m), []);
+        let placed = vec![place("683", 4, off), place("684", 4, None)];
+        m.update(Action::PrThreadsPlaced { pane: id, placed }.sent_by(Origin::System));
+        assert_eq!((on(&m), ids(&m)), (vec![(683, off), (684, None)], had));
+    }
+
     /// On the whole stack a comment is for the last pull request that changed its line, another by ⇥, kept or not;
     /// each goes with its own review.
     #[test]
