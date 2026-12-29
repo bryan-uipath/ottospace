@@ -18386,6 +18386,13 @@ fn the_conversation_page_draws_its_groups_and_the_users_click_opens_one() {
     otto.click(at(heads[0].1, 0.3, 0.5), 1);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(page(&otto)["rows"]["open"], 1);
+    // What the runner did (its permission check) is a row apart from the groups, its own click's.
+    let activity = |o: &Otto| (page(o)["rows"]["activity"].clone(), page(o)["rows"]["activity_open"].clone());
+    assert_eq!(activity(&otto), (json!(1), json!(0)));
+    let row = otto.wait_for("its head", |o| drawn_by_id(o, "chat-activity:1:").pop());
+    otto.user_click(at(row.1, 0.1, 0.5));
+    otto.wait_for("its kinds", |o| (activity(o) == (json!(1), json!(1))).then_some(()));
+    assert_eq!(page(&otto)["rows"]["open"], 1);
     let said = otto.call(json!({"cmd": "state"}))["drawer"]["page"].to_string();
     for word in ["git", "redirect", "Show changes", "auth.rs"] {
         assert!(!said.contains(word), "{word}: {said}");
@@ -21282,9 +21289,6 @@ fn the_page_draws_notes_unknown_output_and_a_divider_and_its_stop_and_jump_to_la
     lines.push(
         r#"{"type":"system","subtype":"made_up_kind","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#.into(),
     );
-    lines.push(
-        r#"{"type":"system","subtype":"vcs_state_changed","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003"}"#.into(),
-    );
     lines.push(long_turn(12));
     let resume = r#"{"type":"system","subtype":"hook_started","hook_name":"SessionStart:resume","session_id":"s"}"#;
     let finish = finish_fixtures();
@@ -21317,13 +21321,6 @@ fn the_page_draws_notes_unknown_output_and_a_divider_and_its_stop_and_jump_to_la
     for field in [r#""level":"WARN""#, r#""kind":"system.made_up_kind""#, r#""task":1"#] {
         assert!(logged.contains(field), "{field}: {logged}");
     }
-
-    // What the runner did: one row, closed; a click opens it.
-    assert_eq!((&drawn["rows"]["activity"], &drawn["rows"]["activity_open"]), (&json!(1), &json!(0)), "{drawn}");
-    let heads = drawn_by_id(&otto, "chat-group:1:");
-    let row = heads.into_iter().max_by(|a, b| a.1[1].total_cmp(&b.1[1])).expect("the lowest head");
-    otto.user_click(at(row.1, 0.1, 0.5));
-    otto.wait_for("its kinds", |o| (page(o)["rows"]["activity_open"] == 1).then_some(()));
 
     // At the foot: no Jump to latest. Scrolled up: it shows over the stream, nothing moves.
     std::thread::sleep(Duration::from_millis(600));
