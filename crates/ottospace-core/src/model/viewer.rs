@@ -1248,6 +1248,7 @@ impl Model {
 
     /// Diff `pane`'s page: the file as it was (`before`), or as it is.
     pub(super) fn diff_side(&mut self, pane: PaneId, before: bool) {
+        self.hover_leaves(pane);
         if let Some(view) = self.viewers.get_mut(&pane).filter(|view| matches!(view.read, Read::Diff { .. })) {
             (view.side, view.before) = (Some(before), before);
         }

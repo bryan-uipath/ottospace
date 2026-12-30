@@ -2307,11 +2307,7 @@ impl Workspace {
 
     /// The line of its file, from 0, that row `row` of diff `id` is; none: a line removed, or no line.
     pub(crate) fn diff_line(&self, id: PaneId, row: u32) -> Option<u32> {
-        let Body::Diff(patch, _) = &self.viewers.get(&id)?.body else { return None };
-        match patch.rows.get(row as usize)? {
-            review::Row::Line { new, .. } => new.and_then(|line| line.checked_sub(1)),
-            review::Row::Hunk { .. } => None,
-        }
+        page_line(&self.viewers.get(&id)?.body, row, false)?.checked_sub(1)
     }
 
     /// ⌘-click in viewer `id`: to where that word is defined, if a server may be asked.

@@ -62,6 +62,7 @@ impl Model {
         let was = self.buffers.insert(file, Doc::new(&text, None));
         if was.is_some_and(|was| was.buffer.text() != text) {
             self.hover_leaves(pane);
+            self.after_stale(pane);
         }
     }
 

@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::completion::{Offer, Word};
+use super::rail_review::RAIL;
 use super::{Effect, Kind, Mode, Model, Origin, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::Stamp;
@@ -25,7 +26,7 @@ const IDLE_MS: u64 = 5 * 60 * 1000;
 /// One action (`Action::Language`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
-    /// ⌘Y, vim's `K`: what the word at the caret is. Again: closed.
+    /// ⌘Y, vim's `gh` and `K`: what the word at the caret is. Again: closed.
     Hover,
     /// F12, vim's `gd`, a ⌘-click: the caret to where the word at it is defined.
     Definition,
@@ -51,9 +52,10 @@ pub enum Step {
         file: String,
         place: Option<Place>,
     },
-    /// `file` as it is now, as `Effect::LanguageRead` asked; none: not to be read. `line`: where in it, from 0, the
-    /// diff's row asked with it is; none: it is not there (a removed line).
+    /// `file` as it is now, as `Effect::LanguageRead` number `read` asked; none: not to be read. `line`: where in it,
+    /// from 0, the diff's row asked with it is; none: a removed line.
     Read {
+        read: u64,
         file: String,
         text: Option<String>,
         line: Option<u32>,
@@ -200,8 +202,9 @@ pub struct Hover {
     pub ask: u64,
     pub file: String,
     at: At,
-    /// In a diff: the row it is of.
-    row: Option<Row>,
+    /// Of a diff's row: found in the file as it is now by read `ask`, then at `now`.
+    diff: bool,
+    now: Option<usize>,
     /// A completion's.
     pub(super) word: Option<Word>,
     /// The offer the user moved to, by its number.
@@ -211,30 +214,14 @@ pub struct Hover {
 impl Hover {
     /// Where in its file it is of: the caret, or in a diff its place in the file as it is now.
     pub fn byte(&self) -> usize {
-        self.row.as_ref().and_then(|row| row.byte).unwrap_or(self.at.1)
+        self.now.unwrap_or(self.at.1)
     }
 }
 
-/// A diff's row, as it says its line, and the caret's byte in it.
-#[derive(Clone, Debug, PartialEq)]
-struct Row {
-    said: String,
-    column: usize,
-    /// That byte in the file, once read.
-    byte: Option<usize>,
-}
-
-/// The byte `column` of line `line` of `text`, if that line still is `said`.
-fn byte_in(text: &str, line: u32, said: &str, column: usize) -> Option<usize> {
-    let line = text.split_inclusive('\n').nth(line as usize)?;
-    let start = line.as_ptr() as usize - text.as_ptr() as usize;
-    let plain = |line: &str| line.trim_end_matches(['\n', '\r']).len();
-    let same = line[..plain(line)] == said[..plain(said)];
-    (same && said.is_char_boundary(column)).then(|| start + column.min(plain(line)))
-}
-
-/// Said of a diff's row that is not in the file as it is now.
-const PAST: &str = "This line is not in the file any more.";
+/// Said of a diff's removed row.
+const REMOVED: &str = "This line is removed: only the file as it is now is read.";
+/// Of one the file does not say there now.
+const MOVED: &str = "This line has moved or changed since.";
 /// Of a diff's page of the file as it was.
 const BEFORE: &str = "This is the file as it was. gb shows it as it is now.";
 /// Of a change to a commit that is not checked out.
@@ -278,11 +265,17 @@ pub struct Wanted {
     pub files: BTreeMap<String, Revision>,
 }
 
+/// A file no editor has open, but a diff.
 #[derive(Debug, Default)]
 struct After {
-    text: Option<String>,
+    /// As last read; none: not yet, or not to be.
+    buffer: Option<Buffer>,
     /// Counts its texts.
     version: u64,
+    /// The read it is of.
+    read: u64,
+    /// It is as its diff shows it: else it is to be read again.
+    fresh: bool,
 }
 
 #[derive(Debug, Default)]
@@ -302,7 +295,7 @@ pub(crate) struct Language {
     entered: Option<PaneId>,
     pub(super) hover: Option<Hover>,
     asks: u64,
-    /// The files open in a diff alone, as they are now; no text: being read, or not to be.
+    /// The files open in a diff alone.
     afters: BTreeMap<String, After>,
     came: Vec<Came>,
     /// A place gone to, in a viewer that may not have read its file yet.
@@ -353,22 +346,18 @@ impl Model {
 
     /// The file a diff in viewer `pane` is of, if a server may read its lines: TypeScript, checked out.
     fn diff_file(&self, pane: PaneId) -> Option<String> {
-        let view = self.viewer(pane).filter(|view| view.diff && view.caret.is_some())?;
-        let base = view.base.as_ref();
-        if base.is_some_and(|base| base.is_brief() || base.base == crate::review::ARMED || base.head.is_some()) {
-            return None;
-        }
-        self.diff_path(pane).filter(|path| typescript(path))
+        let shown = pane != RAIL || self.rail_open().is_some();
+        self.viewer(pane).filter(|view| shown && view.diff && view.caret.is_some())?;
+        self.file_path(pane).filter(|path| typescript(path) && !self.diff_away(pane))
     }
 
-    fn diff_path(&self, pane: PaneId) -> Option<String> {
-        if pane == super::rail_review::RAIL {
-            return self.rail_path();
-        }
-        match &self.pane(pane)?.kind {
-            Kind::File { path } => Some(path.clone()),
-            _ => None,
-        }
+    /// Diff `pane` is of a commit that is not checked out: a pull request's, not one picked of the branch's own.
+    fn diff_away(&self, pane: PaneId) -> bool {
+        let own = || {
+            let change = self.rail_commit().and_then(|_| self.city_change(super::city::At::Rail));
+            pane == RAIL && change.is_some_and(|change| change.head.is_none())
+        };
+        self.viewer(pane).and_then(|view| view.base.as_ref()).is_some_and(|base| base.head.is_some()) && !own()
     }
 
     /// The file of viewer `pane` a server reads: the one typed into, or a diff's as it is now.
@@ -378,9 +367,7 @@ impl Model {
 
     /// What `key` in the focused editor or diff asks of a server, or of the hover on show.
     pub(super) fn language_key(&self, key: &str) -> Option<Step> {
-        let types = self.keyboard_editor();
-        let diff = |pane: &PaneId| self.viewer(*pane).is_some_and(|view| view.diff && view.caret.is_some());
-        let pane = types.or_else(|| self.keyboard_viewer().filter(diff))?;
+        let pane = self.keyboard_viewer().filter(|pane| self.viewer(*pane).is_some_and(|view| view.caret.is_some()))?;
         if !self.features.on(Feature::Language) || pane == super::editor::DRAFT {
             return None;
         }
@@ -395,7 +382,7 @@ impl Model {
         match (key, &self.language.hover) {
             ("ctrl-space" | "alt-escape", _) if self.completes(pane) => Some(Step::Complete),
             ("cmd-y", _) => Some(Step::Hover),
-            ("f12", _) if types.is_some() => Some(Step::Definition),
+            ("f12", _) if self.keyboard_editor().is_some() => Some(Step::Definition),
             ("escape", Some(_)) => Some(Step::Close),
             ("enter", Some(Hover { shows: Shows::Trust { .. }, .. })) => Some(Step::TurnOn),
             _ => None,
@@ -429,7 +416,7 @@ impl Model {
             Step::Placed { file, place } => {
                 self.language.places.entry(file).and_modify(|known| *known = Some(place));
             }
-            Step::Read { file, text, line } => self.after_read(file, text, line),
+            Step::Read { read, file, text, line } => self.after_read(read, file, text, line),
             Step::Ended { repo, why } => {
                 let Language { servers, ended, places, hover, .. } = &mut self.language;
                 let Some(at) = servers.iter().position(|server| server.repo == repo) else { return };
@@ -636,50 +623,71 @@ impl Model {
     fn hover_ask(&mut self, want: Want, effects: &mut Vec<Effect>) {
         let completes = want == Want::Completion;
         let Some(pane) = self.keyboard_viewer().filter(|pane| !completes || self.completes(*pane)) else { return };
-        let Some(view) = self.viewer(pane) else { return };
-        let (types, diff) = (view.types(), view.diff && want == Want::Hover);
-        if !types && !diff {
+        let (diff, before) = self.viewer(pane).map_or((false, false), |view| (view.diff, view.before));
+        if diff && want != Want::Hover {
             return;
         }
         let clear = self.viewer_clear(pane);
         let Some((view, doc)) = self.view_doc(pane) else { return };
         let top = view.follow_caret(&doc.buffer, clear);
         effects.extend(top.map(|top| Effect::ViewerScroll { pane, top }));
-        let file = if diff { self.diff_path(pane) } else { self.viewer(pane).and_then(|view| view.file.clone()) };
+        let file = if diff { self.file_path(pane) } else { self.viewer(pane).and_then(|view| view.file.clone()) };
         let Some((at, file)) = self.hover_at(pane).zip(file) else { return };
-        let before = diff && self.viewer(pane).is_some_and(|view| view.before);
         let shows = match &self.language.typescript {
             _ if !typescript(&file) => Shows::Unread,
-            _ if diff && self.diff_file(pane).is_none() => Shows::Past(ELSEWHERE),
+            _ if diff && self.diff_away(pane) => Shows::Past(ELSEWHERE),
             _ if before => Shows::Past(BEFORE),
             None => Shows::Setup,
             Some(_) => Shows::Placing,
         };
         // A diff's row is found in the file as it is now, read anew each time.
-        let row = self.doc(pane).filter(|_| diff && shows == Shows::Placing).map(|doc| {
-            let line = doc.buffer.line_of(at.1);
-            effects.push(Effect::LanguageRead { file: file.clone(), row: Some((pane, line as u32)) });
-            Row { said: doc.buffer.line(line).into(), column: at.1 - doc.buffer.line_start(line), byte: None }
-        });
+        let row = self.doc(pane).filter(|_| diff && shows == Shows::Placing).map(|doc| doc.buffer.line_of(at.1));
+        let ask = if let Some(row) = row { self.after_ask(file.clone(), Some((pane, row as u32)), effects) } else { 0 };
         let word = self.word_at(pane).filter(|_| completes);
-        self.language.hover = Some(Hover { pane, want, shows, ask: 0, file, at, row, word, moved: None });
+        self.language.hover = Some(Hover { pane, want, shows, ask, file, at, diff, now: None, word, moved: None });
+    }
+
+    /// Asks for `file` as it is now, and where diff row `row` is in it; the read's number.
+    fn after_ask(&mut self, file: String, row: Option<(PaneId, u32)>, effects: &mut Vec<Effect>) -> u64 {
+        self.language.asks += 1;
+        effects.push(Effect::LanguageRead { read: self.language.asks, file, row });
+        self.language.asks
     }
 
     /// `file` as it is now, and where the row asked about is in it: in its editor's text, unsaved too, if one is open.
-    fn after_read(&mut self, file: String, text: Option<String>, line: Option<u32>) {
-        if let Some(after) = self.language.afters.get_mut(&file).filter(|after| after.text != text) {
-            (after.text, after.version) = (text.clone(), after.version + 1);
+    fn after_read(&mut self, read: u64, file: String, text: Option<String>, line: Option<u32>) {
+        let after = self.language.afters.entry(file.clone()).or_default();
+        // Not one that comes after a later one's.
+        if read >= after.read {
+            after.read = read;
+            if after.buffer.as_ref().map(Buffer::text) != text.as_deref() {
+                (after.buffer, after.version) = (text.as_deref().map(Buffer::new), after.version + 1);
+            }
         }
-        let now = self.buffers.get(&file).map(|doc| doc.buffer.text()).or(text.as_deref());
-        let hover = self.language.hover.as_mut().filter(|hover| hover.file == file && hover.shows == Shows::Placing);
-        let Some((shows, row)) = hover.and_then(|hover| Some((&mut hover.shows, hover.row.as_mut()?))) else { return };
-        match line.zip(now).and_then(|(line, now)| byte_in(now, line, &row.said, row.column)) {
-            Some(byte) => row.byte = Some(byte),
-            None => *shows = Shows::Past(PAST),
+        let asked = |hover: &&Hover| hover.diff && hover.ask == read && hover.shows == Shows::Placing;
+        let Some(hover) = self.language.hover.as_ref().filter(asked) else { return };
+        let found = self.doc(hover.pane).zip(line).and_then(|(diff, line)| {
+            let (row, line) = (diff.buffer.line_of(hover.at.1), line as usize);
+            let now = self.language_buffer(&file)?;
+            let same = line < now.lines() && now.line(line) == diff.buffer.line(row);
+            same.then(|| now.line_start(line) + hover.at.1 - diff.buffer.line_start(row))
+        });
+        let Some(hover) = self.language.hover.as_mut() else { return };
+        match found {
+            Some(_) => hover.now = found,
+            None => hover.shows = Shows::Past(if line.is_none() { REMOVED } else { MOVED }),
         }
     }
 
-    /// Diff `pane` has other rows: the hover was of those before.
+    /// Diff `pane` has other rows: its file may have another text.
+    pub(super) fn after_stale(&mut self, pane: PaneId) {
+        let file = self.diff_file(pane);
+        if let Some(after) = file.and_then(|file| self.language.afters.get_mut(&file)) {
+            after.fresh = false;
+        }
+    }
+
+    /// Diff `pane` has other rows, or its other page: the hover was of those before.
     pub(super) fn hover_leaves(&mut self, pane: PaneId) {
         self.language.hover.take_if(|hover| hover.pane == pane);
     }
@@ -701,9 +709,7 @@ impl Model {
         let keyboard = self.keyboard_viewer();
         // Under the sneak labels it stays: two of them are its question's.
         let sneaks = self.mode() == Mode::Sneak;
-        let keys = |pane: PaneId| {
-            keyboard == Some(pane) || sneaks && (self.focused == Some(pane) || pane == super::rail_review::RAIL)
-        };
+        let keys = |pane: PaneId| keyboard == Some(pane) || sneaks && (self.focused == Some(pane) || pane == RAIL);
         let stays = |hover: &Hover| {
             let now = self.hover_at(hover.pane).filter(|_| keys(hover.pane))?;
             // Typed on, not moved within the word, nor the file read again.
@@ -717,11 +723,8 @@ impl Model {
         }
         // With no server to run nothing is looked up.
         let named = self.language.typescript.is_some();
-        let mut open: BTreeSet<String> =
-            self.viewers.values().filter(|_| named).filter_map(read).map(str::to_string).collect();
-        let diffs = self.viewers.keys().filter(|_| named).filter_map(|pane| self.diff_file(*pane));
-        let diffs: BTreeSet<String> = diffs.filter(|file| !open.contains(file)).collect();
-        open.extend(diffs.iter().cloned());
+        let open: BTreeSet<String> =
+            self.viewers.keys().filter(|_| named).filter_map(|pane| self.language_file(*pane)).collect();
         self.language.places.retain(|file, _| open.contains(file));
         for file in &open {
             if !self.language.places.contains_key(file) {
@@ -730,11 +733,15 @@ impl Model {
             }
         }
         // One a diff alone shows is read, for its server to have it open.
-        self.language.afters.retain(|file, _| diffs.contains(file));
-        for file in diffs {
-            if self.language.on(&file).is_some() && !self.language.afters.contains_key(&file) {
-                self.language.afters.insert(file.clone(), After::default());
-                effects.push(Effect::LanguageRead { file, row: None });
+        let Self { buffers, language, .. } = self;
+        language.afters.retain(|file, _| open.contains(file) && !buffers.contains_key(file));
+        for file in &open {
+            if self.buffers.contains_key(file) || self.language.on(file).is_none() {
+                continue;
+            }
+            let after = self.language.afters.entry(file.clone()).or_default();
+            if !std::mem::replace(&mut after.fresh, true) {
+                self.after_ask(file.clone(), None, effects);
             }
         }
         if origin == Origin::User {
@@ -775,7 +782,7 @@ impl Model {
         let Language { servers, ended, places, repos, hover: on_show, asks, .. } = &mut self.language;
         let Some(hover) = on_show else { return };
         let Some(Some(place)) = places.get(&hover.file) else { return };
-        if hover.shows == Shows::Placing && hover.row.as_ref().is_some_and(|row| row.byte.is_none()) {
+        if hover.diff && hover.now.is_none() {
             return;
         }
         let served = |repo: &String| servers.iter().any(|server| server.repo == *repo);
@@ -813,7 +820,7 @@ impl Model {
         let Some(program) = &self.language.typescript else { return Vec::new() };
         let wanted = self.language.servers.iter().map(|server| {
             let (mut folders, mut files) = (BTreeSet::new(), BTreeMap::new());
-            let afters = self.language.afters.iter().filter(|(_, after)| after.text.is_some());
+            let afters = self.language.afters.iter().filter(|(_, after)| after.buffer.is_some());
             let afters = afters.map(|(file, after)| (file, (None, after.version)));
             // The editor's text over the file's.
             for (file, revision) in afters.chain(self.buffers.iter().map(|(file, doc)| (file, doc.revision()))) {
@@ -834,8 +841,12 @@ impl Model {
 
     /// An open file's text, saved or not; one a diff alone shows, as it was read.
     pub fn language_text(&self, file: &str) -> Option<&str> {
-        let after = || self.language.afters.get(file)?.text.as_deref();
-        self.buffers.get(file).map(|doc| doc.buffer.text()).or_else(after)
+        self.language_buffer(file).map(Buffer::text)
+    }
+
+    fn language_buffer(&self, file: &str) -> Option<&Buffer> {
+        let after = || self.language.afters.get(file)?.buffer.as_ref();
+        self.buffers.get(file).map(|doc| &doc.buffer).or_else(after)
     }
 }
 
@@ -1151,16 +1162,23 @@ mod tests {
 
     /// The shell's answer to a `LanguageRead`.
     fn after(m: &mut Model, text: &str, line: Option<u32>) -> Vec<Effect> {
-        step(m, Step::Read { file: DIFFED.into(), text: Some(text.into()), line }, Origin::System)
+        answers(m, Some(text), line)
+    }
+
+    fn answers(m: &mut Model, text: Option<&str>, line: Option<u32>) -> Vec<Effect> {
+        let (read, text) = (m.language.asks, text.map(str::to_string));
+        step(m, Step::Read { read, file: DIFFED.into(), text, line }, Origin::System)
     }
 
     #[test]
     fn a_diffs_word_is_explained_as_the_file_is_now() {
         let mut m = with(&[APP]);
         let pane = diffed(&mut m);
-        let read = |row| Effect::LanguageRead { file: DIFFED.into(), row };
+        let read = |effects: &[Effect], row| {
+            effects.iter().any(|effect| matches!(effect, Effect::LanguageRead { row: of, .. } if *of == row))
+        };
         let effects = placed(&mut m, DIFFED, APP, APP);
-        assert!(effects.contains(&read(None)), "for its server to have it open: {effects:?}");
+        assert!(read(&effects, None), "for its server to have it open: {effects:?}");
         assert_eq!((repos(&m), m.language_wanted()[0].files.len()), (vec![APP.to_string()], 0));
         after(&mut m, "// new\nlet a\nlet b\n", None);
         assert_eq!(m.language_text(DIFFED), Some("// new\nlet a\nlet b\n"));
@@ -1169,7 +1187,7 @@ mod tests {
         // vim's `gh`, `K` and ⌘Y, on the line in the place of the one removed.
         for keys in [&["j", "w", "g", "h"][..], &["K"], &["cmd-y"]] {
             let effects: Vec<Effect> = keys.iter().flat_map(|name| key(&mut m, name, Origin::User)).collect();
-            assert!(effects.contains(&read(Some((pane, 2)))), "{keys:?}: {effects:?}");
+            assert!(read(&effects, Some((pane, 2))), "{keys:?}: {effects:?}");
             let asked = after(&mut m, "// new\r\nlet a\r\nlet b\r\n", Some(2));
             let at = |effect: &Effect| matches!(effect, Effect::LanguageAsk { file, byte: 19, .. } if file == DIFFED);
             assert!(asked.iter().any(at), "{keys:?}: {asked:?}");
@@ -1199,23 +1217,55 @@ mod tests {
         // Removed; another line there now; past its end; gone.
         for (text, line) in [(Some(now), None), (Some(now), Some(1)), (Some(now), Some(7)), (None, Some(0))] {
             key(&mut m, "cmd-y", Origin::User);
-            let text = text.map(str::to_string);
-            let effects = step(&mut m, Step::Read { file: DIFFED.into(), text, line }, Origin::System);
+            let effects = answers(&mut m, text, line);
             assert!(!effects.iter().any(|effect| matches!(effect, Effect::LanguageAsk { .. })), "{line:?}");
-            assert_eq!(shows(&m), Some(&Shows::Past(PAST)), "{line:?}");
+            let why = if line.is_none() { REMOVED } else { MOVED };
+            assert_eq!(shows(&m), Some(&Shows::Past(why)), "{line:?}");
             key(&mut m, "escape", Origin::User);
         }
         // Its page as it was.
-        key(&mut m, "g", Origin::User);
-        key(&mut m, "b", Origin::User);
-        key(&mut m, "cmd-y", Origin::User);
+        for name in ["g", "b", "cmd-y"] {
+            key(&mut m, name, Origin::User);
+        }
         assert_eq!(shows(&m), Some(&Shows::Past(BEFORE)));
+        for name in ["g", "b"] {
+            key(&mut m, name, Origin::User);
+        }
+        assert_eq!(shows(&m), None, "not said of its other page");
         // A change that ends at a commit not checked out.
         let base = crate::review::Base { root: APP.into(), head: Some("a".repeat(40)), ..Default::default() };
         m.viewers.get_mut(&pane).unwrap().base = Some(base);
         key(&mut m, "escape", Origin::User);
         key(&mut m, "cmd-y", Origin::User);
         assert_eq!((shows(&m), m.language_status()), (Some(&Shows::Past(ELSEWHERE)), None));
+    }
+
+    #[test]
+    fn a_diffs_hover_takes_its_own_read_alone_and_its_file_is_read_again_with_its_rows() {
+        let mut m = with(&[APP]);
+        let pane = diffed(&mut m);
+        let reads = |effects: &[Effect]| -> Vec<u64> {
+            let read = |effect: &Effect| match effect {
+                Effect::LanguageRead { read, .. } => Some(*read),
+                _ => None,
+            };
+            effects.iter().filter_map(read).collect()
+        };
+        let first = reads(&placed(&mut m, DIFFED, APP, APP))[0];
+        key(&mut m, "k", Origin::User);
+        let asked = reads(&key(&mut m, "cmd-y", Origin::User))[0];
+        let answer = |m: &mut Model, read, text: &str, line| {
+            step(m, Step::Read { read, file: DIFFED.into(), text: Some(text.into()), line }, Origin::System);
+        };
+        answer(&mut m, first, "old", None);
+        assert_eq!(shows(&m), Some(&Shows::Placing), "the file's own first read");
+        answer(&mut m, asked, "let a\nlet b\n", Some(0));
+        assert_eq!(shows(&m), Some(&Shows::Waiting));
+        answer(&mut m, first, "old", None);
+        assert_eq!(m.language_text(DIFFED), Some("let a\nlet b\n"), "one that comes late");
+        let (path, file, text) = (DIFFED.to_string(), DIFFED.into(), "let a\nlet old\nlet c".into());
+        let rows = Action::ViewerText { pane, path, file, text, stamp: None };
+        assert_eq!(reads(&m.update(rows.sent_by(Origin::System))).len(), 1);
     }
 
     #[test]
@@ -1231,15 +1281,16 @@ mod tests {
         assert_eq!((shows(&m), repos(&m).len()), (Some(&Shows::Trust { repo: APP.into() }), 0), "a client's");
         let effects = key(&mut m, "enter", Origin::User);
         assert!(effects.iter().any(|effect| matches!(effect, Effect::LanguageAsk { byte: 0, .. })), "{effects:?}");
+        assert_eq!(m.language_text(DIFFED), Some("let a\nlet b\n"), "the shell drops a question of no text");
         // Typed in beside, not saved: the first line is another there.
-        let (editor, _) = open(&mut m, DIFFED);
+        open(&mut m, DIFFED);
         typed(&mut m, "x");
         let typed = m.language_text(DIFFED).unwrap().to_string();
         assert!(typed.starts_with("xlet a"), "{typed}");
         m.update(Action::Focus { pane });
         key(&mut m, "cmd-y", Origin::User);
         after(&mut m, "let a\nlet b\n", Some(0));
-        assert_eq!((shows(&m), m.language_text(DIFFED)), (Some(&Shows::Past(PAST)), Some(typed.as_str())));
+        assert_eq!((shows(&m), m.language_text(DIFFED)), (Some(&Shows::Past(MOVED)), Some(typed.as_str())));
     }
 
     #[test]

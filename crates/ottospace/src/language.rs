@@ -179,12 +179,12 @@ impl Workspace {
                     ottospace_mac::wake::post();
                 });
             }
-            Effect::LanguageRead { file, row } => {
+            Effect::LanguageRead { read, file, row } => {
                 let line = row.and_then(|(pane, row)| self.diff_line(pane, row));
-                let (file, tx) = (file.clone(), self.languages.placed.0.clone());
+                let (read, file, tx) = (*read, file.clone(), self.languages.placed.0.clone());
                 std::thread::spawn(move || {
                     let text = crate::viewer::text_of(&file);
-                    let _ = tx.send(Step::Read { file, text, line });
+                    let _ = tx.send(Step::Read { read, file, text, line });
                     ottospace_mac::wake::post();
                 });
             }

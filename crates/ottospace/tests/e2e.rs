@@ -34190,8 +34190,8 @@ fn a_word_is_explained_by_the_users_language_server() {
     });
 }
 
-/// `gh` in a diff (`language`) says what a word is, of the file as it is now: in a pane, and in the code view. Not
-/// on a removed line.
+/// `gh` in a diff (`language`) says what a word is, of the file as it is now: in a pane, and in the code view, a
+/// commit's too. Not on a removed line. The server is turned on from there.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn a_diffs_word_is_explained_as_the_file_is_now() {
@@ -34200,16 +34200,20 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     let repo = root.join("harbour");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);
-    std::fs::write(repo.join("tides.ts"), "tide;\nboat;\ntide;\n").unwrap();
-    git(&repo, &["add", "-A"]);
-    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+    let commit = |text: &str| {
+        std::fs::write(repo.join("tides.ts"), text).unwrap();
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+    };
+    commit("tide;\n");
+    git(&repo, &["checkout", "-q", "-b", "feature"]);
+    commit("tide;\nboat;\ntide;\n");
     std::fs::write(repo.join("tides.ts"), "tide;\nharbour;\ntide;\n").unwrap();
-    let repo = repo.canonicalize().unwrap();
+    let repo = &repo.canonicalize().unwrap();
     let settings = json!({
         "restore_layout": false,
         "repos": [repo],
         "editor": {"language_servers": {"typescript": tsc}},
-        "language_repos": [repo],
     });
     let home = user_folder("language-diff", &settings.to_string());
     let env = [
@@ -34248,6 +34252,8 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     until("no such line", &past);
     otto.user_key("escape");
     otto.user_key("j g h");
+    until("the question", &|s| s["language"]["hover"]["trust"] == json!(repo));
+    otto.user_key("enter");
     says("const harbour");
     assert_eq!(
         until("ready", &|s| s["status_bar"]["language"]["state"] == "ready")["status_bar"]["language"]["text"],
@@ -34268,6 +34274,12 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     until("its diff", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["drawn"] == true);
     otto.user_key("g g g h");
     says("const sail");
+    // The branch's own commit: its last line is in the file still, at the same place.
+    otto.user_key("] k");
+    until("the commit's", &|s| !s["rail_review"]["commit"].is_null() && s["rail_review"]["drawn"] == true);
+    std::fs::write(repo.join("tides.ts"), "tide;\nboat;\ntide;\n").unwrap();
+    otto.user_key("j g h");
+    says("const boat");
 }
 
 /// A word's definition (`language`): ⌘-click and F12 go to it, in a file not open yet too, the caret on it and

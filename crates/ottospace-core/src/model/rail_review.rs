@@ -422,11 +422,6 @@ impl Model {
         self.rail_open().and_then(|open| Some((open.path.as_str(), self.viewer(RAIL)?)))
     }
 
-    /// The full path of the file whose diff that is.
-    pub(super) fn rail_path(&self) -> Option<String> {
-        self.rail_open().filter(|open| !open.brief).map(|open| joined(&open.root, &open.path))
-    }
-
     /// What the backdrop draws, while it is open over a checkout.
     pub fn rail_page(&self) -> Option<Page> {
         self.code_open().then_some(())?;

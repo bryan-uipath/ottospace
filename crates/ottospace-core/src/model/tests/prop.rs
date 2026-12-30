@@ -3889,7 +3889,7 @@ const MAKERS: &[Make] = &[
             15 => Step::Start,
             16 => {
                 let text = g.rng.coin().then(|| "let a\nlet b\n".to_string());
-                Step::Read { file, text, line: g.rng.coin().then(|| g.rng.below(3) as u32) }
+                Step::Read { read: ask, file, text, line: g.rng.coin().then(|| g.rng.below(3) as u32) }
             }
             2 => Step::TurnOn,
             3 => Step::Placed { file, place },
