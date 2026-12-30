@@ -1635,7 +1635,8 @@ says so.
   --merge-base <base> HEAD`, committed changes only, hardened as above. The list: by folder (the
   top's files first), the biggest change first in each, a test right after the code it tests,
   lock files and snapshots last, folded to one row (↵ opens it). Each row: `A`/`M`/`D`/`R`, the
-  name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
+  name, `+n −m`; the header the base and totals. In the code view, an open file that was deleted or renamed (from
+  where) says so. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
   diff from that base in the viewer beside (the same one for the next file). Each file has a box, yours to
   tick when you are done with it: a click on it or Space, again to clear it; the header counts them.
   Opening a file ticks nothing, and one that changes again is no longer done. In a diff it opened, Space
@@ -2435,8 +2436,9 @@ something wrong is red and says how many problems; its hover says them all. A cl
 
 A factory's file opens as its city: a building for each station (violet finds work, slate holds it, pink works on it or
 lands it, blue checks it), its agent's runner over its roof, belts the way work goes, and the repository's own code city
-where it ends. Point at a name for what the station is; click it or its building for its card: the agent, its model and
-instructions, where its work goes, what is wrong with it; Esc closes it. 3D or 2D, top left. A drag turns it (in 2D, moves it), a wheel
+where it ends. Point at a name for what the station is; click it or its building for its card: the agent, the
+machine it runs on, its model and instructions, where its work goes, what is wrong with it. Its lines of the file open at
+the right; Esc closes the card. 3D or 2D, top left. A drag turns it (in 2D, moves it), a wheel
 or ⌘ with a scroll zooms, a scroll moves it, ⌥ with a scroll turns it. Comment (💬) takes a station or a belt with its
 lines of the file. Edit in its header, or ⌃G, shows the file's text, and Preview the city again.
 

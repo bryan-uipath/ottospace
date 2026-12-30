@@ -26533,6 +26533,17 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     lit(1, 0);
     press("side-rail:keep");
     review("let go, there until the next workspace", &|r| r["kept"] == false);
+    // A deleted file says so.
+    git(&app, &["rm", "-q", "src/b.rs"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b gone"]);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    press("side-rail:list");
+    review("a.rs and b.rs", &|r| r["tree"] == false && r["lines"] == 2);
+    press("side-rail:file-1");
+    review("b.rs deleted", &|r| {
+        (&r["open"], &r["diff"]["status"], &r["fate"])
+            == (&json!("src/b.rs"), &json!("diff"), &json!("This file was deleted"))
+    });
 }
 
 /// With one display the top row's Code button puts the code view in the panes' place, its diff too, and
@@ -41044,11 +41055,19 @@ fn a_factorys_file_is_its_city() {
     };
     let state = city("its stations and its repository's city drawn", &|c| c["stations"] == 3 && c["code"] == true);
     assert_eq!(state["viewers"]["2"]["factory"]["broken"], 0);
-    let b = rect(&state["bounds"]["2"]);
 
     otto.user_click(at(otto.control("factory-station:2:fix"), 0.5, 0.5));
     city("its card", &|c| c["picked"] == true);
     otto.control("factory-card:2");
+    // Its lines beside the city, which narrows for them and keeps the keyboard.
+    let state = otto.wait_for("the file's text at its right", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let marked = !state["viewers"]["3"]["marked_rect"].is_null();
+        (marked && state["viewers"]["2"]["factory"]["stations"] == 3).then_some(state)
+    });
+    assert!(state["viewers"]["3"]["factory"].is_null() && state["focus"]["pane"] == 2, "{}", state["viewers"]);
+    let (b, beside) = (rect(&state["bounds"]["2"]), rect(&state["bounds"]["3"]));
+    assert!(beside[0] >= b[0] + b[2] - 1., "{beside:?} right of {b:?}");
     // The click on its name gave the pane the keyboard.
     otto.user_key("escape");
     city("its card closed", &|c| c["picked"] == false);

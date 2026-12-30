@@ -59,6 +59,7 @@ struct AgentOf {
     #[serde(default)]
     access: Access,
     worktree: String,
+    machine: Option<String>,
     #[serde(default)]
     unasked: bool,
     timeout: Option<String>,
@@ -220,12 +221,16 @@ fn station(id: &str, value: Value) -> Result<Station, String> {
     fn of<T: DeserializeOwned>(value: Value) -> Result<T, String> {
         serde_norway::from_value(value).map_err(|why| why.to_string())
     }
-    if value.get("machine").is_some() {
-        return Err("machine: not built yet, every station runs on this Mac: leave it out".into());
-    }
     let kinds = ["routine", "queue", "agent", "gate"];
     let said: Vec<&str> = kinds.into_iter().filter(|kind| value.get(kind).is_some()).collect();
     let [kind] = said[..] else { return Err("needs exactly one of routine, queue, agent, gate".into()) };
+    if kind != "agent" && value.get("machine").is_some() {
+        return Err("machine: only an agent's station runs on another".into());
+    }
+    // Left blank it would be this Mac, unsaid.
+    if value.get("machine").is_some_and(Value::is_null) {
+        return Err("machine: name one of Machines, or leave it out".into());
+    }
     let auto = |release: Release| matches!(release, Release::Auto);
     let (kind, to) = match kind {
         "routine" => {
@@ -289,6 +294,7 @@ fn agent(agent: AgentOf) -> Result<(Kind, To), String> {
         name: agent.agent,
         read: matches!(agent.access, Access::Read),
         worktree,
+        machine: agent.machine,
         unasked: agent.unasked,
         timeout_ms,
         attempts: agent.attempts,
@@ -340,7 +346,8 @@ stations:
 
     fn known() -> Known {
         let agent = |name: &str| (name.to_string(), Some(RunnerId::Claude));
-        Known { routines: vec![(None, "nightly".into())], agents: vec![agent("fixer"), agent("reviewer")] }
+        let agents = vec![agent("fixer"), agent("reviewer")];
+        Known { routines: vec![(None, "nightly".into())], agents, machines: vec!["atlas".into()] }
     }
 
     /// What is wrong with `APP`, `from` in it said as `to`.
@@ -390,6 +397,7 @@ stations:
             name: "fixer".into(),
             read: false,
             worktree: Worktree::New,
+            machine: None,
             unasked: true,
             timeout_ms: Some(90 * 60_000),
             attempts: Some(2),
@@ -431,8 +439,12 @@ stations:
         assert_eq!(wrong("    gate: ready-to-land\n", ""), [format!("land: {kinds}")]);
         assert_eq!(
             wrong("    gate: ready", "    machine: studio\n    gate: ready"),
-            ["land: machine: not built yet, every station runs on this Mac: leave it out"]
+            ["land: machine: only an agent's station runs on another"]
         );
+        let there = parse(&APP.replace("worktree: ", "machine: atlas\n    worktree: "), None, &known());
+        assert_eq!((there.problems.len(), there.stations[2].machine()), (0, Some("atlas")));
+        let blank = wrong("    worktree: new", "    machine:\n    worktree: new");
+        assert_eq!(blank, ["fix: machine: name one of Machines, or leave it out"]);
         let two = APP.replace("attempts: 2", "attempts: 0").replace("trust: internal", "trust: mine");
         let said = parse(&two, None, &known()).problems;
         assert!(said.len() == 2 && said[0].starts_with("e2e: ") && said[1].starts_with("fix: "), "{said:?}");

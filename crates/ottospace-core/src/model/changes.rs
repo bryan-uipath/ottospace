@@ -252,6 +252,7 @@ pub(super) mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let read = Action::ReviewListed {
             root: ROOT.into(),
@@ -611,6 +612,7 @@ pub(super) mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let read = Action::ReviewListed {
             root: ROOT.into(),
@@ -761,6 +763,7 @@ pub(super) mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let read = |head: Option<&str>| Action::ReviewListed {
             root: ROOT.into(),
@@ -840,6 +843,7 @@ pub(super) mod tests {
             commits: 0,
             seen: format!("{base}:{path}"),
             binary: false,
+            kept: false,
         };
         let change = m.changes[ROOT].clone();
         let read = Action::ReviewListed {
@@ -1424,6 +1428,7 @@ pub(super) mod tests {
                 commits: 0,
                 seen: path.to_string(),
                 binary: false,
+                kept: false,
             };
             let (asked, head) = (m.changes[ROOT].asked.clone(), m.changes[ROOT].head.clone());
             let (base, files) = (Some(base.to_string()), Some(files.iter().map(file).collect()));
