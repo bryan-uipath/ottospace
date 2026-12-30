@@ -21,10 +21,10 @@ use core_foundation::base::TCFType;
 use core_video::pixel_buffer::{CVPixelBuffer, CVPixelBufferRef};
 use gpui::{
     AnyElement, AnyView, App, Application, AssetSource, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask,
-    Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
-    Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, fill,
-    img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
+    Context, CursorStyle, DispatchPhase, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent,
+    SharedString, Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas,
+    div, fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -1082,6 +1082,14 @@ fn shown_mark(marks: &Marks, key: Mark) -> impl IntoElement + use<> {
     canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
+/// The controls drawn in the title bar, where a press is theirs: `title`, the header's title too.
+fn bar_controls(controls: &sneak::Controls, chip_line: Option<Bounds<Pixels>>, title: bool) -> Vec<Bounds<Pixels>> {
+    let drawn = controls.drawn_with("").into_iter().filter(|(id, _)| title || !id.starts_with("space:"));
+    let drawn = drawn.map(|(_, b)| b).chain(chip_line).filter(|b| b.top() < px(TOP_BAR));
+    // Two points round each: its border, and the gap to the next button.
+    drawn.map(|b| b.dilate(px(2.))).collect()
+}
+
 /// `[x, y, w, h]` in window points.
 pub(crate) fn rect(b: Bounds<Pixels>) -> [f32; 4] {
     [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()]
@@ -1356,8 +1364,12 @@ struct Workspace {
     divider: Option<divider::Hold>,
     /// Where the button went down on a Workspaces row or a top-row space: a drag starts past a few points.
     reorder_from: Option<gpui::Point<Pixels>>,
-    /// A press on the top row's spaces never moves the window, as last drawn (`hold_bar`).
+    /// A press on the top row's spaces never moves the window, as last drawn (`bar_controls`).
     title_held: Cell<bool>,
+    /// The last first press was on a control of the title bar: Fill moves from under its second (`bar_press`).
+    bar_held: bool,
+    /// Double-clicks of `mouse` requests that would zoom the window (`counts.bar_zooms`, test runs).
+    bar_zooms: u64,
     /// The room the item a reorder drag carries took, as last drawn (a space's width, a row's
     /// height and gap): its row or list keeps it while it is not drawn.
     reorder_room: f32,
@@ -2493,6 +2505,8 @@ impl Workspace {
             divider: None,
             reorder_from: None,
             title_held: Cell::default(),
+            bar_held: false,
+            bar_zooms: 0,
             reorder_room: 0.,
             held: false,
             abandoned: None,
@@ -6908,6 +6922,8 @@ impl Workspace {
                 "browser_opens": self.browser_opens,
                 // Frames a copy's or paste's pulse asked for: none once it is over.
                 "clip_frames": self.clip_frames,
+                // Double-clicks on the title bar that would zoom the window (a `mouse` request zooms none).
+                "bar_zooms": self.bar_zooms,
                 // "File…" choices: the open panel a test run does not show.
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
@@ -8220,6 +8236,10 @@ impl Workspace {
     /// A press, before the element under it acts: on the root, and on an open overlay (which
     /// occludes the root, so its capture never sees a press there).
     pub(crate) fn press_first(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Seen here, not by the title bar: some of its buttons stop the press. `hold_bar` sees the rest.
+        if event.click_count == 1 {
+            self.bar_held = self.on_bar_control(event.position);
+        }
         if self.input == Origin::User {
             self.chat_page_unpress();
         }
@@ -9461,9 +9481,7 @@ impl Workspace {
             MouseButton::Left,
             cx.listener(|this, e: &MouseDownEvent, window, cx| {
                 this.dispatch(Action::Leave, this.input, window, cx);
-                if e.click_count == 2 && !this.injected {
-                    window.titlebar_double_click();
-                }
+                this.bar_press(e, window);
             }),
         )
     }
@@ -12203,11 +12221,7 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.dispatch(Action::Leave, this.input, window, cx);
-                    // With a custom title bar, the system no longer zooms on double-click. Not
-                    // for a `mouse` request: it would zoom or minimise the real window.
-                    if e.click_count == 2 && !this.injected {
-                        window.titlebar_double_click();
-                    }
+                    this.bar_press(e, window);
                 }),
             )
             .child(
@@ -12302,16 +12316,31 @@ impl Workspace {
         (parts, pr)
     }
 
+    /// With a custom title bar, the system no longer zooms on double-click: the parts that move the window
+    /// do, its controls do not. A `mouse` request's is only counted: it would zoom the real window.
+    fn bar_press(&mut self, e: &MouseDownEvent, window: &Window) {
+        if e.click_count != 2 || self.bar_held || self.on_bar_control(e.position) {
+            return;
+        }
+        match self.injected {
+            true => self.bar_zooms += 1,
+            false => window.titlebar_double_click(),
+        }
+    }
+
+    fn on_bar_control(&self, at: gpui::Point<Pixels>) -> bool {
+        let held = bar_controls(&self.controls, self.chip_line.get(), self.title_held.get());
+        held.iter().any(|b| b.contains(&at))
+    }
+
     /// A press on a control in the title bar never moves the window. Laid out last: where each is, the
     /// ones over the row too (a menu, the bug report's), is known.
-    fn hold_bar(&self) -> impl IntoElement + use<> {
+    fn hold_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (controls, chip_line) = (self.controls.clone(), self.chip_line.clone());
         let (title, bug) = (self.title_held.get(), self.model.bug.is_some());
         let hold = move |_, window: &mut Window, _: &mut App| {
-            let drawn = controls.drawn_with("").into_iter().filter(|(id, _)| title || !id.starts_with("space:"));
-            let drawn = drawn.map(|(_, b)| b).chain(chip_line.get()).filter(|b| b.top() < px(TOP_BAR));
-            // Two points round each: its border, and the gap to the next button.
-            let mut rects: Vec<_> = drawn.map(|b| rect(b.dilate(px(2.))).map(f64::from)).collect();
+            let held = bar_controls(&controls, chip_line.get(), title);
+            let mut rects: Vec<_> = held.into_iter().map(|b| rect(b).map(f64::from)).collect();
             // A bug report's box is drawn from anywhere.
             if bug {
                 rects = vec![[0., 0., f32::from(window.viewport_size().width).into(), TOP_BAR.into()]];
@@ -12321,7 +12350,17 @@ impl Workspace {
                 unsafe { ottospace_mac::window::hold_titlebar(view, &rects) };
             }
         };
-        canvas(hold, |_, _, _, _| {}).absolute().size_0()
+        // A first press on what covers the root (a menu, the bug report) is seen here alone: it may close
+        // that, and leave its second press on the bar.
+        let workspace = cx.weak_entity();
+        let listen = move |_, _, window: &mut Window, _: &mut App| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.click_count == 1 {
+                    let _ = workspace.update(cx, |this, _| this.bar_held = this.on_bar_control(event.position));
+                }
+            });
+        };
+        canvas(hold, listen).absolute().size_0()
     }
 
     /// Comment, then new tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
@@ -14177,7 +14216,7 @@ impl Render for Workspace {
             .children(self.render_curtain_lift(window_size, cx))
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
-            .child(self.hold_bar())
+            .child(self.hold_bar(cx))
             .child(frame_probe(frame.clone(), self.typing_log.clone(), self.renders, self.seq));
         frame.built.set(Instant::now());
         root
