@@ -41,11 +41,17 @@ impl Model {
     /// The palette or a Repos row: the change of `root` (default: the checkout on show) in a
     /// list beside the focused pane, or in it if empty; the list of it on show, focused. Only a
     /// checkout the Repos section lists. Its change is read again: its branch may have moved
-    /// since a city or a list read it.
+    /// since a city or a list read it. Where the code view is on, it opens there instead.
     pub(crate) fn review_open(&mut self, root: Option<String>, effects: &mut Vec<Effect>) {
+        // The palette's, over the code view in the panes' place: the checkout it shows.
+        let shown = || self.empty_folder(super::city::At::Rail).filter(|_| self.code_here()).map(String::from);
+        let root = root.or_else(shown);
         let Some(root) = self.checkout_to_open(root, NO_CHECKOUT, effects) else { return };
         if let Some(change) = self.changes.get_mut(&root) {
             std::sync::Arc::make_mut(change).asked.clear();
+        }
+        if self.reviews_in_code() {
+            return self.code_show(root, effects);
         }
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
         let open =
@@ -522,6 +528,17 @@ impl Model {
 }
 
 #[cfg(test)]
+impl Model {
+    /// The review list of `root`, as where the code view is off; the features are as they were after.
+    pub(super) fn open_review_list(&mut self, root: &str) {
+        let had = self.features.clone();
+        self.features = had.clone().with(crate::features::Feature::SideRail, false);
+        self.update(super::Action::ReviewOpen { root: Some(root.into()) });
+        self.features = had;
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Action, Origin, Repo};
@@ -549,7 +566,7 @@ mod tests {
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] });
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
-        m.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        m.open_review_list(ROOT);
         let id = m.focused.unwrap_or_default();
         let asked = bases(None);
         assert_eq!(m.changes_asked(), [(ROOT, asked.as_slice(), 1)]);

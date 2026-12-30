@@ -1,6 +1,6 @@
 # A review's tour: asked of a task's stand-in agent (`gt`), its `review_tour` ready, each stop's words under its line
 # (`]t`), one answered. Made-up code.
-{"env": {"FAKE_SAY_PASS": "1"}}
+{"env": {"OTTOSPACE_FEATURES": "-side_rail", "FAKE_SAY_PASS": "1"}}
 {"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub struct Store {\n    notes: Vec<Note>,\n}\n\nimpl Store {\n    pub fn open(&mut self) {\n        self.check(0);\n        self.notes.sort();\n    }\n\n    pub fn take(&mut self) {\n        self.check(1);\n        self.notes.sort();\n    }\n\n    pub fn count(&mut self) {\n        self.check(2);\n        self.notes.sort();\n    }\n\n    pub fn save(&mut self) {\n        self.check(3);\n        self.notes.sort();\n    }\n\n    pub fn sort(&mut self) {\n        self.check(4);\n        self.notes.sort();\n    }\n\n    pub fn drop_old(&mut self) {\n        self.check(5);\n        self.notes.sort();\n    }\n\n    pub fn find(&mut self) {\n        self.check(6);\n        self.notes.sort();\n    }\n\n    pub fn rename(&mut self) {\n        self.check(7);\n        self.notes.sort();\n    }\n\n    pub fn merge(&mut self) {\n        self.check(8);\n        self.notes.sort();\n    }\n\n    pub fn close(&mut self) {\n        self.check(9);\n        self.notes.sort();\n    }\n\n}\n"}
 {"write": "repos/notes/src/note.rs", "text": "pub struct Note;\n"}
 {"write": "repos/notes/src/say.rs", "text": "pub fn say(kept: usize) {\n    println!(\"{kept}\");\n}\n"}

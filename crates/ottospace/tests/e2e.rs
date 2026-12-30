@@ -33561,6 +33561,62 @@ fn the_code_view_takes_the_agents_tour() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Review Changes with the code view on (`side_rail`), from the palette and a Repos row: it opens there, its files with
+/// the keyboard, and stays open; no review list.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn review_changes_opens_the_code_view() {
+    let dir = support::temp(&format!("ottospace-e2e-review-code-{}", std::process::id()));
+    let app = dir.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let git_as = |args: &[&str]| git(&app, &[&["-c", "user.name=t", "-c", "user.email=t@t"], args].concat());
+    git_as(&["init", "-q", "-b", "main"]);
+    git_as(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    git_as(&["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("a.rs"), "one\n").unwrap();
+    git_as(&["add", "-A"]);
+    git_as(&["commit", "-q", "-m", "second"]);
+    let app = app.canonicalize().unwrap();
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("review-code", &env);
+    let display = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "built-in"}));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let reads = |what: &str| {
+        let s = otto.wait_for(what, |o| {
+            Some(o.call(json!({"cmd": "state"}))).filter(|s| s["rail_review"]["lines"].as_u64() >= Some(1))
+        });
+        let panes = s["state"]["panes"].as_array().unwrap();
+        assert!(panes.iter().all(|pane| pane["kind"]["type"] != "review"), "no review list: {panes:?}");
+    };
+    for what in ["the code view", "chosen again, it stays"] {
+        otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+        reads(what);
+    }
+    // Its files have the keyboard: j and ↵ open the one.
+    otto.user_key("j enter");
+    otto.wait_for("its diff", |o| (o.call(json!({"cmd": "state"}))["rail_review"]["open"] == "a.rs").then_some(()));
+    otto.user_key("cmd-ctrl-c");
+    otto.wait_for("closed", |o| o.call(json!({"cmd": "state"}))["rail_review"]["lines"].is_null().then_some(()));
+    // From the row's menu.
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let s = otto.wait_for("the row", |o| Some(o.drawn()).filter(|s| s["repos_bar"][0]["rows"][0]["row"].is_array()));
+    let p = at(rect(&s["repos_bar"][0]["rows"][0]["row"]), 0.5, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let menu = otto.drawn()["row_menu"].clone();
+    let review = menu["items"].as_array().and_then(|items| items.iter().find(|i| i["item"] == "review"));
+    otto.user_click(at(rect(&review.unwrap_or_else(|| panic!("{menu}"))["rect"]), 0.5, 0.5));
+    reads("from the row");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
 /// click and by ⇥, folded to a chip and open again, closed and brought back; no words in the state.
 #[test]
@@ -43450,7 +43506,6 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     let env = [
         ("OTTOSPACE_REPOS", app_s),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "side_rail"),
         ("OTTOSPACE_REDUCE_MOTION", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -43516,7 +43571,10 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     assert_eq!(review["stack"]["behind"], 0);
     otto.user_key("g a");
     otto.wait_for("one again", |o| whole(o, false));
-    // On the second display too: a pick there is every view's.
+    drop(otto);
+    // On the second display (`side_rail`), where Review Changes opens the code view: a pick there too.
+    let otto = Otto::launch_with("review-stack-rail", &[&env[..], &[("OTTOSPACE_FEATURES", "side_rail")]].concat());
+    otto.call(json!({"cmd": "open_repo", "path": app_s}));
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
     let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
@@ -43529,7 +43587,12 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     };
     press("side-rail:code");
     press("side-rail:stack:pr:1"); // By place: 0 is the root.
-    let (state, _) = otto.wait_for("the list follows", |o| list(o, ["both.rs", "s1.rs"], ["root", "me", "child"]));
+    let state = otto.wait_for("the one under it, there", |o| {
+        let s = o.drawn();
+        let chips = s["rail_review"]["stack"]["chips"].as_array()?;
+        let at: Vec<&str> = chips.iter().filter_map(|chip| chip["place"].as_str()).collect();
+        (at == ["root", "me", "child"]).then_some(s.clone())
+    });
     assert!(!state.to_string().contains("Secret"), "no title in the state");
     // Its base: the last commit's, from the menu there.
     press("side-rail:stack:base");

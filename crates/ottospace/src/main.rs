@@ -3829,6 +3829,7 @@ impl Workspace {
                 Effect::CopyText { text } => self.clipboard.copy(text.clone(), cx),
                 Effect::Yanked { pane, text } => self.copy_text(text.clone(), Some(*pane), Verb::Copied, cx),
                 Effect::ForgetLayout => self.forget_layout(),
+                Effect::CodeKeys => self.code_keys(window, cx),
                 // An agent moved into a folder the list does not hold yet: a worktree just made.
                 Effect::ReadRepos => {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -13681,6 +13682,7 @@ impl Workspace {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Down }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
+                this.review_opens(window, cx);
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {

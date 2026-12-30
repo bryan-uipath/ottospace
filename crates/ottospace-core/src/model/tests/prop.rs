@@ -11251,6 +11251,10 @@ impl Run {
                     };
                     ensure!(reads, "{origin:?}'s {action:?} asked for the Repos list");
                 }
+                Effect::CodeKeys => {
+                    let asks = matches!(action, Action::ReviewOpen { .. } | Action::RowMenuChoose { .. });
+                    ensure!(user && asks && m.code_open(), "{origin:?} took the keyboard to the code view: {action:?}");
+                }
                 // Only the user starts fresh; after that the layout is never told to the shell.
                 Effect::ForgetLayout => {
                     ensure!(user && matches!(action, Action::StartFresh), "{origin:?} forgot the layout: {action:?}");

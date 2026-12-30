@@ -3947,7 +3947,7 @@ src/main.rs:9:loop
         ];
         assert_eq!(city, Some((all, None)));
         // A review list of the checkout beside the city: its cursor is the beam.
-        m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
+        m.open_review_list("/code/app");
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
         let empty = m.empty_places()[0];
         assert_eq!(m.city_at(empty).and_then(|c| c.cursor.map(String::from)), Some("old.rs".into()), "the first row");
@@ -4001,7 +4001,7 @@ src/main.rs:9:loop
         assert_eq!(m.viewer(pane).unwrap().top, 9);
         // Through the list beside it.
         let mut m = with_change();
-        m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
+        m.open_review_list("/code/app");
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
         let at = m.empty_places()[0];
         let list = m.reviews.keys().next().copied().unwrap_or_default();

@@ -1,5 +1,5 @@
 # A stack whose top, #685, is not on this Mac: Fetch stack in Review, then its change read. Made-up content.
-{"env": {"OTTOSPACE_GH": "{ROOT}/gh"}}
+{"env": {"OTTOSPACE_FEATURES": "-side_rail", "OTTOSPACE_GH": "{ROOT}/gh"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
 {"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}

@@ -46,6 +46,34 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The code view is about to open: drawn from its start, over what is on its display now.
+    pub(super) fn code_opens(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.side_rail.map = None;
+        self.side_rail.code_bars = super::Bars::default();
+        self.side_rail.code_list = gpui::UniformListScrollHandle::default();
+        self.side_rail.diff.listed = None;
+        // Whether an app is over it, and which is in front, may be news.
+        if !self.desktop_moving() {
+            self.read_desktop_now(window, cx);
+        }
+        self.side_rail_covered(window, cx);
+        // Put where it belongs again: an app may be over it since.
+        self.side_rail.front = None;
+    }
+
+    /// Review Changes is about to open the code view, if it does.
+    pub(crate) fn review_opens(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User && self.model.reviews_in_code() && !self.model.code_seen() {
+            self.code_opens(window, cx);
+        }
+    }
+
+    /// Its files take the keyboard, their row in sight.
+    pub(crate) fn code_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.rail_window_take(window, cx);
+        self.rail_row_shown();
+    }
+
     /// ⌃⌘C, and ⌘⇧G in place of the Changes section: the user's alone.
     pub(crate) fn show_code(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.input == Origin::User {
@@ -64,8 +92,7 @@ impl Workspace {
         }
         if self.model.code_open() {
             self.rail_step(Step::Rows { on: true }, window, cx);
-            self.rail_window_take(window, cx);
-            self.rail_row_shown();
+            self.code_keys(window, cx);
         }
     }
 

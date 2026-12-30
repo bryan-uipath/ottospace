@@ -1626,7 +1626,9 @@ says so.
   `R` (or its button) resolves a thread on GitHub at once, and `R` again reopens it, where GitHub lets you; a draft
   answer in it stays a draft.
 - **Review changes** on a Repos row's right click (or **Review Changes**
-  in the palette, for the checkout on show): the checkout's change from its base in a list beside.
+  in the palette, for the checkout on show): the checkout's change from its base. With the code view on
+  (`side_rail`), it opens there (⌃⌘C), its files with the keyboard: on the second display, else in place of the
+  panes. Chosen again it stays open; ⌃⌘C closes it. With it off, a list beside, as follows; one open already stays until you close it.
   The base is its pull request's (`baseRefName`, as `origin/<base>`, else the local branch), else
   the default branch (`origin/HEAD`, `origin/main`, `origin/master`, `main`, `master`): `git diff
   --merge-base <base> HEAD`, committed changes only, hardened as above. The list: by folder (the
