@@ -115,12 +115,14 @@ fn typescript_finishes_a_word() {
     let right = |answer: &Value| {
         let offered = completions(answer);
         let of = |label: &str| offered.iter().find(|offer| offer.label == label);
-        // One that may be missing takes the `.` before it; one it would import is not offered.
-        of("tide")
-            .is_some_and(|offer| offer.text == "?.tide" && offer.over.is_some_and(|[from, _]| from.character == 1))
+        let at = |label: &str| offered.iter().position(|offer| offer.label == label);
+        // One that may be missing takes the `.` before it; one it would import is not offered. As declared.
+        at("tide") < at("ebb")
+            && of("tide")
+                .is_some_and(|offer| offer.text == "?.tide" && offer.over.is_some_and(|[from, _]| from.character == 1))
             && of("tideAway").is_none()
     };
-    let text = "o.;\ndeclare const o: { tide: number } | undefined;\nexport {};\n";
+    let text = "o.;\ndeclare const o: { tide: number; ebb: number } | undefined;\nexport {};\n";
     asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, ";"], "textDocument/completion", right);
     let right = |answer: &Value| {
         let offered = completions(answer);

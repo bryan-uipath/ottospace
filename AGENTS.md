@@ -52,7 +52,7 @@ Goals, which the rules below serve:
   almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
   delight now and then in how the app looks and moves.
 
-Design rules for every feature. Each change answers to all six.
+Design rules for every feature. Each change answers to all seven.
 
 ### Human attention
 
@@ -136,6 +136,26 @@ Design note: `docs/ai/comment-anywhere.md`.
 - Before new UX, find the nearest one there is and reuse its component, words, keys and order. The rules, and
   which to start from: `docs/ai/ui.md`.
 - A difference that should be the rule changes `docs/ai/ui.md` in the same pull request.
+
+### Scaffolding, not features (wording proposed)
+
+> ottospace is scaffolding: features are built on it, not into it, so the person and their agents shape the
+> environment themselves.
+
+- Before a feature goes in Rust, try what is there: a command in `config.ts` (behind `config_ts`), an app, a
+  routine, a skill, a saved agent. e.g. Toggle Dock is a command in `config.ts`, not a `Command`.
+- If one almost can, add the piece it lacks, once two uses want it (a call, an event, a place to show), then
+  build the feature on it.
+- Rust is for what these cannot do or must not: trust, drawing and typing speed, system APIs. A pull request
+  that builds a feature in says why.
+- What everyone should have lands in the repository: the missing piece, or an example in the docs. The person's
+  own `~/.ottospace` files change only when they ask.
+- A new way to customise is a plain file an agent can write, told of in the guide, with a command that checks
+  it (today `config.ts` alone: `ottospace config check`, which runs its top level).
+- More to customise is never more trust: code that runs as the person runs in ottospace only once they turn it
+  on, and is not contained then; an app stays in its box. No call ottospace gives either does what a client is refused.
+
+Design notes: `docs/ai/config-ts/plan.md`, `docs/ai/apps/`, `docs/ai/language-support/plan.md` (extensions, not built).
 
 When they conflict (wording proposed): ottospace offers and waits. It may show that something
 needs you; it never acts on your screen, focus or keyboard to make you look.
