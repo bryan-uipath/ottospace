@@ -137,6 +137,11 @@ impl Adds {
     fn reads(&self, buffer: &Buffer) -> bool {
         buffer.text().get(..self.end).is_some_and(|text| text.ends_with(&self.text))
     }
+
+    fn failed(&self, why: &str) -> Effect {
+        let [word, why] = [&self.text, why].map(crate::transcript::clean);
+        Effect::Failed { text: format!("{word} was not imported. TypeScript's server: {why}") }
+    }
 }
 
 /// Where a file uses a name: its line, from 0, and the columns it is between.
@@ -549,7 +554,11 @@ impl Model {
                 if let Some(hover) = hover.as_mut().filter(|hover| hover.shows == Shows::Waiting && of(&hover.file)) {
                     hover.shows = Shows::Failed(why.clone());
                 }
-                adds.retain(|adds| !of(&adds.file));
+                adds.retain(|adds| {
+                    let gone = of(&adds.file);
+                    effects.extend(gone.then(|| adds.failed(&why)));
+                    !gone
+                });
                 ended.insert(repo, why);
             }
             Step::At { repo, at } => {
@@ -1012,9 +1021,7 @@ impl Model {
         let edits = match said {
             Ok(edits) if edits.is_empty() => return,
             Ok(edits) => edits,
-            Err(why) => {
-                return effects.push(Effect::Notice { text: format!("{} is not imported: {why}", adds.text) });
-            }
+            Err(why) => return effects.push(adds.failed(&why)),
         };
         let read =
             |edit: Edit| (edit.from.byte(buffer)..edit.to.byte(buffer), crate::caret::pasted(buffer, &edit.text));
@@ -2489,9 +2496,15 @@ mod tests {
         let ask = imported(&mut m, "");
         let revision = m.revision_now(A).unwrap();
         let said = Step::Added { ask, revision, said: Err("no".into()) };
+        let failed = Effect::Failed { text: "harbour was not imported. TypeScript's server: no".into() };
         let effects = m.update(Action::Language(said).sent_by(Origin::System));
-        assert!(effects.contains(&Effect::Notice { text: "harbour is not imported: no".into() }), "{effects:?}");
+        assert!(effects.contains(&failed), "{effects:?}");
         assert!(text(&m).starts_with("harbour\n"));
+        let mut m = begun();
+        imported(&mut m, "");
+        let ended = Step::Ended { repo: APP.into(), why: "no".into() };
+        let effects = m.update(Action::Language(ended).sent_by(Origin::System));
+        assert!(effects.contains(&failed), "its server stopped: {effects:?}");
     }
 
     #[test]

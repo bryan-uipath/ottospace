@@ -7,6 +7,7 @@ use std::process::Command;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use gpui::{AnyElement, Context, Corner, Div, MouseDownEvent, Window, anchored, div, point, prelude::*, px};
+use ottospace_core::changes::short_path;
 use ottospace_core::complete::MAX_ROWS;
 use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
@@ -36,12 +37,6 @@ const LIST: f32 = 340.;
 const ROW: f32 = 22.;
 /// The most characters of an import's module.
 const MODULE: usize = 26;
-
-/// The last `most` characters of `text`, after a `…` if it has more.
-fn tail(text: &str, most: usize) -> String {
-    let from = text.char_indices().rev().nth(most - 1).map_or(0, |(at, _)| at);
-    if from == 0 { text.to_string() } else { format!("…{}", &text[from..]) }
-}
 
 struct Running {
     server: Server,
@@ -384,10 +379,9 @@ impl Workspace {
                 cx.notify();
             });
             let detail = clean(&row.offer.detail);
-            // An import's module: its end tells it from another's.
             let said = match row.offer.adds {
-                Some(_) => tail(&detail, MODULE),
-                None => [row.offer.kind, &detail].join(" "),
+                Some(_) => short_path(&detail, MODULE),
+                None => [row.offer.kind, &detail].join(" ").trim().to_string(),
             };
             div()
                 .id(("completion", at))
