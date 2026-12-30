@@ -79,6 +79,7 @@ impl Model {
         }
         // The box's choices are not the note's: it starts with its own.
         (self.compose_picked, self.compose_picker, self.compose_applet) = (super::Picked::default(), None, false);
+        self.compose_name.clear();
         let meeting = self.calendar.events.iter().find(|e| calendar::meeting(e) && e.start <= now && now < e.end);
         let meeting = meeting.map(|e| NoteMeeting { title: e.title.clone(), start: e.start, end: e.end });
         let heard = self.listen.on.as_ref().zip(transcript);

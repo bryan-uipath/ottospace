@@ -577,9 +577,17 @@ impl Routines {
 
     /// Whether the group of `repo` (None: global) has a routine, or a file that did not read, named `name`.
     pub(crate) fn has(&self, repo: Option<&str>, name: &str) -> bool {
-        let stem = |file: &str| file.rsplit(['/', '\\']).next().unwrap_or(file).trim_end_matches(".md").to_lowercase();
-        self.listed.iter().any(|r| r.repo.as_deref() == repo && (same(r.label(), name) || stem(&r.file) == name))
-            || self.broken.iter().any(|b| b.repo.as_deref() == repo && stem(&b.file) == name)
+        self.names().any(|(of, taken)| of == repo && same(taken, name))
+    }
+
+    /// The names taken, each with its group's repository: `ci-check.md` named `ci` takes both, a broken file its own.
+    pub(crate) fn names(&self) -> impl Iterator<Item = (Option<&str>, &str)> {
+        fn stem(file: &str) -> &str {
+            let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+            crate::projects::md_stem(name).unwrap_or(name)
+        }
+        let listed = self.listed.iter().flat_map(|r| [r.label(), stem(&r.file)].map(|name| (r.repo.as_deref(), name)));
+        listed.chain(self.broken.iter().map(|b| (b.repo.as_deref(), stem(&b.file))))
     }
 
     /// Whether the group of `repo` (None: global) is folded.
