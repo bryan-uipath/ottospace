@@ -2464,18 +2464,19 @@ Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottosp
 `app.json` (`{"name": "Wheel"}`; with no name, its page's `<title>` is the name; `model`, the Claude model that changes it, `sonnet` with none) and an `index.html`. The folder's name is the app's id: lower case
 letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
 Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
-network and no file but one you pick or drop in it, and its links open nothing. It asks Taloplex through `otto`:
+network and no file but one you pick or drop in it, and its links open nothing. It asks Taloplex through `taloplex`:
 
 | Call | Does |
 |---|---|
-| `await otto.ready()` | Says it has drawn |
-| `await otto.store.get(key)` | What it kept at `key`, else `null` |
-| `await otto.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
-| `otto.theme.kind`, `otto.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
+| `await taloplex.ready()` | Says it has drawn |
+| `await taloplex.store.get(key)` | What it kept at `key`, else `null` |
+| `await taloplex.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
+| `taloplex.theme.kind`, `taloplex.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
 
 A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The theme's colours are CSS
-variables (`--otto-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
-`accent`, `ok`, `warn`, `error`), changed in place with it. What an app keeps is in
+variables (`--taloplex-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
+`accent`, `ok`, `warn`, `error`), changed in place with it. The names from before, `otto` and
+`--otto-…`, are the same object and colours: an app written with them needs no change. What an app keeps is in
 `~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
 it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
@@ -2523,7 +2524,7 @@ there a few seconds later, what you had scrolled, typed and opened as it was. Th
 | Esc | Leaves; the draft waits for next time |
 
 A click in the app uses it as ever, to try the change. A draft that errs, asks for something refused or does not
-call `otto.ready()` in 2 s is never shown: it goes back to be put right once, then is taken back. The app's own file
+call `taloplex.ready()` in 2 s is never shown: it goes back to be put right once, then is taken back. The app's own file
 changes only at Keep, which refuses if you changed it elsewhere meanwhile. The changes are made by your
 `claude` (Sonnet), with file tools alone, in a folder that holds only the draft (`~/.ottospace/app-drafts/<id>`).
 **A draft uses the app's real data:** Undo and Discard take back its page, not what it stored. The state's
@@ -3360,7 +3361,7 @@ first brainstorm:
 
 [attention/decision-sources.md](ai/attention/decision-sources.md): decisions from any source (agents, terminal sessions, Slack, Jira, PR review, calendar, routines) in one queue: the record, filing over the socket, triage as a decision (sorted in one key each), priority from the week's four focus areas and progress against them, the acts an answer takes, trust. Design note, not built.
 
-[apps/plan.md](ai/apps/plan.md): your own apps, made and changed in Taloplex: the pane and `otto.store` built, behind `apps`; Design, versions and the rest of [the API](ai/apps/api.md) not.
+[apps/plan.md](ai/apps/plan.md): your own apps, made and changed in Taloplex: the pane and `taloplex.store` built, behind `apps`; Design, versions and the rest of [the API](ai/apps/api.md) not.
 [theming.md](ai/theming.md): colour themes, from VS Code's: names in the core, values in a loaded theme; the mapping tried on three themes; what stays ours. Built, but for its last slices.
 
 [`docs/ai/backlog.md`](ai/backlog.md) is an older backlog. `docs/ideas/` holds the owner's own

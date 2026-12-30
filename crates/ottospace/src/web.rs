@@ -161,7 +161,7 @@ pub(crate) fn theme_script() -> String {
     format!("window.__ottoTheme({})", serde_json::json!(ottospace_core::applets::css(crate::look::theme())))
 }
 
-/// What comes before an app's own page: `otto`, and the theme's colours.
+/// What comes before an app's own page: `taloplex`, and the theme's colours.
 /// `load`: which load of it in Design this is, for its word that it drew.
 fn app_head(theme: &ottospace_core::theme::Theme, load: Option<u64>) -> String {
     let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
