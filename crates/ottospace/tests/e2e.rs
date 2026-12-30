@@ -27204,6 +27204,14 @@ fn a_tasks_cursor_shows_over_a_desktop_window_it_acts_on() {
     otto.call(json!({"cmd": "desktop_fixture", "windows": [notes, mail]}));
     otto.call(press);
     otto.wait_for("back", |o| shown(o).then_some(()));
+    // Mail over its left and top edges: drawn in all the rest of it.
+    let mut edge = mail.clone();
+    edge["frame"] = json!({"x": 0.0, "y": 0.0, "w": 150.0, "h": 900.0});
+    let mut top = window(3, "Mail");
+    top["frame"] = json!({"x": 0.0, "y": 0.0, "w": 900.0, "h": 140.0});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [edge, top, notes]}));
+    let page = |o: &Otto| rect_opt(&o.drawn()["window_act_rects"]["1"]["page"]).filter(|page| page[0] > 100.0);
+    assert_eq!(otto.wait_for("in the clear part", page), [150.0, 140.0, 550.0, 360.0]);
     otto.wait_for("gone by itself", |o| (!shown(o)).then_some(()));
 }
 

@@ -274,6 +274,8 @@ impl Workspace {
             serde_json::json!({
                 "cursor": [f32::from(tip.x), f32::from(tip.y)],
                 "target": target.map(rect),
+                // What a read outlines.
+                "page": rect(placed.page.intersect(&placed.whole)),
                 "to": match act.to() {
                     Place::Robot => "robot",
                     Place::Target(_) => "target",
@@ -426,8 +428,8 @@ impl Workspace {
         let whole = Bounds::new(point(px(x), px(y)), gpui::size(px(w), px(h)));
         let from = self.ghosts.windows[at].last.as_ref()?.0;
         let spots = window_spots(from, w);
-        // Acts are placed from the window's top left: up and left of a part's.
-        let page = Bounds::new(whole.origin - point(px(from.x), px(from.y)), whole.size);
+        // Acts are placed from the window's top left: up and left of a part's. It ends where the part does.
+        let page = Bounds::from_corners(whole.origin - point(px(from.x), px(from.y)), whole.bottom_right());
         let address = self::at(page.origin, spots.header);
         let motion = self.ghosts.windows[at].tag.take();
         let act = self.model.window_acts.get(&self.ghosts.windows[at].id)?;
