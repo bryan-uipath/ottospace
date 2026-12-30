@@ -139,21 +139,23 @@ Design note: `docs/ai/comment-anywhere.md`.
 
 ### Scaffolding, not features (wording proposed)
 
-> ottospace is scaffolding. Where it can be, a feature is built on top of it, not into it, so the person and
-> their agents shape the environment themselves.
+> ottospace is scaffolding: features are built on it, not into it, so the person and their agents shape the
+> environment themselves.
 
-- Before a feature goes in Rust, try what is there: a command in `config.ts`, an app (`~/.ottospace/apps`), a
-  routine, a skill, a saved agent. e.g. Toggle Dock is ten lines of `config.ts`, not a `Command`.
-- If one almost can, add the piece it lacks (a call, an event, a place to show), of use to more than this
-  feature, then build the feature on it.
-- Rust is for what these cannot do or must not: the core's rules, trust and permissions, drawing and typing
-  speed, system APIs. The pull request of a new feature built in says which it is.
-- Keep each one an agent can write: a plain file, told of in the guide, with a command that checks it
-  (`ottospace config check`).
-- More to customise is never more trust: code runs only as the person turned it on, and an extension gets no
-  way round what a client is refused.
+- Before a feature goes in Rust, try what is there: a command in `config.ts` (behind `config_ts`), an app, a
+  routine, a skill, a saved agent. e.g. Toggle Dock is a command in `config.ts`, not a `Command`.
+- If one almost can, add the piece it lacks, once two uses want it (a call, an event, a place to show), then
+  build the feature on it.
+- Rust is for what these cannot do or must not: trust, drawing and typing speed, system APIs. A pull request
+  that builds a feature in says why.
+- What everyone should have lands in the repository: the missing piece, or an example in the docs. The person's
+  own `~/.ottospace` files change only when they ask.
+- A new way to customise is a plain file an agent can write, told of in the guide, with a command that checks
+  it (today `config.ts` alone: `ottospace config check`, which runs its top level).
+- More to customise is never more trust: code that runs as the person runs in ottospace only once they turn it
+  on, and is not contained then; an app stays in its box. No call ottospace gives either does what a client is refused.
 
-Design notes: `docs/ai/config-ts/plan.md`, `docs/ai/apps/`, `docs/ai/language-support/plan.md` (extensions).
+Design notes: `docs/ai/config-ts/plan.md`, `docs/ai/apps/`, `docs/ai/language-support/plan.md` (extensions, not built).
 
 When they conflict (wording proposed): ottospace offers and waits. It may show that something
 needs you; it never acts on your screen, focus or keyboard to make you look.
