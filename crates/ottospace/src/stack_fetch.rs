@@ -1,6 +1,7 @@
 //! A stack's commits: which are on this Mac (`Model::stack_asks`), and Fetch stack (`Effect::StackFetch`, the user's
 //! press alone) through the user's `git`, a fixed argv, into refs of ours: never `origin/*`, which their
-//! `git push --force-with-lease` trusts to be what they have seen. Design: `docs/ai/review/stacks.md`.
+//! `git push --force-with-lease` trusts to be what they have seen. And Update (`Effect::StackUpdate`, the same), which
+//! moves the checked-out branch forward, `origin`'s with it: the user then has those commits. Design: `docs/ai/review/stacks.md`.
 
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -43,7 +44,7 @@ enum Came {
         round: u64,
         root: String,
         oid: String,
-        seen: Option<own::Seen>,
+        how: Option<own::Own>,
     },
     Updated {
         root: String,
@@ -258,10 +259,9 @@ fn here(top: &Path, oid: &str) -> Option<bool> {
 
 /// How the checkout at `top` stands to `oid`, its pull request's commit, and how many commits it is behind (0: not
 /// known, or not); none: git could not say.
-fn own(top: &Path, oid: &str) -> Option<(own::Seen, u32)> {
-    let has = own::Seen { how: own::Own::Has, dirty: false };
+fn own(top: &Path, oid: &str) -> Option<(own::Own, u32)> {
     if crate::child::git_head(top)? == oid {
-        return Some((has, 0));
+        return Some((own::Own::Has, 0));
     }
     let mut behind = 0;
     if here(top, oid)? {
@@ -270,23 +270,44 @@ fn own(top: &Path, oid: &str) -> Option<(own::Seen, u32)> {
         let said = crate::child::run(count, READ_TIME, MOST).ok().filter(|said| said.ok)?;
         let (mine, theirs) = said.out.trim().split_once('\t')?;
         let (mine, theirs): (u32, u32) = (mine.parse().ok()?, theirs.parse().ok()?);
-        if theirs == 0 {
-            return Some((has, 0));
+        // Rebased, amended or dropped here since it was pushed: the branch was at it once, and GitHub has nothing new.
+        // The branch's own log: `HEAD`'s has every commit only looked at.
+        let was = || {
+            let mut log = read(top);
+            log.args(["rev-list", "--walk-reflogs", "--max-count=1000", &checked_out(top)?, "--"]);
+            let said = crate::child::run(log, READ_TIME, MOST).ok()?;
+            Some(said.out.lines().any(|at| at == oid))
+        };
+        if theirs == 0 || was() == Some(true) {
+            return Some((own::Own::Has, 0));
         }
         if mine > 0 {
-            // Rebased or amended here since it was pushed: the branch was at it once, and GitHub has nothing new.
-            let mut log = read(top);
-            log.args(["rev-list", "--walk-reflogs", "--max-count=1000", "HEAD", "--"]);
-            let was = crate::child::run(log, READ_TIME, MOST).is_ok_and(|said| said.out.lines().any(|at| at == oid));
-            let how = if was { own::Own::Has } else { own::Own::Parted { here: mine, there: theirs } };
-            return Some((own::Seen { how, dirty: false }, 0));
+            return Some((own::Own::Parted { here: mine, there: theirs }, 0));
         }
         behind = theirs;
     }
+    if own_programs(top)? {
+        return Some((own::Own::Programs, behind));
+    }
+    Some((if dirty(top)? { own::Own::Uncommitted } else { own::Own::Newer }, behind))
+}
+
+/// The branch checked out at `top`, in full; none: none is, or git could not say.
+fn checked_out(top: &Path) -> Option<String> {
+    let mut at = read(top);
+    at.args(["symbolic-ref", "--quiet", "HEAD"]);
+    let said = crate::child::run(at, READ_TIME, MOST).ok().filter(|said| said.ok)?;
+    Some(said.out.trim().to_string())
+}
+
+/// Tracked files have changes not committed. Submodules not counted: Update leaves them, and their config names
+/// programs too.
+fn dirty(top: &Path) -> Option<bool> {
     let mut status = crate::child::git_unfiltered(top)?;
-    status.env("GIT_NO_LAZY_FETCH", "1").args(["status", "--porcelain", "--untracked-files=no"]);
+    status.env("GIT_NO_LAZY_FETCH", "1");
+    status.args(["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"]);
     let said = crate::child::run(status, READ_TIME, MOST).ok().filter(|said| said.ok)?;
-    Some((own::Seen { how: own::Own::Newer, dirty: !said.out.trim().is_empty() }, behind))
+    Some(!said.out.trim().is_empty())
 }
 
 /// The repository's own config names a program a checkout or a merge would run: a filter, LFS's own, what verifies a
@@ -322,28 +343,40 @@ fn forward(top: &Path, branch: &str, oid: &str, head: &str) -> Result<u32, Why> 
     if !here(top, oid).ok_or(Why::Git)? {
         bring(top, &hooks, &[(format!("+{oid}"), &ours_pr(oid, head))])?;
     }
-    let mut at = read(top);
-    at.args(["symbolic-ref", "--quiet", "HEAD"]);
-    let at = crate::child::run(at, READ_TIME, MOST).map_err(|_| Why::Git)?;
-    if at.out.trim() != format!("refs/heads/{branch}") {
+    let on = format!("refs/heads/{branch}");
+    let away = || checked_out(top).as_ref() != Some(&on);
+    if away() {
         return Err(Why::Away);
     }
     let came = match own(top, oid).ok_or(Why::Git)? {
-        (own::Seen { how: own::Own::Has, .. }, _) => return Ok(0),
-        (own::Seen { how: own::Own::Parted { .. }, .. }, _) => return Err(Why::Parted),
-        (own::Seen { dirty: true, .. }, _) => return Err(Why::Uncommitted),
-        (_, came) => came,
+        (own::Own::Has, _) => return Ok(0),
+        (own::Own::Parted { .. }, _) => return Err(Why::Parted),
+        (own::Own::Uncommitted, _) => return Err(Why::Uncommitted),
+        (own::Own::Programs, _) => return Err(Why::Programs),
+        (own::Own::Newer, came) => came,
     };
+    // Again, last: the checks took a while, and git moves whatever branch is checked out.
+    if away() {
+        return Err(Why::Away);
+    }
     let mut git = writer(top, &hooks);
     // An ignored file in the way is the user's too: git writes over those else.
     // Nor does it clean up after itself: that has hooks of its own.
     git.args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]);
     git.args(["-c", "submodule.recurse=false", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore"]);
-    git.args(["--quiet", oid]);
+    // `branch.<name>.mergeOptions` may say `--squash`: the files move then, not the branch.
+    git.args(["--no-squash", "--quiet", oid]);
     // Its files are the user's: stopped half way, some would be written and the index locked.
-    let said = crate::child::run(git, MOVE_TIME, MOST).map_err(|_| Why::Slow)?;
-    if !said.ok {
-        return Err(Why::Merge);
+    let said = crate::child::run(git, MOVE_TIME, MOST);
+    let moved = refs_in(top, &on).is_some_and(|refs| refs.iter().any(|r| r.name == on && r.oid == oid));
+    if !(moved && said.as_ref().is_ok_and(|said| said.ok)) {
+        // LFS that could not download, a ref locked: git writes files before it moves the branch. They were clean, so
+        // what is changed now is its.
+        return Err(match said {
+            _ if dirty(top) != Some(false) => Why::Half,
+            Ok(_) => Why::Merge,
+            Err(_) => Why::Slow,
+        });
     }
     // The branch has what was pushed, so `origin`'s may say it: git would else call it ahead. Forward only.
     let theirs = format!("refs/remotes/origin/{head}");
@@ -412,8 +445,8 @@ impl Workspace {
             let (roots, round) = (self.model.checkout_roots(), fetcher.round);
             fetcher.run(move || {
                 let top = crate::explorer_pane::listed_top(&root, &roots);
-                let seen = top.and_then(|top| own(&top, &oid)).map(|(seen, _)| seen);
-                Came::Own { round, root, oid, seen }
+                let how = top.and_then(|top| own(&top, &oid)).map(|(how, _)| how);
+                Came::Own { round, root, oid, how }
             });
         }
         for came in fetcher.came.try_iter().collect::<Vec<_>>() {
@@ -439,10 +472,10 @@ impl Workspace {
                     Action::StackFetched { root, why }
                 }
                 // Not said: what was known stays, and it is asked again at the next look at all.
-                Came::Own { seen: None, .. } => continue,
-                Came::Own { root, oid, seen: Some(seen), .. } => {
+                Came::Own { how: None, .. } => continue,
+                Came::Own { root, oid, how: Some(how), .. } => {
                     fetcher.owns.retain(|asked| (&asked.0, &asked.1) != (&root, &oid));
-                    Action::OwnSeen { root, oid, seen }
+                    Action::OwnSeen { root, oid, how }
                 }
                 Came::Updated { root, came } => {
                     fetcher.round += 1;
@@ -474,7 +507,7 @@ mod tests {
     /// Behind, the branch and its files move, `origin`'s with it; anything of the user's in the way, nothing does.
     #[test]
     fn an_update_moves_the_branch_forward_or_not_at_all() {
-        use own::{Own, Seen};
+        use own::Own;
         let dir = crate::scratch::Scratch::dir(&format!("ottospace-stack-update-{}", std::process::id()));
         let (far, near) = (dir.join("far"), dir.join("near"));
         std::fs::create_dir_all(&far).unwrap();
@@ -491,9 +524,8 @@ mod tests {
         git(&dir, &["clone", "-q", "-b", "a/b", far.to_str().unwrap(), near.to_str().unwrap()]);
         commit(&far, "b", "2");
         let new = commit(&far, "c", "1");
-        let how = |oid: &str| own(&near, oid).map(|(seen, _)| seen);
-        let newer = |dirty| Some(Seen { how: Own::Newer, dirty });
-        assert_eq!((how(&old), how(&new)), (Some(Seen { how: Own::Has, dirty: false }), newer(false)));
+        let how = |oid: &str| own(&near, oid).map(|(how, _)| how);
+        assert_eq!((how(&old), how(&new)), (Some(Own::Has), Some(Own::Newer)));
 
         // A hook of the repository's never runs.
         let (ran, hook) = (dir.join("ran"), near.join(".git/hooks/post-merge"));
@@ -508,7 +540,7 @@ mod tests {
         };
         std::fs::write(near.join("a"), "mine").unwrap();
         stays(Why::Uncommitted);
-        assert_eq!(how(&new), newer(true));
+        assert_eq!(how(&new), Some(Own::Uncommitted));
         assert_eq!(std::fs::read_to_string(near.join("a")).unwrap(), "mine");
         git(&near, &["checkout", "-q", "a"]);
         git(&near, &["checkout", "-q", "-b", "else"]);
@@ -533,9 +565,18 @@ mod tests {
         ] {
             git(&near, &["config", key, &format!("touch '{}'", ran.display())]);
             stays(Why::Programs);
+            assert_eq!(how(&new), Some(Own::Programs));
             git(&near, &["config", "--unset", key]);
         }
 
+        // Git writes the files, then cannot move the branch: said as it is, and nothing is called updated.
+        let lock = near.join(".git/refs/heads/a/b.lock");
+        std::fs::write(&lock, "").unwrap();
+        stays(Why::Half);
+        std::fs::remove_file(&lock).unwrap();
+        git(&near, &["reset", "-q", "--hard"]);
+
+        git(&near, &["config", "branch.a/b.mergeOptions", "--squash"]);
         assert_eq!(forward(&near, "a/b", &new, "a/b"), Ok(2));
         assert_eq!(std::fs::read_to_string(near.join("b")).unwrap(), "2");
         assert_eq!(
@@ -545,14 +586,22 @@ mod tests {
         assert!(git(&near, &["status", "--porcelain"]).is_empty() && !ran.exists());
         assert_eq!(forward(&near, "a/b", &old, "a/b"), Ok(0), "not back");
 
-        // Amended here since it was pushed: nothing new there. Pushed to there as well: parted.
+        // Dropped or amended here since it was pushed: nothing new there. Pushed to there as well: parted.
+        git(&near, &["reset", "-q", "--hard", "HEAD~1"]);
+        assert_eq!(how(&new), Some(Own::Has));
+        git(&near, &["reset", "-q", "--hard", &new]);
         git(&near, &["commit", "-q", "--amend", "-m", "mine"]);
-        assert_eq!(how(&new), Some(Seen { how: Own::Has, dirty: false }));
+        assert_eq!(how(&new), Some(Own::Has));
         let more = commit(&far, "d", "1");
-        assert_eq!(how(&more), newer(false), "not here: not known yet");
+        assert_eq!(how(&more), Some(Own::Newer), "not here: not known yet");
         let mine = git(&near, &["rev-parse", "HEAD"]);
         assert_eq!(forward(&near, "a/b", &more, "a/b"), Err(Why::Parted));
-        assert_eq!(how(&more), Some(Seen { how: Own::Parted { here: 1, there: 2 }, dirty: false }));
+        let parted = Some(Own::Parted { here: 1, there: 2 });
+        assert_eq!(how(&more), parted);
+        // Only looked at, on no branch: still parted.
+        git(&near, &["checkout", "-q", "--detach", &more]);
+        git(&near, &["checkout", "-q", "a/b"]);
+        assert_eq!(how(&more), parted);
         assert_eq!(git(&near, &["rev-parse", "HEAD"]), mine);
         assert_eq!(own(&dir.join("none"), &new), None);
     }

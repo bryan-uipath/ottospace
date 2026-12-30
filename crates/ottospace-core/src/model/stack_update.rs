@@ -2,7 +2,6 @@
 //! of theirs could be lost: no uncommitted change, no commit GitHub lacks, no agent at work there. The shell runs git.
 //! Design: `docs/ai/review/stacks.md`.
 
-use super::repo_dots::Activity;
 use super::stack_fetch::Why;
 use super::{Effect, Model};
 use crate::review::{commit_id, ref_name};
@@ -16,15 +15,12 @@ pub enum Own {
     Has,
     /// It is not on this Mac, or the checkout is under it.
     Newer,
+    /// Newer, and tracked files have uncommitted changes.
+    Uncommitted,
+    /// Newer, and the repository's own config names a program an update would run.
+    Programs,
     /// How many commits only the checkout has, and only the pull request.
     Parted { here: u32, there: u32 },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Seen {
-    pub how: Own,
-    /// Tracked files have uncommitted changes.
-    pub dirty: bool,
 }
 
 /// What the line over the files says; only `Offered` and `Failed` have a button.
@@ -35,6 +31,9 @@ pub enum Update {
     Failed(&'static str),
     Updating,
     Uncommitted,
+    /// The last press stopped with some files written.
+    Half,
+    Programs,
     Working,
     Parted {
         here: u32,
@@ -68,9 +67,12 @@ impl Model {
         self.changes.keys().filter_map(ask).collect()
     }
 
-    pub(super) fn own_seen(&mut self, root: String, oid: String, seen: Seen) {
+    pub(super) fn own_seen(&mut self, root: String, oid: String, how: Own) {
         if self.own_head(&root).is_some_and(|own| own.oid == oid) {
-            self.owns.insert(root, (oid, seen));
+            if how != Own::Uncommitted && self.owns_failed.get(&root).is_some_and(|(_, why)| *why == Why::Half) {
+                self.owns_failed.remove(&root);
+            }
+            self.owns.insert(root, (oid, how));
         }
     }
 
@@ -80,19 +82,24 @@ impl Model {
             return Some((*number, Update::Updating));
         }
         let own = self.own_head(root)?;
-        let (_, seen) = self.owns.get(root).filter(|(oid, _)| *oid == own.oid)?;
-        let works = || self.activity(&[root], &self.placed()).0 == Activity::Working;
-        let update = match seen.how {
+        let (_, how) = self.owns.get(root).filter(|(oid, _)| *oid == own.oid)?;
+        let failed = self.owns_failed.get(root).filter(|(oid, _)| *oid == own.oid).map(|(_, why)| *why);
+        let update = match *how {
             Own::Has => return None,
             Own::Parted { here, there } => Update::Parted { here, there },
-            Own::Newer if seen.dirty => Update::Uncommitted,
-            Own::Newer if works() => Update::Working,
-            Own::Newer => match self.owns_failed.get(root) {
-                Some((oid, why)) if *oid == own.oid => Update::Failed(why.said()),
-                _ => Update::Offered,
-            },
+            Own::Uncommitted if failed == Some(Why::Half) => Update::Half,
+            Own::Uncommitted => Update::Uncommitted,
+            Own::Programs => Update::Programs,
+            Own::Newer if self.agent_in(root) => Update::Working,
+            Own::Newer => failed.map_or(Update::Offered, |why| Update::Failed(why.said())),
         };
         Some((own.number, update))
+    }
+
+    /// Update brings the commit `root`'s own pull request is at: Fetch stack leaves it out.
+    pub fn own_brings(&self, root: &str) -> bool {
+        let brings = |(_, update)| matches!(update, Update::Offered | Update::Failed(_) | Update::Updating);
+        self.own_update(root).is_some_and(brings)
     }
 
     /// The user pressed Update at `root`.
@@ -110,6 +117,8 @@ impl Model {
         // Fetched, it may be here though the branch did not move.
         self.stacks_again(root);
         let new = match came {
+            // What is in the way is looked at again at once, and said while it is.
+            Err(Why::Parted | Why::Uncommitted | Why::Away | Why::Programs) => return,
             Err(why) => {
                 let oid = self.own_head(root).map(|own| own.oid).unwrap_or_default();
                 self.owns_failed.insert(root.to_string(), (oid, why));
@@ -119,8 +128,8 @@ impl Model {
             Ok(1) => "1 new commit".into(),
             Ok(n) => format!("{n} new commits"),
         };
-        if let Some((_, seen)) = self.owns.get_mut(root) {
-            seen.how = Own::Has;
+        if let Some((_, how)) = self.owns.get_mut(root) {
+            *how = Own::Has;
         }
         self.change_again(root);
         effects.push(Effect::Told { text: format!("Updated #{number}: {new}") });
@@ -134,9 +143,9 @@ mod tests {
     use crate::model::stack_fetch::Fetch;
     use crate::model::{Action, Origin};
 
-    fn seen(m: &mut Model, how: Own, dirty: bool) {
+    fn seen(m: &mut Model, how: Own) {
         let (root, oid) = m.own_asks(true).pop().expect("a checkout to check");
-        m.update(Action::OwnSeen { root, oid, seen: Seen { how, dirty } }.sent_by(Origin::System));
+        m.update(Action::OwnSeen { root, oid, how }.sent_by(Origin::System));
     }
 
     fn press(m: &mut Model, origin: Origin) -> Vec<Effect> {
@@ -152,7 +161,7 @@ mod tests {
     fn a_checkout_behind_its_pull_request_is_updated_by_the_users_press() {
         let mut m = stacked();
         assert_eq!(m.own_update(ROOT), None, "not checked yet");
-        seen(&mut m, Own::Newer, false);
+        seen(&mut m, Own::Newer);
         assert_eq!((m.own_update(ROOT), m.own_asks(false)), (Some((685, Update::Offered)), vec![]));
         for origin in [Origin::Socket, Origin::System] {
             assert!(!moves(&press(&mut m, origin)), "{origin:?}");
@@ -175,21 +184,43 @@ mod tests {
     /// Something of the user's in the way: a line, never a button.
     #[test]
     fn what_could_lose_work_is_never_updated() {
-        for (how, dirty, says) in [
-            (Own::Newer, true, Some(Update::Uncommitted)),
-            (Own::Parted { here: 1, there: 3 }, false, Some(Update::Parted { here: 1, there: 3 })),
-            (Own::Has, true, None),
+        for (how, says) in [
+            (Own::Uncommitted, Some(Update::Uncommitted)),
+            (Own::Programs, Some(Update::Programs)),
+            (Own::Parted { here: 1, there: 3 }, Some(Update::Parted { here: 1, there: 3 })),
+            (Own::Has, None),
         ] {
             let mut m = stacked();
-            seen(&mut m, how, dirty);
+            seen(&mut m, how);
             assert_eq!(m.own_update(ROOT).map(|(_, update)| update), says);
             assert_eq!(press(&mut m, Origin::User), [], "{how:?}");
         }
         let mut m = stacked();
-        seen(&mut m, Own::Newer, false);
+        seen(&mut m, Own::Newer);
         m.at_work = vec![crate::model::tests::session("claude", "s", ROOT, true, 2)];
         assert_eq!(m.own_update(ROOT), Some((685, Update::Working)));
         assert_eq!(press(&mut m, Origin::User), []);
+    }
+
+    /// A press that ended half way says so till its files are back; what else was in the way is not kept.
+    #[test]
+    fn a_failure_goes_with_its_cause() {
+        let mut m = stacked();
+        let ended = |m: &mut Model, why| {
+            seen(m, Own::Newer);
+            press(m, Origin::User);
+            m.update(Action::StackUpdated { root: ROOT.into(), came: Err(why) }.sent_by(Origin::System));
+        };
+        for why in [Why::Uncommitted, Why::Away, Why::Parted, Why::Programs] {
+            ended(&mut m, why);
+            assert_eq!(m.own_update(ROOT), Some((685, Update::Offered)), "{why:?}");
+        }
+        ended(&mut m, Why::Half);
+        seen(&mut m, Own::Uncommitted);
+        assert_eq!(m.own_update(ROOT), Some((685, Update::Half)));
+        assert_eq!(press(&mut m, Origin::User), []);
+        seen(&mut m, Own::Newer);
+        assert_eq!(m.own_update(ROOT), Some((685, Update::Offered)));
     }
 
     /// Its own commit, not on this Mac, is Update's: Fetch stack counts the others.
@@ -202,7 +233,10 @@ mod tests {
         for (missing, says) in [(vec![own.clone()], None), (vec![own, other], Some(Fetch::Missing(1)))] {
             let (root, stack) = (root.clone(), stack.clone());
             m.update(Action::StackSeen { root, stack, missing, refs: vec![], behind: vec![] }.sent_by(Origin::System));
+            seen(&mut m, Own::Newer);
             assert_eq!(m.stack_fetch(ROOT), says);
         }
+        seen(&mut m, Own::Uncommitted);
+        assert_eq!(m.stack_fetch(ROOT), Some(Fetch::Missing(2)), "no Update to bring it");
     }
 }

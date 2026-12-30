@@ -42,12 +42,14 @@ pub enum Why {
     Slow,
     Unlisted,
     Git,
-    /// Update alone: each has commits the other lacks, files not committed, another branch, or git left it.
+    /// Update alone: each has commits the other lacks, files not committed, another branch, a program
+    /// of the config's, or git left it, whole or half way.
     Parted,
     Uncommitted,
     Away,
     Programs,
     Merge,
+    Half,
 }
 
 impl Why {
@@ -64,6 +66,7 @@ impl Why {
             Why::Away => "another branch is checked out there now",
             Why::Programs => "this repository's git config runs a program of its own. Use git pull in a terminal there",
             Why::Merge => "git left your branch where it was. A git pull in a terminal there says why",
+            Why::Half => "git stopped with some files written",
         }
     }
 }
@@ -156,8 +159,8 @@ impl Model {
     /// What the strip at `root` offers.
     pub fn stack_fetch(&self, root: &str) -> Option<Fetch> {
         let held = self.stacks_held.get(root).filter(|held| self.pr_stack(root).as_ref() == Some(&held.stack))?;
-        // The checkout's own is Update's.
-        let own = self.own_head(root).map(|own| own.oid);
+        // The checkout's own is Update's, where there is one.
+        let own = self.own_head(root).filter(|_| self.own_brings(root)).map(|own| own.oid);
         match held.missing.iter().filter(|oid| Some(*oid) != own.as_ref()).count() {
             _ if self.stacks_fetching.contains(root) => Some(Fetch::Fetching),
             0 => None,

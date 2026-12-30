@@ -99,7 +99,7 @@ impl Workspace {
         let (chips, bits, apart) = self.stack_bits(root, at);
         let gone = self.model.change_pick(root).is_some_and(|pick| pick.gone);
         let others = self.model.strip_others(root).len();
-        let update = self.own_row(root, at, cx);
+        let update = self.own_row(root, control(at, "update"), cx);
         if chips.is_empty() && !gone && others == 0 && update.is_none() {
             return None;
         }
@@ -296,13 +296,19 @@ impl Workspace {
     }
 
     /// Under the strip of a checkout behind its own pull request: so it says, and Update, or what is in its way.
-    fn own_row(&self, root: &str, at: At, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    pub(crate) fn own_row(&self, root: &str, id: String, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (number, update) = self.model.own_update(root)?;
         let row = div().w_full().pt_1().text_color(rgb(theme::WARNING));
         let newer = format!("#{number} has newer commits on GitHub");
         let said = match update {
             Update::Updating => return Some(row.text_color(rgb(theme::MUTED)).child(format!("Updating #{number}…"))),
             Update::Uncommitted => format!("{newer}. Commit or stash your changes to update"),
+            Update::Half => {
+                format!("#{number} was not updated: git stopped with some files changed. See git status there")
+            }
+            Update::Programs => {
+                format!("{newer}. This repository's git config runs a program of its own: use git pull in a terminal")
+            }
             Update::Working => format!("{newer}. An agent is working here"),
             Update::Parted { here, there } => {
                 let commits = if here == 1 { "commit" } else { "commits" };
@@ -316,7 +322,7 @@ impl Workspace {
                     _ => newer,
                 };
                 let press = Action::StackUpdate { root: root.to_string() };
-                let button = self.line_button(control(at, "update"), "Update", press, cx);
+                let button = self.line_button(id, "Update", press, cx);
                 // A long reason wraps, the button after it.
                 return Some(row.flex().items_center().gap_2().child(div().min_w_0().child(says)).child(button));
             }
@@ -358,7 +364,7 @@ impl Workspace {
             Fetch::Fetching => return Some(row.child("Fetching the stack…")),
             Fetch::Missing(n) => {
                 // Beside the checkout's own (`own_row`).
-                let other = if self.model.own_update(root).is_some() { "other " } else { "" };
+                let other = if self.model.own_brings(root) { "other " } else { "" };
                 if n == 1 {
                     format!("1 {other}pull request is not on this Mac")
                 } else {
@@ -444,6 +450,8 @@ impl Workspace {
                 Update::Failed(_) => "failed",
                 Update::Updating => "updating",
                 Update::Uncommitted => "uncommitted",
+                Update::Half => "half",
+                Update::Programs => "programs",
                 Update::Working => "working",
                 Update::Parted { .. } => "parted",
             }),

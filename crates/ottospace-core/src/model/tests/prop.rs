@@ -3285,12 +3285,12 @@ const MAKERS: &[Make] = &[
     |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
     |g| Action::StackUpdate { root: g.name(DIRS) },
     |g| {
-        use crate::model::stack_update::{Own, Seen};
+        use crate::model::stack_update::Own;
         // One asked for, or one of a commit no longer its pull request's.
         let asks = g.m.own_asks(true);
         let (root, oid) = asks.into_iter().next().unwrap_or_else(|| (g.name(DIRS), "9".repeat(40)));
-        let hows = [Own::Has, Own::Newer, Own::Parted { here: 1, there: 2 }];
-        Action::OwnSeen { root, oid, seen: Seen { how: hows[g.rng.below(3) as usize], dirty: g.rng.coin() } }
+        let hows = [Own::Has, Own::Newer, Own::Uncommitted, Own::Programs, Own::Parted { here: 1, there: 2 }];
+        Action::OwnSeen { root, oid, how: hows[g.rng.below(5) as usize] }
     },
     |g| Action::StackUpdated {
         root: g.name(DIRS),

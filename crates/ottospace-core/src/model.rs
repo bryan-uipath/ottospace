@@ -2896,7 +2896,7 @@ pub enum Action {
     OwnSeen {
         root: String,
         oid: String,
-        seen: stack_update::Seen,
+        how: stack_update::Own,
     },
     /// `Effect::StackUpdate` ended: how many commits came, or why none. The shell's alone.
     StackUpdated {
@@ -8562,7 +8562,7 @@ pub struct Model {
     pub(crate) stacks_fetching: std::collections::BTreeSet<String>,
     /// How each checkout stands to its pull request's commit, as last checked; and those being updated, each its number.
     #[serde(skip)]
-    pub(crate) owns: std::collections::BTreeMap<String, (String, stack_update::Seen)>,
+    pub(crate) owns: std::collections::BTreeMap<String, (String, stack_update::Own)>,
     #[serde(skip)]
     pub(crate) owns_updating: std::collections::BTreeMap<String, u32>,
     /// Those whose last Update moved nothing: to which commit, and why.
@@ -13632,7 +13632,7 @@ impl Model {
             }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::StackUpdate { root } => self.stack_update(root, effects),
-            Action::OwnSeen { root, oid, seen } => self.own_seen(root, oid, seen),
+            Action::OwnSeen { root, oid, how } => self.own_seen(root, oid, how),
             Action::StackUpdated { root, came } => self.stack_updated(&root, came, effects),
             Action::PrsRefresh { root } => self.prs_refresh(&root, effects),
             Action::PrsRefreshed { repo, why } => self.prs_refreshed(&repo, why, effects),
@@ -21424,11 +21424,7 @@ mod tests {
             },
             Action::StackFetched { root: text(), why: None },
             Action::StackUpdate { root: text() },
-            Action::OwnSeen {
-                root: text(),
-                oid: text(),
-                seen: stack_update::Seen { how: stack_update::Own::Has, dirty: false },
-            },
+            Action::OwnSeen { root: text(), oid: text(), how: stack_update::Own::Has },
             Action::StackUpdated { root: text(), came: Ok(1) },
             Action::PrsRefresh { root: text() },
             Action::PrsRefreshed { repo: text(), why: None },
