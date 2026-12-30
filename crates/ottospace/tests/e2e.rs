@@ -43915,7 +43915,11 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     let answer = json!([pr(1, "store", "main", &under), pr(2, "feature", "store", &over)]);
     std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
     let gh = root.join("gh");
-    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    // Each ask leaves a line in `asked`; with `down` there, gh fails.
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\necho >> '{0}/asked'\n[ -e '{0}/down' ] && exit 1\ncat '{0}/answer.json'\n",
+        root.display()
+    );
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let app = app.canonicalize().unwrap();
@@ -44015,6 +44019,27 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     press("side-rail:stack:base");
     press("side-rail:stack:base:1");
     otto.wait_for("the base picked", |o| (o.drawn()["rail_review"]["stack"]["base"]["picked"] == true).then_some(()));
+    // One more on GitHub: seen at the user's ↻, not in five minutes; an agent's click asks nothing.
+    let answer = json!([answer[0], answer[1], pr(3, "docs", "feature", &over)]);
+    std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
+    let still = |o: &Otto| (o.drawn()["rail_review"]["refreshing"] == false).then_some(());
+    let asks = || std::fs::read_to_string(root.join("asked")).unwrap_or_default().lines().count();
+    let before = asks();
+    let [x, y, w, h] = otto.control("side-rail:refresh");
+    otto.click([x + w / 2., y + h / 2.], 1);
+    otto.wait_for("not asked", still);
+    assert_eq!(asks(), before, "only the user's press asks GitHub");
+    press("side-rail:refresh");
+    let chips = |o: &Otto| o.drawn()["rail_review"]["stack"]["chips"].as_array().map(Vec::len);
+    otto.wait_for("the new one", |o| chips(o).filter(|n| *n == 4));
+    // gh fails: it says why, and the stack stays.
+    otto.wait_for("answered", still);
+    std::fs::write(root.join("down"), "").unwrap();
+    press("side-rail:refresh");
+    let said = |o: &Otto| o.drawn()["toast"].to_string().contains("Checking GitHub failed").then_some(());
+    otto.wait_for("why", said);
+    otto.wait_for("ended", still);
+    assert_eq!((chips(&otto), &otto.drawn()["rail_review"]["unread"]), (Some(4), &json!(true)));
 }
 
 /// A comment on the whole stack goes to the pull request that last changed its line, or by ⇥ to another that shows

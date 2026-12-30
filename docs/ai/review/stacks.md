@@ -105,6 +105,10 @@ never a timer, an agent or a client.
 - The next fetch removes the refs of commits no open pull request is at, so git can drop their objects.
 - It uses the user's git sign-in.
 
+**↻** in the Code view, after the pull request and its checks (`Action::PrsRefresh`, the user's alone; not in the strip: there
+it would fold one more of the stack away) reads the repository's open pull requests now, not at
+the next 5 minutes. One read at a time. Failed, it says why and the strip stays as it was.
+
 A diff's base is then ours while it is here, before `origin/<branch>`, so it is GitHub's; the root's only until the
 user's own fetch passes it.
 
