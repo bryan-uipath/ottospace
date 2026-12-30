@@ -39,7 +39,7 @@ ottospace            # opens on the Repos list
 | Find an action by name | ⌘⇧P: type part of its name, ↵ runs it. Or the menu bar |
 | Select in a code viewer | Click, drag, ⇧-click, double-click a word; arrows move (⌥ words, ⌘ ends, ⇧ extends); ⌘A all, ⌘C copies, Esc clears |
 | Edit a file in its viewer | Type; ⌫ (⌥ or ⌃W word, ⌘ line), ⌘X ⌘V, ⌘Z / ⇧⌘Z; ⌘S saves (● unsaved); ⌥-click or ⌥⇧↓ ⌥⇧↑: one more cursor, ⌥-drag (vim: ⌃V) a column, ⌃N the word's next place too (⌃X skips one), every key at each (Esc: one); changed on disk meanwhile: Keep mine, Take theirs or Show diff; the gutter's speech bubble comments |
-| What may finish the word you type (as below) | ⌃Space or ⌥Esc; ↑ ↓, ↵ or ⇥ takes one, Esc closes |
+| What may finish the word you type (as below) | Listed as you type, or ⌃Space or ⌥Esc; ↑ ↓, ↵ or ⇥ takes one, Esc closes |
 | Where else its file uses a word (as below) | Rest the caret on it: the others are tinted |
 | Where a word is defined (as below) | F12, a ⌘-click, or vim's `gd`; ⌃- (vim: ⌃O too) comes back |
 | What the word at the caret is, in TypeScript and JavaScript, a diff's too (`language` flag, `editor.language_servers`) | ⌘Y, or vim's `gh` or `K`; the first time in a repository ↵ turns its server on; Esc closes |

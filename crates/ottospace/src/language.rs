@@ -357,7 +357,7 @@ impl Workspace {
 
     /// The hover of viewer `id`, or its completion list, beside its caret: under it, or over it in the view's lower half.
     pub(crate) fn language_card(&self, id: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let hover = self.model.language_hover().filter(|hover| hover.pane == id)?;
+        let hover = self.model.language_shown().filter(|hover| hover.pane == id)?;
         let view = self.viewers.get(&id)?;
         let (caret, area) = (view.caret_at.get()?, view.handle().bounds());
         let over = caret.center().y > area.center().y;
@@ -439,7 +439,7 @@ impl Workspace {
     /// whose server runs.
     pub(crate) fn language_json(&self) -> Option<serde_json::Value> {
         std::env::var_os("OTTOSPACE_E2E")?;
-        let shows = self.model.language_hover().map(|hover| match &hover.shows {
+        let shows = self.model.language_shown().map(|hover| match &hover.shows {
             Shows::Text(text) => json!({ "text": text }),
             Shows::Failed(why) => json!({ "failed": why }),
             Shows::Trust { repo } => json!({ "trust": repo }),

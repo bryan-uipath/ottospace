@@ -34473,6 +34473,17 @@ fn a_word_is_finished_from_the_language_servers_list() {
     assert_eq!(cursor(), "timid sail".len() as u64);
     otto.user_key("cmd-s");
     otto.wait_for("saved", |_| std::fs::read_to_string(&file).unwrap().starts_with("timid sail\nconst").then_some(()));
+    // As a word is begun, by itself.
+    otto.user_key("space t");
+    otto.wait_for("by itself", |o| offers(o, &["tide", "timid"]));
+    assert_eq!(otto.user_key("escape")["language"]["hover"], Value::Null);
+    otto.user_key("i d e . t");
+    otto.wait_for("the next word's", |o| offers(o, &["tide", "timid"]));
+    // All of it typed: ↵ is a line break.
+    otto.user_key("i d e");
+    otto.wait_for("it alone", |o| offers(o, &["tide"]));
+    assert_eq!(otto.user_key("enter")["language"]["hover"], Value::Null);
+    assert_eq!(cursor(), "timid sail tide.tide\n".len() as u64);
 }
 
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with

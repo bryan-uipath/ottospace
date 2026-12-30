@@ -1,12 +1,13 @@
 //! The completion list (`language`): what a server offers at the caret, narrowed as the word is typed on, and one
-//! taken. Asked for by ⌃Space alone; its question is `language`'s, as the hover's is.
+//! taken. Asked for by ⌃Space, or as a word is begun (`completion_typed`); its question is `language`'s, as the hover's is.
 
 use super::editing::Run;
-use super::language::{Hover, Shows, Spot, Step, units_in};
+use super::language::{Hover, Shows, Spot, Step, Want, units_in};
 use super::vim_repeat::Typed;
 use super::{Effect, Model, PaneId};
 use crate::caret::{By, EditKey};
 use crate::complete;
+use crate::features::Feature;
 use crate::vim_edit::Mode;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use unicode_segmentation::UnicodeSegmentation;
@@ -92,7 +93,8 @@ impl Model {
     pub(super) fn word_goes_on(&self, hover: &Hover) -> bool {
         let shows = match hover.shows {
             Shows::Waiting => true,
-            Shows::Offers(_) => self.completions().is_some(),
+            // One that came by itself is only hidden: ⌫ brings it back.
+            Shows::Offers(_) => hover.quiet || self.completions().is_some(),
             // Its question too: a ↵ typed is no answer to it.
             _ => false,
         };
@@ -126,9 +128,41 @@ impl Model {
         (!rows.is_empty()).then(|| Listed { rows, selected: moved.unwrap_or(0), typed })
     }
 
+    /// `text` was typed in viewer `pane`: a word it begins, or a `.`, is asked about by itself, of a server that is
+    /// ready. Nothing is said until there is something to offer.
+    pub(super) fn completion_typed(&mut self, pane: PaneId, text: &str, effects: &mut Vec<Effect>) {
+        let asks =
+            self.features.on(Feature::Language) && self.language.suggests && self.by_user && self.completes(pane);
+        if !asks || !self.language_file(pane).is_some_and(|file| self.language_ready(&file)) {
+            return;
+        }
+        let Some((caret, doc)) = self.viewer(pane).and_then(|view| view.caret.as_ref()).zip(self.doc(pane)) else {
+            return;
+        };
+        let (before, after) = doc.buffer.text().split_at(caret.head);
+        let Some(was) = before.strip_suffix(text) else { return };
+        let begins = match text {
+            // Not `...`.
+            "." => !was.ends_with('.'),
+            _ => text.starts_with(names) && !text.starts_with(char::is_numeric) && name_start(before) == was.len(),
+        };
+        // A `.`'s list goes on with the word after it.
+        let listed = self.language.hover.as_ref().is_some_and(|hover| hover.pane == pane && self.word_goes_on(hover));
+        if begins && !listed && !after.starts_with(names) {
+            self.hover_ask(Want::Completion, effects);
+            self.language.hover.iter_mut().for_each(|hover| hover.quiet = true);
+        }
+    }
+
     /// What `key` does to the list on show.
     pub(super) fn completion_key(&self, key: &str) -> Option<Step> {
-        let row = self.completions()?.selected;
+        let list = self.completions()?;
+        let row = list.selected;
+        // One that came by itself leaves ↵ a line break until something is typed that it would finish.
+        let hover = self.language.hover.as_ref().filter(|hover| hover.quiet && hover.moved.is_none());
+        if key == "enter" && hover.is_some() && (list.typed.is_empty() || list.rows[row].offer.text == list.typed) {
+            return None;
+        }
         Some(match key {
             "up" | "ctrl-p" => Step::Move { delta: -1 },
             "down" | "ctrl-n" => Step::Move { delta: 1 },

@@ -2886,7 +2886,7 @@ impl Workspace {
         let several = self.model.viewer(id).is_some_and(|v| !v.cursors.is_empty());
         let main = if several { theme::TEXT } else { theme::PRIMARY };
         let ticks = if several { self.model.cursor_ticks(id) } else { Vec::new() };
-        let hovers = self.model.language_hover().is_some_and(|hover| hover.pane == id);
+        let hovers = self.model.language_shown().is_some_and(|hover| hover.pane == id);
         let shift = self.insets_drawn(id).shift(view.motion.line.get());
         let list = view.handle();
         let foot = if self.model.viewer_foot(id) { FOOT_TOP } else { 0. };

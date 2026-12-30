@@ -1529,8 +1529,10 @@ else the first pane there showing a file or page. An agent's several summaries s
 - **A word's other uses** (the same flag and server) in its file are tinted once the caret has rested on it a moment, until
   it or the text is elsewhere: this name's alone, not another's of the same letters. In a diff too, on the lines a hover reads.
   It asks only a server that already runs.
-- **A word finished** (the same flag and server): ⌃Space while you type lists what may finish it (⌥Esc too: macOS may keep
-  ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
+- **A word finished** (the same flag and server): what may finish a word is listed as you begin it, or type a `.`, once the
+  server is ready (`editor.suggest_as_you_type`: `false`, at ⌃Space alone). A list that came so leaves ↵ a line break until you
+  typed part of what it would finish, says nothing with nothing to offer, and goes with vim's Esc. ⌃Space lists it anywhere
+  (⌥Esc too: macOS may keep ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
   Insert only, and with one cursor. What would add an import is not listed yet.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
   `crontab -e`, or ⌃G in an agent's CLI, run in one of Taloplex's terminals. A terminal opened with the flag on
@@ -2016,6 +2018,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `editor.relative_numbers` | Lines in the file editor are numbered from the caret's, which keeps its own number: `5j` lands on the line numbered 5. Diffs keep their numbers | `false` |
 | `editor.language_servers` | The language servers ⌘Y, F12 and ⌃Space ask (flag `language`), each by its program's path: `{"typescript": "~/ts7/tsc"}`. TypeScript 7's `tsc` is its own server, for JavaScript too: in npm's `@typescript/typescript-darwin-arm64`, `lib/tsc` | none |
 | `editor.wrap` | Long lines in the file editor and in diffs go on in the next row, under the line's own indent: `true`, at the pane's edge; a number, at that column (20 or more), or the edge if nearer; `false`, not at all, the view scrolling sideways. ⌥Z turns it for all, until turned again; a message's lines always wrap, the side rail's diff's never | `true` |
+| `editor.suggest_as_you_type` | What may finish a word is listed as you type it (flag `language`), not at ⌃Space alone | `true` |
 | `editor.ignore_whitespace` | Diffs start without changes of white space only; `gw` in one turns it for all | `false` |
 | `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true}`. Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
 | `tasks` | Where tasks are kept, one JSON file each. A relative path is inside `~/.ottospace` | `tasks` |

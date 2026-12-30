@@ -244,6 +244,8 @@ pub struct Hover {
     pub(super) word: Option<Word>,
     /// The offer the user moved to, by its number.
     pub(super) moved: Option<usize>,
+    /// A completion asked by typing alone: it shows once it has something to offer.
+    pub(super) quiet: bool,
 }
 
 impl Hover {
@@ -345,6 +347,8 @@ impl After {
 pub(crate) struct Language {
     /// `editor.language_servers.typescript`.
     typescript: Option<String>,
+    /// `editor.suggest_as_you_type`.
+    pub(super) suggests: bool,
     /// `language_repos`: those the user turned on.
     repos: BTreeSet<String>,
     /// The open files placed so far; `None`: asked, not answered.
@@ -370,6 +374,7 @@ impl Language {
     pub(super) fn read_as(&mut self, settings: &crate::settings::Settings) {
         let was = self.typescript.take();
         self.typescript = settings.editor.language_servers.typescript.clone().filter(|path| !path.is_empty());
+        self.suggests = settings.editor.suggest_as_you_type.unwrap_or(true);
         self.repos = settings.language_repos.iter().cloned().collect();
         if self.typescript != was {
             self.ended.clear();
@@ -408,6 +413,17 @@ impl Model {
         self.language.hover.as_ref()
     }
 
+    /// The hover, once it shows something.
+    pub fn language_shown(&self) -> Option<&Hover> {
+        self.language.hover.as_ref().filter(|hover| !hover.quiet || self.completions().is_some())
+    }
+
+    /// `file`'s server runs, past its start.
+    pub(super) fn language_ready(&self, file: &str) -> bool {
+        let at = self.language.on(file).and_then(|place| self.language_at(&place.repo));
+        at.is_some_and(|at| *at != Doing::Starting)
+    }
+
     /// The file a diff in viewer `pane` is of, if a server may read its lines: TypeScript, checked out.
     fn diff_file(&self, pane: PaneId) -> Option<String> {
         let shown = pane != RAIL || self.rail_open().is_some();
@@ -425,7 +441,7 @@ impl Model {
     }
 
     /// The file of viewer `pane` a server reads: the one typed into, or a diff's as it is now.
-    fn language_file(&self, pane: PaneId) -> Option<String> {
+    pub(super) fn language_file(&self, pane: PaneId) -> Option<String> {
         self.viewer(pane).and_then(read).map(str::to_string).or_else(|| self.diff_file(pane))
     }
 
@@ -443,11 +459,12 @@ impl Model {
         if let Some(step) = self.completion_key(key) {
             return Some(step);
         }
-        match (key, &self.language.hover) {
+        match (key, self.language_shown()) {
             ("ctrl-space" | "alt-escape", _) if self.completes(pane) => Some(Step::Complete),
             ("cmd-y", _) => Some(Step::Hover),
             ("f12", _) => Some(Step::Definition),
-            ("escape", Some(_)) => Some(Step::Close),
+            // One that came by itself goes as Esc leaves Insert.
+            ("escape", Some(hover)) => (!hover.quiet || vim.is_none()).then_some(Step::Close),
             ("enter", Some(Hover { shows: Shows::Trust { .. }, .. })) => Some(Step::TurnOn),
             _ => None,
         }
@@ -455,7 +472,7 @@ impl Model {
 
     pub(super) fn language_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
         match step {
-            Step::Hover if self.language.hover.is_some() => self.language.hover = None,
+            Step::Hover if self.language_shown().is_some() => self.language.hover = None,
             Step::Hover => self.hover_ask(Want::Hover, effects),
             Step::Start => {
                 self.language.hover = None;
@@ -724,7 +741,7 @@ impl Model {
     }
 
     /// Asks `want` of the word at the caret, brought into sight: `settle_language` takes it on from here.
-    fn hover_ask(&mut self, want: Want, effects: &mut Vec<Effect>) {
+    pub(super) fn hover_ask(&mut self, want: Want, effects: &mut Vec<Effect>) {
         let completes = want == Want::Completion;
         let Some(pane) = self.keyboard_viewer().filter(|pane| !completes || self.completes(*pane)) else { return };
         let (diff, before) = self.viewer(pane).map_or((false, false), |view| (view.diff, view.before));
@@ -745,7 +762,8 @@ impl Model {
         let row = self.doc(pane).filter(|_| diff && shows == Shows::Placing).map(|doc| doc.buffer.line_of(at.1));
         let ask = if let Some(row) = row { self.after_ask(file.clone(), Some((pane, row as u32)), effects) } else { 0 };
         let word = self.word_at(pane).filter(|_| completes);
-        self.language.hover = Some(Hover { pane, want, shows, ask, file, at, diff, now: None, word, moved: None });
+        self.language.hover =
+            Some(Hover { pane, want, shows, ask, file, at, diff, now: None, word, moved: None, quiet: false });
     }
 
     /// Asks for `file` as it is now, and where diff row `row` is in it; the read's number.
@@ -806,8 +824,7 @@ impl Model {
     /// The word the one caret of viewer `pane` is in or at the end of, if a server that is ready reads it.
     fn rests(&self, pane: PaneId) -> Option<Rests> {
         let (view, file) = (self.viewer(pane)?, self.language_file(pane)?);
-        let repo = &self.language.on(&file)?.repo;
-        if self.language_at(repo).is_none_or(|at| *at == Doing::Starting) || view.before {
+        if !self.language_ready(&file) || view.before {
             return None;
         }
         let caret = view.caret.as_ref().filter(|caret| caret.anchor == caret.head && caret.marked.is_none())?;
@@ -2100,5 +2117,106 @@ mod tests {
         m.language.asks += 1;
         after(&mut m, "let a\nlet b\n", None);
         assert_eq!(m.uses_due(), Some(0));
+    }
+
+    /// `A` typed into, its server ready.
+    fn suggesting(settings: &str) -> Model {
+        let mut m = with(&[APP]);
+        if !settings.is_empty() {
+            m.update(Action::SettingsRead { text: settings.into(), written: false }.sent_by(Origin::System));
+        }
+        typing(&mut m);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        m
+    }
+
+    fn answered(m: &mut Model, offers: &[&str]) {
+        let (ask, offers) = (m.language.asks, offers.iter().map(|label| offer(label, None)).collect());
+        step(m, Step::Offered { ask, said: Ok(offers) }, Origin::System);
+    }
+
+    #[test]
+    fn a_word_begun_lists_what_may_finish_it_by_itself() {
+        let mut m = suggesting("");
+        typed(&mut m, " ");
+        assert_eq!(m.language.asks, 0);
+        key(&mut m, "left", Origin::User);
+        typed(&mut m, "t");
+        assert_eq!((m.language.asks, m.language_shown()), (1, None), "nothing is said while it is asked");
+        typed(&mut m, "i");
+        answered(&mut m, &["tide", "timid"]);
+        assert_eq!((m.language.asks, labels(&m)), (1, vec!["tide", "timid"]));
+        // None left: hidden, and its keys are the editor's; ⌫ brings it back.
+        typed(&mut m, "x");
+        assert_eq!(m.language_shown(), None);
+        assert_eq!(m.language_key("escape"), None);
+        key(&mut m, "backspace", Origin::User);
+        assert_eq!(labels(&m), ["tide", "timid"]);
+        keys(&mut m, "enter");
+        assert_eq!(text(&m), "tide let a\nlet b\n");
+        // All of it typed, or nothing yet, ↵ is a line break; ⇥ takes one.
+        typed(&mut m, ".");
+        answered(&mut m, &["at"]);
+        assert_eq!((labels(&m), m.language_key("enter")), (vec!["at"], None));
+        assert_eq!(m.language_key("tab"), Some(Step::Take { row: 0 }));
+        typed(&mut m, "a");
+        assert_eq!(m.language_key("enter"), Some(Step::Take { row: 0 }));
+        typed(&mut m, "t");
+        assert_eq!(m.language_key("enter"), None);
+        // Closed, it stays so for the word.
+        keys(&mut m, "escape");
+        let asks = m.language.asks;
+        key(&mut m, "backspace", Origin::User);
+        typed(&mut m, "t");
+        assert_eq!((m.language_shown(), m.language.asks), (None, asks));
+        // An answer that failed says nothing.
+        typed(&mut m, ".");
+        let ask = m.language.asks;
+        step(&mut m, Step::Offered { ask, said: Err("no".into()) }, Origin::System);
+        assert_eq!((ask, m.language_shown()), (asks + 1, None));
+        for (what, of) in [("a spread's", "."), ("a number", "7"), ("a space", " ")] {
+            typed(&mut m, of);
+            assert_eq!(m.language.asks, ask, "{what}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_listed_by_itself_for_a_client_where_it_is_off_or_none_is_ready() {
+        let types = |m: &mut Model, origin| {
+            let input = crate::caret::Input::Type { text: "t".into(), over: None, mark: false };
+            m.update(Action::ViewerInput { input, at: 0 }.sent_by(origin));
+            m.language.asks
+        };
+        let mut m = suggesting("");
+        assert_eq!(types(&mut m, Origin::Socket), 0, "a client's");
+        let mut m = suggesting("");
+        assert_eq!(types(&mut m, Origin::User), 0, "before a word");
+        let off = format!(
+            r#"{{"editor": {{"language_servers": {{"typescript": "/ts7/tsc"}}, "suggest_as_you_type": false}}, "language_repos": ["{APP}"]}}"#
+        );
+        for (settings, ready, want) in [("", true, 1), ("", false, 0), (off.as_str(), true, 0)] {
+            let mut m = suggesting(settings);
+            typed(&mut m, " ");
+            key(&mut m, "left", Origin::User);
+            if !ready {
+                step(&mut m, Step::At { repo: APP.into(), at: Doing::Starting }, Origin::System);
+            }
+            assert_eq!(types(&mut m, Origin::User), want, "{settings} {ready}");
+        }
+    }
+
+    #[test]
+    fn esc_leaves_vims_insert_with_a_list_that_came_by_itself() {
+        let mut m = vim(APP);
+        open(&mut m, A);
+        placed(&mut m, A, APP, APP);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        keys(&mut m, "O");
+        typed(&mut m, "t");
+        answered(&mut m, &["tide"]);
+        assert_eq!(labels(&m), ["tide"]);
+        keys(&mut m, "escape");
+        let mode = m.viewer_mode(m.focused.unwrap());
+        assert_eq!((mode, m.language_hover()), (Some(crate::vim_edit::Mode::Normal), None));
     }
 }
