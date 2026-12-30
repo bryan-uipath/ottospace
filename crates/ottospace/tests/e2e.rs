@@ -15643,7 +15643,7 @@ fn the_curtain_shows_the_city_of_a_repository_with_an_agent() {
 }
 
 /// The other displays' board (`OTTOSPACE_CURTAIN_BOARD` draws it in the window): the command typed, then each
-/// repository with an agent and those in none, one cursor at a time, the last blinking.
+/// repository with an agent and those in none, then the machines, one cursor at a time, the last blinking.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn the_curtains_board_lists_each_repository_with_an_agent() {
@@ -15661,6 +15661,8 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
         ("OTTOSPACE_HOME", home.to_str().unwrap()),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("OTTOSPACE_CURTAIN_BOARD", "1"),
+        ("OTTOSPACE_FEATURES", "workers"),
+        ("OTTOSPACE_SYSTEM_USAGE", r#"{"cpu": 34, "memory": 62, "cores": [5, 95, 40]}"#),
     ];
     let otto = Otto::launch_with("curtain-board", &env);
     let board = |o: &Otto| o.call(json!({"cmd": "state"}))["curtain_drawn"]["board"].clone();
@@ -15677,6 +15679,10 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
         let board = board(o);
         (board["rows"] == rows && board["typing"] == false && board["typed"] == 12).then_some(())
     });
+    let mac = json!({"name": "this Mac", "away": null, "cpu": 34, "memory": 62,
+        "load": ["idle", "pegged", "working"], "agents": 3});
+    let machines = json!({"typed": 14, "typing": false, "in": 1, "rows": [mac]});
+    otto.wait_for("then this Mac, its load", |o| (board(o)["machines"] == machines).then_some(()));
     for lit in [false, true] {
         otto.wait_for("its cursor blinks", |o| (board(o)["cursor"] == lit).then_some(()));
     }

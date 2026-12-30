@@ -573,15 +573,20 @@ impl Workspace {
                     serde_json::json!({ "name": name, "working": city.count.working, "waiting": city.count.waiting, "needs_you": city.count.needs_you,
                         "typed": turn.typed, "dark": turn.dark })
                 });
-                let look = rules::board::look(c.listed, c.turn.since, now_ms(), crate::dial::calm());
+                let machines = &self.curtain.board.machines;
+                let two = !machines.is_empty();
+                let look = rules::board::look(c.listed, c.turn.since, now_ms(), two, crate::dial::calm());
                 let row = |row: &rules::board::Row| {
                     let name = row.dir.as_ref().and_then(|dir| self.curtain.names.get(dir));
                     serde_json::json!({ "name": name, "working": row.count.working, "waiting": row.count.waiting, "needs_you": row.count.needs_you, "here": row.here })
                 };
                 let listed = &self.curtain.board.rows;
                 let rows: Vec<_> = listed.iter().map(row).collect();
-                let shown = look.rows.min(rules::board::page(listed).len());
-                let board = (!rows.is_empty()).then(|| serde_json::json!({ "typed": look.typed, "typing": look.rows == 0, "in": shown, "cursor": look.cursor, "rows": rows }));
+                let fit = rules::board::fit(listed.len(), machines.len());
+                let shown = look.rows.min(rules::board::page(listed, fit.0).len());
+                let machine = |m: &rules::board::Machine| serde_json::json!({ "name": m.name, "away": m.away, "cpu": m.cpu, "memory": m.memory, "load": crate::status_bar::heats(&m.cores), "agents": m.agents });
+                let machines = two.then(|| serde_json::json!({ "typed": look.machines_typed, "typing": look.machines_typed > 0 && look.machines == 0, "in": look.machines.min(fit.1), "rows": machines.iter().map(machine).collect::<Vec<_>>() }));
+                let board = (!rows.is_empty()).then(|| serde_json::json!({ "typed": look.typed, "typing": look.rows == 0, "in": shown, "cursor": look.cursor, "rows": rows, "machines": machines }));
                 serde_json::json!({ "board": board, "note": shows.note, "low_battery": shows.low, "drift": [shows.drift.0, shows.drift.1], "city": city })
             }
             None => serde_json::Value::Null,
