@@ -8,10 +8,13 @@
 {"click":"task:1","at":[0.3,0.3]}
 {"click":"talk:talk-start"}
 {"keep_file":"agent-record/pass","as":"PASS"}
+# Off the conversation: the stand-in says its pass there.
+{"cmd":"key","keys":"cmd-l","as":"user"}
+{"cmd":"open_space","space":{"kind":"home"}}
 {"cmd":"desktop_fixture","windows":[{"id":1,"pid":10,"app":"com.example.notes","name":"Notes","frame":{"x":420,"y":120,"w":700,"h":460},"title":"","front":false}]}
 {"click":"status:apps"}
-{"until":"row_menu.items","len":2}
-{"click":"row-menu:1"}
+{"until":"row_menu.items","len":1}
+{"click":"row-menu:0"}
 {"until":"row_menu.items","len":3}
 {"shot":"menu"}
 {"click":"row-menu:2"}
