@@ -559,9 +559,15 @@ tab titled Settings; see [Settings](#settings).
 
 Turn config.ts On or Off (App, also in the Taloplex menu; the `config_ts` flag) asks, then turns on
 `~/.ottospace/config.ts` as it is now: a TypeScript file that registers commands
-(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun in the app. It runs as you, so ⌘↵ or a click on Turn on
-answers, and only yours. What runs is a copy of the text you turned on: change the file and it is off, a notice says so once, until you turn it on
-again, even if you put the old text back. Keep it one file: `./other` and npm packages are not found, and a file imported by its
+(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun in the app. It runs as you, so only your
+key or click answers:
+
+- **Turn on and reload on save** (⌘↵): each save is run about a second later and is on if it registers without an error. A card says which commands came or
+  went, and its Undo puts the file back (what you undid stays in `~/.ottospace/config-on/undone.ts`). A save that fails changes nothing: the version before
+  still runs, and a card says why. Any agent or program that can edit the file can then run code as you, with no other question.
+- **Turn on this version only** (⌘⇧↵): change the file and it is off, a notice says so once, until you turn it on again, even if you put the old text back.
+
+What runs is a copy of the text that is on, never the file half-written. A file that goes is off either way. To choose the other, turn it off and on. Keep it one file: `./other` and npm packages are not found, and a file imported by its
 full path is not watched for changes.
 
 Each command is a row of ⌘⇧P, first in the list, under `config.ts`: only you run it, once at a time. The file runs again at each press, so
@@ -2173,7 +2179,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click) what may finish it (⌃Space) and its other uses in the file, from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. You may add work to a queue; nothing runs yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
+| `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette: this version alone, or each save after it too. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the

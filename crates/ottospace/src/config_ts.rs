@@ -1,5 +1,6 @@
 //! The user's `config.ts` (`config_ts`), read and run: `<home>/config.ts`, and the text of it they turned on, kept in
-//! `<home>/config-on/config.ts`. What runs is that text, never the file as it is now. It runs in bun, once, in a
+//! `<home>/config-on/config.ts`. What runs is that text, never the file as it is now; where they chose reload on save
+//! (`config-on/reload` is there), a save is run once and then is that text. It runs in bun, once, in a
 //! folder of its own that goes after; `ottospace config check` runs the file itself, asked by hand.
 
 use std::io::{BufRead, BufReader, Write};
@@ -16,7 +17,7 @@ use gpui::{Context, KeyBinding, Keystroke, Window};
 use ottospace_core::applets::API;
 use ottospace_core::commands::ALL;
 use ottospace_core::features::Feature;
-use ottospace_core::model::config_ts::{Ask, Own, Step, ask, counted};
+use ottospace_core::model::config_ts::{Ask, Own, Status, Step, ask, counted};
 use ottospace_core::model::desktop::Listed;
 use ottospace_core::{Action, Effect, Origin};
 use ottospace_routines::hash;
@@ -26,6 +27,9 @@ use crate::config::Stamp;
 use crate::{Workspace, applets, child, commands, config};
 
 const FILE: &str = "config.ts";
+/// Beside the text turned on: each save is reloaded; and what the last Undo took back.
+const RELOAD: &str = "reload";
+const UNDONE: &str = "undone.ts";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
 /// The commands that come with Taloplex: its own code, so nobody turns it on.
@@ -55,6 +59,18 @@ pub(crate) struct ConfigTs {
     keys: Vec<(String, String, bool)>,
     /// What failed, by command (none: the file), until dismissed or run again.
     pub(crate) failed: Vec<(Option<String>, String)>,
+    /// The text an Undo puts back, and its hash.
+    before: Option<(String, String)>,
+}
+
+/// What a run is for.
+enum For {
+    /// What the text turned on, of this hash, registers; `Saved`: the file as saved since.
+    On(String),
+    Saved(String),
+    BuiltIns,
+    /// A command, by title: of the text of this hash, or none, of `BUILT_INS`.
+    Call(Option<String>, String),
 }
 
 impl Default for ConfigTs {
@@ -69,6 +85,7 @@ impl Default for ConfigTs {
             hosted: Default::default(),
             keys: Vec::new(),
             failed: Vec::new(),
+            before: None,
         }
     }
 }
@@ -98,15 +115,47 @@ fn text(dir: &Path) -> Option<String> {
     std::fs::read_to_string(dir.join(FILE)).ok()
 }
 
-/// Keeps the file's text as the one turned on, if it still is that of `asked`.
-fn turn_on(home: &Path, asked: &str) -> Result<(), String> {
-    let text = text(home).filter(|text| hash(text) == asked).ok_or("config.ts changed meanwhile: turn it on again")?;
-    config::write_private(&on_dir(home), FILE, text.as_bytes()).map_err(|err| format!("config.ts is not on: {err}"))
+/// The text of `config.ts` in `dir`, if it is that of `asked`.
+fn text_of(dir: &Path, asked: &str) -> Option<String> {
+    text(dir).filter(|text| hash(text) == asked)
+}
+
+/// Keeps the file's text as the one turned on, if it still is that of `asked`, and whether each save after it is.
+fn turn_on(home: &Path, asked: &str, reloads: bool) -> Result<(), String> {
+    let text = text_of(home, asked).ok_or("config.ts changed meanwhile: turn it on again")?;
+    let dir = on_dir(home);
+    // The mark goes before the text comes, and comes after it: a crash between the two leaves the lesser yes.
+    let kept = config::removed(std::fs::remove_file(dir.join(RELOAD)))
+        .and_then(|()| config::write_private(&dir, FILE, text.as_bytes()))
+        .and_then(|()| if reloads { config::write_private(&dir, RELOAD, b"") } else { Ok(()) });
+    kept.map_err(|err| format!("config.ts is not on: {err}"))
 }
 
 fn turn_off(home: &Path) -> Result<(), String> {
-    config::removed(std::fs::remove_file(on_dir(home).join(FILE)))
-        .map_err(|err| format!("config.ts could not be turned off: {err}"))
+    let gone = |name: &str| config::removed(std::fs::remove_file(on_dir(home).join(name)));
+    // Both, whichever fails.
+    let (mark, text) = (gone(RELOAD), gone(FILE));
+    text.and(mark).map_err(|err| format!("config.ts could not be turned off: {err}"))
+}
+
+/// Keeps the save of `asked`, which ran, as the text on. One saved over since is not: it is read, and run, next.
+fn keep(home: &Path, asked: &str) -> Result<(), String> {
+    let Some(text) = text_of(home, asked) else { return Ok(()) };
+    config::write_private(&on_dir(home), FILE, text.as_bytes())
+        .map_err(|err| format!("config.ts was not reloaded: {err}"))
+}
+
+/// Puts `before` back as the file and as the text on. What the file was is kept aside first: it may be an agent's hour.
+fn undo(home: &Path, before: &str) -> Result<(), String> {
+    // A link (a dotfiles folder's) stays one.
+    let file = home.join(FILE).canonicalize().unwrap_or_else(|_| home.join(FILE));
+    let dir = file.parent().unwrap_or(home);
+    let name = file.file_name().and_then(|name| name.to_str()).unwrap_or(FILE);
+    let done = std::fs::read(&file)
+        .and_then(|now| config::write_private(&on_dir(home), UNDONE, &now))
+        .and_then(|()| config::write_private(dir, name, before.as_bytes()))
+        .and_then(|()| config::write_private(&on_dir(home), FILE, before.as_bytes()));
+    done.map_err(|err| format!("config.ts could not be put back: {err}"))
 }
 
 /// Puts `taloplex.ts` where an editor looks for what `config.ts` imports, the types it shares with apps, and the
@@ -334,7 +383,7 @@ impl Workspace {
         // Not in a test run with the app's bun: one of these sets the Mac's Dock.
         let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
         if stands_in && !std::mem::replace(&mut self.config_ts.built_in, true) {
-            self.run_config_ts(home.clone(), None, None);
+            self.run_config_ts(home.clone(), For::BuiltIns);
         }
         let now = (config::stamp(&home.join(FILE)), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
@@ -344,7 +393,12 @@ impl Workspace {
             put_types(&home);
             let of = |dir: &Path| text(dir).map(|text| hash(&text));
             let (file, on) = (of(&home), of(&on_dir(&home)));
-            self.dispatch(Action::ConfigTs(Step::Read { file, on }), Origin::System, window, cx);
+            let reloads = on_dir(&home).join(RELOAD).is_file();
+            // The file is back as the text on: a save that failed is over.
+            if reloads && file == on && self.model.config_ts_status() == Status::On {
+                self.config_ts.failed.retain(|(of, _)| of.is_some());
+            }
+            self.dispatch(Action::ConfigTs(Step::Read { file, on, reloads }), Origin::System, window, cx);
             cx.notify();
         }
     }
@@ -373,10 +427,28 @@ impl Workspace {
     pub(crate) fn config_ts_effect(&mut self, effect: &Effect) {
         let Some(home) = config::settings_dir() else { return };
         let done = match effect {
-            Effect::ConfigTsOn { hash } => turn_on(&home, hash),
-            Effect::ConfigTsOff => turn_off(&home),
-            Effect::ConfigTsRun { hash } => return self.run_config_ts(home, Some(hash.clone()), None),
-            Effect::ConfigTsCall { hash, title } => return self.run_config_ts(home, hash.clone(), Some(title.clone())),
+            Effect::ConfigTsOn { hash, reloads } => turn_on(&home, hash, *reloads),
+            Effect::ConfigTsOff => {
+                self.config_ts.failed.retain(|(of, _)| of.is_some());
+                turn_off(&home)
+            }
+            Effect::ConfigTsReloaded { hash, before } => {
+                // The text on until now, unless the card's Undo already goes further back.
+                if self.config_ts.before.as_ref().map(|(of, _)| of) != before.as_ref() {
+                    let on = before.clone().and_then(|of| Some((of.clone(), text_of(&on_dir(&home), &of)?)));
+                    self.config_ts.before = on;
+                }
+                keep(&home, hash)
+            }
+            Effect::ConfigTsUndo { hash } => match self.config_ts.before.take_if(|(of, _)| of == hash) {
+                Some((_, before)) => undo(&home, &before),
+                None => Err("config.ts could not be put back: the text before is gone".into()),
+            },
+            Effect::ConfigTsTry { hash } => return self.run_config_ts(home, For::Saved(hash.clone())),
+            Effect::ConfigTsRun { hash } => return self.run_config_ts(home, For::On(hash.clone())),
+            Effect::ConfigTsCall { hash, title } => {
+                return self.run_config_ts(home, For::Call(hash.clone(), title.clone()));
+            }
             Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
             Effect::ConfigTsKeyTaken { text } => return self.key_notice = Some(text.clone()),
             _ => return,
@@ -388,31 +460,32 @@ impl Workspace {
         }
     }
 
-    /// Runs the text turned on, off the main thread, if it still is that of `asked` (none: `BUILT_INS`): for what it
-    /// registers, or for its command `title`. A failure it said before is over.
-    fn run_config_ts(&mut self, home: PathBuf, asked: Option<String>, title: Option<String>) {
+    /// Runs a text for `what`, off the main thread, if it still is that of its hash. A failure it said before is over.
+    fn run_config_ts(&mut self, home: PathBuf, what: For) {
+        let title = if let For::Call(_, title) = &what { Some(title.clone()) } else { None };
         self.config_ts.failed.retain(|(of, _)| *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts_hosted();
         // Ours keep apart from the user's.
-        let data = home.join(if asked.is_some() { "config-data" } else { "config-builtins-data" });
+        let ours = matches!(what, For::BuiltIns | For::Call(None, _));
+        let data = home.join(if ours { "config-builtins-data" } else { "config-data" });
         let answers = Answers { data, windows: self.windows_lister() };
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
-            let kept = match &asked {
-                Some(asked) => text(&on_dir(&home)).filter(|text| hash(text) == *asked),
-                None => Some(BUILT_INS.into()),
+            let kept = match &what {
+                For::On(asked) | For::Call(Some(asked), _) => text_of(&on_dir(&home), asked),
+                For::Saved(asked) => text_of(&home, asked),
+                For::BuiltIns | For::Call(None, _) => Some(BUILT_INS.into()),
             };
             let kept = kept.ok_or_else(|| "its text is gone".to_string());
             let call = title.as_deref().map(|title| (title, answers));
             let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
-            let _ = tx.send(match (title, asked) {
-                (Some(title), _) => Step::Called { title, said: said.map(drop) },
-                (None, Some(hash)) => {
-                    let taken = said.as_deref().map(taken).unwrap_or_default();
-                    Step::Ran { hash, said, taken }
-                }
-                (None, None) => Step::BuiltIn { said },
+            let taken = || said.as_deref().map(taken).unwrap_or_default();
+            let _ = tx.send(match what {
+                For::Call(_, title) => Step::Called { title, said: said.map(drop) },
+                For::On(hash) => Step::Ran { hash, taken: taken(), said },
+                For::Saved(hash) => Step::Tried { hash, taken: taken(), said },
+                For::BuiltIns => Step::BuiltIn { said },
             });
             ottospace_mac::wake::post();
         }));
@@ -421,7 +494,9 @@ impl Workspace {
     /// The state's `config_ts`: no title, no error, as both are the user's words.
     pub(crate) fn config_ts_json(&self) -> serde_json::Value {
         let commands = self.model.config_ts_commands().len();
-        serde_json::json!({ "status": self.model.config_ts_status(), "commands": commands })
+        let (reloads, current) = self.model.config_ts_reloads();
+        let status = self.model.config_ts_status();
+        serde_json::json!({ "status": status, "commands": commands, "reloads": reloads, "current": current })
     }
 }
 
@@ -434,13 +509,34 @@ mod tests {
     fn only_the_text_asked_about_is_kept_and_off_forgets_it() {
         let home = Scratch::dir(&format!("ottospace-config-ts-{}", std::process::id()));
         std::fs::write(home.join(FILE), "one").unwrap();
-        assert!(turn_on(&home, &hash("other")).is_err());
+        assert!(turn_on(&home, &hash("other"), true).is_err());
         assert_eq!(text(&on_dir(&home)), None);
-        assert_eq!(turn_on(&home, &hash("one")), Ok(()));
+        let reloads = || on_dir(&home).join(RELOAD).is_file();
+        assert_eq!((turn_on(&home, &hash("one"), true), reloads()), (Ok(()), true));
+        assert_eq!((turn_on(&home, &hash("one"), false), reloads()), (Ok(()), false));
+        assert_eq!((turn_on(&home, &hash("one"), true), reloads()), (Ok(()), true));
         std::fs::write(home.join(FILE), "two").unwrap();
         assert_eq!(text(&on_dir(&home)).as_deref(), Some("one"), "not the file as it is now");
         assert_eq!((turn_off(&home), turn_off(&home)), (Ok(()), Ok(())));
-        assert_eq!(text(&on_dir(&home)), None);
+        assert_eq!((text(&on_dir(&home)), reloads()), (None, false));
+    }
+
+    #[test]
+    fn an_undo_puts_the_text_back_through_a_link_and_keeps_what_it_took_back() {
+        let home = Scratch::dir(&format!("ottospace-config-ts-undo-{}", std::process::id()));
+        std::fs::create_dir(home.join("dotfiles")).unwrap();
+        let real = home.join("dotfiles/mine.ts");
+        std::fs::write(&real, "one").unwrap();
+        std::os::unix::fs::symlink(&real, home.join(FILE)).unwrap();
+        turn_on(&home, &hash("one"), true).unwrap();
+        std::fs::write(&real, "two").unwrap();
+        assert_eq!((keep(&home, &hash("other")), text(&on_dir(&home)).as_deref()), (Ok(()), Some("one")));
+        assert_eq!((keep(&home, &hash("two")), text(&on_dir(&home)).as_deref()), (Ok(()), Some("two")));
+        assert_eq!(undo(&home, "one"), Ok(()));
+        assert!(std::fs::symlink_metadata(home.join(FILE)).unwrap().is_symlink());
+        let kept = std::fs::read_to_string(on_dir(&home).join(UNDONE)).unwrap();
+        assert_eq!((std::fs::read_to_string(&real).unwrap(), kept), ("one".into(), "two".into()));
+        assert_eq!(text(&on_dir(&home)).as_deref(), Some("one"));
     }
 
     /// Whose a key is, by name; none of a command that comes with Taloplex is taken.

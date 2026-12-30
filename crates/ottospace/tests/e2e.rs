@@ -41491,6 +41491,8 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
          [ \"$3\" = One ] && echo '{{\"op\":\"set\",\"key\":\"k\",\"value\":\"[1]\"}}' >&3 && read -r said <&3\n\
          [ -n \"$3\" ] && echo \"$3\" >> '{ran}'\n\
          grep -q 'Toggle Dock' config.ts && echo '{{\"commands\":[{{\"title\":\"Toggle Dock\",\"key\":\"cmd-ctrl-shift-d\"}}]}}' > said.json && exit\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
+         [ -z \"$3\" ] && grep -q broken config.ts && echo '{{\"error\":\"made up\",\"line\":1}}' > said.json && exit\n\
+         grep -q three config.ts && echo '{{\"commands\":[{{\"title\":\"One\"}},{{\"title\":\"Three\"}},{{\"title\":\"Two\"}}]}}' > said.json && exit\n\
          echo '{{\"commands\":[{{\"title\":\"One\",\"key\":\"cmd-ctrl-y\"}},{{\"title\":\"Two\",\"key\":\"cmd-ctrl-t\"}}]}}' > said.json\n",
         ran = ran.display()
     );
@@ -41506,8 +41508,10 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     let window = json!({"id": 9, "pid": 9, "app": "com.made.up", "name": "Madeup", "frame": {"x": 0, "y": 0, "w": 400, "h": 300}, "title": "Weekly", "front": true});
     otto.call(json!({"cmd": "desktop_fixture", "windows": [window]}));
     let is = |status: &str, commands: u64| {
-        let want = json!({"status": status, "commands": commands});
-        otto.wait_for(status, |o| (o.call(json!({"cmd": "state"}))["config_ts"] == want).then_some(()));
+        otto.wait_for(status, |o| {
+            let now = o.call(json!({"cmd": "state"}))["config_ts"].clone();
+            (now["status"] == status && now["commands"] == commands).then_some(())
+        });
     };
     let asks = || {
         otto.wait_for("the question", |o| {
@@ -41518,9 +41522,10 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("off", 0);
     asks();
     assert_eq!(otto.raw(r#"{"cmd":"key","keys":"cmd-enter"}"#)["ok"], false, "a client's");
+    assert_eq!(otto.raw(r#"{"cmd":"key","keys":"cmd-shift-enter"}"#)["ok"], false, "a client's");
     otto.user_key("enter");
     is("off", 0);
-    otto.user_key("cmd-enter");
+    otto.user_key("cmd-shift-enter");
     is("on", 2);
     // Two asked for a key of Taloplex's: said, without its title.
     otto.wait_for("the key's card", |o| {
@@ -41574,7 +41579,7 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     std::thread::sleep(Duration::from_secs(1));
     is("changed", 0);
     asks();
-    otto.user_key("cmd-enter");
+    otto.user_key("cmd-shift-enter");
     is("on", 2);
     otto.user_key("cmd-shift-p c o n f i g . t s enter");
     is("off", 0);
@@ -41591,10 +41596,36 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     otto.user_key("cmd-ctrl-shift-d");
     calls("One\nTwo\nToggle Dock\nToggle Dock\n");
     asks();
-    otto.user_key("cmd-enter");
+    otto.user_key("cmd-shift-enter");
     is("on", 2);
     otto.user_key("cmd-ctrl-y");
     calls("One\nTwo\nToggle Dock\nToggle Dock\nOne\n");
+    // Reload on save: a save is on by itself, one that fails changes nothing, and an Undo puts the file back.
+    otto.user_key("cmd-shift-p c o n f i g . t s enter");
+    is("off", 0);
+    asks();
+    otto.user_key("cmd-enter");
+    is("on", 2);
+    let card = |kind: &str| {
+        otto.wait_for(kind, |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            assert!(!state.to_string().contains("Three"), "the user's words");
+            state["toast"]["cards"].as_array()?.iter().find(|card| card["kind"] == kind).cloned()
+        })
+    };
+    let save = |text: &str| std::fs::write(home.join("config.ts"), text).unwrap();
+    save("// three\n");
+    is("on", 3);
+    assert_eq!(card("config_ts_reloaded")["text"], "config.ts reloaded");
+    save("// three, broken\n");
+    card("config_ts");
+    let now = otto.call(json!({"cmd": "state"}))["config_ts"].clone();
+    assert_eq!(now, json!({"status": "on", "commands": 3, "reloads": true, "current": false}));
+    let offer = rect(&card("config_ts_reloaded")["offer_rect"]);
+    otto.user_click([offer[0] + offer[2] / 2., offer[1] + offer[3] / 2.]);
+    is("on", 2);
+    assert_eq!(std::fs::read_to_string(home.join("config.ts")).unwrap(), "// made up\n");
+    assert_eq!(std::fs::read_to_string(home.join("config-on/undone.ts")).unwrap(), "// three, broken\n");
 }
 
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
