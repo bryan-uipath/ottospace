@@ -17,7 +17,7 @@ another ottospace, is a **screen** onto it, and may go away at any time with not
 |---|---|---|
 | Who owns the task | The Mac that sent it | The hub |
 | That Mac asleep | The job stops at `offline_limit` | Nothing changes |
-| What runs there | `ottospace-worker`, no window | The whole app |
+| What runs there | `ottospace-worker`, a small window to manage it | The whole app |
 | Who dials | The worker | The screen |
 | Crosses the wire | A job's events | Views and requests: the phone's routes |
 
@@ -46,8 +46,8 @@ the hub, and so off until its user turns it on. Kept for each screen in a sealed
 changed by the hub's user alone in Machines: never in `settings.json`, which an agent can write. A change
 closes that screen's connection.
 
-Today every device has one set, made in the shell, with `read`, `answer` and `start` always on, and a read
-is not checked. So each request carries its screen's id, reads are checked too, and the grants are looked
+Today every device has one set, made in the shell, with `read`, `answer` and `start` always on, and most
+reads are not checked. So each request carries its screen's id, reads are checked too, and the grants are looked
 up again when a request that waited is carried out.
 
 ## Step 1: the MacBook's app
