@@ -8,8 +8,8 @@ use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSEvent, NSEventMask};
 use objc2_core_foundation::CGPoint;
-use objc2_core_graphics::{CGEvent, CGEventField, CGEventTapLocation, CGEventType, CGMouseButton, CGScrollEventUnit};
 use ottospace_core::ax::Frame;
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventTapLocation, CGEventType, CGMouseButton, CGScrollEventUnit};
 
 /// Where the pointer is now: global, top-left origin.
 pub fn pointer() -> CGPoint {

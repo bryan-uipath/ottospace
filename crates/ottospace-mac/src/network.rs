@@ -6,14 +6,7 @@ use std::ffi::{CStr, c_char, c_void};
 use std::time::Instant;
 
 unsafe extern "C" {
-    fn sysctl(
-        name: *const i32,
-        count: u32,
-        old: *mut c_void,
-        len: *mut usize,
-        new: *const c_void,
-        newlen: usize,
-    ) -> i32;
+    fn sysctl(name: *const i32, count: u32, old: *mut c_void, len: *mut usize, new: *const c_void, newlen: usize) -> i32;
     fn sysctlbyname(name: *const c_char, old: *mut c_void, len: *mut usize, new: *const c_void, newlen: usize) -> i32;
     fn if_indextoname(index: u32, name: *mut c_char) -> *mut c_char;
 }

@@ -9,7 +9,8 @@
   // Which load of it in Design this is; none: the app as it is kept.
   const load = window.__ottoLoad, view = "__ottoView";
   let last = 0;
-  const failed = code => Object.assign(new Error("taloplex: " + code), { code });
+  // Its words are the first name's: an app of then may match them.
+  const failed = code => Object.assign(new Error("otto: " + code), { code });
   // At most 64 on their way: the app drops lines past its queue.
   const next = () => {
     while (asked.size < 64 && waiting.length) {
@@ -140,7 +141,8 @@
     else out++;
     try { return await made(); } finally { line.length ? line.shift()() : out--; }
   };
-  const api = Object.freeze({
+  // Not `fixed`: an app of before may have a `taloplex` of its own.
+  window.taloplex = Object.freeze({
     ready: async () => {
       if (load && !drew) resume();
       drew = true;
@@ -170,7 +172,6 @@
       return () => heard.delete(fn);
     },
   });
-  fixed("taloplex", api);
   // Its name before: apps written with it still run.
-  fixed("otto", api);
+  fixed("otto", window.taloplex);
 })();
