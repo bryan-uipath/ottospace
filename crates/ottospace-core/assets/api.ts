@@ -6,7 +6,7 @@ export type Json = null | boolean | number | string | Json[] | { [key: string]: 
 /** What a call that fails throws. Go by `code`: the words change. */
 export type Failure = Error & {
   code:
-    | "bad_input" // Not as the call takes it: a key that is empty or over 200 characters, an event there is none of.
+    | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, an event there is none of.
     | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all.
     | "unavailable" // It could not be read or written now.
     | "failed" // `shell.cmd` alone, in `config.ts`: the line did not run, or ended with another exit code.

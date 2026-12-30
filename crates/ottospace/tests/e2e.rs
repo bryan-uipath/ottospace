@@ -41320,8 +41320,8 @@ fn an_apps_page_has_the_calls_its_types_say() {
     let dir = support::temp(&format!("ottospace-e2e-api-types-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("api.ts"), ottospace_core::applets::API).unwrap();
-    // Where the page's script does not keep to the types: from the object on, but for what it asks of `window` (TS2339)
-    // and of an element that is always there (TS2531).
+    // Where the page's script does not keep to the types: from the object on, but for what it asks of the page's own
+    // `window` and `document`.
     let off = |script: &str| -> Vec<String> {
         std::fs::write(dir.join("otto.js"), script).unwrap();
         let mut check = Command::new(support::app().ancestors().nth(2).unwrap().join("Helpers/bun"));
@@ -41333,7 +41333,7 @@ fn an_apps_page_has_the_calls_its_types_say() {
         let from = script.lines().position(|line| line.contains("window.taloplex = ")).unwrap() + 1;
         let line = |said: &str| said.strip_prefix("otto.js(")?.split(',').next()?.parse::<usize>().ok();
         let off = said.lines().filter(|said| line(said).is_some_and(|at| at >= from));
-        let off = off.filter(|said| !["TS2339", "TS2531"].iter().any(|code| said.contains(code)));
+        let off = off.filter(|said| !["on type 'Window", "TS2531"].iter().any(|own| said.contains(own)));
         off.map(String::from).collect()
     };
     let script = include_str!("../assets/applet/otto.js");

@@ -1,6 +1,6 @@
 // What `~/.ottospace/config.ts` imports as "taloplex". Taloplex keeps a copy in
 // `~/.ottospace/node_modules/taloplex` for your editor alone; what runs is its own.
-import { execFile } from "node:child_process";
+import { type ChildProcess, execFile } from "node:child_process";
 import { homedir } from "node:os";
 import type { Failure } from "./api";
 
@@ -58,23 +58,29 @@ export const shell = {
     const most = Math.min(timeout, 60);
     running++;
     return new Promise<Ran>((done, failed) => {
-      const fail = (why: string, code: Failure["code"] = "failed") => {
+      const fail = (why: string) => {
         // Too late already: the end of the line it killed is no second failure.
         if (failure.message) return;
-        failure.code = code;
         failure.message = `\`${line.length > 60 ? `${line.slice(0, 59)}…` : line}\` ${why}`;
         failed(failure);
       };
-      const child = execFile("/bin/sh", ["-c", line], { cwd, env, maxBuffer: 10 << 20 }, (error, out, err) => {
-        clearTimeout(late);
-        const code = error ? error.code : 0;
-        if (typeof code !== "number") return fail(`did not run: ${error?.message}`);
-        if (!ok.includes(code)) return fail(`ended with ${code}${err.trim() && `: ${err.trim()}`}`);
-        done({ out, err, code });
-      });
+      let child: ChildProcess;
+      try {
+        child = execFile("/bin/sh", ["-c", line], { cwd, env, maxBuffer: 10 << 20 }, (error, out, err) => {
+          clearTimeout(late);
+          const code = error ? error.code : 0;
+          if (typeof code !== "number") return fail(`did not run: ${error?.message}`);
+          if (!ok.includes(code)) return fail(`ended with ${code}${err.trim() && `: ${err.trim()}`}`);
+          done({ out, err, code });
+        });
+      } catch (thrown: any) {
+        // e.g. a line too long, or a `cwd` that is a file.
+        return fail(`did not run: ${thrown?.message}`);
+      }
       const late = setTimeout(() => {
         child.kill("SIGKILL");
-        fail(`took longer than ${most} seconds`, "timeout");
+        failure.code = "timeout";
+        fail(`took longer than ${most} seconds`);
       }, most * 1000);
       child.stdin?.end();
     }).finally(() => running--);

@@ -379,7 +379,7 @@ command(\"Codes\", async () => {{
   const code = (line) => shell.cmd(line).catch((failure) => failure.code);
   const late = await shell.cmd(\"sleep 30\", {{ timeout: 0.2 }}).catch((failure) => failure);
   await new Promise((next) => setTimeout(next, 200));
-  throw new Error([await code(\"exit 2\"), await code(\"kill -9 $$\"), late.code].join());
+  throw new Error([await code(\"exit 2\"), await code(\"kill -9 $$\"), await code(\"echo \\0\"), late.code].join());
 }});"
         );
         let call = |title: &str| run(&bun, &calls, Some(title), None).map(drop);
@@ -390,7 +390,7 @@ command(\"Codes\", async () => {{
         assert_eq!(call("Alone"), Err("line 10: `exit 4` ended with 4".into()), "nothing awaits it");
         assert_eq!(call("Fail"), Err("line 6: `echo no >&2; exit 2` ended with 2: no".into()));
         assert_eq!(call("Slow"), Err("line 7: `sleep 30` took longer than 0.2 seconds".into()));
-        assert_eq!(call("Codes"), Err("line 15: failed,failed,timeout".into()));
+        assert_eq!(call("Codes"), Err("line 15: failed,failed,failed,timeout".into()));
         // `() => shell.cmd(…)` is a tail call: no line is known.
         assert!(call("Left").is_err_and(|why| why.starts_with("`kill -9 $$` did not run")));
         assert_eq!(call("Other"), Err("config.ts did not register it this time".into()));
