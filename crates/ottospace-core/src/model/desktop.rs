@@ -423,13 +423,13 @@ impl Model {
         Ok(task)
     }
 
-    /// Whether a read looks past Taloplex's own windows: the Curtain is up, or the main one fills its
-    /// display. Another app's window still covers.
+    /// Whether a read looks past Taloplex's main window: the Curtain is up, or it fills its display. Any other
+    /// window still covers.
     pub fn looks_behind(&self) -> bool {
         self.curtain.is_some() || self.fill_display
     }
 
-    /// Whether those windows let what is behind them draw (macOS pauses a page under an opaque one): only
+    /// Whether it and the Curtain let what is behind them draw (macOS pauses a page under an opaque one): only
     /// while a task's agent works and an app it may see has a window, so nothing else is kept awake.
     pub fn keeps_behind(&self) -> bool {
         self.looks_behind()

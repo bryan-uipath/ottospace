@@ -414,8 +414,8 @@ come first.
    screen saver or a locked screen no window is in view; another app's floating window covers one too.
 
    **Behind the Curtain and the filled display (2026-12-30, reads alone).** While the Curtain is up, or
-   ottospace's window fills its display (the same Space: no native full screen), ottospace's own windows cover
-   nothing for a read (`Model::looks_behind`): the desktop as the user left it is what counts. macOS calls a window
+   ottospace's window fills its display (the same Space: no native full screen), it and the Curtain cover
+   nothing for a read (the side rail's windows still do) (`Model::looks_behind`): the desktop as the user left it is what counts. macOS calls a window
    under an opaque one hidden, and a browser view in it stops. Tried with windows of a probe's own: under one at
    alpha 1, hidden; at 0.999, visible; under two, only when both are at 0.999. So ottospace's main window and the
    Curtain's go to 0.999 (`window::LETS_BEHIND_DRAW`) while a task's agent works and an app at See has a window

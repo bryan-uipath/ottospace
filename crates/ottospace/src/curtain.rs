@@ -70,8 +70,6 @@ pub(crate) struct Shows {
     drift: (f32, f32),
     /// A city, in place of the face.
     city: bool,
-    /// What is behind it draws on, for an agent (`Model::keeps_behind`).
-    behind: bool,
 }
 
 /// The system's answers, from LocalAuthentication's thread to the loop.
@@ -103,8 +101,9 @@ pub struct Answers {
     told_lost: Option<Instant>,
     /// Times brought back in front (`counts.curtain_fronts`); a test run brings none.
     pub fronts: u64,
-    /// What the windows last drew: the counts and prompt, which has them, the blur, and the rest.
-    drawn: Option<(String, bool, Vec<bool>, bool, Shows)>,
+    /// What the windows last drew: the counts and prompt, which has them, the blur, the rest, and whether what
+    /// is behind draws on (`Model::keeps_behind`).
+    drawn: Option<(String, bool, Vec<bool>, bool, Shows, bool)>,
     /// What the window's own curtain last drew besides the counts and prompt.
     shown: Option<Shows>,
     /// The windows last wanted over the displays: a lift fades them.
@@ -330,7 +329,8 @@ impl Workspace {
         let curtain = self.model.curtain.filter(|_| !want.is_empty());
         let drawn = curtain.map(|c| {
             let prompts = want.iter().map(|cover| cover.prompt).collect();
-            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), self.curtain_shows(&c))
+            let (shows, behind) = (self.curtain_shows(&c), self.model.keeps_behind());
+            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), shows, behind)
         });
         let redraw = drawn != self.curtain.drawn;
         self.curtain.drawn = drawn;
@@ -437,7 +437,7 @@ impl Workspace {
         }
         let covers = std::mem::take(&mut self.curtain.wanted);
         let drift = rules::drift(curtain.since, now_ms(), false);
-        let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift, city: false, behind: false });
+        let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift, city: false });
         self.curtain.lifting =
             Some(Lifting { at: Instant::now(), shows, covers, city: city.map(|dir| (curtain, dir)) });
         // Clicks pass through its windows at once, not from their next paint.
@@ -559,13 +559,7 @@ impl Workspace {
     /// What it draws now besides the counts and prompt: its note, the low battery's line, its drift.
     pub(crate) fn curtain_shows(&self, curtain: &Curtain) -> Shows {
         let drift = rules::drift(curtain.since, now_ms(), crate::dial::calm());
-        Shows {
-            note: curtain.note,
-            low: self.model.curtain_low_battery(),
-            drift,
-            city: curtain.city,
-            behind: self.model.keeps_behind(),
-        }
+        Shows { note: curtain.note, low: self.model.curtain_low_battery(), drift, city: curtain.city }
     }
 
     /// What a test run's curtain draws besides the counts and prompt; null while it is down.
