@@ -8,22 +8,40 @@ import type { AppWindow, Failure, Store, Windows } from "./api";
 
 export type { AppWindow, Failure };
 
-export type Command = { title: string; run: () => unknown };
+export type Command = { title: string; run: () => unknown; key?: string };
+
+export type CommandOptions = {
+  /**
+   * The key that runs it while Taloplex has the keyboard: ⌘⌃ and a letter, with ⇧ too if you like, e.g. `cmd-ctrl-y` or
+   * `cmd-ctrl-shift-y`. One that is Taloplex's own or macOS's stays so: `ottospace config check` says which.
+   */
+  key?: string;
+};
 
 /** The commands registered so far: `host.ts` reads them. */
 export const registered: Command[] = [];
 
 /**
- * Adds a command: a row of the palette (⌘⇧P), run as you choose it.
+ * Adds a command: a row of the palette (⌘⇧P), run as you choose it or press its key.
  * The file is run again at each press, so keep nothing in a variable between two.
  */
-export function command(title: string, run: () => unknown): void {
+export function command(title: string, run: () => unknown, { key }: CommandOptions = {}): void {
   if (typeof title !== "string" || !title.replace(/[\s\p{Cc}]/gu, "")) throw new Error("command: its title is empty");
   title = title.replace(/[\s\p{Cc}]+/gu, " ").trim();
   if ([...title].length > 80) throw new Error("command: its title is longer than 80 characters");
   if (typeof run !== "function") throw new Error(`command "${title}": its second argument is not a function`);
   if (registered.some((known) => known.title === title)) throw new Error(`command "${title}" is there twice`);
-  registered.push({ title, run });
+  if (key !== undefined) {
+    // In one order, so two that are the same key read the same.
+    const [letter, ...held] = (typeof key === "string" ? key : "").split("-").reverse();
+    key = [...held.sort(), letter].join("-");
+    if (!/^cmd-ctrl-(shift-)?[a-z]$/.test(key)) {
+      throw new Error(`command "${title}": its key is not cmd-ctrl- and a letter, or cmd-ctrl-shift- and a letter`);
+    }
+    const other = registered.find((known) => known.key === key);
+    if (other) throw new Error(`command "${title}": ${key} is the key of "${other.title}"`);
+  }
+  registered.push({ title, run, key });
 }
 
 /** The calls that go on now. */

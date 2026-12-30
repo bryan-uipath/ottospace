@@ -92,16 +92,12 @@ impl Model {
                 set_up.into_iter().for_each(|host| self.ask_signed(host, effects));
             }
             Action::HostAsk { ask } => {
-                self.hosts.asked = ask.filter(|ask| !matches!(ask, HostAsk::Editor(_)) && self.host_may(ask));
+                self.hosts.asked = ask.filter(|ask| self.host_asks(ask) && self.host_may(ask));
             }
-            Action::HostDo { ask: ask @ HostAsk::Editor(_) } if self.host_may(&ask) => self.host_do(ask, effects),
+            Action::HostDo { ask } if !self.host_asks(&ask) && self.host_may(&ask) => self.host_do(ask, effects),
             // Only what the confirm on show says.
             Action::HostDo { ask } => {
-                let asked = match &ask {
-                    HostAsk::Access(host, runner, _) => HostAsk::Levels(host.clone(), *runner),
-                    ask => ask.clone(),
-                };
-                if self.hosts.asked.as_ref() == Some(&asked) && self.host_may(&ask) {
+                if self.hosts.asked.as_ref() == Some(&ask) && self.host_may(&ask) {
                     self.hosts.asked = None;
                     self.host_do(ask, effects);
                 }
@@ -298,7 +294,7 @@ impl Model {
                     self.read_trees(worker, effects);
                 }
             }
-            Action::MachineRepos { worker, repo } => self.fold_repos(worker, repo, effects),
+            Action::MachineRepos { worker, repo } => self.fold_repo(worker, repo),
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
             Action::WorkerSaid { worker, said } => {
@@ -692,15 +688,11 @@ impl Model {
                     && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
             }
-            HostAsk::Levels(id, runner) => {
-                let worker =
-                    self.host_worker(id).filter(|w| w.link == Link::Up && workers::unrun(w, *runner).is_none());
-                // As a clone: it changes the same policy.
-                worker.is_some() && self.host_clones(id)
-            }
             HostAsk::Access(id, runner, access) => {
-                let offered = self.host_worker(id).is_some_and(|w| w.offers(*runner).contains(access));
-                offered && self.host_may(&HostAsk::Levels(id.clone(), *runner))
+                let offered = self
+                    .host_worker(id)
+                    .is_some_and(|w| w.access(*runner) != *access && w.offers(*runner).contains(access));
+                offered && self.host_levels(id, *runner)
             }
             HostAsk::Editor(id) => {
                 provider(&id.provider).is_some_and(|p| p.editor.is_some())
@@ -709,6 +701,24 @@ impl Model {
             }
             HostAsk::Remove(id) => self.workers.iter().any(|w| w.id == *id),
             HostAsk::Tree(worker, alias, name) => self.tree_may_go(*worker, alias, name),
+        }
+    }
+
+    /// Whether the user can change what `runner` may do on `id` now.
+    pub(crate) fn host_levels(&self, id: &HostId, runner: RunnerId) -> bool {
+        let worker = self.host_worker(id).filter(|w| w.link == Link::Up && workers::unrun(w, runner).is_none());
+        // As a clone: it changes the same policy.
+        worker.is_some() && self.host_clones(id)
+    }
+
+    /// Whether `ask` is done only at a yes in its row. An editor is not, nor access that takes nothing back.
+    pub(crate) fn host_asks(&self, ask: &HostAsk) -> bool {
+        match ask {
+            HostAsk::Editor(_) => false,
+            HostAsk::Access(id, runner, to) => {
+                self.host_worker(id).is_none_or(|w| w.level_asks(*runner, *to).is_some())
+            }
+            _ => true,
         }
     }
 
@@ -733,8 +743,6 @@ impl Model {
                 self.hosts.deleting = Some(host.clone());
                 effects.push(Effect::HostDelete { host, by });
             }
-            // The question alone: its answer is an `Access`.
-            HostAsk::Levels(..) => {}
             HostAsk::Access(host, runner, access) => {
                 self.hosts.begin(&host);
                 self.hosts.granting = Some(host.clone());
@@ -759,7 +767,8 @@ impl Model {
             self.hosts.vars = None;
         }
         let Some(ask) = &self.hosts.asked else { return };
-        if !shows || !self.host_may(ask) {
+        // One that no longer asks has no words to show, nor a Cancel.
+        if !shows || !self.host_may(ask) || !self.host_asks(ask) {
             self.hosts.asked = None;
         }
     }
@@ -1475,7 +1484,7 @@ pub(super) mod tests {
         }
     }
 
-    /// The user's Remove… and its yes: the yes's effects.
+    /// The user's Unpair… and its yes: the yes's effects.
     fn remove(m: &mut Model, worker: WorkerId) -> Vec<Effect> {
         show_machines(m);
         let ask = HostAsk::Remove(worker);
@@ -2871,14 +2880,12 @@ pub(super) mod tests {
         let all = [
             Item::MachineTask,
             Item::Terminal,
-            Item::AddRepo,
             Item::Variables,
             Item::SetUpAgain,
-            Item::Access(RunnerId::Claude),
             Item::RemoveMachine,
             Item::DeleteMachine,
         ];
-        assert_eq!(menu(&m), all[..7], "deleted once listed alone");
+        assert_eq!(menu(&m), all[..5], "deleted once listed alone");
         assert_eq!(m.host_rows(), [id("up")]);
         // Its question outlives settings saved meanwhile, unless they change its provider.
         for (ask, text, stays) in [
@@ -3093,7 +3100,7 @@ pub(super) mod tests {
         // As its menu opens them.
         let menu = Action::RowMenu { row: crate::row_menu::MenuOf::Host(host.clone()), dots: None, keys: false };
         user(&mut m, menu);
-        assert_eq!(user(&mut m, Action::RowMenuChoose { index: Some(3) }), asks(6, VarsDo::List));
+        assert_eq!(user(&mut m, Action::RowMenuChoose { index: Some(2) }), asks(6, VarsDo::List));
         // Its link down, another machine may answer in its place.
         m.workers[0].link = Link::Lost { since: 0 };
         m.update(Action::HostVarsClose.sent_by(Origin::User));
@@ -3121,7 +3128,6 @@ pub(super) mod tests {
         shell(&mut m, Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) });
         m.workers.push(Worker { host: Some(id.clone()), aliases: vec!["App".into()], ..atlas() });
         user(&mut m, Action::ToggleSection { section: crate::model::Section::Machines });
-        assert_eq!(m.menu_items(&crate::row_menu::MenuOf::Host(id.clone()))[2], crate::row_menu::Item::AddRepo);
         let repo = |name: &str| crate::clone::Remote::new("octo", name).unwrap();
         assert_eq!(user(&mut m, Action::HostClone { host: id.clone() }), [Effect::HostOffers]);
         let remotes = vec![repo("web"), repo("app"), repo("api"), repo("Web")];
@@ -3342,27 +3348,34 @@ pub(super) mod tests {
         let menu = |m: &Model| m.menu_items(&MenuOf::Host(id.clone()));
         assert_eq!(
             menu(&m),
-            [
-                Item::MachineTask,
-                Item::Terminal,
-                Item::AddRepo,
-                Item::Variables,
-                Item::SetUpAgain,
-                Item::Access(RunnerId::Claude),
-                Item::RemoveMachine
-            ]
+            [Item::MachineTask, Item::Terminal, Item::Variables, Item::SetUpAgain, Item::RemoveMachine]
         );
-        let levels = HostAsk::Levels(id.clone(), RunnerId::Claude);
         let to = |access| HostAsk::Access(id.clone(), RunnerId::Claude, access);
         let full = to(Access::Full);
         let yes = Action::HostDo { ask: full.clone() };
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
         assert!(m.update(yes.clone().sent_by(Origin::User)).is_empty(), "never unasked");
-        m.update(Action::HostAsk { ask: Some(levels.clone()) }.sent_by(Origin::Socket));
+        m.update(Action::HostAsk { ask: Some(full.clone()) }.sent_by(Origin::Socket));
         assert_eq!(m.hosts.asked, None, "the user's alone");
         // Codex is not there: nothing to ask of it.
-        assert!(!m.host_may(&HostAsk::Levels(id.clone(), RunnerId::Codex)));
-        m.update(Action::HostAsk { ask: Some(levels.clone()) }.sent_by(Origin::User));
+        assert!(!m.host_levels(&id, RunnerId::Codex));
+        // Its row's menu: the one it has checked, Full access asked first, Auto not.
+        let levels = |m: &mut Model, at| {
+            let row = MenuOf::Access(id.clone(), RunnerId::Claude);
+            m.update(Action::RowMenu { row, dots: None, keys: false }.sent_by(Origin::User));
+            let (_, items) = m.row_menu().expect("its menu");
+            let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+            (labels, m.update(Action::RowMenuChoose { index: Some(at) }.sent_by(Origin::User)))
+        };
+        let (labels, none) = levels(&mut m, 0);
+        assert_eq!(labels, ["✓ Ask first", "Auto", "Full access…"]);
+        assert!(none.is_empty() && m.hosts.asked.is_none(), "it has that");
+        let (_, auto) = levels(&mut m, 1);
+        let given = |access| Effect::HostAccess { host: id.clone(), runner: RunnerId::Claude, access };
+        assert_eq!(auto, [given(Access::Auto)]);
+        m.update(Action::HostDone { ask: to(Access::Auto), result: Ok(()) }.sent_by(Origin::System));
+        assert!(levels(&mut m, 2).1.is_empty(), "asked first");
+        assert_eq!(m.hosts.asked, Some(full.clone()));
         assert!(menu(&m).is_empty(), "its question shows");
         assert!(m.update(yes.clone().sent_by(Origin::Socket)).is_empty());
         // The level it has is none to change to, nor auto on an older worker.
@@ -3370,8 +3383,7 @@ pub(super) mod tests {
         m.workers[0].levels = false;
         assert!(!m.host_may(&to(Access::Auto)) && m.host_may(&full));
         m.workers[0].levels = true;
-        let given = Effect::HostAccess { host: id.clone(), runner: RunnerId::Claude, access: Access::Full };
-        assert_eq!(m.update(yes.sent_by(Origin::User)), [given]);
+        assert_eq!(m.update(yes.sent_by(Origin::User)), [given(Access::Full)]);
         assert!(!m.host_clones(&id) && !m.host_may(&HostAsk::Connect(id.clone())), "one change at a time");
         let done = |result| Action::HostDone { ask: full.clone(), result }.sent_by(Origin::System);
         m.update(done(Err("no".into())));
@@ -3398,6 +3410,15 @@ pub(super) mod tests {
         };
         m.update(hello(Access::Auto));
         assert!(unfit(&m).is_err(), "auto has no home folder");
+        // Less than now stops its tasks: asked too.
+        assert!(levels(&mut m, 0).1.is_empty());
+        assert_eq!(m.hosts.asked.take(), Some(to(Access::Ask)));
+        m.update(hello(Access::Full));
+        // Lowered there while the question of less shows: it is more now, so the question goes.
+        m.update(Action::HostAsk { ask: Some(to(Access::Auto)) }.sent_by(Origin::User));
+        assert_eq!(m.hosts.asked, Some(to(Access::Auto)));
+        m.update(hello(Access::Ask));
+        assert_eq!(m.hosts.asked, None);
         m.update(hello(Access::Full));
         let codex = crate::workers::Ask { runner: Some(RunnerId::Codex), ..Default::default() };
         m.workers[0].runners.push(RunnerId::Codex);
@@ -3407,18 +3428,7 @@ pub(super) mod tests {
         assert_eq!((w.full(), w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
         assert_eq!(
             (unfit(&m), menu(&m)),
-            (
-                Ok(()),
-                vec![
-                    Item::MachineTask,
-                    Item::Terminal,
-                    Item::AddRepo,
-                    Item::Variables,
-                    Item::SetUpAgain,
-                    Item::Access(RunnerId::Claude),
-                    Item::RemoveMachine
-                ]
-            )
+            (Ok(()), vec![Item::MachineTask, Item::Terminal, Item::Variables, Item::SetUpAgain, Item::RemoveMachine])
         );
         for (line, alias) in [("look around %atlas", "~"), ("fix it %atlas >app", "app")] {
             m.update(Action::OpenCompose { text: line.into() });
@@ -3627,7 +3637,7 @@ pub(super) mod tests {
         assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None), "this Mac, as the user picked");
     }
 
-    /// ⋯ on a machine's row is a menu as every row's: Remove… and Delete… ask, and only their yes does it.
+    /// ⋯ on a machine's row is a menu as every row's: Unpair… and Delete machine… ask, and only their yes does it.
     #[test]
     fn a_machines_menu_asks_before_it_removes_or_deletes() {
         let mut m = paired();

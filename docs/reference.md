@@ -574,8 +574,12 @@ import { command, shell } from "taloplex";
 
 command("Open Today's Note", async () => {
   await shell.cmd("mkdir -p ~/notes && touch ~/notes/$(date +%F).md && open ~/notes/$(date +%F).md");
-});
+}, { key: "cmd-ctrl-y" });
 ```
+
+`key` runs it with no palette, while Taloplex has the keyboard (not while an app's window in a pane has it): `cmd-ctrl-` and a letter, or `cmd-ctrl-shift-` and a letter.
+Its row in ⌘⇧P shows it. A key that is Taloplex's own, or macOS's (⌘⌃D looks a word up, ⌘⌃Q locks the screen), stays so: the command has none, and a card and
+`ottospace config check` say whose it is.
 
 A command can also ask Taloplex, as it runs: `windows.list()` gives the windows on screen, front to back, each with its `app` (a bundle id), `title`,
 `identifier` (macOS's own name for it, or null), `frame`, `front` and `id`; not Taloplex's own, nor one in a pane of it. `store.get(key)` and
@@ -593,7 +597,7 @@ command("Back to the Last Meeting App", async () => {
 ```
 
 Commands that come with Taloplex, in its own `config.builtins.ts`, need no turning on, only the flag: they are rows of the App group. A command of yours with
-the same title is run in its place. Toggle Dock hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
+the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃⇧D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.
 
 Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
@@ -1558,7 +1562,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   server is ready (`editor.suggest_as_you_type`: `false`, at ⌃Space alone). A list that came so offers only what begins with your first letter, leaves ↵ a line break until you
   typed part of what it would finish, says nothing with nothing to offer, and goes with vim's Esc. ⌃Space lists it anywhere
   (⌥Esc too: macOS may keep ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
-  Insert only, and with one cursor. What would add an import is not listed yet.
+  Insert only, and with one cursor. One of another file or package says which on its right, and taking it adds
+  the import: one undo with the word, or, if you typed on before the server answered, one of its own.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
   `crontab -e`, or ⌃G in an agent's CLI, run in one of Taloplex's terminals. A terminal opened with the flag on
   has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your
@@ -2648,14 +2653,14 @@ two minutes. The listener takes `workers.port` on loopback and the checked inter
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says
-only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
-the agents found there and whether each asks first (`claude · asks first`, `claude · auto`, `claude · full access`);
-lost with jobs running, how long they go on before it stops them (its offline limit); then its tasks not done, in the Tasks section's rows and
-order (a click opens one, a right click its menu). **Repos** under it (**Folders** on one paired by hand) opens to the
-repositories it shares, and each of those to the worktrees tasks got there: each one's branch, who has it (an agent `at
+only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its cores, CPU, memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
+lost with jobs running, how long they go on before it stops them (its offline limit); then its sections. **Coding agents**: Claude and Codex, each signed in there or
+not (a provider's machine), and what it may do unasked (`Ask first`, `Auto`, `Full access`; a click changes it on a provider's machine). **Tasks**: those not done, in the Tasks section's rows and
+order (a click opens one, a right click its menu), and a + for another. **Repos** (**Folders** on one paired by hand): the
+repositories it shares, each opening to the worktrees tasks got there. **Resources**: GitHub, signed in there or not. A worktree's row says its branch, who has it (an agent `at
 work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…**, on hover, on one whose task is
 done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. The **+** on its row, on hover, also New task… in its menu, opens the new-task
-box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
+box with that machine picked. ⋯ or a right click opens the menu: Unpair… asks (Unpair or Keep), then forgets its key (and
 tells it, if connected).
 
 **Machine providers.** Whatever makes your machines (a cloud's CLI, a script) gets a section of its own once
@@ -2697,9 +2702,9 @@ that SSH, pairs it with no code, shares the git repositories in its home folder 
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
 runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
-is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
+is the boundary, not the worker's policy. Unpair… forgets the worker; the machine itself stays.
 
-Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude…: a
+Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude… (open, Sign in… on Claude's row): a
 terminal at the sign-in there, which closes once you have signed in. Asked after Connect, each time its link comes up and at each Refresh; Claude
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older Taloplex
 installed cannot say: Set up again….
@@ -2707,13 +2712,13 @@ installed cannot say: Set up again….
 Codex, where it is installed, is signed in the same way, on its own: **Sign in to Codex…** beside it, by a code typed on the page
 its terminal names. Until then a task for Codex is not sent there, and its box says so. Your own Codex sign-in there is not used.
 
-Its `gh`, once Claude is signed in: **Sign in to GitHub…**. GitHub's page opens in this Mac's browser, the code already
+Its `gh`, once Claude is signed in: **Sign in…** on GitHub's row, under Resources. GitHub's page opens in this Mac's browser, the code already
 copied: paste it there, and the rest ends by itself. The machine's row says the code meanwhile, with Copy code and Open GitHub.
 Private repositories then clone there, and tasks there, and `git`, can use it as you.
 Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
 still counts as one: `gh auth login` there.
 
-The **+** on a set-up machine's Repos, on hover, also Add repo… in its menu (⋯), lists this Mac's repositories on GitHub, those whose
+The **+** on a set-up machine's Repos lists this Mac's repositories on GitHub, those whose
 name a folder shared there has marked ✓: ↵ on one says so, and ↵ again
 asks for it all the same (its folder is another owner's, say, or was deleted). Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
 The machine's row then shows how far it is, the command run there and git's last line, then what was cloned. Another added meanwhile waits its turn under it, × to
@@ -2722,8 +2727,8 @@ into `~/workspace` (none there: its home folder), by its own `gh` where that is 
 and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a
 branch is the task's to check out. A worker an older Taloplex installed clones, but does not say how far: Set up again….
 
-**Claude's access…**, in the menu (⋯) of a machine set up, is what Claude does there without asking you, its default for
-every task there. The row then asks which, and says what each means:
+**Claude's level**, on its row under Coding agents, is what Claude does there without asking you, its default for
+every task there. A click opens its menu. Full access asks first, and so does less than it has:
 
 | | |
 |---|---|
@@ -2731,7 +2736,7 @@ every task there. The row then asks which, and says what each means:
 | Auto | Claude's own auto mode: it runs what it judges safe; what it still asks comes to you. No folder holds it: such a command reaches all the account can |
 | Full access | any command, any file and the machine's sign-ins, unasked: it can install tools and clone what it needs. For a machine kept for agents |
 
-Codex's own line there (**Codex's access…**) says the same of Codex, whose Auto is narrower: its sandbox lets it read any file and write
+Codex's own row says the same of Codex, whose Auto is narrower: its sandbox lets it read any file and write
 in its task's folder alone, with no network; more than that, a commit too, comes to you. One runner's
 Full access reaches the other's sign-in: they share the account.
 
@@ -2822,7 +2827,7 @@ to look and start it. A changed file an unchanged `CLAUDE.md` imports (`@notes.m
 files, a sparse checkout. A worker an older Taloplex installed: Set up again… first. Only you bring a task back.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
-`delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
+`delete`, a machine's menu (⋯ or a right click) has Delete machine…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).
 Neither is ever an agent's. Quit as one runs and it may still end: Refresh says what is there. A worker keeps its
 provider's key: rename the key, and Connect it again.

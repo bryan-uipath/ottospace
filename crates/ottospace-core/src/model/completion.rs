@@ -27,6 +27,8 @@ pub struct Offer {
     pub from: Option<Spot>,
     /// How much after the caret it takes, counted as `from`: the rest of a string.
     pub past: u32,
+    /// Taking it changes the file elsewhere too, e.g. imports it: its number in the answer, by which that is asked.
+    pub adds: Option<usize>,
 }
 
 /// The word a list is for: where it starts, and a hash of the text around it.
@@ -118,9 +120,15 @@ impl Model {
         let typed = buffer.text().get(word.start..head)?;
         // One that came by itself offers no `answer` to an `n`: its first letter is typed.
         let first = |text: &str| text.chars().flat_map(char::to_lowercase).next();
+        // Thousands of imports have one place: it is found once.
+        let mut last: Option<(&Spot, usize)> = None;
         let found = offers.iter().enumerate().filter_map(|(index, offer)| {
             // On the word's own line, or a server took text the user does not see go.
-            let from = offer.from.as_ref().map(|spot| spot.byte(buffer));
+            let from = offer.from.as_ref().map(|spot| {
+                let byte = last.filter(|(of, _)| *of == spot).map_or_else(|| spot.byte(buffer), |(_, byte)| byte);
+                last = Some((spot, byte));
+                byte
+            });
             let from = from.filter(|from| *from <= word.start && buffer.line_of(*from) == buffer.line_of(head));
             let from = from.unwrap_or(word.start);
             let whole = &buffer.text()[from..head];
@@ -128,11 +136,14 @@ impl Model {
             if hover.quiet && !typed.is_empty() && !begun() {
                 return None;
             }
-            let (rank, _) = complete::matching(whole, &offer.filter)?;
+            let (rank, matched) = complete::matching(whole, &offer.filter)?;
             let label = |typed| complete::matching(typed, &offer.label).map(|(_, matched)| matched);
-            let matched = label(whole).or_else(|| label(typed)).unwrap_or_default();
-            // All of it typed first, then as it was typed, its case too.
-            let order = (offer.filter != whole, rank, !offer.filter.starts_with(whole));
+            let matched = match offer.label == offer.filter {
+                true => matched,
+                false => label(whole).or_else(|| label(typed)).unwrap_or_default(),
+            };
+            // All of it typed first, then as it was typed, its case too, then what is in scope.
+            let order = (offer.filter != whole, rank, !offer.filter.starts_with(whole), offer.adds.is_some());
             let done = offer.text == whole || offer.label == typed;
             Some((order, Row { offer, index, from, matched, done }))
         });
@@ -200,9 +211,10 @@ impl Model {
     /// Row `row` in the word's place, one undo step; vim's `.` types it again.
     pub(super) fn completion_take(&mut self, row: usize, effects: &mut Vec<Effect>) {
         let Some(row) = self.completions().and_then(|list| list.rows.into_iter().nth(row)) else { return };
-        let (from, text, past) = (row.from, row.offer.text.clone(), row.offer.past as usize);
+        let (from, text, past, adds) = (row.from, row.offer.text.clone(), row.offer.past as usize, row.offer.adds);
         let utf16 = row.offer.from.as_ref().is_some_and(|spot| spot.utf16);
-        let Some((pane, head)) = self.language.hover.take().map(|hover| (hover.pane, hover.byte())) else { return };
+        let Some(hover) = self.language.hover.take() else { return };
+        let (pane, head) = (hover.pane, hover.byte());
         let Some(buffer) = self.doc(pane).map(|doc| &doc.buffer) else { return };
         let line = buffer.line_of(head);
         let rest = buffer.line(line).get(head - buffer.line_start(line)..).unwrap_or("");
@@ -213,6 +225,9 @@ impl Model {
         }
         self.vim_typed_over(pane, &(from..head), &text);
         self.change(pane, from..to, &text, Run::Alone, false, effects);
+        if let Some(item) = adds {
+            self.addition_ask(hover, from, text, item, effects);
+        }
     }
 
     /// Esc: the list, or its question, goes. One that came after a `.` stays away as the word there is typed.

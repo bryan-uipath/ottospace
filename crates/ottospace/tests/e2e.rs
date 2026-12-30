@@ -34543,6 +34543,18 @@ fn a_word_is_finished_from_the_language_servers_list() {
     otto.wait_for("it alone", |o| offers(o, &["tide"]));
     assert_eq!(otto.user_key("enter")["language"]["hover"], Value::Null);
     assert_eq!(cursor(), "timid sail tide.tide\n".len() as u64);
+    // What another file exports, its import added: with the word one undo.
+    std::fs::write(repo.join("harbour.ts"), "export const harbourMaster = 1;\n").unwrap();
+    otto.user_key("h a");
+    otto.wait_for("another file's", |o| offers(o, &["harbourMaster"]));
+    otto.user_key("tab");
+    let import = "import { harbourMaster } from \"./harbour\";\n";
+    let typed = format!("{import}timid sail tide.tide\nharbourMaster");
+    otto.wait_for("the import", |_| (cursor() == typed.len() as u64).then_some(()));
+    otto.user_key("cmd-s");
+    otto.wait_for("both saved", |_| std::fs::read_to_string(&file).unwrap().starts_with(&typed).then_some(()));
+    otto.user_key("cmd-z");
+    assert_eq!(cursor(), "timid sail tide.tide\nha".len() as u64);
 }
 
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with
@@ -41410,7 +41422,7 @@ fn the_apps_own_bun_reads_config_ts() {
     let said = check("\nnothing();");
     assert!(said.contains("line 2: "), "{said}");
     let said = check(include_str!("../assets/config-ts/config.builtins.ts"));
-    assert!(said.ends_with("1 command\n  Toggle Dock\n"), "{said}");
+    assert!(said.ends_with("1 command\n  Toggle Dock: cmd-ctrl-shift-d\n"), "{said}");
 }
 
 /// What an app's page is given is what its types say (`api.ts`), no more and no less: the app's own bun checks it.
@@ -41472,8 +41484,8 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
         "#!/bin/sh\n[ \"$3\" = One ] && echo '{{\"op\":\"windows\"}}' >&3 && read -r said <&3 && echo \"$said\" > '{ran}.said'\n\
          [ \"$3\" = One ] && echo '{{\"op\":\"set\",\"key\":\"k\",\"value\":\"[1]\"}}' >&3 && read -r said <&3\n\
          [ -n \"$3\" ] && echo \"$3\" >> '{ran}'\n\
-         grep -q 'Toggle Dock' config.ts && echo '{{\"commands\":[\"Toggle Dock\"]}}' > said.json && exit\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
-         echo '{{\"commands\":[\"One\",\"Two\"]}}' > said.json\n",
+         grep -q 'Toggle Dock' config.ts && echo '{{\"commands\":[{{\"title\":\"Toggle Dock\",\"key\":\"cmd-ctrl-shift-d\"}}]}}' > said.json && exit\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
+         echo '{{\"commands\":[{{\"title\":\"One\",\"key\":\"cmd-ctrl-y\"}},{{\"title\":\"Two\",\"key\":\"cmd-ctrl-t\"}}]}}' > said.json\n",
         ran = ran.display()
     );
     std::fs::write(&bun, script).unwrap();
@@ -41504,9 +41516,20 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("off", 0);
     otto.user_key("cmd-enter");
     is("on", 2);
+    // Two asked for a key of Taloplex's: said, without its title.
+    otto.wait_for("the key's card", |o| {
+        let cards = o.call(json!({"cmd": "state"}))["toast"]["cards"].clone();
+        let mut cards = cards.as_array()?.iter().filter(|card| card["kind"] == "keys");
+        cards
+            .any(|card| {
+                card["text"].as_str().is_some_and(|text| text.starts_with("A command has no key: ⌘⌃T is Taloplex's "))
+            })
+            .then_some(())
+    });
     // Their rows come first; a client chooses none.
     let first = &otto.user_key("cmd-shift-p")["palette_rows"][0];
     assert_eq!((&first["group"], &first["name"], &first["command"]), (&json!("config.ts"), &Value::Null, &Value::Null));
+    assert_eq!(first["key"], "⌘⌃Y");
     assert_eq!(otto.raw(r#"{"cmd":"key","keys":"enter"}"#)["ok"], false, "a client's");
     assert!(!ran.exists());
     otto.user_key("enter");
@@ -41554,6 +41577,18 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     assert_eq!((&row["group"], &row["name"]), (&json!("App"), &json!("Toggle Dock")));
     otto.user_key("enter");
     calls("One\nTwo\nToggle Dock\n");
+    // Its key runs it too, for the user alone; a command that is off has none.
+    otto.raw(r#"{"cmd":"key","keys":"cmd-ctrl-shift-d"}"#);
+    otto.user_key("cmd-ctrl-y");
+    std::thread::sleep(Duration::from_secs(1));
+    calls("One\nTwo\nToggle Dock\n");
+    otto.user_key("cmd-ctrl-shift-d");
+    calls("One\nTwo\nToggle Dock\nToggle Dock\n");
+    asks();
+    otto.user_key("cmd-enter");
+    is("on", 2);
+    otto.user_key("cmd-ctrl-y");
+    calls("One\nTwo\nToggle Dock\nToggle Dock\nOne\n");
 }
 
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps
@@ -43064,6 +43099,9 @@ echo $! > "$D/run"
     };
     assert_eq!(row(&otto)["codex"], false);
     assert!(otto.control_opt("host-sign-in-too:0").is_some(), "Codex's own beside it");
+    // GitHub's is in its Resources, on show once its row is open; closed, only its agents' are.
+    assert_eq!(otto.control_opt("host-clone:0"), None, "closed: its Repos, and their +, are not on show");
+    press("machine:0");
     // Claude's, then Codex's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
     for is in ["signed_in", "codex", "github"] {
         press("host-sign-in:0");
@@ -43102,9 +43140,6 @@ echo $! > "$D/run"
     assert_eq!(otto.control_opt("host-sign-in:0"), None);
     // A repository cloned there: named by the user, shared at once.
     let hosts = |o: &Otto| o.drawn()["machines"]["hosts"].clone();
-    assert_eq!(otto.control_opt("host-clone:0"), None, "closed: its Repos, and their +, are not on show");
-    press("machine:0");
-    otto.mouse("move", at(otto.control("host-clone:0"), 0.5, 0.5));
     otto.click(at(otto.control("host-clone:0"), 0.5, 0.5), 1);
     assert_eq!(otto.drawn()["clone"]["dialog"], Value::Null, "a client's click opens none");
     // The + on its row: the new-task box, that machine picked. A client's click opens none.
@@ -43118,8 +43153,7 @@ echo $! > "$D/run"
     machines();
     // One named, one picked from this Mac's while it goes: each closes the list, one after another.
     std::fs::write(vm.0.join("gh-hold"), "").unwrap();
-    press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
+    press("host-clone:0");
     let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
     otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
     otto.user_key("m i s s i n g / x");
@@ -43202,7 +43236,7 @@ echo $! > "$D/run"
     otto.wait_for("its command ended", |o| (hosts(o)["opening"] == false).then_some(()));
     // Variables: what is copied goes there if it is NAME=value lines, and no state has a value.
     press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
     let vars = |o: &Otto| hosts(o)["vars"].clone();
     let settled = |what: &str, names: Value| {
         otto.wait_for(what, |o| (vars(o)["busy"] == false && vars(o)["names"] == names).then_some(()));
@@ -43219,7 +43253,7 @@ echo $! > "$D/run"
     machines();
     if vars(&otto).is_null() {
         press("host-more:0");
-        otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
+        otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
         settled("open again", json!([]));
     }
     let paste = otto.control("host-var-paste:0");
@@ -43234,10 +43268,15 @@ echo $! > "$D/run"
     settled("removed", json!([]));
     press("host-var-done:0");
     assert_eq!(vars(&otto), Value::Null);
-    // All of it given to its agents: the user's menu asks, then its worker says so itself.
-    press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
-    let yes = otto.control("host-access-full:0");
+    // All of it given to an agent: its menu's Full access… asks, then its worker says so itself.
+    press("host-access:0");
+    let labels = |o: &Otto| -> Vec<Value> {
+        let items = o.drawn()["row_menu"]["items"].as_array().cloned().unwrap_or_default();
+        items.iter().map(|item| item["label"].clone()).collect()
+    };
+    assert_eq!(labels(&otto), ["✓ Ask first", "Auto", "Full access…"]);
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
+    let yes = otto.control("host-access-yes:0");
     otto.click(at(yes, 0.5, 0.5), 1);
     assert_eq!(hosts(&otto)["asked"], "access", "a client's click gives nothing");
     otto.user_click(at(yes, 0.5, 0.5));
@@ -43247,12 +43286,12 @@ echo $! > "$D/run"
     });
     assert!(std::fs::read_to_string(vm.0.join("w/worker/policy.json")).unwrap().contains("\"~\""));
     machines();
-    // Auto in its place: its menu asks again, and offers what it has not.
+    // Auto in its place: less than it has, so asked too.
     otto.wait_for("its link back", online);
-    press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
-    assert_eq!(otto.control_opt("host-access-full:0"), None, "it has that");
-    otto.user_click(at(otto.control("host-access-auto:0"), 0.5, 0.5));
+    press("host-access:0");
+    assert_eq!(labels(&otto), ["Ask first…", "Auto…", "✓ Full access"]);
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.user_click(at(otto.control("host-access-yes:0"), 0.5, 0.5));
     otto.wait_for("auto", |o| {
         let listed = o.call(json!({"cmd": "machines"}))["machines"][1].clone();
         (listed["access"] == json!({"claude": "auto", "codex": "ask"}) && listed["full_access"].is_null()).then_some(())
@@ -43268,14 +43307,14 @@ echo $! > "$D/run"
     otto.wait_for("its link back", online);
     // Set up again, in its one row's menu: the same worker.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     let m = otto.wait_for("online again", online);
     assert_eq!(m["workers"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");
     // Removed: told over its link.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:9"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| (o.drawn()["machines"]["listening"] == false).then_some(()));
     otto.wait_for("the worker told", |_| {
@@ -43299,9 +43338,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: Open desktop, Open terminal, Open editor, Add repo…, Variables…, Set up again…, Claude's and Codex's access…, Remove…, then Delete….
+    // Its menu's last: Delete machine….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:10"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));
@@ -43631,6 +43670,7 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     let counts = |o: &Otto| o.drawn()["machines"]["workers"][0]["counts"].clone();
     otto.wait_for("its turn over", |o| (counts(o) == "1 needs you").then_some(()));
     assert_eq!(otto.control_opt("task:1"), None);
+    assert_eq!(otto.control_opt("machine-repo:0"), None, "closed: its repositories are not on show");
     otto.user_click(at(otto.control("machine:0"), 0.3, 0.5));
     let p = at(otto.control("task:1"), 0.3, 0.3);
     for action in ["down", "up"] {
@@ -43638,12 +43678,11 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     }
     assert_eq!(otto.drawn()["row_menu"]["items"][0]["item"], "rename");
     otto.user_key("escape");
-    // Its Repos are a fold of their own: they open to `app`, and it to its worktrees.
+    // Its Repos are on show with it, and read: `app` opens to its worktrees.
     let listed = |o: &Otto| o.drawn()["machines"]["workers"][0]["worktrees"]["list"].as_array().cloned();
-    assert_eq!((listed(otto), otto.control_opt("machine-repo:0")), (None, None), "closed: not read");
-    otto.user_click(at(otto.control("machine-repos:0"), 0.3, 0.5));
-    otto.user_click(at(otto.control("machine-repo:0"), 0.3, 0.5));
     let tree = otto.wait_for("its worktree", |o| listed(o)?.first().cloned());
+    assert_eq!(otto.control_opt("tree-ask:0"), None, "`app` closed");
+    otto.user_click(at(otto.control("machine-repo:0"), 0.3, 0.5));
     assert_eq!(
         json!([tree["repo"], tree["name"], tree["branch"], tree["changes"], tree["commits"], tree["task"]]),
         json!(["app", "say-hi", "ottospace/say-hi", 1, 0, 1])
@@ -43662,16 +43701,13 @@ fn a_done_tasks_worktree_on_a_machine_is_listed_and_removed() {
     otto.user_click(at(otto.control("tree-remove:0"), 0.5, 0.5));
     otto.wait_for("it gone", |o| listed(o)?.is_empty().then_some(()));
     assert!(!made.exists());
-    otto.user_click(at(otto.control("machine-repos:0"), 0.3, 0.5));
-    otto.wait_for("its Repos closed", |o| o.control_opt("machine-repo:0").is_none().then_some(()));
-    // Shared by a name no tag can say: only counted, but its box is there to open.
+    // Shared by a name no tag can say: only counted.
     let policy = rig.wdir.join("policy.json");
     let named = json!({"folders": [{"alias": "2048", "path": work, "write": true}], "main_approves_shell": true});
     std::fs::write(&policy, named.to_string()).unwrap();
     assert!(rig.worker(&["policy", policy.to_str().unwrap()]).output().unwrap().status.success(), "granted");
     let folders = |o: &Otto| o.call(json!({"cmd": "machines"}))["machines"][1]["folders"].clone();
     otto.wait_for("its new name", |o| (folders(o) == json!([])).then_some(()));
-    assert!(otto.control_opt("machine-repos:0").is_some());
 }
 
 /// A task filed for later goes to a paired worker by *Start on atlas* in its row's menu: it runs there, in the folder

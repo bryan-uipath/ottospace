@@ -11,7 +11,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::completion::{Offer, Word, name_start, names};
 use super::rail_review::RAIL;
 use super::{Action, Effect, Kind, Mode, Model, Origin, PaneId};
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, Splice};
 use crate::caret::Stamp;
 use crate::edit;
 use crate::features::Feature;
@@ -92,6 +92,12 @@ pub enum Step {
         ask: u64,
         said: Result<Vec<Offer>, String>,
     },
+    /// The answer to `Effect::LanguageAdds`: what else an offer taken changes, in the text `revision` is.
+    Added {
+        ask: u64,
+        revision: Revision,
+        said: Result<Vec<Edit>, String>,
+    },
     /// It is `now`, the caret where it was (`Model::language_rests`).
     Rest {
         now: u64,
@@ -102,6 +108,40 @@ pub enum Step {
         uses: Vec<Use>,
         utf16: bool,
     },
+}
+
+/// `text` in the place of what is between two places of its file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edit {
+    pub from: Spot,
+    pub to: Spot,
+    pub text: String,
+}
+
+/// An offer taken whose other edits are asked for.
+#[derive(Clone, Debug)]
+struct Adds {
+    ask: u64,
+    pane: PaneId,
+    file: String,
+    /// The caret before it was taken, and its file's version after.
+    head: usize,
+    version: u64,
+    /// What it typed, and where that ends now.
+    text: String,
+    end: usize,
+}
+
+impl Adds {
+    /// What it typed is still there.
+    fn reads(&self, buffer: &Buffer) -> bool {
+        buffer.text().get(..self.end).is_some_and(|text| text.ends_with(&self.text))
+    }
+
+    fn failed(&self, why: &str) -> Effect {
+        let [word, why] = [&self.text, why].map(crate::transcript::clean);
+        Effect::Failed { text: format!("{word} was not imported. TypeScript's server: {why}") }
+    }
 }
 
 /// Where a file uses a name: its line, from 0, and the columns it is between.
@@ -364,6 +404,7 @@ pub(crate) struct Language {
     /// The word after a `.` whose list, come by itself, was closed.
     pub(super) closed: Option<(PaneId, Word)>,
     uses: Option<Uses>,
+    adds: Vec<Adds>,
     asks: u64,
     /// The files open in a diff alone.
     afters: BTreeMap<String, After>,
@@ -506,13 +547,18 @@ impl Model {
             }
             Step::Read { read, file, text, line } => self.after_read(read, file, text, line, effects),
             Step::Ended { repo, why } => {
-                let Language { servers, ended, places, hover, .. } = &mut self.language;
+                let Language { servers, ended, places, hover, adds, .. } = &mut self.language;
                 let Some(at) = servers.iter().position(|server| server.repo == repo) else { return };
                 servers.remove(at);
                 let of = |file: &String| matches!(places.get(file), Some(Some(Some(place))) if place.repo == repo);
                 if let Some(hover) = hover.as_mut().filter(|hover| hover.shows == Shows::Waiting && of(&hover.file)) {
                     hover.shows = Shows::Failed(why.clone());
                 }
+                adds.retain(|adds| {
+                    let gone = of(&adds.file);
+                    effects.extend(gone.then(|| adds.failed(&why)));
+                    !gone
+                });
                 ended.insert(repo, why);
             }
             Step::At { repo, at } => {
@@ -529,6 +575,7 @@ impl Model {
                     };
                 }
             }
+            Step::Added { ask, revision, said } => self.addition_made(ask, revision, said, effects),
             Step::Rest { now } => self.uses_rest(now, effects),
             Step::Used { ask, uses, utf16 } => self.uses_found(ask, &uses, utf16),
             Step::Found { ask, said } => {
@@ -926,9 +973,87 @@ impl Model {
     }
 
     /// Which text `file` has, as its server is to have it.
-    fn revision_now(&self, file: &str) -> Option<Revision> {
+    pub fn revision_now(&self, file: &str) -> Option<Revision> {
         let after = || self.language.afters.get(file).map(After::revision);
         self.buffers.get(file).map(|doc| doc.revision()).or_else(after)
+    }
+
+    /// The offer `hover` listed as `item` was taken, `text` at byte `from`: what else it changes is asked.
+    pub(super) fn addition_ask(
+        &mut self,
+        hover: Hover,
+        from: usize,
+        text: String,
+        item: usize,
+        effects: &mut Vec<Effect>,
+    ) {
+        let head = hover.byte();
+        let Hover { pane, file, ask, .. } = hover;
+        let Some((place, (_, version))) = self.language.on(&file).zip(self.revision_now(&file)) else { return };
+        effects.push(Effect::LanguageAdds { ask, item, repo: place.repo.clone(), file: file.clone() });
+        self.language.adds.push(Adds { ask, pane, file, head, version, end: from + text.len(), text });
+    }
+
+    /// `file` changed: the words whose additions are asked for move with it; one no longer there, undone say, adds
+    /// nothing.
+    pub(super) fn additions_moved(&mut self, file: &str, splices: &[Splice]) {
+        let Self { buffers, language, .. } = self;
+        let Some(doc) = buffers.get(file) else { return };
+        let shift = crate::caret::shift(splices, &doc.buffer);
+        language.adds.retain_mut(|adds| {
+            adds.end = if adds.file == file { shift(adds.end) } else { adds.end };
+            adds.file != file || adds.reads(&doc.buffer)
+        });
+    }
+
+    /// It changes this: with the word one undo step, or, typed on since, one of its own.
+    fn addition_made(
+        &mut self,
+        ask: u64,
+        revision: Revision,
+        said: Result<Vec<Edit>, String>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some(at) = self.language.adds.iter().position(|adds| adds.ask == ask) else { return };
+        let adds = self.language.adds.remove(at);
+        let doc = self.buffers.get(&adds.file).filter(|doc| doc.revision() == revision && adds.reads(&doc.buffer));
+        let Some(buffer) = doc.map(|doc| &doc.buffer) else { return };
+        let edits = match said {
+            Ok(edits) if edits.is_empty() => return,
+            Ok(edits) => edits,
+            Err(why) => return effects.push(adds.failed(&why)),
+        };
+        let read =
+            |edit: Edit| (edit.from.byte(buffer)..edit.to.byte(buffer), crate::caret::pasted(buffer, &edit.text));
+        let mut edits: Vec<_> = edits.into_iter().map(read).collect();
+        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        // Backwards, or one over another: no answer to trust.
+        let backwards = edits.iter().any(|(range, _)| range.start > range.end);
+        if backwards || edits.windows(2).any(|two| two[1].0.start < two[0].0.end) {
+            return;
+        }
+        let with = (revision.1 == adds.version).then_some((adds.head, adds.end));
+        let head = |m: &Self| m.hover_at(adds.pane).map(|at| at.1);
+        let line = |m: &Self| m.doc(adds.pane).zip(head(m)).map_or(0, |(doc, head)| doc.buffer.line_of(head));
+        let of = |hover: &Hover| !hover.diff && hover.file == adds.file;
+        let was = self.language.hover.as_ref().filter(|hover| of(hover)).map(|_| line(self));
+        self.text_added(&adds.file, edits, adds.pane, with, effects);
+        // The list or card beside the word stays: its place is another now, not its word.
+        let Some(was) = was else { return };
+        let (at, word) = (self.hover_at(adds.pane), self.word_at(adds.pane));
+        let more = line(self).saturating_sub(was) as u32;
+        let Some((hover, at)) = self.language.hover.as_mut().filter(|hover| hover.pane == adds.pane).zip(at) else {
+            return;
+        };
+        (hover.at, hover.word) = (at, hover.word.and(word));
+        match &mut hover.shows {
+            // Asked again: the answer would be of the places before.
+            Shows::Waiting => hover.shows = Shows::Placing,
+            Shows::Offers(offers) => {
+                offers.iter_mut().filter_map(|offer| offer.from.as_mut()).for_each(|from| from.line += more);
+            }
+            _ => {}
+        }
     }
 
     /// Diff `pane` was read again: its file may have another text.
@@ -1815,7 +1940,7 @@ mod tests {
 
     fn offer(label: &str, from: Option<Spot>) -> Offer {
         let (label, filter, text) = (label.to_string(), label.to_string(), label.to_string());
-        Offer { label, kind: "field", detail: String::new(), filter, text, from, past: 0 }
+        Offer { label, kind: "field", detail: String::new(), filter, text, from, past: 0, adds: None }
     }
 
     fn typed(m: &mut Model, text: &str) {
@@ -2254,6 +2379,218 @@ mod tests {
         let ask = m.language.asks;
         step(&mut m, Step::Offered { ask, said: Ok(vec![offer("node:net", from(5))]) }, Origin::System);
         assert_eq!(m.language_shown(), None);
+    }
+
+    /// `harbour` listed, its import the server's to say, and taken; the question asked of that.
+    fn imported(m: &mut Model, typed_on: &str) -> u64 {
+        let ask = m.language.asks;
+        let offers = vec![Offer { adds: Some(7), ..offer("harbour", None) }];
+        step(m, Step::Offered { ask, said: Ok(offers) }, Origin::System);
+        let effects = m.update(Action::Language(Step::Take { row: 0 }).sent_by(Origin::User));
+        let asks = |effect: &Effect| matches!(effect, Effect::LanguageAdds { ask: of, item: 7, .. } if *of == ask);
+        assert!(effects.iter().any(asks), "{effects:?}");
+        if !typed_on.is_empty() {
+            typed(m, typed_on);
+        }
+        ask
+    }
+
+    fn added(m: &mut Model, ask: u64, revision: Revision) -> Vec<Effect> {
+        let at = Spot { file: A.into(), line: 0, column: 0, utf16: true };
+        let edits = vec![Edit { from: at.clone(), to: at, text: "import h\n".into() }];
+        m.update(Action::Language(Step::Added { ask, revision, said: Ok(edits) }).sent_by(Origin::System))
+    }
+
+    fn at(m: &Model) -> usize {
+        m.viewer(m.focused.unwrap()).unwrap().caret.as_ref().unwrap().head
+    }
+
+    #[test]
+    fn an_offers_import_is_one_undo_with_its_word_or_after_more_its_own() {
+        let mut m = with(&[APP]);
+        typing(&mut m);
+        typed(&mut m, " ");
+        keys(&mut m, "left");
+        let was = text(&m).to_string();
+        typed(&mut m, "ha");
+        key(&mut m, "ctrl-space", Origin::User);
+        let ask = imported(&mut m, "");
+        let revision = m.revision_now(A).unwrap();
+        // Of another text: nothing, and it was the answer.
+        added(&mut m, ask, (revision.0, revision.1 + 1));
+        added(&mut m, ask, revision);
+        assert_eq!(text(&m), format!("harbour{was}"));
+        keys(&mut m, "cmd-z");
+        key(&mut m, "ctrl-space", Origin::User);
+        let ask = imported(&mut m, "");
+        let revision = m.revision_now(A).unwrap();
+        added(&mut m, ask, revision);
+        let both = format!("import h\nharbour{was}");
+        assert_eq!((text(&m), at(&m)), (both.as_str(), 16));
+        keys(&mut m, "cmd-z");
+        assert_eq!((text(&m), at(&m)), (format!("ha{was}").as_str(), 2));
+        keys(&mut m, "cmd-shift-z");
+        assert_eq!((text(&m), at(&m)), (both.as_str(), 16));
+        keys(&mut m, "cmd-z");
+        // Typed on since.
+        key(&mut m, "ctrl-space", Origin::User);
+        let ask = imported(&mut m, "(");
+        let revision = m.revision_now(A).unwrap();
+        added(&mut m, ask, revision);
+        typed(&mut m, ")");
+        assert_eq!(text(&m), format!("import h\nharbour(){was}"));
+        keys(&mut m, "cmd-z cmd-z");
+        assert_eq!(text(&m), format!("harbour({was}"));
+    }
+
+    #[test]
+    fn an_import_leaves_the_rows_on_show_where_they_are() {
+        let mut m = with(&[APP]);
+        typing(&mut m);
+        let pane = m.focused.unwrap();
+        typed(&mut m, " ");
+        keys(&mut m, "left");
+        typed(&mut m, "ha");
+        key(&mut m, "ctrl-space", Origin::User);
+        let ask = imported(&mut m, "");
+        m.viewers.get_mut(&pane).unwrap().top = 1;
+        let revision = m.revision_now(A).unwrap();
+        let effects = added(&mut m, ask, revision);
+        assert_eq!(m.viewer(pane).unwrap().top, 2);
+        assert!(effects.contains(&Effect::ViewerScroll { pane, top: 2 }), "{effects:?}");
+    }
+
+    /// `ha` typed on a line of its own at the top, listed by itself.
+    fn begun() -> Model {
+        let mut m = suggesting("");
+        typed(&mut m, "\n");
+        keys(&mut m, "up");
+        typed(&mut m, "h");
+        typed(&mut m, "a");
+        m
+    }
+
+    #[test]
+    fn a_word_undone_or_changed_since_imports_nothing() {
+        let mut m = begun();
+        let ask = imported(&mut m, "");
+        keys(&mut m, "cmd-z");
+        let (was, revision) = (text(&m).to_string(), m.revision_now(A).unwrap());
+        added(&mut m, ask, revision);
+        assert_eq!(text(&m), was);
+        keys(&mut m, "cmd-shift-z");
+        assert!(text(&m).starts_with("harbour\n"), "it is done again");
+        // Backwards, or one over another: none.
+        for ranges in [&[[3, 1]][..], &[[0, 3], [2, 4]]] {
+            let mut m = begun();
+            let ask = imported(&mut m, "");
+            let (was, revision) = (text(&m).to_string(), m.revision_now(A).unwrap());
+            let spot = |column| Spot { file: A.into(), line: 0, column, utf16: true };
+            let edit = |[from, to]: &[u32; 2]| Edit { from: spot(*from), to: spot(*to), text: "x".into() };
+            let said = Ok(ranges.iter().map(edit).collect());
+            step(&mut m, Step::Added { ask, revision, said }, Origin::System);
+            assert_eq!(text(&m), was);
+        }
+        // Failed: said, the word stays.
+        let mut m = begun();
+        let ask = imported(&mut m, "");
+        let revision = m.revision_now(A).unwrap();
+        let said = Step::Added { ask, revision, said: Err("no".into()) };
+        let failed = Effect::Failed { text: "harbour was not imported. TypeScript's server: no".into() };
+        let effects = m.update(Action::Language(said).sent_by(Origin::System));
+        assert!(effects.contains(&failed), "{effects:?}");
+        assert!(text(&m).starts_with("harbour\n"));
+        let mut m = begun();
+        imported(&mut m, "");
+        let ended = Step::Ended { repo: APP.into(), why: "no".into() };
+        let effects = m.update(Action::Language(ended).sent_by(Origin::System));
+        assert!(effects.contains(&failed), "its server stopped: {effects:?}");
+    }
+
+    #[test]
+    fn an_import_after_more_is_undone_with_the_caret_where_it_was() {
+        let mut m = begun();
+        let ask = imported(&mut m, "(");
+        let revision = m.revision_now(A).unwrap();
+        added(&mut m, ask, revision);
+        assert_eq!(at(&m), 17);
+        keys(&mut m, "cmd-z");
+        assert_eq!((at(&m), &text(&m)[..9]), (8, "harbour(\n"));
+        keys(&mut m, "cmd-shift-z");
+        assert_eq!((at(&m), &text(&m)[..9]), (17, "import h\n"));
+    }
+
+    #[test]
+    fn a_list_beside_an_import_added_stays_and_what_is_asked_is_asked_again() {
+        for answered_first in [true, false] {
+            let mut m = begun();
+            let ask = imported(&mut m, ".");
+            let from = Spot { file: A.into(), line: 0, column: 7, utf16: true };
+            let optional = || Offer { text: "?.at".into(), filter: ".at".into(), ..offer("at", Some(from.clone())) };
+            let members = m.language.asks;
+            if answered_first {
+                step(&mut m, Step::Offered { ask: members, said: Ok(vec![optional()]) }, Origin::System);
+                assert_eq!(labels(&m), ["at"]);
+            }
+            let revision = m.revision_now(A).unwrap();
+            let effects = added(&mut m, ask, revision);
+            let again = effects.iter().any(|effect| matches!(effect, Effect::LanguageAsk { byte: 17, .. }));
+            assert_eq!((again, m.language.asks), (!answered_first, members + u64::from(!answered_first)));
+            if answered_first {
+                keys(&mut m, "tab");
+                assert!(text(&m).starts_with("import h\nharbour?.at\n"), "{}", text(&m));
+            }
+        }
+    }
+
+    #[test]
+    fn an_import_goes_before_the_carets_and_rows_at_its_place() {
+        let mut m = begun();
+        let one = m.focused.unwrap();
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal }.sent_by(Origin::User));
+        open(&mut m, A);
+        let other = m.focused.unwrap();
+        assert_ne!(one, other);
+        m.update(Action::Focus { pane: one }.sent_by(Origin::User));
+        key(&mut m, "ctrl-space", Origin::User);
+        let ask = imported(&mut m, "");
+        m.viewers.get_mut(&other).unwrap().top = 1;
+        m.viewers.get_mut(&other).unwrap().caret = Some(crate::caret::Caret::at(8));
+        let place = Spot { file: A.into(), line: 1, column: 0, utf16: true };
+        let edits = vec![Edit { from: place.clone(), to: place, text: "import h\n".into() }];
+        let revision = m.revision_now(A).unwrap();
+        step(&mut m, Step::Added { ask, revision, said: Ok(edits) }, Origin::System);
+        let view = m.viewer(other).unwrap();
+        assert_eq!((view.top, view.caret.as_ref().unwrap().head), (2, 17));
+        assert_eq!((at(&m), &text(&m)[..17]), (7, "harbour\nimport h\n"));
+    }
+
+    #[test]
+    fn what_is_in_scope_comes_before_an_import_that_matches_as_well() {
+        let mut m = begun();
+        let ask = m.language.asks;
+        let offers = vec![Offer { adds: Some(0), ..offer("harbour", None) }, offer("harvest", None)];
+        step(&mut m, Step::Offered { ask, said: Ok(offers) }, Origin::System);
+        assert_eq!(labels(&m), ["harvest", "harbour"]);
+    }
+
+    #[test]
+    fn an_import_in_vims_insert_is_its_step_and_not_repeated() {
+        let mut m = vim(APP);
+        typing(&mut m);
+        let was = text(&m).to_string();
+        keys(&mut m, "O");
+        typed(&mut m, "ha");
+        key(&mut m, "ctrl-space", Origin::User);
+        let ask = imported(&mut m, "");
+        let revision = m.revision_now(A).unwrap();
+        added(&mut m, ask, revision);
+        typed(&mut m, "(");
+        assert_eq!(text(&m), format!("import h\nharbour(\n{was}"));
+        keys(&mut m, "escape .");
+        assert_eq!(text(&m), format!("import h\nharbour(\nharbour(\n{was}"));
+        keys(&mut m, "u u");
+        assert_eq!(text(&m), was);
     }
 
     #[test]
