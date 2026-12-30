@@ -1845,7 +1845,7 @@ pub enum Action {
     HostDo {
         ask: crate::hosts::Ask,
     },
-    /// The user's Sign in to Claude… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
+    /// The user's Sign in to Claude…, Codex… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
     HostSignIn {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
@@ -1882,11 +1882,11 @@ pub enum Action {
     HostOffers {
         remotes: Vec<crate::clone::Remote>,
     },
-    /// Whether Claude, and its `gh`, are signed in there; `None`: it could not be asked. The shell's alone.
+    /// Whether each runner, and its `gh`, are signed in there; a runner `None`: not installed; not in it, or no `gh`: not said. The shell's alone.
     HostSigned {
         host: crate::hosts::HostId,
         ask: u64,
-        claude: Option<bool>,
+        runners: std::collections::BTreeMap<RunnerId, Option<bool>>,
         github: Option<crate::hosts::Gh>,
     },
     /// Machine `host`'s variables opened, or changed. The user's alone.
@@ -2887,6 +2887,15 @@ pub enum Action {
     StackFetched {
         root: String,
         why: Option<stack_fetch::Why>,
+    },
+    /// ↻ in the Code view: the open pull requests of the checkout at `root`'s repository, read again now. Only the user's.
+    PrsRefresh {
+        root: String,
+    },
+    /// `Effect::PrsRefresh` ended; `why` it failed, in words of ours. The shell's alone.
+    PrsRefreshed {
+        repo: String,
+        why: Option<&'static str>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
@@ -5393,6 +5402,8 @@ impl Action {
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
+            | Action::PrsRefresh { .. }
+            | Action::PrsRefreshed { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
@@ -5726,6 +5737,8 @@ impl Action {
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
+            | Action::PrsRefresh { .. }
+            | Action::PrsRefreshed { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
@@ -6373,7 +6386,7 @@ pub enum Effect {
     HostConnect {
         host: crate::hosts::Host,
     },
-    /// The user's Sign in to Claude… or GitHub…: `pane`'s terminal runs the worker's `login claude`, or
+    /// The user's Sign in to Claude…, Codex… or GitHub…: `pane`'s terminal runs the worker's `login`, or
     /// `gh auth login`, there, not a shell. In one step with the pane's `Opened`, as `EditFile`.
     HostSignIn {
         pane: PaneId,
@@ -6784,6 +6797,10 @@ pub enum Effect {
         root: String,
         stack: stack_fetch::Stack,
         keep: Option<Vec<String>>,
+    },
+    /// Read `repo`'s open pull requests now, however lately they were: `Action::PrsRefreshed`.
+    PrsRefresh {
+        repo: String,
     },
     /// Post `submission` to GitHub as one review under the user's account: `Action::ReviewPosted`.
     /// `left`: ours GitHub may hold from before, settled first.
@@ -8513,6 +8530,12 @@ pub struct Model {
     pub(crate) stacks_held: std::collections::BTreeMap<String, stack_fetch::Held>,
     #[serde(skip)]
     pub(crate) stacks_fetching: std::collections::BTreeSet<String>,
+    /// The repositories the user's ↻ is reading again.
+    #[serde(skip)]
+    pub(crate) prs_refreshing: std::collections::BTreeSet<String>,
+    /// Those whose last ↻ failed, and why, till they are read.
+    #[serde(skip)]
+    pub(crate) prs_unread: std::collections::BTreeMap<String, &'static str>,
     /// The changed files the user ticked, in review lists and the Changes section.
     #[serde(skip)]
     pub done: std::collections::BTreeSet<crate::changes::Done>,
@@ -9008,6 +9031,8 @@ impl Default for Model {
             picks: Default::default(),
             stacks_held: Default::default(),
             stacks_fetching: Default::default(),
+            prs_refreshing: Default::default(),
+            prs_unread: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
@@ -9931,6 +9956,8 @@ impl Model {
             }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
             Action::StackFetch { .. } if origin != Origin::User => Some(stack_fetch::USERS_ALONE),
+            Action::PrsRefresh { .. } if origin != Origin::User => Some(stack_fetch::REFRESH_USERS),
+            Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
             Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
             }
@@ -11458,6 +11485,7 @@ impl Model {
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
+                self.prs_unread.remove(&repo);
                 if !branches.is_empty() {
                     self.prs.push((repo, prs, branches));
                 }
@@ -13558,6 +13586,8 @@ impl Model {
                 self.stack_seen(root, stack, missing, refs, behind, effects)
             }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
+            Action::PrsRefresh { root } => self.prs_refresh(&root, effects),
+            Action::PrsRefreshed { repo, why } => self.prs_refreshed(&repo, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -20515,6 +20545,8 @@ mod tests {
         Action::StackFetch { .. },
         Action::StackSeen { .. },
         Action::StackFetched { .. },
+        Action::PrsRefresh { .. },
+        Action::PrsRefreshed { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
         Action::SetPrThreads { .. },
@@ -21340,6 +21372,8 @@ mod tests {
                 behind: Vec::new(),
             },
             Action::StackFetched { root: text(), why: None },
+            Action::PrsRefresh { root: text() },
+            Action::PrsRefreshed { repo: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -21569,7 +21603,7 @@ mod tests {
             Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
-            Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
+            Action::HostSigned { host: host.clone(), ask: 1, runners: Default::default(), github: None },
             Action::HostSignCode { pane: 1, code: Some(text()) },
             Action::HostSignHelp { copy: true },
             Action::HostVars { host: host.clone(), does: crate::hosts::VarsDo::Remove(text()) },
@@ -23120,6 +23154,8 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::PrsRefresh { .. } => Some(stack_fetch::REFRESH_USERS),
+                    Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
@@ -34866,6 +34902,8 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::PrsRefresh { .. } => Some(stack_fetch::REFRESH_USERS),
+                    Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }

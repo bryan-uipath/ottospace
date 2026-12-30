@@ -137,7 +137,7 @@ Short version: [cheat-sheet.md](cheat-sheet.md).
 | ⌘⇧R | Collapse the drawer into its rail, or open it again (with no chat: the transcript). The agent and the transcript go on, and the rail always shows. Also the → at the right end of the drawer's header (its key in the tooltip). Collapsed, a click on a rail item, ⌘⌥] / ⌘⌥[ or the [agent chip](#the-agent-chip) opens it too; open, a click on the item it shows collapses it, as on the left rail. It opens what it collapsed: the transcript, or the new-task box. Only yours: a socket client's is refused; its ⌘N, a + or `compose` opens the drawer with its draft |
 | ⌘⌥R | Pull the drawer out over the panes, to an edge of them that still shows, or back to its width; eased (a cut under Reduce Motion); no pane moves. Also the drawer's \|← beside its → (\|→ while pulled out), and Pull the Drawer Out or Back in the palette. Kept for every task (`layout.json`'s `drawer.wide`). Only yours: a socket client's is refused |
 | ⌘⇧G | Open or close the Changes section: the workspace's staged, unstaged and untracked files, then its branch's. With the `side_rail` flag on, the code view (⌃⌘C) in its place |
-| ⌃⌘C | The Code button in the top row (`side_rail` flag): the workspace's code city and changed files. With a second display they open there, as by the side rail's own Code button. The key gives its files the keyboard too, open already or not: `j` `k` or the arrows move, ↵ opens a file's diff or folds a folder, Space marks it read or not (in its diff: read, and on to the next not read), Esc goes back: to the files, then to where you were. Pressed there, it closes. With one, they take the panes' place; `j` `k` ↵ go through the files as there; ⌃⌘C, the button, ⌘W or Esc brings the panes back as they were, as does opening or going to one. Kept per workspace. A bar over the files says how far you are, a piece a file, as a Review's does; the open diff's changes are marks in its header, lit as you see them. Over the files, the pull request that shows and how its checks do (`#684 failing`), which ones on hover; a click opens it. With `pr_threads` on, its description is the first page, over the files, with a box of its own (`[f` from the first file goes to it). Uncommitted files are listed above the branch's committed ones, each with its own diff. The button shows the lines of both; with little room, its icon alone, the lines in its tip |
+| ⌃⌘C | The Code button in the top row (`side_rail` flag): the workspace's code city and changed files. With a second display they open there, as by the side rail's own Code button. The key gives its files the keyboard too, open already or not: `j` `k` or the arrows move, ↵ opens a file's diff or folds a folder, Space marks it read or not (in its diff: read, and on to the next not read), Esc goes back: to the files, then to where you were. Pressed there, it closes. With one, they take the panes' place; `j` `k` ↵ go through the files as there; ⌃⌘C, the button, ⌘W or Esc brings the panes back as they were, as does opening or going to one. Kept per workspace. A bar over the files says how far you are, a piece a file, as a Review's does; the open diff's changes are marks in its header, lit as you see them. Over the files, the pull request that shows and how its checks do (`#684 failing`), which ones on hover; a click opens it. GitHub is asked for new pushes and checks every 5 minutes; ↻ beside it asks now (your press only; its tip says when it last was; amber, that it failed and why). With `pr_threads` on, its description is the first page, over the files, with a box of its own (`[f` from the first file goes to it). Uncommitted files are listed above the branch's committed ones, each with its own diff. The button shows the lines of both; with little room, its icon alone, the lines in its tip |
 | ⌃⌘O | Move the focused terminal, conversation or web page to the second display (`side_rail` flag), in place of the side rail's code city; again, or its header's Bring back, and it is back in its place. One at a time: moving another sends the first home. The line at the window's bottom goes to it or brings it back. It stays there as you switch workspaces; going to it brings its workspace forward. Also a pane's ⋯ menu, View and the palette. Only yours; not kept over a restart |
 | ⌘⇧L | Collapse the sidebar into the left rail, or open it again on the section open last. A click on a section's icon opens it; a click on the open section's icon collapses it again. Its right edge drags its width; the pin in its header docks it beside the panes. In a short window, where the rail's tools (Skills, Calendar, Marks, Changes, and with tabs in panes the transcript) would leave the sections above them less than two cells, they fold into one … cell, which carries their marks (a meeting near, a recording): its click, ↵ or → on it, or its sneak label, lists them beside it, an icon and a name a line; Esc or a click elsewhere closes the list |
 | ⌘⇧A | Collapse the conversation's [lights](#the-agents-lights) to their marker beside the title, or open them again (a click on the picture or the marker does the same). Kept per task |
@@ -2475,8 +2475,22 @@ network and no file but one you pick or drop in it, and its links open nothing. 
 
 A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The theme's colours are CSS
 variables (`--taloplex-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
-`accent`, `ok`, `warn`, `error`), changed in place with it. The names from before, `otto` and
-`--otto-…`, are the same object and colours: an app written with them needs no change. What an app keeps is in
+`accent`, `ok`, `warn`, `error`; the states' `needs-you`, `running`, `sleeping`), changed in place with
+it. The names from before, `otto` and `--otto-…`, are the same object and the same first twelve colours:
+an app written with them needs no change.
+
+An app looks like Taloplex until it says otherwise, with nothing to import: what a style of its own sets on an element wins.
+
+| | |
+|---|---|
+| Plain HTML | `button`, `input`, `select`, `textarea`, `table`, headings, links, the focus ring and the scrollbar are the shell's |
+| Sizes | `--taloplex-space-0-5`, `1`, `1-5`, `2`, `3`, `4`; `--taloplex-text-2xs`, `xs`, `row`, `sm`; `--taloplex-radius-sm`, `md`; `--taloplex-control`, a button's height |
+| On a `button` | `taloplex-primary` (one a page), `taloplex-ghost`, `taloplex-danger` |
+| Lists | `taloplex-row` (its fact in `<small>`; a `button` or an `a` lights under the pointer), `taloplex-section` (a heading, its count in `<small>`; on a `summary` it folds), `taloplex-empty` |
+| Bars | `taloplex-toolbar`, `taloplex-tabs` (buttons, the chosen one `aria-pressed="true"`) |
+| Facts | `taloplex-chip`, `taloplex-notice` (its level: `border-left-color`), `taloplex-stat` (`<b>` the number, `<span>` its label, `<small>` its change), `taloplex-spark` (an `<svg viewBox preserveAspectRatio="none">` with a `<polyline>`) |
+
+What an app keeps is in
 `~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
 it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
@@ -2638,6 +2652,9 @@ terminal at the sign-in there, which closes once you have signed in. Asked after
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older Taloplex
 installed cannot say: Set up again….
 
+Codex, where it is installed, is signed in the same way, on its own: **Sign in to Codex…** beside it, by a code typed on the page
+its terminal names. Until then a task for Codex is not sent there, and its box says so. Your own Codex sign-in there is not used.
+
 Its `gh`, once Claude is signed in: **Sign in to GitHub…**. GitHub's page opens in this Mac's browser, the code already
 copied: paste it there, and the rest ends by itself. The machine's row says the code meanwhile, with Copy code and Open GitHub.
 Private repositories then clone there, and tasks there, and `git`, can use it as you.
@@ -2663,8 +2680,7 @@ every task there. The row then asks which, and says what each means:
 | Full access | any command, any file and the machine's sign-ins, unasked: it can install tools and clone what it needs. For a machine kept for agents |
 
 Codex's own line there (**Codex's access…**) says the same of Codex, whose Auto is narrower: its sandbox lets it read any file and write
-in its task's folder alone, with no network; more than that, a commit too, comes to you. Codex there signs in once, by a code:
-`~/.local/share/ottospace/ottospace-worker login codex` in **Open terminal**; your own Codex sign-in there is not used. One runner's
+in its task's folder alone, with no network; more than that, a commit too, comes to you. One runner's
 Full access reaches the other's sign-in: they share the account.
 
 A question an agent has is still asked. With full access a task needs no repository: `%atlas check the disk` starts in the

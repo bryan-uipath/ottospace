@@ -2357,7 +2357,11 @@ const MAKERS: &[Make] = &[
     |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
     |g| Action::HostSignIn {
         host: g.host_id(),
-        login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
+        login: g.rng.pick(&[
+            crate::hosts::Login::Runner(RunnerId::Claude),
+            crate::hosts::Login::Runner(RunnerId::Codex),
+            crate::hosts::Login::GitHub,
+        ]),
     },
     |g| Action::HostShell { host: g.host_id() },
     |g| Action::HostClone { host: g.host_id() },
@@ -2380,7 +2384,10 @@ const MAKERS: &[Make] = &[
     |g| Action::HostSigned {
         host: g.host_id(),
         ask: g.m.hosts.sign_asks,
-        claude: g.rng.coin().then(|| g.rng.coin()),
+        runners: RunnerId::ALL
+            .into_iter()
+            .filter_map(|r| g.rng.pick(&[None, Some((r, None)), Some((r, Some(false))), Some((r, Some(true)))]))
+            .collect(),
         github: g.rng.pick(&[
             None,
             Some(crate::hosts::Gh::In),
@@ -3276,6 +3283,8 @@ const MAKERS: &[Make] = &[
         Action::StackSeen { root, stack, missing, refs, behind }
     },
     |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
+    |g| Action::PrsRefresh { root: g.name(DIRS) },
+    |g| Action::PrsRefreshed { repo: g.repo_path(), why: g.rng.coin().then_some("gh did not answer") },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -9973,6 +9982,10 @@ impl Run {
                     user && matches!(action, Action::StackFetch { .. }),
                     "{origin:?}'s {action:?} fetched a stack"
                 ),
+                Effect::PrsRefresh { .. } => ensure!(
+                    user && matches!(action, Action::PrsRefresh { .. }),
+                    "{origin:?}'s {action:?} read pull requests again"
+                ),
                 Effect::ThreadResolve { .. } => ensure!(
                     user && matches!(action, Action::Thread { .. } | Action::ViewerKey { .. }),
                     "{origin:?}'s {action:?} resolved a thread"
@@ -10965,9 +10978,12 @@ impl Run {
                     // The shell found the transcript's mic stopped, while it heard the mic.
                     let mic_lost = origin == Origin::System
                         && matches!(&action, Action::ListenMicLost { id, .. } if mic_before.as_ref() == Some(id));
-                    // The user's Fetch stack failed.
-                    let fetched =
-                        origin != Origin::Socket && matches!(&action, Action::StackFetched { why: Some(_), .. });
+                    // The user's Fetch stack, or their ↻, failed.
+                    let fetched = origin != Origin::Socket
+                        && matches!(
+                            &action,
+                            Action::StackFetched { why: Some(_), .. } | Action::PrsRefreshed { why: Some(_), .. }
+                        );
                     ensure!(
                         mic_lost || fetched || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
                         "{action:?} said {text:?}"

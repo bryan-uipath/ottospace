@@ -7,6 +7,7 @@ use crate::changes::Pick;
 use crate::review::{Change, Listing, commit_id, ours_branch, ours_pr, ref_name};
 
 pub const USERS_ALONE: &str = "only the user fetches a stack";
+pub const REFRESH_USERS: &str = "only the user reads pull requests again";
 pub const SHELLS_ALONE: &str = "only Taloplex says what of a stack is here";
 
 /// What a stack is made of: each open pull request's commit and branch, and the branch under them all.
@@ -179,6 +180,38 @@ impl Model {
         }
     }
 
+    /// The user's ↻ at `root` is not answered yet.
+    pub fn prs_refreshing(&self, root: &str) -> bool {
+        self.pr_repo(root).is_some_and(|repo| self.repo_refreshing(repo))
+    }
+
+    /// The same, by the repository.
+    pub fn repo_refreshing(&self, repo: &str) -> bool {
+        self.prs_refreshing.contains(repo)
+    }
+
+    /// Why the last ↻ at `root` failed: said where it was pressed, as the toast is on the main window.
+    pub fn prs_unread(&self, root: &str) -> Option<&'static str> {
+        self.prs_unread.get(self.pr_repo(root)?).copied()
+    }
+
+    /// The user pressed ↻ at `root`: one read of a repository at a time.
+    pub(super) fn prs_refresh(&mut self, root: &str, effects: &mut Vec<Effect>) {
+        let Some(repo) = self.pr_repo(root).map(String::from) else { return };
+        if self.prs_refreshing.insert(repo.clone()) {
+            self.prs_unread.remove(&repo);
+            effects.push(Effect::PrsRefresh { repo });
+        }
+    }
+
+    /// It ended. Failed, what was known stays on show.
+    pub(super) fn prs_refreshed(&mut self, repo: &str, why: Option<&'static str>, effects: &mut Vec<Effect>) {
+        if let (true, Some(why)) = (self.prs_refreshing.remove(repo), why) {
+            self.prs_unread.insert(repo.to_string(), why);
+            effects.push(Effect::Failed { text: format!("Checking GitHub failed: {why}") });
+        }
+    }
+
     /// `bases` to read the change at `root` from, `base` its own: before `origin`'s, ours of it while it is here.
     pub(super) fn with_ours(&self, root: &str, base: &str, bases: Vec<String>) -> Vec<String> {
         let Some(held) = self.stacks_held.get(root) else { return bases };
@@ -208,6 +241,30 @@ mod tests {
 
     fn fetch(m: &mut Model, origin: Origin) -> Vec<Effect> {
         m.update(Action::StackFetch { root: ROOT.into() }.sent_by(origin))
+    }
+
+    /// ↻ is the user's alone, one at a time; failed, it says why and the strip stays.
+    #[test]
+    fn a_refresh_reads_its_repository_again_once_at_a_time() {
+        let mut m = stacked();
+        let press = |m: &mut Model, origin| m.update(Action::PrsRefresh { root: ROOT.into() }.sent_by(origin));
+        let reads = |effects: &[Effect]| effects.iter().filter(|e| matches!(e, Effect::PrsRefresh { .. })).count();
+        for origin in [Origin::Socket, Origin::System] {
+            assert_eq!(reads(&press(&mut m, origin)), 0, "{origin:?}");
+        }
+        let repo = m.pr_repo(ROOT).expect("its repository").to_string();
+        assert_eq!(press(&mut m, Origin::User), [Effect::PrsRefresh { repo: repo.clone() }]);
+        assert!(m.prs_refreshing(ROOT));
+        assert_eq!(press(&mut m, Origin::User), [], "one at a time");
+        let strip = m.stack_strip(ROOT);
+        let ended = |why| Action::PrsRefreshed { repo: repo.clone(), why }.sent_by(Origin::System);
+        let failed = m.update(ended(Some("gh did not answer")));
+        assert_eq!(failed, [Effect::Failed { text: "Checking GitHub failed: gh did not answer".into() }]);
+        assert_eq!((m.prs_refreshing(ROOT), m.stack_strip(ROOT)), (false, strip));
+        assert_eq!(m.prs_unread(ROOT), Some("gh did not answer"));
+        assert_eq!(m.update(ended(Some("gh did not answer"))), [], "none was asked for");
+        assert_eq!((reads(&press(&mut m, Origin::User)), m.prs_unread(ROOT)), (1, None), "again");
+        assert_eq!(m.update(ended(None)), []);
     }
 
     /// Two commits not here: a button, the user's alone; one fetch at a time; then each base is ours.
