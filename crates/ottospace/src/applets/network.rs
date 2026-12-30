@@ -269,8 +269,8 @@ impl Workspace {
         }
     }
 
-    /// A button of `pane`'s card, clicked or by its sneak label (`applet-<name>:<pane>`).
-    pub(crate) fn click_applet_card(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
+    /// A button of `pane`'s card (`applet-<name>:<pane>`), clicked: it has no sneak label (`sneak::permission`).
+    fn click_applet_card(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
         let first = |card: &&applets::grants::Card| card.pane == pane;
         let Some(n) = self.model.applets.cards.iter().find(first).and_then(|card| card.calls.first().copied()) else {
             return;

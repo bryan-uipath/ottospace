@@ -19214,10 +19214,13 @@ fn a_public_page_loads_from_this_mac_in_chromium_once_the_user_allows_it() {
     let second = go(&otto, "/two");
     assert_ne!(second, pane);
     otto.wait_for("both cards", |o| (asks(o) == 2).then_some(()));
-    // By the card's sneak label, as by its click.
+    // A click alone answers: sneak mode labels the pane's own controls, and none of the card's.
     otto.user_key("cmd-;");
     let labels = sneak_labels(&otto.call(json!({"cmd": "state"})));
-    otto.user_key(&letters(&labels[&format!("local-allow:{pane}")]));
+    assert!(labels.contains_key(&format!("close:{pane}")), "{labels:?}");
+    assert!(!labels.keys().any(|id| id.starts_with("local-")), "{labels:?}");
+    otto.user_key("escape");
+    answer(&otto, "allow", pane);
     ends(&otto, "/loaded/one");
     ends(&otto, "/loaded/two");
     otto.wait_for("kept in both", |o| (local(o)["kept"] == json!([pane, second])).then_some(()));
@@ -42035,6 +42038,11 @@ fn apps_section_puts_a_question_off_until_the_user_clicks_in_the_app() {
         otto.user_key(key);
     }
     assert_eq!((cards(&otto), got().0), (1, 0), "only the user's click on it");
+    otto.user_key("cmd-;");
+    let labels = sneak_labels(&otto.call(json!({"cmd": "state"})));
+    assert!(labels.contains_key(&format!("close:{pane}")), "{labels:?}");
+    assert!(!labels.keys().any(|id| ["allow", "block", "later"].iter().any(|of| *id == format!("applet-{of}:{pane}"))));
+    otto.user_key("escape");
     press("later", pane);
     otto.wait_for("it asks on and on", |_| (got().0 > 5).then_some(()));
     assert_eq!((cards(&otto), got().1), (0, json!("unavailable")));

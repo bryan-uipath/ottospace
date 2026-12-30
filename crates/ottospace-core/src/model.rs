@@ -10860,15 +10860,7 @@ impl Model {
         let space_was = self.space().clone();
         let talk_was = self.talk_open_task();
         self.agent.asker = sent.action.asker().filter(|_| origin != Origin::User);
-        let spelled = self.sneak.as_ref().map(crate::sneak::Sneak::spelled);
         let mut effects = self.step(sent);
-        // Whatever the action: what the user's next letter would press is not theirs alone any more.
-        if origin != Origin::User
-            && let Some(sneak) = &mut self.sneak
-            && spelled != Some(sneak.spelled())
-        {
-            sneak.led = true;
-        }
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
         self.panes_made(&effects, origin == Origin::User);
         self.agent.asker = None;
@@ -13430,10 +13422,9 @@ impl Model {
                 // A spelled label is spent: the mode ends before the control acts.
                 match letters.find(|typed| *typed != Typed::Narrowed) {
                     Some(Typed::Chosen(id)) => {
-                        let led = sneak.led;
                         self.sneak = None;
-                        // Not what a client led the user's letter to.
-                        if !(led && crate::applets::grants::is_card_button(&id)) {
+                        // None has a label (`leaving_room`): nor would one it had answer.
+                        if !crate::sneak::permission(&id) {
                             effects.push(Effect::Activate { id });
                         }
                     }
@@ -20215,6 +20206,30 @@ mod tests {
         assert_eq!(m.update(Action::SneakType { text: "a".into() }), []);
     }
 
+    /// Neither a permission card's label typed by anyone, nor one it should not have, answers it.
+    #[test]
+    fn no_letters_answer_a_permission_card() {
+        let ids =
+            ["applet-allow:1", "applet-block:1", "applet-later:1", "local-allow:1", "local-block:1", "local-later:1"];
+        let drawn = || ids.iter().chain(&["tab:1"]).enumerate().map(|(n, id)| control(id, n as f64 * 30.)).collect();
+        for origin in [Origin::User, Origin::Socket] {
+            for start in [Action::Sneak { targets: drawn() }, Action::SneakEnter { targets: drawn() }] {
+                let mut m = Model::default();
+                m.update(start.sent_by(origin));
+                assert!(ids.iter().all(|id| label_of(&m, id).is_none()), "{origin:?}");
+                let letter = label_of(&m, "tab:1").unwrap();
+                // A label one had all the same.
+                let mut stale = m.sneak.clone().unwrap();
+                stale.targets[0].target = control(ids[0], 0.);
+                let pressed = m.update(Action::SneakType { text: letter.clone() }.sent_by(origin));
+                assert_eq!(pressed, [Effect::Activate { id: "tab:1".into() }]);
+                m.sneak = Some(stale);
+                assert_eq!(m.update(Action::SneakType { text: letter }.sent_by(origin)), []);
+                assert!(m.sneak.is_none());
+            }
+        }
+    }
+
     #[test]
     fn a_letter_of_no_label_leaves_sneak_and_the_letters_after_it_are_dropped() {
         let mut m = Model::default();
@@ -24467,13 +24482,8 @@ mod tests {
         assert_eq!(act(&m, AppUse::Read), Ok(task), "a read still is");
         m.live = None;
         let labels = crate::sneak_apps::AppLabels { pane: slack, controls: 1, found: 1 };
-        m.sneak = Some(crate::sneak::Sneak {
-            targets: vec![],
-            typed: String::new(),
-            hid_overlay: false,
-            led: false,
-            app: Some(labels),
-        });
+        m.sneak =
+            Some(crate::sneak::Sneak { targets: vec![], typed: String::new(), hid_overlay: false, app: Some(labels) });
         assert!(act(&m, AppUse::Set).is_err_and(|why| why.contains("sneak labels")));
         m.sneak = None;
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });
