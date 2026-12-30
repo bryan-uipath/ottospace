@@ -394,7 +394,7 @@ impl Model {
         Ok(self.desktop.windows.iter().filter(|w| !self.holds(w.id)).map(view).collect())
     }
 
-    /// The task that may read desktop window `id` now, else why not: its app at See or more, and the
+    /// The task that may read or look at desktop window `id` now, else why not: its app at See or more, and the
     /// window in view. `seen`: where it is (none: not on screen).
     pub fn window_may(&self, caller: Caller, id: u32, seen: Option<&Seen>) -> Result<TaskId, String> {
         let task = match caller {

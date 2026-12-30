@@ -1,6 +1,6 @@
 {"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"desktop_apps"}}
 # A task's pictures of a desktop window in no pane (`window_look`), as its conversation tells them (the web bundle:
-# --bin its binary): refused while its app is Off; served at See, in view.
+# --bin its binary): refused while its app is Off, or another window covers it; served at See, in view.
 # A test run pictures no real window: a made-up one's picture is blank.
 {"cmd":"displays_set","displays":[{"uid":"a","frame":[0,0,1600,1000],"scale":2}],"main":"a"}
 {"cmd":"task_new","line":"check the release notes"}

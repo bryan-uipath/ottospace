@@ -639,7 +639,7 @@ fn call(socket: &Path, pass: &dyn Fn() -> Option<String>, tool: &Tool, args: &Va
         let content: Vec<Value> = [json!({ "type": "text", "text": reply })].into_iter().chain(pictures).collect();
         return json!({ "content": content, "isError": !parsed["failed"].is_null() });
     }
-    if !matches!(tool.name, "app_look" | "pane_snapshot") {
+    if !matches!(tool.name, "app_look" | "window_look" | "pane_snapshot") {
         return said(reply, false);
     }
     // A look is its picture: the agent sees it, nothing for it to open. Gone meanwhile (the level
@@ -1150,6 +1150,24 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["pass"], PASS);
         assert_eq!(sent[0]["options"], json!(["Ship", "Wait"]));
+    }
+
+    /// A desktop window's look is its picture to the agent, not a path to open; gone, an error.
+    #[test]
+    fn a_window_look_gives_the_picture() {
+        fn folder() -> String {
+            format!("ottospace-window-look-{}", std::process::id())
+        }
+        let dir = crate::scratch::Scratch::dir(&folder());
+        std::fs::write(dir.join("look-1.png"), b"\x89PNG").unwrap();
+        let (_dir, socket, _lines) = fake("window-look", |request| {
+            let path = std::env::temp_dir().join(folder()).join(format!("look-{}.png", request["window"]));
+            json!({ "ok": true, "captured": { "path": path } })
+        });
+        let calls = [1, 2].map(|id| tool(id, "window_look", json!({ "window": id })));
+        let replies = talk(&socket, Some(PASS), &calls);
+        assert_eq!(of(&replies, 1)["result"]["content"][1], picture(b"\x89PNG"));
+        assert_eq!(of(&replies, 2)["result"]["isError"], true);
     }
 
     /// A long `wait` holds up nothing: a ping and a call after it are answered first. A batch is

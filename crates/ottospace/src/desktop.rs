@@ -276,12 +276,12 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => {
                 if let Caller::Task(task) = caller {
-                    self.window_used(task, (id, AppUse::Read), UseStep::Refused(why.clone()), at, window, cx);
+                    self.window_used(task, (id, AppUse::Read), UseStep::Refused(why.clone()), window, cx);
                 }
                 return drop(reply.send(control::error(&why)));
             }
         };
-        self.window_used(task, (id, AppUse::Read), UseStep::Started, at, window, cx);
+        self.window_used(task, (id, AppUse::Read), UseStep::Started, window, cx);
         let listed = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| (w.pid, w.frame));
         // A test run asks no app of the user's, only its canary: a made-up window's tree is empty.
         let only = movable(self.host_only);
@@ -305,25 +305,27 @@ impl Workspace {
                     answered(head, Some(task), read, (None, None), pick)
                 });
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
-                this.window_used(task, (id, AppUse::Read), step, crate::now_ms(), window, cx);
+                this.window_used(task, (id, AppUse::Read), step, window, cx);
                 let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
             });
         })
         .detach();
     }
 
-    /// Tells the core how far `task`'s read of, or look at (`what`), window `id` is.
+    /// Tells the core how far `task`'s read of, or look at (`what`), window `id` is: when, its row's time.
     pub(crate) fn window_used(
         &mut self,
         task: TaskId,
         (id, what): (u32, AppUse),
         step: UseStep,
-        at: u64,
         window: &Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> u64 {
+        let at = crate::now_ms().max(self.looks.window_used + 1);
+        self.looks.window_used = at;
         let used = Action::WindowUsed { task, window: id, what, step, at };
         self.dispatch(used, Origin::System, window, cx);
+        at
     }
 
     /// The `displays` request, and where ottospace's window is (none off every display).

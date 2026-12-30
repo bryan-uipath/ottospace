@@ -180,8 +180,8 @@ pub(crate) fn sweep_looks() {
     }
 }
 
-/// A look's folder: `<materials>/agent-<pid>-<task>-<word>/`, made for one pane and task, removed
-/// when the pane is no longer at See or more, and at the next start.
+/// A look's folder: `<materials>/agent-<pid>-<task>-<word>/`, made for one pane or desktop window
+/// and task, removed when it is no longer at See or more, and at the next start.
 /// Also where the open menu's robot was last painted: a frame's render comes before its paint.
 /// Each folder counts its own pictures.
 /// And each task's last read of each app pane: the window read (pid, id) and the controls its
@@ -195,6 +195,8 @@ pub(crate) struct Looks {
     /// The reads and looks that wait their turn, each with its ticket, in the order asked.
     line: Vec<(PaneId, AppUse, u64)>,
     next_ticket: u64,
+    /// When a desktop window was last read or looked at: no two rows share a time, so a picture finds its own.
+    pub(crate) window_used: u64,
 }
 
 /// What a look's folder is of: a pane, or a desktop window in none, of `app`.
@@ -214,7 +216,7 @@ struct Acting {
 impl Default for Looks {
     fn default() -> Self {
         let (folders, refs, acting) = (HashMap::new(), HashMap::new(), HashMap::new());
-        Self { folders, robot: None, refs, next_ref: 1, acting, line: Vec::new(), next_ticket: 0 }
+        Self { folders, robot: None, refs, next_ref: 1, acting, line: Vec::new(), next_ticket: 0, window_used: 0 }
     }
 }
 
@@ -1603,12 +1605,12 @@ impl Workspace {
             Ok(may) => may,
             Err(why) => {
                 if let Caller::Task(task) = caller {
-                    self.window_used(task, of, UseStep::Refused(why.clone()), at, window, cx);
+                    self.window_used(task, of, UseStep::Refused(why.clone()), window, cx);
                 }
                 return drop(reply.send(control::error(&why)));
             }
         };
-        self.window_used(task, of, UseStep::Started, at, window, cx);
+        self.window_used(task, of, UseStep::Started, window, cx);
         // A test run pictures no app of the user's, only its canary: a made-up window's is blank.
         let real = crate::desktop::movable(self.host_only).is_some_and(|only| only.is_none_or(|only| only == pid));
         let (folder, path) = (dir.clone(), dir.join(format!("look-{count}.png")));
@@ -1620,25 +1622,29 @@ impl Workspace {
                     .map_err(|why| format!("no picture of that window (Screen Recording?): {why}"))?,
                 false => vec![255; w * h * 4],
             };
-            let png = ottospace_mac::image::png_from_rgba(w, h, &rgba).ok_or("the picture could not be made")?;
-            crate::config::write_private(&dir, &format!("look-{count}.png"), &png)
-                .map_err(|_| "the picture could not be kept")?;
-            Ok::<_, String>(png)
+            ottospace_mac::image::png_from_rgba(w, h, &rgba).ok_or("the picture could not be made".to_string())
         });
         cx.spawn_in(window, async move |this, cx| {
-            let made = work.await;
+            let may = |this: &Self| this.model.window_may(this.caller(pass.as_ref()), id, this.seen(id).as_ref());
+            let mut made = work.await;
+            // In the agent's folder only once the window is still in view: it may guess the file's name.
+            if made.is_ok() && this.read_with(cx, |this, _| may(this).is_ok()).unwrap_or(false) {
+                let keep = cx.background_executor().spawn(async move {
+                    let png = made?;
+                    let kept = crate::config::write_private(&dir, &format!("look-{count}.png"), &png);
+                    kept.map(|_| png).map_err(|_| "the picture could not be kept".to_string())
+                });
+                made = keep.await;
+            }
             let shown = this.update_in(cx, |this, window, cx| {
                 let tracked = this.look_tracked((LookOf::Window { id, app }, task), &folder);
-                let caller = this.caller(pass.as_ref());
-                let still = this.model.window_may(caller, id, this.seen(id).as_ref());
-                let still = still.and_then(|_| tracked.then_some(()).ok_or(desktop::NOT_IN_VIEW.into()));
-                let answer = still.and(made);
+                let off = "agents' reach of that app changed while it was pictured: ask again";
+                let answer = may(this).and_then(|_| tracked.then_some(()).ok_or(off.into())).and(made);
                 if answer.is_err() {
                     let _ = std::fs::remove_file(&path);
                 }
-                let at = now_ms();
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
-                this.window_used(task, of, step, at, window, cx);
+                let at = this.window_used(task, of, step, window, cx);
                 let text = match &answer {
                     Ok(_) => {
                         let warning = ottospace_core::capture::WARNING;
