@@ -2888,7 +2888,7 @@ pub enum Action {
         root: String,
         why: Option<stack_fetch::Why>,
     },
-    /// ↻ on a stack: the open pull requests of the checkout at `root`'s repository, read again now. Only the user's.
+    /// ↻ in the Code view: the open pull requests of the checkout at `root`'s repository, read again now. Only the user's.
     PrsRefresh {
         root: String,
     },

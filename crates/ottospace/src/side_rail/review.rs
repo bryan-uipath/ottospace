@@ -608,7 +608,7 @@ impl Workspace {
     fn rail_refresh(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         self.model.shown_pr(dir)?;
         let asking = self.model.prs_refreshing(dir);
-        let came = self.model.prs_repo(dir).and_then(|repo| self.prs.came(repo));
+        let came = self.model.pr_repo(dir).and_then(|repo| self.prs.came(repo));
         let tip = match came.map(|at| ottospace_core::activity::ago(at, crate::now_ms())) {
             _ if asking => "Checking GitHub…".to_string(),
             Some(ago) => format!("Check GitHub for new pushes · checked {ago}"),

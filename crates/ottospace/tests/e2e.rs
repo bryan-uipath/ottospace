@@ -43886,7 +43886,7 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     otto.wait_for("answered", still);
     std::fs::write(root.join("down"), "").unwrap();
     press("side-rail:refresh");
-    let said = |o: &Otto| o.drawn()["toast"].to_string().contains("GitHub was not checked").then_some(());
+    let said = |o: &Otto| o.drawn()["toast"].to_string().contains("Checking GitHub failed").then_some(());
     otto.wait_for("why", said);
     otto.wait_for("ended", still);
     assert_eq!(chips(&otto), Some(4));
