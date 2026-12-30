@@ -1625,7 +1625,7 @@ pub enum Action {
         comment: u32,
         text: String,
     },
-    /// Task `task`'s agent gives a tour of the review open in its workspace (`review_tour`, checked by
+    /// Task `task`'s agent gives a tour of the review open in its workspace, or of the code view's (`review_tour`, checked by
     /// `Model::tour_refused`): kept until the user starts it. Only a client's, with the task's pass.
     TourOffered {
         task: TaskId,
@@ -2827,7 +2827,7 @@ pub enum Action {
         pane: PaneId,
         row: usize,
     },
-    /// The tour's button of review list `pane`: asked for, started, or on to its next stop.
+    /// The tour's button of review list `pane`, or of the code view (`RAIL`): asked for, started, or on to its next stop.
     ReviewTour {
         pane: PaneId,
     },

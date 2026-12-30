@@ -52,12 +52,12 @@ fn filled(share: f32, colour: theme::Token) -> gpui::Div {
 }
 
 /// What Space does in a review's diff, `next` the page after it; all read: what the `tour` does.
-fn space_hint(done: bool, next: Option<&str>, unseen: usize, tour: Option<&str>) -> String {
+fn space_hint(done: bool, next: Option<&str>, unseen: usize, tour: &str) -> String {
     let next = next.map(file_name);
     if done {
         return match next {
             Some(next) => format!("space goes on to {next}"),
-            None => tour.map_or("all read".into(), |tour| format!("all read · {tour}")),
+            None => format!("all read · {tour}"),
         };
     }
     let next = next.map(|next| format!(", on to {next}")).unwrap_or_default();
@@ -495,7 +495,7 @@ impl Workspace {
             }
             // One it does not mark: only on, if there is another.
             let done = self.model.rail_shown_done() || !marks;
-            return (marks || next.is_some()).then(|| space_hint(done, next, unseen, Some(&tour_does(touring))));
+            return (marks || next.is_some()).then(|| space_hint(done, next, unseen, &tour_does(touring)));
         }
         let (list, page, next) = self.model.review_page(id)?;
         let touring = self.model.touring(list)?;
@@ -504,7 +504,7 @@ impl Workspace {
         }
         let tour = tour_does(touring);
         let next = next.as_ref().map(Page::name);
-        Some(space_hint(page.done, next, page.seen.len() - page.seen(), Some(&tour)))
+        Some(space_hint(page.done, next, page.seen.len() - page.seen(), &tour))
     }
 
     /// The tour of review `id`: a click asks the agent for it, starts it, or goes on to its next stop.
