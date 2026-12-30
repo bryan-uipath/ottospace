@@ -3,7 +3,7 @@
 import { writeFileSync } from "node:fs";
 import { begin, idle, registered } from "taloplex";
 
-type Said = { commands: string[] } | { error: string; line?: number };
+type Said = { commands: { title: string; key?: string }[] } | { error: string; line?: number };
 
 function end(said: Said): never {
   writeFileSync(`${import.meta.dir}/said.json`, JSON.stringify(said));
@@ -35,4 +35,4 @@ try {
 } catch (thrown) {
   fail(thrown);
 }
-end({ commands: registered.map((command) => command.title) });
+end({ commands: registered.map(({ title, key }) => ({ title, key })) });

@@ -15,6 +15,7 @@ use ottospace_core::keys::FilterKey;
 use ottospace_core::tasks::{Group, age};
 use ottospace_core::{Action, theme};
 
+use crate::config_ts::OwnCommand;
 use crate::look::rgb;
 use crate::*;
 
@@ -267,6 +268,14 @@ impl Workspace {
                 }
                 let toggle = ottospace_core::model::config_ts::Step::Toggle;
                 this.dispatch(Action::ConfigTs(toggle), this.input, window, cx);
+            }))
+            .on_action(cx.listener(|this, own: &OwnCommand, window, cx| {
+                // Held, it would run again and again.
+                if this.input != Origin::User || !ottospace_mac::window::key_repeating() {
+                    let OwnCommand { title, built_in } = own.clone();
+                    let key = ottospace_core::model::config_ts::Step::Key { title, built_in };
+                    this.dispatch(Action::ConfigTs(key), this.input, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ResetKeyCounts, window, cx| this.reset_key_use(window, cx)))
             .on_action(cx.listener(|this, _: &RecheckModels, window, cx| {
@@ -838,10 +847,17 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
         };
         return palette.theme_matches().into_iter().map(theme).collect();
     }
+    let own_key = |title: &String, built_in| action_key(keymap, &OwnCommand { title: title.clone(), built_in });
     let command = |row: Row| match row {
         Row::Command(c) => item(Some(c), c.group().label(), c.name().to_string(), key_of(keymap, c), None),
-        Row::Own(title) => item(None, OWN_GROUP, title, None, None),
-        Row::BuiltIn(title) => item(None, ottospace_core::commands::Group::App.label(), title, None, None),
+        Row::Own(title) => {
+            let key = own_key(&title, false);
+            item(None, OWN_GROUP, title, key, None)
+        }
+        Row::BuiltIn(title) => {
+            let key = own_key(&title, true);
+            item(None, ottospace_core::commands::Group::App.label(), title, key, None)
+        }
     };
     palette.matches().into_iter().map(command).collect()
 }

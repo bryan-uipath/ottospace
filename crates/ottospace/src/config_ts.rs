@@ -12,17 +12,17 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use gpui::{Context, Window};
+use gpui::{Context, KeyBinding, Keystroke, Window};
 use ottospace_core::applets::API;
 use ottospace_core::features::Feature;
-use ottospace_core::model::config_ts::{Ask, Step, ask, counted};
+use ottospace_core::model::config_ts::{Ask, Own, Step, ask, counted, own_key};
 use ottospace_core::model::desktop::Listed;
 use ottospace_core::{Action, Effect, Origin};
 use ottospace_routines::hash;
 use serde::Deserialize;
 
 use crate::config::Stamp;
-use crate::{Workspace, applets, child, config};
+use crate::{Workspace, applets, child, commands, config};
 
 const FILE: &str = "config.ts";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
@@ -50,6 +50,8 @@ pub(crate) struct ConfigTs {
     quits: Arc<AtomicBool>,
     /// The windows in a pane now, for what a command asks as it runs.
     pub(crate) hosted: Arc<Mutex<Vec<u32>>>,
+    /// The keys bound now (`Model::config_ts_keys`).
+    keys: Vec<(String, String, bool)>,
     /// What failed, by command (none: the file), until dismissed or run again.
     pub(crate) failed: Vec<(Option<String>, String)>,
 }
@@ -64,6 +66,7 @@ impl Default for ConfigTs {
             runs: Vec::new(),
             quits: Default::default(),
             hosted: Default::default(),
+            keys: Vec::new(),
             failed: Vec::new(),
         }
     }
@@ -156,8 +159,29 @@ impl Drop for RunDir {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Said {
-    Commands { commands: Vec<String> },
+    Commands { commands: Vec<Own> },
     Error { error: String, line: Option<u32> },
+}
+
+/// A command run by its key: one of `config.ts`, or of `config.builtins.ts`.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = ottospace, no_json)]
+pub(crate) struct OwnCommand {
+    pub(crate) title: String,
+    pub(crate) built_in: bool,
+}
+
+/// The keys of `commands` that are Taloplex's own, each with what it does.
+fn taken(commands: &[Own]) -> Vec<(String, String)> {
+    let ours = crate::keymap();
+    let does = |key: &String| {
+        let stroke = Keystroke::parse(key).ok()?;
+        let of = ours.iter().find(|b| matches!(b.keystrokes(), [one] if *one.inner() == stroke))?;
+        let named = |c: &&ottospace_core::commands::Command| commands::action(**c).name() == of.action().name();
+        let name = ottospace_core::commands::ALL.iter().find(named).map(|c| c.name());
+        Some((key.clone(), name.unwrap_or("a shortcut").to_string()))
+    };
+    commands.iter().filter_map(|own| own.key.as_deref().and_then(own_key)).filter_map(|key| does(&key)).collect()
 }
 
 /// What a command that runs may ask of Taloplex (`store`, `windows` in `taloplex.ts`), and where from.
@@ -200,7 +224,7 @@ pub(crate) fn run(
     text: &str,
     call: Option<(&str, Answers)>,
     quits: Option<&AtomicBool>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Own>, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
     // Its end of the pipe comes as stdin and is moved to 3: what reads stdin still finds none. Not by `pre_exec`, which
     // forks: that can crash with Chromium loaded.
@@ -271,7 +295,15 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
     };
     let text = std::fs::read_to_string(&file).map_err(|err| format!("{}: {err}", file.display()))?;
     let commands = run(&bun()?, &text, None, None).map_err(|why| format!("{}: {why}", file.display()))?;
-    let rows: String = commands.iter().map(|title| format!("\n  {title}")).collect();
+    let taken = taken(&commands);
+    let row = |Own { title, key }: &Own| {
+        let Some(key) = key else { return format!("\n  {title}") };
+        match taken.iter().find(|(taken, _)| taken == key) {
+            Some((_, does)) => format!("\n  {title}: no key, as {key} is Taloplex's own ({does})"),
+            None => format!("\n  {title}: {key}"),
+        }
+    };
+    let rows: String = commands.iter().map(row).collect();
     Ok(format!("{}: {}{rows}", file.display(), counted(commands.len())))
 }
 
@@ -282,6 +314,7 @@ impl Workspace {
             self.dispatch(Action::ConfigTs(step), Origin::System, window, cx);
             cx.notify();
         }
+        self.bind_config_ts(cx);
         if !self.model.features.on(Feature::ConfigTs) {
             return;
         }
@@ -302,6 +335,21 @@ impl Workspace {
             let (file, on) = (of(&home), of(&on_dir(&home)));
             self.dispatch(Action::ConfigTs(Step::Read { file, on }), Origin::System, window, cx);
             cx.notify();
+        }
+    }
+
+    /// Binds the commands' keys as they are now, after Taloplex's own: GPUI takes no single binding back.
+    fn bind_config_ts(&mut self, cx: &mut Context<Self>) {
+        let keys = self.model.config_ts_keys();
+        if self.config_ts.keys != keys {
+            cx.clear_key_bindings();
+            cx.bind_keys(crate::keymap());
+            cx.bind_keys(
+                keys.iter()
+                    .cloned()
+                    .map(|(key, title, built_in)| KeyBinding::new(&key, OwnCommand { title, built_in }, None)),
+            );
+            self.config_ts.keys = keys;
         }
     }
 
@@ -348,7 +396,10 @@ impl Workspace {
             let said = kept.and_then(|text| run(&bun()?, &text, call, Some(&quits)));
             let _ = tx.send(match (title, asked) {
                 (Some(title), _) => Step::Called { title, said: said.map(drop) },
-                (None, Some(hash)) => Step::Ran { hash, said },
+                (None, Some(hash)) => {
+                    let taken = said.as_deref().map(taken).unwrap_or_default();
+                    Step::Ran { hash, said, taken }
+                }
                 (None, None) => Step::BuiltIn { said },
             });
             ottospace_mac::wake::post();
@@ -380,6 +431,18 @@ mod tests {
         assert_eq!(text(&on_dir(&home)), None);
     }
 
+    /// Taloplex's own keys are told by name, and none of a command that comes with it is one.
+    #[test]
+    fn a_key_of_taloplexs_own_is_known() {
+        let own = |key: &str| Own { title: "A".into(), key: Some(key.into()) };
+        let of = taken(&[own("ctrl-cmd-t"), own("cmd-ctrl-d"), own("cmd-ctrl-shift-t")]);
+        assert_eq!(of.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["cmd-ctrl-t"]);
+        assert_ne!(of[0].1, "a shortcut");
+        let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
+        let built_in = run(&bun, BUILT_INS, None, None).unwrap();
+        assert!(built_in.iter().any(|own| own.key.is_some()) && taken(&built_in).is_empty(), "{built_in:?}");
+    }
+
     /// Stand-ins for bun: no answer of the host's, one of a run that failed, and one that leaves a child behind.
     #[test]
     fn only_the_hosts_answer_counts_and_what_a_run_started_ends_with_it() {
@@ -391,7 +454,7 @@ mod tests {
             run(&bun, "", None, Some(&AtomicBool::new(quits)))
         };
         assert!(says("echo '{}' > said.json", false).is_err());
-        assert!(says("echo '{\"commands\":[\"A\"]}' > said.json; exit 1", false).is_err());
+        assert!(says("echo '{\"commands\":[{\"title\":\"A\"}]}' > said.json; exit 1", false).is_err());
         let gone = |file: &str| {
             let pid: i32 = std::fs::read_to_string(dir.join(file)).unwrap().trim().parse().unwrap();
             // SAFETY: signal 0 only asks whether the process is there.
@@ -400,8 +463,11 @@ mod tests {
                 unsafe { libc::kill(pid, 0) != 0 }
             })
         };
-        let child = format!("sleep 60 & echo $! > {}/left; echo '{{\"commands\":[\"A\"]}}' > said.json", dir.display());
-        assert_eq!(says(&child, false), Ok(vec!["A".into()]));
+        let child = format!(
+            "sleep 60 & echo $! > {}/left; echo '{{\"commands\":[{{\"title\":\"A\"}}]}}' > said.json",
+            dir.display()
+        );
+        assert_eq!(says(&child, false), Ok(vec![Own { title: "A".into(), key: None }]));
         assert!(gone("left"));
         // ottospace quits: at once, not at the time limit.
         let began = std::time::Instant::now();
@@ -413,11 +479,25 @@ mod tests {
     fn bun_says_what_a_file_registers_or_the_line_it_fails_at() {
         let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
         let import = "import { command } from \"taloplex\";\n";
+        let own = |title: &str, key: Option<&str>| Own { title: title.into(), key: key.map(Into::into) };
         let said = |text: &str| run(&bun, text, None, None);
         let two = "console.log('{}');\ncommand(\"Toggle Dock\", async () => {});\ncommand(\"Two\", () => {});";
-        assert_eq!(said(&format!("{import}{two}")), Ok(vec!["Toggle Dock".into(), "Two".into()]));
+        assert_eq!(said(&format!("{import}{two}")), Ok(vec![own("Toggle Dock", None), own("Two", None)]));
         let twice = format!("{import}command(\"A\", () => {{}});\ncommand(\"A\", () => {{}});");
         assert_eq!(said(&twice), Err("line 3: command \"A\" is there twice".into()));
+        let keyed = |keys: [&str; 2]| {
+            let [a, b] = keys.map(|key| format!("() => {{}}, {{ key: \"{key}\" }}"));
+            said(&format!("{import}command(\"A\", {a});\ncommand(\"B\", {b});"))
+        };
+        let both = Ok(vec![own("A", Some("cmd-ctrl-y")), own("B", Some("cmd-ctrl-shift-y"))]);
+        assert_eq!(keyed(["ctrl-cmd-y", "shift-cmd-ctrl-y"]), both);
+        assert_eq!(
+            keyed(["cmd-ctrl-y", "ctrl-cmd-y"]),
+            Err("line 3: command \"B\": cmd-ctrl-y is the key of \"A\"".into())
+        );
+        assert!(
+            keyed(["cmd-y", "cmd-ctrl-y"]).is_err_and(|why| why.starts_with("line 2: command \"A\": its key is not"))
+        );
         assert!(said("const a = ;").is_err_and(|why| why.starts_with("line 1: ")));
         // The rest is each bun's own words; the folder it ran in is never among them.
         let missing = said("import x from \"./x\";\nx();").unwrap_err();

@@ -134,9 +134,12 @@ runner and the trust with the least.
    keeps the user's Dock settings in `hide_dock`'s own record (`dock.rs`), so either puts back what the other hid. Built.
 5. **A command asks**: `windows.list` and `store`, the apps' own calls ([taloplex-api.md](../taloplex-api.md)), by a pipe of bun's own.
    Only while a command the user chose runs: never at the file's top level, which `ottospace config check` runs for a client too. Built.
-6. **Keys** for your commands, and the diff since it was turned on.
-7. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
-8. **`when()`**: tiles and palette rows that come and go, then the action deck.
+6. **Keys**: `command(title, run, { key: "cmd-ctrl-d" })`. ⌘⌃ and a letter alone: no such key types text or is an editor's, and few are Taloplex's.
+   One that is stays Taloplex's, and the command is kept without it, so an update that takes a key breaks no file. A key of the user's
+   wins over a built-in command's. Only while Taloplex has the keyboard: a system-wide key would take it from every app. Built.
+7. **The diff** since it was turned on, in the question.
+8. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
+9. **`when()`**: tiles and palette rows that come and go, then the action deck.
 
 Stop before `layout()` if the nearest saved layout, which needs no script, already picks right every time.
 

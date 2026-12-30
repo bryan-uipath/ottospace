@@ -41367,7 +41367,7 @@ fn the_apps_own_bun_reads_config_ts() {
     let said = check("\nnothing();");
     assert!(said.contains("line 2: "), "{said}");
     let said = check(include_str!("../assets/config-ts/config.builtins.ts"));
-    assert!(said.ends_with("1 command\n  Toggle Dock\n"), "{said}");
+    assert!(said.ends_with("1 command\n  Toggle Dock: cmd-ctrl-d\n"), "{said}");
 }
 
 /// What an app's page is given is what its types say (`api.ts`), no more and no less: the app's own bun checks it.
@@ -41429,8 +41429,8 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
         "#!/bin/sh\n[ \"$3\" = One ] && echo '{{\"op\":\"windows\"}}' >&3 && read -r said <&3 && echo \"$said\" > '{ran}.said'\n\
          [ \"$3\" = One ] && echo '{{\"op\":\"set\",\"key\":\"k\",\"value\":\"[1]\"}}' >&3 && read -r said <&3\n\
          [ -n \"$3\" ] && echo \"$3\" >> '{ran}'\n\
-         grep -q 'Toggle Dock' config.ts && echo '{{\"commands\":[\"Toggle Dock\"]}}' > said.json && exit\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
-         echo '{{\"commands\":[\"One\",\"Two\"]}}' > said.json\n",
+         grep -q 'Toggle Dock' config.ts && echo '{{\"commands\":[{{\"title\":\"Toggle Dock\",\"key\":\"cmd-ctrl-d\"}}]}}' > said.json && exit\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
+         echo '{{\"commands\":[{{\"title\":\"One\",\"key\":\"cmd-ctrl-y\"}},{{\"title\":\"Two\"}}]}}' > said.json\n",
         ran = ran.display()
     );
     std::fs::write(&bun, script).unwrap();
@@ -41464,6 +41464,7 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     // Their rows come first; a client chooses none.
     let first = &otto.user_key("cmd-shift-p")["palette_rows"][0];
     assert_eq!((&first["group"], &first["name"], &first["command"]), (&json!("config.ts"), &Value::Null, &Value::Null));
+    assert_eq!(first["key"], "⌘⌃Y");
     assert_eq!(otto.raw(r#"{"cmd":"key","keys":"enter"}"#)["ok"], false, "a client's");
     assert!(!ran.exists());
     otto.user_key("enter");
@@ -41511,6 +41512,20 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     assert_eq!((&row["group"], &row["name"]), (&json!("App"), &json!("Toggle Dock")));
     otto.user_key("enter");
     calls("One\nTwo\nToggle Dock\n");
+    // Its key runs it too, for the user alone; a command that is off has none.
+    otto.raw(r#"{"cmd":"key","keys":"cmd-ctrl-d"}"#);
+    otto.user_key("cmd-ctrl-y");
+    std::thread::sleep(Duration::from_secs(1));
+    calls("One\nTwo\nToggle Dock\n");
+    otto.user_key("cmd-ctrl-d");
+    calls("One\nTwo\nToggle Dock\nToggle Dock\n");
+    asks();
+    otto.user_key("cmd-enter");
+    is("on", 2);
+    otto.wait_for("its key", |o| {
+        o.user_key("cmd-ctrl-y");
+        (std::fs::read_to_string(&ran).ok()?.ends_with("Dock\nOne\n")).then_some(())
+    });
 }
 
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps

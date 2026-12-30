@@ -9,12 +9,33 @@ use crate::applets::{Call, Refused, stored};
 use crate::ax::truncate;
 use crate::spoken::one_line;
 
-pub const USERS_ALONE: &str = "only the user turns config.ts on or off";
+pub const USERS_ALONE: &str = "only the user turns config.ts on or off, or runs a command of it";
 pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what config.ts holds";
 /// The most commands kept, and the longest title and error: the file is input.
 const MOST: usize = 200;
 const TITLE: usize = 80;
 const ERROR: usize = 300;
+
+/// A command as registered.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Own {
+    pub title: String,
+    /// The key that runs it, as `own_key` writes it.
+    pub key: Option<String>,
+}
+
+/// A key a command may have: ⌘⌃ and a letter, ⇧ too or not, e.g. `cmd-ctrl-d`. None types text, and few are Taloplex's.
+/// In one order, whichever it was written in. `taloplex.ts` says why another is refused.
+pub fn own_key(key: &str) -> Option<String> {
+    let mut parts: Vec<&str> = key.split('-').collect();
+    let letter = parts.pop().filter(|key| key.len() == 1 && key.as_bytes()[0].is_ascii_lowercase())?;
+    parts.sort_unstable();
+    match parts[..] {
+        ["cmd", "ctrl"] => Some(format!("cmd-ctrl-{letter}")),
+        ["cmd", "ctrl", "shift"] => Some(format!("cmd-ctrl-shift-{letter}")),
+        _ => None,
+    }
+}
 
 /// One action (`Action::ConfigTs`).
 #[derive(Clone, Debug, PartialEq)]
@@ -23,10 +44,13 @@ pub enum Step {
     Toggle,
     /// The SHA-256 of the file as it is, and of the text turned on; none: there is none.
     Read { file: Option<String>, on: Option<String> },
-    /// What the text of `hash` registered, by title, or why it failed.
-    Ran { hash: String, said: Result<Vec<String>, String> },
+    /// What the text of `hash` registered, or why it failed. `taken`: the keys of these that are Taloplex's own, each with
+    /// what it does.
+    Ran { hash: String, said: Result<Vec<Own>, String>, taken: Vec<(String, String)> },
     /// What `config.builtins.ts`, the app's own, registered: read once a run.
-    BuiltIn { said: Result<Vec<String>, String> },
+    BuiltIn { said: Result<Vec<Own>, String> },
+    /// The user pressed the key of the command `title`, theirs or one `built_in`.
+    Key { title: String, built_in: bool },
     /// The command `title` the user ran ended: why it failed.
     Called { title: String, said: Result<(), String> },
 }
@@ -65,7 +89,7 @@ pub(crate) struct ConfigTs {
     /// The text on was given to run: once.
     runs: bool,
     /// What the text turned on said, once it ran.
-    ran: Option<Result<Vec<String>, String>>,
+    ran: Option<Result<Vec<Own>, String>>,
     /// The user has just turned it on: what it says is told.
     told: bool,
 }
@@ -73,7 +97,7 @@ pub(crate) struct ConfigTs {
 impl Model {
     pub(super) fn config_ts_refusal(step: &Step, origin: Origin) -> Option<&'static str> {
         match step {
-            Step::Toggle => (origin != Origin::User).then_some(USERS_ALONE),
+            Step::Toggle | Step::Key { .. } => (origin != Origin::User).then_some(USERS_ALONE),
             Step::Read { .. } | Step::Ran { .. } | Step::BuiltIn { .. } | Step::Called { .. } => {
                 (origin != Origin::System).then_some(SHELLS_ALONE)
             }
@@ -90,17 +114,33 @@ impl Model {
         }
     }
 
-    /// The commands registered, by title; none unless it is on.
-    pub fn config_ts_commands(&self) -> &[String] {
+    /// The commands registered; none unless it is on.
+    pub fn config_ts_commands(&self) -> &[Own] {
         match &self.config_ts.ran {
             Some(Ok(commands)) if self.config_ts_status() == Status::On => commands,
             _ => &[],
         }
     }
 
-    /// The commands that come with Taloplex, by title: on with the flag alone, as they are its own code.
-    pub fn config_ts_built_in(&self) -> &[String] {
-        if self.features.on(crate::features::Feature::ConfigTs) { &self.config_ts_built_in } else { &[] }
+    /// The commands that come with Taloplex: on with the flag alone, as they are its own code. Not one whose title is
+    /// a command's of the user: theirs is run in its place.
+    pub fn config_ts_built_in(&self) -> impl Iterator<Item = &Own> {
+        let on = self.features.on(crate::features::Feature::ConfigTs);
+        let theirs = self.config_ts_commands();
+        let all = if on { &self.config_ts_built_in[..] } else { &[] };
+        all.iter().filter(|ours| !theirs.iter().any(|own| own.title == ours.title))
+    }
+
+    /// The keys bound now, each with its command's title and whether it is a built-in one. A key of the user's is theirs alone.
+    pub fn config_ts_keys(&self) -> Vec<(String, String, bool)> {
+        let key = |own: &Own, built_in| Some((own.key.clone()?, own.title.clone(), built_in));
+        let mut keys: Vec<_> = self.config_ts_commands().iter().filter_map(|own| key(own, false)).collect();
+        for ours in self.config_ts_built_in().filter_map(|own| key(own, true)) {
+            if !keys.iter().any(|(key, ..)| *key == ours.0) {
+                keys.push(ours);
+            }
+        }
+        keys
     }
 
     pub(super) fn config_ts_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -141,11 +181,21 @@ impl Model {
             }
             // Of a text turned off or changed since: nothing.
             Step::Ran { hash, .. } if was != Status::On || self.config_ts.on.as_ref() != Some(&hash) => {}
-            Step::Ran { said, .. } => {
+            Step::Ran { said, taken, .. } => {
                 let told = std::mem::take(&mut self.config_ts.told);
-                let title = |title: String| truncate(&one_line(&title), TITLE);
+                let own = |Own { title, key }: Own| {
+                    let title = truncate(&one_line(&title), TITLE);
+                    let key = key.and_then(|key| own_key(&key));
+                    if let Some((key, does)) = taken.iter().find(|(taken, _)| key.as_ref() == Some(taken)) {
+                        // The command stays: a new Taloplex may take a key it did not have.
+                        let text = format!("{title} has no key: {key} is Taloplex's own ({does})");
+                        effects.push(Effect::ConfigTsFailed { title: None, text });
+                        return Own { title, key: None };
+                    }
+                    Own { title, key }
+                };
                 let said = said
-                    .map(|commands| commands.into_iter().take(MOST).map(title).collect::<Vec<_>>())
+                    .map(|commands| commands.into_iter().take(MOST).map(own).collect::<Vec<_>>())
                     .map_err(|why| truncate(&one_line(&why), ERROR));
                 match &said {
                     Err(why) => {
@@ -160,11 +210,12 @@ impl Model {
                 }
                 self.config_ts.ran = Some(said);
             }
-            Step::BuiltIn { said: Ok(titles) } => self.config_ts_built_in = titles,
+            Step::BuiltIn { said: Ok(commands) } => self.config_ts_built_in = commands,
             Step::BuiltIn { said: Err(why) } => {
                 let text = format!("config.builtins.ts failed: {}", truncate(&one_line(&why), ERROR));
                 effects.push(Effect::ConfigTsFailed { title: Some("config.builtins.ts".into()), text });
             }
+            Step::Key { title, built_in } => self.config_ts_call(title, built_in, effects),
             Step::Called { title, said } => {
                 self.config_ts_calls.retain(|call| *call != title);
                 // Done is said by what it did.
@@ -176,12 +227,14 @@ impl Model {
         }
     }
 
-    /// The user chose the command `title` in the palette, theirs or one `built_in`: it runs, once at a time.
+    /// The user chose the command `title` in the palette or by its key, theirs or one `built_in`: it runs, once at a time.
     pub(super) fn config_ts_call(&mut self, title: String, built_in: bool, effects: &mut Vec<Effect>) {
         // The file, or the flag, changed since the palette opened.
-        let from = if built_in { self.config_ts_built_in() } else { self.config_ts_commands() };
+        let named = |own: &Own| own.title == title;
+        let known =
+            if built_in { self.config_ts_built_in().any(named) } else { self.config_ts_commands().iter().any(named) };
         let hash = if built_in { None } else { self.config_ts.on.clone() };
-        if !from.contains(&title) {
+        if !known {
             return effects.push(Effect::Notice { text: "config.ts no longer has it".into() });
         }
         if self.config_ts_calls.contains(&title) {
@@ -237,8 +290,12 @@ mod tests {
     }
 
     fn ran(m: &mut Model, hash: &str, said: Result<&[&str], &str>) -> Vec<Effect> {
-        let said = said.map(|all| all.iter().map(|one| one.to_string()).collect()).map_err(String::from);
-        step(m, Step::Ran { hash: hash.into(), said })
+        let said = said.map(|all| all.iter().map(|one| own(one, None)).collect()).map_err(String::from);
+        step(m, Step::Ran { hash: hash.into(), said, taken: vec![] })
+    }
+
+    fn own(title: &str, key: Option<&str>) -> Own {
+        Own { title: title.into(), key: key.map(Into::into) }
     }
 
     fn run(hash: &str) -> Effect {
@@ -257,7 +314,7 @@ mod tests {
         // The shell kept its text: it runs, and says what it has.
         assert_eq!(read(&mut m, Some("a"), Some("a")), [run("a")]);
         assert_eq!(notices(&ran(&mut m, "a", Ok(&["Toggle\nDock"]))), ["config.ts is on: 1 command"]);
-        assert_eq!((m.config_ts_status(), m.config_ts_commands()), (Status::On, &["Toggle Dock".to_string()][..]));
+        assert_eq!((m.config_ts_status(), m.config_ts_commands()), (Status::On, &[own("Toggle Dock", None)][..]));
         assert_eq!(read(&mut m, Some("a"), Some("a")), [], "once");
         assert!(step(&mut m, Step::Toggle).contains(&Effect::ConfigTsOff));
         assert_eq!((m.config_ts_status(), m.config_ts_commands()), (Status::Off, &[][..]));
@@ -275,7 +332,7 @@ mod tests {
         assert_eq!(read(&mut m, None, None), [], "gone");
         // Late: said of a text that is no longer the file's.
         ran(&mut m, "a", Ok(&["One"]));
-        assert_eq!(m.config_ts_commands(), &[] as &[String]);
+        assert_eq!(m.config_ts_commands(), &[]);
         // Put back as it was, its copy not removed: still off, until a yes.
         assert_eq!(read(&mut m, Some("a"), Some("a")), []);
         assert_eq!(m.config_ts_status(), Status::Changed);
@@ -355,9 +412,9 @@ mod tests {
     #[test]
     fn a_command_that_comes_with_taloplex_needs_no_yes_and_the_users_of_its_title_wins() {
         let mut m = Model::default();
-        let built_in = Step::BuiltIn { said: Ok(vec!["Toggle Dock".into()]) };
+        let built_in = Step::BuiltIn { said: Ok(vec![own("Toggle Dock", None)]) };
         assert!(m.update(Action::ConfigTs(built_in.clone()).sent_by(Origin::Socket)).is_empty());
-        assert!(m.config_ts_built_in().is_empty(), "a client's");
+        assert_eq!(m.config_ts_built_in().count(), 0, "a client's");
         step(&mut m, built_in);
         // The first row found by its name, chosen: what it runs.
         let chosen = |m: &mut Model, origin| {
@@ -382,7 +439,67 @@ mod tests {
         assert_eq!(chosen(&mut m, Origin::User), call(None));
         let features = m.features.with(crate::features::Feature::ConfigTs, false);
         m.update(Action::SetFeatures { features }.sent_by(Origin::System));
-        assert!(m.config_ts_built_in().is_empty());
+        assert_eq!(m.config_ts_built_in().count(), 0);
+    }
+
+    #[test]
+    fn a_key_is_command_control_and_a_letter() {
+        let same = ["cmd-ctrl-d", "ctrl-cmd-d"].map(own_key);
+        assert_eq!(same, [Some("cmd-ctrl-d".into()), Some("cmd-ctrl-d".into())]);
+        assert_eq!(own_key("shift-ctrl-cmd-d").as_deref(), Some("cmd-ctrl-shift-d"));
+        for no in [
+            "",
+            "d",
+            "cmd-d",
+            "ctrl-d",
+            "cmd-ctrl",
+            "cmd-ctrl-",
+            "cmd-ctrl-1",
+            "cmd-ctrl-D",
+            "cmd-ctrl-é",
+            "cmd-cmd-ctrl-d",
+        ] {
+            assert_eq!(own_key(no), None, "{no}");
+        }
+    }
+
+    #[test]
+    fn a_key_runs_its_command_for_the_user_alone_and_theirs_wins() {
+        let mut m = Model::default();
+        step(
+            &mut m,
+            Step::BuiltIn { said: Ok(vec![own("Toggle Dock", Some("cmd-ctrl-d")), own("Ours", Some("cmd-ctrl-y"))]) },
+        );
+        let bound = |m: &Model| -> Vec<String> {
+            m.config_ts_keys().iter().map(|(key, title, built_in)| format!("{key} {title} {built_in}")).collect()
+        };
+        assert_eq!(bound(&m), ["cmd-ctrl-d Toggle Dock true", "cmd-ctrl-y Ours true"]);
+        let press = |m: &mut Model, title: &str, built_in, origin| {
+            m.update(Action::ConfigTs(Step::Key { title: title.into(), built_in }).sent_by(origin))
+        };
+        let call =
+            |hash: Option<&str>, title: &str| Effect::ConfigTsCall { hash: hash.map(Into::into), title: title.into() };
+        for origin in [Origin::Socket, Origin::System] {
+            assert!(!press(&mut m, "Ours", true, origin).contains(&call(None, "Ours")), "{origin:?}");
+        }
+        assert_eq!(press(&mut m, "Ours", true, Origin::User), [call(None, "Ours")]);
+        // Theirs: one of a built-in's title, one with a built-in's key, one with Taloplex's own, one that is no key.
+        read(&mut m, Some("a"), Some("a"));
+        let said = Ok(vec![
+            own("Toggle Dock", None),
+            own("Mine", Some("ctrl-cmd-y")),
+            own("Lost", Some("cmd-ctrl-t")),
+            own("Bad", Some("nope")),
+        ]);
+        let taken = vec![("cmd-ctrl-t".into(), "Transcribe".into())];
+        let told = step(&mut m, Step::Ran { hash: "a".into(), said, taken });
+        assert_eq!(notices(&told), ["Lost has no key: cmd-ctrl-t is Taloplex's own (Transcribe)"]);
+        assert_eq!((bound(&m), m.config_ts_commands().len()), (vec!["cmd-ctrl-y Mine false".to_string()], 4));
+        assert_eq!(press(&mut m, "Mine", false, Origin::User), [call(Some("a"), "Mine")]);
+        // Off since: nothing of it runs, and ours have their keys again.
+        read(&mut m, Some("b"), Some("a"));
+        assert_eq!(bound(&m), ["cmd-ctrl-d Toggle Dock true", "cmd-ctrl-y Ours true"]);
+        assert_eq!(notices(&press(&mut m, "Mine", false, Origin::User)).len(), 1);
     }
 
     #[test]
