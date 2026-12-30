@@ -10887,9 +10887,8 @@ impl Run {
                         && matches!(&action, Action::DictateClosed { .. })
                         && text == crate::dictation::NOTHING_HEARD;
                     // Or that their `config.ts` changed, so it is off, or what it said once run.
-                    let config = origin == Origin::System && matches!(&action, Action::ConfigTs(_));
                     ensure!(
-                        (user || answered || shut || failed || unheard || config) && !text.is_empty(),
+                        (user || answered || shut || failed || unheard) && !text.is_empty(),
                         "{origin:?} is told {text:?}"
                     )
                 }
@@ -10905,8 +10904,13 @@ impl Run {
                     // The user's Fetch stack failed.
                     let fetched =
                         origin != Origin::Socket && matches!(&action, Action::StackFetched { why: Some(_), .. });
+                    // The config.ts the user turned on failed.
+                    let config = matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Ran { .. }));
                     ensure!(
-                        mic_lost || fetched || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
+                        mic_lost
+                            || fetched
+                            || config
+                            || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
                         "{action:?} said {text:?}"
                     )
                 }
@@ -11037,6 +11041,8 @@ impl Run {
                             || back
                             || asked
                             || signs_in(&action, origin)
+                            // The user's config.ts is on, or off as it changed.
+                            || (origin == Origin::System && matches!(action, Action::ConfigTs(_)))
                             // Or the app the user made waits in its section.
                             || matches!(action, Action::ModelsRead { .. } | Action::AppletMade { .. }),
                         "{origin:?} is told {text:?}"
@@ -11077,9 +11083,11 @@ impl Run {
                     ensure!(m.language_on(repo), "{action:?} asked a server of {repo}, not turned on")
                 }
                 // A repository is turned on by the user's own word, and asked of only then.
-                Effect::ConfigTsOn { .. } | Effect::ConfigTsOff => {
-                    ensure!(user, "{action:?} turned config.ts on or off, not the user")
-                }
+                Effect::ConfigTsOn { .. } => ensure!(user, "{action:?} turned config.ts on, not the user"),
+                Effect::ConfigTsOff => ensure!(
+                    user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Read { file, on }) if file != on),
+                    "{action:?} turned config.ts off, neither the user nor a change"
+                ),
                 Effect::ConfigTsRun { hash } => ensure!(
                     m.features.on(Feature::ConfigTs) && m.config_ts.on.as_ref() == Some(hash),
                     "{action:?} runs a config.ts the user did not turn on"

@@ -70,7 +70,8 @@ so it is not in the first slices: see question 2.
 
 **Commands: bun, started once to read the file and once for each press, then gone** (2026-12-29). About 20 ms each, warm: nothing to
 keep alive, restart or stop at rest. So the file's top level only registers: it runs again at each press, and keeps nothing between them.
-`host.ts` runs the file and says what it registered as the last line of its stdout; over 5 s, it is killed.
+`host.ts` runs the file and says what it registered as the last line of its stdout; over 5 s, or when ottospace quits, it is
+killed with all it started.
 
 **Rules, if they come, may need the child below**: a click cannot wait for a cold start, and `when()` hears of changes. Measure first.
 
@@ -96,19 +97,20 @@ error shows in the editor, not in ottospace.
 
 The file runs as you, with your files and network. Your agents can write to your home folder, so a changed file must not run by itself.
 
-As routines do: **a file runs only once you turn it on, and its SHA-256 is recorded**. Changed since, it stops, a notice says so once, and
-Turn config.ts On or Off (the palette) asks again. What runs is a private copy of the text turned on (`~/.ottospace/config-on/config.ts`),
-never the file as it is now. It runs in a folder of its own, so one file only: an import of another, or of an npm package, fails; bun's and
-Node's own modules work. The diff since it was on is still to do.
+As routines do: **a file runs only once you turn it on, and its SHA-256 is recorded**. Changed since, it is let go (its copy is
+removed, so the old text put back does not bring it on), a notice says so once, and Turn config.ts On or Off (the palette) asks again. What runs is a private copy of the text turned on (`~/.ottospace/config-on/config.ts`),
+never the file as it is now. It runs in a folder of its own, so it is one file: `./other` and npm packages are not found;
+bun's and Node's own modules work. An import by full path does work, and a change to that file is not noticed: the hash vouches for
+`config.ts` alone. The diff since it was on is still to do.
 
-Only the user's ⌘↵ turns it on; no client's key, request or agent's.
+Only the user's ⌘↵, or their click on Turn on, turns it on; no client's key, request or agent's.
 
 This guards against a silent change, not against a program already running as you: that one can edit ottospace's own records.
 
 ## When it goes wrong
 
-The state's `config_ts` says off, on, changed or failed, and a notice the first line of the error and its line number. One notice per failure, not
-one per event. A failed file is not tried again
+The state's `config_ts` says off, on, changed or failed, and a notice that it failed, once for each failure. Why is
+`ottospace config check`'s to say: a notice is in the state, which every client reads, and an error may quote the file. A failed file is not tried again
 until it changes or is turned on again. `ottospace config check [file]` runs the file by hand and prints what it registers.
 
 ## Slices
@@ -116,7 +118,7 @@ until it changes or is turned on again. `ottospace config check [file]` runs the
 Each ships alone, behind a `config_ts` flag. Commands first (Bryan, 2026-12-29): they need no facts about windows, so they prove the
 runner and the trust with the least.
 
-1. **`command()` read.** The runner, turning on by hash, `ottospace config check`, the state's `config_ts`. bun from `PATH`. Built.
+1. **`command()` read.** The runner, turning on by hash, `ottospace config check`, the state's `config_ts`. The user's installed bun. Built.
 2. **Commands run.** Palette rows of your own (`Command` is a fixed enum today: a second kind of row), run by the user alone; `shell.cmd`
    (its output, exit code and a timeout; it adds no power, as the file runs as you); types for the editor. **Agents are told**: one line in
    the agents' guide and the dispatcher's prompt, only while the flag is on: "To add a command for the user, edit

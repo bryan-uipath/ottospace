@@ -1,14 +1,16 @@
 //! The user's `config.ts` (`config_ts`): whether it is on, and what it registered. It runs as the user, so it runs
-//! only as they turned it on: once the file differs it is off until they turn it on again. The shell reads and runs
+//! only as they turned it on: once the file differs it is let go, off until they turn it on again. The shell reads and runs
 //! it (`Effect::ConfigTsRun`). Design: `docs/ai/config-ts/plan.md`.
+
+use serde::Serialize;
 
 use super::{Confirm, Effect, Model, Origin};
 use crate::ax::truncate;
-use crate::features::Feature;
 use crate::spoken::one_line;
 
 pub const USERS_ALONE: &str = "only the user turns config.ts on or off";
 pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what config.ts holds";
+const FAILED: &str = "config.ts failed: `ottospace config check` says why";
 /// The most commands kept, and the longest title and error: the file is input.
 const MOST: usize = 200;
 const TITLE: usize = 80;
@@ -25,31 +27,25 @@ pub enum Step {
     Ran { hash: String, said: Result<Vec<String>, String> },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     /// No file, or never turned on.
     Off,
     On,
-    /// Turned on, and the file is another since, or gone: nothing of it runs.
+    /// Off, as the file became another since it was turned on, or went. Until ottospace quits.
     Changed,
     Failed,
-}
-
-impl Status {
-    pub fn name(self) -> &'static str {
-        match self {
-            Status::Off => "off",
-            Status::On => "on",
-            Status::Changed => "changed",
-            Status::Failed => "failed",
-        }
-    }
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct ConfigTs {
     file: Option<String>,
     pub(super) on: Option<String>,
+    /// The text let go as the file changed: off even if its copy could not be removed.
+    let_go: Option<String>,
+    /// The text on was given to run: once.
+    runs: bool,
     /// What the text turned on said, once it ran.
     ran: Option<Result<Vec<String>, String>>,
     /// The user has just turned it on: what it says is told.
@@ -65,10 +61,10 @@ impl Model {
     }
 
     pub fn config_ts_status(&self) -> Status {
-        let ConfigTs { file, on, ran, .. } = &self.config_ts;
+        let ConfigTs { on, let_go, ran, .. } = &self.config_ts;
         match (on, ran) {
+            (None, _) if let_go.is_some() => Status::Changed,
             (None, _) => Status::Off,
-            _ if file != on => Status::Changed,
             (_, Some(Err(_))) => Status::Failed,
             _ => Status::On,
         }
@@ -100,21 +96,22 @@ impl Model {
             },
             Step::Read { file, on } => {
                 let config = &mut self.config_ts;
+                let on = on.filter(|on| config.let_go.as_ref() != Some(on));
+                if on.is_some() && file != on {
+                    // For good: the old text put back is not a yes to it.
+                    *config = ConfigTs { file, let_go: on, ..Default::default() };
+                    effects.push(Effect::ConfigTsOff);
+                    let text = "config.ts changed, so it is off: turn it on again from ⌘⇧P";
+                    effects.push(Effect::Told { text: text.into() });
+                    return;
+                }
                 if config.on != on {
-                    config.ran = None;
+                    (config.ran, config.runs) = (None, false);
                 }
                 (config.file, config.on) = (file, on);
-                match self.config_ts_status() {
-                    // Once for each change, never while it stays so.
-                    Status::Changed if was != Status::Changed => {
-                        self.config_ts.ran = None;
-                        let text = "config.ts changed, so it is off: turn it on again from ⌘⇧P";
-                        effects.push(Effect::Notice { text: text.into() });
-                    }
-                    Status::On if self.config_ts.ran.is_none() => {
-                        effects.extend(self.config_ts.on.clone().map(|hash| Effect::ConfigTsRun { hash }));
-                    }
-                    _ => {}
+                if let Some(hash) = config.on.clone().filter(|_| !config.runs) {
+                    config.runs = true;
+                    effects.push(Effect::ConfigTsRun { hash });
                 }
             }
             // Of a text turned off or changed since: nothing.
@@ -126,10 +123,11 @@ impl Model {
                     .map(|commands| commands.into_iter().take(MOST).map(title).collect::<Vec<_>>())
                     .map_err(|why| truncate(&one_line(&why), ERROR));
                 match &said {
-                    Err(why) => effects.push(Effect::Notice { text: format!("config.ts failed: {why}") }),
+                    // Not why: every client reads a notice in the state, and why may quote the file.
+                    Err(_) => effects.push(Effect::Failed { text: FAILED.into() }),
                     Ok(commands) if told => {
                         let text = format!("config.ts is on: {}", counted(commands.len()));
-                        effects.push(Effect::Notice { text });
+                        effects.push(Effect::Told { text });
                     }
                     Ok(_) => {}
                 }
@@ -149,7 +147,7 @@ impl Model {
     /// "Turn on config.ts?" stands: the file is still the text it asks about, and is not on.
     pub(super) fn config_ts_asks(&self, hash: &str) -> bool {
         let ConfigTs { file, on, .. } = &self.config_ts;
-        self.features.on(Feature::ConfigTs) && file.as_deref() == Some(hash) && on.as_deref() != Some(hash)
+        file.as_deref() == Some(hash) && on.as_deref() != Some(hash)
     }
 }
 
@@ -166,7 +164,7 @@ mod tests {
     fn notices(effects: &[Effect]) -> Vec<&str> {
         let mut said = Vec::new();
         for effect in effects {
-            if let Effect::Notice { text } = effect {
+            if let Effect::Notice { text } | Effect::Told { text } | Effect::Failed { text } = effect {
                 said.push(text.as_str());
             }
         }
@@ -214,15 +212,27 @@ mod tests {
         let mut m = Model::default();
         assert_eq!(read(&mut m, Some("a"), Some("a")), [run("a")], "on at the start");
         assert_eq!(ran(&mut m, "a", Ok(&["One"])), [], "a start says nothing");
-        assert_eq!(notices(&read(&mut m, Some("b"), Some("a"))).len(), 1);
+        let changed = read(&mut m, Some("b"), Some("a"));
+        assert!(changed.contains(&Effect::ConfigTsOff) && notices(&changed).len() == 1, "{changed:?}");
         assert_eq!((m.config_ts_status(), m.config_ts_commands()), (Status::Changed, &[][..]));
-        assert_eq!(read(&mut m, Some("c"), Some("a")), []);
-        assert_eq!(read(&mut m, None, Some("a")), [], "gone");
+        assert_eq!(read(&mut m, Some("c"), None), []);
+        assert_eq!(read(&mut m, None, None), [], "gone");
         // Late: said of a text that is no longer the file's.
         ran(&mut m, "a", Ok(&["One"]));
         assert_eq!(m.config_ts_commands(), &[] as &[String]);
-        // Put back as it was: on.
+        // Put back as it was, its copy not removed: still off, until a yes.
+        assert_eq!(read(&mut m, Some("a"), Some("a")), []);
+        assert_eq!(m.config_ts_status(), Status::Changed);
+        step(&mut m, Step::Toggle);
+        m.update(Action::QuitConfirm.sent_by(Origin::User));
         assert_eq!(read(&mut m, Some("a"), Some("a")), [run("a")]);
+    }
+
+    #[test]
+    fn the_same_text_saved_again_while_it_runs_is_not_run_twice() {
+        let mut m = Model::default();
+        assert_eq!(read(&mut m, Some("a"), Some("a")), [run("a")]);
+        assert_eq!(read(&mut m, Some("a"), Some("a")), []);
     }
 
     #[test]
@@ -235,10 +245,10 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_says_why_and_can_be_turned_off() {
+    fn a_failure_is_said_without_the_files_words_and_can_be_turned_off() {
         let mut m = Model::default();
         read(&mut m, Some("a"), Some("a"));
-        assert_eq!(notices(&ran(&mut m, "a", Err("line 3: no\nsuch"))), ["config.ts failed: line 3: no such"]);
+        assert_eq!(notices(&ran(&mut m, "a", Err("line 3: no\nsuch"))), [FAILED]);
         assert_eq!(m.config_ts_status(), Status::Failed);
         assert_eq!(read(&mut m, Some("a"), Some("a")), [], "not tried again by itself");
         assert!(step(&mut m, Step::Toggle).contains(&Effect::ConfigTsOff));

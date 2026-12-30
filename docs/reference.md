@@ -559,9 +559,10 @@ tab titled Settings; see [Settings](#settings).
 
 Turn config.ts On or Off (App, also in the Taloplex menu; the `config_ts` flag) asks, then turns on
 `~/.ottospace/config.ts` as it is now: a TypeScript file that registers commands
-(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun you have installed. It runs as you, so ⌘↵ alone answers,
-and only you. What runs is a copy of the text you turned on: change the file and it is off, a notice says so once, until you turn it on
-again. One file: it imports no other and no npm package. Its commands cannot be run yet: they are read and counted
+(`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun you have installed. It runs as you, so ⌘↵ or a click on Turn on
+answers, and only yours. What runs is a copy of the text you turned on: change the file and it is off, a notice says so once, until you turn it on
+again, even if you put the old text back. Keep it one file: `./other` and npm packages are not found, and a file imported by its
+full path is not watched for changes. Its commands cannot be run yet: they are read and counted
 (the state's `config_ts`). `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
 See [config-ts/plan.md](ai/config-ts/plan.md).
 
