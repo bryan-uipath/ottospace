@@ -456,6 +456,7 @@ impl Model {
                         review.tour = Default::default();
                     }
                 }
+                self.side_rail.reading.tours.remove(&root);
                 self.diffs_follow(&root, &change, effects);
                 self.rail_follow(&root);
             }

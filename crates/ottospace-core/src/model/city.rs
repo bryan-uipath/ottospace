@@ -1171,7 +1171,7 @@ impl Model {
     /// The stop of a review's tour marked in the city at `at`: its number, from 1, and its file.
     pub fn city_stop(&self, at: At) -> Option<(usize, &str)> {
         let stop = self.tour_on(at)?.stop.as_ref()?;
-        let tour = &self.reviews.get(&stop.list)?.tour;
+        let tour = self.tour_in(stop.list)?;
         // A client's step moves no camera: its stop is not the one marked.
         (tour.at == Some(stop.n)).then_some((stop.n + 1, &tour.stops.get(stop.n)?.file))
     }
@@ -1229,7 +1229,7 @@ impl Model {
     /// After every step: a review's tour that ended, however it did, gives the camera back.
     pub(super) fn settle_city_stop(&mut self, effects: &mut Vec<Effect>) {
         let Some(Tour { at, tab, stop: Some(stop), .. }) = &self.cameras.tour else { return };
-        let on = self.reviews.get(&stop.list).is_some_and(|review| review.tour.at.is_some());
+        let on = self.tour_in(stop.list).is_some_and(|tour| tour.at.is_some());
         let there = *at == At::Rail || self.tab_at(*at) == Some(*tab);
         if !on || !there {
             self.city_tour_back(effects);
@@ -1245,11 +1245,14 @@ impl Model {
             // One no city goes along with yet (opened since its last step) leaves this one be too.
             let elsewhere = self.cameras.tour.as_ref().and_then(along);
             let of = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(crate::Kind::Review { root }) if self.empty_folder(at) == Some(root));
-            self.reviews.keys().copied().filter(|id| Some(*id) != elsewhere && of(id)).collect()
+            let rail = self.empty_folder(at).filter(|dir| self.empty_folder(At::Rail) == Some(dir));
+            let rail = rail.map(|_| super::rail_review::RAIL).filter(|id| self.tour_in(*id).is_some());
+            let lists = self.reviews.keys().copied().filter(of).chain(rail);
+            lists.filter(|id| Some(*id) != elsewhere).collect()
         };
         for list in lists {
-            if let Some(review) = self.reviews.get_mut(&list) {
-                review.tour.city_left = review.tour.at.is_some();
+            if let Some(tour) = self.tour_mut(list) {
+                tour.city_left = tour.at.is_some();
             }
         }
     }
@@ -1337,8 +1340,8 @@ impl Model {
                     // Its city goes along again (ended meanwhile, `settle_city_stop` gives it back).
                     if let Some(tour) = tour.filter(|_| self.cameras.tour.is_none()) {
                         let list = tour.stop.as_ref().map(|stop| stop.list);
-                        if let Some(review) = list.and_then(|list| self.reviews.get_mut(&list)) {
-                            review.tour.city_left = false;
+                        if let Some(tour) = list.and_then(|list| self.tour_mut(list)) {
+                            tour.city_left = false;
                         }
                         self.cameras.tour = Some(tour);
                     }

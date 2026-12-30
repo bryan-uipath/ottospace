@@ -33277,6 +33277,77 @@ fn a_reviews_tour_goes_stop_by_stop_through_the_agents_words() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The code view's tour: asked for by its button, kept while the view is closed, its stops in the diff there.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn the_code_view_takes_the_agents_tour() {
+    let done = r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}"#;
+    let fixtures = [("turn1.jsonl", done.to_string())];
+    let (root, record, mut env) = native_setup("code-tour", &fixtures, &[("FAKE_SAY_PASS", "1")]);
+    let app = root.join("repos/app");
+    let git_as = |args: &[&str]| git(&app, &[&["-c", "user.name=t", "-c", "user.email=t@t"], args].concat());
+    // A real one in the made-up one's place.
+    std::fs::remove_dir_all(app.join(".git")).unwrap();
+    git_as(&["init", "-q", "-b", "main"]);
+    for (branch, line) in [(None, "line"), (Some("feature"), "changed")] {
+        if let Some(branch) = branch {
+            git_as(&["checkout", "-q", "-b", branch]);
+        }
+        for name in ["a.rs", "b.rs"] {
+            std::fs::write(app.join(name), format!("one\n{line}\nthree\n")).unwrap();
+        }
+        git_as(&["add", "-A"]);
+        git_as(&["commit", "-q", "-m", line]);
+    }
+    env.push(("OTTOSPACE_REDUCE_MOTION".into(), "1".into()));
+    env.push(("OTTOSPACE_FEATURES".into(), "side_rail".into()));
+    let otto = launch_env("code-tour", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let read = |name: &str| std::fs::read_to_string(record.join(name)).ok();
+    let pass = otto.wait_for("its pass", |_| read("pass").filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string()));
+    let review = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(&s["rail_review"])))
+    };
+    let press = |id: &str| otto.user_click(centre(&json!(otto.control(id))));
+    // One display: the view is in ottospace's window, its keys too, though the task's conversation had them.
+    let display = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "built-in"}));
+    otto.user_key("cmd-ctrl-c");
+    review("the change listed", &|r| r["lines"].as_u64() > Some(1));
+    press("side-rail:tour");
+    let said = otto.wait_for("the agent asked", |_| read("stdin").filter(|said| said.contains("review_tour")));
+    review("asked", &|r| r["tour"] == json!({"asked": true, "stops": 0, "at": null}));
+    let checkout = said.split("the checkout ").nth(1).and_then(|on| on.split(" (").next()).unwrap();
+    otto.user_key("cmd-ctrl-c");
+    review("closed", &|r| r.is_null() || r["tour"].is_null());
+    let stop = |file: &str| json!({"file": file, "line": 2, "title": "SECRET title", "text": "SECRET why"});
+    let tour = json!({"cmd": "review_tour", "checkout": checkout, "stops": [stop("b.rs"), stop("a.rs")], "pass": pass});
+    assert_eq!(otto.raw(&tour.to_string()), json!({"ok": true}));
+    otto.user_key("cmd-ctrl-c");
+    review("it waits there", &|r| r["tour"] == json!({"asked": false, "stops": 2, "at": null}) && r["open"].is_null());
+    press("side-rail:tour");
+    let at = |n: u32, file: &str| {
+        let s = review(&format!("stop {n}"), &|r| r["tour"]["at"] == n && r["open"] == file && r["drawn"] == true);
+        assert!(!s.to_string().contains("SECRET"), "its words are not in the state");
+        otto.wait_for("its words under its line", |o| {
+            let s = o.call(json!({"cmd": "state"}));
+            let c = s["state"]["diff_comments"].as_array()?.first()?.clone();
+            (c["tour"] == true && c["rows"][0].as_u64()? < 20).then_some(())
+        });
+    };
+    at(1, "b.rs");
+    review("its keyboard", &|r| r["keys"] == true);
+    otto.user_key("] t");
+    at(2, "a.rs");
+    otto.user_key("escape");
+    review("ended", &|r| r["tour"]["at"].is_null());
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
 /// click and by ⇥, folded to a chip and open again, closed and brought back; no words in the state.
 #[test]

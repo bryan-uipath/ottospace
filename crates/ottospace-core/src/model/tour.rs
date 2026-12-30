@@ -5,9 +5,12 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::city::At;
 use super::diff_comments::DiffComment;
+use super::rail_review::RAIL;
+use super::spaces::Owner;
 use super::{Effect, Kind, Model, PaneId};
-use crate::review::{Listing, Pick};
+use crate::review::{File, Listing, Pick};
 use crate::tasks::TaskId;
 use crate::transcript::clean;
 use crate::viewer::{Read, Viewer};
@@ -19,7 +22,7 @@ const MAX_TEXT: usize = 2000;
 
 /// Why an agent's tour goes nowhere.
 pub const NO_REVIEW: &str =
-    "no review of that checkout is open in your task's workspace: the user opens one with Review";
+    "no review of that checkout is open in your task's workspace: the user opens one with Review or Code";
 /// Why a new tour waits: nothing goes from under the user's eyes.
 pub const ON_ONE: &str = "the user is on the tour you gave: send another once they ended it";
 /// Why only a task's agent gives a tour, and only the user asks for one.
@@ -56,6 +59,8 @@ pub struct Tour {
     comments: Vec<Option<u32>>,
     /// Its comment is not on show yet: its file is being read.
     going: bool,
+    /// Asked for in the Code view: from which workspace, and the change's files then. It may show another since.
+    of: Option<(Owner, Vec<File>)>,
     /// The user moved the city's camera on this tour: it follows no more (`city_stop_at`).
     pub(super) city_left: bool,
 }
@@ -119,21 +124,48 @@ fn ask(root: &str, base: &str, head: Option<&str>) -> String {
 impl Model {
     /// The tour of the review list that opened diff `id`, and that list.
     pub fn diff_tour(&self, id: PaneId) -> Option<(PaneId, Touring)> {
-        let list = self.review_page(id)?.0;
-        Some((list, self.reviews.get(&list)?.tour.touring()))
+        let list = if id == RAIL { RAIL } else { self.review_page(id)?.0 };
+        Some((list, self.touring(list)?))
+    }
+
+    /// Where the tour of review `list` is; `RAIL`: of the change the Code view shows.
+    pub fn touring(&self, list: PaneId) -> Option<Touring> {
+        if list != RAIL {
+            return Some(self.reviews.get(&list)?.tour.touring());
+        }
+        self.rail_change().filter(|(_, files)| self.code_open() && !files.is_empty())?;
+        Some(self.tour_in(RAIL).map_or(Touring::None, Tour::touring))
+    }
+
+    pub(super) fn tour_in(&self, list: PaneId) -> Option<&Tour> {
+        if list != RAIL {
+            return self.reviews.get(&list).map(|review| &review.tour);
+        }
+        self.side_rail.reading.tours.get(self.empty_folder(At::Rail)?)
+    }
+
+    pub(super) fn tour_mut(&mut self, list: PaneId) -> Option<&mut Tour> {
+        if list != RAIL {
+            return self.reviews.get_mut(&list).map(|review| &mut review.tour);
+        }
+        let root = self.empty_folder(At::Rail)?.to_string();
+        Some(self.side_rail.reading.tours.entry(root).or_default())
+    }
+
+    fn tours(&self) -> impl Iterator<Item = &Tour> {
+        self.reviews.values().map(|review| &review.tour).chain(self.side_rail.reading.tours.values())
     }
 
     /// Comment `id` is a tour's stop: its place, from 1, and how many, while the user is there.
     pub fn tour_stop(&self, id: u32) -> Option<(usize, usize)> {
-        let tour = self.reviews.values().map(|review| &review.tour).find(|tour| tour.comment() == Some(id))?;
+        let tour = self.tours().find(|tour| tour.comment() == Some(id))?;
         Some((tour.at? + 1, tour.stops.len()))
     }
 
     /// `gt` in the focused diff or list would ask the agent for one: the user's alone, as a message is.
     pub(super) fn tour_asks(&self, key: &str) -> bool {
         let list = self.tour_keyed(key).and_then(|id| Some(self.diff_tour(id)?.0)).or_else(|| self.tour_listed(key));
-        let review = list.and_then(|list| self.reviews.get(&list));
-        review.is_some_and(|review| matches!(review.tour.touring(), Touring::None | Touring::Asked))
+        list.and_then(|list| self.touring(list)).is_some_and(|at| matches!(at, Touring::None | Touring::Asked))
     }
 
     /// The focused review list `key` tours, as `tour_keyed`.
@@ -173,14 +205,14 @@ impl Model {
 
     /// `gt` on review `list`: asked for, or started; `]t` (`Some(true)`) and `[t`: a step.
     pub(super) fn tour_turn(&mut self, list: PaneId, bracket: Option<bool>, effects: &mut Vec<Effect>) {
-        match (bracket, self.reviews.get(&list).map(|review| review.tour.touring())) {
+        match (bracket, self.touring(list)) {
             (Some(forward), _) => self.tour_step(list, forward, effects),
             (None, Some(Touring::Ready(_) | Touring::At(..))) => {
                 // Started again: the city goes along again.
                 if self.by_user
-                    && let Some(review) = self.reviews.get_mut(&list)
+                    && let Some(tour) = self.tour_mut(list)
                 {
-                    review.tour.city_left = false;
+                    tour.city_left = false;
                 }
                 self.tour_go(list, 0, true, effects)
             }
@@ -190,10 +222,10 @@ impl Model {
 
     /// A click on the tour's button of review `list`: asked for, started, or on to the next stop.
     pub(super) fn review_tour(&mut self, list: PaneId, effects: &mut Vec<Effect>) {
-        if !self.shown_panes().contains(&list) {
+        if list != RAIL && !self.shown_panes().contains(&list) {
             return;
         }
-        match self.reviews.get(&list).map(|review| review.tour.touring()) {
+        match self.touring(list) {
             Some(Touring::None | Touring::Asked) => self.tour_ask(list, effects),
             Some(_) => self.tour_step(list, true, effects),
             None => {}
@@ -202,15 +234,11 @@ impl Model {
 
     /// The workspace's agent asked for a tour of review `list`; none there: the new-task box with the ask.
     fn tour_ask(&mut self, list: PaneId, effects: &mut Vec<Effect>) {
-        let Some(review) = self.reviews.get(&list) else { return };
-        let Listing::Read { base, files, .. } = &review.change.listing else { return };
-        if files.is_empty() {
-            return;
-        }
-        let Some(Kind::Review { root }) = self.pane(list).map(|p| &p.kind) else { return };
-        let (text, asked) = (ask(root, base, review.change.head.as_deref()), review.tour.asked);
+        let Some((text, of)) = (if list == RAIL { self.rail_ask() } else { self.list_ask(list) }) else { return };
+        let asked = self.tour_in(list).is_some_and(|tour| tour.asked);
+        let space = of.as_ref().map_or_else(|| self.comments_space().clone(), |(space, _)| space.clone());
         let notice = |text: &str| Effect::Notice { text: text.into() };
-        match self.comments_agent() {
+        match self.space_agent(&space) {
             Some(subject) if !self.has_tools(&subject) => effects.push(notice(NO_TOOL)),
             Some(subject) => {
                 if asked && self.chat(&subject).is_some_and(|chat| chat.transcript.busy()) {
@@ -221,17 +249,69 @@ impl Model {
                 }
                 let to = self.named(&subject);
                 effects.push(Effect::Told { text: format!("Asked {to} for a tour") });
-                if let Some(review) = self.reviews.get_mut(&list) {
-                    review.tour.asked = true;
+                if let Some(tour) = self.tour_mut(list) {
+                    (tour.asked, tour.of) = (true, of);
                 }
             }
             None if self.compose.is_some() => effects.push(notice(BOX_OPEN)),
-            None if self.joins().is_none() => effects.push(notice(NO_AGENT)),
+            // The box joins the workspace on show alone.
+            None if self.joins().is_none() || space != *self.space() => effects.push(notice(NO_AGENT)),
             None => {
                 self.open_box(text, false, effects);
                 // Its task gives the tour here: never in a workspace of its own.
                 self.compose_worktree = false;
             }
+        }
+    }
+
+    /// What is asked for the tour of review `list`.
+    fn list_ask(&self, list: PaneId) -> Option<(String, Option<(Owner, Vec<File>)>)> {
+        let change = &self.reviews.get(&list)?.change;
+        let (Listing::Read { base, .. }, Kind::Review { root }) = (&change.listing, &self.pane(list)?.kind) else {
+            return None;
+        };
+        (!change.files().is_empty()).then(|| (ask(root, base, change.head.as_deref()), None))
+    }
+
+    /// The same for the change the Code view shows, what is not committed with it.
+    fn rail_ask(&self) -> Option<(String, Option<(Owner, Vec<File>)>)> {
+        let (change, root) = (self.city_change(At::Rail)?, self.empty_folder(At::Rail)?);
+        let files: Vec<File> = change.local_files().iter().chain(change.files()).cloned().collect();
+        let mut text = match &change.listing {
+            Listing::Read { base, .. } => ask(root, base, change.head.as_deref()),
+            _ => ask(root, "HEAD", None),
+        };
+        if !change.local_files().is_empty() {
+            text.push_str(" What is not committed is part of it.");
+        }
+        let space = self.pane_space(RAIL)?.clone();
+        (self.code_open() && !files.is_empty()).then_some((text, Some((space, files))))
+    }
+
+    /// The Code view's tour of `checkout` task `task`'s agent may give: its files, asked for there or on show now.
+    fn rail_toured(&self, task: TaskId, checkout: &str) -> Option<Vec<&File>> {
+        let (space, root) = (self.task_space(task), checkout.trim_end_matches('/'));
+        let asked = self.side_rail.reading.tours.get(root).and_then(|tour| tour.of.as_ref());
+        if let Some((_, files)) = asked.filter(|(of, _)| *of == space) {
+            return Some(files.iter().collect());
+        }
+        let shows =
+            self.code_open() && self.empty_folder(At::Rail) == Some(root) && self.pane_space(RAIL) == Some(&space);
+        let change = self.city_change(At::Rail).filter(|_| shows)?;
+        let files: Vec<&File> = change.local_files().iter().chain(change.files()).collect();
+        (!files.is_empty()).then_some(files)
+    }
+
+    /// Whose tour that is: a review list's (`Some`), else the Code view's; and the change's files.
+    fn toured(&self, task: TaskId, checkout: &str) -> Option<(Option<PaneId>, Vec<&File>)> {
+        let list = self.tour_list(task, checkout).and_then(|id| Some((id, self.reviews.get(&id)?)));
+        let there = self.side_rail.reading.tours.get(checkout.trim_end_matches('/'));
+        let rail = || self.rail_toured(task, checkout).map(|files| (None, files));
+        match list {
+            // Asked for in the Code view alone: it is that one's.
+            Some((_, review)) if !review.tour.asked && there.is_some_and(|tour| tour.asked) => rail(),
+            Some((id, review)) => Some((Some(id), review.files().iter().collect())),
+            None => rail(),
         }
     }
 
@@ -249,10 +329,14 @@ impl Model {
 
     /// `review_tour` of `checkout` from task `task`'s agent: why `stops` are not taken, if they are not.
     pub fn tour_refused(&self, task: TaskId, checkout: &str, stops: &[Stop]) -> Option<String> {
-        let Some(review) = self.tour_list(task, checkout).and_then(|id| self.reviews.get(&id)) else {
+        let Some((list, files)) = self.toured(task, checkout) else {
             return Some(NO_REVIEW.into());
         };
-        if review.tour.at.is_some() {
+        let tour = match list {
+            Some(id) => self.tour_in(id),
+            None => self.side_rail.reading.tours.get(checkout.trim_end_matches('/')),
+        };
+        if tour.is_some_and(|tour| tour.at.is_some()) {
             return Some(ON_ONE.into());
         }
         if stops.is_empty() || stops.len() > MAX_STOPS {
@@ -260,7 +344,7 @@ impl Model {
         }
         let holds = |text: &str, most| (1..=most).contains(&clean(text).trim().chars().count());
         stops.iter().enumerate().find_map(|(n, stop)| {
-            let Some(file) = review.files().iter().find(|file| file.path == stop.file) else {
+            let Some(file) = files.iter().find(|file| file.path == stop.file) else {
                 return Some(format!("stop {}: its file is not one of the change's, from the checkout's top", n + 1));
             };
             let why = if file.binary || file.added + file.removed == 0 {
@@ -283,18 +367,23 @@ impl Model {
         if self.tour_refused(task, checkout, &stops).is_some() {
             return;
         }
-        let Some(review) = self.tour_list(task, checkout).and_then(|id| self.reviews.get_mut(&id)) else { return };
+        let Some((list, _)) = self.toured(task, checkout) else { return };
+        let tour = match list {
+            Some(id) => self.tour_mut(id),
+            None => Some(self.side_rail.reading.tours.entry(checkout.trim_end_matches('/').into()).or_default()),
+        };
+        let Some(tour) = tour else { return };
         let n = stops.len();
-        if std::mem::take(&mut review.tour.asked) {
+        if std::mem::take(&mut tour.asked) {
             let stops = if n == 1 { "stop" } else { "stops" };
             effects.push(Effect::Told { text: format!("The tour is ready: {n} {stops}. gt takes it") });
         }
-        review.tour = Tour { stops, by: Some(task), comments: vec![None; n], ..Default::default() };
+        *tour = Tour { stops, by: Some(task), comments: vec![None; n], ..Default::default() };
     }
 
     /// The next or previous stop of review `list`; past the last, the tour ends.
     fn tour_step(&mut self, list: PaneId, forward: bool, effects: &mut Vec<Effect>) {
-        let Some(tour) = self.reviews.get(&list).map(|review| &review.tour) else { return };
+        let Some(tour) = self.tour_in(list) else { return };
         match (tour.at, forward) {
             (None, _) => self.tour_go(list, 0, true, effects),
             (Some(at), true) => self.tour_go(list, at + 1, true, effects),
@@ -306,22 +395,33 @@ impl Model {
     /// Stop `n` of review `list`, or the next that way whose file is still in the change: its diff
     /// opened, its words on their line once that is read (`settle_tours`).
     fn tour_go(&mut self, list: PaneId, n: usize, forward: bool, effects: &mut Vec<Effect>) {
-        let Some(review) = self.reviews.get_mut(&list) else { return };
-        let there = |n: &usize| {
-            let stop = review.tour.stops.get(*n);
-            stop.is_some_and(|stop| review.change.files().iter().any(|on| on.path == stop.file))
+        // A stop is of the whole change: no commit of it stays picked.
+        if list == RAIL && self.rail_commit().is_some() {
+            self.rail_commit_pick(None, effects);
+        }
+        let Some(tour) = self.tour_in(list) else { return };
+        let files: Vec<&File> = match self.reviews.get(&list) {
+            Some(review) => review.files().iter().collect(),
+            None => self.rail_files(),
         };
-        let to = if forward { (n..review.tour.stops.len()).find(there) } else { (0..=n).rev().find(there) };
+        let there = |n: &usize| tour.stops.get(*n).is_some_and(|stop| files.iter().any(|on| on.path == stop.file));
+        let to = if forward { (n..tour.stops.len()).find(there) } else { (0..=n).rev().find(there) };
         let Some(n) = to else {
             if forward {
                 self.tour_end(list);
             }
             return;
         };
-        let (stop, by, had) = (review.tour.stops[n].clone(), review.tour.by, review.tour.comments[n]);
-        let along = self.by_user && !review.tour.city_left;
-        (review.tour.at, review.tour.going) = (Some(n), true);
-        if along && let Some(Kind::Review { root }) = self.pane(list).map(|p| p.kind.clone()) {
+        let (stop, by, had) = (tour.stops[n].clone(), tour.by, tour.comments[n]);
+        let along = self.by_user && !tour.city_left;
+        if let Some(tour) = self.tour_mut(list) {
+            (tour.at, tour.going) = (Some(n), true);
+        }
+        let root = match self.pane(list).map(|p| &p.kind) {
+            Some(Kind::Review { root }) => Some(root.clone()),
+            _ => self.empty_folder(At::Rail).filter(|_| list == RAIL).map(String::from),
+        };
+        if let Some(root) = root.filter(|_| along) {
             self.city_stop_at(list, &root, n, effects);
         }
         if !self.by_user {
@@ -333,12 +433,18 @@ impl Model {
             let read = self.viewers.get(id).is_some_and(|view| view.selectable() && !view.again);
             read && self.shown_panes().contains(id) && self.review_diff(**id) == Some((list, pick.clone()))
         };
-        match self.viewers.keys().find(shows).copied() {
-            Some(id) => self.focus(id, effects),
-            None => self.review_pick(list, &stop.file, effects),
+        if list == RAIL {
+            let Some(area) = self.rail_area(&stop.file) else { return };
+            self.rail_file(area, &stop.file, None);
+            // Started from the files' rows: its next keys are the diff's.
+            self.rail_rows_clicked();
+        } else {
+            match self.viewers.keys().find(shows).copied() {
+                Some(id) => self.focus(id, effects),
+                None => self.review_pick(list, &stop.file, effects),
+            }
         }
-        let opened = |id: &PaneId| self.viewers.get(id).is_some_and(|view| view.opener == Some(list));
-        let Some(pane) = self.focused.filter(opened) else { return };
+        let Some(pane) = self.tour_diff(list) else { return };
         // The other side has none of its lines; a deleted file's are all before.
         let gone = |view: &Viewer| matches!(view.read, Read::Diff { gone: true, .. });
         if self.viewers.get(&pane).is_some_and(|view| view.before && !gone(view)) {
@@ -360,8 +466,8 @@ impl Model {
                 tour: true,
                 ..place
             });
-            if let Some(review) = self.reviews.get_mut(&list) {
-                review.tour.comments[n] = Some(id);
+            if let Some(tour) = self.tour_mut(list) {
+                tour.comments[n] = Some(id);
             }
         }
         if self.viewers.get(&pane).is_some_and(|view| view.selectable()) {
@@ -369,9 +475,17 @@ impl Model {
         }
     }
 
+    /// The diff review `list`'s stop is in: the focused one it opened.
+    fn tour_diff(&self, list: PaneId) -> Option<PaneId> {
+        if list == RAIL {
+            return self.rail_open().filter(|open| !open.brief).map(|_| RAIL);
+        }
+        self.focused.filter(|id| self.viewers.get(id).is_some_and(|view| view.opener == Some(list)))
+    }
+
     pub(super) fn tour_end(&mut self, list: PaneId) {
-        if let Some(review) = self.reviews.get_mut(&list) {
-            (review.tour.at, review.tour.city_left) = (None, false);
+        if let Some(tour) = self.tour_mut(list) {
+            (tour.at, tour.city_left) = (None, false);
         }
     }
 
@@ -379,20 +493,20 @@ impl Model {
     /// unless the user answered there.
     pub(super) fn settle_tours(&mut self, effects: &mut Vec<Effect>) {
         let typed = self.typed_on();
-        let on: Vec<u32> = self.reviews.values().filter_map(|review| review.tour.comment()).collect();
+        let on: Vec<u32> = self.tours().filter_map(Tour::comment).collect();
         self.diff_comments.retain(|c| !c.passing() || on.contains(&c.id) || typed == Some(c.id));
-        let going = self.reviews.iter().filter(|(_, review)| review.tour.going);
-        let going: Vec<_> = going.filter_map(|(list, review)| Some((*list, review.tour.comment()?))).collect();
+        let going = self.reviews.keys().copied().chain([RAIL]).filter_map(|list| Some((list, self.tour_in(list)?)));
+        let going = going.filter(|(_, tour)| tour.going);
+        let going: Vec<_> = going.filter_map(|(list, tour)| Some((list, tour.comment()?))).collect();
         for (list, comment) in going {
             let shown = |id: &PaneId| {
                 let view = self.viewers.get(id);
-                view.is_some_and(|view| {
-                    view.opener == Some(list) && !view.again && matches!(view.read, Read::Diff { .. })
-                }) && self.drawn_comments(*id).iter().any(|c| c.id == comment)
+                view.is_some_and(|view| !view.again && matches!(view.read, Read::Diff { .. }))
+                    && self.drawn_comments(*id).iter().any(|c| c.id == comment)
             };
-            let Some(pane) = self.focused.filter(shown) else { continue };
-            if let Some(review) = self.reviews.get_mut(&list) {
-                review.tour.going = false;
+            let Some(pane) = self.tour_diff(list).filter(shown) else { continue };
+            if let Some(tour) = self.tour_mut(list) {
+                tour.going = false;
             }
             effects.extend(self.comment_show(pane, comment));
         }
@@ -403,6 +517,8 @@ impl Model {
 mod tests {
     use super::super::diff_comments::Anchored;
     use super::*;
+    use crate::model::rail_review::Step;
+    use crate::model::side_rail::Act;
     use crate::model::{Action, Origin, Repo};
     use crate::review::{File, bases};
     use crate::talk::Subject;
@@ -899,5 +1015,99 @@ mod tests {
         moved(&mut m, at, CameraStep::Follow);
         keys(&mut m, "gt");
         assert_eq!((m.following_city(), m.city_terminal()), (Some(at), None));
+    }
+
+    /// The Code view over the same task's checkout, `src/a.rs`'s diff open with the keyboard; no review list.
+    fn coded() -> (Model, TaskId) {
+        let mut m = crate::model::chat::tests::two_live();
+        let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        let space = m.space().clone();
+        m.tabs.iter_mut().filter(|tab| tab.space == space).for_each(|tab| tab.folder = Some(ROOT.into()));
+        let display = |uid: &str, x| {
+            let frame = crate::ax::Frame::new(x, 0., 1920., 1080.);
+            crate::model::displays::Display { uid: uid.into(), frame, scale: 2., visible: None }
+        };
+        let displays = vec![display("a", -1920.), display("b", 0.)];
+        m.update(Action::SetDisplays { displays, main: Some("b".into()) }.sent_by(Origin::System));
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        let file = |path: &str| File {
+            path: path.into(),
+            from: None,
+            status: crate::review::Status::Modified,
+            added: 4,
+            removed: 1,
+            commits: 0,
+            seen: "1".into(),
+            binary: false,
+        };
+        let asked = m.changes_asked().iter().find(|(of, ..)| *of == ROOT).map(|(_, bases, _)| bases.to_vec());
+        let head = Action::ReviewHead { root: ROOT.into(), head: Some("1".into()), listed: true };
+        m.update(head.sent_by(Origin::System));
+        let files = Some(vec![file("src/a.rs"), file("src/b.rs")]);
+        let (root, asked, base) = (ROOT.to_string(), asked.unwrap_or_default(), Some("main".into()));
+        let read = Action::ReviewListed { root, asked, base, files, cut: false, head: None };
+        m.update(read.sent_by(Origin::System));
+        m.update(Action::CityDiff { at: At::Rail, id: "src/a.rs".into(), hunk: None }.sent_by(Origin::User));
+        code_read(&mut m);
+        m.update(Action::SideRail(Act::Review(Step::Keys { on: true })).sent_by(Origin::System));
+        let Some(task) = m.space().task() else { panic!("a task's space") };
+        (m, task)
+    }
+
+    /// The shell read the diff open there, and said where its stop is.
+    fn code_read(m: &mut Model) -> Vec<Effect> {
+        let Some(of) = m.rail_reads() else { return Vec::new() };
+        let (hunks, ends) = (vec![5], vec![6]);
+        let (folds, moved) = (vec![], vec![]);
+        let read = Read::Diff { rows: 50, hunks, ends, added: 4, removed: 1, cut: false, gone: false, folds, moved };
+        let effects = m.update(Action::SideRail(Act::Read { of, read }).sent_by(Origin::System));
+        m.update(Action::ViewerScrolled { pane: RAIL, top: 0, most: 45, page: 10 }.sent_by(Origin::System));
+        let moved = (m.viewer_comments(RAIL).iter().filter(|c| c.quote.is_empty()))
+            .map(|c| {
+                let row = c.lines.map_or(0, |[line, _]| line);
+                Anchored { id: c.id, rows: Some([row, row]), lines: c.lines, on: None, quote: vec!["+line".into()] }
+            })
+            .collect();
+        m.update(Action::DiffCommentsAnchored { pane: RAIL, moved }.sent_by(Origin::System));
+        effects
+    }
+
+    #[test]
+    fn the_code_view_has_the_tour_too() {
+        let (mut m, task) = coded();
+        let at = |m: &Model| m.touring(RAIL);
+        let file = |m: &Model| m.rail_diff().map(|(path, _)| path.to_string());
+        assert_eq!(at(&m), Some(Touring::None));
+        m.update(Action::ReviewTour { pane: RAIL }.sent_by(Origin::Socket));
+        assert_eq!(at(&m), Some(Touring::None), "the user's alone");
+        let effects = keys(&mut m, "gt");
+        let sent = |e: &Effect| matches!(e, Effect::AgentSend { text, .. } if text.contains("review_tour") && text.contains(ROOT));
+        assert!(effects.iter().any(sent) && at(&m) == Some(Touring::Asked), "{effects:?}");
+        // Closed meanwhile: it comes all the same, and opens nothing.
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        assert_eq!(at(&m), None);
+        assert_eq!(m.tour_refused(task + 1, ROOT, &two()).as_deref(), Some(NO_REVIEW), "another workspace's agent");
+        assert!(m.tour_refused(task, ROOT, &[stop("gone.rs", 1, "x")]).is_some_and(|why| why.starts_with("stop 1:")));
+        assert_eq!(m.tour_refused(task, ROOT, &two()), None);
+        offer(&mut m, task, two());
+        assert!(m.diff_comments.is_empty());
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        assert_eq!(at(&m), Some(Touring::Ready(2)));
+        // By its button, the keyboard on the files' rows: its file, its words on their line.
+        m.update(Action::SideRail(Act::Review(Step::Rows { on: true })).sent_by(Origin::User));
+        m.update(Action::ReviewTour { pane: RAIL }.sent_by(Origin::User));
+        assert_eq!((at(&m), file(&m)), (Some(Touring::At(1, 2)), Some("src/b.rs".into())));
+        assert_eq!(m.tour_refused(task, ROOT, &two()).as_deref(), Some(ON_ONE));
+        code_read(&mut m);
+        let on = m.focused_thread(RAIL).map(|c| (c.rows, m.tour_stop(c.id)));
+        assert_eq!(on, Some(([20, 20], Some((1, 2)))));
+        assert!(!m.rail_rows_keys());
+        m.update(Action::SideRail(Act::Review(Step::Keys { on: true })).sent_by(Origin::System));
+        keys(&mut m, "]t");
+        code_read(&mut m);
+        assert_eq!((at(&m), file(&m), m.diff_comments.len()), (Some(Touring::At(2, 2)), Some("src/a.rs".into()), 1));
+        keys(&mut m, "]t");
+        assert_eq!((at(&m), m.diff_comments.len()), (Some(Touring::Ready(2)), 0), "past the last it ends");
     }
 }

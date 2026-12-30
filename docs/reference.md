@@ -1627,7 +1627,8 @@ says so.
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
   line; none is there: the new-task box holds the ask, its task to join this workspace. It waits until you start it (`gt` again); `]t` and `[t`
   go between stops, across files, `r` asks about one (⌘↵ sends it), Esc or `]t` past the last ends it. A stop
-  you answered stays as a comment; the rest go. A [code city](#code-city) of that checkout on show (a pane, or
+  you answered stays as a comment; the rest go. The code view (⌃⌘C) has the same, for the checkout it shows: Tour over its files, or those keys in its diff; one
+  asked for there waits for that checkout, whatever the view shows meanwhile. A [code city](#code-city) of that checkout on show (a pane, or
   the side rail's) goes along as you step: its camera glides to the stop's building, the stop's number on it, and
   back to your view when the tour ends. Drag or zoom it and it stays where you put it until you start the tour again; a file with no
   building moves nothing, and no city is opened for it. Local objects only: a partial clone fetches nothing. Read when opened, again once
