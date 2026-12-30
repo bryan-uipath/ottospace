@@ -1150,6 +1150,10 @@ impl Workspace {
             };
             (readout.state, readout.dots, readout.status) = (theirs.state, theirs.dots, status);
         }
+        let worker = self.model.worker_of(subject);
+        if let Some(worker) = self.model.away_worker(subject) {
+            chat_page::readout_away(&mut readout, &worker.name);
+        }
         Some(chat_page::Head {
             readout,
             lanes,
@@ -1159,6 +1163,7 @@ impl Workspace {
             prompt,
             tip,
             place: self.head_place(subject),
+            machine: worker.map(|worker| chat_page::machine(worker, now)),
             controls,
             // None on a page read from its file: it says Chat, the view it is not in.
             view: (self.model.drawable(subject) && chat.is_some()).then(|| self.model.talk_switchable()),
@@ -1367,6 +1372,7 @@ impl Workspace {
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
         });
+        self.model.away_words(subject, now).hash(&mut hasher);
         ticking.then_some(now / 1000).hash(&mut hasher);
         let all = self.drawer.thumbs.values().chain(self.drawer.page_thumbs.values());
         let read = all.filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
@@ -1445,6 +1451,7 @@ impl Workspace {
         let drilled = chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone());
         let (group_open, row_open) =
             (|id: u64| look.is_some_and(|look| look.opened(id)), |id: u64| look.is_some_and(|look| look.row_open(id)));
+        let away = self.model.away_words(subject, crate::now_ms());
         let seen = chat_page::Look {
             group_open: &group_open,
             row_open: &row_open,
@@ -1457,6 +1464,7 @@ impl Workspace {
             still,
             activity: runner_activity(),
             win: self.win_of(subject),
+            away: away.as_ref().map(|(said, since)| (said.as_str(), *since)),
         };
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
@@ -2536,6 +2544,7 @@ impl Workspace {
             | Ask::Tag(_)
             | Ask::Switch
             | Ask::There
+            | Ask::Now
             | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
                 if let Some(path) = self.chat_checkout(subject) {

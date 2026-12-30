@@ -500,6 +500,8 @@ impl Model {
             Some(("comment", _)) => true,
             // Nor what the user asks of an app in Design, or calls a new thing.
             Some(("design" | "name", _)) => true,
+            // Nor a work packet's title.
+            Some(("packet", _)) => true,
             // Go to finds by address and prompt, pasted ones too: drawn, never in the state.
             Some(("palette", _)) => self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()),
             // Its draft's chat: also an ended one the composer goes on with.
@@ -1977,7 +1979,12 @@ impl Model {
             Pulse::Running => chat.transcript.live_label(),
             _ => None,
         });
-        let line = if long && state == Pulse::Idle {
+        // Its machine's link is down: what it last said may be long over.
+        let away = self.away_worker(subject).filter(|_| state == Pulse::Running);
+        let state = if away.is_some() { Pulse::Idle } else { state };
+        let line = if let Some(worker) = away {
+            format!("Waiting for {}", worker.name)
+        } else if long && state == Pulse::Idle {
             Group::Sleeping.title().to_string()
         } else {
             talk::chip_line(state, label)
@@ -1986,12 +1993,13 @@ impl Model {
     }
 
     /// The conversation's working line sweeps (`TaskRow::shimmer` for the drawer): a turn runs and
-    /// nothing waits on the user, neither a card nor its task under Needs you.
+    /// nothing waits on the user, neither a card nor its task under Needs you. Still while its machine is away.
     pub fn working_sweeps(&self, subject: &Subject) -> bool {
         let Some(chat) = self.chat(subject) else { return false };
         let task = subject.task().and_then(|id| self.tasks.get(id));
         let needs = task.is_some_and(|task| task.group() == Some(Group::NeedsYou));
-        chat.transcript.turn.is_some() && chat.transcript.pulse() != Pulse::NeedsYou && !needs
+        let away = self.away_worker(subject).is_some();
+        chat.transcript.turn.is_some() && chat.transcript.pulse() != Pulse::NeedsYou && !needs && !away
     }
 
     /// True if the conversation's dial shows as its marker in the header: as the user left it,
@@ -5468,6 +5476,9 @@ pub(in crate::model) mod tests {
         m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None });
         let task = m.tasks.list[0].id;
         assert_eq!(m.tasks.list[0].title, "plan my week ~/notes folder");
+        // The user's checkout of ottospace: the guidance names it.
+        let facts = crate::bug::RepoFacts { path: "/code/ottospace".into(), exists: true, git: true };
+        m.update(Action::BugRepo { facts: Some(facts) }.sent_by(Origin::System));
         let effects = started(&mut m, Action::TaskTalk { id: task });
         let launch = effects.iter().find_map(|effect| match effect {
             Effect::StartAgent { start: crate::agents::Start::New(launch), .. } => Some(launch),
@@ -5487,7 +5498,7 @@ pub(in crate::model) mod tests {
             (added.via, added.tools.len(), added.briefed),
             (crate::agents::Via::Server, crate::agents::MCP_TOOLS.len(), false)
         );
-        assert!(added.guidance.is_some_and(|text| text.starts_with("You run inside Taloplex")));
+        assert_eq!(added.guidance, Some(crate::agents::mcp_instructions(Some("/code/ottospace"))));
     }
 
     /// The bug of 0.1.0: each click on an ended task started it again, its prompt and "ended"
@@ -5681,6 +5692,38 @@ pub(in crate::model) mod tests {
         // A new process, perhaps another account.
         m.chat_started(&one, false, &mut Vec::new());
         assert_eq!(figures(&m, 1), ["–", "–"]);
+    }
+
+    /// A turn on a worker whose link drops is not shown working: its row, sweep and chip say the machine
+    /// is away; back, they say its work again. A task here is unmoved.
+    #[test]
+    fn a_turn_whose_machine_is_away_is_not_shown_working() {
+        use crate::activity::Pulse;
+        use crate::tasks::Group;
+        use crate::workers::{Link, Worker, WorkerId};
+        let mut m = two_live();
+        let one = m.talk.as_ref().map(|talk| talk.task.clone()).expect("one shown");
+        let id = one.task().expect("a task");
+        m.update(Action::TalkToggle.sent_by(Origin::User));
+        // The box its emptied place opened put aside.
+        m.update(Action::ComposeEscape);
+        events(&mut m, &one, vec![Event::TurnStarted]);
+        let row = |m: &Model| m.task_row(m.tasks.get(id).unwrap(), Group::Running, 120_000);
+        let was = row(&m);
+        assert!(was.shimmer && m.working_sweeps(&one));
+        m.workers = vec![Worker { id: WorkerId(9), ..crate::model::tests::sample_worker() }];
+        m.workers[0].link = Link::Lost { since: 0 };
+        assert!(m.working_sweeps(&one), "it runs here");
+        m.tasks.set_machine(id, Some(WorkerId(9)));
+        let topic = |m: &Model| m.remote_digest().into_iter().find(|(t, _)| *t == format!("conversation/{id}"));
+        let phone = topic(&m);
+        let away = row(&m);
+        assert_eq!((away.live.as_deref(), away.thinking, away.shimmer), (Some("offline · 2m"), None, false));
+        assert!(!m.working_sweeps(&one));
+        assert_eq!(m.agent_chip().map(|c| (c.state, c.line)), Some((Pulse::Idle, "Waiting for atlas".into())));
+        m.workers[0].link = Link::Up;
+        assert_ne!(topic(&m), phone, "an open phone reads it again");
+        assert_eq!((row(&m).thinking, row(&m).shimmer), (was.thinking, true));
     }
 
     /// A worker's conversation says its machine; it is asked only with its link up, by one new enough.

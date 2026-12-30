@@ -41,6 +41,8 @@ pub(crate) struct Reads {
     /// Moves waiting their turn: one batch at a time, in the order sent (a place, then its undo).
     queue: VecDeque<(Vec<desktop::Move>, bool)>,
     moving: bool,
+    /// The main window lets what is behind it draw (`sync_behind`).
+    behind: bool,
 }
 
 /// The process whose windows a test run may read and move: none, but an app-window run's canary.
@@ -65,15 +67,16 @@ fn seen_in(listed: &[(u32, Frame)], id: u32) -> Option<desktop::Seen> {
 }
 
 /// As `seen_in`, on the screen now; none while it is locked. `displays`: their usable areas. `acting`: the Dock, a
-/// menu and a notification are over it too.
-fn seen_on_screen(id: u32, displays: &[Frame], acting: bool) -> Option<desktop::Seen> {
+/// menu and a notification are over it too. `past`: a window that covers none.
+fn seen_on_screen(id: u32, displays: &[Frame], acting: bool, past: Option<u32>) -> Option<desktop::Seen> {
     if ottospace_mac::auth::system_in_front() {
         return None;
     }
     let own = std::process::id() as i32;
     let over = |w: &Listed| if acting { block::hides(w, own, displays) } else { block::solid(w, displays) };
     let windows = ottospace_mac::on_screen::windows().into_iter();
-    let over: Vec<_> = windows.filter(|w| w.id == id || over(w)).map(|w| (w.id, w.frame)).collect();
+    let over: Vec<_> =
+        windows.filter(|w| w.id == id || Some(w.id) != past && over(w)).map(|w| (w.id, w.frame)).collect();
     seen_in(&over, id)
 }
 
@@ -115,6 +118,20 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The main window lets what it covers draw on while an agent works there (`Model::keeps_behind`); the
+    /// Curtain's windows do so as they draw.
+    pub(crate) fn sync_behind(&mut self, window: &Window) {
+        let want = self.model.keeps_behind();
+        if want == self.desktop.behind {
+            return;
+        }
+        if let Some(view) = crate::ns_view(window) {
+            self.desktop.behind = want;
+            // SAFETY: GPUI's own view, on the main thread.
+            unsafe { ottospace_mac::window::let_behind_draw(view, want) };
+        }
     }
 
     /// The windows a read passes over (ottospace's hosted ones are its panes', not the desktop's),
@@ -263,14 +280,20 @@ impl Workspace {
     }
 
     /// Where window `id` is now and what is over it, front to back; in a test run by its made-up windows, but
-    /// the canary's in an app-window run. None: not on screen, or the screen is locked. `acting`: as
+    /// the canary's in an app-window run. None: not on screen, or the screen is locked. `acting` and `past`: as
     /// `seen_on_screen`'s.
-    pub(crate) fn seen(&self, id: u32, acting: bool) -> Option<desktop::Seen> {
+    pub(crate) fn seen(&self, id: u32, acting: bool, past: Option<u32>) -> Option<desktop::Seen> {
         if movable(self.host_only).is_some() {
-            return seen_on_screen(id, &self.usable_displays(), acting);
+            return seen_on_screen(id, &self.usable_displays(), acting, past);
         }
         let listed: Vec<_> = self.model.desktop().windows().iter().map(|w| (w.id, w.frame)).collect();
         seen_in(&listed, id)
+    }
+
+    /// As `seen`, for a read: under the Curtain or filling its display, ottospace's main window covers none
+    /// either; the side rail's do.
+    pub(crate) fn seen_to_read(&self, id: u32, window: &Window) -> Option<desktop::Seen> {
+        self.seen(id, false, crate::comment::own_window(window).filter(|_| self.model.looks_behind()))
     }
 
     fn usable_displays(&self) -> Vec<Frame> {
@@ -289,7 +312,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (at, caller) = (crate::now_ms(), self.caller(pass.as_ref()));
-        let may = pick.check().and_then(|()| self.model.window_turn(caller, id, self.seen(id, false).as_ref(), at));
+        let may =
+            pick.check().and_then(|()| self.model.window_turn(caller, id, self.seen_to_read(id, window).as_ref(), at));
         let task = match may {
             Ok(task) => task,
             Err(why) => {
@@ -317,7 +341,7 @@ impl Workspace {
             let read = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let caller = this.caller(pass.as_ref());
-                let still = this.model.window_may(caller, id, this.seen(id, false).as_ref());
+                let still = this.model.window_may(caller, id, this.seen_to_read(id, window).as_ref());
                 let answer = still.and(read).and_then(|mut read| {
                     if let Some((pid, _)) = listed {
                         this.looks.window_read(id, task, pid, read.0, &mut read.2);
@@ -368,7 +392,7 @@ impl Workspace {
         let what = if value.is_some() { AppUse::Set } else { AppUse::Press };
         let caller = self.caller(pass.as_ref());
         let may = |this: &Self| {
-            let seen = this.seen(id, true);
+            let seen = this.seen(id, true, None);
             let task = this.model.window_may(caller, id, seen.as_ref())?;
             if this.looks.window_acting.contains_key(&id) {
                 return Err(format!("an act on window {id} is still running: try again in a moment"));
@@ -406,7 +430,7 @@ impl Workspace {
                     !front.is_some_and(|front| desktop::users(front, (id, pid, seen.frame)))
                         && desktop::act_shows(&seen, at, &displays)
                 };
-                seen_on_screen(id, &usable, true).is_some_and(shows) && gate.load(Ordering::SeqCst)
+                seen_on_screen(id, &usable, true, None).is_some_and(shows) && gate.load(Ordering::SeqCst)
             };
             ax_press::act(pid, id, &target.path, (target.role.as_str(), at), act, still)
         });

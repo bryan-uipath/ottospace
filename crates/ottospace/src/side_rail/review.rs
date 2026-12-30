@@ -326,10 +326,13 @@ impl Workspace {
                 }
                 _ => None,
             }).collect::<Vec<_>>(),
+            "unread": self.model.empty_folder(At::Rail).is_some_and(|root| self.model.prs_unread(root).is_some()),
+            "refreshing": self.model.empty_folder(At::Rail).is_some_and(|root| self.model.prs_refreshing(root)),
             "checks": self.model.empty_folder(At::Rail).and_then(|root| self.model.shown_pr(root)?.checks_word()),
             "last": self.model.rail_is_last(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
+            "fate": self.model.rail_shown_file().and_then(|file| file.fate(80)),
             "brief": self.model.rail_brief_shown(),
             "open_uncommitted": self.model.rail_is_local(),
             "function": self.model.rail_function().map(|picked| serde_json::json!({
@@ -558,7 +561,9 @@ impl Workspace {
         };
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center().gap_2();
         let line = line.text_xs().text_color(rgb(theme::MUTED)).child(cut_text(says).flex_1());
-        line.children(self.tour_button(RAIL, cx)).children(self.rail_pr_mark(dir, cx))
+        line.children(self.tour_button(RAIL, cx))
+            .children(self.rail_pr_mark(dir, cx))
+            .children(self.rail_refresh(dir, cx))
     }
 
     /// How far the change is read, over its files (`progress_bar`).
@@ -598,6 +603,40 @@ impl Workspace {
         Some(mark.on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
             this.rail_pr_open(e.modifiers().platform, window, cx);
         })))
+    }
+
+    /// `↻` after the pull request: GitHub asked again now, for its checks and new pushes; lit while it is.
+    fn rail_refresh(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.model.shown_pr(dir)?;
+        let asking = self.model.prs_refreshing(dir);
+        let failed = self.model.prs_unread(dir);
+        let came = self.model.pr_repo(dir).and_then(|repo| self.prs.came(repo));
+        let tip = match came.map(|at| ottospace_core::activity::ago(at, crate::now_ms())) {
+            _ if asking => "Checking GitHub…".to_string(),
+            _ if let Some(why) = failed => format!("Checking GitHub failed: {why}. Click to try again"),
+            Some(ago) => format!("Check GitHub for new pushes · checked {ago}"),
+            None => "Check GitHub for new pushes".into(),
+        };
+        let button =
+            div().id("side-rail-refresh").relative().flex_none().w(px(18.)).flex().justify_center().rounded_sm();
+        let button = button
+            .text_color(rgb(match (asking, failed) {
+                (true, _) => theme::PRIMARY,
+                (_, Some(_)) => theme::WARNING,
+                _ => theme::MUTED,
+            }))
+            .when(!asking, |button| button.cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER_STRONG))))
+            .child("↻")
+            .child(self.rail_mark("refresh".into()))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))));
+        Some(button.on_click(cx.listener(|this, _, window, cx| this.rail_refresh_press(window, cx))))
+    }
+
+    pub(super) fn rail_refresh_press(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(root) = self.model.empty_folder(At::Rail).map(String::from) {
+            self.dispatch(Action::PrsRefresh { root }, self.input, window, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn rail_pr_open(&mut self, browser: bool, window: &Window, cx: &mut Context<Self>) {
@@ -753,9 +792,10 @@ impl Workspace {
     /// The open file's name, its lines and its box, over its diff.
     fn rail_diff_view(&mut self, side: Side, files: &[File], window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let pane = div().flex_1().min_w_0().h_full().flex().flex_col().bg(rgb(theme::BACKGROUND));
-        let said = |says: &'static str| {
-            let place = div().flex_1().flex().items_center().justify_center().p_4().text_sm();
-            place.text_color(rgb(theme::MUTED)).child(says)
+        // The file's fate over it, where it has one.
+        let said = |fate: Option<gpui::Div>, says: &'static str| {
+            let place = div().flex_1().flex().flex_col().items_center().justify_center().gap_1().p_4().text_sm();
+            place.text_color(rgb(theme::MUTED)).children(fate).child(says)
         };
         let Some((path, view)) = self.model.rail_diff() else {
             // The city on its way over it.
@@ -763,7 +803,7 @@ impl Workspace {
                 return pane.into_any_element();
             }
             let says = if files.is_empty() { "Nothing to read here yet" } else { "Choose a file to read its change" };
-            return pane.child(said(says)).into_any_element();
+            return pane.child(said(None, says)).into_any_element();
         };
         let (path, view) = (path.to_string(), view.clone());
         let brief = self.model.rail_brief_shown();
@@ -771,6 +811,17 @@ impl Workspace {
         // A title's `/` is none of a path.
         let (dir, name) = title.rsplit_once('/').filter(|_| !brief).unwrap_or(("", &title));
         let done = self.model.rail_shown_done();
+        // Deleted or renamed: said in the head over a diff, else in the middle, where its lines would be.
+        let file = self.model.rail_shown_file();
+        let removed = file.is_some_and(|file| file.status == Status::Removed);
+        let gone = file.is_some_and(|file| removed && !file.kept);
+        let headed = matches!(view.read, Read::Diff { .. });
+        // The head has less room.
+        let fate = file.and_then(|file| file.fate(if headed { 36 } else { 80 })).map(|fate| {
+            let colour = if gone { theme::REMOVED } else { theme::TEXT };
+            div().max_w_full().truncate().text_color(rgb(colour)).child(fate)
+        });
+        let (headed, fate) = if headed { (fate.map(|fate| fate.flex_none().text_xs()), None) } else { (None, fate) };
         let lines = match &view.read {
             Read::Diff { added, removed, .. } => Some(counts(*added, *removed)),
             _ => None,
@@ -793,6 +844,7 @@ impl Workspace {
             .map(|head| if side == Side::Left { head.pl(clear) } else { head.pr(clear) })
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
+            .children(headed)
             .children(self.model.rail_is_local().then(|| count("uncommitted".into(), theme::MUTED)))
             .children(self.model.rail_commit().map(|commit| count(commit.id[..7].to_string(), theme::MUTED)))
             .children(lines)
@@ -826,7 +878,7 @@ impl Workspace {
                 let kept = || Some((diff.view.clone()?, diff.rows.clone()?, diff.list.clone()));
                 let was = diff.was.clone().or_else(kept);
                 match ms {
-                    None => said("Reading the diff…"),
+                    None => said(None, "Reading the diff…"),
                     // Read within a blink, most often: nothing says so before it takes longer.
                     Some(ms) => {
                         let was = was.filter(|_| ms < FADE_MS).map(|(was, rows, list)| {
@@ -837,10 +889,11 @@ impl Workspace {
                     }
                 }
             }
-            (Read::NoChange, _) => said("No line of it changed"),
-            (Read::Binary, _) => said("A binary file: no lines to show"),
-            (Read::TooLarge { .. }, _) => said("Too large to show here"),
-            _ => said("git could not read its change"),
+            (Read::NoChange, _) if removed => said(fate, "It was empty"),
+            (Read::NoChange, _) => said(fate, "No line of it changed"),
+            (Read::Binary, _) => said(fate, "A binary file: no lines to show"),
+            (Read::TooLarge { .. }, _) => said(fate, "Too large to show here"),
+            _ => said(fate, "git could not read its change"),
         };
         pane.child(head).child(body).into_any_element()
     }

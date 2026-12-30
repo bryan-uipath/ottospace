@@ -362,7 +362,7 @@ impl Workspace {
             let live = act.filter(|act| act::ghost(act, now, calm, window_spots(Point { x: 0., y: 0. }, 0.)).is_some());
             any |= live.is_some();
             let shown = live.and_then(|act| {
-                let seen = self.seen(id, false)?;
+                let seen = self.seen(id, false, None)?;
                 let part = self.model.window_part(&seen, act)?;
                 let from = Point { x: (part.x - seen.frame.x) as f32, y: (part.y - seen.frame.y) as f32 };
                 let ghost = act::ghost(act, now, calm, window_spots(from, part.w as f32))?;

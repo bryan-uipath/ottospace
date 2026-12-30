@@ -477,6 +477,12 @@ impl Workspace {
             ("city-card", "close") => Some(Action::CityCard { step: CardStep::Close }),
             ("done-undo", _) => number.map(|pane| Action::DoneBack { pane }),
             ("changes", "fetch") => self.model.changes_root().map(|root| Action::StackFetch { root: root.to_string() }),
+            ("changes", "update") => {
+                self.model.changes_root().map(|root| Action::StackUpdate { root: root.to_string() })
+            }
+            ("changes", "update:why") => {
+                self.model.changes_root().map(|root| Action::StackUpdateWhy { root: root.to_string() })
+            }
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }
@@ -596,12 +602,15 @@ impl Workspace {
                 })
             }
             ("host-cancel" | "host-keep" | "machine-keep" | "tree-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone", _) => {
+            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-sign-in-too" | "host-clone", _) => {
                 let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
-                        "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
+                        "host-sign-in" | "host-sign-in-too" => {
+                            let nth = usize::from(kind == "host-sign-in-too");
+                            Action::HostSignIn { login: *self.model.host_logins(&host).get(nth)?, host }
+                        }
                         "host-clone" => Action::HostClone { host },
                         "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
                         _ => Action::HostDo { ask: Ask::Connect(host) },

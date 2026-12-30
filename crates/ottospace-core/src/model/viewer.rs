@@ -81,12 +81,20 @@ impl Model {
         self.factories.canvases.get_mut(&pane)
     }
 
-    /// The factories were read: a file the user reads at a line or types into stays its text.
-    pub(super) fn factories_read(&mut self) {
+    /// The factories were read: a file the user reads at a line or types into stays its text. At the `first` read
+    /// after a start, so does a second pane of a file in one tab: a station's text, kept as any file's pane is.
+    pub(super) fn factories_read(&mut self, first: bool) {
+        let beside = |id: PaneId| {
+            let same = |before: &PaneId| {
+                self.tab_of(*before) == self.tab_of(id)
+                    && self.factory_at(*before).map(|f| &f.file) == self.factory_at(id).map(|f| &f.file)
+            };
+            first && self.viewers.keys().take_while(|before| **before != id).any(same)
+        };
         let typed = |id: PaneId| self.viewer_buffer(id).is_some_and(|buffer| buffer.version() > 0);
         let at_text = |(id, view): (&PaneId, &Viewer)| {
             let new = self.factory_at(*id).is_some_and(|f| self.factory_canvas(*id).file != f.file);
-            (new && (view.marked.is_some() || typed(*id))).then_some(*id)
+            (new && (view.marked.is_some() || typed(*id) || beside(*id))).then_some(*id)
         };
         for id in self.viewers.iter().filter_map(at_text).collect::<Vec<_>>() {
             self.factory_text(id);
@@ -95,8 +103,24 @@ impl Model {
 
     fn factory_text(&mut self, pane: PaneId) {
         if let Some(canvas) = self.factory_canvas_mut(pane) {
-            canvas.text = true;
+            (canvas.text, canvas.demo) = (true, false);
         }
+    }
+
+    /// The work of `factory` as it is now: which of its routines run, and what waits in its queues.
+    pub fn factory_work(&self, factory: &crate::factories::Factory) -> crate::factory_work::Work {
+        // A repository's own routine is named under its path, e.g. `/code/app/ci`: a factory says `ci`.
+        let repo =
+            factory.repo.as_ref().map(|repo| std::path::Path::new(repo).components().collect::<std::path::PathBuf>());
+        let runs = |name: &str| {
+            let own = repo.as_ref().map(|repo| format!("{}/{name}", repo.display()));
+            // As its row in Routines says it: not in review, asleep or put away.
+            let running = |task: &crate::tasks::Task| {
+                task.shown() == crate::tasks::State::Running && task.group() == Some(crate::tasks::Group::Running)
+            };
+            [Some(name.to_string()), own].iter().flatten().any(|name| self.routine_last(name).is_some_and(running))
+        };
+        crate::factory_work::Work::now(factory, self.factory_log(factory), runs)
     }
 
     /// The repositories of the factories whose cities are drawn: their own cities stand in them.
@@ -124,8 +148,15 @@ impl Model {
         if self.factory_shown(pane).is_none() {
             return;
         }
+        if self.factory_packet(pane, &step, effects) {
+            return;
+        }
+        let picks = matches!(step, crate::factory_city::Step::Pick(Some(_)));
         if let Some(canvas) = self.factory_canvas_mut(pane) {
             canvas.step(step);
+        }
+        if self.by_user && picks {
+            self.station_text(pane, effects);
         }
         // The user's press there gives it the keyboard, on a name or a button too.
         if self.by_user {
@@ -258,6 +289,44 @@ impl Model {
                 && !self.viewers.get(id).is_some_and(|view| view.is_page())
         };
         Some(from).filter(shows).or_else(|| self.viewers.keys().copied().find(shows))
+    }
+
+    /// The picked station's lines in the file's text at the city's right: a pane of its tab that has the text
+    /// already, brought forward, else a new one. The city keeps the keyboard (`factory_step`). In zen its card alone.
+    fn station_text(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
+        let picked = self.factory_canvas(pane).picked;
+        let found = self.factory_at(pane).and_then(|factory| {
+            let station = factory.stations.iter().find(|station| Some(&station.id) == picked.as_ref())?;
+            let at = station.lines.and_then(|[first, last]| Lines::new(first, last));
+            Some((factory.file.clone(), at))
+        });
+        let Some((path, at)) = found.filter(|_| self.zen.is_none()) else { return };
+        // Not another city of the file, nor a tab behind this one: it would cover the city.
+        let shows = |id: &PaneId| {
+            *id != pane
+                && self.tab_of(*id) == self.tab_of(pane)
+                && !self.stack_of(pane).is_some_and(|stack| stack.tabs.contains(id))
+                && self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() })
+                && self.viewers.get(id).is_some_and(|view| !view.is_page())
+                && self.factory_shown(*id).is_none()
+        };
+        match self.viewers.keys().copied().find(shows) {
+            Some(text) => {
+                self.reveal(text, effects);
+                // Unsaved text has moved from the lines read on disk: none marked, rather than another station's.
+                let moved = self.doc(text).is_some_and(|doc| doc.unsaved());
+                match at.filter(|_| !moved) {
+                    Some(at) => self.mark_lines(text, at, effects),
+                    None => self.viewers.get_mut(&text).into_iter().for_each(|view| view.marked = None),
+                }
+            }
+            None => {
+                let text = self.open(Kind::File { path: path.clone() }, Axis::Right, Some(pane), effects);
+                self.viewers.insert(text, Viewer::at(&path, at, None));
+                self.factory_text(text);
+                effects.push(Effect::ViewFile { pane: text });
+            }
+        }
     }
 
     /// Viewer `id` of `path` marks `at` and goes to it. Drawn markdown shows its source instead,
@@ -1248,6 +1317,7 @@ impl Model {
 
     /// Diff `pane`'s page: the file as it was (`before`), or as it is.
     pub(super) fn diff_side(&mut self, pane: PaneId, before: bool) {
+        self.hover_leaves(pane);
         if let Some(view) = self.viewers.get_mut(&pane).filter(|view| matches!(view.read, Read::Diff { .. })) {
             (view.side, view.before) = (Some(before), before);
         }
@@ -1803,10 +1873,26 @@ mod tests {
         assert_eq!(m.keyboard_viewer(), None);
         m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
         assert_eq!(m.factory_canvas(id).picked.as_deref(), Some("todo"));
+        // Its lines beside the city, which keeps the keyboard; the next pick moves that text.
+        let text = m.panes.iter().map(|pane| pane.id).find(|other| *other != id && m.viewer(*other).is_some());
+        let text = text.expect("the file's text opened");
+        assert_eq!((m.focused, m.factory_shown(text)), (Some(id), None));
+        assert_eq!(m.viewer(text).and_then(|view| view.marked), Lines::new(5, 6));
+        let panes = m.panes.len();
+        for step in [Step::Pick(None), Step::Pick(Some("todo".into()))] {
+            m.update(Action::FactoryStep { pane: id, step });
+        }
+        assert_eq!((m.panes.len(), m.focused), (panes, Some(id)), "one text");
+        m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
+        assert_eq!((m.panes.len(), m.factory_canvas(id).picked), (panes, None), "picked again: put down");
+        m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
         keys(&mut m, &["escape"]);
         assert_eq!(m.factory_canvas(id).picked, None);
+        m.update(Action::FactoryStep { pane: id, step: Step::Demo(true) });
+        assert!(m.factory_canvas(id).demo);
         keys(&mut m, &["ctrl-g"]);
         assert!(m.factory_shown(id).is_none() && m.viewer_preview_shown(id));
+        assert!(!m.factory_canvas(id).demo, "over: it does not play again by itself");
         assert_eq!(m.keyboard_viewer(), Some(id));
         keys(&mut m, &["ctrl-g"]);
         assert!(m.factory_shown(id).is_some(), "and back");
@@ -1838,7 +1924,85 @@ mod tests {
         m.update(Action::SetFactories { on: true, listed: many }.sent_by(Origin::System));
         assert!(m.factory_shown(id).is_none(), "more than are drawn: its text");
         m.update(Action::Close { pane: Some(id) });
-        assert!(m.factories.canvases.is_empty());
+        assert!(!m.factories.canvases.contains_key(&id));
+    }
+
+    #[test]
+    fn a_repositorys_routine_lights_its_station_while_its_run_does() {
+        use crate::factories::{Factory, Kind as Of, Station};
+        let mut m = Model::default();
+        let web = "/code/web";
+        let repo = crate::repos::Repo { name: "web".into(), path: web.into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        let ci = crate::routines::Routine { repo: Some(web.into()), ..crate::routines::tests::cron("ci", None) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        let kind = Of::Routine { name: "CI".into(), external: false };
+        let station = Station { id: "ci".into(), kind, to: Vec::new(), lines: None };
+        let factory =
+            |repo: &str| Factory { repo: Some(repo.into()), stations: vec![station.clone()], ..Factory::default() };
+        let lit = |m: &Model, repo| m.factory_work(&factory(repo)).held(0).running.is_some();
+        assert!(!lit(&m, web));
+        m.update(Action::RoutineRun { name: "/code/web/ci".into() });
+        let task = m.routine_last("/code/web/ci").map(|task| task.id).unwrap();
+        m.tasks.list.iter_mut().filter(|t| t.id == task).for_each(|t| t.state = crate::tasks::State::Running);
+        assert_eq!(["/code/web", "/code//web/", "/code/app"].map(|repo| lit(&m, repo)), [true, true, false]);
+        m.tasks.list.iter_mut().filter(|t| t.id == task).for_each(|t| t.dismissed = true);
+        assert!(!lit(&m, web), "put away, as its row says");
+    }
+
+    #[test]
+    fn a_stations_lines_are_never_shown_out_of_sight_nor_over_a_city() {
+        use crate::factories::{Factory, Kind as Of, Station};
+        use crate::factory_city::Step;
+        const FILE: &str = "/w/factories/app.yml";
+        let mut m = Model::default();
+        open(&mut m, FILE, None, false);
+        let city = m.focused.unwrap_or_default();
+        read(&mut m, city, FILE, 9);
+        let station = |id: &str, lines| Station {
+            id: id.into(),
+            kind: Of::Queue { auto: false },
+            to: Vec::new(),
+            lines: Some(lines),
+        };
+        let stations = vec![station("todo", [5, 6]), station("next", [7, 8])];
+        let listed = vec![Factory { file: FILE.into(), stations, ..Factory::default() }];
+        let set = |m: &mut Model, listed: &[Factory]| {
+            m.update(Action::SetFactories { on: true, listed: listed.to_vec() }.sent_by(Origin::System));
+        };
+        set(&mut m, &listed);
+        // The file as a city twice: a click in one leaves the other.
+        let again = Action::OpenFile {
+            path: FILE.into(),
+            axis: Axis::Right,
+            beside: Some(city),
+            reuse: false,
+            at: None,
+            owner: None,
+            tab: false,
+        };
+        m.update(again);
+        let other = m.focused.unwrap_or_default();
+        assert!(other != city && m.factory_shown(other).is_some());
+        let pick =
+            |m: &mut Model, id: &str| m.update(Action::FactoryStep { pane: city, step: Step::Pick(Some(id.into())) });
+        pick(&mut m, "todo");
+        assert!(m.factory_shown(city).is_some() && m.factory_shown(other).is_some());
+        let text = *m.viewers.keys().find(|id| ![city, other].contains(id)).expect("its text");
+        // Behind an empty tab: brought forward.
+        m.update(Action::Focus { pane: text });
+        m.update(Action::PaneTabNew);
+        assert!(!m.shown_panes().contains(&text));
+        pick(&mut m, "next");
+        assert!(m.shown_panes().contains(&text) && m.focused == Some(city));
+        assert_eq!(m.viewer(text).and_then(|view| view.marked), Lines::new(7, 8));
+        // After a start nothing is marked: the city's text is its text still, not a second city.
+        m.update(Action::Close { pane: Some(other) });
+        m.factories = crate::factories::Factories::default();
+        m.viewers.get_mut(&text).unwrap().marked = None;
+        set(&mut m, &listed);
+        assert!(m.factory_shown(city).is_some() && m.factory_shown(text).is_none());
     }
 
     #[test]

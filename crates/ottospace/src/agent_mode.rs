@@ -1156,7 +1156,7 @@ impl Workspace {
             }
         }
         for (id, gate) in &self.looks.window_acting {
-            if self.model.curtain.is_some() || self.model.window_barred(*id).is_some() {
+            if self.model.window_barred(*id).is_some() {
                 gate.store(false, Ordering::SeqCst);
             }
         }

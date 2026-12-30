@@ -77,6 +77,8 @@ pub struct Agent {
     /// `access: read`: it changes nothing.
     pub read: bool,
     pub worktree: Worktree,
+    /// The paired machine it runs on (`machine:`). None: this Mac.
+    pub machine: Option<String>,
     /// It is started with no permission prompts.
     pub unasked: bool,
     pub timeout_ms: Option<u64>,
@@ -126,6 +128,8 @@ impl Answer {
 pub struct Known {
     pub routines: Vec<(Option<String>, String)>,
     pub agents: Vec<(String, Option<RunnerId>)>,
+    /// The machines paired with this Mac.
+    pub machines: Vec<String>,
 }
 
 impl Station {
@@ -153,6 +157,7 @@ impl Station {
                     Worktree::New => "new worktree".into(),
                     Worktree::Of(station) => format!("{station}'s worktree"),
                 });
+                said.extend(agent.machine.as_ref().map(|machine| format!("on {machine}")));
                 said.extend(agent.read.then(|| "reads only".into()));
                 said.extend(agent.unasked.then(|| "unasked".into()));
                 said.join(" · ")
@@ -167,6 +172,11 @@ impl Station {
             None => format!("→ {to}"),
         };
         (!self.to.is_empty()).then(|| self.to.iter().map(way).collect::<Vec<_>>().join(", "))
+    }
+
+    /// The machine its agent runs on. None: this Mac.
+    pub fn machine(&self) -> Option<&str> {
+        self.agent()?.machine.as_deref()
     }
 
     fn agent(&self) -> Option<&Agent> {
@@ -265,10 +275,22 @@ impl Factory {
                 if agent.read && agent.unasked {
                     wrong.push(format!("{id}: access: read never asks, leave out unasked"));
                 }
-                if let Worktree::Of(of) = &agent.worktree
-                    && !self.station(of).is_some_and(makes)
+                // Never this Mac in its place.
+                if let Some(machine) = &agent.machine
+                    && !known.machines.iter().any(|known| known.eq_ignore_ascii_case(machine))
                 {
-                    wrong.push(format!("{id}: worktree: {of:?} is no agent with worktree: new"));
+                    wrong.push(format!("{id}: no machine {machine:?} is paired, see Machines"));
+                }
+                if let Worktree::Of(of) = &agent.worktree {
+                    let on = |station: &Station| station.machine().map(str::to_lowercase);
+                    match self.station(of).filter(|station| makes(station)) {
+                        None => wrong.push(format!("{id}: worktree: {of:?} is no agent with worktree: new")),
+                        Some(maker) if on(maker) != on(station) => {
+                            let there = maker.machine().unwrap_or("this Mac");
+                            wrong.push(format!("{id}: {of}'s worktree is on {there}: it must run there too"));
+                        }
+                        Some(_) => {}
+                    }
                 }
             }
             Kind::Queue { .. } | Kind::Gate { .. } => {}
@@ -342,6 +364,8 @@ pub struct Factories {
     pub listed: Vec<Factory>,
     /// How each pane shows its factory's file, once the user moved or turned it.
     pub canvases: BTreeMap<PaneId, Canvas>,
+    /// What each file's log replays to, or why it cannot be used. None: not read yet.
+    pub logs: BTreeMap<String, Result<crate::factory_log::State, String>>,
 }
 
 impl Factories {
@@ -384,6 +408,7 @@ mod tests {
             name: name.into(),
             read: false,
             worktree,
+            machine: None,
             unasked: true,
             timeout_ms: None,
             attempts: None,
@@ -425,6 +450,7 @@ mod tests {
                 ("codex-reviewer".into(), Some(RunnerId::Codex)),
                 ("lost".into(), None),
             ],
+            machines: vec!["Atlas".into()],
         }
     }
 
@@ -458,6 +484,19 @@ mod tests {
         assert_eq!(factory.stations[3].role(), Role::Act);
         agent_of(&mut factory, 3).read = true;
         assert_eq!(factory.stations[3].role(), Role::Inspect, "it reads only");
+    }
+
+    #[test]
+    fn an_agent_may_run_on_a_paired_machine_where_its_worktree_is() {
+        let on = |f: &mut Factory, at: usize, machine: &str| agent_of(f, at).machine = Some(machine.into());
+        assert_eq!(wrong(|f| (on(f, 2, "atlas"), on(f, 3, "Atlas")).0), [""; 0], "any case");
+        assert_eq!(wrong(|f| on(f, 2, "atlas")), ["review: fix's worktree is on atlas: it must run there too"]);
+        assert_eq!(wrong(|f| on(f, 3, "atlas")), ["review: fix's worktree is on this Mac: it must run there too"]);
+        let gone = wrong(|f| (on(f, 2, "gone"), on(f, 3, "gone")).0);
+        assert_eq!(gone, ["fix", "review"].map(|id| format!("{id}: no machine \"gone\" is paired, see Machines")));
+        let mut factory = ottospace();
+        on(&mut factory, 2, "atlas");
+        assert!(factory.stations[2].said().contains("on atlas"));
     }
 
     #[test]

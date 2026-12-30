@@ -557,6 +557,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         }
     }
 

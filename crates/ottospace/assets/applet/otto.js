@@ -1,4 +1,4 @@
-// `otto`: what an app's page may ask of ottospace (docs/ai/apps/api.md). Runs before the page's own
+// `taloplex`: what an app's page may ask of ottospace (docs/ai/apps/api.md). Runs before the page's own
 // scripts. An ask is a marked console line; the answer comes by `__otto`, run in the page.
 (() => {
   "use strict";
@@ -9,6 +9,7 @@
   // Which load of it in Design this is; none: the app as it is kept.
   const load = window.__ottoLoad, view = "__ottoView";
   let last = 0;
+  // Its words are the first name's: an app of then may match them.
   const failed = code => Object.assign(new Error("otto: " + code), { code });
   // At most 64 on their way: the app drops lines past its queue.
   const next = () => {
@@ -131,7 +132,9 @@
     }
     scrollTo(...page);
   };
-  fixed("otto", Object.freeze({
+  // Not `fixed`: an app of before may have a `taloplex` of its own.
+  // Its types, which a test holds it to: `ottospace-core/assets/api.ts`.
+  window.taloplex = Object.freeze(/** @satisfies {import("./api").App} */ ({
     ready: async () => {
       if (load && !drew) resume();
       drew = true;
@@ -139,11 +142,16 @@
       if (load) await new Promise(done => setTimeout(done));
       return ask("ready");
     },
-    store: Object.freeze({
+    store: Object.freeze(/** @satisfies {import("./api").Store} */ ({
       get: key => ask("get", key),
       // Its JSON, kept as written. `undefined` takes the key out, as `null`.
-      set: async (key, value) => ask("set", key, JSON.stringify(value) ?? "null"),
-    }),
+      set: async (key, value) => {
+        let json;
+        // One that holds itself has none.
+        try { json = JSON.stringify(value) ?? "null"; } catch { throw failed("bad_input"); }
+        return ask("set", key, json);
+      },
+    })),
     theme: Object.freeze({
       // As the colours given last say.
       get kind() { return document.getElementById("otto-theme").textContent.startsWith(":root{color-scheme:light") ? "light" : "dark"; },
@@ -155,4 +163,6 @@
       return () => heard.delete(fn);
     },
   }));
+  // Its name before: apps written with it still run.
+  fixed("otto", window.taloplex);
 })();

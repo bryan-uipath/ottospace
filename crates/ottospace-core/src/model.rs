@@ -1845,7 +1845,7 @@ pub enum Action {
     HostDo {
         ask: crate::hosts::Ask,
     },
-    /// The user's Sign in to Claude… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
+    /// The user's Sign in to Claude…, Codex… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
     HostSignIn {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
@@ -1882,11 +1882,11 @@ pub enum Action {
     HostOffers {
         remotes: Vec<crate::clone::Remote>,
     },
-    /// Whether Claude, and its `gh`, are signed in there; `None`: it could not be asked. The shell's alone.
+    /// Whether each runner, and its `gh`, are signed in there; a runner `None`: not installed; not in it, or no `gh`: not said. The shell's alone.
     HostSigned {
         host: crate::hosts::HostId,
         ask: u64,
-        claude: Option<bool>,
+        runners: std::collections::BTreeMap<RunnerId, Option<bool>>,
         github: Option<crate::hosts::Gh>,
     },
     /// Machine `host`'s variables opened, or changed. The user's alone.
@@ -2090,7 +2090,7 @@ pub enum Action {
         name: Option<String>,
     },
     /// File the line as a task and close the box. A line with no title files nothing.
-    /// `open`: show the new task's tabs at once ("add and start").
+    /// `open`: show the new task's tabs at once ("add and start"). The user's own (⌘↵) waits for no room.
     ComposeSubmit {
         open: bool,
     },
@@ -2887,6 +2887,36 @@ pub enum Action {
     StackFetched {
         root: String,
         why: Option<stack_fetch::Why>,
+    },
+    /// Update: the branch checked out at `root` moves forward to its pull request's commit. Only the user's.
+    StackUpdate {
+        root: String,
+    },
+    /// How the checkout at `root` stands to its pull request's commit `oid` (`Model::own_asks`). The shell's alone.
+    OwnSeen {
+        root: String,
+        oid: String,
+        how: stack_update::Own,
+    },
+    /// `Effect::StackUpdate` ended: how many commits came, or why none. The shell's alone.
+    StackUpdated {
+        root: String,
+        came: Result<u32, stack_fetch::Why>,
+        /// What git said where it failed; else empty.
+        words: String,
+    },
+    /// Git's words under a failed Update at `root` open, or fold.
+    StackUpdateWhy {
+        root: String,
+    },
+    /// ↻ in the Code view: the open pull requests of the checkout at `root`'s repository, read again now. Only the user's.
+    PrsRefresh {
+        root: String,
+    },
+    /// `Effect::PrsRefresh` ended; `why` it failed, in words of ours. The shell's alone.
+    PrsRefreshed {
+        repo: String,
+        why: Option<&'static str>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
@@ -3758,6 +3788,16 @@ pub enum Action {
     FactoryStep {
         pane: PaneId,
         step: crate::factory_city::Step,
+    },
+    /// Factory `file`'s log as read (`factory_log`), or why it cannot be used. The shell's alone.
+    SetFactoryLog {
+        file: String,
+        log: Result<Vec<crate::factory_log::Entry>, String>,
+    },
+    /// `Effect::FactoryLog` is on disk: only now is it so. The shell's alone.
+    FactoryLogged {
+        file: String,
+        entry: crate::factory_log::Entry,
     },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
@@ -5214,6 +5254,8 @@ impl Action {
             | Action::SetRoutines { .. }
             | Action::SetRoutineNotes { .. }
             | Action::SetFactories { .. }
+            | Action::SetFactoryLog { .. }
+            | Action::FactoryLogged { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -5393,6 +5435,12 @@ impl Action {
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
+            | Action::StackUpdate { .. }
+            | Action::OwnSeen { .. }
+            | Action::StackUpdated { .. }
+            | Action::StackUpdateWhy { .. }
+            | Action::PrsRefresh { .. }
+            | Action::PrsRefreshed { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
@@ -5507,8 +5555,8 @@ impl Action {
             Action::FactoryStep { .. } => Some(Feature::Factories),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
-            // One's end is heard with the flag off too.
-            Action::ConfigTs(config_ts::Step::Called { .. }) => None,
+            // One's end is heard with the flag off too, and what the app's own file has, read once.
+            Action::ConfigTs(config_ts::Step::Called { .. } | config_ts::Step::BuiltIn { .. }) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
@@ -5726,6 +5774,12 @@ impl Action {
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
+            | Action::StackUpdate { .. }
+            | Action::OwnSeen { .. }
+            | Action::StackUpdated { .. }
+            | Action::StackUpdateWhy { .. }
+            | Action::PrsRefresh { .. }
+            | Action::PrsRefreshed { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
@@ -6151,6 +6205,8 @@ impl Action {
             | Action::SetTodos { .. }
             | Action::SetRoutines { .. }
             | Action::SetFactories { .. }
+            | Action::SetFactoryLog { .. }
+            | Action::FactoryLogged { .. }
             | Action::SetApplets { .. }
             | Action::SetSkills { .. }
             | Action::SetHistory { .. }
@@ -6373,7 +6429,7 @@ pub enum Effect {
     HostConnect {
         host: crate::hosts::Host,
     },
-    /// The user's Sign in to Claude… or GitHub…: `pane`'s terminal runs the worker's `login claude`, or
+    /// The user's Sign in to Claude…, Codex… or GitHub…: `pane`'s terminal runs the worker's `login`, or
     /// `gh auth login`, there, not a shell. In one step with the pane's `Opened`, as `EditFile`.
     HostSignIn {
         pane: PaneId,
@@ -6562,6 +6618,12 @@ pub enum Effect {
     LanguagePlace {
         file: String,
     },
+    /// Read `file` as it is now, and find row `row` of a diff in it (`language::Step::Read`).
+    LanguageRead {
+        read: u64,
+        file: String,
+        row: Option<(PaneId, u32)>,
+    },
     /// The user turned `config.ts` on: keep its text, if the file still is that of `hash`.
     ConfigTsOn {
         hash: String,
@@ -6572,9 +6634,9 @@ pub enum Effect {
     ConfigTsRun {
         hash: String,
     },
-    /// Run its command `title`, as the user chose it (`config_ts::Step::Called`).
+    /// Run its command `title`, as the user chose it (`config_ts::Step::Called`). No `hash`: one of `config.builtins.ts`.
     ConfigTsCall {
-        hash: String,
+        hash: Option<String>,
         title: String,
     },
     /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
@@ -6587,7 +6649,8 @@ pub enum Effect {
     SaveLanguageRepo {
         repo: String,
     },
-    /// Ask `repo`'s server, once it is ready, `want` of `byte` of `file` (`language::Step::Answer`, `Found`, `Offered`).
+    /// Ask `repo`'s server, once it is ready, `want` of `byte` of `file` (`language::Step::Answer`, `Found`, `Offered`,
+    /// `Used`).
     LanguageAsk {
         ask: u64,
         want: language::Want,
@@ -6628,6 +6691,11 @@ pub enum Effect {
     PenStart,
     /// The user's "Attach a file" in the box's + menu: show the file panel.
     ComposeFiles,
+    /// Write `entry` at the end of factory `file`'s log and sync it, then say so (`Action::FactoryLogged`).
+    FactoryLog {
+        file: String,
+        entry: crate::factory_log::Entry,
+    },
     /// The Projects order or an open time changed: write `projects.json` (`projects::Kept`).
     SaveProjects {
         kept: crate::projects::Kept,
@@ -6777,6 +6845,18 @@ pub enum Effect {
         root: String,
         stack: stack_fetch::Stack,
         keep: Option<Vec<String>>,
+    },
+    /// Move `branch`, checked out at `root`, forward to `oid`, the commit of its pull request's branch `head`; fetched
+    /// first if it is not here: `Action::StackUpdated`.
+    StackUpdate {
+        root: String,
+        branch: String,
+        oid: String,
+        head: String,
+    },
+    /// Read `repo`'s open pull requests now, however lately they were: `Action::PrsRefreshed`.
+    PrsRefresh {
+        repo: String,
     },
     /// Post `submission` to GitHub as one review under the user's account: `Action::ReviewPosted`.
     /// `left`: ours GitHub may hold from before, settled first.
@@ -7302,8 +7382,11 @@ pub enum Effect {
     },
     /// Start Fresh: remove `layout.json`, and write none this run.
     ForgetLayout,
-    /// Review Changes opened the code view: its window takes the keyboard, its files' row in sight.
+    /// The code view opened, by Review Changes or back from a definition: its window takes the keyboard, its files' row in
+    /// sight.
     CodeKeys,
+    /// A definition asked in the code view on another display opened in a pane: ottospace's window takes the keyboard.
+    PanesKeys,
     /// Read the Repos list again (`SetRepos`): an agent moved into a folder it does not hold yet.
     ReadRepos,
     /// Show a workbook's saved history in terminal `pane`, just opened (`Opened`), above its
@@ -7569,6 +7652,7 @@ mod space_history;
 pub mod spaces;
 pub mod stack;
 pub mod stack_fetch;
+pub mod stack_update;
 pub mod stacks;
 pub mod start_picks;
 mod start_there;
@@ -7702,6 +7786,9 @@ pub struct Model {
     /// Never in the state: they are the user's words.
     #[serde(skip)]
     config_ts_calls: Vec<String>,
+    /// What `config.builtins.ts` registered. Ask `config_ts_built_in()`.
+    #[serde(skip)]
+    config_ts_built_in: Vec<String>,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8421,6 +8508,9 @@ pub struct Model {
     /// The action being run is the user's own. False between actions.
     #[serde(skip)]
     pub(crate) by_user: bool,
+    /// The action being run is the box's ⌘↵: its task starts over the limit (`hold_for_room`).
+    #[serde(skip)]
+    start_past_limit: bool,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -8503,6 +8593,20 @@ pub struct Model {
     pub(crate) stacks_held: std::collections::BTreeMap<String, stack_fetch::Held>,
     #[serde(skip)]
     pub(crate) stacks_fetching: std::collections::BTreeSet<String>,
+    /// How each checkout stands to its pull request's commit, as last checked; and those being updated, each its number.
+    #[serde(skip)]
+    pub(crate) owns: std::collections::BTreeMap<String, (String, stack_update::Own)>,
+    #[serde(skip)]
+    pub(crate) owns_updating: std::collections::BTreeMap<String, u32>,
+    /// Those whose last Update moved nothing: to which commit, and why.
+    #[serde(skip)]
+    pub(crate) owns_failed: std::collections::BTreeMap<String, stack_update::Failure>,
+    /// The repositories the user's ↻ is reading again.
+    #[serde(skip)]
+    pub(crate) prs_refreshing: std::collections::BTreeSet<String>,
+    /// Those whose last ↻ failed, and why, till they are read.
+    #[serde(skip)]
+    pub(crate) prs_unread: std::collections::BTreeMap<String, &'static str>,
     /// The changed files the user ticked, in review lists and the Changes section.
     #[serde(skip)]
     pub done: std::collections::BTreeSet<crate::changes::Done>,
@@ -8724,6 +8828,7 @@ impl Default for Model {
             language: language::Language::default(),
             config_ts: Default::default(),
             config_ts_calls: Vec::new(),
+            config_ts_built_in: Vec::new(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -8956,6 +9061,7 @@ impl Default for Model {
             session_permissions: Vec::new(),
             ending: Vec::new(),
             by_user: false,
+            start_past_limit: false,
             divider: None,
             reorder: None,
             next_id: 0,
@@ -8998,6 +9104,11 @@ impl Default for Model {
             picks: Default::default(),
             stacks_held: Default::default(),
             stacks_fetching: Default::default(),
+            owns: Default::default(),
+            owns_updating: Default::default(),
+            owns_failed: Default::default(),
+            prs_refreshing: Default::default(),
+            prs_unread: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
@@ -9909,6 +10020,18 @@ impl Model {
             {
                 Some(design::USERS_ALONE)
             }
+            Action::FieldEdit { .. }
+            | Action::MarkSubmit
+            | Action::MarkType { .. }
+            | Action::MarkBackspace
+            | Action::MarkCancel
+            | Action::MarkLeave
+            | Action::MarkPrefix
+            | Action::MarkEdit { .. }
+                if matches!(self.mark_input, Some(MarkInput::Packet { .. })) =>
+            {
+                Some(crate::factory_log::USERS_ALONE)
+            }
             Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
             Action::SetPrThreads { .. } | Action::PrThreadsPlaced { .. } if origin == Origin::Socket => {
                 Some(pr_comments::SHELLS_ALONE)
@@ -9921,6 +10044,12 @@ impl Model {
             }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
             Action::StackFetch { .. } if origin != Origin::User => Some(stack_fetch::USERS_ALONE),
+            Action::PrsRefresh { .. } if origin != Origin::User => Some(stack_fetch::REFRESH_USERS),
+            Action::StackUpdate { .. } if origin != Origin::User => Some(stack_update::USERS_ALONE),
+            Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
+                Some(stack_fetch::SHELLS_ALONE)
+            }
+            Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
             Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
             }
@@ -10588,7 +10717,8 @@ impl Model {
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
             typing: origin != Origin::User
                 && (self.chat_keys() || self.composing() || self.code_here())
-                && !matches!(&sent.action, Action::AppletMade { make, .. } if self.applet_asks(make)),
+                && !matches!(&sent.action, Action::AppletMade { make, .. } if self.applet_asks(make))
+                && !self.code_leads(&sent.action),
         };
         // A count of keys is no input: it ends no mode and changes nothing on show.
         if let Some(uses) = self.key_use_step(&sent) {
@@ -10723,6 +10853,7 @@ impl Model {
             self.rename_over_talk = None;
         }
         self.settle_web_address();
+        self.settle_packet();
         self.settle_name();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
@@ -10908,6 +11039,10 @@ impl Model {
                             ..
                         }
                 ));
+        // Moving the city, or another packet, leaves the one typed.
+        let own_mark = own_mark
+            || (matches!(self.mark_input, Some(MarkInput::Packet { .. }))
+                && matches!(action, Action::FactoryStep { .. } | Action::FactoryLogged { .. }));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.
@@ -10954,7 +11089,8 @@ impl Model {
         // "Add and start" from anyone but the user adds the task and leaves the tabs on show
         // alone while a box or a mode holds the keyboard: the view must not change under what
         // the user is doing. Not a refusal: the task is filed all the same.
-        // ↵ with no row to take is "add and start".
+        // ↵ with no row to take is "add and start". Read first: ⌘↵ alone passes the limit, ↵ waits in line.
+        let past_limit = user && matches!(action, Action::ComposeSubmit { open: true });
         let action = if matches!(action, Action::ComposeThere) { self.there_or_enter() } else { action };
         let action = match action {
             // In the quick box ↵ files a note: nothing starts.
@@ -11132,8 +11268,9 @@ impl Model {
             draft.typing = false;
         }
         self.by_user = user;
+        self.start_past_limit = past_limit;
         // While the user types in the drawer, no one else moves what their keys go to.
-        let typing = !user && (self.chat_keys() || self.composing());
+        let typing = !user && (self.chat_keys() || self.composing()) && !self.code_leads(&action);
         let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone(), self.city_card));
         // A task's first start that failed with nothing written shows Not running, no composer (#1016):
         // the keyboard leaves the conversation, whatever kept it through this step.
@@ -11211,6 +11348,7 @@ impl Model {
             talk.keys = false;
         }
         self.by_user = false;
+        self.start_past_limit = false;
         self.settle_capture(&mut effects);
         // Nor is there one to offer once it is taken back, or an agent's report made it stale.
         // The offer to put a mark back goes with the mark it would put back.
@@ -11447,6 +11585,7 @@ impl Model {
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
+                self.prs_unread.remove(&repo);
                 if !branches.is_empty() {
                     self.prs.push((repo, prs, branches));
                 }
@@ -11675,6 +11814,7 @@ impl Model {
                 self.resume_agents(effects);
                 self.forget_home_busy(now);
                 self.tasks.tick(now);
+                self.uses_rest(now, effects);
                 self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
@@ -12034,7 +12174,7 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                    | "name",
+                    | "name" | "packet",
                 ) => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
@@ -12939,9 +13079,10 @@ impl Model {
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
                 let own = self.config_ts_commands().to_vec();
+                let built_in = self.config_ts_built_in().iter().filter(|title| !own.contains(title)).cloned().collect();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own });
+                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own, built_in });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -13022,7 +13163,11 @@ impl Model {
                     }
                     Some(commands::Row::Own(title)) => {
                         self.palette_closed(effects);
-                        self.config_ts_call(title, effects)
+                        self.config_ts_call(title, false, effects)
+                    }
+                    Some(commands::Row::BuiltIn(title)) => {
+                        self.palette_closed(effects);
+                        self.config_ts_call(title, true, effects)
                     }
                     // Nothing there: it stays open, so the query can be fixed.
                     None => self.palette = Some(palette),
@@ -13541,6 +13686,12 @@ impl Model {
                 self.stack_seen(root, stack, missing, refs, behind, effects)
             }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
+            Action::StackUpdate { root } => self.stack_update(root, effects),
+            Action::OwnSeen { root, oid, how } => self.own_seen(root, oid, how),
+            Action::StackUpdated { root, came, words } => self.stack_updated(&root, came, &words, effects),
+            Action::StackUpdateWhy { root } => self.own_words_fold(&root),
+            Action::PrsRefresh { root } => self.prs_refresh(&root, effects),
+            Action::PrsRefreshed { repo, why } => self.prs_refreshed(&repo, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -14155,8 +14306,9 @@ impl Model {
                 // A read may reorder rows: list mode stays on its factory; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
+                let first = self.factories.listed.is_empty();
                 self.factories.set(on, listed);
-                self.factories_read();
+                self.factories_read(first);
                 self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());
@@ -14166,6 +14318,11 @@ impl Model {
                 }
             }
             Action::FactoryStep { pane, step } => self.factory_step(pane, step, effects),
+            Action::SetFactoryLog { file, log } => {
+                let log = log.and_then(|entries| crate::factory_log::State::replay(&entries));
+                self.factories.logs.insert(file, log);
+            }
+            Action::FactoryLogged { file, entry } => self.factory_logged(&file, &entry),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
@@ -15305,7 +15462,8 @@ impl Model {
                 let task = subject.task().and_then(|id| self.tasks.get(id));
                 let authoring =
                     task.and_then(|task| self.routine_authoring(task).or_else(|| self.agent_authoring(task))).is_some();
-                Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone()) })
+                let dev_repo = self.bug_repo.as_deref();
+                Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) })
             }
             _ => None,
         };
@@ -17712,9 +17870,16 @@ impl Model {
             None if waiting => Some("waiting on a background task".to_string()),
             None => live,
         };
+        // Its machine's link is down: that, never the call it last heard of. The row names the machine.
+        let away = self.away_worker(&subject).filter(|_| running);
+        let (live, thinking) = match away {
+            Some(worker) => (Some(worker.state_text(now)), None),
+            None => (live, thinking),
+        };
         // As the drawer's while a native turn runs: still while a card waits.
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
-        let shimmer = running && sweeps && !waiting && nap.is_none() && (live.is_some() || thinking.is_some());
+        let still = waiting || nap.is_some() || away.is_some();
+        let shimmer = running && sweeps && !still && (live.is_some() || thinking.is_some());
         // Its pull request says more than an age: `#877 ✓` in place of `6h`, beside `wakes in 12m`.
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);
@@ -18440,6 +18605,7 @@ impl Model {
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
             Some(MarkInput::Name { text }) => return Some(("name", text)),
+            Some(MarkInput::Packet { text, .. }) => return Some(("packet", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -18503,6 +18669,10 @@ impl Model {
                 Some(MarkInput::Name { text }) => Some(text),
                 _ => None,
             },
+            "packet" => match &self.mark_input {
+                Some(MarkInput::Packet { text, .. }) => Some(text),
+                _ => None,
+            },
             "comment" => match &self.mark_input {
                 Some(MarkInput::Comment { text, .. }) => Some(text),
                 _ => None,
@@ -18534,6 +18704,7 @@ impl Model {
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Name { .. })) => "name",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Packet { .. })) => "packet",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -20489,6 +20660,12 @@ mod tests {
         Action::StackFetch { .. },
         Action::StackSeen { .. },
         Action::StackFetched { .. },
+        Action::StackUpdate { .. },
+        Action::OwnSeen { .. },
+        Action::StackUpdated { .. },
+        Action::StackUpdateWhy { .. },
+        Action::PrsRefresh { .. },
+        Action::PrsRefreshed { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
         Action::SetPrThreads { .. },
@@ -20593,6 +20770,8 @@ mod tests {
         Action::SetTodos { .. },
         Action::SetRoutines { .. },
         Action::SetFactories { .. },
+        Action::SetFactoryLog { .. },
+        Action::FactoryLogged { .. },
         Action::SetApplets { .. },
         Action::SetSkills { .. },
         Action::SetHistory { .. },
@@ -21314,6 +21493,12 @@ mod tests {
                 behind: Vec::new(),
             },
             Action::StackFetched { root: text(), why: None },
+            Action::StackUpdate { root: text() },
+            Action::OwnSeen { root: text(), oid: text(), how: stack_update::Own::Has },
+            Action::StackUpdated { root: text(), came: Ok(1), words: text() },
+            Action::StackUpdateWhy { root: text() },
+            Action::PrsRefresh { root: text() },
+            Action::PrsRefreshed { repo: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -21452,6 +21637,11 @@ mod tests {
             Action::SetTodos { note: None, listed: Vec::new() },
             Action::SetRoutines { dir: Some("/r".into()), listed: Vec::new(), broken: Vec::new() },
             Action::SetFactories { on: true, listed: Vec::new() },
+            Action::SetFactoryLog { file: "/f/a.yml".into(), log: Ok(Vec::new()) },
+            Action::FactoryLogged {
+                file: "/f/a.yml".into(),
+                entry: crate::factory_log::State::default().add("todo", "a", 1).unwrap(),
+            },
             Action::SetApplets { on: true, listed: Vec::new() },
             Action::SetSkills { on: true, dir: None, listed: Vec::new() },
             Action::SetHistory { on: true, listed: Vec::new() },
@@ -21543,7 +21733,7 @@ mod tests {
             Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
-            Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
+            Action::HostSigned { host: host.clone(), ask: 1, runners: Default::default(), github: None },
             Action::HostSignCode { pane: 1, code: Some(text()) },
             Action::HostSignHelp { copy: true },
             Action::HostVars { host: host.clone(), does: crate::hosts::VarsDo::Remove(text()) },
@@ -23094,6 +23284,12 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::PrsRefresh { .. } => Some(stack_fetch::REFRESH_USERS),
+                    Action::StackUpdate { .. } => Some(stack_update::USERS_ALONE),
+                    Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
+                    Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
@@ -34840,6 +35036,12 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::PrsRefresh { .. } => Some(stack_fetch::REFRESH_USERS),
+                    Action::StackUpdate { .. } => Some(stack_update::USERS_ALONE),
+                    Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
+                    Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }

@@ -664,6 +664,14 @@ fn lines_of(path: &str, shows: Shows, text: String, keep: bool) -> Loaded {
     }
 }
 
+/// The text of the file at `path`, as a viewer would read it.
+pub(crate) fn text_of(path: &str) -> Option<String> {
+    match read_file(Path::new(path), Shows::Code) {
+        (_, Some(Loaded::Text(text))) => Some(text),
+        _ => None,
+    }
+}
+
 /// The file at `path`: opened without waiting (a pipe would), then judged by what was opened, so
 /// a link swapped meanwhile is judged as what it now is. Only a regular file of at most
 /// `MAX_BYTES` is read.
@@ -1794,8 +1802,10 @@ impl Workspace {
             self.diff_again(id);
             cx.notify();
         }
+        // Under the Curtain nothing is seen, though macOS may call the window visible (`Model::keeps_behind`).
         // SAFETY: GPUI's own view, on the main thread.
-        let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
+        let visible = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
+        let seen = visible && self.model.curtain.is_none();
         let rail_seen = self.rail_diff_seen(cx).unwrap_or(seen);
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let mut drawn = self.model.drawn_panes();
@@ -2232,7 +2242,7 @@ impl Workspace {
         let caret = self.model.keyboard_viewer().filter(|id| self.model.viewer_mode(*id).is_some());
         let searches = caret.is_some_and(|id| self.model.viewer_search(id).is_some());
         let named = searches.then(|| crate::editing::edit_name(event).or_else(|| alt_typed(event))).flatten();
-        let named = named.or_else(|| caret.and_then(|_| arrow_name(event)));
+        let named = named.or_else(|| caret.and_then(|_| arrow_name(event).or_else(|| language_key(event))));
         // ⌘S on a Preview's unsaved text.
         let named = named.or_else(|| crate::editing::edit_name(event).filter(|key| key == "cmd-s"));
         let Some(key) = named.or_else(|| wrap_key(event, false)).or_else(|| key_name(event)) else { return false };
@@ -2297,11 +2307,20 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The line of its file, from 0, that row `row` of diff `id` is; none: a line removed, or no line.
+    pub(crate) fn diff_line(&self, id: PaneId, row: u32) -> Option<u32> {
+        page_line(&self.viewers.get(&id)?.body, row, false)?.checked_sub(1)
+    }
+
     /// ⌘-click in viewer `id`: to where that word is defined, if a server may be asked.
     fn definition_click(&mut self, id: PaneId, line: usize, column: u32, window: &Window, cx: &mut Context<Self>) {
         if self.model.language_reads(id) {
             // The pane's own click focuses it after this one's: too late to ask there.
             self.dispatch(Action::Focus { pane: id }, self.input, window, cx);
+            if id == ottospace_core::model::rail_review::RAIL {
+                // Its window takes it at the next tick: too late too.
+                self.rail_keys_told(true, window, cx);
+            }
             self.viewer_point(id, line, column, Pointer::Down { clicks: 1, shift: false }, window, cx);
             self.viewer_point(id, line, column, Pointer::Up, window, cx);
             let step = ottospace_core::model::language::Step::Definition;
@@ -2606,7 +2625,9 @@ impl Workspace {
                             let rides = insets.shift(motion.line.get());
                             let visual = this.model.viewer_visual(id);
                             let lit = (caret.as_ref().zip(this.model.viewer_buffer(id))).map(|(c, b)| {
-                                let lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
+                                let mut lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
+                                let uses = this.model.language_uses(id, at, Some(at as u32));
+                                lit.uses = uses_on(uses, from_line, row.len());
                                 (lit, Rc::<str>::from(line.as_str()))
                             });
                             // The other cursors on it.
@@ -2866,6 +2887,7 @@ impl Workspace {
         let main = if several { theme::TEXT } else { theme::PRIMARY };
         let ticks = if several { self.model.cursor_ticks(id) } else { Vec::new() };
         let hovers = self.model.language_hover().is_some_and(|hover| hover.pane == id);
+        let hovers = hovers && self.model.language_shown().is_some();
         let shift = self.insets_drawn(id).shift(view.motion.line.get());
         let list = view.handle();
         let foot = if self.model.viewer_foot(id) { FOOT_TOP } else { 0. };
@@ -3786,6 +3808,8 @@ struct Lit {
     block_end: Option<usize>,
     /// Vim's Visual selection on the row (`editor.vim`), drawn in place of the caret's.
     visual: Option<Visual>,
+    /// The uses on it of the word the caret rests on (`language`).
+    uses: Vec<std::ops::Range<usize>>,
 }
 
 impl Lit {
@@ -3835,7 +3859,14 @@ fn lit_row(
             let (selected, broken) = on(sel);
             Visual { selected, broken, lines: *lines }
         }),
+        uses: Vec::new(),
     }
+}
+
+/// Those of a line's `uses` that reach a row of it, `len` bytes from `from`: in the row's bytes.
+fn uses_on(uses: &[std::ops::Range<usize>], from: usize, len: usize) -> Vec<std::ops::Range<usize>> {
+    let on = uses.iter().map(|at| at.start.saturating_sub(from)..at.end.saturating_sub(from).min(len));
+    on.filter(|at| at.start < at.end).collect()
 }
 
 impl FileView {
@@ -3912,6 +3943,11 @@ fn lit_canvas(
                 m.x.set(laid);
                 m.remeasure.set(true);
             }
+        }
+        for (from, to) in lit.uses.iter().filter_map(|at| x(at.start).zip(x(at.end))) {
+            let used = Bounds::from_corners(point(from, row.top() + px(1.)), point(to, row.bottom() - px(1.)));
+            let colour = gpui::Hsla::from(rgb(theme::TEXT)).opacity(0.14);
+            window.paint_quad(gpui::fill(used, colour).corner_radii(px(2.)));
         }
         // Visual mode's selection (`editor.vim`): still while the caret glides.
         if let Some(visual) = &lit.visual {
@@ -4964,7 +5000,9 @@ impl DiffCaret {
         let goes_on = row.end < buffer.line_start(at) + buffer.line(at).len();
         // Lines picked are lit by `RowNotes`, whole.
         let visual = model.viewer_visual(id).map(|(picked, lines)| (if lines { 0..0 } else { picked }, lines));
-        let lit = lit_row(buffer, caret, row, goes_on, visual.as_ref());
+        let mut lit = lit_row(buffer, caret, row.clone(), goes_on, visual.as_ref());
+        let line = this.read(cx).diff_line(id, at as u32);
+        lit.uses = uses_on(model.language_uses(id, at, line), row.start - buffer.line_start(at), row.len());
         let y = (insets.insets.shown(at as u32) + part) as f32 * LINE + insets.shift(at as u32);
         let rides = insets.shift(self.motion.line.get());
         let focused = model.keyboard_viewer() == Some(id);
@@ -4993,9 +5031,12 @@ impl DiffCaret {
         };
         let left = gpui::MouseButton::Left;
         let (press, drag, up, out) = (send.clone(), send.clone(), send.clone(), send);
-        let along = column.clone();
+        let (along, asks) = (column.clone(), self.workspace.clone());
         row.on_mouse_down(left, move |e, window, cx| {
-            if !e.modifiers.platform && !e.modifiers.alt {
+            if e.modifiers.platform {
+                let on = column(e.position, false);
+                let _ = asks.update(cx, |this, cx| this.definition_click(id, at, on, window, cx));
+            } else if !e.modifiers.alt {
                 let clicks = e.click_count.clamp(1, 3) as u8;
                 press(column(e.position, clicks == 1), Pointer::Down { clicks, shift: e.modifiers.shift }, window, cx);
             }

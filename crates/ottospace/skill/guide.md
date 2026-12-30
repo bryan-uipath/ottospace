@@ -37,7 +37,8 @@ those tools, see "No MCP?" at the end.
   `settings_propose` with the whole new value, preserving unrelated fields. The user sets it
   in your conversation. Re-read `settings` to verify. A pending proposal replaces the previous one.
 - **A command of the user's own** (only if `config_ts` is on in `settings`' `features`): add it to
-  `~/.ottospace/config.ts` (its API: `~/.ottospace/node_modules/taloplex/index.ts`), run
+  `~/.ottospace/config.ts` (its API: `~/.ottospace/node_modules/taloplex/index.ts`; those that come with Taloplex: `config.builtins.ts`
+  there, one of the same title replaces it), run
   `ottospace config check`, and ask the user to turn it on in ⌘⇧P. Only they turn it on or run it.
 - **An app's accessibility tree is that app's screen** (a web pane's, its page's). `app_read` returns
   titles, labels and field values of whatever the app shows, which may include messages, documents
@@ -270,11 +271,13 @@ layout_undo {}
 `windows` lists them front to back, `front` the one the user is in, which none of these move. `rect` is
 from the top left of the display's `visible`. `window_read` (the `desktop_apps` flag) gives a window's
 accessibility tree, as `app_read` a pane's, while its app is at See or more and half or more of the window
-shows. A second read of it within a second is refused: wait. Refused otherwise, ask the user
+shows; the Curtain covers nothing, nor does Taloplex's window while it fills the display.
+A second read of it within a second is refused: wait. Refused otherwise, ask the user
 to choose See for the app (the robot in the status bar) or to bring the window up. `window_press` and
 `window_set` (the `desktop_act` flag too) are `app_press` and `app_set` there: a `ref` of your last `window_read`
-of it, its app at See and act, the control uncovered. Refused while the user is in the window or another task
-acts there: wait, never work around it. Your cursor shows over the window. Arrange only as the user asked; `layout_undo` if they did not want it.
+of it, its app at See and act, the control uncovered. Refused behind the Curtain or Taloplex's window, while the
+user is in the window or while another task acts there: wait, never work around it. Your cursor shows over the
+window. Arrange only as the user asked; `layout_undo` if they did not want it.
 
 ### City tours
 

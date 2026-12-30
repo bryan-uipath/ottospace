@@ -105,8 +105,31 @@ never a timer, an agent or a client.
 - The next fetch removes the refs of commits no open pull request is at, so git can drop their objects.
 - It uses the user's git sign-in.
 
+**↻** in the Code view, after the pull request and its checks (`Action::PrsRefresh`, the user's alone; not in the strip: there
+it would fold one more of the stack away) reads the repository's open pull requests now, not at
+the next 5 minutes. One read at a time. Failed, it says why and the strip stays as it was.
+
 A diff's base is then ours while it is here, before `origin/<branch>`, so it is GitHub's; the root's only until the
 user's own fetch passes it.
+
+## Update
+
+Built (`model/stack_update.rs`, the shell's `stack_fetch.rs`). A checkout behind its own pull request says so over
+its files; Fetch stack alone would bring the commits while the diff still shows the checkout's older ones.
+
+- The user's press alone, and only where nothing could be lost: tracked files clean, the checkout under GitHub's commit,
+  no agent at work there. Otherwise the line says what is in the way, with no button.
+- Checked again just before: the branch, its files, what each side has. Then `git merge --ff-only --no-overwrite-ignore`,
+  hooks off. Git writes files before it moves the branch: stopped between (LFS could not download, a lock), the line
+  says files changed and to see `git status`. Nothing is put back: that could lose what was written there since.
+- Not where the repository's own config names a program (a filter, LFS's own, a signature's verifier, an upload-pack): `git pull` in a terminal runs those, not
+  ottospace. The user's own (LFS) do run. Nor for a fork's pull request.
+- `origin/<branch>` moves forward with it: the user's branch has those commits, so their `--force-with-lease` stays
+  honest, and `git status` does not call it ahead.
+- Rebased, amended or dropped here since it was pushed (the branch's reflog has GitHub's commit): nothing new there, so no line.
+- Two lines: what is so, and under it, muted, what it means or what to do. Failed, the second opens git's own words in
+  place. They may hold a path: drawn alone, never in the state.
+- It never rebases or merges a pull request on another.
 
 ## Pull requests, each shippable
 

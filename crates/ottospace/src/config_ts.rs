@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use gpui::{Context, Window};
+use ottospace_core::applets::API;
 use ottospace_core::features::Feature;
 use ottospace_core::model::config_ts::{Step, counted};
 use ottospace_core::{Action, Effect, Origin};
@@ -23,12 +24,14 @@ use crate::{Workspace, child, config};
 const FILE: &str = "config.ts";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
+/// The commands that come with Taloplex: its own code, so nobody turns it on.
+pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.builtins.ts");
 /// The most read of what a run prints.
 const MAX_SAID: u64 = 1 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The most a command may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
-const NO_BUN: &str = "bun is not installed (https://bun.sh)";
+const NO_BUN: &str = "this build of Taloplex carries no bun, and none is installed (https://bun.sh)";
 
 type Stamps = (Option<Stamp>, Option<Stamp>);
 
@@ -36,6 +39,8 @@ pub(crate) struct ConfigTs {
     /// The file and the text turned on at the last look, and as last read into the core.
     looked: Stamps,
     pub(crate) read: Option<Stamps>,
+    /// `BUILT_INS` was given to run: once.
+    built_in: bool,
     ran: (Sender<Step>, Receiver<Step>),
     /// The runs that go on, to end with ottospace.
     runs: Vec<JoinHandle<()>>,
@@ -49,6 +54,7 @@ impl Default for ConfigTs {
         Self {
             looked: Default::default(),
             read: None,
+            built_in: false,
             ran: channel(),
             runs: Vec::new(),
             quits: Default::default(),
@@ -93,23 +99,29 @@ fn turn_off(home: &Path) -> Result<(), String> {
         .map_err(|err| format!("config.ts could not be turned off: {err}"))
 }
 
-/// Puts `taloplex.ts` where an editor looks for what `config.ts` imports. Nothing runs it.
+/// Puts `taloplex.ts` where an editor looks for what `config.ts` imports, the types it shares with apps, and the
+/// built-in commands, to read and copy from. Nothing runs them.
 fn put_types(home: &Path) {
     let dir = home.join("node_modules/taloplex");
-    if std::fs::read_to_string(dir.join("index.ts")).ok().as_deref() != Some(TALOPLEX) {
-        let _ = config::write_private(&dir, "index.ts", TALOPLEX.as_bytes());
+    for (name, text) in [("index.ts", TALOPLEX), ("api.ts", API), ("config.builtins.ts", BUILT_INS)] {
+        if std::fs::read_to_string(dir.join(name)).ok().as_deref() != Some(text) {
+            let _ = config::write_private(&dir, name, text.as_bytes());
+        }
     }
 }
 
-/// bun; a test run uses only `OTTOSPACE_BUN`, never the user's.
-fn bun() -> Result<PathBuf, String> {
-    let found = match std::env::var_os("OTTOSPACE_E2E") {
-        Some(_) => {
-            std::env::var_os("OTTOSPACE_BUN").map(PathBuf::from).filter(|bun| bun.is_absolute() && bun.is_file())
-        }
-        None => child::installed("bun", &[Path::new(&config::user_home()).join(".bun/bin")]),
-    };
-    found.ok_or_else(|| NO_BUN.into())
+/// The app's own bun (`scripts/web-bundle`); a bare cargo build, which has none, uses the user's. A test run:
+/// `OTTOSPACE_BUN`, else the app's, never the user's.
+pub(crate) fn bun() -> Result<PathBuf, String> {
+    let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+    if let Some(bun) = std::env::var_os("OTTOSPACE_BUN").filter(|_| test) {
+        return Some(PathBuf::from(bun)).filter(|bun| bun.is_absolute() && bun.is_file()).ok_or(NO_BUN.into());
+    }
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok();
+    // `ottospace.app/Contents/MacOS/ottospace`: beside `MacOS`.
+    let ours = exe.and_then(|exe| Some(exe.ancestors().nth(2)?.join("Helpers/bun"))).filter(|bun| bun.is_file());
+    let theirs = || child::installed("bun", &[Path::new(&config::user_home()).join(".bun/bin")]).filter(|_| !test);
+    ours.or_else(theirs).ok_or(NO_BUN.into())
 }
 
 /// A folder of one run's, gone on drop.
@@ -145,11 +157,18 @@ enum Said {
 /// Runs `text`, then its command `title` if one is named, for the titles it registers. `Err`: why not, e.g.
 /// "line 3: x is not defined". `quits`: the app's,
 /// which ends it with all it started; none by hand, where ⌃C must reach it.
-fn run(bun: &Path, text: &str, title: Option<&str>, quits: Option<&AtomicBool>) -> Result<Vec<String>, String> {
+pub(crate) fn run(
+    bun: &Path,
+    text: &str,
+    title: Option<&str>,
+    quits: Option<&AtomicBool>,
+) -> Result<Vec<String>, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
     let mut command = Command::new(bun);
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     command.args(["--no-install", "host.ts"]).args(title).current_dir(&dir.0).env("NO_COLOR", "1");
+    // Its full path, whatever the app was given: the run is in another folder.
+    command.envs(config::settings_dir().map(|home| ("OTTOSPACE_HOME", home)));
     let timeout = if title.is_some() { CALL_TIMEOUT } else { TIMEOUT };
     let said = match quits {
         Some(quits) => child::run_group(command, timeout, MAX_SAID, &|| quits.load(Relaxed)),
@@ -213,6 +232,11 @@ impl Workspace {
             return;
         }
         let Some(home) = config::settings_dir() else { return };
+        // Not in a test run with the app's bun: one of these sets the Mac's Dock.
+        let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
+        if stands_in && !std::mem::replace(&mut self.config_ts.built_in, true) {
+            self.run_config_ts(home.clone(), None, None);
+        }
         let now = (config::stamp(&home.join(FILE)), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
         let held = std::mem::replace(&mut self.config_ts.looked, now) == now;
@@ -231,7 +255,7 @@ impl Workspace {
         let done = match effect {
             Effect::ConfigTsOn { hash } => turn_on(&home, hash),
             Effect::ConfigTsOff => turn_off(&home),
-            Effect::ConfigTsRun { hash } => return self.run_config_ts(home, hash.clone(), None),
+            Effect::ConfigTsRun { hash } => return self.run_config_ts(home, Some(hash.clone()), None),
             Effect::ConfigTsCall { hash, title } => return self.run_config_ts(home, hash.clone(), Some(title.clone())),
             Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
             _ => return,
@@ -243,19 +267,23 @@ impl Workspace {
         }
     }
 
-    /// Runs the text turned on, off the main thread, if it still is that of `asked`: for what it registers, or for
-    /// its command `title`. A failure it said before is over.
-    fn run_config_ts(&mut self, home: PathBuf, asked: String, title: Option<String>) {
+    /// Runs the text turned on, off the main thread, if it still is that of `asked` (none: `BUILT_INS`): for what it
+    /// registers, or for its command `title`. A failure it said before is over.
+    fn run_config_ts(&mut self, home: PathBuf, asked: Option<String>, title: Option<String>) {
         self.config_ts.failed.retain(|(of, _)| *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
-            let kept = text(&on_dir(&home)).filter(|text| hash(text) == asked);
+            let kept = match &asked {
+                Some(asked) => text(&on_dir(&home)).filter(|text| hash(text) == *asked),
+                None => Some(BUILT_INS.into()),
+            };
             let kept = kept.ok_or_else(|| "its text is gone".to_string());
             let said = kept.and_then(|text| run(&bun()?, &text, title.as_deref(), Some(&quits)));
-            let _ = tx.send(match title {
-                Some(title) => Step::Called { title, said: said.map(drop) },
-                None => Step::Ran { hash: asked, said },
+            let _ = tx.send(match (title, asked) {
+                (Some(title), _) => Step::Called { title, said: said.map(drop) },
+                (None, Some(hash)) => Step::Ran { hash, said },
+                (None, None) => Step::BuiltIn { said },
             });
             ottospace_mac::wake::post();
         }));
@@ -325,7 +353,12 @@ mod tests {
         let twice = format!("{import}command(\"A\", () => {{}});\ncommand(\"A\", () => {{}});");
         assert_eq!(said(&twice), Err("line 3: command \"A\" is there twice".into()));
         assert!(said("const a = ;").is_err_and(|why| why.starts_with("line 1: ")));
-        assert_eq!(said("import x from \"./x\";\nx();"), Err("Cannot find module './x' from 'config.ts'".into()));
+        // The rest is each bun's own words; the folder it ran in is never among them.
+        let missing = said("import x from \"./x\";\nx();").unwrap_err();
+        assert!(
+            missing.starts_with("Cannot find module './x' ") && !missing.contains("ottospace-config-"),
+            "{missing}"
+        );
         assert!(said("import x from \"left-pad\";\nx();").is_err_and(|why| why.contains("left-pad")));
         assert_eq!(said("process.exit(0)"), Err("it ended before it was done".into()));
         // A command: run alone, from the home folder, its failure at the line that asked.
@@ -341,16 +374,23 @@ command(\"Fail\", async () => {{ await shell.cmd(\"echo no >&2; exit 2\"); }});
 command(\"Slow\", async () => {{ await shell.cmd(\"sleep 30\", {{ timeout: 0.2 }}); }});
 command(\"Loud\", () => {{ for (let i = 0; i < 40; i++) console.log(\"x\".repeat(100000)); }});
 command(\"Left\", () => shell.cmd(\"kill -9 $$\"));
-command(\"Alone\", () => {{ shell.cmd(\"exit 4\"); }});"
+command(\"Alone\", () => {{ shell.cmd(\"exit 4\"); }});
+command(\"Codes\", async () => {{
+  const code = (line) => shell.cmd(line).catch((failure) => failure.code);
+  const late = await shell.cmd(\"sleep 30\", {{ timeout: 0.2 }}).catch((failure) => failure);
+  await new Promise((next) => setTimeout(next, 200));
+  throw new Error([await code(\"exit 2\"), await code(\"kill -9 $$\"), await code(\"echo \\0\"), late.code].join());
+}});"
         );
         let call = |title: &str| run(&bun, &calls, Some(title), None).map(drop);
-        assert_eq!((said(&calls).map(|all| all.len()), std::fs::exists(&file).unwrap()), (Ok(6), false));
+        assert_eq!((said(&calls).map(|all| all.len()), std::fs::exists(&file).unwrap()), (Ok(7), false));
         assert_eq!(call("Write"), Ok(()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{} 3", config::user_home()));
         assert_eq!(call("Loud"), Ok(()), "more than is read");
         assert_eq!(call("Alone"), Err("line 10: `exit 4` ended with 4".into()), "nothing awaits it");
         assert_eq!(call("Fail"), Err("line 6: `echo no >&2; exit 2` ended with 2: no".into()));
         assert_eq!(call("Slow"), Err("line 7: `sleep 30` took longer than 0.2 seconds".into()));
+        assert_eq!(call("Codes"), Err("line 15: failed,failed,failed,timeout".into()));
         // `() => shell.cmd(…)` is a tail call: no line is known.
         assert!(call("Left").is_err_and(|why| why.starts_with("`kill -9 $$` did not run")));
         assert_eq!(call("Other"), Err("config.ts did not register it this time".into()));

@@ -7,7 +7,7 @@ use gpui::{
 };
 use ottospace_core::calendar::DayStep;
 use ottospace_core::commands::{
-    Command, FeatureChoice, OWN_ABOUT, OWN_GROUP, Palette, Row, TaskChoice, ThemeChoice, View,
+    BUILT_IN_ABOUT, Command, FeatureChoice, OWN_ABOUT, OWN_GROUP, Palette, Row, TaskChoice, ThemeChoice, View,
 };
 use ottospace_core::features::Stage;
 use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
@@ -376,10 +376,10 @@ impl Workspace {
             serde_json::json!({
                 "command": item.command,
                 // Their own command's title is the user's words.
-                "name": item.command.map(|_| item.name),
+                "name": (item.group != OWN_GROUP).then_some(&item.name),
                 "group": item.group,
                 "key": item.key,
-                "description": flag.map(|choice| choice.feature.description()).or(commands.then(|| about(item.command))),
+                "description": flag.map(|choice| choice.feature.description()).or(commands.then(|| about(&item))),
                 "stage": flag.map(|choice| choice.feature.stage().label()),
                 "on": flag.map(|choice| choice.on),
                 "rect": drawn("row", at),
@@ -445,7 +445,8 @@ impl Workspace {
                 Some(choice) => flag_row(row, i, choice),
                 // A command: what it does under its name, its group and its key each in a column.
                 None if commands => {
-                    let text = ui::two_lines(crate::cut_text(item.name), about(item.command)).flex_1();
+                    let about = about(&item);
+                    let text = ui::two_lines(crate::cut_text(item.name), about).flex_1();
                     let group = small().relative().w(px(64.)).child(item.group).child(note("group", i));
                     let key = small().w(px(56.)).text_right().children(item.key);
                     row.h_auto()
@@ -792,12 +793,16 @@ fn stage_icon(i: usize, stage: Stage) -> Option<gpui::Stateful<gpui::Div>> {
     Some(div().id(("stage", i)).relative().child(icon).child(note("stage", i)).tooltip(tip))
 }
 
-/// What is under a command's name; none: the user's own.
-fn about(command: Option<Command>) -> &'static str {
-    command.map_or(OWN_ABOUT, Command::description)
+/// What is under a command's name.
+fn about(item: &Item) -> &'static str {
+    match item.command {
+        Some(command) => command.description(),
+        None if item.group == OWN_GROUP => OWN_ABOUT,
+        None => BUILT_IN_ABOUT,
+    }
 }
 
-/// A palette row: its command (none: the user's own), group and name, its key, and the flag it turns while it lists flags.
+/// A palette row: its command (none: the user's own, or one of `config.builtins.ts`), group and name, its key, and the flag it turns while it lists flags.
 struct Item {
     command: Option<Command>,
     group: &'static str,
@@ -836,6 +841,7 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
     let command = |row: Row| match row {
         Row::Command(c) => item(Some(c), c.group().label(), c.name().to_string(), key_of(keymap, c), None),
         Row::Own(title) => item(None, OWN_GROUP, title, None, None),
+        Row::BuiltIn(title) => item(None, ottospace_core::commands::Group::App.label(), title, None, None),
     };
     palette.matches().into_iter().map(command).collect()
 }

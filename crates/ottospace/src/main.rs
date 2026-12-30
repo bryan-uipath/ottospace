@@ -128,6 +128,7 @@ mod evidence;
 mod explorer_pane;
 mod factories;
 mod factory_floor;
+mod factory_store;
 mod features;
 mod field;
 mod finish;
@@ -2136,6 +2137,7 @@ impl Workspace {
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
                     this.take_floors(cx);
+                    this.end_demos(window, cx);
                     this.city_card_glide(window, cx);
                     this.city_stop_go(window, cx);
                     this.read_status_usage(cx);
@@ -2316,6 +2318,7 @@ impl Workspace {
                         this.take_curtain_answers(window, cx);
                         this.sync_curtain_covers(cx);
                         this.sync_curtain_guard(window);
+                        this.sync_behind(window);
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
@@ -3410,7 +3413,9 @@ impl Workspace {
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
-                Effect::LanguagePlace { .. } | Effect::LanguageAsk { .. } => self.language_effect(effect),
+                Effect::LanguagePlace { .. } | Effect::LanguageRead { .. } | Effect::LanguageAsk { .. } => {
+                    self.language_effect(effect)
+                }
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
                 | Effect::ConfigTsRun { .. }
@@ -3524,6 +3529,7 @@ impl Workspace {
                 Effect::LocalAnswer { pane, id, answer } => self.web.local_answer(*pane, *id, *answer),
                 Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
+                Effect::FactoryLog { file, entry } => self.factory_append(file, entry, window, cx),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));
@@ -3787,6 +3793,18 @@ impl Workspace {
                     let roots = self.model.checkout_roots();
                     self.stack_fetcher.fetch(root.clone(), stack.clone(), keep.clone(), roots)
                 }
+                Effect::StackUpdate { root, branch, oid, head } => {
+                    let roots = self.model.checkout_roots();
+                    self.stack_fetcher.update(root.clone(), branch.clone(), oid.clone(), head.clone(), roots)
+                }
+                Effect::PrsRefresh { repo } => {
+                    let of = self.model.repos.iter().find(|of| of.path == *repo);
+                    let checkouts = of.map(|of| of.checkouts().into_iter().map(|c| (c.path, c.branch)).collect());
+                    let files = self.model.city_prs_wanted().contains(repo);
+                    if !checkouts.is_some_and(|checkouts| self.prs.refresh(repo.clone(), checkouts, files, now_ms())) {
+                        agents.push(Action::PrsRefreshed { repo: repo.clone(), why: Some("it is not on github.com") });
+                    }
+                }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::MenuOpen { row } => {
@@ -3839,6 +3857,7 @@ impl Workspace {
                 Effect::Yanked { pane, text } => self.copy_text(text.clone(), Some(*pane), Verb::Copied, cx),
                 Effect::ForgetLayout => self.forget_layout(),
                 Effect::CodeKeys => self.code_keys(window, cx),
+                Effect::PanesKeys => self.side_rail_main_forward(cx),
                 // An agent moved into a folder the list does not hold yet: a worktree just made.
                 Effect::ReadRepos => {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -7071,6 +7090,7 @@ impl Workspace {
                     "compose-tags",
                     "compose-start",
                     "compose-there",
+                    "compose-now",
                     "compose-call",
                     "picker:=",
                     "picker:#",
@@ -7108,6 +7128,11 @@ impl Workspace {
             // Test runs only: what the Curtain draws besides the counts and prompt: its first-use
             // `note`, the `low_battery` line, its words' `drift` from the middle. Null while it is down.
             "curtain_drawn": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_drawn_state()),
+            // Test runs only: the main window's alpha, just under 1 while what it covers draws on.
+            "window_opacity": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
+                // SAFETY: GPUI's own view, on the main thread.
+                ns_view(window).and_then(|view| unsafe { ottospace_mac::window::alpha(view) })
+            }),
             "curtain_face": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_face_state()),
             "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let blur = curtain::blurred();
@@ -9784,6 +9809,10 @@ impl Workspace {
                 self.dispatch(Action::ChangesPr { root, number: None }, Origin::System, window, cx);
             }
             self.pr_note = None;
+            // What was asked before is dropped, and the user's ↻ over.
+            for read in self.prs.take(now_ms()).into_iter().filter(|read| read.pressed) {
+                self.dispatch(Action::PrsRefreshed { repo: read.repo, why: None }, Origin::System, window, cx);
+            }
             return;
         }
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
@@ -9810,8 +9839,13 @@ impl Workspace {
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
         self.prs.ask(listed, chat.as_deref(), reviewed, &cities, repos, now_ms());
-        for prs::Read { repo, result, .. } in self.prs.take() {
+        for prs::Read { repo, result, pressed, unchecked, .. } in self.prs.take(now_ms()) {
+            let unread = unchecked.then_some("new pushes came, the checks did not");
+            let ended = pressed
+                .then(|| Action::PrsRefreshed { repo: repo.clone(), why: result.as_ref().err().copied().or(unread) });
             match result {
+                // The user's ↻ failed, or is on its way after this one: said then, and what was known stays.
+                Err(_) if self.model.repo_refreshing(&repo) => {}
                 Ok((prs, branches)) => {
                     self.pr_note = None;
                     self.dispatch(Action::SetPrs { repo, prs, branches }, Origin::System, window, cx);
@@ -9822,6 +9856,9 @@ impl Workspace {
                     let none = Action::SetPrs { repo, prs: Vec::new(), branches: Vec::new() };
                     self.dispatch(none, Origin::System, window, cx);
                 }
+            }
+            if let Some(ended) = ended {
+                self.dispatch(ended, Origin::System, window, cx);
             }
             cx.notify();
         }
@@ -12682,6 +12719,7 @@ impl Workspace {
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
+                Some(MarkInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ottospace_lsp::client::{Event, address, completions, definition, hover_text};
+use ottospace_lsp::client::{Event, address, completions, definition, highlights, hover_text};
 use ottospace_lsp::known::{Known, RUST, TYPESCRIPT};
 use ottospace_lsp::position::position;
 use ottospace_lsp::server::Server;
@@ -100,6 +100,21 @@ fn typescript_says_where_a_word_is_defined() {
     };
     let text = "import * as b from './b c';\nb.tide;\n";
     asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide;"], "textDocument/definition", right);
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7"]
+fn typescript_says_where_else_a_word_is_used() {
+    let project = Project::new("ts-uses", &[("tsconfig.json", "{}"), ("a.ts", "")]);
+    // The inner one is another.
+    let text = "const tide = 1;\n{ const tide = 2; }\ntide;\n";
+    let right = |answer: &Value| {
+        let found = highlights(answer);
+        let found: Vec<_> = found.iter().map(|[from, to]| (from.line, from.character, to.character)).collect();
+        found == [(0, 6, 10), (2, 0, 4)]
+    };
+    let method = "textDocument/documentHighlight";
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide"], method, right);
 }
 
 #[test]

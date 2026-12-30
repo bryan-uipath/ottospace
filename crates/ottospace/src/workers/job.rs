@@ -257,6 +257,13 @@ impl Jobs {
         }
     }
 
+    /// The same in each of `worker`'s jobs' conversations, one it has not answered too.
+    pub(crate) fn note_all(&self, worker: WorkerId, text: &str) {
+        for (job, _) in self.jobs.iter().filter(|(_, j)| j.worker == worker) {
+            self.note(job, text);
+        }
+    }
+
     /// What the conversations asked, queued on their jobs. A Stop before the worker had its
     /// `Start` ends the job here: the worker never runs it.
     pub(crate) fn take_asked(&mut self) {

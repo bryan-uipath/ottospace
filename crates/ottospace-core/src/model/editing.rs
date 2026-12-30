@@ -177,9 +177,12 @@ impl Model {
     /// True if `key` changes the focused viewer's text or saves it, or is vim's there (`editor.vim`):
     /// the user's alone.
     pub(super) fn edit_keyed(&self, key: &str) -> bool {
+        // In a diff too.
+        if self.language_key(key).is_some() {
+            return true;
+        }
         let Some(id) = self.keyboard_editor() else { return false };
         caret::edit_key(key).is_some()
-            || self.language_key(key).is_some()
             || super::cursors::adds(key).is_some()
             || super::cursors::nexts(key)
             || self.viewers.get(&id).is_some_and(|view| Self::vim_takes(view, key))
@@ -337,6 +340,9 @@ impl Model {
                 let run = if text.contains('\n') { Run::Alone } else { Run::Typing { at } };
                 let over = self.vim_composed(id, over, &text, mark, caret.marked.is_some());
                 self.change(id, over, &text, run, mark, effects);
+                if !mark {
+                    self.completion_typed(id, &text, effects);
+                }
             }
             Input::Unmark => {
                 let kept = caret.marked.clone().and_then(|marked| doc.buffer.text().get(marked)).map(String::from);

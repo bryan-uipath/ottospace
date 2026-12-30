@@ -149,15 +149,15 @@ pub(crate) fn resumed(
 }
 
 /// ottospace's MCP server for the task's agent whose pass is `pass`: this program, its socket and
-/// the pass's file (`agents::mcp_args`). None: a path that is not text.
-pub(crate) fn mcp_server(pass: &crate::pass::Live) -> Option<agents::McpServer> {
+/// the pass's file, and the user's checkout of ottospace (`agents::mcp_args`). None: a path that is not text.
+pub(crate) fn mcp_server(pass: &crate::pass::Live, dev_repo: Option<String>) -> Option<agents::McpServer> {
     let program = std::env::current_exe().ok()?.to_string_lossy().into_owned();
     // Whole: a relative one would be read from the agent's folder, not ottospace's. Always given,
     // a path that is not text as near as text goes: what the context dot says was sent.
     let whole = |path: &std::path::Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let socket = whole(&crate::control::path()).to_string_lossy().into_owned();
     let pass_file = whole(pass.file()).to_string_lossy().into_owned();
-    Some(agents::McpServer { program, socket, pass_file })
+    Some(agents::McpServer { program, socket, pass_file, dev_repo })
 }
 
 /// How a conversation is named in the state reply: a task's id,
@@ -213,7 +213,7 @@ impl Workspace {
         // The agent can ask for its task's brief over the socket, as in a task's own terminals; its
         // pass says the request is the agent's own. Its MCP server carries the same pass.
         let pass = task.map(|_| crate::pass::Live::mint()).transpose()?;
-        let server = pass.as_ref().and_then(mcp_server);
+        let server = pass.as_ref().and_then(|pass| mcp_server(pass, self.model.bug_repo.clone()));
         let (command, session, model) = match start {
             Start::New(launch) => {
                 let session = new_uuid().ok_or("no random bytes for a session id")?;
@@ -819,11 +819,15 @@ impl Workspace {
             }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             // As its click: an open picker's list closes first, its row not taken.
-            ("compose-start" | "compose-there", _, _) => {
+            ("compose-start" | "compose-there" | "compose-now", _, _) => {
                 if self.model.picker_menu().is_some() {
                     self.dispatch(Action::ComposePicker { mark: None }, self.input, window, cx);
                 }
-                if kind == "compose-there" { Action::ComposeThere } else { Action::ComposeEnter }
+                match kind {
+                    "compose-there" => Action::ComposeThere,
+                    "compose-now" => Action::ComposeSubmit { open: true },
+                    _ => Action::ComposeEnter,
+                }
             }
             _ => return false,
         };

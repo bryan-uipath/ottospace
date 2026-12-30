@@ -16,15 +16,22 @@
 {"until": "viewers.1.factory.picked", "is": true}
 {"settle":400}
 {"shot":"card"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"click":"factory-station:1:backlog"}
+{"settle":400}
+{"click":"factory-write:1"}
+{"cmd":"key","keys":"M a d e space u p space t e s t space f a i l s enter A space s l o w space s t a r t enter A space t y p o space i n space a space m e n u enter","as":"user"}
+{"until": "viewers.1.factory.held.2", "is": 3}
+{"cmd":"key","keys":"escape","as":"user"}
+{"click":"factory-urgent:1:2"}
+{"settle":600}
+{"shot":"work"}
+{"cmd":"key","keys":"escape","as":"user"}
 {"click":"factory-2d:1"}
 {"until": "viewers.1.factory.flat", "is": true}
 {"until": "viewers.1.factory.stations", "is": 6}
 {"settle":400}
 {"shot":"2d"}
-{"click":"factory-lines:1"}
-{"sleep_ms":800}
-{"settle":400}
-{"shot":"text"}
 {"cmd":"open_file","path":"{ROOT}/home/factories/torn.yml"}
 {"sleep_ms":2500}
 {"settle":400}

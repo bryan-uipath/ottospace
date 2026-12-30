@@ -1,17 +1,20 @@
 //! The Factories section in the shell (`factories` flag): `<home>/factories` and each listed repository's
 //! own read on a thread of its own while the section is open, and its rows. The rules are the core's (`factories`).
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
 use ottospace_core::agents::Saved;
 use ottospace_core::factories::{Factory, Known};
+use ottospace_core::factory_log::Entry;
 use ottospace_core::features::Feature;
 use ottospace_core::list::ListGroup;
 use ottospace_core::routines::{Routine, Routines};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 
+use crate::factory_store::Log;
 use crate::look::rgb;
 use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, well};
 
@@ -20,12 +23,19 @@ use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta,
 struct Of {
     dir: PathBuf,
     repos: Vec<String>,
+    machines: Vec<String>,
 }
+
+/// A factory's file, its log and what it says.
+type Opened = (String, Result<(Log, Vec<Entry>), String>);
 
 /// The reader thread, and when it was last asked.
 pub struct Reader {
     asks: Sender<Of>,
     reads: Receiver<(Of, Vec<Factory>)>,
+    opened: Receiver<Opened>,
+    /// Each factory's log, by its file, open for as long as the app runs.
+    logs: BTreeMap<String, Log>,
     of: Option<Of>,
     last: Option<u64>,
     open: bool,
@@ -35,7 +45,7 @@ pub struct Reader {
 
 /// The routines and saved agents a factory may name: those their own lists take, so a repository's routine
 /// that is refused there, or a file named as a runner's model (`codex-reviewer`), is none here.
-fn known(repos: &[String]) -> Known {
+fn known(Of { repos, machines, .. }: &Of) -> Known {
     let mut routines = Routines::default();
     if let Some(dir) = config::routine_files() {
         let (listed, broken) = ottospace_routines::read(&dir, repos, now_ms());
@@ -51,6 +61,7 @@ fn known(repos: &[String]) -> Known {
     let saved = |agent: &Saved| ottospace_core::agents::kind(&agent.name) == "saved agent";
     Known {
         routines: routines.listed.into_iter().map(named).collect(),
+        machines: machines.clone(),
         agents: agents.into_iter().flatten().filter(saved).map(|agent| (agent.name, agent.runner)).collect(),
     }
 }
@@ -59,20 +70,31 @@ impl Reader {
     pub fn new() -> Self {
         let (asks, inbox) = channel::<Of>();
         let (done, reads) = channel();
+        let (open, opened) = channel();
         std::thread::spawn(move || {
+            let mut have = BTreeSet::new();
             while let Ok(mut of) = inbox.recv() {
                 // Only the latest ask: a slow folder is not read once per tick behind.
                 while let Ok(newer) = inbox.try_recv() {
                     of = newer;
                 }
-                let read = ottospace_routines::factories::read(&of.dir, &of.repos, &known(&of.repos));
+                let read = ottospace_routines::factories::read(&of.dir, &of.repos, &known(&of));
+                // One that does not open is tried again at the next read.
+                for factory in read.iter().filter(|factory| !have.contains(&factory.file)).collect::<Vec<_>>() {
+                    let Some(dir) = config::factory_runs_dir() else { break };
+                    let log = Log::open(&dir, &factory.file);
+                    if log.is_ok() {
+                        have.insert(factory.file.clone());
+                    }
+                    let _ = open.send((factory.file.clone(), log));
+                }
                 if done.send((of, read)).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, of: None, last: None, open: false, files: Vec::new() }
+        Self { asks, reads, opened, logs: BTreeMap::new(), of: None, last: None, open: false, files: Vec::new() }
     }
 }
 
@@ -113,7 +135,12 @@ impl Workspace {
     /// repositories change, then every 10 s (`projects::due`).
     pub(crate) fn tick_factories(&mut self, window: &Window, cx: &mut Context<Self>) {
         let dir = config::factories_dir().filter(|_| self.model.features.on(Feature::Factories));
-        let of = dir.map(|dir| Of { dir, repos: self.model.repos.iter().map(|repo| repo.path.clone()).collect() });
+        let workers = self.model.features.on(Feature::Workers);
+        let of = dir.map(|dir| Of {
+            dir,
+            repos: self.model.repos.iter().map(|repo| repo.path.clone()).collect(),
+            machines: self.model.workers.iter().filter(|_| workers).map(|worker| worker.name.clone()).collect(),
+        });
         if of.is_some() != self.model.factories.on {
             let set = Action::SetFactories { on: of.is_some(), listed: Vec::new() };
             self.dispatch(set, Origin::System, window, cx);
@@ -131,11 +158,31 @@ impl Workspace {
             self.factories.last = Some(now);
             let _ = self.factories.asks.send(of);
         }
+        for (file, log) in self.factories.opened.try_iter().collect::<Vec<_>>() {
+            let log = log.map(|(log, entries)| {
+                self.factories.logs.insert(file.clone(), log);
+                entries
+            });
+            self.dispatch(Action::SetFactoryLog { file, log }, Origin::System, window, cx);
+            cx.notify();
+        }
         // Read of other repositories, or before the flag went off: dropped.
         if let Some((_, listed)) = self.factories.reads.try_iter().last().filter(|(read, _)| Some(read) == of.as_ref())
         {
             self.dispatch(Action::SetFactories { on: true, listed }, Origin::System, window, cx);
             cx.notify();
+        }
+    }
+
+    /// `entry` at the end of `file`'s log: it is so once it is on disk, else nothing changed.
+    pub(crate) fn factory_append(&mut self, file: &str, entry: &Entry, window: &Window, cx: &mut Context<Self>) {
+        let log = self.factories.logs.get_mut(file).ok_or_else(|| "its log is not open".to_string());
+        match log.and_then(|log| log.append(entry)) {
+            Ok(()) => {
+                let logged = Action::FactoryLogged { file: file.into(), entry: entry.clone() };
+                self.dispatch(logged, Origin::System, window, cx);
+            }
+            Err(why) => self.broke(format!("The factory's work did not change: {why}")),
         }
     }
 

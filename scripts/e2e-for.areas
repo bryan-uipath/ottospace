@@ -126,12 +126,13 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(projects|shelve|note_front|todo)(\.rs|/)                                             projects_section|a_project_dragged|archived_with_undo|front_matter|a_to_do_is
 /src/(.*/)?routines(\.rs|/)                                                  routines_section|routines_run
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section|apps_section|factories_section
-/src/(.*/)?(factories|factory_city|factory_floor)(\.rs|/)                       factories_section|a_factorys_file
+/src/(.*/)?(factories|factory_city|factory_log|factory_store|factory_work|factory_floor)(\.rs|/)                       factories_section|a_factorys_file
 /src/(.*/)?config_ts\.rs                                                     config_ts
 ^crates/ottospace/assets/config-ts/                                          config_ts
 /src/(.*/)?applets(\.rs|/)                                                   apps_section
 ^crates/ottospace-core/src/model/design\.rs$                                  apps_section
-/assets/applet/                                                              apps_section
+/assets/applet/                                                              apps_section|an_apps_page
+^crates/ottospace-core/assets/api\.ts$                                       apps_section|an_apps_page|config_ts
 /src/(.*/)?skills(\.rs|/)                                                    skills_section
 /src/(.*/)?(agents_section|model/personas)\.rs                               agents_section|saved_agent
 /src/(.*/)?model/mention\.rs                                                  agent_tagged_in_the_composer|agent_picked_in_the_model_menu|composer
@@ -181,7 +182,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?zen\.rs$                                                            ^zen_|display
 /src/(.*/)?(palette|menus|row_menu|fuzz|commands|goto)(\.rs|/)               palette|command|done_row|go_to|right_click|renamed_in_place|the_cup_in_the_status_bar
 /src/(.*/)?(web|web_scheme|devtools_bridge)(\.rs|/)|/src/bin/web_helper\.rs                        web_pane|in_chromium|the_page_stops|the_page_says_it_crashed
-/src/(.*/)?(explorer|explorer_pane|review|review_pane|layers|stack|stack_fetch|stack_owners|stack_strip|tour)(\.rs|/)                        explorer|worktree|review|changes_section
+/src/(.*/)?(explorer|explorer_pane|review|review_pane|layers|stack|stack_fetch|stack_owners|stack_strip|stack_update|tour)(\.rs|/)                        explorer|worktree|review|changes_section
 /src/(.*/)?tab_name(\.rs|/)                                                 renamed_in_place|tab_strip|workbook
 /src/(.*/)?task_name(\.rs|/)                                                renamed_in_its_row
 /src/(.*/)?(key_use|keycaps|empty)(\.rs|/)                                   key|caps|empty
