@@ -1,5 +1,6 @@
 //! `taloplex.fetch` in the shell: an app's request looked at against its files as they are now, asked of the core
-//! (`Action::AppletUse`), then made by `/usr/bin/curl`; and the card the user answers. The page never connects.
+//! (`Action::AppletUse`), then made by `/usr/bin/curl`, or by the user's `gh` for a line with its login; and the card
+//! the user answers. The page never connects, and ottospace holds no token.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
 use ottospace_core::applets::fetch::{self, Request};
+use ottospace_core::applets::gh::{self, Asked};
 use ottospace_core::applets::grants::{Line, Use};
 use ottospace_core::applets::{self, Ask, Refused};
 use ottospace_core::{Action, Origin, PaneId, calendar, theme};
@@ -29,6 +31,8 @@ pub(super) struct Call {
     /// Its address as parsed, and that one's host.
     url: String,
     host: String,
+    /// As its line says, `gh` makes it.
+    gh: Option<Asked>,
 }
 
 /// What an app's files said as its page asked.
@@ -38,7 +42,7 @@ pub(super) struct Looked {
     /// Its page was a draft in Design.
     draft: bool,
     /// Its lines, stamp and whether it keeps something. None: its files are not what its page is of.
-    found: Option<(Vec<Line>, String, bool)>,
+    found: Result<(Vec<Line>, String, bool), Refused>,
 }
 
 /// One being made.
@@ -71,13 +75,13 @@ fn target(url: &str) -> Option<(String, String)> {
 impl Call {
     pub(super) fn new(pane: PaneId, ask: Ask, request: Request) -> Result<Self, Refused> {
         let (url, host) = target(&request.url).ok_or(Refused::BadInput)?;
-        Ok(Self { pane, ask, request, url, host })
+        Ok(Self { pane, ask, request, url, host, gh: None })
     }
 
     /// App `id`'s files now, on the thread that answers pages. `draft`: Design's folder, whose app is the page;
     /// `served`: the page in the pane, which a repository's file must still be; `bound`: where it keeps its data.
     pub(super) fn look(
-        self,
+        mut self,
         app: String,
         place: &Place,
         draft: Option<PathBuf>,
@@ -107,6 +111,13 @@ impl Call {
             let kept = |dir: &PathBuf| dir.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
             Some((uses, stamp, [&bound.data, &place.shared, &place.alone].into_iter().any(kept)))
         })();
+        let found = found.ok_or(Refused::Unavailable).and_then(|found| {
+            // Parsed before it is asked: whether it writes is in its document.
+            if found.0.iter().any(|line| line.host == self.host && line.login.is_some()) {
+                self.gh = Some(gh::asked(&self.request, &self.url)?);
+            }
+            Ok(found)
+        });
         Looked { app, call: self, draft: draft.is_some(), found }
     }
 }
@@ -180,6 +191,29 @@ fn sent(
     }
 }
 
+/// The request made by the user's `gh`, its token never seen here: what it says on stderr is dropped, and of its answer
+/// the headers. In no repository's folder: gh would read its config.
+fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<String, Refused> {
+    let gh = crate::prs::found().ok_or(Refused::Unavailable)?;
+    let mut command = crate::prs::command(&gh);
+    // Its debug log has requests in it; another host's name or token of the shell's is not for this one.
+    for name in ["GH_DEBUG", "DEBUG", "GH_HOST", "GH_REPO", "GH_FORCE_TTY", "GH_PAGER", "PAGER"] {
+        command.env_remove(name);
+    }
+    command.current_dir("/").args(&asked.args);
+    let time = Duration::from_secs(fetch::MAX_SECS);
+    let stop = || stop.load(SeqCst);
+    // Over by the headers too: a few KB.
+    let most = fetch::MAX_ANSWER + (64 << 10);
+    let said = crate::child::run_fed(command, asked.body, time, most, &stop).map_err(|_| Refused::Unavailable)?;
+    // gh fails on a 404, and on GraphQL's own errors: an answer all the same.
+    let (status, body) = gh::answered(&said.out).ok_or(Refused::Unavailable)?;
+    if body.len() as u64 > fetch::MAX_ANSWER || said.out.len() as u64 >= most {
+        return Err(Refused::TooBig);
+    }
+    Ok(serde_json::json!({ "status": status, "body": body }).to_string())
+}
+
 impl Workspace {
     /// A page's request, to be looked at on the thread that answers pages.
     pub(super) fn applet_fetch(&mut self, app: &str, call: Call) {
@@ -195,13 +229,15 @@ impl Workspace {
         let Looked { app, call, draft, found } = looked;
         // Its page is another meanwhile, or in Design or out of it: what was read is not of what it is now.
         let same = self.web.applet_doc(call.pane, &call.ask.doc).is_some() && self.applet_draft_in(call.pane) == draft;
-        let Some((uses, stamp, keeps)) = found.filter(|_| same) else {
-            return self.applet_refused(&call, Refused::Unavailable);
+        let (uses, stamp, keeps) = match found {
+            Ok(found) if same => found,
+            Ok(_) => return self.applet_refused(&call, Refused::Unavailable),
+            Err(why) => return self.applet_refused(&call, why),
         };
         let network = &mut self.applets.network;
         network.last += 1;
         let (n, pane) = (network.last, call.pane);
-        let (host, writes) = (call.host.clone(), !call.request.method.reads());
+        let (host, writes) = (call.host.clone(), call.gh.as_ref().map_or(!call.request.method.reads(), |gh| gh.writes));
         network.waiting.insert(n, (app.clone(), call));
         let asks = Use { n, pane, app, host, writes, uses, stamp, draft, keeps };
         self.dispatch(Action::AppletUse(asks), Origin::System, window, cx);
@@ -221,11 +257,15 @@ impl Workspace {
             return self.applet_refused(&call, why);
         }
         let stop = Arc::new(AtomicBool::new(false));
-        let (request, url, host) = (call.request.clone(), call.url.clone(), call.host.clone());
+        let (request, url, host, gh) = (call.request.clone(), call.url.clone(), call.host.clone(), call.gh.clone());
         running.insert(n, Running { app, call, stop: stop.clone() });
         let done = self.applets.fetched.0.clone();
         std::thread::spawn(move || {
-            let _ = done.send((n, made(&request, &url, &host, &stop)));
+            let answer = match gh {
+                Some(asked) => by_gh(asked, &stop),
+                None => made(&request, &url, &host, &stop),
+            };
+            let _ = done.send((n, answer));
             web::PAINTED.ring();
         });
     }
@@ -309,7 +349,7 @@ pub(super) mod tests {
         let ask = applets::ask(ask).unwrap();
         let Ok(applets::Call::Fetch(request)) = ask.call.clone() else { panic!("{ask:?}") };
         let call = Call::new(1, ask, request).unwrap();
-        call.look("a".into(), place, None, served.map(Arc::from), bound).found.map(|(_, _, keeps)| keeps)
+        call.look("a".into(), place, None, served.map(Arc::from), bound).found.ok().map(|(_, _, keeps)| keeps)
     }
 
     #[test]

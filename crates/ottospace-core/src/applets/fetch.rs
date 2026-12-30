@@ -32,7 +32,7 @@ impl Method {
         matches!(self, Method::Get | Method::Head)
     }
 
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Method::Get => "GET",
             Method::Head => "HEAD",

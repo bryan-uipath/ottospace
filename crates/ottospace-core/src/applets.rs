@@ -15,7 +15,9 @@ use serde_json::value::RawValue;
 use crate::theme::{self, Theme, Token};
 
 pub mod fetch;
+pub mod gh;
 pub mod grants;
+mod graphql;
 
 /// The most apps listed: a folder is input.
 pub const MAX_APPS: usize = 200;

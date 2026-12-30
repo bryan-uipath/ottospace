@@ -16,7 +16,8 @@ are CSS variables that follow the theme: --taloplex-ground, --taloplex-raised, -
 --taloplex-warn, --taloplex-error. An older app says otto and --otto-… for the same: leave them. It can load \
 nothing from outside: images and fonts only as data: URLs. Only if a change needs data from the web: list the host in \
 app.json beside it, {\"name\": …, \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}}}} (\"write\" to send or \
-change anything there; whole public host names, no login, the fewest that do), then const { status, body } = await \
+change anything there; whole public host names, the fewest that do; \
+for GitHub, \"api.github.com\" with \"login\": \"gh\" asks as the user, no token needed or given), then const { status, body } = await \
 taloplex.fetch(\"https://api.example.com/…\", { method, headers, body }), body a string. The user is asked at the first \
 call: draw and call taloplex.ready() before it, and show what to do when it fails with code not_approved or \
 unavailable. A redirect is not followed. A change that sends anything fails as unavailable until it is kept.";
