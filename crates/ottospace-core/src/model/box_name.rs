@@ -8,9 +8,6 @@ use crate::edit::Field;
 use crate::marks::MarkInput;
 use crate::runner::RunnerId;
 
-/// The longest name typed, in characters.
-pub(super) const MOST: usize = crate::applets::MAX_NAME;
-
 /// A file's name of what was typed: lowercase words joined by hyphens. e.g. `CI check!` → `ci-check`.
 fn file_name(typed: &str) -> String {
     let words = typed.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty());
@@ -34,7 +31,7 @@ fn agent_refused(name: &str) -> Option<String> {
 
 impl Model {
     /// The box makes a thing with a name: a new app, routine or agent.
-    pub fn box_names(&self) -> bool {
+    pub(crate) fn box_names(&self) -> bool {
         let agent = self.compose_agent.as_ref().is_some_and(String::is_empty);
         self.quick.is_none() && (self.compose_applet || self.compose_routine || agent)
     }
@@ -54,7 +51,7 @@ impl Model {
     /// The name picker: its field, the user's alone, over the box.
     pub(super) fn name_type(&mut self) {
         if self.box_names() && self.by_user && self.composing() {
-            self.mark_input = Some(MarkInput::Name { text: Field::new(&self.compose_name, MOST) });
+            self.mark_input = Some(MarkInput::Name { text: Field::new(&self.compose_name, crate::applets::MAX_NAME) });
         }
     }
 
@@ -64,11 +61,13 @@ impl Model {
         let Some(MarkInput::Name { text }) = &self.mark_input else { return };
         let typed = crate::spoken::one_line(text.text());
         self.mark_input = None;
-        self.compose_name = if self.compose_applet { typed.clone() } else { file_name(&typed) };
-        self.compose_note = match self.compose_name.is_empty() && !typed.is_empty() {
-            true => Some("its name takes letters a to z, digits and hyphens".into()),
-            false => self.name_refused(),
-        };
+        let file = Some(file_name(&typed)).filter(|name| !name.is_empty() && !self.compose_applet);
+        // As typed where no file's name is left of it: it is shown, and refused.
+        self.compose_name = file.unwrap_or(typed);
+        // An app's is never refused: what its box says stays.
+        if !self.compose_applet {
+            self.compose_note = self.name_refused();
+        }
     }
 
     /// The name's field goes with its box, whoever closed it.
@@ -82,17 +81,19 @@ impl Model {
     /// Why the box's name will not do: another has it, or an agent's tag would read as something else.
     pub(super) fn name_refused(&self) -> Option<String> {
         let name = Some(self.compose_name.as_str()).filter(|name| !name.is_empty() && self.box_names())?;
-        let taken = |kind: &str| Some(format!("{kind} is named {name} already: pick another name"));
-        if self.compose_routine {
-            // Two repositories' `ci` are two routines (`Routines::set`).
-            let at = self.compose_repo();
-            return if self.routines.has(self.routine_repo(at.as_ref()), name) { taken("a routine") } else { None };
-        }
         if self.compose_applet {
             return None;
         }
-        let saved = self.saved_agents.iter().any(|saved| saved.name.eq_ignore_ascii_case(name));
-        if saved { taken("an agent") } else { agent_refused(name) }
+        if file_name(name).is_empty() {
+            return Some("its name takes letters a to z, digits and hyphens".into());
+        }
+        let taken = |kind: &str| Some(format!("{kind} is named {name} already: pick another name"));
+        if self.compose_routine {
+            // Two repositories' `ci` are two routines (`Routines::set`).
+            let at = self.box_read().routine_dir();
+            return if self.routines.has(self.routine_repo(at.as_ref()), name) { taken("a routine") } else { None };
+        }
+        if self.is_saved(name) { taken("an agent") } else { agent_refused(name) }
     }
 }
 
@@ -205,10 +206,68 @@ mod tests {
             name(&mut m, typed);
             assert!(m.compose_note().is_some_and(|said| said.contains(note)), "{typed}: {:?}", m.compose_note());
         }
+        // None of it a file's name: shown as typed, and nothing is filed under it.
+        assert_eq!(shown(&m)[0], "茶");
+        m.update(Action::FieldEdit { edit: Edit::Insert("reviews ".into()) });
+        assert_eq!(m.update(Action::ComposeSubmit { open: true }), []);
+        assert!(m.compose.is_some() && m.compose_note().is_some_and(|said| said.contains("letters a to z")));
         name(&mut m, "Deep reviewer");
         assert_eq!((m.compose_note(), m.compose_name.as_str()), (None, "deep-reviewer"));
-        m.update(Action::FieldEdit { edit: Edit::Insert("reviews pull requests".into()) });
+        m.update(Action::FieldEdit { edit: Edit::Insert("pull requests".into()) });
         let told = told(&m.update(Action::ComposeSubmit { open: true }));
         assert!(told.contains("The user named it deep-reviewer: write /a/deep-reviewer.md"), "{told}");
+    }
+
+    #[test]
+    fn tab_goes_from_the_name_on_to_the_next_picker_and_back() {
+        let mut m = routines();
+        m.update(Action::RoutineNew);
+        let open = |m: &Model| m.compose_picker.as_ref().map(|(mark, _)| *mark);
+        m.update(Action::ComposeComplete);
+        assert!(m.field().is_some_and(|(of, _)| of == "name"));
+        m.update(Action::FieldEdit { edit: Edit::Insert("CI check".into()) });
+        m.update(Action::ComposePickerStep { delta: 1 });
+        assert_eq!((open(&m), m.compose_name.as_str()), (Some('>'), "ci-check"), "kept, and on");
+        m.update(Action::ComposePickerStep { delta: -1 });
+        assert!(m.field().is_some_and(|(of, _)| of == "name"));
+        m.update(Action::ComposePickerStep { delta: -1 });
+        assert!(m.composing() && open(&m).is_none(), "before the first is the line");
+        // With no words yet, a client may not close the box over it.
+        m.update(Action::ComposeEscape.sent_by(Origin::Socket));
+        assert_eq!((m.compose.is_some(), m.compose_name.as_str()), (true, "ci-check"));
+    }
+
+    #[test]
+    fn a_name_is_checked_where_the_folder_taken_files_it() {
+        let mut m = routines();
+        m.update(Action::RoutineNew);
+        m.update(Action::FieldEdit { edit: Edit::Insert("check ~/x/ ".into()) });
+        m.update(Action::ComposePick { mark: '>', name: Some("app".into()) });
+        name(&mut m, "ci");
+        assert_eq!(m.name_refused(), None, "app has no ci");
+        // A folder of no repository's: the file is global, whatever is picked.
+        let taken = |place: &str| super::super::Taken { typed: "~/x/".into(), place: place.into(), repo: None };
+        m.compose_folder = Some(taken("/Users/me/x"));
+        assert!(m.name_refused().is_some() && shown(&m)[1] == "Global", "{:?}", shown(&m));
+        m.compose_folder = Some(taken("/code/app"));
+        assert_eq!((m.name_refused(), shown(&m)[1].as_str()), (None, "app"));
+    }
+
+    #[test]
+    fn a_file_takes_its_name_whatever_the_case_of_its_md() {
+        let mut m = routines();
+        m.routines.listed[0].file = "/r/Nightly.MD".into();
+        assert!(
+            m.routines.has(None, "nightly") && m.routines.has(None, "ci") && !m.routines.has(Some("/code/app"), "ci")
+        );
+    }
+
+    #[test]
+    fn a_name_goes_with_a_quick_note_opened_over_its_box() {
+        let mut m = Model::default();
+        m.update(Action::AppletNew);
+        m.compose_name = "Tea".into();
+        m.quick_open(0, String::new(), None, &mut Vec::new());
+        assert!(m.quick.is_some() && m.compose_name.is_empty());
     }
 }

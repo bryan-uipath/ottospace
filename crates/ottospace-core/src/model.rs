@@ -10035,6 +10035,7 @@ impl Model {
                     && !self.compose_theirs
                     && self.capture.is_none()
                     && (self.compose_line().is_some_and(|line| !line.is_empty())
+                        || !self.compose_name.is_empty()
                         || self.compose_picked != Picked::default()) =>
             {
                 Some(spaces::BOX_TYPING)
@@ -10815,6 +10816,10 @@ impl Model {
         // Design's buttons leave its line the keyboard: the next change is typed at once.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Design { .. })) && matches!(action, Action::Design { .. }));
+        // Tab goes from the box's name to its next picker.
+        let own_mark = own_mark
+            || (matches!(self.mark_input, Some(MarkInput::Name { .. }))
+                && matches!(action, Action::ComposePickerStep { .. }));
         // And who sees the comment being typed.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
@@ -12135,7 +12140,7 @@ impl Model {
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
                     }
-                    if self.box_names() && !self.compose_name.is_empty() {
+                    if !self.compose_name.is_empty() {
                         self.tasks.set_draft_name(id, self.compose_name.clone());
                     }
                     if !called.is_empty() {
@@ -14593,16 +14598,13 @@ impl Model {
             Some(repo) => format!("{dir}/{}", crate::routines::repo_folder(repo)),
             None => dir.to_string(),
         };
-        // Names and file names alike: `ci-check.md` named `ci` takes both, a broken file its own.
-        let stem = |file: &str| file.rsplit('/').next().unwrap_or(file).trim_end_matches(".md").to_string();
-        let listed = self.routines.listed.iter().flat_map(|r| [r.label().to_string(), stem(&r.file)]);
-        let mut taken: Vec<String> = listed.chain(self.routines.broken.iter().map(|b| stem(&b.file))).collect();
+        let mut taken: Vec<String> = self.routines.names().map(|(_, name)| name.to_string()).collect();
         (taken.sort(), taken.dedup());
         let room = crate::routines::MAX_ROUTINES.saturating_sub(self.routines.listed.len());
         // Read back from a file: only a name its file could have.
         let name = task.draft_name.as_deref().filter(|name| agents::default_name(name));
         // Another repository's may have it: that is another routine.
-        taken.retain(|taken| Some(taken.as_str()) != name);
+        taken.retain(|taken| name.is_none_or(|name| !taken.eq_ignore_ascii_case(name)));
         Some(crate::routines::authoring(&dir, name, &taken, room, &task.skills))
     }
 

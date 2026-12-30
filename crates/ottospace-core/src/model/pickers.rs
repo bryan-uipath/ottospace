@@ -14,6 +14,7 @@ use crate::agents;
 use crate::complete::{self, Dropdown, Row};
 use crate::compose;
 use crate::later::{CLOCKS, Clock};
+use crate::marks::MarkInput;
 use crate::runner::RunnerId;
 
 /// Why a client's ⌥↵ in the agent list is refused: it writes the user's settings.
@@ -577,11 +578,18 @@ impl Model {
     /// Tab (`delta` 1) or ⇧Tab (-1) with no tag to finish: the next picker's list, and after the
     /// last none (back to typing). One step, whatever the size of `delta`.
     pub(super) fn picker_step(&mut self, delta: i32) {
+        // From the name's field: what is typed is kept.
+        let naming = matches!(self.mark_input, Some(MarkInput::Name { .. }));
+        if naming && !self.by_user {
+            return;
+        }
+        self.name_typed();
         let order = self.compose_pickers();
         if !self.composing() || order.is_empty() {
             return;
         }
-        let at = self.compose_picker.as_ref().and_then(|(open, _)| order.iter().position(|mark| mark == open));
+        let open = self.compose_picker.as_ref().map(|(open, _)| *open).or(naming.then_some(NAME));
+        let at = open.and_then(|open| order.iter().position(|mark| *mark == open));
         // Positions 0..len are the pickers, len is the line.
         let len = order.len() as i32 + 1;
         let from = at.map_or(len - 1, |at| at as i32);

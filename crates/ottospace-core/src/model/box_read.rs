@@ -180,6 +180,11 @@ impl<'a> BoxRead<'a> {
         self.draft.as_ref()?.repo.as_ref().and_then(|name| self.repo_named(name))
     }
 
+    /// Where a new routine's task works, as filed (`Task::dir`): the folder taken, else the repository. Its scope.
+    pub(super) fn routine_dir(&self) -> Option<String> {
+        self.compose_taken().map(|taken| taken.place.clone()).or_else(|| self.compose_repo())
+    }
+
     fn compose_folder(&self) -> Option<&'a str> {
         self.compose_taken().map(|taken| taken.typed.as_str())
     }
@@ -301,7 +306,7 @@ impl<'a> BoxRead<'a> {
         if self.compose_applet {
             return vec![NAME, '>', '@'];
         }
-        // An agent's file is written in the agents folder: only the choice of its workspace.
+        // An agent's file is written in the agents folder: its name, and the choice of its workspace.
         let place = self.compose_agent.is_none() || self.compose_where().is_some();
         // A time only where it can be kept: this instance holds later.json.
         let timed = self.later.read && self.quick.is_none();
@@ -417,7 +422,7 @@ impl<'a> BoxRead<'a> {
         let place = match () {
             // An agent's own folder is no choice to show; a routine's is its scope.
             _ if self.compose_agent.is_some() => None,
-            _ if self.compose_routine && draft.is_none_or(|draft| draft.repo.is_none()) => Some(GLOBAL.into()),
+            _ if self.compose_routine && self.routine_repo(self.routine_dir().as_ref()).is_none() => Some(GLOBAL.into()),
             _ if self.box_sends() => {
                 Some(draft.and_then(|draft| draft.repo.clone()).unwrap_or_else(|| "pick a folder".into()))
             }
