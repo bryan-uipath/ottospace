@@ -103,6 +103,7 @@ mod collect;
 mod commands;
 mod comment;
 mod config;
+mod config_ts;
 mod confirm;
 mod control;
 mod conversation;
@@ -1291,6 +1292,8 @@ struct Workspace {
     viewers: HashMap<PaneId, viewer::FileView>,
     /// The user's language servers (`language`).
     languages: language::Languages,
+    /// The user's `config.ts` as last read, and its runs (`config_ts`).
+    config_ts: config_ts::ConfigTs,
     /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Programs waiting for the user to edit a file, and the last one's ticket (`program_edit`).
@@ -2275,6 +2278,7 @@ impl Workspace {
                         }
                         if ticks.every(15, 7) {
                             this.watch_settings(window, cx);
+                            this.sync_config_ts(window, cx);
                         }
                         this.sync_sneak(window, cx);
                         this.sync_row_menu(window, cx);
@@ -2455,6 +2459,7 @@ impl Workspace {
             terminals: HashMap::new(),
             viewers: HashMap::new(),
             languages: Default::default(),
+            config_ts: Default::default(),
             saves: Vec::new(),
             program_waits: Vec::new(),
             program_tickets: 0,
@@ -2920,6 +2925,7 @@ impl Workspace {
         self.listen_quit();
         self.curtain_quit();
         remote::quit();
+        self.config_ts.quit();
         // Its agents end with it: none is left on a session, to hold it from the next run.
         self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
         self.drawer.native.clear();
@@ -3379,6 +3385,9 @@ impl Workspace {
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::LanguagePlace { .. } | Effect::LanguageAsk { .. } => self.language_effect(effect),
+                Effect::ConfigTsOn { .. } | Effect::ConfigTsOff | Effect::ConfigTsRun { .. } => {
+                    self.config_ts_effect(effect)
+                }
                 Effect::SaveLanguageRepo { repo } => {
                     self.save_list(|| config::save_language_repo(repo));
                 }
@@ -3541,9 +3550,9 @@ impl Workspace {
                 }
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
                 Effect::HostEditor { host, by } => self.workers.hosts.act(Ask::Editor(host.clone()), by.clone()),
-                Effect::HostAccess { host, full } => {
+                Effect::HostAccess { host, runner, access } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
-                        self.workers.hosts.access(host.clone(), *full, provider.clone());
+                        self.workers.hosts.access((host.clone(), *runner, *access), provider.clone());
                     }
                 }
                 Effect::HostVars { host, ask, does } => self.host_vars((host.clone(), *ask), does.clone(), window, cx),
@@ -5124,6 +5133,11 @@ impl Workspace {
                     let _ = reply.send(self.displays_reply(window, cx));
                     continue;
                 }
+                Request::WindowRead { window: id, depth, nodes, query } => {
+                    let pick = Pick { root: None, query };
+                    self.serve_window_read(id, pass, ((depth, nodes), pick), reply, window, cx);
+                    continue;
+                }
                 Request::WindowPlace { window: id, display, region, rect } => {
                     let action = match control::region(region, rect) {
                         Ok(Some(region)) => Ok(Action::WindowPlace { window: id, display, region }),
@@ -6282,6 +6296,7 @@ impl Workspace {
             let why = match () {
                 _ if confirm.destroys() => ottospace_core::repos::DELETE_USERS,
                 _ if !confirm.review.is_empty() => ottospace_core::model::pr_post::USERS_ALONE,
+                _ if confirm.config_ts.is_some() => ottospace_core::model::config_ts::USERS_ALONE,
                 _ => CONFIRM_UP,
             };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
@@ -6720,6 +6735,8 @@ impl Workspace {
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
+            // The user's `config.ts`: whether it is on, and how many commands it registered.
+            "config_ts": self.config_ts_json(),
             // A test run's: the language hover, and the repositories whose server runs.
             "language": self.language_json(),
             // Each explorer's shape (rows, selected, open folders), never a name; a test run's adds its paths.
@@ -6828,7 +6845,7 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
-            // The Factories section (`factories`): `on` with the flag, and each row's counts of nodes and
+            // The Factories section (`factories`): `on` with the flag, and each row's counts of stations and
             // problems, whether it is a repository's `own`, and where it was drawn. Never a name or path.
             "factories_bar": self.factories_bar(),
             // The Apps section (`applets`): `on` with the flag, whether each row is `broken`, and the
@@ -11169,10 +11186,16 @@ impl Workspace {
                     drop(this.dispatch(action.clone(), this.input, window, cx));
                 }))
         };
-        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
-        // on a file no viewer takes. None on a picture, nor where the editor types in place.
-        let edit = self.model.viewer_edit_shown(id).then(|| {
-            word_for("edit", "Edit", false, format!("viewer-edit:{id}"), Action::ViewerEdit { pane: Some(id) })
+        // A viewer's Edit (⌃G): drawn markdown's source in its place, and Preview back; a diff's after
+        // beside it; the user's editor on a file no viewer takes. None on a picture, nor on other text
+        // typed into in place.
+        let turn = match (self.model.viewer_edit_shown(id), self.model.viewer_preview_shown(id)) {
+            (true, _) => Some(("Edit", "viewer-edit")),
+            (_, true) => Some(("Preview", "viewer-preview")),
+            _ => None,
+        };
+        let edit = turn.map(|(word, mark)| {
+            word_for("edit", word, false, format!("{mark}:{id}"), Action::ViewerEdit { pane: Some(id) })
         });
         // A diff's page: the file as it was, or as it is. First to go where the header has no room.
         let sides = self
@@ -14331,6 +14354,10 @@ fn main() {
         print!("{text}");
         return;
     }
+    // `ottospace config check`: what `config.ts` registers, run by hand.
+    if args.get(1).is_some_and(|a| a == "config") {
+        config_ts::command(&args[2..]);
+    }
     // Hidden: the made-up full-screen program a timed run types into (`typing`).
     if args.get(1).is_some_and(|a| a == "typing-echo") {
         typing::echo_main();
@@ -14365,7 +14392,7 @@ fn main() {
     // open a second window and restore the running instance's hosted windows.
     if let Some(unknown) = args.get(1) {
         eprintln!(
-            "unknown command: {unknown}\nusage: ottospace [ctl '<json request>' | mcp | skill [--stub] | rescue | freeze [--picture] | --version]"
+            "unknown command: {unknown}\nusage: ottospace [ctl '<json request>' | mcp | skill [--stub] | config check [file] | rescue | freeze [--picture] | --version]"
         );
         std::process::exit(2);
     }

@@ -483,6 +483,10 @@ pub struct Task {
     /// Its agent's permission mode, the user's pick or what it went on to after one. `None`: the CLI's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
+    /// Its level on its worker, for itself alone: the user's pick at ↵, its job's to keep. Its file, which an agent
+    /// could write, has only that it asks (`stricter`).
+    #[serde(default, skip_serializing_if = "stricter::none", with = "stricter")]
+    pub access: Option<crate::workers::Access>,
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
@@ -1300,6 +1304,7 @@ impl Tasks {
             persona: None,
             effort,
             permission: None,
+            access: None,
             machine: None,
             suggested: None,
             alias: None,
@@ -1547,6 +1552,13 @@ impl Tasks {
         }
     }
 
+    /// Its level on its worker: `None`, its runner's there.
+    pub fn set_access(&mut self, id: TaskId, access: Option<crate::workers::Access>) {
+        if let Some(task) = self.get_mut(id) {
+            task.access = access;
+        }
+    }
+
     /// Its agent's permission mode: `None`, the CLI's own.
     pub fn set_permission(&mut self, id: TaskId, permission: Option<crate::agents::Permission>) {
         if let Some(task) = self.get_mut(id) {
@@ -1557,6 +1569,10 @@ impl Tasks {
     /// The worker it runs on: `None`, this Mac.
     pub fn set_machine(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
         if let Some(task) = self.get_mut(id) {
+            // More than its runner's was for the machine it was picked on.
+            if task.machine != machine {
+                task.access = task.access.filter(|access| *access == crate::workers::Access::Ask);
+            }
             task.machine = machine;
             // A job is its worker's: none here or on another.
             if task.job.as_ref().is_some_and(|j| Some(j.worker) != machine) {
@@ -1786,6 +1802,29 @@ impl Tasks {
                 task.unsnooze();
             }
         }
+    }
+}
+
+/// `Task::access` as its file has it: `ask`, or nothing. More would be an agent's to write; read back, *auto* asks and
+/// *full access* is its runner's level: never more than was picked.
+pub(crate) mod stricter {
+    use super::*;
+    use crate::workers::Access;
+
+    pub(crate) fn kept(access: Option<Access>) -> Option<Access> {
+        access.filter(|a| *a != Access::Full).map(|_| Access::Ask)
+    }
+
+    pub(crate) fn none(access: &Option<Access>) -> bool {
+        kept(*access).is_none()
+    }
+
+    pub(crate) fn serialize<S: serde::Serializer>(_: &Option<Access>, to: S) -> Result<S::Ok, S::Error> {
+        Access::Ask.serialize(to)
+    }
+
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Access>, D::Error> {
+        Ok(Option::<String>::deserialize(from)?.map(|_| Access::Ask))
     }
 }
 
@@ -2048,6 +2087,7 @@ mod tests {
             persona: None,
             effort: None,
             permission: None,
+            access: None,
             machine: None,
             suggested: None,
             alias: None,

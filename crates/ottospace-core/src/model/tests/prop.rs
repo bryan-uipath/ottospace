@@ -609,6 +609,7 @@ impl Gen<'_> {
             told: self.rng.coin().then(|| "Be brief.".into()),
             work: None,
             own: self.rng.coin().then(|| "Fix it".into()),
+            access: None,
             branch: None,
             stage,
             stopped: self.rng.coin(),
@@ -637,7 +638,9 @@ impl Gen<'_> {
                 moves,
                 gives: self.rng.coin(),
                 limits: self.rng.coin(),
-                full: self.rng.coin(),
+                access: [(RunnerId::Claude, self.rng.pick(&crate::workers::Access::ALL))].into(),
+                levels: self.rng.coin(),
+                raises: self.rng.pick(&[None, Some(false), Some(true)]),
             }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
@@ -675,7 +678,8 @@ impl Gen<'_> {
             6 => Ask::Editor(self.host_id()),
             0 => Ask::Connect(self.host_id()),
             5 => Ask::Tree(self.worker_id(), "app".into(), self.rng.pick(&["one", "two"]).into()),
-            4 => Ask::Access(self.host_id(), self.rng.coin()),
+            4 if self.rng.coin() => Ask::Levels(self.host_id(), RunnerId::Claude),
+            4 => Ask::Access(self.host_id(), RunnerId::Claude, self.rng.pick(&crate::workers::Access::ALL)),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
             2 => Ask::Remove(self.worker_id()),
             _ => Ask::Delete(self.host_id()),
@@ -722,15 +726,30 @@ impl Gen<'_> {
             host: self.rng.coin().then(|| self.host_id()),
             moves: false,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, gives, limits, full } =
-            self.said()
+        if let WorkerSays::Hello {
+            os,
+            arch,
+            runners,
+            aliases,
+            policy_rev,
+            offline_limit,
+            moves,
+            gives,
+            limits,
+            access,
+            levels,
+            raises,
+        } = self.said()
         {
             worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
-            (worker.gives, worker.limits, worker.full) = (gives, limits, full);
+            (worker.gives, worker.limits, worker.access, worker.levels) = (gives, limits, access, levels);
+            worker.raises = raises;
         }
         worker
     }
@@ -1246,6 +1265,7 @@ impl Gen<'_> {
             persona: self.rng.coin().then(|| self.name(AGENTS)),
             effort: self.effort(),
             permission: self.rng.coin().then(|| self.rng.pick(&agents::Permission::ALL)),
+            access: None,
             machine: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             suggested: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             alias: self.rng.one_in(4).then(|| "winapp".to_string()),
@@ -3846,6 +3866,16 @@ const MAKERS: &[Make] = &[
     },
     |g| g.desktop_windows(),
     |g| {
+        use crate::model::config_ts::Step;
+        let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
+        Action::ConfigTs(match g.rng.below(6) {
+            0 | 1 => Step::Toggle,
+            2 => Step::Ran { hash: hash(g), said: Err(g.text()) },
+            3 => Step::Ran { hash: hash(g), said: Ok(vec![g.text()]) },
+            _ => Step::Read { file: g.rng.coin().then(|| hash(g)), on: g.rng.coin().then(|| hash(g)) },
+        })
+    },
+    |g| {
         use crate::model::completion::Offer;
         use crate::model::language::{Place, Spot, Step};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
@@ -3890,6 +3920,17 @@ const MAKERS: &[Make] = &[
             crate::agent_mode::Level::See,
             crate::agent_mode::Level::Act,
         ]),
+    },
+    |g| Action::WindowUsed {
+        task: g.task(),
+        window: g.window_id(),
+        what: AppUse::Read,
+        step: g.rng.pick(&[
+            crate::model::desktop::UseStep::Started,
+            crate::model::desktop::UseStep::Served,
+            crate::model::desktop::UseStep::Refused("covered".into()),
+        ]),
+        at: g.time(),
     },
     |g| Action::WindowPlace {
         window: g.window_id(),
@@ -6307,6 +6348,16 @@ fn check(m: &Model) -> Result<(), String> {
         );
         ensure!(queue.iter().all(|q| q.draft != Some(draft.id) || q.text == draft.message()), "its words changed");
     }
+    // A reply waits in line only while there is one, for an open task: under Later, never what ⌘J opens.
+    for chat in m.chats.iter().filter(|chat| chat.lined) {
+        let open = chat.subject.task().and_then(|id| m.tasks.live(id)).is_some_and(|t| t.undone());
+        ensure!(
+            open && !chat.held && !m.queue_of(&chat.subject).is_empty(),
+            "{:?} is in line for nothing",
+            chat.subject
+        );
+    }
+    ensure!(m.next_task().is_none_or(|id| !m.replies().contains(&id)), "⌘J opens a task whose reply waits");
     // A queued message is never empty, and a queue stays small enough for its task's file.
     for task in &m.tasks.list {
         ensure!(task.queued.iter().all(|q| !q.text.trim().is_empty()), "an empty message queued in task {}", task.id);
@@ -6407,6 +6458,7 @@ fn check(m: &Model) -> Result<(), String> {
             // "Delete this routine?" of the listed one, read from the file it asked about.
             None if let Some((name, file)) = &confirm.routine => m.routine_listed(name, file),
             None if let Some(id) = &confirm.applet => m.applets.owns(id),
+            None if let Some(hash) = &confirm.config_ts => m.config_ts_asks(hash),
             None if !confirm.review.is_empty() => confirm.review.iter().all(|on| m.review_stands(on)),
             None => !confirm.running.is_empty() || !confirm.agents.is_empty() || !confirm.unsent.is_empty(),
         };
@@ -6962,10 +7014,10 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         if let Some([a, b]) = view.select {
             ensure!(view.selectable() && a.max(b) < view.rows(), "viewer {id} selects {a}..{b} of {}", view.rows());
         }
-        // A caret only with the editor on and a text to be in, on its boundaries.
+        // A caret only with the editor on and a text to be in, on its boundaries; a Preview's text has none.
         let buffer = m.viewer_buffer(*id);
         ensure!(
-            view.caret.is_some() == buffer.is_some(),
+            view.caret.is_some() == buffer.is_some() || (view.drawn() && view.caret.is_none()),
             "viewer {id}: a caret {:?}, a text {}",
             view.caret,
             buffer.is_some()
@@ -8445,6 +8497,7 @@ impl Run {
         let moves = matches!(
             action,
             Action::AgentEvents { .. }
+                | Action::WindowUsed { .. }
                 | Action::AppUsed { .. }
                 | Action::TalkSend
                 | Action::TalkSendNow
@@ -10469,8 +10522,11 @@ impl Run {
                     let resumed = origin == Origin::System
                         && matches!(effect, Effect::AgentSend { text, .. } if text == "continue")
                         && matches!(action, Action::Tick { now } if chats_before.iter().any(|c| c.subject == *task && c.resume_at.is_some_and(|at| at <= now)));
+                    // Or their reply that waited in line: room came, or their Start now.
+                    let lined = chats_before.iter().any(|c| c.subject == *task && c.lined)
+                        && (user || origin == Origin::System && matches!(action, Action::Tick { .. }));
                     ensure!(
-                        (user && (shown || decided) || device || held || resumed) && m.agent_runs(task),
+                        (user && (shown || decided) || device || held || resumed || lined) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
                     );
                 }
@@ -10862,6 +10918,7 @@ impl Run {
                     let unheard = origin != Origin::Socket
                         && matches!(&action, Action::DictateClosed { .. })
                         && text == crate::dictation::NOTHING_HEARD;
+                    // Or that their `config.ts` changed, so it is off, or what it said once run.
                     ensure!(
                         (user || answered || shut || failed || unheard) && !text.is_empty(),
                         "{origin:?} is told {text:?}"
@@ -10879,8 +10936,13 @@ impl Run {
                     // The user's Fetch stack failed.
                     let fetched =
                         origin != Origin::Socket && matches!(&action, Action::StackFetched { why: Some(_), .. });
+                    // The config.ts the user turned on failed.
+                    let config = matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Ran { .. }));
                     ensure!(
-                        mic_lost || fetched || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
+                        mic_lost
+                            || fetched
+                            || config
+                            || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
                         "{action:?} said {text:?}"
                     )
                 }
@@ -11011,6 +11073,8 @@ impl Run {
                             || back
                             || asked
                             || signs_in(&action, origin)
+                            // The user's config.ts is on, or off as it changed.
+                            || (origin != Origin::Socket && matches!(action, Action::ConfigTs(_)))
                             // Or the app the user made waits in its section.
                             || matches!(action, Action::ModelsRead { .. } | Action::AppletMade { .. }),
                         "{origin:?} is told {text:?}"
@@ -11051,6 +11115,15 @@ impl Run {
                     ensure!(m.language_on(repo), "{action:?} asked a server of {repo}, not turned on")
                 }
                 // A repository is turned on by the user's own word, and asked of only then.
+                Effect::ConfigTsOn { .. } => ensure!(user, "{action:?} turned config.ts on, not the user"),
+                Effect::ConfigTsOff => ensure!(
+                    user || matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Read { file, on }) if file != on),
+                    "{action:?} turned config.ts off, neither the user nor a change"
+                ),
+                Effect::ConfigTsRun { hash } => ensure!(
+                    m.features.on(Feature::ConfigTs) && m.config_ts.on.as_ref() == Some(hash),
+                    "{action:?} runs a config.ts the user did not turn on"
+                ),
                 Effect::SaveLanguageRepo { .. } => ensure!(
                     user && matches!(action, Action::Language(_) | Action::ViewerKey { .. }),
                     "{origin:?}'s {action:?} wrote language_repos"
@@ -12350,8 +12423,19 @@ fn code(sent: &Envelope) -> String {
         };
         let token: String = text[at..end].iter().collect();
         let is_field = text.get(end) == Some(&':');
+        // A worker's levels: a map, `{Claude: Auto}`.
+        let in_access = outer.last() == Some(&Some("access".into()));
         match c {
             '"' => out += &format!("{token}.into()"),
+            '{' if field.as_deref() == Some("access") => {
+                out.push('[');
+                outer.push(field.clone());
+            }
+            '}' if in_access => {
+                field = outer.pop().flatten();
+                out += "].into()";
+            }
+            ':' if in_access => out.push(','),
             '[' | '{' | '(' => {
                 let sizes = matches!(
                     field.as_deref(),
@@ -12363,6 +12447,15 @@ fn code(sent: &Envelope) -> String {
             ']' | '}' | ')' => {
                 field = outer.pop().flatten();
                 out.push(c);
+            }
+            _ if in_access && is_field => out += &format!("(RunnerId::{token}"),
+            _ if in_access && c.is_uppercase() => out += &format!("crate::workers::Access::{token})"),
+            // A runner and its level, inside `ask`.
+            _ if field.as_deref() == Some("ask") && matches!(token.as_str(), "Claude" | "Codex") => {
+                out += &format!("RunnerId::{token}")
+            }
+            _ if field.as_deref() == Some("ask") && matches!(token.as_str(), "Ask" | "Auto" | "Full") => {
+                out += &format!("crate::workers::Access::{token}")
             }
             _ if is_field => {
                 out += &token;
@@ -12756,6 +12849,18 @@ fn every_action_can_be_written_as_code() {
         code(&open.sent_by(Origin::User)),
         "Action::OpenPicker { axis: Axis::Down, new_tab: true, items: vec![PickItem::App { name: \"a\\\"b\".into() }, \
          PickItem::Terminal] }.sent_by(Origin::User)"
+    );
+    let levels = Action::HostAsk {
+        ask: Some(crate::hosts::Ask::Access(
+            crate::hosts::HostId { provider: "lab".into(), id: "a".into() },
+            RunnerId::Claude,
+            crate::workers::Access::Ask,
+        )),
+    };
+    assert_eq!(
+        code(&levels.sent_by(Origin::User)),
+        "Action::HostAsk { ask: Some(crate::hosts::Ask::Access(HostId { provider: \"lab\".into(), \
+         id: \"a\".into() }, RunnerId::Claude, crate::workers::Access::Ask)) }.sent_by(Origin::User)"
     );
     // A file's stamp and an input's range are arrays, not lists.
     let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None };

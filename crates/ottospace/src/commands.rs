@@ -45,6 +45,7 @@ actions!(
         TypingTime,
         OpenSettings,
         EditSettings,
+        ConfigTs,
         OpenFolder,
         AxInspector,
         InspectorFilter,
@@ -168,6 +169,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::OpenFolder => Box::new(OpenFolder),
         Command::BringBack => Box::new(BringBack),
         Command::EditSettings => Box::new(EditSettings),
+        Command::ConfigTs => Box::new(ConfigTs),
         Command::About => Box::new(About),
         Command::Hide => Box::new(Hide),
         Command::Quit => Box::new(Quit),
@@ -256,6 +258,14 @@ impl Workspace {
                 this.dispatch(Action::PaletteThemes, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &EditSettings, window, cx| this.edit_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &ConfigTs, window, cx| {
+                if !this.model.features.on(ottospace_core::features::Feature::ConfigTs) {
+                    this.error = Some("config.ts is behind a flag: turn on Your own commands in Features…".into());
+                    return cx.notify();
+                }
+                let toggle = ottospace_core::model::config_ts::Step::Toggle;
+                this.dispatch(Action::ConfigTs(toggle), this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ResetKeyCounts, window, cx| this.reset_key_use(window, cx)))
             .on_action(cx.listener(|this, _: &RecheckModels, window, cx| {
                 this.dispatch(Action::RecheckModels { told: true }, this.input, window, cx);
