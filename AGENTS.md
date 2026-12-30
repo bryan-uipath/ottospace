@@ -52,7 +52,7 @@ Goals, which the rules below serve:
   almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
   delight now and then in how the app looks and moves.
 
-Design rules for every feature. Each change answers to all six.
+Design rules for every feature. Each change answers to all seven.
 
 ### Human attention
 
@@ -136,6 +136,24 @@ Design note: `docs/ai/comment-anywhere.md`.
 - Before new UX, find the nearest one there is and reuse its component, words, keys and order. The rules, and
   which to start from: `docs/ai/ui.md`.
 - A difference that should be the rule changes `docs/ai/ui.md` in the same pull request.
+
+### Scaffolding, not features (wording proposed)
+
+> ottospace is scaffolding. Where it can be, a feature is built on top of it, not into it, so the person and
+> their agents shape the environment themselves.
+
+- Before a feature goes in Rust, try what is there: a command in `config.ts`, an app (`~/.ottospace/apps`), a
+  routine, a skill, a saved agent. e.g. Toggle Dock is ten lines of `config.ts`, not a `Command`.
+- If one almost can, add the piece it lacks (a call, an event, a place to show), of use to more than this
+  feature, then build the feature on it.
+- Rust is for what these cannot do or must not: the core's rules, trust and permissions, drawing and typing
+  speed, system APIs. The pull request of a new feature built in says which it is.
+- Keep each one an agent can write: a plain file, told of in the guide, with a command that checks it
+  (`ottospace config check`).
+- More to customise is never more trust: code runs only as the person turned it on, and an extension gets no
+  way round what a client is refused.
+
+Design notes: `docs/ai/config-ts/plan.md`, `docs/ai/apps/`, `docs/ai/language-support/plan.md` (extensions).
 
 When they conflict (wording proposed): ottospace offers and waits. It may show that something
 needs you; it never acts on your screen, focus or keyboard to make you look.
