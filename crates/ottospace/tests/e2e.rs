@@ -41412,7 +41412,9 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     let port = server.local_addr().unwrap().port();
-    let page = r##"<!doctype html><title>Made up</title><h1 id=n></h1><script type=module>
+    let page = r##"<!doctype html><title>Made up</title><style>:where(button) { border-radius: 9px }</style><h1 id=n></h1>
+        <button>A</button><i id=raised style="background: var(--taloplex-raised)"></i><div class=taloplex-row hidden>B</div>
+        <table cellpadding=12 cellspacing=8><tr><th align=right>C</table><script type=module>
         const out = "http://127.0.0.1:PORT/";
         const tried = async f => { try { await f(); return "went"; } catch (e) { return e.code || "refused"; } };
         const opens = (await taloplex.store.get("opens") ?? 0) + 1;
@@ -41437,6 +41439,12 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
             ground: getComputedStyle(document.body).backgroundColor,
             kind: [taloplex.theme.kind, getComputedStyle(document.documentElement).colorScheme],
             origin: location.origin,
+            // Drawn as the shell's (its height), but for what the app says, however weakly (its corners).
+            button: (at => [at.offsetHeight, getComputedStyle(at).borderRadius])(document.querySelector("button")),
+            raised: getComputedStyle(document.querySelector("button")).backgroundColor === getComputedStyle(document.querySelector("#raised")).backgroundColor,
+            hidden: getComputedStyle(document.querySelector(".taloplex-row")).display,
+            // A table's own attributes, weaker than any rule, stand too.
+            table: (at => [at.textAlign, at.paddingLeft, at.borderCollapse])(getComputedStyle(document.querySelector("th"))),
         };
         await taloplex.store.set("large", null);
         await taloplex.store.set("half", null);
@@ -41498,6 +41506,8 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
             "opens": opens, "fetched": "refused", "socket": "refused", "local": "went", "empty": "bad_input",
             "big": "too_big", "wide": "too_big", "half": "went", "halfKey": "bad_input", "exact": "went", "large": "went", "same": 900000, "many": 200, "proto": true,
             "ground": ground, "kind": [kind, kind], "origin": "ottospace://app-made-up-wheel",
+            "button": [22, "9px"], "raised": true, "hidden": "none",
+            "table": ["-webkit-right", "12px", "separate"],
         });
         assert_eq!(kept["got"], want);
         assert_eq!(kept["large"], Value::Null, "taken out");

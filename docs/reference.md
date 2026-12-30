@@ -2475,8 +2475,22 @@ network and no file but one you pick or drop in it, and its links open nothing. 
 
 A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The theme's colours are CSS
 variables (`--taloplex-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
-`accent`, `ok`, `warn`, `error`), changed in place with it. The names from before, `otto` and
-`--otto-…`, are the same object and colours: an app written with them needs no change. What an app keeps is in
+`accent`, `ok`, `warn`, `error`; the states' `needs-you`, `running`, `sleeping`), changed in place with
+it. The names from before, `otto` and `--otto-…`, are the same object and the same first twelve colours:
+an app written with them needs no change.
+
+An app looks like Taloplex until it says otherwise, with nothing to import: what a style of its own sets on an element wins.
+
+| | |
+|---|---|
+| Plain HTML | `button`, `input`, `select`, `textarea`, `table`, headings, links, the focus ring and the scrollbar are the shell's |
+| Sizes | `--taloplex-space-0-5`, `1`, `1-5`, `2`, `3`, `4`; `--taloplex-text-2xs`, `xs`, `row`, `sm`; `--taloplex-radius-sm`, `md`; `--taloplex-control`, a button's height |
+| On a `button` | `taloplex-primary` (one a page), `taloplex-ghost`, `taloplex-danger` |
+| Lists | `taloplex-row` (its fact in `<small>`; a `button` or an `a` lights under the pointer), `taloplex-section` (a heading, its count in `<small>`; on a `summary` it folds), `taloplex-empty` |
+| Bars | `taloplex-toolbar`, `taloplex-tabs` (buttons, the chosen one `aria-pressed="true"`) |
+| Facts | `taloplex-chip`, `taloplex-notice` (its level: `border-left-color`), `taloplex-stat` (`<b>` the number, `<span>` its label, `<small>` its change), `taloplex-spark` (an `<svg viewBox preserveAspectRatio="none">` with a `<polyline>`) |
+
+What an app keeps is in
 `~/.ottospace/app-data/<id>`, apart from its folder. The file is read as the pane opens: close and open
 it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
