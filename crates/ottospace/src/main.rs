@@ -9522,18 +9522,19 @@ impl Workspace {
         control: String,
         (open, listed): (bool, usize),
         (name, count): (String, usize),
-        tip: String,
+        tip: Option<String>,
         fold: Action,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let state = ui::State::focus(self.model.list == Some(listed));
         ui::section_heading(SharedString::from(control.clone()), open, name, count, None, state)
             .when(listed > 0, |d| d.mt_1())
             .mb_1()
             .child(self.controls.mark(control))
-            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .when_some(tip, |d, tip| {
+                d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            })
             .on_click(cx.listener(move |this, _, window, cx| drop(this.dispatch(fold.clone(), this.input, window, cx))))
-            .into_any_element()
     }
 
     /// A row of a section with nothing in it yet: a +, what it adds and its key, if any. `mark`: its sneak id.

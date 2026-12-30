@@ -642,6 +642,16 @@ mod tests {
     }
 
     #[test]
+    fn a_first_read_into_list_mode_starts_on_an_app_not_its_heading() {
+        let mut m = Model::default();
+        m.update(Action::SetApplets { on: true, listed: Vec::new() }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        assert_eq!(m.list, Some(0));
+        m.update(Action::SetApplets { on: true, listed: vec![app("draw", "Draw")] }.sent_by(Origin::System));
+        assert_eq!((m.list_rows().len(), m.list), (2, Some(1)));
+    }
+
+    #[test]
     fn a_path_alone_in_the_line_is_a_file_and_all_else_is_words() {
         for file in ["~/tools/wheel.html", "/tmp/My wheel.HTM"] {
             assert_eq!(Start::said(file.into()), Start::File { path: file.into() });

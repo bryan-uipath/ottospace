@@ -11,7 +11,7 @@ use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 use ottospace_routines::skills::Globals;
 
 use crate::look::rgb;
-use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, sidebar_row, ui, well};
+use crate::{Mark, Tooltip, Workspace, config, cut_text, now_ms, rect, row_meta, sidebar_row, well};
 
 /// What to read: the global folders, and the workspace's folder.
 type Ask = (Globals, Option<PathBuf>);
@@ -172,7 +172,8 @@ impl Workspace {
         };
         let control = format!("skill-group:{control}");
         let open = !self.model.skills.is_folded(scope);
-        self.group_heading(control, (open, listed), (name, count), tip, Action::SkillGroupFold { scope }, cx)
+        let fold = Action::SkillGroupFold { scope };
+        self.group_heading(control, (open, listed), (name, count), Some(tip), fold, cx).into_any_element()
     }
 
     /// The section as the state gives it: no name, description or path, only each row's runner,

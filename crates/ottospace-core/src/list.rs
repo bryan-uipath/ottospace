@@ -3,8 +3,8 @@
 use crate::marks::MarkId;
 use crate::tasks::{Heading, TaskId};
 
-/// A group of a section's rows, under a heading that folds it (`Action::GroupFold`). A repository is by name in
-/// Apps, by path in Factories; none: Global.
+/// A group of a section's rows, under a heading that folds it (`Action::GroupFold`). A repository is by
+/// path; none: Global.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListGroup {
     Apps(Option<String>),

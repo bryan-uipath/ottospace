@@ -839,7 +839,13 @@ impl Workspace {
             }
             // Its ⋯, by the same: its menu, the keys on Archive.
             ("projects-menu" | "applet-menu", _) => {
-                let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
+                let at = name.parse().ok();
+                // An app's is its place among the apps, as drawn: headings are rows of the list too.
+                let app = |at: usize| Some(ListRow::Applet(self.model.applets.listed.get(at)?.id.clone()));
+                let row = match kind {
+                    "applet-menu" => at.and_then(app),
+                    _ => at.and_then(|at| self.model.list_rows().into_iter().nth(at)),
+                };
                 if let Some(row) = row {
                     self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
                 }

@@ -14041,19 +14041,27 @@ impl Model {
                 self.armed_diffs(effects);
             }
             Action::SetFactories { on, listed } => {
-                // A read may reorder rows: list mode stays on its factory.
+                // A read may reorder rows: list mode stays on its factory; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.factories.set(on, listed);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Factories);
                 }
             }
             Action::SetApplets { on, listed } => {
-                // A read may reorder rows: list mode stays on its app.
+                // A read may reorder rows: list mode stays on its app; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Apps);
                 }
@@ -18430,6 +18438,13 @@ impl Model {
         self.compose.as_ref().map(Field::line)
     }
 
+    /// The group of the apps `repo` names (none: the user's): by its folder, so one of another repository's of that
+    /// name is not folded too.
+    pub fn apps_group(&self, repo: Option<&str>) -> ListGroup {
+        let folder = |name: &str| self.workspace_repo().map_or(name.to_string(), |(dir, _)| dir.to_string());
+        ListGroup::Apps(repo.map(folder))
+    }
+
     /// Whether `group`'s rows are folded under its heading.
     pub fn is_folded(&self, group: &ListGroup) -> bool {
         self.groups_folded.contains(group)
@@ -18492,7 +18507,7 @@ impl Model {
             }
             Some(Section::Apps) => {
                 let row = |app: &crate::applets::App| vec![ListRow::Applet(app.id.clone())];
-                self.group_rows(&self.applets.listed, |app| ListGroup::Apps(app.about.repo.clone()), row)
+                self.group_rows(&self.applets.listed, |app| self.apps_group(app.about.repo.as_deref()), row)
             }
             Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {

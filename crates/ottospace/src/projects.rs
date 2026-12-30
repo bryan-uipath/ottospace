@@ -718,15 +718,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let control = format!("project-group:{}", group.name());
-        let state = ui::State::focus(self.model.list == Some(listed));
         let open = !self.model.projects.is_folded(group);
-        ui::section_heading(SharedString::from(control.clone()), open, group.label(), count, None, state)
-            .when(listed > 0, |d| d.mt_1())
-            .mb_1()
-            .child(self.controls.mark(control))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(Action::ProjectGroupFold { group }, this.input, window, cx);
-            }))
+        let name = (group.label().into(), count);
+        self.group_heading(control, (open, listed), name, None, Action::ProjectGroupFold { group }, cx)
     }
 
     /// The to-do list's heading and rows, and how many of list mode's rows they are.

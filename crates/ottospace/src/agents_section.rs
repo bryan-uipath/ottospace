@@ -32,7 +32,9 @@ impl Workspace {
             };
             let open = !self.model.is_folded(&group);
             let fold = Action::GroupFold { group };
-            groups.push(self.group_heading(control.into(), (open, at), (name.into(), of.len()), tip.into(), fold, cx));
+            let name = (name.into(), of.len());
+            let heading = self.group_heading(control.into(), (open, at), name, Some(tip.into()), fold, cx);
+            groups.push(heading.into_any_element());
             at += 1;
             let mut rows: Vec<AnyElement> = Vec::new();
             for persona in of.iter().filter(|_| open) {

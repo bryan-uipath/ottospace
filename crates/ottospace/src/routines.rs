@@ -577,7 +577,7 @@ impl Workspace {
         let control = format!("routine-group:{}", repo.unwrap_or_default());
         let open = !self.model.routines.is_folded(repo);
         let fold = Action::RoutineGroupFold { repo: repo.map(str::to_string) };
-        self.group_heading(control, (open, listed), (name, count), tip, fold, cx)
+        self.group_heading(control, (open, listed), (name, count), Some(tip), fold, cx).into_any_element()
     }
 
     /// The section as the state gives it: no name, file or model, only what each row is and

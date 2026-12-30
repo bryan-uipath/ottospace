@@ -153,7 +153,7 @@ impl Workspace {
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
         // `at`: its place among the factories; `listed`: among the list's rows.
-        let row = |at: usize, listed: usize| {
+        let row = |at: usize, listed: usize, cx: &mut Context<Self>| {
             let home = home.clone();
             self.virtual_row(Some(listed), Some(Mark::Factory(at)), crate::ROW, cx, move |this, cx| {
                 let factory = this.model.factories.listed[at].clone();
@@ -172,23 +172,24 @@ impl Workspace {
                     }))
             })
         };
-        // Each group's heading, then its rows in a well unless it is folded. `listed`: a row's place in the list.
+        // Each group's heading, then its rows in a well unless it is folded.
         let (mut groups, mut from, mut at) = (Vec::new(), 0, 0);
         for of in listed.chunk_by(|a, b| a.group() == b.group()) {
             let repo = of[0].group();
             let name = repo.map_or_else(|| "Global".into(), ottospace_core::repos::name_of);
             let folder = match repo {
-                Some(repo) => format!("{repo}/.ottospace/factories"),
+                Some(repo) => format!("{repo}/{}", ottospace_core::factories::IN_REPO),
                 None => "~/.ottospace/factories".into(),
             };
             let control = format!("factory-group:{}", repo.unwrap_or_default());
             let group = ListGroup::Factories(repo.map(str::to_string));
             let open = !self.model.is_folded(&group);
             let (tip, fold) = (crate::routines::short(&folder, &home), Action::GroupFold { group });
-            groups.push(self.group_heading(control, (open, at), (name, of.len()), tip, fold, cx));
+            let heading = self.group_heading(control, (open, at), (name, of.len()), Some(tip), fold, cx);
+            groups.push(heading.into_any_element());
             at += 1;
             if open {
-                groups.extend(well((0..of.len()).map(|n| row(from + n, at + n)).collect(), 0.));
+                groups.extend(well((0..of.len()).map(|n| row(from + n, at + n, cx)).collect(), 0.));
                 at += of.len();
             }
             from += of.len();

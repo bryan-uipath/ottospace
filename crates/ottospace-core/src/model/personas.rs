@@ -361,11 +361,10 @@ impl Model {
         let at = self.list.filter(|_| self.sidebar() == Some(crate::model::Section::Agents))?;
         let rows = self.list_rows();
         // Up from it to its agent's row; a group's heading is no agent's.
-        rows.get(..=at)?.iter().rev().find_map(|row| match row {
-            ListRow::Agent(key) => Some(Some(key.clone())),
-            ListRow::Group(_) => Some(None),
+        match rows.get(..=at)?.iter().rev().find(|row| !matches!(row, ListRow::Task(_)))? {
+            ListRow::Agent(key) => Some(key.clone()),
             _ => None,
-        })?
+        }
     }
 
     /// Files `assign` on task `id`, and as its persona the saved agent its `@agent` names, else the

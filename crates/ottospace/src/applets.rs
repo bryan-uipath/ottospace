@@ -474,7 +474,7 @@ impl Workspace {
         let apps = &self.model.applets.listed;
         let empty = apps.is_empty().then(|| self.empty_add(Section::Apps, "New app", "applets-empty:add", cx));
         // `at`: its place among the apps (controls, marks); `listed`: among the list's rows.
-        let row = |at: usize, listed: usize| {
+        let row = |at: usize, listed: usize, cx: &mut Context<Self>| {
             self.virtual_row(Some(listed), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
                 let app = &this.model.applets.listed[at];
                 let name = cut_text(app.name.clone()).flex_1();
@@ -505,20 +505,24 @@ impl Workspace {
                     }))
             })
         };
-        // Each group's heading, then its rows in a well unless it is folded. `listed`: a row's place in the list.
+        // Each group's heading, then its rows in a well unless it is folded.
         let (mut groups, mut from, mut listed) = (Vec::new(), 0, 0);
         for of in apps.chunk_by(|a, b| a.about.repo == b.about.repo) {
             let repo = of[0].about.repo.clone();
             let name = repo.clone().unwrap_or_else(|| "Global".into());
             let tip = if repo.is_some() { format!("{name}/{}", applets::IN_REPO) } else { "~/.ottospace/apps".into() };
-            let control = format!("applet-group:{}", repo.as_deref().unwrap_or_default());
-            let group = ListGroup::Apps(repo);
+            let group = self.model.apps_group(repo.as_deref());
+            let control = match &group {
+                ListGroup::Apps(Some(folder)) => format!("applet-group:{folder}"),
+                _ => "applet-group:".into(),
+            };
             let open = !self.model.is_folded(&group);
             let fold = Action::GroupFold { group };
-            groups.push(self.group_heading(control, (open, listed), (name, of.len()), tip, fold, cx));
+            let heading = self.group_heading(control, (open, listed), (name, of.len()), Some(tip), fold, cx);
+            groups.push(heading.into_any_element());
             listed += 1;
             if open {
-                groups.extend(well((0..of.len()).map(|n| row(from + n, listed + n)).collect(), 0.));
+                groups.extend(well((0..of.len()).map(|n| row(from + n, listed + n, cx)).collect(), 0.));
                 listed += of.len();
             }
             from += of.len();
