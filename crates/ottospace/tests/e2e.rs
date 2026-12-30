@@ -34270,7 +34270,8 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     // The code view's, once it has the keyboard.
     otto.user_key("cmd-ctrl-c");
     until("its files", &|s| !s["rail_review"]["row"].is_null());
-    otto.user_key("j enter");
+    // The uncommitted one, first of the list.
+    otto.user_key("enter");
     until("its diff", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["drawn"] == true);
     otto.user_key("g g g h");
     says("const sail");
