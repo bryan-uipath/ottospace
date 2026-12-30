@@ -345,8 +345,7 @@ pub trait SessionReader: Send + Sync {
     /// Events after `after`, stopping at the first line boundary past `budget` bytes. A half-written
     /// last line is left for the next call; unknown records are skipped.
     fn read(&self, session: &SessionRef, after: Cursor, budget: u64) -> io::Result<Batch>;
-    /// Where the session `id` started in `cwd` keeps its file, when that follows from the two
-    /// alone, with no listing. `None`: it does not, or there is no such file.
+    /// Where the session `id` started in `cwd` keeps its file, of a folder that is gone too. `None`: it does not, or there is no such file.
     fn path_of(&self, _cwd: &Path, _id: &str) -> Option<PathBuf> {
         None
     }

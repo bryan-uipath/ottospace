@@ -62,7 +62,6 @@ enum Ask {
 pub enum Read {
     Found(Vec<Found>),
     Seen(Vec<Seen>),
-    /// Each with the folder its records last said the agent works in.
     Work(Vec<Worked>),
     /// The sessions whose runners run in terminal panes (`session_waits`).
     InPanes(Vec<InPane>),
@@ -85,7 +84,7 @@ pub struct Worked {
     pub cwd: Option<String>,
     /// The pull requests its commands named and opened.
     pub prs: Vec<Link>,
-    /// It has no file: there is nothing else here.
+    /// It has no file that reads: there is nothing else here.
     pub gone: bool,
 }
 
@@ -204,7 +203,7 @@ impl Poller {
         &mut self,
         open: bool,
         adopted: impl FnOnce() -> Vec<Key>,
-        work: Vec<WorkKey>,
+        work: impl FnOnce() -> Vec<WorkKey>,
         panes: impl FnOnce() -> Vec<PaneProc>,
         now: u64,
         day: u64,
@@ -215,7 +214,7 @@ impl Poller {
         let every = if open { EVERY_MS } else { SLOW_MS };
         let due = self.asked.is_none_or(|at| now.saturating_sub(at) >= every);
         if due && !self.waiting && !self.stopped {
-            let ask = if open { Ask::All(now, work, day) } else { Ask::Adopted(now, adopted(), work, day) };
+            let ask = if open { Ask::All(now, work(), day) } else { Ask::Adopted(now, adopted(), work(), day) };
             match self.ask.send((ask, panes())) {
                 Ok(()) => (self.waiting, self.asked) = (true, Some(now)),
                 Err(_) => self.stopped = true,
@@ -551,9 +550,10 @@ fn works(
         // Where a listing found it; else where the runner keeps the sessions of the task's folder (Claude).
         let cwd = repo.clone().or_else(|| std::env::var("HOME").ok()).map(PathBuf::from).unwrap_or_default();
         let path = files.get(&key).cloned().or_else(|| runner?.path_of(&cwd, id));
-        let Some((runner, path)) = runner.zip(path.filter(|path| path.is_file())) else {
-            let work = Work { runner: key.0, session: key.1, ..Work::default() };
-            out.push(Worked { work, cwd: None, prs: Vec::new(), gone: true });
+        let none = Work { runner: key.0.clone(), session: key.1.clone(), ..Work::default() };
+        let gone = Worked { work: none, cwd: None, prs: Vec::new(), gone: true };
+        let Some((runner, path)) = runner.zip(path) else {
+            out.push(gone);
             continue;
         };
         let session = SessionRef {
@@ -573,7 +573,10 @@ fn works(
         // Times wait until every file is read to its end: a long transcript takes several rounds,
         // and a sub-agent's later times must not come before the main loop's earlier ones.
         let (reader, clock, waiting) = tallies.entry(key).or_default();
-        let Ok(read) = reader.advance(*runner, &session, BUDGET) else { continue };
+        let Ok(read) = reader.advance(*runner, &session, BUDGET) else {
+            out.push(gone);
+            continue;
+        };
         if read.restarted {
             (*clock, *waiting) = (Clock::default(), Vec::new());
         }

@@ -371,15 +371,27 @@ fn a_tally_has_the_pull_requests_its_commands_named_and_opened() {
         let output = [serde_json::json!({"type": "input_text", "text": text})];
         item(serde_json::json!({"type": "custom_tool_call_output", "call_id": id, "output": output}))
     };
-    let rollout = config.join("rollout.jsonl");
+    // As a function call: a shell's words, a here-document's text not run.
+    let shell = |id: &str, command: serde_json::Value| {
+        let arguments = serde_json::json!({ "command": command }).to_string();
+        item(serde_json::json!({"type": "function_call", "call_id": id, "name": "shell", "arguments": arguments}))
+    };
+    let day = config.join("sessions/2026/01/02");
+    fs::create_dir_all(&day).unwrap();
+    let rollout = day.join(format!("rollout-2026-01-02T03-04-05-{id}.jsonl"));
     let records = [
         exec("a", r#"await tools.exec_command({cmd:"gh pr view 5 --repo o/r"})"#),
         output("a", &url(6)),
-        exec("b", r#"await tools.exec_command({cmd:"gh pr create --draft"})"#),
+        shell("c", serde_json::json!("cat > a <<'EOF'\ngh pr create\ngh pr view 9 -R o/r\nEOF")),
+        output("c", &url(8)),
+        shell("b", serde_json::json!(["bash", "-lc", "GH_TOKEN=x gh pr create --draft"])),
         output("b", &serde_json::json!({"output": url(7)}).to_string()),
     ];
-    write(&rollout, &records);
-    assert_eq!(prs(&Codex::new(config.to_path_buf()), rollout), want);
+    let meta = serde_json::json!({"type": "session_meta", "payload": {"id": id, "cwd": gone}});
+    write(&rollout, &[vec![meta], records.to_vec()].concat());
+    let codex = Codex::new(config.to_path_buf());
+    let path = codex.path_of(gone, id).expect("by its id alone");
+    assert_eq!(prs(&codex, path), want);
 }
 
 #[test]

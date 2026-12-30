@@ -65,7 +65,7 @@ impl What {
             What::Folder => Some("folder"),
             What::Open => Some("open"),
             What::Prompt => Some("prompt"),
-            What::Pr => Some("pull request"),
+            What::Pr => Some("PR"),
             What::NamedPr => Some("works with"),
         }
     }
@@ -110,13 +110,21 @@ impl Said {
         Said { what, lower: lower(&text), text }
     }
 
+    /// The number a pull request's words start with.
+    fn number(&self) -> Option<u32> {
+        self.text.strip_prefix('#')?.split(' ').next()?.parse().ok()
+    }
+
     /// Matched from a word's start alone: a few letters are inside some word of most prompts.
     fn starts(&self) -> bool {
         matches!(self.what, What::State | What::Prompt | What::Pr)
     }
 
     fn has(&self, word: &[char]) -> bool {
-        self.what != What::NamedPr && places_of(&self.lower, word, self.starts()).next().is_some()
+        // A pull request's number is found whole, by its link (`PlaceRow::by`): here its title and state alone.
+        let from = if self.what == What::Pr { self.lower.iter().position(|c| *c == ' ') } else { Some(0) };
+        self.what != What::NamedPr
+            && from.is_some_and(|from| places_of(&self.lower[from..], word, self.starts()).next().is_some())
     }
 }
 
@@ -157,9 +165,13 @@ impl PlaceRow {
     /// The words `word` found it by at `tier`.
     fn by(&self, tier: Tier, word: &[char]) -> Option<&Said> {
         if matches!(tier, Tier::Pr | Tier::NamedPr) {
-            let typed = pr_typed(&word.iter().collect::<String>())?;
-            let own = tier == Tier::Pr;
-            return self.prs.iter().find(|(link, _)| link.own == own && link.same(&typed)).map(|(_, said)| said);
+            let word: String = word.iter().collect();
+            let (typed, name) = pr_typed(&word)?;
+            // `app#7`: its repository's name, where its link says one.
+            let named =
+                |link: &Link| name.zip(link.repo.as_deref()).is_none_or(|(n, r)| r.rsplit('/').next() == Some(n));
+            let is = |link: &Link| link.own == (tier == Tier::Pr) && link.same(&typed) && named(link);
+            return self.prs.iter().find(|(link, _)| is(link)).map(|(_, said)| said);
         }
         let prs = self.prs.iter().map(|(_, said)| said);
         self.said.iter().chain(prs).find(|said| said.what.tier() == tier && said.has(word))
@@ -214,6 +226,10 @@ impl PlaceRow {
                 }
             }
             let by = self.by(tier, word);
+            // The number its row says; its words say more only with a title.
+            let shown = tier == Tier::Pr && by.is_some_and(|by| self.pr().is_some_and(|(n, _)| by.number() == Some(n)));
+            lit.pr |= shown;
+            let by = by.filter(|by| !shown || by.text.contains(' '));
             // The word hardest to see is the one explained.
             if let Some(by) = by.filter(|by| by.what.label().is_some() && hidden.is_none_or(|(was, ..)| was < tier))
                 && places_of(&detail, word, false).next().is_none()
@@ -235,6 +251,8 @@ impl PlaceRow {
 pub struct Lit {
     pub name: Vec<usize>,
     pub detail: Vec<usize>,
+    /// The number of the pull request the row says (`PlaceRow::pr`).
+    pub pr: bool,
     pub why: Option<Why>,
 }
 
@@ -246,10 +264,10 @@ pub struct Why {
     pub hits: Vec<usize>,
 }
 
-/// The pull request a typed word names: its link pasted, `owner/name#7`, `7`; a repository by
-/// another name (`app#7`) says its number alone.
-fn pr_typed(word: &str) -> Option<Link> {
-    Link::parse(word).or_else(|| Link::parse(word.rsplit_once('#')?.1))
+/// The pull request a typed word names: its link pasted, `owner/name#7`, `7`; or `app#7`, with that name.
+fn pr_typed(word: &str) -> Option<(Link, Option<&str>)> {
+    let short = || word.rsplit_once('#').and_then(|(name, number)| Some((Link::parse(number)?, Some(name))));
+    Link::parse(word).map(|link| (link, None)).or_else(short)
 }
 
 /// `said` cut about `word`, with each of `words` in it lit.
@@ -568,7 +586,10 @@ mod tests {
         for typed in ["#7645", "app#7645", "o/app#7645", "https://github.com/o/app/pull/7645/files"] {
             assert_eq!(names(&goto, typed), all[..2], "{typed}");
         }
-        assert!(names(&goto, "o/other#7645").is_empty());
+        // Another repository's, or a part of a number.
+        for typed in ["o/other#7645", "other#7645", "764"] {
+            assert!(names(&goto, typed).is_empty(), "{typed}");
+        }
         // Any of a stack; its title and how it stands; with the task's state.
         assert_eq!(names(&goto, "7646"), ["Redact"]);
         for typed in ["secrets", "failing", "7645 running", "draft run"] {
@@ -578,11 +599,13 @@ mod tests {
         assert!(names(&goto, "other").is_empty());
         let row = &goto.places[2];
         assert_eq!((row.pr(), goto.places[1].pr()), (Some((7646, 1)), None));
+        // The number the row says is lit there; its title is still said.
+        let shown = row.lit("7646");
+        assert_eq!((shown.pr, shown.why.is_some(), row.lit("7645").pr), (true, true, false));
+        let bare = PlaceRow { prs: vec![own(7646, "#7646")], ..row.clone() };
+        assert_eq!((bare.lit("7646").pr, bare.lit("7646").why), (true, None));
         let why = row.lit("7645").why.unwrap();
-        assert_eq!(
-            (why.label, why.text.as_str(), why.hits),
-            ("pull request", "#7645 Hide secrets · draft", vec![1, 2, 3, 4])
-        );
+        assert_eq!((why.label, why.text.as_str(), why.hits), ("PR", "#7645 Hide secrets · draft", vec![1, 2, 3, 4]));
     }
 
     #[test]

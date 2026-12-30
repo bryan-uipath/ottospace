@@ -9988,8 +9988,7 @@ impl Model {
             }
             Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
             Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-            Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
-            Action::TaskPrs { read: true, .. } if origin == Origin::Socket => Some(crate::pr_links::SHELLS_READ),
+            Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
             Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only Taloplex reads its files"),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
@@ -11509,7 +11508,7 @@ impl Model {
                 if !branches.is_empty() {
                     self.prs.push((repo, prs, branches));
                 }
-                self.link_branch_prs();
+                self.link_read_prs();
             }
             Action::PrOpen { path, browser } => {
                 let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
@@ -23129,9 +23128,8 @@ mod tests {
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
                     Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
-                    Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
-                        Some(crate::pr_links::SHELLS_READ)
+                    Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
+                        Some("only Taloplex reads sessions")
                     }
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
@@ -34880,9 +34878,8 @@ mod tests {
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
                     Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
-                    Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
-                        Some(crate::pr_links::SHELLS_READ)
+                    Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
+                        Some("only Taloplex reads sessions")
                     }
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }

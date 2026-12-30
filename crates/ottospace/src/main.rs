@@ -6212,7 +6212,7 @@ impl Workspace {
         let terminals = &self.terminals;
         let panes = || pane_runners(terminals);
         // Then a few never read for their pull requests: tasks done before those were kept.
-        let work = [model.worked_sessions(), model.unread_prs()].concat();
+        let work = || [model.worked_sessions(), model.unread_prs()].concat();
         poller.ask(open, || model.followed_sessions(), work, panes, now, day_start(now));
         let (read, stopped) = (poller.take(), poller.stopped());
         let (mut found, mut seen, mut worked, mut in_panes) = (None, None, Vec::new(), None);
@@ -6234,12 +6234,13 @@ impl Workspace {
         for sessions::Worked { work, cwd, prs, gone } in worked {
             let is_at_work = at_work.iter().any(|(runner, id, _)| (runner, id) == (&work.runner, &work.session));
             // One at work with no file yet may have one later.
-            let linked =
-                if gone && is_at_work { None } else { self.model.session_prs(&work.runner, &work.session, prs) };
-            if let Some(linked) = linked {
+            if gone && is_at_work {
+                continue;
+            }
+            if let Some(linked) = self.model.session_prs(&work.runner, &work.session, prs) {
                 self.dispatch(linked, Origin::System, window, cx);
             }
-            if is_at_work && !gone {
+            if is_at_work {
                 self.dispatch(Action::SessionWork { work, cwd }, Origin::System, window, cx);
                 cx.notify();
             }

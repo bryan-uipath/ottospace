@@ -150,8 +150,11 @@ impl Snapshot {
                 }
             }
             What::ModelChange { to, .. } => self.model = Some(to.clone()),
-            What::Prs { .. } => {}
-            What::Cwd { .. } | What::TaskNotice { .. } | What::Peer { .. } | What::Words { user: false, .. } => {}
+            What::Prs { .. }
+            | What::Cwd { .. }
+            | What::TaskNotice { .. }
+            | What::Peer { .. }
+            | What::Words { user: false, .. } => {}
         }
     }
 
