@@ -237,6 +237,7 @@ mod tests {
 
     /// The same windows, whichever app answers; how many say a title and a name of their own, never which.
     #[test]
+    #[ignore = "reads the titles of the windows open on this Mac: run by hand"]
     fn the_windows_listed_with_titles_are_the_desktops() {
         let ids = |all: &mut dyn Iterator<Item = u32>| all.collect::<std::collections::BTreeSet<_>>();
         // A window may come or go between two reads.

@@ -34,7 +34,7 @@ export type AppWindow = {
   title: string;
   /** In points, from the top left of the main display. */
   frame: { x: number; y: number; w: number; h: number };
-  /** The one you are in: at most one. */
+  /** The app in front's first ordinary window, never a floating panel of it: at most one. */
   front: boolean;
 };
 
