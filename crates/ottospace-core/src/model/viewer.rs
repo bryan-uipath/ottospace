@@ -107,7 +107,7 @@ impl Model {
         }
     }
 
-    /// The work of `factory` as it is now: which of its routines run.
+    /// The work of `factory` as it is now: which of its routines run, and what waits in its queues.
     pub fn factory_work(&self, factory: &crate::factories::Factory) -> crate::factory_work::Work {
         // A repository's own routine is named under its path, e.g. `/code/app/ci`: a factory says `ci`.
         let repo =
@@ -120,7 +120,7 @@ impl Model {
             };
             [Some(name.to_string()), own].iter().flatten().any(|name| self.routine_last(name).is_some_and(running))
         };
-        crate::factory_work::Work::now(factory, runs)
+        crate::factory_work::Work::now(factory, self.factory_log(factory), runs)
     }
 
     /// The repositories of the factories whose cities are drawn: their own cities stand in them.
@@ -146,6 +146,9 @@ impl Model {
 
     pub(super) fn factory_step(&mut self, pane: PaneId, step: crate::factory_city::Step, effects: &mut Vec<Effect>) {
         if self.factory_shown(pane).is_none() {
+            return;
+        }
+        if self.factory_packet(pane, &step, effects) {
             return;
         }
         let picks = matches!(step, crate::factory_city::Step::Pick(Some(_)));

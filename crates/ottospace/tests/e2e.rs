@@ -27284,7 +27284,7 @@ fn an_agent_reads_behind_the_curtain_and_what_is_there_keeps_drawing() {
     let notes = json!({"id": 1, "pid": 10, "app": "com.example.notes", "name": "Notes", "title": "", "front": false,
         "frame": {"x": 0.0, "y": 100.0, "w": 600.0, "h": 400.0}});
     otto.call(json!({"cmd": "desktop_fixture", "windows": [notes]}));
-    let alpha = |o: &Otto| o.call(json!({"cmd": "state"}))["window_alpha"].as_f64();
+    let alpha = |o: &Otto| o.call(json!({"cmd": "state"}))["window_opacity"].as_f64();
     let clear = |o: &Otto| alpha(o).filter(|a| (0.99..1.).contains(a));
     let whole = |o: &Otto| alpha(o).filter(|a| *a == 1.);
     otto.wait_for("opaque at rest", whole);
@@ -41271,6 +41271,20 @@ fn a_factorys_file_is_its_city() {
     otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
     city("no work again", &|c| c["demo"] == false && c["moving"] == 0 && held(c) == 0);
 
+    // The user's own work: kept once written, and there after a restart (below).
+    otto.user_click(at(otto.control("factory-station:2:todo"), 0.5, 0.5));
+    otto.user_click(at(otto.control("factory-write:2"), 0.5, 0.5));
+    otto.user_key("o n e enter t w o enter");
+    city("two packets in its queue", &|c| held(c) == 2);
+    otto.user_key("escape");
+    otto.user_click(at(otto.control("factory-urgent:2:2"), 0.5, 0.5));
+    otto.user_click(at(otto.control("factory-reject:2:1"), 0.5, 0.5));
+    city("one left", &|c| held(c) == 1);
+    let runs = std::fs::read_dir(home.join("factory-runs")).unwrap().next().unwrap().unwrap().path();
+    let log = std::fs::read_to_string(runs.join("log.jsonl")).unwrap();
+    assert_eq!(log.lines().count(), 4, "{log}");
+    otto.user_key("escape");
+
     std::fs::write(&file, text("fxi")).unwrap();
     city("a mistyped way", &|c| c["broken"].as_u64() > Some(0));
     otto.user_key("ctrl-g");
@@ -41280,24 +41294,41 @@ fn a_factorys_file_is_its_city() {
     std::fs::write(&file, text("fix")).unwrap();
     city("mended", &|c| c["broken"] == 0 && c["stations"] == 3);
 
-    // The building is over its name: comment mode takes its lines. Last: its task opens over the city.
+    // Comment mode takes what is pointed at. Last: a task opens over the city.
+    let comment = |spot: [f64; 2], role: &str, task: u32| {
+        otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+        let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+        input(json!({"at": spot}));
+        otto.wait_for("the part under the pointer", |o| {
+            (o.call(json!({"cmd": "state"}))["state"]["comment"]["outline"]["role"] == role).then_some(())
+        });
+        input(json!({"click": "left"}));
+        otto.user_key("m o r e");
+        otto.user_key("enter");
+        let brief = otto.wait_for("the brief", |o| {
+            let reply = o.call(json!({"cmd": "task_brief", "id": task}));
+            reply["brief"].is_object().then_some(reply["brief"].clone())
+        });
+        brief["materials"][0]["captured"].to_string()
+    };
+    // The building is over its name: its lines.
     let name = at(otto.control("factory-station:2:fix"), 0.5, 0.);
-    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
-    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
-    input(json!({"at": [name[0], name[1] - 30.]}));
-    otto.wait_for("the station under the pointer", |o| {
-        (o.call(json!({"cmd": "state"}))["state"]["comment"]["outline"]["role"] == "AXGroup").then_some(())
-    });
-    input(json!({"click": "left"}));
-    otto.user_key("m o r e");
-    otto.user_key("enter");
-    let brief = otto.wait_for("the brief", |o| {
-        let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
-        reply["brief"].is_object().then_some(reply["brief"].clone())
-    });
-    let said = brief["materials"][0]["captured"].to_string();
+    let ground = at(rect(&otto.call(json!({"cmd": "state"}))["bounds"]["2"]), 0.9, 0.95);
+    // On empty floor: every station's lines, so "add one here" says which file.
+    let said = comment([ground[0], ground[1]], "AXButton", 1);
+    assert!(said.contains("a.yml:5-7") && said.contains("a.yml:8-11") && said.contains("The way from todo"), "{said}");
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    let said = comment([name[0], name[1] - 30.], "AXGroup", 2);
     assert!(said.contains("a.yml:8-11") && said.contains("agent: made-up-fixer"), "its lines: {said}");
     assert!(!said.contains("queue: priority"), "its own alone: {said}");
+
+    drop(otto);
+    let otto = Otto::launch_with("factory-city-again", &env);
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    otto.wait_for("the work left", |o| {
+        (o.call(json!({"cmd": "state"}))["viewers"]["2"]["factory"]["held"][0] == 1).then_some(())
+    });
 }
 
 /// The app carries the bun that runs `config.ts`: signed as we sign it, it reads a file, and names the line one fails at.

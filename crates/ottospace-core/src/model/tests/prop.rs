@@ -4285,7 +4285,10 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::factory_city::Step;
-        let step = match g.rng.below(7) {
+        let step = match g.rng.below(10) {
+            7 => Step::Write(g.name(&["todo", "later"])),
+            8 => Step::Urgent { packet: g.rng.below(4) as u64, on: g.rng.coin() },
+            9 => Step::Reject { packet: g.rng.below(4) as u64 },
             0 => Step::Pick(g.rng.coin().then(|| g.text())),
             1 => Step::Flat(g.rng.coin()),
             2 => Step::Orbit { yaw: g.rng.below(90) as f32, pitch: g.rng.below(90) as f32 - 45. },
@@ -4295,6 +4298,14 @@ const MAKERS: &[Make] = &[
             _ => Step::Reset,
         };
         Action::FactoryStep { pane: g.file_pane(), step }
+    },
+    |g| {
+        let log = if g.rng.coin() { Ok(Vec::new()) } else { Err(g.text()) };
+        Action::SetFactoryLog { file: g.name(&["/f/a.yml", "/f/b.yml"]), log }
+    },
+    |g| {
+        let entry = crate::factory_log::State::default().add("todo", "a", 1).unwrap();
+        Action::FactoryLogged { file: g.name(&["/f/a.yml", "/f/b.yml"]), entry }
     },
     |g| {
         // A few made-up apps, one sometimes twice or broken.
@@ -5857,6 +5868,8 @@ fn check(m: &Model) -> Result<(), String> {
         for (pane, grant) in &m.agent.panes {
             let cap = m.profile_of(*pane).map_or(crate::agent_mode::Level::Act, |name| m.profile_rule(&name).0);
             let default = match m.pane(*pane).map(|pane| &pane.kind) {
+                // Another machine's shell (`terminal_level`).
+                Some(Kind::Terminal) if m.shell_host(*pane).is_some() => crate::agent_mode::Level::Off,
                 Some(Kind::Terminal) if m.agent.terminals.contains_key(pane) => crate::agent_mode::Level::Act,
                 Some(Kind::Terminal) => crate::agent_mode::Level::See,
                 _ => m.agent.default,
@@ -6278,7 +6291,7 @@ fn check(m: &Model) -> Result<(), String> {
         (
             Some((
                 "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                | "name",
+                | "name" | "packet",
                 field,
             )),
             Some(name),
@@ -6566,6 +6579,9 @@ fn check(m: &Model) -> Result<(), String> {
         Some(MarkInput::Design { pane, text }) => {
             ensure!(m.design.as_ref().is_some_and(|d| d.pane == *pane), "a change is typed for {pane}, not in Design");
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
+        }
+        Some(MarkInput::Packet { pane, station, .. }) => {
+            ensure!(m.packet_typed_in(*pane, station), "a packet is typed for {station}, whose card is closed");
         }
         Some(MarkInput::Name { text }) => {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
@@ -9340,6 +9356,9 @@ impl Run {
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
+            // A packet being typed goes with its card (`settle_packet`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Packet { pane, station, .. }) if !m.packet_typed_in(*pane, station));
             // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
             let starts = matches!(
                 action,
@@ -10864,6 +10883,10 @@ impl Run {
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
                 }
+                Effect::FactoryLog { entry, .. } => {
+                    let acts = matches!(action, Action::MarkSubmit | Action::FactoryStep { .. });
+                    ensure!(user && acts, "{origin:?}'s {action:?} wrote {entry:?} in a factory's log");
+                }
                 Effect::SaveProjects { kept } => {
                     // What the model holds, after the user's drop or an open.
                     let acts = matches!(action, Action::ReorderDrop | Action::ProjectOpen { .. } | Action::ListChoose { .. })
@@ -12126,6 +12149,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
+        ("event", "crate::factory_log::Event"),
         ("undo", "crate::todo::Change"),
         ("engine", "crate::speech::Engine"),
         ("add", "projects::Add"),

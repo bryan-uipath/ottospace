@@ -1,8 +1,10 @@
 //! Work in a factory's city (`factory_city`): what rides its belts, what each station holds, who is at
-//! work. Nothing runs a factory yet: a routine's own run lights its station, and `Demo` plays made-up items.
+//! work. Nothing runs a factory yet: a routine's own run lights its station,
+//! a queue holds what its log says, and `Demo` plays made-up items.
 
-use crate::factories::{Answer, Factory, Kind};
+use crate::factories::{Answer, Factory, Kind, Station};
 use crate::factory_city::Plan;
+use crate::factory_log::State;
 
 /// What the city shows of its work at one moment.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -50,13 +52,17 @@ impl Held {
 }
 
 impl Work {
-    /// What is so now: the stations whose routine runs.
-    pub fn now(factory: &Factory, runs: impl Fn(&str) -> bool) -> Work {
-        let held = |kind: &Kind| match kind {
+    /// What is so now: the stations whose routine runs, and the packets its log says wait in each queue.
+    pub fn now(factory: &Factory, log: Option<&State>, runs: impl Fn(&str) -> bool) -> Work {
+        let held = |station: &Station| match &station.kind {
             Kind::Routine { name, .. } if runs(name) => Held { running: Some(1.), ..Held::default() },
+            Kind::Queue { auto } => {
+                let waiting = log.map_or(0, |log| log.queued(factory, &station.id).len());
+                Held { waiting, yours: !auto && waiting > 0, ..Held::default() }
+            }
             _ => Held::default(),
         };
-        Work { held: factory.stations.iter().map(|station| held(&station.kind)).collect(), ..Work::default() }
+        Work { held: factory.stations.iter().map(held).collect(), ..Work::default() }
     }
 
     pub fn held(&self, station: usize) -> Held {
@@ -464,8 +470,8 @@ mod tests {
 
     #[test]
     fn a_routines_own_run_lights_its_station_alone() {
-        let work = Work::now(&factory(), |name| name == "n");
+        let work = Work::now(&factory(), None, |name| name == "n");
         assert_eq!([0, 1, 2].map(|i| work.held(i).running), [Some(1.), Some(1.), None]);
-        assert_eq!(Work::now(&factory(), |_| false).held(0), Held::default());
+        assert_eq!(Work::now(&factory(), None, |_| false).held(0), Held::default());
     }
 }

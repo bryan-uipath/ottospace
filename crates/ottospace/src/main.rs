@@ -128,6 +128,7 @@ mod evidence;
 mod explorer_pane;
 mod factories;
 mod factory_floor;
+mod factory_store;
 mod features;
 mod field;
 mod finish;
@@ -3528,6 +3529,7 @@ impl Workspace {
                 Effect::LocalAnswer { pane, id, answer } => self.web.local_answer(*pane, *id, *answer),
                 Effect::LocalForget { pane } => self.web.local_forget(*pane),
                 Effect::CookieWrite { id, profile, writes, .. } => self.cookie_write(*id, profile.as_deref(), writes),
+                Effect::FactoryLog { file, entry } => self.factory_append(file, entry, window, cx),
                 Effect::SaveProjects { kept } => {
                     if let Err(err) = config::save_projects(kept) {
                         self.error = Some(format!("projects.json: {err}"));
@@ -7105,7 +7107,7 @@ impl Workspace {
             // `note`, the `low_battery` line, its words' `drift` from the middle. Null while it is down.
             "curtain_drawn": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_drawn_state()),
             // Test runs only: the main window's alpha, just under 1 while what it covers draws on.
-            "window_alpha": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
+            "window_opacity": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 // SAFETY: GPUI's own view, on the main thread.
                 ns_view(window).and_then(|view| unsafe { ottospace_mac::window::alpha(view) })
             }),
@@ -12692,6 +12694,7 @@ impl Workspace {
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
                 Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
+                Some(MarkInput::Packet { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")
