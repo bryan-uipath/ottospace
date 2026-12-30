@@ -3917,13 +3917,25 @@ const MAKERS: &[Make] = &[
     },
     |g| g.desktop_windows(),
     |g| {
-        use crate::model::config_ts::Step;
+        use crate::model::config_ts::{Own, Step};
+        let own = |g: &mut Gen| {
+            let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
+            Own { title: g.text(), key: g.rng.coin().then_some(key) }
+        };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(8) {
-            7 => Step::BuiltIn { said: Ok(vec![g.text()]) },
+        Action::ConfigTs(match g.rng.below(9) {
+            8 => {
+                let known = g.m.config_ts_keys();
+                let (title, built_in) = match known.first() {
+                    Some((_, title, built_in)) => (title.clone(), *built_in),
+                    None => (g.text(), g.rng.coin()),
+                };
+                Step::Key { title, built_in }
+            }
+            7 => Step::BuiltIn { said: Ok(vec![own(g)]) },
             0 | 1 => Step::Toggle,
-            2 => Step::Ran { hash: hash(g), said: Err(g.text()) },
-            3 => Step::Ran { hash: hash(g), said: Ok(vec![g.text()]) },
+            2 => Step::Ran { hash: hash(g), said: Err(g.text()), taken: vec![] },
+            3 => Step::Ran { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![("cmd-ctrl-t".into(), g.text())] },
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => Step::Read { file: g.rng.coin().then(|| hash(g)), on: g.rng.coin().then(|| hash(g)) },
         })
@@ -11259,14 +11271,18 @@ impl Run {
                 ),
                 // The user's own choice alone, of a command of the text they turned on.
                 Effect::ConfigTsCall { hash, title } => ensure!(
-                    user && matches!(action, Action::PaletteChoose { .. })
-                        && match hash {
-                            Some(_) => m.config_ts.on == *hash && m.config_ts_commands().contains(title),
-                            None => m.config_ts_built_in().contains(title),
-                        },
+                    user && matches!(
+                        action,
+                        Action::PaletteChoose { .. } | Action::ConfigTs(crate::model::config_ts::Step::Key { .. })
+                    ) && match hash {
+                        Some(_) => {
+                            m.config_ts.on == *hash && m.config_ts_commands().iter().any(|own| own.title == *title)
+                        }
+                        None => m.config_ts_built_in().any(|own| own.title == *title),
+                    },
                     "{origin:?}'s {action:?} runs {title:?} of config.ts"
                 ),
-                Effect::ConfigTsFailed { .. } => {
+                Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
                 }
                 Effect::SaveLanguageRepo { .. } => ensure!(
