@@ -252,6 +252,7 @@ pub(super) mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let read = Action::ReviewListed {
             root: ROOT.into(),
@@ -611,6 +612,7 @@ pub(super) mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let read = Action::ReviewListed {
             root: ROOT.into(),
@@ -761,6 +763,7 @@ pub(super) mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let read = |head: Option<&str>| Action::ReviewListed {
             root: ROOT.into(),
@@ -840,6 +843,7 @@ pub(super) mod tests {
             commits: 0,
             seen: format!("{base}:{path}"),
             binary: false,
+            kept: false,
         };
         let change = m.changes[ROOT].clone();
         let read = Action::ReviewListed {
@@ -885,7 +889,7 @@ pub(super) mod tests {
     #[test]
     fn a_step_of_the_stack_keeps_the_file_on_show() {
         let mut m = stacked();
-        m.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        m.open_review_list(ROOT);
         let list = m.focused.unwrap();
         answer(&mut m, "origin/store-new", &["a.rs", "both.rs"]);
         m.update(Action::ReviewClick { pane: list, row: 1 });
@@ -994,7 +998,7 @@ pub(super) mod tests {
     /// The list and a diff of its first file.
     fn diffed() -> (Model, PaneId) {
         let mut m = stacked();
-        m.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        m.open_review_list(ROOT);
         answer(&mut m, "origin/store-new", &["a.rs"]);
         let list = m.focused.unwrap();
         m.update(Action::ReviewClick { pane: list, row: 0 });
@@ -1424,6 +1428,7 @@ pub(super) mod tests {
                 commits: 0,
                 seen: path.to_string(),
                 binary: false,
+                kept: false,
             };
             let (asked, head) = (m.changes[ROOT].asked.clone(), m.changes[ROOT].head.clone());
             let (base, files) = (Some(base.to_string()), Some(files.iter().map(file).collect()));
@@ -1557,7 +1562,7 @@ pub(super) mod tests {
     fn a_folded_pull_request_is_picked_from_its_menu() {
         use crate::row_menu::{Item, MenuOf};
         let mut m = stacked();
-        m.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        m.open_review_list(ROOT);
         let list = m.focused.unwrap();
         let row = MenuOf::ReviewStack(crate::model::city::At::Pane(list), 1, 2);
         m.update(Action::RowMenu { row: row.clone(), dots: None, keys: true });

@@ -11,6 +11,8 @@
 //! ottospace-worker login <runner>     sign the runner in on its own (else jobs use the user's sign-in)
 //! ottospace-worker signed-in <runner> whether a job of it would start signed in: `signed-in:yes` or `signed-in:no`
 //! ottospace-worker policy [<file>]    show the policy, or replace it from a JSON file
+//! ottospace-worker access ask|auto|full [<runner>]  what a runner (Claude) does here unasked: nothing, what it judges safe, anything
+//! ottospace-worker access tasks on|off    whether a paired Mac may start one task with more than its runner has here
 //! ottospace-worker variables          the names of the variables every task here gets, never a value
 //! ottospace-worker variables set      add or replace some: `NAME=value` lines (a `.env` file) on its stdin
 //! ottospace-worker variables remove <name>... | --all
@@ -55,7 +57,11 @@ fn main() {
         ["pair", addr] => home::Home::find().and_then(|home| pair::pair(&home, addr)),
         ["join"] => home::Home::find().and_then(|home| join::join(&home)),
         ["clone"] => home::Home::find().and_then(|home| clone::clone(&home)),
-        ["access", to] => home::Home::find().and_then(|home| join::access(&home, to)),
+        ["access", to] => home::Home::find().and_then(|home| join::access(&home, to, "claude")),
+        ["access", "tasks", on @ ("on" | "off")] => {
+            home::Home::find().and_then(|home| join::tasks(&home, *on == "on"))
+        }
+        ["access", to, runner] => home::Home::find().and_then(|home| join::access(&home, to, runner)),
         ["variables"] => home::Home::find().and_then(|home| variables::list(&home)),
         ["variables", "set"] => home::Home::find().and_then(|home| variables::set(&home)),
         ["variables", "remove", names @ ..] if !names.is_empty() => {
@@ -73,7 +79,7 @@ fn main() {
         ["policy", file] => home::Home::find().and_then(|home| control::policy(&home, Some(file))),
         ["start-at-login"] => home::Home::find().and_then(|home| autostart::command(&home, None)),
         ["start-at-login", on] => home::Home::find().and_then(|home| autostart::command(&home, Some(on))),
-        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | signed-in <runner> | policy [<file>] | access full|ask | variables [set | remove <name>...|--all] | start-at-login [on|off]".into()),
+        _ => Err("usage: ottospace-worker pair <host:port> | run | status | stop <job>|--all | forget <name>|fp:<fingerprint> | login <runner> | signed-in <runner> | policy [<file>] | access ask|auto|full [<runner>] | access tasks on|off | variables [set | remove <name>...|--all] | start-at-login [on|off]".into()),
     };
     if let Err(why) = result {
         eprintln!("ottospace-worker: {why}");

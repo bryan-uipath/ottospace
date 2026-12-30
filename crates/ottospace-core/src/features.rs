@@ -47,10 +47,13 @@ pub enum Feature {
     FullSpeed,
     Language,
     Factories,
+    /// Agents reach the windows of the apps the user granted, outside panes (`window_read`).
+    DesktopApps,
+    ConfigTs,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 17] = [
+pub const ALL: [Feature; 19] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -68,6 +71,8 @@ pub const ALL: [Feature; 17] = [
     Feature::FullSpeed,
     Feature::Language,
     Feature::Factories,
+    Feature::DesktopApps,
+    Feature::ConfigTs,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -160,6 +165,8 @@ impl Feature {
             Feature::FullSpeed => "full_speed",
             Feature::Language => "language",
             Feature::Factories => "factories",
+            Feature::DesktopApps => "desktop_apps",
+            Feature::ConfigTs => "config_ts",
         }
     }
 
@@ -170,18 +177,20 @@ impl Feature {
             | Feature::Remote
             | Feature::NativeEditing
             | Feature::WebDevtools
-            | Feature::Workers
-            | Feature::ChangeDots
-            | Feature::PrThreads
-            | Feature::PrPost
             | Feature::SideRail
-            | Feature::Calls
-            | Feature::Apps
             | Feature::TerminalEditor
             | Feature::NetworkUsage
             | Feature::FullSpeed
             | Feature::Language
-            | Feature::Factories => Stage::Experimental,
+            | Feature::Factories
+            | Feature::DesktopApps
+            | Feature::ConfigTs => Stage::Experimental,
+            Feature::Workers
+            | Feature::ChangeDots
+            | Feature::PrThreads
+            | Feature::PrPost
+            | Feature::Calls
+            | Feature::Apps => Stage::Preview,
         }
     }
 
@@ -210,6 +219,8 @@ impl Feature {
             Feature::FullSpeed => "Full speed by priority",
             Feature::Language => "Language servers in the editor",
             Feature::Factories => "Factories",
+            Feature::DesktopApps => "Agents read your apps' windows",
+            Feature::ConfigTs => "Your own commands (config.ts)",
         }
     }
 
@@ -241,7 +252,7 @@ impl Feature {
                 "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
             }
             Feature::Workers => {
-                "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md)"
+                "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here (design: docs/ai/remote-workers/plan.md)"
             }
             Feature::ChangeDots => {
                 "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
@@ -268,10 +279,16 @@ impl Feature {
                 "While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed (design: docs/ai/full-speed.md)"
             }
             Feature::Language => {
-                "What the word at the caret is (vim's `K` too), where it is defined (F12, `gd`, ⌘-click) and what may finish it (⌃Space), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md)"
+                "What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click) and what may finish it (⌃Space), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md)"
             }
             Feature::Factories => {
                 "The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. They only show: nothing runs yet (design: docs/ai/factories.md)"
+            }
+            Feature::DesktopApps => {
+                "A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered. It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
+            }
+            Feature::ConfigTs => {
+                "TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md)"
             }
             Feature::Apps => {
                 "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md)"
@@ -303,6 +320,8 @@ impl Feature {
             Feature::FullSpeed => "feature off: full_speed",
             Feature::Language => "feature off: language",
             Feature::Factories => "feature off: factories",
+            Feature::DesktopApps => "feature off: desktop_apps",
+            Feature::ConfigTs => "feature off: config_ts",
         }
     }
 }
@@ -428,18 +447,14 @@ mod tests {
             Feature::Remote,
             Feature::NativeEditing,
             Feature::WebDevtools,
-            Feature::Workers,
-            Feature::ChangeDots,
-            Feature::PrThreads,
-            Feature::PrPost,
             Feature::SideRail,
-            Feature::Calls,
-            Feature::Apps,
             Feature::TerminalEditor,
             Feature::NetworkUsage,
             Feature::FullSpeed,
             Feature::Language,
             Feature::Factories,
+            Feature::DesktopApps,
+            Feature::ConfigTs,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -475,6 +490,8 @@ mod tests {
                 Feature::FullSpeed,
                 Feature::Language,
                 Feature::Factories,
+                Feature::DesktopApps,
+                Feature::ConfigTs,
             ])
         );
         assert_eq!(
@@ -484,21 +501,17 @@ mod tests {
                 .with(Feature::Remote, true)
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
-                .with(Feature::Workers, true)
-                .with(Feature::ChangeDots, true)
-                .with(Feature::PrThreads, true)
-                .with(Feature::PrPost, true)
                 .with(Feature::SideRail, true)
-                .with(Feature::Calls, true)
-                .with(Feature::Apps, true)
                 .with(Feature::TerminalEditor, true)
                 .with(Feature::NetworkUsage, true)
                 .with(Feature::FullSpeed, true)
                 .with(Feature::Language, true)
-                .with(Feature::Factories, true),
+                .with(Feature::Factories, true)
+                .with(Feature::DesktopApps, true)
+                .with(Feature::ConfigTs, true),
             Features::all()
         );
-        let list = " factories,language,full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " config_ts,desktop_apps,factories,language,full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -527,7 +540,10 @@ mod tests {
             let mut m = terminal();
             m.update(set(Features::default()));
             // Its name finds it first in the palette. No client opens it.
-            assert_eq!(crate::commands::rank("features")[0], Command::Features);
+            assert_eq!(
+                crate::commands::rank("features", &[], &[])[0],
+                crate::commands::Row::Command(Command::Features)
+            );
             assert!(m.update(Action::PaletteFeatures.sent_by(Origin::Socket)).is_empty());
             assert!(m.palette.is_none());
             m.update(Action::PaletteFeatures);
@@ -541,18 +557,20 @@ mod tests {
                     ("remote", false),
                     ("native_editing", false),
                     ("web_devtools", false),
-                    ("workers", false),
-                    ("change_dots", false),
-                    ("pr_threads", false),
-                    ("pr_post", false),
+                    ("workers", true),
+                    ("change_dots", true),
+                    ("pr_threads", true),
+                    ("pr_post", true),
                     ("side_rail", false),
-                    ("calls", false),
-                    ("apps", false),
+                    ("calls", true),
+                    ("apps", true),
                     ("terminal_editor", false),
                     ("network_usage", false),
                     ("full_speed", false),
                     ("language", false),
-                    ("factories", false)
+                    ("factories", false),
+                    ("desktop_apps", false),
+                    ("config_ts", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -587,7 +605,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories, desktop_apps, config_ts"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

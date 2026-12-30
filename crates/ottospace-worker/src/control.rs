@@ -172,8 +172,9 @@ pub(crate) fn checked(home: &Home, mut new: Policy, was: &Policy) -> Result<Poli
             .filter(|p| std::path::Path::new(p).is_dir() && home.may_grant(p))
             .ok_or_else(|| format!("{}: not a folder a job may have (or the worker's home is in it)", f.path))?;
     }
-    if new.full.is_some() {
-        new.full = Some(crate::join::whole()?);
+    match new.gives_all() {
+        true => new.give_home(crate::join::whole()?),
+        false => (new.full, new.home) = (None, None),
     }
     Ok(new)
 }

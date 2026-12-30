@@ -76,7 +76,9 @@ fn changed(top: &Path, committed: bool) -> Option<(Vec<File>, bool)> {
         let same = file.status == Status::Modified && mode == now && !lines;
         // Not its id in the index: `git add` changes no file.
         let id = if file.status == Status::Added { "" } else { id };
-        file.seen = format!("{id} {} {:?}", file.from.as_deref().unwrap_or_default(), stamp(&file.path));
+        let there = stamp(&file.path);
+        file.kept = file.status == Status::Removed && there.is_some();
+        file.seen = format!("{id} {} {there:?}", file.from.as_deref().unwrap_or_default());
         !same
     });
     let mut left = COUNTED_ALL;
@@ -92,7 +94,17 @@ fn changed(top: &Path, committed: bool) -> Option<(Vec<File>, bool)> {
         let seen = format!("  {:?}", stamp(path));
         let (added, binary) = lines(&top.join(path), &mut left);
         let (path, from) = (path.to_string(), None);
-        files.push(File { path, from, status: Status::Added, added, removed: 0, commits: 0, seen, binary });
+        files.push(File {
+            path,
+            from,
+            status: Status::Added,
+            added,
+            removed: 0,
+            commits: 0,
+            seen,
+            binary,
+            kept: false,
+        });
     }
     Some((files, cut))
 }
@@ -212,6 +224,8 @@ mod tests {
             ("out.rs", Status::Removed, 0, 1, false),
         ];
         assert_eq!(says, all);
+        let kept: Vec<_> = files.iter().filter(|f| f.kept).map(|f| f.path.as_str()).collect();
+        assert_eq!(kept, ["out.rs"], "taken out of the index alone");
 
         // A save that changes nothing: not listed, and the index is not written for it.
         let index = || std::fs::metadata(top.join(".git/index")).expect("there").modified().expect("a time");

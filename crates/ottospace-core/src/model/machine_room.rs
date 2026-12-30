@@ -37,7 +37,9 @@ impl Model {
 
     /// How many agents of this Mac's tasks work or start on `worker`.
     pub(super) fn at_work_on(&self, worker: WorkerId) -> usize {
-        let starts = |id| self.starting.iter().any(|(of, _)| *of == Subject::Task(id));
+        // A resume whose session is still read is on its way too.
+        let coming = self.starting.iter().map(|(of, _)| of).chain(&self.awaiting);
+        let starts = |id| coming.clone().any(|of| *of == Subject::Task(id));
         self.worker_tasks(worker).into_iter().filter(|t| self.agent_works(t.id) || starts(t.id)).count()
     }
 }

@@ -332,6 +332,13 @@ impl Workspace {
             self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
             return cx.notify();
         }
+        // The box's name: ⇥ and ⇧⇥ go to its next picker, as from the line.
+        if key.key == "tab" && matches!(self.model.mark_input, Some(MarkInput::Name { .. })) {
+            cx.stop_propagation();
+            let delta = if key.modifiers.shift { -1 } else { 1 };
+            self.dispatch(Action::ComposePickerStep { delta }, self.input, window, cx);
+            return cx.notify();
+        }
         // A name is a text field: it edits as the others do, and what types text is left to
         // the input method.
         if renaming && !matches!(key.key.as_str(), "escape" | "enter") {

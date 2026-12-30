@@ -158,7 +158,7 @@ impl Workspace {
         }
     }
 
-    /// The Routines section, a heading over each group (global, then each repository's) that
+    /// The Routines section, a heading over each group (each repository's, then global) that
     /// folds as a repository's name does: each routine's arm first, in a column of its own (the
     /// names line up), its name and when it next fires (`bypass` if its file asks for it), or its run at
     /// work; a file that did not read first, in red, its reason on hover, a click opens it. Its hover says its file.
@@ -166,14 +166,8 @@ impl Workspace {
     pub(crate) fn render_routines_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let now = now_ms();
         let ordered = self.model.routines.ordered();
-        // None yet: one row, the header's + by another name.
-        let empty = (ordered.is_empty() && self.model.routines.dir.is_some()).then(|| {
-            let row = sidebar_row("routine-new", false).text_color(rgb(theme::MUTED));
-            row.child(div().flex_none().child("+"))
-                .child(div().flex_1().child("New routine"))
-                .child(self.controls.mark("routines-empty:add"))
-                .on_click(cx.listener(|this, _, window, cx| this.bar_add(Section::Routines, window, cx)))
-        });
+        let empty = (ordered.is_empty() && self.model.routines.dir.is_some())
+            .then(|| self.empty_add(Section::Routines, "New routine", "routines-empty:add", cx));
         let (mut children, mut rows) = (Vec::new(), Vec::new());
         let drawn = ordered.iter().map(|entry| match entry {
             Entry::Routine(routine) => Some(routine.name.clone()),
@@ -581,24 +575,9 @@ impl Workspace {
             }
         };
         let control = format!("routine-group:{}", repo.unwrap_or_default());
-        let (open, selected) = (!self.model.routines.is_folded(repo), self.model.list == Some(listed));
-        let repo = repo.map(str::to_string);
-        ui::section_heading(
-            gpui::SharedString::from(control.clone()),
-            open,
-            name,
-            count,
-            None,
-            ui::State::focus(selected),
-        )
-        .when(listed > 0, |d| d.mt_1())
-        .mb_1()
-        .child(self.controls.mark(control))
-        .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-        .on_click(cx.listener(move |this, _, window, cx| {
-            this.dispatch(Action::RoutineGroupFold { repo: repo.clone() }, this.input, window, cx);
-        }))
-        .into_any_element()
+        let open = !self.model.routines.is_folded(repo);
+        let fold = Action::RoutineGroupFold { repo: repo.map(str::to_string) };
+        self.group_heading(control, (open, listed), (name, count), Some(tip), fold, cx).into_any_element()
     }
 
     /// The section as the state gives it: no name, file or model, only what each row is and

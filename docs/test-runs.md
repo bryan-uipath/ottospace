@@ -57,6 +57,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
+- `OTTOSPACE_BUN` (a program, by its full path) stands for the app's `bun`, which runs `config.ts`. A test run that
+  names none runs the app's own (a bare cargo build has none), never the user's.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
@@ -338,9 +340,9 @@ By one gate (`control::test_refusal`).
   is lit, and `rows`: `name` (null: in no listed repository), `working`, `waiting`, `needs_you`, `here` for the city's; null with none). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change), `commit_prs` (the whole stack's headings over them: `number`, null for those of none, `commits`, `shut`),
-  `open` (the diff's file), `brief` (the pull request's description is, not a file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
+  `open` (the diff's file), `fate` (what the page says became of it: deleted, renamed; null: neither), `brief` (the pull request's description is, not a file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
-  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `checks` (of the pull request that shows: `passing`, `running`, `failing`; null: none to say), `stack` (as a review list's). Controls: `side-rail:pr` (that pull request), `side-rail:stack:pr:<n>` (by place),
+  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `checks` (of the pull request that shows: `passing`, `running`, `failing`; null: none to say), `seen` (each change of the open diff, whether it was on show at rest), `tour` (as a review list's), `stack` (the same). Controls: `side-rail:tour`, `side-rail:pr` (that pull request), `side-rail:piece-<n>` and `side-rail:piece-brief` (the progress bar's, by the file's place in the change), `side-rail:stack:pr:<n>` (by place),
   `side-rail:stack:base`, `side-rail:stack:base:<i>` (a row of either menu), `side-rail:stack:others` (the task's other pull requests), `side-rail:stack:fold:<n>:<m>` (a `…`, by its first and last place), `side-rail:stack:fetch` (Fetch stack: a test run's fetches from a folder alone, `url.<folder>.insteadOf`), `side-rail:places` (the
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,
@@ -367,6 +369,8 @@ By one gate (`control::test_refusal`).
   Null outside a test run: how much of the user's plan is used is theirs.
 - State field `drag_region`: the parts of the title bar AppKit moves the window by (`[x, y, w, h]`), as it last told
   the window server: no `mouse` or `drag` request goes that way. Null outside a test run.
+- State field `counts.bar_zooms`: the double-clicks of `mouse` requests on the title bar that would have zoomed (or
+  minimised) the window; a test run zooms none.
 - State field `overflow`: each scroll area laid out (not a terminal), also one that fits, and which of its edges
   fade (`top`/`bottom`, the tab row's `left`/`right`). Null outside a test run.
 - State field `terminals[n].styled`: each span on show drawn with a style (`row`, `text`, `fg` with
@@ -385,7 +389,6 @@ By one gate (`control::test_refusal`).
   dialog's line is a hidden field, `field_hidden`; a clone's toasts name no repository). Tests
   drive the dialog with the user's keys and clicks, `clone_dir` from their own `OTTOSPACE_HOME`,
   `OTTOSPACE_GH` a stand-in that makes a local repository; no request clones.
-- State field `apps_bar.new`: the New app dialog's `create` and `close` buttons' rects while it is open, else null.
 - State field `profile_rules`: Agent Permissions… (a web pane's ⋯, its profile chip) while open: its
   picks (`agents`, `devtools`, `reach`), never the profile's name. Its controls: `rules:<row>:<option>`,
   `rules:save`, `rules:close`. Null outside a test run.
@@ -432,6 +435,10 @@ By one gate (`control::test_refusal`).
 - State field `viewers["4294967295"]` (`model::editor::DRAFT`): the editor on a message or the new-task line
   (⌃G), as a viewer's, drawn or not; in `state.viewers`, its `insets` are its wrapped lines' next rows (`id` and
   `after` the line). Absent outside a test run: only `editor` says one is open.
+- State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open),
+  `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
+  Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count) and `running` (stations a
+  routine or an agent works at). Null otherwise.
 - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
 - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
   caret bar lands (its glide's end, the view at rest) and where its lines are drawn;

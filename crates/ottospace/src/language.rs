@@ -10,7 +10,7 @@ use gpui::{AnyElement, Context, Corner, Div, MouseDownEvent, Window, anchored, d
 use ottospace_core::complete::MAX_ROWS;
 use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
-use ottospace_core::model::language::{Hover, Place, Revision, Shows, Spot, Step, Want, Wanted};
+use ottospace_core::model::language::{Doing, Hover, Place, Revision, Shows, Spot, Step, Want, Wanted};
 use ottospace_core::settings::expand_home;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
@@ -41,6 +41,7 @@ struct Running {
     files: BTreeMap<String, Revision>,
     /// The question it is on: its number for it, the model's, and where.
     asked: Option<(u64, u64, Want, Position)>,
+    at: Doing,
     /// Why it cannot be spoken to, said once it has ended.
     broken: Option<String>,
 }
@@ -121,7 +122,7 @@ impl Running {
         let server = Server::start(command, folders.clone(), TYPESCRIPT.options(), ottospace_mac::wake::post)
             .map_err(|error| format!("{program}: {error}"))?;
         let (program, files) = (wanted.program.clone(), BTreeMap::new());
-        Ok(Self { server, program, folders, files, asked: None, broken: None })
+        Ok(Self { server, program, folders, files, asked: None, at: Doing::Starting, broken: None })
     }
 
     /// The files open, their text and their checkouts, as the model has them.
@@ -175,6 +176,15 @@ impl Workspace {
                 std::thread::spawn(move || {
                     let place = place(&file);
                     let _ = tx.send(Step::Placed { file, place });
+                    ottospace_mac::wake::post();
+                });
+            }
+            Effect::LanguageRead { read, file, row } => {
+                let line = row.and_then(|(pane, row)| self.diff_line(pane, row));
+                let (read, file, tx) = (*read, file.clone(), self.languages.placed.0.clone());
+                std::thread::spawn(move || {
+                    let text = crate::viewer::text_of(&file);
+                    let _ = tx.send(Step::Read { read, file, text, line });
                     ottospace_mac::wake::post();
                 });
             }
@@ -247,9 +257,21 @@ impl Workspace {
                         ended.push(repo.clone());
                         steps.push(Step::Ended { repo: repo.clone(), why });
                     }
-                    // Its long work is said with Rust's: TypeScript's reads as it answers.
-                    Event::Ready | Event::Working(_) => {}
+                    // Work may begin, and end, before it is ready.
+                    Event::Ready if running.at != Doing::Starting => {}
+                    Event::Ready => running.at = Doing::Ready,
+                    Event::Working(None) if running.server.encoding().is_none() => running.at = Doing::Starting,
+                    Event::Working(None) => running.at = Doing::Ready,
+                    // On one line: the status bar measures it.
+                    Event::Working(Some(what)) => {
+                        running.at =
+                            Doing::Working(clean(&what.text().split_whitespace().collect::<Vec<_>>().join(" ")))
+                    }
                 }
+            }
+            // Compared, not told once: the model may have dropped it and wanted it again since.
+            if self.model.language_at(repo).is_some_and(|at| *at != running.at) {
+                steps.push(Step::At { repo: repo.clone(), at: running.at.clone() });
             }
         }
         ended.iter().for_each(|repo| drop(self.languages.running.remove(repo)));
@@ -325,6 +347,7 @@ impl Workspace {
         let words = |text: String| div().text_color(rgb(theme::MUTED)).child(text);
         let body = match &hover.shows {
             Shows::Unread => words("No language server reads this file.".into()),
+            Shows::Past(why) => words((*why).into()),
             Shows::Setup => words("Name TypeScript 7's `tsc` in settings: editor.language_servers.typescript.".into()),
             Shows::NoRepo => words("This file is in no repository: a server starts only in one you turned on.".into()),
             Shows::Placing | Shows::Waiting => words("Asking TypeScript…".into()),

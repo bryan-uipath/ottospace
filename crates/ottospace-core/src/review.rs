@@ -332,9 +332,23 @@ pub struct File {
     /// change is. What the user's tick is of (`changes::Done`).
     #[serde(default)]
     pub seen: String,
+    /// Removed from git alone (`git rm --cached`): the file is still there.
+    #[serde(default)]
+    pub kept: bool,
 }
 
 impl File {
+    /// What became of the file as a whole, where its lines do not say it: deleted, or renamed from where (that
+    /// path cut to `max` letters).
+    pub fn fate(&self, max: usize) -> Option<String> {
+        match (self.status, &self.from) {
+            (Status::Removed, _) if self.kept => Some("Git no longer tracks this file".into()),
+            (Status::Removed, _) => Some("This file was deleted".into()),
+            (Status::Renamed, Some(from)) => Some(format!("Renamed from {}", crate::changes::short_path(from, max))),
+            _ => None,
+        }
+    }
+
     /// Side and height fractions. Count replacements once and keep tiny edits visible.
     pub fn inset(&self, lines: u32, levels: usize) -> (f32, f32) {
         let changed = self.added.max(self.removed);
@@ -380,6 +394,7 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
                 commits: 0,
                 seen,
                 binary: false,
+                kept: false,
             });
         } else if let [added, removed, path] = part.splitn(3, '\t').collect::<Vec<_>>()[..] {
             // A rename's paths follow, its new one last.
@@ -840,6 +855,14 @@ pub struct Seen {
 }
 
 impl Seen {
+    /// `rows` were on show at rest, the file as `of` and its changes `changes`: others than before, from none seen.
+    pub(crate) fn rest(&mut self, of: String, changes: Vec<[u32; 2]>, rows: Vec<u32>) {
+        if self.of != of || self.changes != changes {
+            *self = Seen { of, changes, rows: Default::default() };
+        }
+        self.rows.extend(rows);
+    }
+
     /// Which changes were on show, every row of each, in one view or over several.
     pub fn whole(&self) -> Vec<bool> {
         let all = |[first, last]: &[u32; 2]| self.rows.range(first..=last).count() as u32 == last - first + 1;
@@ -860,7 +883,24 @@ pub struct Page {
     pub seen: Vec<bool>,
 }
 
+/// The brief's piece of the progress bar is as wide as a change of this many lines.
+const BRIEF_SIZE: u32 = 20;
+
 impl Page {
+    pub(crate) fn brief(row: usize, done: bool) -> Self {
+        Page { row, pick: Pick::Brief, size: BRIEF_SIZE, done, seen: Vec::new() }
+    }
+
+    pub(crate) fn file(row: usize, file: &File, done: bool, seen: Option<&Seen>) -> Self {
+        Page {
+            row,
+            pick: Pick::File(file.path.clone()),
+            size: file.added.saturating_add(file.removed).max(1),
+            done,
+            seen: seen.map(Seen::whole).unwrap_or_default(),
+        }
+    }
+
     /// Its file's path, or what the brief is called.
     pub fn name(&self) -> &str {
         match &self.pick {
@@ -1079,6 +1119,7 @@ index 1111111..2222222 100644
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         }
     }
 
@@ -1115,6 +1156,9 @@ index 1111111..2222222 100644
             ]
         );
         assert_eq!((files[3].from.as_deref(), cut), (Some("old.txt"), false));
+        let fates: Vec<Option<String>> = files.iter().map(|file| file.fate(80)).collect();
+        let says = |text: &str| Some(text.to_string());
+        assert_eq!(fates, [None, says("This file was deleted"), None, says("Renamed from old.txt")]);
         assert_eq!(parse_change(""), (vec![], false));
     }
 
