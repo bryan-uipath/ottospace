@@ -51,15 +51,6 @@ pub(crate) struct ConfigTs {
     ran: Option<Result<Vec<String>, String>>,
     /// The user has just turned it on: what it says is told.
     told: bool,
-    /// The commands that run now, by title: not run again until they end, whatever becomes of the file.
-    pub(super) calls: Vec<String>,
-}
-
-impl ConfigTs {
-    /// Of `file`, nothing on: what runs goes on.
-    fn of(&mut self, file: Option<String>) -> Self {
-        Self { file, calls: std::mem::take(&mut self.calls), ..Default::default() }
-    }
 }
 
 impl Model {
@@ -94,8 +85,7 @@ impl Model {
         let was = self.config_ts_status();
         match step {
             Step::Toggle if matches!(was, Status::On | Status::Failed) => {
-                let file = self.config_ts.file.take();
-                self.config_ts = self.config_ts.of(file);
+                self.config_ts = ConfigTs { file: self.config_ts.file.take(), ..Default::default() };
                 effects.push(Effect::ConfigTsOff);
                 effects.push(Effect::Notice { text: "config.ts is off".into() });
             }
@@ -112,11 +102,11 @@ impl Model {
                 let on = on.filter(|on| config.let_go.as_ref() != Some(on));
                 if on.is_some() && file != on {
                     // For good: the old text put back is not a yes to it.
-                    *config = ConfigTs { let_go: on, ..config.of(file) };
+                    *config = ConfigTs { file, let_go: on, ..Default::default() };
                     effects.push(Effect::ConfigTsOff);
                     let text = "config.ts changed, so it is off: turn it on again from ⌘⇧P";
                     effects.push(Effect::Told { text: text.into() });
-                    return self.palette_own();
+                    return;
                 }
                 if config.on != on {
                     (config.ran, config.runs) = (None, false);
@@ -136,7 +126,10 @@ impl Model {
                     .map(|commands| commands.into_iter().take(MOST).map(title).collect::<Vec<_>>())
                     .map_err(|why| truncate(&one_line(&why), ERROR));
                 match &said {
-                    Err(why) => effects.push(Effect::ConfigTsFailed { text: format!("config.ts failed: {why}") }),
+                    Err(why) => {
+                        let text = format!("config.ts failed: {why}");
+                        effects.push(Effect::ConfigTsFailed { title: None, text })
+                    }
                     Ok(commands) if told => {
                         let text = format!("config.ts is on: {}", counted(commands.len()));
                         effects.push(Effect::Told { text });
@@ -146,40 +139,34 @@ impl Model {
                 self.config_ts.ran = Some(said);
             }
             Step::Called { title, said } => {
-                self.config_ts.calls.retain(|call| *call != title);
+                self.config_ts_calls.retain(|call| *call != title);
                 // Done is said by what it did.
                 if let Err(why) = said {
                     let text = format!("{title} failed: {}", truncate(&one_line(&why), ERROR));
-                    effects.push(Effect::ConfigTsFailed { text });
+                    effects.push(Effect::ConfigTsFailed { title: Some(title), text });
                 }
             }
-        }
-        self.palette_own();
-    }
-
-    /// The open palette's own commands are those there are now, its highlight on a row.
-    pub(super) fn palette_own(&mut self) {
-        let own = self.config_ts_commands().to_vec();
-        if let Some(palette) = self.palette.as_mut().filter(|palette| palette.own != own) {
-            palette.own = own;
-            palette.selected = palette.selected.min(palette.count().saturating_sub(1));
         }
     }
 
     /// The user chose their command `title` in the palette: it runs, once at a time.
     pub(super) fn config_ts_call(&mut self, title: String, effects: &mut Vec<Effect>) {
-        let Some(hash) = self.config_ts.on.clone() else { return };
-        if self.config_ts.calls.contains(&title) {
+        // The file changed since the palette opened.
+        let there = self.config_ts_commands().contains(&title);
+        let Some(hash) = self.config_ts.on.clone().filter(|_| there) else {
+            return effects.push(Effect::Notice { text: "config.ts no longer has it".into() });
+        };
+        if self.config_ts_calls.contains(&title) {
             return effects.push(Effect::Notice { text: "It still runs: wait until it ends".into() });
         }
-        self.config_ts.calls.push(title.clone());
+        self.config_ts_calls.push(title.clone());
         effects.push(Effect::ConfigTsCall { hash, title });
     }
 
     /// Yes to "Turn on config.ts?": the text asked about, if the file still is it.
     pub(super) fn config_ts_turn_on(&mut self, hash: String, effects: &mut Vec<Effect>) {
         if self.config_ts_asks(&hash) {
-            self.config_ts = ConfigTs { told: true, ..self.config_ts.of(Some(hash.clone())) };
+            self.config_ts = ConfigTs { file: Some(hash.clone()), told: true, ..Default::default() };
             effects.push(Effect::ConfigTsOn { hash });
         }
     }
@@ -204,7 +191,7 @@ mod tests {
     fn notices(effects: &[Effect]) -> Vec<&str> {
         let mut said = Vec::new();
         for effect in effects {
-            if let Effect::Notice { text } | Effect::Told { text } | Effect::ConfigTsFailed { text } = effect {
+            if let Effect::Notice { text } | Effect::Told { text } | Effect::ConfigTsFailed { text, .. } = effect {
                 said.push(text.as_str());
             }
         }
@@ -305,7 +292,11 @@ mod tests {
         };
         let call = Effect::ConfigTsCall { hash: "a".into(), title: "Toggle Dock".into() };
         assert!(!choose(&mut m, Origin::Socket).contains(&call), "a client's");
+        m.update(Action::PaletteOpen.sent_by(Origin::User));
+        let state = |m: &Model| serde_json::to_string(m).unwrap();
+        assert!(!state(&m).contains("Toggle Dock"), "its row");
         assert!(choose(&mut m, Origin::User).contains(&call) && m.palette.is_none());
+        assert!(!state(&m).contains("Toggle Dock"), "as it runs");
         let again = choose(&mut m, Origin::User);
         assert!(!again.contains(&call) && notices(&again).len() == 1, "{again:?}");
         // Its end, a failure said; then it may run again.
@@ -315,15 +306,45 @@ mod tests {
     }
 
     #[test]
-    fn the_open_palette_drops_the_commands_of_a_file_that_changed() {
+    fn an_open_palettes_rows_stay_and_a_command_gone_since_runs_nothing() {
         let mut m = Model::default();
         read(&mut m, Some("a"), Some("a"));
-        ran(&mut m, "a", Ok(&["Mine alone"]));
+        let rows = |m: &Model| m.palette.as_ref().unwrap().matches();
         m.update(Action::PaletteOpen.sent_by(Origin::User));
-        let first = |m: &Model| m.palette.as_ref().unwrap().matches().into_iter().next();
-        assert_eq!(first(&m), Some(crate::commands::Row::Own("Mine alone".into())));
+        let before = rows(&m);
+        // Registered as it is open: nothing moves under the highlight.
+        ran(&mut m, "a", Ok(&["Mine"]));
+        assert_eq!(rows(&m), before);
+        m.update(Action::ClosePalette.sent_by(Origin::User));
+        m.update(Action::PaletteOpen.sent_by(Origin::User));
+        assert_eq!(rows(&m)[0], crate::commands::Row::Own("Mine".into()));
         read(&mut m, Some("b"), Some("a"));
-        assert!(matches!(first(&m), Some(crate::commands::Row::Command(_))));
+        let chosen = m.update(Action::PaletteChoose { index: Some(0) }.sent_by(Origin::User));
+        assert!(!chosen.iter().any(|e| matches!(e, Effect::ConfigTsCall { .. })) && notices(&chosen).len() == 1);
+    }
+
+    #[test]
+    fn a_command_that_runs_is_known_while_the_flag_is_off() {
+        let mut m = Model::default();
+        let on = m.features.clone();
+        let flag = |m: &mut Model, features| drop(m.update(Action::SetFeatures { features }.sent_by(Origin::System)));
+        let run = |m: &mut Model| {
+            read(m, Some("a"), Some("a"));
+            ran(m, "a", Ok(&["One"]));
+            m.update(Action::PaletteOpen.sent_by(Origin::User));
+            let chosen = m.update(Action::PaletteChoose { index: Some(0) }.sent_by(Origin::User));
+            chosen.iter().any(|e| matches!(e, Effect::ConfigTsCall { .. }))
+        };
+        let off = on.with(crate::features::Feature::ConfigTs, false);
+        assert!(run(&mut m));
+        flag(&mut m, off.clone());
+        flag(&mut m, on.clone());
+        assert!(!run(&mut m), "it still runs");
+        // It ends while the flag is off.
+        flag(&mut m, off);
+        step(&mut m, Step::Called { title: "One".into(), said: Ok(()) });
+        flag(&mut m, on);
+        assert!(run(&mut m));
     }
 
     #[test]

@@ -199,7 +199,7 @@ pub struct Palette {
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.
     #[serde(skip)]
     pub goto: Option<GoTo>,
-    /// The user's own commands (`config_ts`), by title. Never in the state: they are the user's words.
+    /// The user's own commands (`config_ts`), by title, as they were when it opened: no row moves under the highlight. Never in the state: they are the user's words.
     #[serde(skip)]
     pub own: Vec<String>,
 }

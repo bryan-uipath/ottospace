@@ -5493,6 +5493,8 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
+            // One's end is heard with the flag off too.
+            Action::ConfigTs(config_ts::Step::Called { .. }) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
@@ -6561,7 +6563,9 @@ pub enum Effect {
         title: String,
     },
     /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
+    /// `title`: the command's, none for the file.
     ConfigTsFailed {
+        title: Option<String>,
         text: String,
     },
     /// The user turned a language server on in `repo`: write it in the settings' `language_repos`.
@@ -7676,6 +7680,10 @@ pub struct Model {
     pub(crate) language: language::Language,
     #[serde(skip)]
     pub(crate) config_ts: config_ts::ConfigTs,
+    /// Its commands that run now, by title: once at a time, whatever becomes of the file or the flag.
+    /// Never in the state: they are the user's words.
+    #[serde(skip)]
+    config_ts_calls: Vec<String>,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8688,6 +8696,7 @@ impl Default for Model {
             side_rail: side_rail::SideRail::default(),
             language: language::Language::default(),
             config_ts: Default::default(),
+            config_ts_calls: Vec::new(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -14426,7 +14435,6 @@ impl Model {
         self.features = features;
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
-            self.palette_own();
         }
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);

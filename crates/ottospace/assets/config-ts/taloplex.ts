@@ -13,12 +13,23 @@ export const registered: Command[] = [];
  * The file is run again at each press, so keep nothing in a variable between two.
  */
 export function command(title: string, run: () => unknown): void {
-  if (typeof title !== "string" || !title.trim()) throw new Error("command: its title is empty");
-  title = title.trim().replace(/\s+/g, " ");
+  if (typeof title !== "string" || !title.replace(/[\s\p{Cc}]/gu, "")) throw new Error("command: its title is empty");
+  title = title.replace(/[\s\p{Cc}]+/gu, " ").trim();
   if ([...title].length > 80) throw new Error("command: its title is longer than 80 characters");
   if (typeof run !== "function") throw new Error(`command "${title}": its second argument is not a function`);
   if (registered.some((known) => known.title === title)) throw new Error(`command "${title}" is there twice`);
   registered.push({ title, run });
+}
+
+/** The lines of `shell.cmd` that run now. */
+let running = 0;
+
+/** Once no line runs: `host.ts` waits for those a command did not await. */
+export async function idle(): Promise<void> {
+  const tick = () => new Promise((next) => setTimeout(next, 5));
+  while (running > 0) await tick();
+  // Then for what the last one threw to be heard.
+  await tick();
 }
 
 export type Ran = { out: string; err: string; code: number };
@@ -26,7 +37,8 @@ export type Ran = { out: string; err: string; code: number };
 export type CmdOptions = {
   /** The exit codes that are no failure; [0] if left out. */
   ok?: number[];
-  /** The most seconds it may take; 10 if left out. A command has 60 in all. */
+  /** The most seconds it may take; 10 if left out, 60 at most, as a command has in all. What `line` started besides ends as the
+   * command does. */
   timeout?: number;
   /** Where it runs; your home folder if left out. */
   cwd?: string;
@@ -39,7 +51,10 @@ export const shell = {
     const failure = new Error();
     // An app started from the Dock has a short PATH.
     const env = { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` };
-    return new Promise((done, failed) => {
+    // Not longer than the command itself; a larger number would overflow the timer.
+    const most = Math.min(timeout, 60);
+    running++;
+    return new Promise<Ran>((done, failed) => {
       const fail = (why: string) => {
         failure.message = `\`${line.length > 60 ? `${line.slice(0, 59)}…` : line}\` ${why}`;
         failed(failure);
@@ -53,9 +68,9 @@ export const shell = {
       });
       const late = setTimeout(() => {
         child.kill("SIGKILL");
-        fail(`took longer than ${timeout} seconds`);
-      }, timeout * 1000);
+        fail(`took longer than ${most} seconds`);
+      }, most * 1000);
       child.stdin?.end();
-    });
+    }).finally(() => running--);
   },
 };

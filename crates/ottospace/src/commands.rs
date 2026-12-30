@@ -371,13 +371,12 @@ impl Workspace {
         let drawn =
             |part: &str, at: usize| DRAWN.with_borrow(|drawn| drawn.get(&format!("{part}:{at}")).map(|b| rect(*b)));
         let commands = palette.view() == View::Commands;
-        let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let row = |(at, item): (usize, Item)| {
             let flag = item.flag.as_ref();
             serde_json::json!({
                 "command": item.command,
                 // Their own command's title is the user's words.
-                "name": (item.command.is_some() || test).then_some(item.name),
+                "name": item.command.map(|_| item.name),
                 "group": item.group,
                 "key": item.key,
                 "description": flag.map(|choice| choice.feature.description()).or(commands.then(|| about(item.command))),

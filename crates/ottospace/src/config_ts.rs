@@ -23,7 +23,7 @@ use crate::{Workspace, child, config};
 const FILE: &str = "config.ts";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
-/// The most read of what a run says.
+/// The most read of what a run prints.
 const MAX_SAID: u64 = 1 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The most a command may take.
@@ -40,10 +40,8 @@ pub(crate) struct ConfigTs {
     /// The runs that go on, to end with ottospace.
     runs: Vec<JoinHandle<()>>,
     quits: Arc<AtomicBool>,
-    /// What failed last, on its card until dismissed.
-    pub(crate) failed: Option<String>,
-    /// `taloplex.ts` was put where the user's editor finds it.
-    typed: bool,
+    /// What failed, by command (none: the file), until dismissed or run again.
+    pub(crate) failed: Vec<(Option<String>, String)>,
 }
 
 impl Default for ConfigTs {
@@ -54,13 +52,18 @@ impl Default for ConfigTs {
             ran: channel(),
             runs: Vec::new(),
             quits: Default::default(),
-            failed: None,
-            typed: false,
+            failed: Vec::new(),
         }
     }
 }
 
 impl ConfigTs {
+    /// What failed, one line of all: none hides another.
+    pub(crate) fn failure(&self) -> Option<String> {
+        let all: Vec<&str> = self.failed.iter().map(|(_, text)| text.as_str()).collect();
+        (!all.is_empty()).then(|| all.join(" · "))
+    }
+
     /// Ends each run with all it started, and its folder.
     pub(crate) fn quit(&mut self) {
         self.quits.store(true, Relaxed);
@@ -131,7 +134,7 @@ impl Drop for RunDir {
     }
 }
 
-/// What `host.ts` says last.
+/// What `host.ts` says, in `said.json` beside it: what the file prints is no answer.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Said {
@@ -152,8 +155,8 @@ fn run(bun: &Path, text: &str, title: Option<&str>, quits: Option<&AtomicBool>) 
         Some(quits) => child::run_group(command, timeout, MAX_SAID, &|| quits.load(Relaxed)),
         None => child::run(command, timeout, MAX_SAID),
     }?;
-    let last = said.out.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or_default();
-    let Some(answer) = serde_json::from_str(last).ok().filter(|_| said.ok) else {
+    let answer = std::fs::read_to_string(dir.0.join("said.json")).unwrap_or_default();
+    let Some(answer) = serde_json::from_str(&answer).ok().filter(|_| said.ok) else {
         // It ended by itself (`process.exit`), or bun did not start it.
         let why = said.err.lines().find(|line| !line.trim().is_empty()).unwrap_or("it ended before it was done");
         return Err(why.trim().to_string());
@@ -210,14 +213,12 @@ impl Workspace {
             return;
         }
         let Some(home) = config::settings_dir() else { return };
-        if !std::mem::replace(&mut self.config_ts.typed, true) {
-            put_types(&home);
-        }
         let now = (config::stamp(&home.join(FILE)), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
         let held = std::mem::replace(&mut self.config_ts.looked, now) == now;
         if held && self.config_ts.read != Some(now) {
             self.config_ts.read = Some(now);
+            put_types(&home);
             let of = |dir: &Path| text(dir).map(|text| hash(&text));
             let (file, on) = (of(&home), of(&on_dir(&home)));
             self.dispatch(Action::ConfigTs(Step::Read { file, on }), Origin::System, window, cx);
@@ -232,7 +233,7 @@ impl Workspace {
             Effect::ConfigTsOff => turn_off(&home),
             Effect::ConfigTsRun { hash } => return self.run_config_ts(home, hash.clone(), None),
             Effect::ConfigTsCall { hash, title } => return self.run_config_ts(home, hash.clone(), Some(title.clone())),
-            Effect::ConfigTsFailed { text } => return self.config_ts.failed = Some(text.clone()),
+            Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
             _ => return,
         };
         // Told again at the next look, whichever way it went.
@@ -243,9 +244,9 @@ impl Workspace {
     }
 
     /// Runs the text turned on, off the main thread, if it still is that of `asked`: for what it registers, or for
-    /// its command `title`. A failure said before is over.
+    /// its command `title`. A failure it said before is over.
     fn run_config_ts(&mut self, home: PathBuf, asked: String, title: Option<String>) {
-        self.config_ts.failed = None;
+        self.config_ts.failed.retain(|(of, _)| *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
@@ -295,8 +296,8 @@ mod tests {
             std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
             run(&bun, "", None, Some(&AtomicBool::new(quits)))
         };
-        assert!(says("echo '{}'", false).is_err());
-        assert!(says("echo '{\"commands\":[\"A\"]}'; exit 1", false).is_err());
+        assert!(says("echo '{}' > said.json", false).is_err());
+        assert!(says("echo '{\"commands\":[\"A\"]}' > said.json; exit 1", false).is_err());
         let gone = |file: &str| {
             let pid: i32 = std::fs::read_to_string(dir.join(file)).unwrap().trim().parse().unwrap();
             // SAFETY: signal 0 only asks whether the process is there.
@@ -305,7 +306,7 @@ mod tests {
                 unsafe { libc::kill(pid, 0) != 0 }
             })
         };
-        let child = format!("sleep 60 & echo $! > {}/left; echo '{{\"commands\":[\"A\"]}}'", dir.display());
+        let child = format!("sleep 60 & echo $! > {}/left; echo '{{\"commands\":[\"A\"]}}' > said.json", dir.display());
         assert_eq!(says(&child, false), Ok(vec!["A".into()]));
         assert!(gone("left"));
         // ottospace quits: at once, not at the time limit.
@@ -338,12 +339,16 @@ command(\"Write\", async () => {{
 }});
 command(\"Fail\", async () => {{ await shell.cmd(\"echo no >&2; exit 2\"); }});
 command(\"Slow\", async () => {{ await shell.cmd(\"sleep 30\", {{ timeout: 0.2 }}); }});
-command(\"Left\", () => shell.cmd(\"kill -9 $$\"));"
+command(\"Loud\", () => {{ for (let i = 0; i < 40; i++) console.log(\"x\".repeat(100000)); }});
+command(\"Left\", () => shell.cmd(\"kill -9 $$\"));
+command(\"Alone\", () => {{ shell.cmd(\"exit 4\"); }});"
         );
         let call = |title: &str| run(&bun, &calls, Some(title), None).map(drop);
-        assert_eq!((said(&calls).map(|all| all.len()), std::fs::exists(&file).unwrap()), (Ok(4), false));
+        assert_eq!((said(&calls).map(|all| all.len()), std::fs::exists(&file).unwrap()), (Ok(6), false));
         assert_eq!(call("Write"), Ok(()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{} 3", config::user_home()));
+        assert_eq!(call("Loud"), Ok(()), "more than is read");
+        assert_eq!(call("Alone"), Err("line 10: `exit 4` ended with 4".into()), "nothing awaits it");
         assert_eq!(call("Fail"), Err("line 6: `echo no >&2; exit 2` ended with 2: no".into()));
         assert_eq!(call("Slow"), Err("line 7: `sleep 30` took longer than 0.2 seconds".into()));
         // `() => shell.cmd(…)` is a tail call: no line is known.

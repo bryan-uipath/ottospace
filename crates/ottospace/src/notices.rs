@@ -120,7 +120,7 @@ impl Workspace {
         let all = [
             said(Kind::Meeting, meeting),
             line,
-            said(Kind::ConfigTs, self.config_ts.failed.clone()),
+            said(Kind::ConfigTs, self.config_ts.failure()),
             said(Kind::Unsaved, unsaved),
             self.model.unstarted_notice(),
             self.model.workbooks.notice(),
@@ -256,10 +256,10 @@ impl Workspace {
     pub(crate) fn notice_replied(&self) -> Option<Notice> {
         let line = self.error_line();
         // A meeting does not cover a line the toast does not hold (why a client's step did nothing);
-        // over the toast's own line it stands, as on the toast. Nor do starts refused before.
+        // over the toast's own line it stands, as on the toast. Nor do starts refused before, or a config.ts that failed.
         let theirs = line.is_some() && line != self.held_now().said;
         let mut all = self.notices(line);
-        all.retain(|n| !theirs || !matches!(n.kind, Kind::Meeting | Kind::Unstarted));
+        all.retain(|n| !theirs || !matches!(n.kind, Kind::Meeting | Kind::Unstarted | Kind::ConfigTs));
         notice::shown(&all, &self.model.notice_hidden)
     }
 
@@ -270,7 +270,7 @@ impl Workspace {
                 (self.error, self.error_seen, self.bar_line) = (None, (None, None), notice::Held::default());
             }
             Kind::Told => self.told = None,
-            Kind::ConfigTs => self.config_ts.failed = None,
+            Kind::ConfigTs => self.config_ts.failed.clear(),
             // Said again by the next save that fails.
             Kind::Unsaved => {
                 self.unsaved = None;

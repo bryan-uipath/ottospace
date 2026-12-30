@@ -77,11 +77,12 @@ fn run_fed(
     // Looked at often first, then less: a git that ends in 5 ms is not waited on for 50.
     let mut pause = Duration::from_millis(1);
     let status = loop {
-        // Before it is reaped: after, its id may be another's.
-        if group && !alive(&child) {
+        // Its group is killed once it ended and before it is reaped: after, its id may be another's.
+        let runs = group && alive(&child);
+        if group && !runs {
             kill_group(&child);
         }
-        match child.try_wait() {
+        match if runs { Ok(None) } else { child.try_wait() } {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline && !stop() => {
                 std::thread::sleep(pause);

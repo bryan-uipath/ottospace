@@ -6206,7 +6206,6 @@ fn check(m: &Model) -> Result<(), String> {
     // but the quit question.
     if let Some(palette) = &m.palette {
         let matches = palette.count();
-        ensure!(palette.own == m.config_ts_commands(), "the palette lists {:?} of config.ts", palette.own);
         ensure!(palette.selected < matches.max(1), "the palette selects {} of {matches}", palette.selected);
         ensure!(!boxed && !m.keys && m.visual.is_none() && m.live.is_none(), "the palette is open with {:?}", m.mode());
         ensure!(matches!(m.mode(), Mode::Palette | Mode::Confirm), "the palette is open in {:?} mode", m.mode());

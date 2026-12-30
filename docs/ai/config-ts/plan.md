@@ -70,7 +70,7 @@ so it is not in the first slices: see question 2.
 
 **Commands: bun, started once to read the file and once for each press, then gone** (2026-12-29). About 20 ms each, warm: nothing to
 keep alive, restart or stop at rest. So the file's top level only registers: it runs again at each press, and keeps nothing between them.
-`host.ts` runs the file and says what it registered as the last line of its stdout; over 5 s (a command: 60 s), or when ottospace quits, it is
+`host.ts` runs the file and says what it registered in `said.json` beside it; over 5 s (a command: 60 s), or when ottospace quits, it is
 killed with all it started. A press gives it the command's title.
 
 **Rules, if they come, may need the child below**: a click cannot wait for a cold start, and `when()` hears of changes. Measure first.
