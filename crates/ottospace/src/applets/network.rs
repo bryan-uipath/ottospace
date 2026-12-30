@@ -242,7 +242,7 @@ fn by_gh(asked: Asked, stop: &AtomicBool) -> Result<Answer, Refused> {
     if body.len() as u64 > fetch::MAX_ANSWER || said.out.len() as u64 >= most {
         return Err(Refused::TooBig);
     }
-    Ok(Answer::new(status, &body))
+    Ok(Answer::new(status, body))
 }
 
 impl Workspace {

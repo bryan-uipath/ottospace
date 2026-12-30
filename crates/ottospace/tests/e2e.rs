@@ -41084,7 +41084,8 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
     let refused = [json!([null, null, "not_approved", 0]), json!([null, null, bad, 0])];
     assert_eq!(fetched[..2], refused);
     assert_eq!(fetched[2..], [json!(["api.example.com", 404, null, 13])]);
-    assert_eq!(of("app_store").len(), 0, "a key refused in the page is not sent");
+    let stored: Vec<Value> = of("app_store").iter().map(|l| json!([l["op"], l["code"]])).collect();
+    assert_eq!(stored, [json!(["set", bad])]);
     let logged = of("app_log");
     assert_eq!(
         (logged.len(), &logged[0]["name"], &logged[0]["fields"]),
