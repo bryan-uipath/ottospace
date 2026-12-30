@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::capture::plain;
+use crate::runner::RunnerId;
 use crate::settings::Provider;
-use crate::workers::{Os, State, Worker};
+use crate::workers::{Access, Os, State, Worker};
 
 /// The most machines listed, and the longest name or status kept of one.
 const MOST: usize = 64;
@@ -45,8 +46,10 @@ pub enum Ask {
     Create(String),
     /// The machine goes for good, and its worker here.
     Delete(HostId),
-    /// Agents there may do anything its account can, unasked; `false`: they ask again.
-    Access(HostId, bool),
+    /// Which level a runner there has: asked with a button for each, its yes an `Access`.
+    Levels(HostId, RunnerId),
+    /// What a runner there may do unasked from now on.
+    Access(HostId, RunnerId, Access),
     /// The user's editor opened on it: nothing to confirm, so never asked.
     Editor(HostId),
     /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
@@ -103,17 +106,24 @@ pub struct Listing {
 /// What the user signs in to on a machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Login {
-    Claude,
+    /// A runner's own sign-in for that machine's worker.
+    Runner(RunnerId),
     /// That machine's `gh`: its private repositories' clones, and what a task there does with it.
     GitHub,
 }
 
 impl Login {
-    pub fn title(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Login::Claude => "Sign in to Claude",
-            Login::GitHub => "Sign in to GitHub",
+            // The account, not its program: `Claude Code`.
+            Login::Runner(RunnerId::Claude) => "Claude",
+            Login::Runner(runner) => runner.spec().display,
+            Login::GitHub => "GitHub",
         }
+    }
+
+    pub fn title(self) -> String {
+        format!("Sign in to {}", self.name())
     }
 }
 
@@ -189,10 +199,11 @@ pub(crate) fn is_code(code: &str) -> bool {
 }
 
 /// What is signed in on a machine: the last ask, and the last answers (`None`: none yet).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SignedIn {
     pub ask: u64,
-    pub claude: Option<bool>,
+    /// By runner; one not installed there, or that its worker cannot say of, is not in it.
+    pub runners: BTreeMap<RunnerId, bool>,
     pub github: Option<Gh>,
 }
 
@@ -257,7 +268,7 @@ pub struct CloneSaid {
 impl Hosts {
     /// Whether machine `id`'s row shows a question: Connect, Delete or its access.
     pub(crate) fn asks_of(&self, id: &HostId) -> bool {
-        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Access(of, _)) if of == id)
+        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Levels(of, _)) if of == id)
     }
 
     /// Every machine listed, provider by provider.
@@ -274,7 +285,9 @@ impl Hosts {
         let same = |key: &String| now.contains_key(key) && was.get(key) == now.get(key);
         self.of.retain(|key, _| same(key));
         self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) | Ask::Editor(id) => same(&id.provider),
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Levels(id, _) | Ask::Access(id, ..) | Ask::Editor(id) => {
+                same(&id.provider)
+            }
             Ask::Create(provider) => same(provider),
             // Its worker is the model's to look for (`remove_worker`).
             Ask::Remove(_) | Ask::Tree(..) => true,

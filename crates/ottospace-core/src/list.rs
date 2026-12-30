@@ -3,6 +3,17 @@
 use crate::marks::MarkId;
 use crate::tasks::{Heading, TaskId};
 
+/// A group of a section's rows, under a heading that folds it (`Action::GroupFold`). A repository is by
+/// path; none: Global.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListGroup {
+    Apps(Option<String>),
+    Factories(Option<String>),
+    /// The agents Taloplex has, or the user's own.
+    BuiltIn,
+    Saved,
+}
+
 /// What a row of the secondary bar stands for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListRow {
@@ -52,12 +63,16 @@ pub enum ListRow {
     SkillGroup(crate::skills::Scope),
     /// An app of the Apps section, by its id: ↵ opens it.
     Applet(String),
+    /// A factory of the Factories section, by its file: ↵ opens it.
+    Factory(String),
     /// An agent of the Agents section, by its name; its tasks are `Task` rows after it.
     Agent(String),
     /// A changed file of the Changes section, by where it is and its path.
     Change(crate::changes::Area, String),
     /// A session of the History section, by runner and id.
     Past(String, String),
+    /// A group's heading in Agents, Apps or Factories: ↵ folds it.
+    Group(ListGroup),
 }
 
 /// What a key does in list mode.

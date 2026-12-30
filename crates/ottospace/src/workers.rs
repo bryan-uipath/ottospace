@@ -19,7 +19,7 @@ use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{
-    self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
+    self as core_workers, Access, AccessMap, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
 };
 use ottospace_core::{Action, Origin};
 use ottospace_link::code::PairingCode;
@@ -53,6 +53,9 @@ const COMMIT_WAIT: Duration = Duration::from_secs(30);
 const ADDRESSES_EVERY: Duration = Duration::from_secs(5);
 /// How often each worker's jobs' lease is renewed: well inside the shortest offline limit (1 s).
 const RENEW_EVERY: Duration = Duration::from_millis(250);
+/// A worker says its load every 5 s (a sign-in check or a stop may hold it 25 s more). No byte for this long: its
+/// network died without a word (TCP alone may take minutes to say so), and its link is dropped.
+const QUIET: Duration = Duration::from_secs(40);
 /// A refused key is asked for again this long after, or at the user's Pair.
 const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
 
@@ -60,6 +63,8 @@ const KEY_RETRY: Duration = Duration::from_secs(10 * 60);
 enum In {
     Accepted(TcpStream, SocketAddr),
     Bytes(ConnId, Vec<u8>),
+    /// Nothing read for `QUIET`, the last byte at this time; still open.
+    Quiet(ConnId, u64),
     Closed(ConnId),
 }
 
@@ -332,15 +337,23 @@ fn listen(addr: SocketAddr, tx: SyncSender<In>) -> std::io::Result<Acceptor> {
     Ok(Acceptor { addr, stop })
 }
 
-/// A reader thread, whose bytes come to the link, and a writer thread fed by the returned sender.
-fn spawn_conn(id: ConnId, stream: &TcpStream, tx: SyncSender<In>) -> std::io::Result<Sender<Vec<u8>>> {
+/// A reader thread, whose bytes (or `quiet` without any) come to the link, and a writer thread fed
+/// by the returned sender.
+fn spawn_conn(id: ConnId, stream: &TcpStream, quiet: Duration, tx: SyncSender<In>) -> std::io::Result<Sender<Vec<u8>>> {
     let (mut reader, mut writer) = (stream.try_clone()?, stream.try_clone()?);
+    reader.set_read_timeout(Some(quiet))?;
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 65_536];
+        let mut heard = now_ms();
         loop {
             let read = match reader.read(&mut buf) {
+                // Not `TimedOut`: that is TCP itself giving up.
+                Err(e) if e.kind() == ErrorKind::WouldBlock => In::Quiet(id, heard),
                 Ok(0) | Err(_) => In::Closed(id),
-                Ok(n) => In::Bytes(id, buf[..n].to_vec()),
+                Ok(n) => {
+                    heard = now_ms();
+                    In::Bytes(id, buf[..n].to_vec())
+                }
             };
             let closed = matches!(read, In::Closed(_));
             if tx.send(read).is_err() || closed {
@@ -507,6 +520,7 @@ impl Workspace {
             match news {
                 In::Accepted(stream, peer) => self.accepted(stream, peer),
                 In::Bytes(conn, bytes) => self.bytes(conn, &bytes, window, cx),
+                In::Quiet(conn, heard) => self.quiet(conn, heard, window, cx),
                 In::Closed(conn) => self.closed(conn, window, cx),
             }
         }
@@ -590,7 +604,7 @@ impl Workspace {
             return drop(stream.shutdown(Shutdown::Both));
         }
         let _ = stream.set_nodelay(true);
-        match spawn_conn(id, &stream, link.tx.clone()) {
+        match spawn_conn(id, &stream, QUIET, link.tx.clone()) {
             Ok(out) => {
                 drop(link.conns.insert(id, Conn { stream, out, decoder: Decoder::default(), state: State::New }))
             }
@@ -724,13 +738,20 @@ impl Workspace {
                             arch: hello.arch,
                             runners: hello.runners.iter().filter_map(|r| RunnerId::named(r)).collect(),
                             aliases: hello.aliases,
-                            full: hello.full,
+                            levels: hello.version >= ottospace_link::msg::LEVELS,
+                            raises: (hello.version >= ottospace_link::msg::TASKS).then_some(hello.raises),
+                            access: access_said(&hello.access, hello.full),
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
                             moves: hello.version >= ottospace_link::msg::MOVES,
                             limits: hello.version >= ottospace_link::msg::LIMITS,
                             gives: hello.version >= ottospace_link::msg::GIVES,
                         };
+                        // Back after it was offline: its tasks' conversations say so.
+                        let back = self.model.workers.iter().find(|w| w.id == worker).and_then(|w| w.back(now));
+                        if let Some(back) = back {
+                            self.workers.jobs.note_all(worker, &back);
+                        }
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
                         self.workers.jobs.hello(worker, rev, version);
                         self.dispatch(Action::WorkerSaid { worker, said }, Origin::Worker(worker), window, cx);
@@ -748,7 +769,7 @@ impl Workspace {
                     Ok(Some(msg)) => self.worker_message(worker, msg, window, cx),
                     Err(_) => {
                         self.workers.close(conn);
-                        self.worker_lost(worker, window, cx);
+                        self.worker_lost(worker, now_ms(), window, cx);
                     }
                 }
             }
@@ -830,12 +851,12 @@ impl Workspace {
     }
 
     /// Its link dropped: a task's work on its way there or back is not gone on with.
-    fn worker_lost(&mut self, worker: WorkerId, window: &Window, cx: &mut Context<Self>) {
+    fn worker_lost(&mut self, worker: WorkerId, at: u64, window: &Window, cx: &mut Context<Self>) {
         let ended = self.workers.moves.lost(worker);
         self.work_ended(ended.into_iter().collect(), window, cx);
         let ended = self.workers.backs.lost(worker);
         self.back_ended(ended.into_iter().collect(), window, cx);
-        self.dispatch(Action::WorkerLost { worker, at: now_ms() }, Origin::System, window, cx);
+        self.dispatch(Action::WorkerLost { worker, at }, Origin::System, window, cx);
     }
 
     /// Sealed and sent to `worker`, if its link is up.
@@ -1171,7 +1192,7 @@ impl Workspace {
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
-                hosts::News::Signed(host, ask, claude, github) => Action::HostSigned { host, ask, claude, github },
+                hosts::News::Signed(host, ask, runners, github) => Action::HostSigned { host, ask, runners, github },
                 hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
                 hosts::News::CloneSaid(host, remote, line) => Action::HostCloneSaid { host, remote, line },
                 hosts::News::Vars(ask, result) => Action::HostVarsSaid { ask, result: Some(result) },
@@ -1383,11 +1404,18 @@ impl Workspace {
         self.closed(conn, window, cx);
     }
 
+    /// A worker's link gone quiet: lost since it last spoke. Pairing waits on its users: not dropped.
+    fn quiet(&mut self, conn: ConnId, heard: u64, window: &Window, cx: &mut Context<Self>) {
+        let Some(&Conn { state: State::Up { worker, .. }, .. }) = self.workers.conns.get(&conn) else { return };
+        self.workers.close(conn);
+        self.worker_lost(worker, heard, window, cx);
+    }
+
     fn closed(&mut self, conn: ConnId, window: &Window, cx: &mut Context<Self>) {
         let Some(gone) = self.workers.close(conn) else { return };
         match gone.state {
             State::Up { worker, .. } => {
-                self.worker_lost(worker, window, cx);
+                self.worker_lost(worker, now_ms(), window, cx);
             }
             State::Pairing { .. } if self.workers.held == Some(conn) => {
                 self.workers.held = None;
@@ -1525,7 +1553,7 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// A worker's worktrees in the state, once its row was opened.
+    /// A worker's worktrees in the state, once its Repos were opened.
     fn trees_state(&self, worker: WorkerId) -> serde_json::Value {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let Some(trees) = self.model.trees.get(&worker).filter(|_| test) else { return serde_json::Value::Null };
@@ -1547,9 +1575,10 @@ impl Workspace {
         let h = &self.model.hosts;
         let row = |a: &Host| {
             let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
-            let signed = h.signed.get(&a.id).copied().unwrap_or_default();
+            let signed = h.signed.get(&a.id).cloned().unwrap_or_default();
             let github = signed.github.filter(|gh| *gh != Gh::Absent).map(|gh| gh == Gh::In);
-            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed.claude, "github": github })
+            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed.runners.get(&RunnerId::Claude),
+                "codex": signed.runners.get(&RunnerId::Codex), "github": github })
         };
         let provider = |(key, provider): (&String, &Provider)| {
             let of = h.of.get(key).cloned().unwrap_or_default();
@@ -1563,7 +1592,7 @@ impl Workspace {
                 Ask::Connect(_) => "connect",
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
-                Ask::Access(..) => "access",
+                Ask::Levels(..) | Ask::Access(..) => "access",
                 Ask::Editor(_) => "editor",
                 Ask::Remove(_) => "remove",
                 Ask::Tree(..) => "tree",
@@ -1631,9 +1660,19 @@ fn restored(p: &Paired, now: u64) -> Worker {
         moves: false,
         limits: false,
         gives: false,
-        full: false,
+        access: Default::default(),
+        levels: false,
+        raises: None,
         host: p.host.clone(),
     }
+}
+
+/// What each runner does there unasked, as its hello says. `full`: an older worker's one word, for the one runner it runs.
+fn access_said(said: &std::collections::BTreeMap<String, String>, full: bool) -> AccessMap {
+    if said.is_empty() && full {
+        return AccessMap::from([(RunnerId::Claude, Access::Full)]);
+    }
+    said.iter().filter_map(|(name, access)| Some((RunnerId::named(name)?, Access::named(access)?))).collect()
 }
 
 /// What the pane says of a pairing that failed.
@@ -1739,6 +1778,25 @@ mod tests {
         let text = "Hardware Port: Wi-Fi\nDevice: en0\nEthernet Address: x\n\nHardware Port: Thunderbolt Bridge\nDevice: bridge0\n";
         let ports = hardware_ports_of(text);
         assert_eq!((ports["en0"].as_str(), ports["bridge0"].as_str(), ports.len()), ("Wi-Fi", "Thunderbolt Bridge", 2));
+    }
+
+    #[test]
+    fn a_silent_peer_is_quiet_not_closed_and_any_byte_is_heard() {
+        let listener = TcpListener::bind(loopback(0)).unwrap();
+        let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        let (tx, rx) = sync_channel(NEWS);
+        let before = now_ms();
+        let _out = spawn_conn(1, &stream, Duration::from_millis(50), tx).unwrap();
+        let next = || rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let In::Quiet(1, first) = next() else { panic!("not quiet") };
+        assert!(first >= before && first < now_ms(), "since it last spoke, not since it was missed");
+        peer.write_all(b"a").unwrap();
+        let heard = std::iter::repeat_with(next).find(|n| !matches!(n, In::Quiet(..)));
+        assert!(matches!(heard, Some(In::Bytes(1, b)) if b == b"a"));
+        drop(peer);
+        let ended = std::iter::repeat_with(next).find(|n| !matches!(n, In::Quiet(..)));
+        assert!(matches!(ended, Some(In::Closed(1))));
     }
 
     #[test]

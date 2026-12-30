@@ -4,6 +4,7 @@ use super::{Action, Effect, Model};
 use crate::clone::Standing;
 use crate::compose::Draft;
 use crate::hosts::{Ask as HostAsk, Gh, HostId, Login, Stage, Step, VarsDo};
+use crate::runner::RunnerId;
 use crate::talk::Subject;
 use crate::tasks::{MAX_TAG, TaskId, TaskRow};
 use crate::workers::{
@@ -15,6 +16,7 @@ impl Model {
     fn prune_open(&mut self) {
         let here: Vec<WorkerId> = self.workers.iter().map(|w| w.id).collect();
         self.machines_open.retain(|id| here.contains(id));
+        self.machine_repos_open.retain(|(id, _)| here.contains(id));
         self.trees.retain(|id, _| here.contains(id));
     }
 
@@ -95,7 +97,11 @@ impl Model {
             Action::HostDo { ask: ask @ HostAsk::Editor(_) } if self.host_may(&ask) => self.host_do(ask, effects),
             // Only what the confirm on show says.
             Action::HostDo { ask } => {
-                if self.hosts.asked.as_ref() == Some(&ask) && self.host_may(&ask) {
+                let asked = match &ask {
+                    HostAsk::Access(host, runner, _) => HostAsk::Levels(host.clone(), *runner),
+                    ask => ask.clone(),
+                };
+                if self.hosts.asked.as_ref() == Some(&asked) && self.host_may(&ask) {
                     self.hosts.asked = None;
                     self.host_do(ask, effects);
                 }
@@ -111,7 +117,7 @@ impl Model {
                         self.hosts.ended = Some(result);
                         (host.provider, true)
                     }
-                    HostAsk::Access(host, _) if self.hosts.granting.take_if(|at| *at == host).is_some() => {
+                    HostAsk::Access(host, ..) if self.hosts.granting.take_if(|at| *at == host).is_some() => {
                         // Its new greeting says what it allows now.
                         self.hosts.failed = result.err().map(|why| (host, format!("Access not changed: {why}")));
                         return;
@@ -238,18 +244,26 @@ impl Model {
                     (None, _) => Effect::Told { text: "Cloned there: a task for it can run on that machine".into() },
                 });
             }
-            Action::HostSigned { host, ask, claude, github } => {
+            Action::HostSigned { host, ask, runners, github } => {
                 // Not asked, or asked again since (its commands changed: none kept): an old answer. None said:
                 // what is known stays.
                 let Some(last) = self.hosts.signed.get_mut(&host).filter(|last| last.ask == ask) else { return };
-                let was = *last;
-                (last.claude, last.github) = (claude.or(was.claude), github.or(was.github));
+                let (was, had) = (last.github, last.runners.clone());
+                for (runner, said) in &runners {
+                    match said {
+                        Some(yes) => last.runners.insert(*runner, *yes),
+                        None => last.runners.remove(runner),
+                    };
+                }
+                last.github = github.or(was);
                 // Its terminal is gone: the user hears that it worked.
                 let mut told = |text: &str| effects.push(Effect::Told { text: text.into() });
-                if (was.claude, claude) == (Some(false), Some(true)) {
-                    told("Claude is signed in there: tasks can run");
+                for (runner, _) in
+                    runners.into_iter().filter(|(r, yes)| *yes == Some(true) && had.get(r) == Some(&false))
+                {
+                    told(&format!("{} is signed in there: tasks can run", Login::Runner(runner).name()));
                 }
-                if (was.github, github) == (Some(Gh::Out), Some(Gh::In)) {
+                if (was, github) == (Some(Gh::Out), Some(Gh::In)) {
                     told("GitHub is signed in there: your private repositories clone too");
                 }
             }
@@ -284,6 +298,7 @@ impl Model {
                     self.read_trees(worker, effects);
                 }
             }
+            Action::MachineRepos { worker, repo } => self.fold_repos(worker, repo, effects),
             // Its tasks not yet started run here again: none waits for a worker that is gone. Their
             // alias stays: the repository the user named.
             Action::WorkerSaid { worker, said } => {
@@ -300,9 +315,12 @@ impl Model {
                         moves,
                         gives,
                         limits,
-                        full,
+                        access,
+                        levels,
+                        raises,
                     } => {
-                        w.full = full;
+                        (w.access, w.levels, w.raises) = (access, levels, raises);
+                        let full = w.full();
                         w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
@@ -404,7 +422,8 @@ impl Model {
             self.tasks.set_alias(task, None);
         }
         let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.alias.is_none()) else { return };
-        let full = self.workers.iter().any(|w| Some(w.id) == t.machine && w.full);
+        let agent = t.agent.as_deref().or(t.persona.as_deref());
+        let full = self.workers.iter().any(|w| Some(w.id) == t.machine && self.gives_home(w, agent));
         let name = t.repo.as_deref().and_then(|path| self.repo_name(path));
         let alias = name.map(|name| self.repo_of(&name).map_or(name.clone(), str::to_string));
         // Never for one that names a folder not found.
@@ -452,7 +471,22 @@ impl Model {
         }
         let alias = repo.map(|name| self.alias_there(w, name));
         let ask = Ask { runner: self.agent_runner(agent), alias, ..Ask::default() };
-        workers::unfit(w, &ask).map_or(Ok(()), |why| Err(format!("{} {why}", w.name)))
+        if let Some(why) = workers::unfit(w, &ask) {
+            return Err(format!("{} {why}", w.name));
+        }
+        self.signed_out(w, ask.runner).map_or(Ok(()), Err)
+    }
+
+    /// Why a task for `runner` would only end on `w`: signed out there, as last asked. A lent sign-in may be
+    /// renewed there unseen: that one is let try.
+    fn signed_out(&self, w: &Worker, runner: Option<RunnerId>) -> Option<String> {
+        let runner = runner.unwrap_or(RunnerId::DEFAULT);
+        let signed = self.hosts.signed.get(w.host.as_ref()?)?;
+        let own = runner.spec().confined.is_some_and(|c| c.sign_in.lent.is_none());
+        let login = Login::Runner(runner);
+        (own && signed.runners.get(&runner) == Some(&false)).then(|| {
+            format!("{} is not signed in to {}: {}… in Machines, or Refresh", w.name, login.name(), login.title())
+        })
     }
 
     /// Whether *Run here* is offered for a worker's task not done, in a folder this Mac has: its
@@ -532,6 +566,7 @@ impl Model {
             state: if mine.is_empty() { "online" } else { "busy" },
             folders: self.remote_repos(),
             full_access: false,
+            access: Default::default(),
             runners: crate::runner::RunnerId::ALL.iter().map(|r| r.name()).collect(),
             tasks: mine,
             cpu: here.cpu,
@@ -555,7 +590,8 @@ impl Model {
                 arch: workers::arch_word(&w.arch),
                 state: w.state(now).word(),
                 folders: w.aliases.clone(),
-                full_access: w.full,
+                full_access: w.full(),
+                access: w.runners.iter().map(|r| (r.name(), w.access(*r))).collect(),
                 runners: w.runners.iter().map(|r| r.name()).collect(),
                 tasks: started.map(listed).collect(),
                 cpu: up.map(|v| v.cpu),
@@ -656,10 +692,15 @@ impl Model {
                     && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
             }
-            HostAsk::Access(id, full) => {
-                let worker = self.host_worker(id).filter(|w| w.link == Link::Up && w.full != *full);
+            HostAsk::Levels(id, runner) => {
+                let worker =
+                    self.host_worker(id).filter(|w| w.link == Link::Up && workers::unrun(w, *runner).is_none());
                 // As a clone: it changes the same policy.
                 worker.is_some() && self.host_clones(id)
+            }
+            HostAsk::Access(id, runner, access) => {
+                let offered = self.host_worker(id).is_some_and(|w| w.offers(*runner).contains(access));
+                offered && self.host_may(&HostAsk::Levels(id.clone(), *runner))
             }
             HostAsk::Editor(id) => {
                 provider(&id.provider).is_some_and(|p| p.editor.is_some())
@@ -692,10 +733,12 @@ impl Model {
                 self.hosts.deleting = Some(host.clone());
                 effects.push(Effect::HostDelete { host, by });
             }
-            HostAsk::Access(host, full) => {
+            // The question alone: its answer is an `Access`.
+            HostAsk::Levels(..) => {}
+            HostAsk::Access(host, runner, access) => {
                 self.hosts.begin(&host);
                 self.hosts.granting = Some(host.clone());
-                effects.push(Effect::HostAccess { host, full });
+                effects.push(Effect::HostAccess { host, runner, access });
             }
             HostAsk::Editor(host) => {
                 let Some(by) = by(&host.provider) else { return };
@@ -776,14 +819,18 @@ impl Model {
         }
     }
 
-    /// The sign-in `host`'s row offers, one at a time: Claude's first, as no task runs without it.
-    pub fn host_login(&self, host: &HostId) -> Option<Login> {
-        let signed = self.hosts.signed.get(host).filter(|_| self.host_signs_in(host))?;
-        match (signed.claude, signed.github) {
-            (Some(false), _) => Some(Login::Claude),
-            (Some(true), Some(Gh::Out)) => Some(Login::GitHub),
-            _ => None,
-        }
+    /// The sign-ins `host`'s row offers: each runner's, Claude's first; GitHub's once Claude is in.
+    pub fn host_logins(&self, host: &HostId) -> Vec<Login> {
+        let Some(signed) = self.hosts.signed.get(host).filter(|_| self.host_signs_in(host)) else { return Vec::new() };
+        // One installed since its worker started is not run yet: Set up again… first.
+        let runs = |r: &RunnerId| self.host_worker(host).is_some_and(|w| w.runners.is_empty() || w.runners.contains(r));
+        let out = signed
+            .runners
+            .iter()
+            .filter(|(runner, yes)| !**yes && runs(runner))
+            .map(|(runner, _)| Login::Runner(*runner));
+        let github = signed.runners.get(&RunnerId::DEFAULT) == Some(&true) && signed.github == Some(Gh::Out);
+        out.chain(github.then_some(Login::GitHub)).collect()
     }
 
     /// Whether `host` is set up, running, and not being deleted.
@@ -972,8 +1019,8 @@ impl Model {
 
     /// A terminal at the sign-in on `host`: one at a time.
     fn sign_in(&mut self, host: HostId, login: Login, effects: &mut Vec<Effect>) {
-        if self.host_login(&host) == Some(login) {
-            let pane = self.home_tab(login.title(), crate::Kind::Terminal, effects);
+        if self.host_logins(&host).contains(&login) {
+            let pane = self.home_tab(&login.title(), crate::Kind::Terminal, effects);
             self.hosts.signing =
                 Some(crate::hosts::Signing { pane, host: host.clone(), login, code: None, failed: false });
             effects.push(Effect::HostSignIn { pane, host, login });
@@ -1018,7 +1065,10 @@ impl Model {
 
     /// Its terminal closed, by the sign-in's end or the user: the machine is asked how it went.
     pub(super) fn settle_sign_in(&mut self, effects: &mut Vec<Effect>) {
-        self.hosts.shells.retain(|(pane, _)| self.panes.iter().any(|p| p.id == *pane));
+        let panes = &self.panes;
+        let closed: Vec<_> = self.hosts.shells.extract_if(.., |(at, _)| !panes.iter().any(|p| p.id == *at)).collect();
+        // The user may have signed in there by hand.
+        closed.into_iter().for_each(|(_, host)| self.ask_signed(host, effects));
         if let Some(s) = self.hosts.signing.take_if(|s| !self.panes.iter().any(|p| p.id == s.pane)) {
             self.ask_signed(s.host, effects);
         }
@@ -1158,6 +1208,23 @@ impl Model {
         on && subject.task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some())
     }
 
+    /// The worker a task runs on, by its task's conversation (`workers` flag).
+    pub fn worker_of(&self, subject: &Subject) -> Option<&Worker> {
+        let id = self.tasks.get(subject.task().filter(|_| self.on_worker(subject))?)?.machine?;
+        self.workers.iter().find(|w| w.id == id)
+    }
+
+    /// That worker while its link is down: what its agent does is not known here.
+    pub fn away_worker(&self, subject: &Subject) -> Option<&Worker> {
+        self.worker_of(subject).filter(|w| w.link != Link::Up)
+    }
+
+    /// What its working line says then, and since when (`Worker::away`).
+    pub fn away_words(&self, subject: &Subject, now: u64) -> Option<(String, u64)> {
+        let job = self.tasks.get(subject.task()?)?.job.as_ref();
+        self.away_worker(subject)?.away(now, !job.is_some_and(|job| job.stage.not_there()))
+    }
+
     /// Whether a task's agent ever started, or is starting (its worktree being made): it is never
     /// re-routed.
     pub(crate) fn task_started(&self, id: TaskId) -> bool {
@@ -1235,7 +1302,7 @@ impl Model {
                 1 => " · 1 folder".to_string(),
                 n => format!(" · {n} folders"),
             };
-            let full = if w.full { " · full access" } else { "" };
+            let full = if w.full() { " · full access" } else { "" };
             (w.name.as_str(), format!("{}{folders}{full}", w.state(self.now).word()))
         })
     }
@@ -1245,11 +1312,16 @@ impl Model {
         draft.machine.as_deref().and_then(|name| self.worker_named(name))
     }
 
+    /// Whether `agent`'s task runs in `worker`'s home folder, no repository named: its runner has all of the machine.
+    pub(super) fn gives_home(&self, worker: &Worker, agent: Option<&str>) -> bool {
+        worker.access(self.agent_runner(agent).unwrap_or(crate::runner::RunnerId::DEFAULT)) == workers::Access::Full
+    }
+
     /// The folder a task on `worker` runs in with none named: the repository the box would use here, if shared
-    /// there too, else the only one shared. A folder of this Mac the user took is not there: none. All of the machine given: its home.
-    pub(super) fn machine_folder(&self, worker: &Worker) -> Option<String> {
+    /// there too, else the only one shared. A folder of this Mac the user took is not there: none. All of the machine `agent`'s: its home.
+    pub(super) fn machine_folder(&self, worker: &Worker, agent: Option<&str>) -> Option<String> {
         // Not `compose_folder`: that asks for this very folder.
-        if self.taken_named().is_some() || worker.full {
+        if self.taken_named().is_some() || self.gives_home(worker, agent) {
             return None;
         }
         let at = self.box_shared_place().0;
@@ -1262,7 +1334,7 @@ impl Model {
 
     /// Whether the open box's line may name a machine: not a routine's or an agent's.
     pub(super) fn box_machines(&self) -> bool {
-        self.machines_offered() && !self.compose_routine && self.compose_agent.is_none()
+        self.machines_offered() && self.box_tasks()
     }
 
     /// Whether the box's line names a machine: one still paired, or picked and removed since.
@@ -1308,15 +1380,31 @@ impl Model {
         if worker.link != Link::Up && worker.runners.is_empty() {
             return Some(format!("{name} has not connected yet: try again once it is online"));
         }
+        // A level picked that it cannot give: never started at another, looser maybe.
+        if let Some(access) = self.compose_picked.access
+            && !self.agent_runner(draft.agent.as_deref()).is_some_and(|r| worker.task_levels(r).contains(&access))
+        {
+            let why = match worker.raises {
+                None => "Set up again… in Machines, or pick its default",
+                Some(_) => "pick its default",
+            };
+            return Some(format!("{name} cannot give a task {} of its own: {why}", access.label()));
+        }
         let alias = draft.repo.as_deref().map(|repo| self.alias_there(worker, repo));
+        // The home folder is Full access's alone.
+        if let Some(access) =
+            self.compose_picked.access.filter(|a| alias.is_none() && *a != workers::Access::Full && worker.full())
+        {
+            return Some(format!("{name} runs {} in a shared folder alone: name one", access.label()));
+        }
         let ask = Ask { runner: self.agent_runner(draft.agent.as_deref()), alias, ..Ask::default() };
         // One it names, not found, or this Mac's: never the home folder in its place.
         let named = not_found(&draft.title).or_else(|| self.taken_named().map(|taken| taken.typed.clone()));
         let named = named.filter(|_| alias.is_none());
-        if let Some(named) = named.as_ref().filter(|_| worker.full) {
+        if let Some(named) = named.as_ref().filter(|_| self.gives_home(worker, draft.agent.as_deref())) {
             return Some(format!("{name} has no {named}: name a folder shared there, or none for its home"));
         }
-        let why = workers::unfit(worker, &ask)?;
+        let Some(why) = workers::unfit(worker, &ask) else { return self.signed_out(worker, ask.runner) };
         // Its folder is there: what is missing is the agent.
         if alias.is_some_and(|alias| worker.shares(alias)) {
             return Some(format!("{name} {why}: pick another agent or machine"));
@@ -1356,7 +1444,7 @@ pub(super) mod tests {
     use crate::row_menu::{Item, MenuOf};
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
-    use crate::workers::{Os, RECONNECTING, State, Vitals};
+    use crate::workers::{Access, Os, RECONNECTING, State, Vitals};
 
     pub(in crate::model) fn atlas() -> Worker {
         Worker {
@@ -1373,7 +1461,9 @@ pub(super) mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             limits: false,
             host: None,
         }
@@ -1671,6 +1761,37 @@ pub(super) mod tests {
         assert_eq!(went(&m, "fix the build"), None, "room here");
         load(&mut m, 95, Origin::System);
         assert_eq!(went(&m, "fix the build").as_deref(), Some("atlas"));
+        // Made a task before any answer: to it only on their yes too, and the answer, late, takes no part.
+        let answers = |id, answer: &str| {
+            Action::AskBarRouted { id, answer: Ok(answer.into()), given: Default::default() }.sent_by(Origin::System)
+        };
+        m.update(Action::AskBarSubmit { text: "fix the build in app".into() }.sent_by(Origin::User));
+        m.update(answers(1, r#"{"do":"reply","text":"Which one?"}"#));
+        m.ask_bar_listen();
+        m.update(Action::AskBarSubmit { text: "the nightly one".into() }.sent_by(Origin::User));
+        let make = Action::AskBarOffer { ask: 2, offer: super::super::ask_bar::Offer::Task };
+        assert_eq!(m.update(make.sent_by(Origin::User)), []);
+        m.update(answers(2, "{}"));
+        // All it sends is seen before the yes, and none of it is called the dispatcher's.
+        let lines = m.ask_slip().unwrap().lines;
+        let all = |line: &crate::board::Line| line.text.contains("fix the build") && line.text.contains("nightly one");
+        assert!(lines.iter().any(all), "{lines:?}");
+        assert!(lines.iter().any(|line| line.text == crate::dispatch::UNANSWERED), "{lines:?}");
+        assert!(lines.iter().all(|line| line.quiet != "its words, not yours"), "{lines:?}");
+        m.ask_bar_keep(&mut Vec::new());
+        let kept = m.dispatches[0].clone();
+        assert_eq!(kept.answered, None);
+        assert!(matches!(&kept.proposal, Some(Decision::NewTask { machine: Some(m), .. }) if m == "atlas"));
+        m.update(Action::AskTaskAnswer { task: kept.task, send: true }.sent_by(Origin::User));
+        m.update(Action::AskTaskFiled { ask: 2, task: kept.task }.sent_by(Origin::System));
+        let mut rows = Vec::new();
+        m.dispatch_rows(&Subject::Task(kept.task), &crate::transcript::Transcript::default(), &mut rows);
+        assert!(
+            matches!(&rows[..], [crate::chat_page::Row::Board { board, .. }] if board.meta == "your words"),
+            "{rows:?}"
+        );
+        (m.ask_bar, m.dispatches) = (None, Vec::new());
+        m.tasks.list.retain(|task| task.id != kept.task);
         for kept in [
             "fix the build here",
             "fix the build, not on atlas",
@@ -1695,11 +1816,11 @@ pub(super) mod tests {
         assert!(input.contains("this Mac: cpu 95%, memory 50%, 0 agents running\n"), "{input}");
         assert!(input.contains("cpu 12%, memory 40%, 1 jobs; folders: app)"), "{input}");
         // In no repository: never by itself on a worker of full access.
-        m.workers[0].full = true;
+        m.workers[0].set_full(true);
         let answer = r#"{"do":"new_task","title":"plan it","text":"plan it"}"#;
         let (decision, ..) = m.ask_decide(answer, "plan it", &ask, false);
         assert!(matches!(decision, Decision::NewTask { machine: None, .. }), "{decision:?}");
-        m.workers[0].full = false;
+        m.workers[0].set_full(false);
         says(&mut m, 80);
         assert_eq!(went(&m, "fix the build"), None, "no room there");
         let off = Features::all().with(Feature::Workers, false);
@@ -1818,7 +1939,7 @@ pub(super) mod tests {
         // The router's machine: its yes is never this Mac's, and no Start here where it cannot start.
         let routed = |repo: &str| {
             let mut m = asked();
-            m.workers[0].full = true;
+            m.workers[0].set_full(true);
             m.workers[0].aliases.push("infra".into());
             m.update(vitals(90));
             m.update(Action::AskBarSubmit { text: "clean up on the Windows box".into() }.sent_by(Origin::User));
@@ -1922,6 +2043,7 @@ pub(super) mod tests {
             told: None,
             work: None,
             own: None,
+            access: None,
             branch: None,
             stage: state,
             stopped: false,
@@ -2143,7 +2265,9 @@ pub(super) mod tests {
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 100 }.sent_by(Origin::System));
         assert_eq!(m.workers[0].state(100), State::Reconnecting);
         let hello = Said::Hello {
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             os: Os::Windows,
             arch: "aarch64".into(),
             runners: vec![RunnerId::Claude, RunnerId::Codex],
@@ -2491,22 +2615,31 @@ pub(super) mod tests {
         let host = Host { id: id.clone(), name: "up".into(), os: Os::Linux, ready: true, status: "x".into() };
         let read = Action::HostsRead { provider: "lab".into() };
         let said = Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) };
-        let sign = Action::HostSignIn { host: id.clone(), login: Login::Claude };
+        let sign = Action::HostSignIn { host: id.clone(), login: Login::Runner(RunnerId::Claude) };
         let check = |ask| [Effect::HostSignCheck { host: id.clone(), ask }];
-        let answer = |ask, claude| Action::HostSigned { host: id.clone(), ask, claude, github: Some(Gh::Out) };
+        let claude = |yes: Option<bool>| yes.into_iter().map(|yes| (RunnerId::Claude, Some(yes))).collect();
+        let answer =
+            |ask, yes| Action::HostSigned { host: id.clone(), ask, runners: claude(yes), github: Some(Gh::Out) };
         user(&mut m, read.clone());
         assert!(shell(&mut m, said.clone()).is_empty() && user(&mut m, sign.clone()).is_empty(), "not set up");
         m.workers.push(Worker { host: Some(id.clone()), ..atlas() });
         user(&mut m, read);
         assert_eq!(shell(&mut m, said), check(1), "asked at each list");
         shell(&mut m, answer(1, Some(false)));
-        let yes = |m: &Model| m.hosts.signed.get(&id).and_then(|s| s.claude);
-        assert_eq!((yes(&m), m.host_login(&id)), (Some(false), Some(Login::Claude)), "GitHub's waits");
+        let yes = |m: &Model| m.hosts.signed.get(&id).and_then(|s| s.runners.get(&RunnerId::Claude).copied());
+        assert_eq!(
+            (yes(&m), m.host_logins(&id)),
+            (Some(false), vec![Login::Runner(RunnerId::Claude)]),
+            "GitHub's waits"
+        );
         assert!(m.update(sign.clone().sent_by(Origin::Socket)).is_empty(), "only the user's");
         let opened = user(&mut m, sign.clone());
         let pane = m.hosts.signing.clone().unwrap().pane;
         assert!(opened.contains(&Effect::Opened(pane)));
-        assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::Claude }), "{opened:?}");
+        assert!(
+            opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::Runner(RunnerId::Claude) }),
+            "{opened:?}"
+        );
         user(&mut m, sign);
         assert_eq!(m.panes.iter().filter(|p| p.kind == crate::model::Kind::Terminal).count(), 1, "one terminal");
         // Its text (a link, a code) is in no file, nor its tab.
@@ -2521,11 +2654,11 @@ pub(super) mod tests {
         shell(&mut m, answer(2, None));
         assert_eq!(yes(&m), Some(true), "not an older ask's answer, nor none");
         // Then its gh, the same way.
-        assert_eq!(m.host_login(&id), Some(Login::GitHub));
+        assert_eq!(m.host_logins(&id), [Login::GitHub]);
         let opened = user(&mut m, Action::HostSignIn { host: id.clone(), login: Login::GitHub });
         let pane = m.hosts.signing.clone().unwrap().pane;
         assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: Login::GitHub }), "{opened:?}");
-        assert_eq!(m.host_login(&id), None, "one terminal");
+        assert_eq!(m.host_logins(&id), [], "one terminal");
         let anyone = crate::tasks::Caller::Anyone;
         assert!(m.pane_types(pane, anyone).is_err() && m.pane_reads(pane, anyone).is_err(), "no client's");
         let tab = m.tab_panes().iter().position(|panes| panes.contains(&pane));
@@ -2558,17 +2691,17 @@ pub(super) mod tests {
         assert!(m.hosts.signing.as_ref().is_some_and(|s| s.failed && s.code.is_none()));
         assert!(user(&mut m, help(true)).is_empty() && shell(&mut m, says(pane, "9Z9Z-9Z9Z")).is_empty());
         shell(&mut m, Action::Close { pane: Some(pane) });
-        let github = |github| Action::HostSigned { host: id.clone(), ask: 3, claude: Some(true), github };
+        let github = |github| Action::HostSigned { host: id.clone(), ask: 3, runners: claude(Some(true)), github };
         assert!(shell(&mut m, github(None)).is_empty());
-        assert_eq!(m.host_login(&id), Some(Login::GitHub), "not asked: still offered");
+        assert_eq!(m.host_logins(&id), [Login::GitHub], "not asked: still offered");
         assert!(shell(&mut m, github(Some(Gh::Absent))).is_empty());
-        assert_eq!(m.host_login(&id), None, "no gh to sign in");
+        assert_eq!(m.host_logins(&id), [], "no gh to sign in");
         shell(&mut m, github(Some(Gh::Out)));
         assert!(matches!(shell(&mut m, github(Some(Gh::In)))[..], [Effect::Told { .. }]));
-        assert_eq!(m.host_login(&id), None);
+        assert_eq!(m.host_logins(&id), []);
         // A worker too old to say of Claude.
-        m.hosts.signed.insert(id.clone(), SignedIn { ask: 3, claude: None, github: Some(Gh::Out) });
-        assert_eq!(m.host_login(&id), None, "Claude's first");
+        m.hosts.signed.insert(id.clone(), SignedIn { ask: 3, runners: Default::default(), github: Some(Gh::Out) });
+        assert_eq!(m.host_logins(&id), [], "Claude's first");
         m.update(Action::SettingsRead { text: ssh.replace("\"ssh\", \"{o", "\"other\", \"{o"), written: false });
         shell(&mut m, answer(3, Some(false)));
         assert_eq!(yes(&m), None, "another machine's now");
@@ -2644,6 +2777,60 @@ pub(super) mod tests {
         assert_eq!((&m.hosts.cloning, m.hosts.clone_said.command.as_str()), (&Some(id), "gh"));
     }
 
+    /// Codex signed out there: its own sign-in beside the others, and no task of its starts there until then.
+    #[test]
+    fn a_machine_offers_codex_its_own_sign_in() {
+        let mut m = Model::default();
+        let lab = r#"{"workers": {"providers": {"lab": {"list": ["vms"], "ssh": ["ssh", "{options}", "{id}", "{command}"]}}}}"#;
+        m.update(Action::SettingsRead { text: lab.into(), written: false });
+        let id = HostId { provider: "lab".into(), id: "up".into() };
+        let runners = vec![RunnerId::Claude, RunnerId::Codex];
+        m.workers.push(Worker { host: Some(id.clone()), runners, ..atlas() });
+        let codex = Login::Runner(RunnerId::Codex);
+        let answer = |m: &mut Model, claude, codex| {
+            let ask = m.hosts.sign_asks;
+            m.hosts.signed.entry(id.clone()).or_default().ask = ask;
+            let runners = [(RunnerId::Claude, Some(claude)), (RunnerId::Codex, codex)].into();
+            let said = Action::HostSigned { host: id.clone(), ask, runners, github: Some(Gh::Out) };
+            m.update(said.sent_by(Origin::System))
+        };
+        let takes = |m: &Model, agent| m.worker_takes(&m.workers[0], Some("app"), Some(agent));
+        assert_eq!(takes(&m, "codex"), Ok(()), "not asked yet: let try");
+        answer(&mut m, false, Some(false));
+        assert_eq!(m.host_logins(&id), [Login::Runner(RunnerId::Claude), codex]);
+        assert_eq!(takes(&m, "claude"), Ok(()), "its lent sign-in may be back unseen");
+        answer(&mut m, true, Some(false));
+        assert_eq!(m.host_logins(&id), [codex, Login::GitHub]);
+        let why = "atlas is not signed in to Codex: Sign in to Codex… in Machines, or Refresh";
+        assert_eq!(takes(&m, "codex"), Err(why.into()));
+        let line = "fix it >app %atlas @codex";
+        m.known.names.agents = vec!["codex".into()];
+        m.update(Action::OpenCompose { text: line.into() }.sent_by(Origin::User));
+        m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::User));
+        let said = (m.tasks.list.len(), m.compose_note(), m.compose_line().map(|l| l.to_string()));
+        assert_eq!(said, (0, Some(why), Some(line.into())), "the box's own line too");
+        m.update(Action::CloseCompose.sent_by(Origin::User));
+        let opened = m.update(Action::HostSignIn { host: id.clone(), login: codex }.sent_by(Origin::User));
+        let pane = m.hosts.signing.clone().unwrap().pane;
+        assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: codex }), "{opened:?}");
+        m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::System));
+        let told = answer(&mut m, true, Some(true));
+        assert_eq!(told, [Effect::Told { text: "Codex is signed in there: tasks can run".into() }]);
+        assert_eq!((m.host_logins(&id), takes(&m, "codex")), (vec![Login::GitHub], Ok(())));
+        // Signed in or out by hand, in a terminal there: asked as it closes.
+        m.update(Action::HostShell { host: id.clone() }.sent_by(Origin::User));
+        let shell = m.hosts.shells[0].0;
+        let closed = m.update(Action::Close { pane: Some(shell) }.sent_by(Origin::User));
+        assert!(closed.iter().any(|e| matches!(e, Effect::HostSignCheck { .. })), "{closed:?}");
+        // Uninstalled there: nothing to sign in to. Installed, but not by its worker's last word: not run yet.
+        answer(&mut m, true, Some(false));
+        answer(&mut m, true, None);
+        assert_eq!(m.host_logins(&id), [Login::GitHub]);
+        answer(&mut m, true, Some(false));
+        m.workers[0].runners.pop();
+        assert_eq!(m.host_logins(&id), [Login::GitHub]);
+    }
+
     /// Set up, a machine is one row with all it offers, its provider's never listed; one whose listing says it
     /// is down or gone offers less.
     #[test]
@@ -2657,7 +2844,9 @@ pub(super) mod tests {
             arch: "x86_64".into(),
             runners: vec![RunnerId::Claude],
             aliases: vec!["app".into()],
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             policy_rev: 2,
             offline_limit: 0,
             moves: true,
@@ -2670,9 +2859,14 @@ pub(super) mod tests {
         let said = Action::WorkerSaid { worker: WorkerId(9), said: hello() };
         let asked = m.update(said.sent_by(Origin::Worker(WorkerId(9))));
         assert!(asked.contains(&Effect::HostSignCheck { host: id("up"), ask: 1 }), "{asked:?}");
-        let signed = Action::HostSigned { host: id("up"), ask: 1, claude: Some(true), github: Some(Gh::Out) };
+        let signed = Action::HostSigned {
+            host: id("up"),
+            ask: 1,
+            runners: [(RunnerId::Claude, Some(true))].into(),
+            github: Some(Gh::Out),
+        };
         m.update(signed.sent_by(Origin::System));
-        assert_eq!(m.host_login(&id("up")), Some(Login::GitHub));
+        assert_eq!(m.host_logins(&id("up")), [Login::GitHub]);
         let menu = |m: &Model| m.menu_items(&MenuOf::Host(id("up")));
         let all = [
             Item::MachineTask,
@@ -2680,7 +2874,7 @@ pub(super) mod tests {
             Item::AddRepo,
             Item::Variables,
             Item::SetUpAgain,
-            Item::FullAccess,
+            Item::Access(RunnerId::Claude),
             Item::RemoveMachine,
             Item::DeleteMachine,
         ];
@@ -3021,7 +3215,13 @@ pub(super) mod tests {
         let mut m = Model::default();
         let pane = m.home_tab("Sign in to Claude", crate::Kind::Terminal, &mut Vec::new());
         let host = HostId { provider: "lab".into(), id: "up".into() };
-        let signing = Some(crate::hosts::Signing { pane, host, login: Login::Claude, code: None, failed: false });
+        let signing = Some(crate::hosts::Signing {
+            pane,
+            host,
+            login: Login::Runner(RunnerId::Claude),
+            code: None,
+            failed: false,
+        });
         m.hosts.signing = signing.clone();
         let off = Features::all().with(Feature::Workers, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
@@ -3148,20 +3348,30 @@ pub(super) mod tests {
                 Item::AddRepo,
                 Item::Variables,
                 Item::SetUpAgain,
-                Item::FullAccess,
+                Item::Access(RunnerId::Claude),
                 Item::RemoveMachine
             ]
         );
-        let full = HostAsk::Access(id.clone(), true);
+        let levels = HostAsk::Levels(id.clone(), RunnerId::Claude);
+        let to = |access| HostAsk::Access(id.clone(), RunnerId::Claude, access);
+        let full = to(Access::Full);
         let yes = Action::HostDo { ask: full.clone() };
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
         assert!(m.update(yes.clone().sent_by(Origin::User)).is_empty(), "never unasked");
-        m.update(Action::HostAsk { ask: Some(full.clone()) }.sent_by(Origin::Socket));
+        m.update(Action::HostAsk { ask: Some(levels.clone()) }.sent_by(Origin::Socket));
         assert_eq!(m.hosts.asked, None, "the user's alone");
-        m.update(Action::HostAsk { ask: Some(full.clone()) }.sent_by(Origin::User));
+        // Codex is not there: nothing to ask of it.
+        assert!(!m.host_may(&HostAsk::Levels(id.clone(), RunnerId::Codex)));
+        m.update(Action::HostAsk { ask: Some(levels.clone()) }.sent_by(Origin::User));
         assert!(menu(&m).is_empty(), "its question shows");
         assert!(m.update(yes.clone().sent_by(Origin::Socket)).is_empty());
-        assert_eq!(m.update(yes.sent_by(Origin::User)), [Effect::HostAccess { host: id.clone(), full: true }]);
+        // The level it has is none to change to, nor auto on an older worker.
+        assert!(m.host_may(&to(Access::Auto)) && !m.host_may(&to(Access::Ask)));
+        m.workers[0].levels = false;
+        assert!(!m.host_may(&to(Access::Auto)) && m.host_may(&full));
+        m.workers[0].levels = true;
+        let given = Effect::HostAccess { host: id.clone(), runner: RunnerId::Claude, access: Access::Full };
+        assert_eq!(m.update(yes.sent_by(Origin::User)), [given]);
         assert!(!m.host_clones(&id) && !m.host_may(&HostAsk::Connect(id.clone())), "one change at a time");
         let done = |result| Action::HostDone { ask: full.clone(), result }.sent_by(Origin::System);
         m.update(done(Err("no".into())));
@@ -3169,13 +3379,15 @@ pub(super) mod tests {
         // No repository: refused before, its home after.
         let unfit = |m: &Model| m.worker_takes(&m.workers[0], None, None);
         assert!(unfit(&m).is_err());
-        let hello = |full: bool| {
+        let hello = |access: Access| {
             let said = Said::Hello {
                 os: Os::Linux,
                 arch: "x86_64".into(),
                 runners: vec![RunnerId::Claude],
                 aliases: vec!["app".into()],
-                full,
+                access: [(RunnerId::Claude, access)].into(),
+                levels: true,
+                raises: None,
                 policy_rev: 2,
                 offline_limit: 0,
                 moves: true,
@@ -3184,9 +3396,15 @@ pub(super) mod tests {
             };
             Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)))
         };
-        m.update(hello(true));
+        m.update(hello(Access::Auto));
+        assert!(unfit(&m).is_err(), "auto has no home folder");
+        m.update(hello(Access::Full));
+        let codex = crate::workers::Ask { runner: Some(RunnerId::Codex), ..Default::default() };
+        m.workers[0].runners.push(RunnerId::Codex);
+        assert!(workers::unfit(&m.workers[0], &codex).is_some(), "one runner's home is not another's");
+        m.workers[0].runners.pop();
         let w = &m.workers[0];
-        assert_eq!((w.full, w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
+        assert_eq!((w.full(), w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
         assert_eq!(
             (unfit(&m), menu(&m)),
             (
@@ -3197,7 +3415,7 @@ pub(super) mod tests {
                     Item::AddRepo,
                     Item::Variables,
                     Item::SetUpAgain,
-                    Item::AskFirst,
+                    Item::Access(RunnerId::Claude),
                     Item::RemoveMachine
                 ]
             )
@@ -3230,12 +3448,12 @@ pub(super) mod tests {
             assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), alias);
         }
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
-        m.update(hello(false));
+        m.update(hello(Access::Ask));
         assert!(unfit(&m).is_err() && !m.workers[0].shares("~"), "taken back");
         // Picked before it said so: its home once it does.
         m.update(Action::TaskMachine { task, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
         assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), None);
-        m.update(hello(true));
+        m.update(hello(Access::Full));
         assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), Some("~"));
     }
 
@@ -3305,7 +3523,7 @@ pub(super) mod tests {
         let line = "what is here %atlas >app";
         assert_eq!(submit(&mut m, line), kept("atlas has no app: pick >spike, >hello", line));
         let line = "what is here %atlas >hello @codex";
-        assert_eq!(submit(&mut m, line), kept("atlas does not run codex: pick another agent or machine", line));
+        assert_eq!(submit(&mut m, line), kept("atlas has no codex: pick another agent or machine", line));
         m.workers[0].aliases.clear();
         m.workers[0].folders = 0;
         let line = "what is here %atlas";
@@ -3470,6 +3688,20 @@ pub(super) mod tests {
         assert!(m.tasks.list.is_empty());
     }
 
+    /// One runner given all of a machine takes no folder from another's task.
+    #[test]
+    fn a_folder_is_guessed_by_the_tasks_own_runner() {
+        let mut m = paired();
+        m.workers[0].runners.push(RunnerId::Codex);
+        m.workers[0].access = [(RunnerId::Codex, Access::Full)].into();
+        m.update(Action::OpenCompose { text: "fix it %atlas".into() });
+        assert_eq!(m.compose_draft().and_then(|d| d.repo).as_deref(), Some("app"));
+        m.workers[0].access = [(RunnerId::Claude, Access::Full)].into();
+        assert_eq!(m.compose_draft().and_then(|d| d.repo), None, "its home");
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.tasks.list.last().and_then(|t| t.alias.as_deref()), Some("~"));
+    }
+
     /// Picked, then removed in Machines: said, never this Mac by itself.
     #[test]
     fn a_picked_machine_that_was_removed_is_not_this_mac() {
@@ -3486,6 +3718,77 @@ pub(super) mod tests {
         m.update(Action::ComposeSubmit { open: true });
         assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None));
         assert!(!m.tag_keys().any(|(key, _)| key == "%"), "none paired");
+    }
+
+    /// `?` on a machine: its agent's level there, or one for this task alone, the user's own pick.
+    #[test]
+    fn a_task_on_a_machine_may_have_a_level_of_its_own() {
+        let mut m = paired();
+        let open = |m: &mut Model, line: &str| {
+            m.update(Action::CloseCompose);
+            m.update(Action::OpenCompose { text: line.into() });
+        };
+        let line = "fix it %atlas >app";
+        open(&mut m, line);
+        assert!(!m.compose_pickers().contains(&'?'), "an older worker has none");
+        let shown = |m: &mut Model, raises| {
+            m.workers[0].raises = Some(raises);
+            m.update(Action::ComposePicker { mark: Some('?') });
+            let menu = m.picker_menu().expect("open");
+            let rows: Vec<String> = menu.rows.iter().map(|row| row.name.clone()).collect();
+            m.update(Action::ComposePicker { mark: Some('?') });
+            rows
+        };
+        assert_eq!(shown(&mut m, false), ["default · ask first", "ask first"]);
+        assert_eq!(shown(&mut m, true), ["default · ask first", "ask first", "auto", "full access"]);
+        let pick = |m: &mut Model, name: &str| m.update(Action::ComposePick { mark: '?', name: Some(name.into()) });
+        // A client's pick is none.
+        m.update(Action::ComposePick { mark: '?', name: Some("full access".into()) }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_picked.access, None);
+        pick(&mut m, "full access");
+        // Taken back there since: said, never started at another.
+        m.workers[0].raises = Some(false);
+        m.update(Action::ComposeSubmit { open: true });
+        let said = "atlas cannot give a task full access of its own: pick its default";
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some(said)));
+        m.workers[0].raises = Some(true);
+        m.update(Action::ComposeSubmit { open: true });
+        let last = |m: &Model| m.tasks.list.last().map(|task| (task.machine, task.access));
+        assert_eq!(last(&m), Some((Some(WorkerId(9)), Some(Access::Full))));
+        // The next has its agent's again.
+        open(&mut m, line);
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(last(&m), Some((Some(WorkerId(9)), None)));
+        // The home folder is full access's.
+        m.workers[0].access = [(RunnerId::Claude, Access::Full)].into();
+        open(&mut m, "look around %atlas");
+        pick(&mut m, "ask first");
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.compose_note(), Some("atlas runs ask first in a shared folder alone: name one"));
+        // Moved elsewhere: more was for that machine, less stays.
+        let id = m.tasks.list.last().unwrap().id;
+        for (access, kept) in [(Access::Full, None), (Access::Ask, Some(Access::Ask))] {
+            m.tasks.set_machine(id, Some(WorkerId(9)));
+            m.tasks.set_access(id, Some(access));
+            m.tasks.set_machine(id, Some(WorkerId(10)));
+            assert_eq!(m.tasks.get(id).unwrap().access, kept);
+        }
+    }
+
+    /// Its file never has more than was picked, nor gives more than its agent's level.
+    #[test]
+    fn a_tasks_file_only_ever_asks() {
+        let read = |access| {
+            let mut m = paired();
+            m.update(Action::OpenCompose { text: "fix it".into() });
+            m.update(Action::ComposeSubmit { open: true });
+            let mut task = m.tasks.list.pop().expect("filed");
+            task.access = access;
+            let text = serde_json::to_string(&task).unwrap();
+            serde_json::from_str::<crate::tasks::Task>(&text).unwrap().access
+        };
+        assert_eq!([None, Some(Access::Full)].map(read), [None, None]);
+        assert_eq!([Access::Ask, Access::Auto].map(|a| read(Some(a))), [Some(Access::Ask); 2]);
     }
 
     /// The quick note's ⌘↵ starts it, so it says why too; a routine's line is written here, whatever it names.
@@ -3633,7 +3936,9 @@ pub(super) mod tests {
         m.update(said(Said::Vitals(busy)));
         let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];
         let hello = Said::Hello {
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             os: Os::Windows,
             arch: "x".into(),
             runners: vec![],

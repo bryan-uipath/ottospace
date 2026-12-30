@@ -53,6 +53,7 @@ fn dots_control(row: &MenuOf) -> Option<String> {
         MenuOf::Start(_, pick) => Some(format!("talk:{}", pick.control())),
         MenuOf::Permission(_) => Some("talk:talk-mode".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
+        MenuOf::HeadPriority(_) => Some("talk:talk-priority".into()),
         MenuOf::Task(_) | MenuOf::HeadProject(_) => Some("talk:talk-more".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
@@ -251,6 +252,9 @@ impl Workspace {
                 if self.input == Origin::User && matches!(stood, Some(Action::MachineNewTask { .. })) {
                     self.read_for_box(cx);
                 }
+                if matches!(stood, Some(Action::ReviewOpen { .. })) {
+                    self.review_opens(window, cx);
+                }
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
                 if let Some(act) = routine {
                     self.dispatch(act, self.input, window, cx);
@@ -291,6 +295,11 @@ impl Workspace {
         }
         // Held past the menu's end, the key is not for what was under it.
         self.row_menu_spent = self.model.row_menu().is_none();
+        // From a moved pane's window the choice is still to be carried out.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.row_menu_spent = ws.model.row_menu().is_none()));
+        }
         true
     }
 

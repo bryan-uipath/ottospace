@@ -13,6 +13,8 @@ use crate::{itself, opened, plain};
 #[derive(Deserialize)]
 struct Manifest {
     name: Option<String>,
+    /// The Claude model that builds it.
+    model: Option<String>,
 }
 
 /// Every app in `dir`, by folder name. A folder with no `app.json` is none; one that cannot open says why.
@@ -53,13 +55,16 @@ fn app(dir: &Path, id: String) -> Option<App> {
         .map_err(|why| format!("app.json: {why}"));
     let page = folder.join("index.html").symlink_metadata().ok().filter(|meta| meta.is_file());
     let changed = page.as_ref().and_then(|meta| meta.modified().ok()?.duration_since(UNIX_EPOCH).ok());
-    let about = About {
+    let mut about = About {
         changed: changed.map(|at| at.as_millis() as u64),
         page: page.as_ref().map_or(0, |meta| meta.len()),
         ..About::default()
     };
     let (name, why) = match read {
-        Ok(manifest) => (manifest.name, page.is_none().then(|| "no index.html".to_string())),
+        Ok(manifest) => {
+            about.model = manifest.model.filter(|model| ottospace_core::agents::is_name(model));
+            (manifest.name, page.is_none().then(|| "no index.html".to_string()))
+        }
         Err(why) => (None, Some(why)),
     };
     let name = name.or_else(|| title(&head(&folder.join("index.html"))?)).unwrap_or_else(|| id.clone());
@@ -87,9 +92,9 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
-        put("wheel/app.json", r#"{"name": "\ud83c\udfa1 Wheel", "uses": []}"#);
+        put("wheel/app.json", r#"{"name": "\ud83c\udfa1 Wheel", "model": "claude-opus-5-6", "uses": []}"#);
         put("wheel/index.html", "<p>hi");
-        put("plain/app.json", "{}");
+        put("plain/app.json", r#"{"model": "--no such"}"#);
         put("plain/index.html", "");
         put("titled/app.json", "{}");
         put("titled/index.html", "<title>Tea &amp; cake</title>");
@@ -113,6 +118,8 @@ mod tests {
         );
         let about = |id: &str| read.iter().find(|a| a.id == id).map(|a| (a.about.page, a.about.changed.is_some()));
         assert_eq!((about("wheel"), about("no-page")), (Some((5, true)), Some((0, false))));
+        let model = |id: &str| read.iter().find(|a| a.id == id).and_then(|a| a.about.model.as_deref());
+        assert_eq!((model("wheel"), model("plain")), (Some("claude-opus-5-6"), None), "a model's name alone");
         assert!(super::read(&temp.0.join("none")).is_empty());
     }
 

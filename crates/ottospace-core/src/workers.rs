@@ -63,6 +63,9 @@ pub struct Job {
     /// Names the branch and worktree of its own it asks for there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own: Option<String>,
+    /// Its level there, for itself alone, the user's pick. `None`: its runner's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
     /// The branch it is on there, as the worker said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -239,14 +242,84 @@ pub struct Worker {
     pub moves: bool,
     /// It gives a job's work back.
     pub gives: bool,
-    /// Its user gave agents all of it: a task may name no repository (`HOME_ALIAS`).
-    pub full: bool,
+    pub access: AccessMap,
+    /// A runner there may be given `Auto`, or a level of its own.
+    pub levels: bool,
+    /// A task there may be started with a level of its own: more than its runner's (`true`), or less alone.
+    /// `None`: an older worker, no level of its own.
+    pub raises: Option<bool>,
 }
 
 impl Worker {
     /// Up, from an older ottospace: it lacks what Machines and the status bar offer.
     pub fn older(&self) -> bool {
         self.link == Link::Up && !self.limits
+    }
+
+    /// A runner has all of it (`Access::Full`): its task may name no repository (`HOME_ALIAS`).
+    pub fn full(&self) -> bool {
+        self.access.values().any(|a| *a == Access::Full)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_full(&mut self, full: bool) {
+        self.access = AccessMap::from([(RunnerId::Claude, if full { Access::Full } else { Access::Ask })]);
+    }
+
+    /// What `runner` may do there unasked.
+    pub fn access(&self, runner: RunnerId) -> Access {
+        self.access.get(&runner).copied().unwrap_or_default()
+    }
+
+    /// The levels the user may change `runner` to there: never the one it has.
+    pub fn offers(&self, runner: RunnerId) -> Vec<Access> {
+        let auto = self.levels && runner.spec().confined.is_some_and(|c| c.has_auto());
+        let had = self.access(runner);
+        Access::ALL.into_iter().filter(|a| *a != had && (*a != Access::Auto || auto)).collect()
+    }
+
+    /// The levels a task of `runner` may be started with there, for itself alone.
+    pub fn task_levels(&self, runner: RunnerId) -> Vec<Access> {
+        let Some(raises) = self.raises else { return Vec::new() };
+        let auto = runner.spec().confined.is_some_and(|c| c.has_auto());
+        let most = if raises { Access::Full } else { self.access(runner) };
+        Access::ALL.into_iter().filter(|a| *a <= most && (*a != Access::Auto || auto)).collect()
+    }
+
+    /// The question over `offers`: what `runner` has now, and what each would mean.
+    pub fn levels_words(&self, runner: RunnerId) -> String {
+        let (who, now) = (runner.spec().display, self.access(runner));
+        let mut words = format!("{who} on {} now: {}.", self.name, now.words());
+        for to in self.offers(runner) {
+            words += match to {
+                Access::Ask => " Ask first: you approve each command and change, in shared folders alone.",
+                Access::Auto if runner == RunnerId::Codex => {
+                    " Auto: it reads any file and writes in its task's folder without asking you, with no network; \
+                     more than that, a commit too, comes to you."
+                }
+                Access::Auto => {
+                    " Auto: it runs what it judges safe without asking you, and no folder holds it: it can reach all \
+                     its account can."
+                }
+                Access::Full => {
+                    " Full access: any command, any file and the machine's sign-ins, never asking; a task needs no \
+                     repository. For a machine kept for agents."
+                }
+            };
+        }
+        if now != Access::Ask {
+            words += " Less than now stops its tasks there.";
+        }
+        words
+    }
+
+    /// Its runners and what each may do unasked, for its row: `claude · asks first`. None: not heard from yet.
+    pub fn runners_line(&self) -> Option<String> {
+        if self.runners.is_empty() {
+            return (self.link == Link::Up).then(|| "no agent there: install Claude Code or Codex, on its PATH".into());
+        }
+        let each = self.runners.iter().map(|r| format!("{} · {}", r.name(), self.access(*r).words()));
+        Some(each.collect::<Vec<_>>().join(", "))
     }
 
     pub fn state(&self, now: u64) -> State {
@@ -259,6 +332,46 @@ impl Worker {
             Link::Lost { .. } => State::Reconnecting,
             Link::New { .. } => State::Connecting,
         }
+    }
+
+    /// `online`, `busy`, `paired · connecting`, `reconnecting`, `offline · 3h`.
+    pub fn state_text(&self, now: u64) -> String {
+        match self.state(now) {
+            State::Offline { since } => format!("offline · {}", crate::tasks::age(since, now)),
+            State::Connecting => "paired · connecting".into(),
+            state => state.word().into(),
+        }
+    }
+
+    /// What a running task's working line says while its machine's link is down, and since when: its last call
+    /// may be long over. `there`: the machine has its job. E.g. `atlas is offline · agent stops in ~35m unless it reconnects`.
+    pub fn away(&self, now: u64, there: bool) -> Option<(String, u64)> {
+        let (Link::Lost { since } | Link::New { since }) = self.link else { return None };
+        let state = self.state(now);
+        let is = match state {
+            State::Offline { .. } => format!("{} is offline", self.name),
+            State::Connecting => format!("Connecting to {}", self.name),
+            _ => format!("Reconnecting to {}", self.name),
+        };
+        // `~`: from when this Mac saw it go, the worker counts from its last renewal. From the link alone: the last vitals may be from before its turn.
+        let lease = there && self.offline_limit > 0 && matches!(self.link, Link::Lost { .. });
+        let left = lease.then(|| since.saturating_add(self.offline_limit).saturating_sub(now));
+        let words = match (left, state) {
+            _ if !there => format!("{is} · starts once it connects"),
+            (Some(0), _) => format!("{is} · past its limit, its agent should have stopped"),
+            (Some(ms), State::Offline { .. }) => {
+                format!("{is} · agent stops in ~{} unless it reconnects", crate::progress::duration(ms))
+            }
+            (None, State::Offline { .. }) => format!("{is} · followed again once it reconnects"),
+            _ => format!("{is}…"),
+        };
+        Some((words, since))
+    }
+
+    /// Its link up again at `now` after it was offline: what its tasks' conversations say. None: a short drop.
+    pub fn back(&self, now: u64) -> Option<String> {
+        let State::Offline { since } = self.state(now) else { return None };
+        Some(format!("{} reconnected after {}.", self.name, crate::progress::duration(now.saturating_sub(since))))
     }
 
     /// Its link lost with jobs running at its last word: ms until it stops them (0: stopped).
@@ -362,6 +475,56 @@ pub fn unique_name(tag: &str, taken: &[&str]) -> String {
     (1..).map(|n| if n == 1 { tag.to_string() } else { format!("{tag}-{n}") }).find(|n| free(n)).unwrap_or_default()
 }
 
+/// What a runner may do on a worker unasked: its user's pick there, a runner at a time. In order, the least first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    /// Each command and change is asked.
+    #[default]
+    Ask,
+    /// The runner's own auto mode: what it judges safe is unasked, and held to no folder.
+    Auto,
+    /// *Full access*: anything its user can, unasked.
+    Full,
+}
+
+impl Access {
+    pub const ALL: [Access; 3] = [Access::Ask, Access::Auto, Access::Full];
+
+    /// As `ottospace-worker access` takes it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Access::Ask => "ask",
+            Access::Auto => "auto",
+            Access::Full => "full",
+        }
+    }
+
+    pub fn named(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.id() == id)
+    }
+
+    /// As the new-task box names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Access::Ask => "ask first",
+            Access::Auto => "auto",
+            Access::Full => "full access",
+        }
+    }
+
+    /// As a machine's row says it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Access::Ask => "asks first",
+            other => other.label(),
+        }
+    }
+}
+
+/// Each runner's access; one not in it asks.
+pub type AccessMap = std::collections::BTreeMap<RunnerId, Access>;
+
 /// What a worker says of itself: at each connection, and its load now and then.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
@@ -376,8 +539,11 @@ pub enum Said {
         moves: bool,
         gives: bool,
         limits: bool,
-        /// Agents there may do anything (*Full access*).
-        full: bool,
+        /// What each runner there may do unasked.
+        access: AccessMap,
+        /// Its user may give a runner a level of its own, `Auto` too: an older worker has only all or nothing.
+        levels: bool,
+        raises: Option<bool>,
     },
     Vitals(Vitals),
 }
@@ -428,6 +594,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
@@ -447,6 +614,7 @@ pub fn refusal(action: &Action, origin: Origin) -> Option<&'static str> {
             | Action::MachinesPairConfirm
             | Action::MachinesPairCancel
             | Action::MachineOpen { .. }
+            | Action::MachineRepos { .. }
             | Action::MachinesReach { .. }
             | Action::HostsRead { .. }
             | Action::HostAsk { .. }
@@ -543,7 +711,7 @@ pub struct Choice {
 impl Worker {
     /// Whether it shares a folder named `alias`, whatever the case.
     pub fn shares(&self, alias: &str) -> bool {
-        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias)) || (self.full && alias == HOME_ALIAS)
+        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias)) || (self.full() && alias == HOME_ALIAS)
     }
 }
 
@@ -561,8 +729,9 @@ pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
     match ask.alias {
         _ if unrun(worker, runner).is_some() => unrun(worker, runner),
-        None if worker.full => None,
-        None => Some("needs a repository".into()),
+        // The home folder is given with all of the machine: to a runner that has it.
+        None | Some(HOME_ALIAS) if worker.access(runner) == Access::Full => None,
+        None | Some(HOME_ALIAS) => Some("needs a repository".into()),
         Some(alias) if !worker.shares(alias) => Some(format!("has no {alias}")),
         Some(_) => None,
     }
@@ -657,6 +826,9 @@ pub struct Listed {
     /// A worker whose user gave agents all of it: a task there may name no folder.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub full_access: bool,
+    /// A worker: what each runner there may do unasked (`ask`, `auto`, `full`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub access: std::collections::BTreeMap<&'static str, Access>,
     /// This Mac: every runner ottospace has, not checked installed; a worker: those it said.
     pub runners: Vec<&'static str>,
     /// Its tasks running: here, an agent; on a worker, a job it has (or may: unanswered).
@@ -731,7 +903,9 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            full: false,
+            access: AccessMap::new(),
+            levels: true,
+            raises: None,
             limits: false,
             host: None,
         }
@@ -767,6 +941,55 @@ mod tests {
     }
 
     #[test]
+    fn a_workers_row_says_its_runners_and_what_they_may_do() {
+        let mut w = worker(1, "atlas", Os::Linux);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · asks first"));
+        w.access.insert(RunnerId::Claude, Access::Auto);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · auto"));
+        w.access.insert(RunnerId::Claude, Access::Full);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
+        // Its last word stands while it is away; none said yet, nothing is claimed.
+        w.link = Link::Lost { since: 0 };
+        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
+        w.runners.clear();
+        assert_eq!(w.runners_line(), None);
+        w.link = Link::Up;
+        assert!(w.runners_line().is_some_and(|line| line.contains("install Claude Code")));
+    }
+
+    /// Its link down: what its tasks say, by how long; back after it was offline, said once.
+    #[test]
+    fn a_worker_away_says_so_and_when_its_jobs_stop() {
+        let busy =
+            Vitals { cpu: 1, cores: Vec::new(), memory: 1, ram: None, disk: None, on_battery: false, jobs: 1, at: 0 };
+        let up = Worker { vitals: Some(busy), offline_limit: 3_600_000, ..worker(1, "atlas", Os::Linux) };
+        assert_eq!((up.away(9, true), up.back(9)), (None, None));
+        let lost = Worker { link: Link::Lost { since: 0 }, ..up };
+        let said = |w: &Worker, now| w.away(now, true).map(|(words, _)| words).unwrap_or_default();
+        assert_eq!((said(&lost, 5_000).as_str(), lost.back(5_000)), ("Reconnecting to atlas…", None), "a short drop");
+        let stops = "atlas is offline · agent stops in ~35m unless it reconnects";
+        assert_eq!(said(&lost, 25 * 60_000), stops);
+        let stale = Worker { vitals: None, ..lost.clone() };
+        assert_eq!(said(&stale, 25 * 60_000), stops, "its last vitals from before the turn");
+        assert_eq!(lost.state_text(25 * 60_000), "offline · 25m");
+        assert_eq!(lost.back(25 * 60_000).as_deref(), Some("atlas reconnected after 25m."));
+        assert!(said(&lost, 3_600_000).contains("should have stopped"));
+        let unsent = lost.away(3_600_000, false).map(|(words, _)| words);
+        assert_eq!(unsent.as_deref(), Some("atlas is offline · starts once it connects"), "no agent there to stop");
+        let short = Worker { offline_limit: 10_000, ..lost.clone() };
+        assert!(said(&short, 20_000).contains("should have stopped"), "a limit shorter than reconnecting");
+        let unsaid = Worker { offline_limit: 0, ..lost };
+        assert_eq!(said(&unsaid, 60_000), "atlas is offline · followed again once it reconnects");
+        let new = Worker { link: Link::New { since: 0 }, ..unsaid };
+        assert_eq!((said(&new, 5_000).as_str(), new.back(5_000)), ("Connecting to atlas…", None));
+        assert_eq!(
+            new.back(90_000).as_deref(),
+            Some("atlas reconnected after 1m."),
+            "this app started while it was away"
+        );
+    }
+
+    #[test]
     fn a_worker_is_online_busy_reconnecting_then_offline() {
         let mut w = worker(1, "atlas", Os::Windows);
         assert_eq!(w.state(0), State::Online);
@@ -793,9 +1016,9 @@ mod tests {
         let lost = Worker { link: Link::Lost { since: 0 }, ..w.clone() };
         assert!(!eligible(&lost, &ask()) && unfit(&lost, &ask()).is_none());
         let codex = Ask { runner: Some(RunnerId::Codex), ..ask() };
-        assert_eq!(unfit(&w, &codex).as_deref(), Some("does not run codex"));
+        assert_eq!(unfit(&w, &codex).as_deref(), Some("has no codex"));
         let claims = Worker { runners: vec![RunnerId::Claude, RunnerId::Codex], ..w.clone() };
-        assert_eq!(unfit(&claims, &codex).as_deref(), Some("does not run codex"), "never confined");
+        assert_eq!(unfit(&claims, &codex), None);
         assert_eq!(unfit(&w, &Ask { alias: Some("web"), ..ask() }).as_deref(), Some("has no web"));
         assert_eq!(unfit(&w, &Ask { alias: None, ..ask() }).as_deref(), Some("needs a repository"));
         let cased = Worker { aliases: vec!["App".into()], ..w.clone() };

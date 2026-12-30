@@ -46,6 +46,34 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The code view is about to open: drawn from its start, over what is on its display now.
+    pub(super) fn code_opens(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.side_rail.map = None;
+        self.side_rail.code_bars = super::Bars::default();
+        self.side_rail.code_list = gpui::UniformListScrollHandle::default();
+        self.side_rail.diff.listed = None;
+        // Whether an app is over it, and which is in front, may be news.
+        if !self.desktop_moving() {
+            self.read_desktop_now(window, cx);
+        }
+        self.side_rail_covered(window, cx);
+        // Put where it belongs again: an app may be over it since.
+        self.side_rail.front = None;
+    }
+
+    /// Review Changes is about to open the code view, if it does.
+    pub(crate) fn review_opens(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User && self.model.reviews_in_code() && !self.model.code_seen() {
+            self.code_opens(window, cx);
+        }
+    }
+
+    /// Its files take the keyboard, their row in sight.
+    pub(crate) fn code_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.rail_window_take(window, cx);
+        self.rail_row_shown();
+    }
+
     /// ⌃⌘C, and ⌘⇧G in place of the Changes section: the user's alone.
     pub(crate) fn show_code(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self.input == Origin::User {
@@ -64,12 +92,11 @@ impl Workspace {
         }
         if self.model.code_open() {
             self.rail_step(Step::Rows { on: true }, window, cx);
-            self.rail_window_take(window, cx);
-            self.rail_row_shown();
+            self.code_keys(window, cx);
         }
     }
 
-    /// A key while its files have the keyboard: `j` `k` or the arrows, ↵ or space. False: not theirs.
+    /// A key while its files have the keyboard: `j` `k` or the arrows, ↵, space (read, or not). False: not theirs.
     pub(crate) fn rail_rows_key(
         &mut self,
         key: &gpui::Keystroke,
@@ -83,6 +110,7 @@ impl Workspace {
         match list_key(&key.key, false) {
             Some(ListKey::Move(delta)) => self.rail_step(Step::Row { down: delta > 0 }, window, cx),
             Some(ListKey::Open { .. }) if held => return true,
+            _ if key.key == "space" => self.rail_step(Step::RowDone, window, cx),
             Some(ListKey::Open { .. }) => self.rail_step(Step::RowOpen, window, cx),
             _ => return false,
         }
@@ -133,6 +161,12 @@ impl Workspace {
         if let Some(press) = press {
             return self.side_rail_pressed(press);
         }
+        if name == "pr" {
+            return self.rail_pr_open(false, window, cx);
+        }
+        if name == "refresh" {
+            return self.rail_refresh_press(window, cx);
+        }
         // Its grid's: `grid-3`, `grid-pin-3`; an app's menu's: `menu-keep`.
         if let Some(app) = name.strip_prefix("grid-") {
             let (at, pin) = app.strip_prefix("pin-").map_or((app, false), |at| (at, true));
@@ -149,6 +183,14 @@ impl Workspace {
         }
         let at = |kind: &str| name.strip_prefix(kind)?.parse::<usize>().ok();
         let line = |at: usize| self.rail_row_paths().into_iter().nth(at)?;
+        let brief =
+            |kind| at(kind).is_some_and(|at| matches!(self.model.rail_lines().get(at), Some(Line::Brief { .. })));
+        if brief("file-") {
+            return self.rail_brief(window, cx);
+        }
+        if brief("done-") {
+            return self.rail_step(Step::BriefDone, window, cx);
+        }
         if let Some((path, folder, local)) = at("file-").and_then(line) {
             return match folder {
                 true => self.rail_step(Step::Folder { path, local }, window, cx),
@@ -197,7 +239,7 @@ impl Workspace {
         let path = |line| match line {
             Line::Folder { path, local, .. } => Some((path, true, local)),
             Line::File { at, local, .. } => Some((files.get(at)?.path.clone(), false, local)),
-            Line::Group { .. } => None,
+            Line::Group { .. } | Line::Brief { .. } => None,
         };
         self.model.rail_lines().into_iter().map(path).collect()
     }

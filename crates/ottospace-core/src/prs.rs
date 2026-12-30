@@ -223,6 +223,16 @@ impl Pr {
         Summary { number: self.number, draft: self.is_draft, look, checks, failed, review, merge }
     }
 
+    /// Its checks in a word beside a change that is read; none to say, or not read: nothing.
+    pub fn checks_word(&self) -> Option<&'static str> {
+        match self.summary().checks {
+            Checks::NotRead | Checks::None => None,
+            Checks::Passing => Some("passing"),
+            Checks::Running => Some("running"),
+            Checks::Failing => Some("failing"),
+        }
+    }
+
     /// The hover card's lines, cleaned and cut short: title, `Draft → main`, checks, review, merge.
     pub fn card(&self) -> Card {
         let s = self.summary();
@@ -273,7 +283,7 @@ impl Pr {
     }
 
     /// `owner/name` of the repository it is in: `https://github.com/org/app/pull/7` → `org/app`.
-    pub(crate) fn base_slug(&self) -> Option<String> {
+    pub fn base_slug(&self) -> Option<String> {
         slug(self.link()?.rsplitn(3, '/').nth(2)?)
     }
 }
@@ -319,6 +329,28 @@ pub fn parse(text: &str) -> Result<Vec<Pr>, String> {
     let mut prs: Vec<Pr> = serde_json::from_str(text).map_err(|_| "gh's answer does not read".to_string())?;
     prs.truncate(MOST_OPEN);
     Ok(prs)
+}
+
+/// Pull requests as a small read has them: each open one's commit and base; none: closed.
+pub type Heads = Vec<(u32, Option<(String, String)>)>;
+
+/// The query of `numbers`' commits and bases, for `gh api graphql`: numbers alone go in it.
+pub fn heads_query(numbers: &[u32]) -> String {
+    let one = |n: &u32| format!("p{n}:pullRequest(number:{n}){{state headRefOid baseRefName}}");
+    let all: Vec<String> = numbers.iter().map(one).collect();
+    format!("query($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{{}}}}}", all.join(" "))
+}
+
+/// Its answer; none: it does not read, or lacks one.
+pub fn heads(text: &str, numbers: &[u32]) -> Option<Heads> {
+    let said: serde_json::Value = serde_json::from_str(text).ok()?;
+    let one = |n: &u32| {
+        let pr = &said["data"]["repository"][format!("p{n}")];
+        let text = |key: &str| pr[key].as_str().map(String::from);
+        let at = (text("headRefOid")?, text("baseRefName")?);
+        Some((*n, (pr["state"].as_str()? == "OPEN").then_some(at)))
+    };
+    numbers.iter().map(one).collect()
 }
 
 /// `open` with each one's checks, review and merge, from a read of those (`checked`), by number.
@@ -664,6 +696,8 @@ mod tests {
         assert_eq!(open[1].summary().look, Look::Failing);
         let said: Vec<String> = open.iter().map(|pr| pr.card().checks).collect();
         assert_eq!(said, ["none", "failing: ci", "not read", "not read"]);
+        let words: Vec<_> = open.iter().map(Pr::checks_word).collect();
+        assert_eq!(words, [None, Some("failing"), None, None], "nothing said of those not read");
         let unread = open[2].summary();
         assert_eq!((unread.checks, unread.review, unread.look), (Checks::NotRead, Review::NotRead, Look::Open));
     }
@@ -927,6 +961,15 @@ mod tests {
         assert_eq!(push_slug("fix", config), (Some("me/app".into()), true));
         assert_eq!(push_slug("a.b", config), (Some("org/app".into()), true));
         assert_eq!(push_slug("other", config), (Some("org/app".into()), false));
+    }
+
+    #[test]
+    fn a_small_read_says_where_each_is() {
+        assert!(heads_query(&[7, 8]).contains("{p7:pullRequest(number:7){state headRefOid baseRefName} p8:"));
+        let one = |state| format!(r#"{{"state":"{state}","headRefOid":"a","baseRefName":"main"}}"#);
+        let said = format!(r#"{{"data":{{"repository":{{"p7":{},"p8":{}}}}}}}"#, one("OPEN"), one("MERGED"));
+        assert_eq!(heads(&said, &[7, 8]), Some(vec![(7, Some(("a".into(), "main".into()))), (8, None)]));
+        assert_eq!((heads(&said, &[7, 9]), heads("[]", &[7])), (None, None));
     }
 
     #[test]

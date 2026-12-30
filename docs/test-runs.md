@@ -51,12 +51,16 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
   test run's worker says it uses, in place of the machine's: whether it is offered a task does not hang on it. The state's `machines.workers[].worktrees`
-  (`list`, `reading`, `why`: a paired machine's, once its row was opened) is a test run's alone.
+  (`list`, `reading`, `why`: a paired machine's, once its Repos were opened) is a test run's alone.
   The state's `machines.hosts` (`providers`: each `name`, its
-  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access`, `remove` or `tree`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `desktops` (each desktop's pane: `up`, or why not; never its address), `failed`, `unclonable`: the clones that failed) is null outside a
+  `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `codex`: Codex, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access`, `remove` or `tree`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `desktops` (each desktop's pane: `up`, or why not; never its address), `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
+- `OTTOSPACE_BUN` (a program, by its full path) stands for the app's `bun`, which runs `config.ts`. A test run that
+  names none runs the app's own (a bare cargo build has none), never the user's.
+- `OTTOSPACE_PRS_WATCH`: a test run asks its stand-in `gh` where the pull requests on show are now, every second (`gh api graphql`,
+  `prs_watch.rs`); without it, never.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
@@ -205,7 +209,7 @@ By one gate (`control::test_refusal`).
   it, `confirm` is ↵ on the dispatcher's proposal (a test run's dispatcher is `OTTOSPACE_SAY`'s
   stand-in, its kept router `OTTOSPACE_SAY_WARM`'s). The state's `ask_bar` (`said`, `waiting`, `proposal`, `step`: the card's
   `name`, `listening`, `asking` with its `secs`, `proposal`, `outcome` with `here`, a local match's; `keys`: the Esc and ↵ its
-  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows, as ↵ on an answer; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` and `later` its × and Finish in background while it asks; `slip`: the web
+  panel takes now, and `send`, ⌘↵ from another app, armed 500 ms after a proposal shows, as ↵ on an answer; `life`: the seconds it still shows, `left` of `of`, `paused` under the pointer, `keeps`: then moved to Needs you; null: until closed) and `ask_rects` (`panel`: where its card is drawn, `close` its ×; `slip`: the web
   build's page drawing it, `shown`, the `step` painted, and its `box`, lines and controls by name,
   never words; a test run draws it in the window, never a float panel) are null outside a test run. Outside a test run only the user asks.
 - `city_spin`: the Developer command "Spin the City and Time Its Frames", as the user's: the city
@@ -228,7 +232,7 @@ By one gate (`control::test_refusal`).
   rail dropped at one, over `displays_set`'s displays (`side_rail` flag). A test run opens no
   panel: its window draws the rail at its side (controls `side-rail:comment`, `side-rail:new-task`,
   `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
-  window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `frame`) is null outside a
+  window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `stage`: the pane moved there, `frame`) is null outside a
   test run and with no rail. Outside a test run only the user's own hand calls or moves it.
 - The state's `code_button`: the top row's Code button (`on`, `here`: the code view is in the panes' place,
   `added`: the change's lines). Null outside a test run and with no button.
@@ -338,13 +342,14 @@ By one gate (`control::test_refusal`).
   is lit, and `rows`: `name` (null: in no listed repository), `working`, `waiting`, `needs_you`, `here` for the city's; null with none). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change), `commit_prs` (the whole stack's headings over them: `number`, null for those of none, `commits`, `shut`),
-  `open` (the diff's file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
+  `open` (the diff's file), `fate` (what the page says became of it: deleted, renamed; null: neither), `brief` (the pull request's description is, not a file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
-  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `stack` (as a review list's). Controls: `side-rail:stack:pr:<n>` (by place),
-  `side-rail:stack:base`, `side-rail:stack:base:<i>` (a row of either menu), `side-rail:stack:others` (the task's other pull requests), `side-rail:stack:fold:<n>:<m>` (a `…`, by its first and last place), `side-rail:stack:fetch` (Fetch stack: a test run's fetches from a folder alone, `url.<folder>.insteadOf`), `side-rail:places` (the
+  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `checks` (of the pull request that shows: `passing`, `running`, `failing`; null: none to say), `refreshing` (GitHub is being asked for it again), `unread` (the last ↻ failed), `seen` (each change of the open diff, whether it was on show at rest), `tour` (as a review list's), `stack` (the same). Controls: `side-rail:tour`, `side-rail:pr` (that pull request), `side-rail:refresh` (↻ after it), `side-rail:piece-<n>` and `side-rail:piece-brief` (the progress bar's, by the file's place in the change), `side-rail:stack:pr:<n>` (by place),
+  `side-rail:stack:base`, `side-rail:stack:base:<i>` (a row of either menu), `side-rail:stack:others` (the task's other pull requests), `side-rail:stack:fold:<n>:<m>` (a `…`, by its first and last place), `side-rail:stack:fetch` (Fetch stack: a test run's fetches from a folder alone, `url.<folder>.insteadOf`), `side-rail:stack:update` (Update), `side-rail:stack:update:why` (what git said where it failed), `side-rail:places` (the
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,
   `function` (the line that names the caret's function, once it is in one), `function-close`, `links-both`, `links-callers`, `links-uses`. Null outside a test run: a path is the user's data.
+- State field `window_opacity`: the main window's alpha: just under 1 while what it covers draws on for an agent, else 1.
 - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
   (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a
   `mouse` `move` with `"as":"user"`), how much of it shows (`alpha`) and of the curtain (`veil`,
@@ -367,6 +372,8 @@ By one gate (`control::test_refusal`).
   Null outside a test run: how much of the user's plan is used is theirs.
 - State field `drag_region`: the parts of the title bar AppKit moves the window by (`[x, y, w, h]`), as it last told
   the window server: no `mouse` or `drag` request goes that way. Null outside a test run.
+- State field `counts.bar_zooms`: the double-clicks of `mouse` requests on the title bar that would have zoomed (or
+  minimised) the window; a test run zooms none.
 - State field `overflow`: each scroll area laid out (not a terminal), also one that fits, and which of its edges
   fade (`top`/`bottom`, the tab row's `left`/`right`). Null outside a test run.
 - State field `terminals[n].styled`: each span on show drawn with a style (`row`, `text`, `fg` with
@@ -431,6 +438,10 @@ By one gate (`control::test_refusal`).
 - State field `viewers["4294967295"]` (`model::editor::DRAFT`): the editor on a message or the new-task line
   (⌃G), as a viewer's, drawn or not; in `state.viewers`, its `insets` are its wrapped lines' next rows (`id` and
   `after` the line). Absent outside a test run: only `editor` says one is open.
+- State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open),
+  `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
+  Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count) and `running` (stations a
+  routine or an agent works at). Null otherwise.
 - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
 - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
   caret bar lands (its glide's end, the view at rest) and where its lines are drawn;
@@ -441,8 +452,8 @@ By one gate (`control::test_refusal`).
   Null outside a test run.
 - State field `viewers[n].program_rects` (Done, Cancel): the foot's buttons over a file a program waits for
   (`terminal_editor`), drawn. Null outside a test run.
-- `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`), its `rect`, and
-  `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
+- `language` (the state): the language server's `hover` (`{text}`, `{trust: repo}`, `{failed}`, or a word such as `waiting`), its `rect`, `uses`,
+  the word's other uses lit in the viewer with the keyboard (each `[row, from, to]`), and `servers`, the repositories whose server runs. Null outside a test run. A test names a made-up server in its
   `settings.json`: `scripts/shots/language-hover/bin/tsc`.
 - State fields `viewers[n].plus_rect` (the gutter's + on the caret's
   line) and `conflict_rects` (`mine`, `theirs`, `diff`: the conflict foot's buttons, while it asks)

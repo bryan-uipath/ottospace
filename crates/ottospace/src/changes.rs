@@ -279,6 +279,8 @@ impl Workspace {
         }
         let fetch = self.model.changes_root().and_then(|root| self.fetch_row(root, "changes:fetch".into(), cx));
         let behind = self.model.changes_root().and_then(|root| self.behind_row(root));
+        let own = self.model.changes_root().and_then(|root| self.own_row(root, "changes:update".into(), cx));
+        all.extend(own.map(|row| row.px_2().text_xs().into_any_element()));
         all.extend(behind.map(|row| row.px_2().text_xs().into_any_element()));
         all.extend(fetch.map(|row| row.px_2().text_xs().text_color(rgb(theme::MUTED)).into_any_element()));
         all
@@ -427,7 +429,7 @@ fn fit_path(path: &str, window: &mut gpui::Window) -> String {
 
 /// A tree line's left padding, as the explorer pane's; deep lines stop stepping, so a name keeps room.
 fn indent(depth: usize) -> f32 {
-    crate::explorer_pane::indent(depth.min(8))
+    crate::ui::indent(depth.min(8))
 }
 
 /// A file's or folder's Codicon, as the explorer pane draws it.

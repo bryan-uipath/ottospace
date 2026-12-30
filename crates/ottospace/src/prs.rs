@@ -17,7 +17,7 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(90);
 /// Why there is no gh to run: none found, or (a test run) no `OTTOSPACE_GH`.
 pub const NO_GH: &str = "gh is not installed";
 /// How long a missing or logged-out gh is believed before it is looked for again.
-const RECHECK: Duration = Duration::from_secs(5 * 60);
+pub const RECHECK: Duration = Duration::from_secs(5 * 60);
 
 /// One repository to read: its path, and each checkout's folder and branch.
 struct Job {
@@ -25,6 +25,8 @@ struct Job {
     checkouts: Vec<(String, String)>,
     /// Each pull request's files and who opened it too (its city shows them).
     files: bool,
+    /// Asked for now: the user's ↻, or one on show moved (`Effect::PrsRefresh`).
+    pressed: bool,
 }
 
 /// What a read came to.
@@ -33,6 +35,10 @@ pub struct Read {
     pub result: Result<(Vec<Pr>, Vec<Branch>), &'static str>,
     /// Their files came too.
     filed: bool,
+    /// The answer to `Reader::refresh`.
+    pub pressed: bool,
+    /// The checks of a checkout's own pull request did not come: those shown are from before.
+    pub unchecked: bool,
 }
 
 /// The reader thread, and when each repository was last asked for.
@@ -50,6 +56,8 @@ pub struct Reader {
     reviewed: Vec<String>,
     /// When each one's files were last asked for, and whether they came; none since a read without.
     filed: HashMap<String, (u64, bool)>,
+    /// When each one's last good answer came.
+    came: HashMap<String, u64>,
 }
 
 impl Reader {
@@ -71,7 +79,8 @@ impl Reader {
                     Some(Err(why)) => Err(why),
                     None => Err(NO_GH),
                 };
-                let mut result = result;
+                let unchecked = matches!(result, Ok((.., true)));
+                let mut result = result.map(|(open, branches, _)| (open, branches));
                 let mut filed = false;
                 if let (Ok((open, _)), Some((Ok(gh), _))) = (&mut result, &ready)
                     && job.files
@@ -81,19 +90,20 @@ impl Reader {
                     known.extend(came.map(|files| (job.repo.clone(), files)));
                     prs::with_files(open, known.get(&job.repo).map_or(&[], Vec::as_slice));
                 }
-                if done.send(Read { repo: job.repo, result, filed }).is_err() {
+                if done.send(Read { repo: job.repo, result, filed, pressed: job.pressed, unchecked }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        let (last, seen, filed) = Default::default();
-        Self { jobs, reads, last, seen, open: false, chat: None, reviewed: Vec::new(), filed }
+        let (last, seen, filed, came) = Default::default();
+        Self { jobs, reads, last, seen, open: false, chat: None, reviewed: Vec::new(), filed, came }
     }
 
     /// What was read since the last look.
-    pub fn take(&mut self) -> Vec<Read> {
+    pub fn take(&mut self, now: u64) -> Vec<Read> {
         let reads: Vec<Read> = self.reads.try_iter().collect();
+        self.came.extend(reads.iter().filter(|read| read.result.is_ok()).map(|read| (read.repo.clone(), now)));
         for read in reads.iter().filter(|read| read.filed) {
             self.filed.entry(read.repo.clone()).and_modify(|(_, came)| *came = true);
         }
@@ -125,18 +135,39 @@ impl Reader {
             if !prs::due(true, opened, changed, self.last.get(&repo).copied(), now) {
                 continue;
             }
-            self.last.insert(repo.clone(), now);
-            self.seen.insert(repo.clone(), checkouts.clone());
-            match files {
-                true => self.filed.insert(repo.clone(), (now, false)),
-                false => self.filed.remove(&repo),
-            };
-            if crate::repos::small_text(&Path::new(&repo).join(".git/config"), 64 * 1024)
-                .is_some_and(|config| prs::on_github(&config))
-            {
-                let _ = self.jobs.send(Job { repo, checkouts, files });
-            }
+            self.send(Job { repo, checkouts, files, pressed: false }, now);
         }
+    }
+
+    /// Reads `repo` now, however lately it was (the user's ↻, or one on show moved); `files`: its own city is on show. False: it cannot be,
+    /// and no answer comes.
+    pub fn refresh(&mut self, repo: String, checkouts: Vec<(String, String)>, files: bool, now: u64) -> bool {
+        self.send(Job { repo, checkouts, files, pressed: true }, now)
+    }
+
+    /// GitHub said at `now` that what is known of `repo` is all there is, or that more is to be read.
+    pub fn checked(&mut self, repo: &str, now: u64) {
+        self.came.insert(repo.to_string(), now);
+    }
+
+    /// When `repo`'s last good answer came.
+    pub fn came(&self, repo: &str) -> Option<u64> {
+        self.came.get(repo).copied()
+    }
+
+    /// Hands `job` to the reader, if it is on github.com.
+    fn send(&mut self, job: Job, now: u64) -> bool {
+        self.last.insert(job.repo.clone(), now);
+        self.seen.insert(job.repo.clone(), job.checkouts.clone());
+        match job.files {
+            // Those that came still count: failed, this one is not asked for again in a minute.
+            true if job.pressed && self.filed.get(&job.repo).is_some_and(|(_, came)| *came) => {}
+            true => drop(self.filed.insert(job.repo.clone(), (now, false))),
+            false => drop(self.filed.remove(&job.repo)),
+        }
+        crate::repos::small_text(&Path::new(&job.repo).join(".git/config"), 64 * 1024)
+            .is_some_and(|config| prs::on_github(&config))
+            && self.jobs.send(job).is_ok()
     }
 }
 
@@ -146,16 +177,7 @@ pub fn gh() -> Result<PathBuf, &'static str> {
     let found = match std::env::var_os("OTTOSPACE_E2E") {
         // Absolute: a bare name would be looked up in `PATH`, and could be the user's gh.
         Some(_) => std::env::var_os("OTTOSPACE_GH").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()),
-        // An app started from the Dock has a short PATH: Homebrew's folders too.
-        None => {
-            let path: Vec<PathBuf> =
-                std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-            let dirs = path
-                .into_iter()
-                .filter(|dir| dir.is_absolute())
-                .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-            dirs.map(|dir| dir.join("gh")).find(|p| p.is_file())
-        }
+        None => crate::child::installed("gh", &[]),
     };
     let gh = found.ok_or(NO_GH)?;
     let mut status = command(&gh);
@@ -196,7 +218,7 @@ const CHECKS: &str = "number,headRefName,headRefOid,mergeable,mergeStateStatus,r
 /// One repository: where each checkout's branch pushes and its commit (git), then the open pull
 /// requests (gh, in the repository's folder), with the checks of the newest and of the checkouts' own.
 /// `checked`: those as last read; one failed read never takes them away.
-fn read(gh: &Path, job: &Job, checked: &mut Vec<Pr>) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
+fn read(gh: &Path, job: &Job, checked: &mut Vec<Pr>) -> Result<(Vec<Pr>, Vec<Branch>, bool), &'static str> {
     let git = |dir: &str, args: &[&str]| {
         let mut command = crate::child::git_read(Path::new(dir));
         command.args(args);
@@ -258,5 +280,5 @@ fn read(gh: &Path, job: &Job, checked: &mut Vec<Pr>) -> Result<(Vec<Pr>, Vec<Bra
             branch.prs = branch.prs.take().zip(more).map(|(own, more)| [own, more].concat());
         }
     }
-    Ok((open, branches))
+    Ok((open, branches, !failed.is_empty()))
 }

@@ -6,6 +6,8 @@ A design. 2026-12-14. Built so far: stage 1's core, its `windows` and `displays`
 `desktop_grants` (2026-12-21). Not yet: `displays`' free regions, the ring on a window read or
 pressed (stage 2), app panes on these levels (the robot in a pane stays its own grant).
 
+`window_read` (stage 2's first half) is behind the `desktop_apps` flag (2026-12-29).
+
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on
 my open screen, can you open slack, etc)?" And: "i don't really like the way we embed app tiles in
@@ -292,7 +294,7 @@ come first.
    say is not searched for: its router is told no more than before.
 
    **A question starts nothing** (`question.rs`, `say_decided`). `new_task` for the user's question is `No answer`
-   (`Did::NoAnswer`) with Make it a task, on the card or in its task in the background. On the card ↵ makes it
+   (`Did::NoAnswer`) with Make it a task. ↵ makes it
    too, as on any answer, but only where a plain ↵ does nothing else (`Model::ask_makes`: an empty pane, a
    conversation with nothing to send or answer), armed 500 ms after it is painted in front (`AskBarDrawn`), and no
    more once the user types or clicks elsewhere (`AskBarElsewhere`). A request in a question's form ("can you", "what about", "why don't we") starts as before; what may be either ("is there a way to", a
@@ -323,21 +325,21 @@ come first.
    3.12 s (1.92 to 4.72, 6 asks), a plain one 1.18 s (0.90 to 1.27, 6). What the 938 bytes and `why` add is
    too small to see in three runs each.
 
-   **In the background, it goes on in a task.** Esc, ⌥Esc or × while it asks cancels it:
-   a late answer lands nowhere. Its Finish in background (`Action::AskBarLater`) never drops the ask: `Model::ask_bar_park` files a task of
-   the dispatcher's (`dispatched`, Running) titled with the words, a notice saying so, and its
-   answer lands there (`ask_bar::Dispatch`, kept while the app runs; never in the state). The
-   task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`):
-   the words, the dispatcher's step and time, its proposal or what it did, and the task it went on
-   in. A reply, a snooze or a message in the user's own words is carried out as on the card, a
-   notice says it, and the task is done under Dispatcher; a new task filed for it is named there
-   once filed (`Action::AskTaskFiled`). The router's own words stay a proposal: the task needs you
-   (⌘J, the status bar's `needs you`), and only the user's Send in its preamble carries it out,
-   checked again (`Action::AskTaskAnswer`); Drop sends nothing. A conversation on the ask goes over
-   to the task it messaged or filed. A failure makes it need you. Its answer can land only in its
-   own task, by its id: a task removed meanwhile takes nothing. "Clear the card" still drops the
-   ask. Left Running with no ask (the app quit before the answer), the task is done at the next
-   tick.
+   **While it asks.** Its foot is an answer's, so no button moves as the answer lands: Reply (⌘⌘: more of the
+   same ask), Make it a task, Cancel. Esc, ⌥Esc or × cancels: a late answer lands nowhere. Make it a task
+   (`Offer::Task` on the ask still waiting) ends the wait the same way and starts the user's words as a task, as on
+   an answer: its repository, its worktree, what it replied to, a busy Mac's question, the receipt. It is a click
+   only: an early ↵ starts no agent. The ask waits (`AskBar::asked`) until the click or the answer takes it, so one
+   of the two happens; the page's click counts only on the step it was painted at, and the buttons that take
+   its place then (Send, Drop, a choice) do nothing for 500 ms.
+
+   **Left alone, a proposal is kept in a task.** A message or a new task not answered in 30 s (`PROPOSAL_MS`)
+   goes to a task of the dispatcher's (`Model::ask_bar_keep`, `dispatched`, titled with the words), which needs you
+   (⌘J, the status bar's `needs you`); `ask_bar::Dispatch` holds it while the app runs, never in the state. That
+   task's conversation shows a Dispatcher preamble in place of an agent (`Model::ask_preamble`): the words, how long
+   the dispatcher took, its proposal or what it did, and the task it went on in. Only the user's Send there carries
+   it out, checked again (`Action::AskTaskAnswer`); Drop sends nothing. A conversation on it goes over to the task it
+   messaged or filed, a new one named there once filed (`Action::AskTaskFiled`). After a restart it is an open task.
 
    **Its block in the conversation.** In the web build each run that sent a task its words is a block
    right above the message it sent (`Model::dispatch_rows`, a `board::Board` as a call's): a step bar,
@@ -352,10 +354,7 @@ come first.
    `AskTaskAnswer` as the ask's own task; its click names the ask). A Send the model refuses meanwhile
    stays, `Not done`, with why; a proposal whose own task was dismissed shows none. A block is open until
    the user leaves the conversation, then a row; their click opens or folds it (`Action::RunFold`).
-   A snooze leaves no block, one line under the conversation (`Model::dispatch_note`). Undo is offered
-   only where it is real: a snooze, woken only while it is still that snooze (anything else that snoozes
-   or wakes the task ends both), and Redo snoozes again (`Action::AskUndo`, its `redo` as offered: a
-   second Undo never redoes). One agent handing its task to the next (`HandoffContinue`, an agent picked
+   A snooze leaves no block. One agent handing its task to the next (`HandoffContinue`, an agent picked
    in the model menu) leaves the same block: `claude → codex`, the checkpoint saved, the next one started.
    The ask's own task keeps the native preamble (it has no transcript for the page to hold).
 
@@ -368,7 +367,9 @@ come first.
    (`pass::hide`), credential-shaped parts as they are written (`secrets`), and none is in the state,
    so no agent, device or client reads it there. The file goes when the task is dismissed, or 30 days
    after it was last written once its task's file is gone (at a start). Without it (gone, or another machine) the lines stay and say
-   their text is not kept here. The dispatcher's standing instructions are not kept, and the line says so.
+   their text is not kept here. A proposal that waits in its task for Send (`Task::waits`) is in that file too, its
+   words whole, as Send sends them: it waits again after a restart, one on the card as ottospace quits too. A
+   window, a setting, a command or a snooze is not kept: stale by then. The dispatcher's standing instructions are not kept, and the line says so.
 
    **On Codex.** A `dispatcher.md` with `runner: codex` answers Ask (`agents::dispatcher`, `thread.rs`): one
    `codex app-server` kept warm, a new ephemeral thread an ask, opened ahead, so no ask hears an earlier one.
@@ -402,12 +403,40 @@ come first.
    (`Action::AskBarRead`: a proposal its 30 s again, a receipt two minutes). The page is kept warm while Ask is on; each time the card
    opens the native card draws until the page painted it (laid out unseen under it meanwhile), then
    the page's picture takes its place at its box's size (`ask-slip`). The keys stay Ask's
-   (`AskBarKey`, #1250): the page never has them. Send, Drop, Reply, its choices, Finish in background and × are the user's clicks only,
+   (`AskBarKey`, #1250): the page never has them. Send, Drop, Reply, Make it a task, its choices and × are the user's clicks only,
    checked again by the core (`Action::AskBarAnswer`: the proposal on show, by id, Send once armed;
-   `AskBarLater`, `AskBarClose`). The lite build, and a run with no browser, keep the native card.
-2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
+   `AskBarOffer`, `AskBarClose`). The lite build, and a run with no browser, keep the native card.
+   **In view (owner, 2026-12-29).** An agent reads, and later acts on, a window only while the user can see
+   it: on screen and uncovered, its app at the level. Not the frontmost app alone: that is the one the user
+   types in. "Uncovered" to read is half or more of the window (`desktop::in_view`), checked as the read
+   starts and as it ends; to act it will be the control itself. No tool brings a window forward, activates
+   an app or takes the focus: one out of view is refused, and the agent asks the user. Under the
+   screen saver or a locked screen no window is in view; another app's floating window covers one too.
+
+   **Behind the Curtain and the filled display (2026-12-30, reads alone).** While the Curtain is up, or
+   ottospace's window fills its display (the same Space: no native full screen), it and the Curtain cover
+   nothing for a read (the side rail's windows still do) (`Model::looks_behind`): the desktop as the user left it is what counts. macOS calls a window
+   under an opaque one hidden, and a browser view in it stops. Tried with a probe's windows built as GPUI's are, the size
+   of a display: under an opaque one at alpha 1, hidden; at 0.999, visible; under two, only when both are at 0.999.
+   A GPUI window made transparent (the main one once a live code city was drawn, a blurred Curtain) hides none. So ottospace's main window and the
+   Curtain's go to 0.999 (`window::LETS_BEHIND_DRAW`) while a task's agent works and an app at See has a window
+   (`Model::keeps_behind`), else stay at 1: nothing else is kept awake. Acting there is not decided.
+
+   **Tried on UiPath Studio (Avalonia, 2026-12-29), read only.** The app's own reader gave 652 nodes, 152 of
+   them controls, in 1.6 s, the window covered and in the background. Its panels, tabs, tool buttons and
+   trees are there by name. The designer of a case plan is not (an empty tab), so no canvas is read. Its
+   first answer after a long time in the background took over a second: a first read may find no window.
+2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
-3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.
+3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J. The control uncovered, the user not
+   in that window, one task a window; a border and a label (`T551 is running Studio · Stop`) on the window
+   while it acts. An app at See and act from before is asked about once before its first act.
+   **Shown on the second display**: the window itself placed there, in the code city's place.
+   **Later, the keyboard on loan** (owner, 2026-12-29): presses and fields take no shortcuts or typing. A task
+   asks for the keyboard for under 30 s, with why and its steps; it types into that window alone, and any key
+   or pointer move of the user's ends it. With the user away (idle, the screen not locked) only for an app
+   allowed ahead. Never a password field, a terminal or System Settings. First: do keys posted to a visible
+   app land without it coming forward? They did not for a parked one (#101).
 4. **Look without parking**: check that ScreenCaptureKit pictures a covered, unhosted window
    (neither consult tested it). Yes: `window_look` replaces the parked picture. No: hosting keeps
    that job, and stage 5 waits.

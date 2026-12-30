@@ -332,6 +332,13 @@ impl Workspace {
             self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
             return cx.notify();
         }
+        // The box's name: ⇥ and ⇧⇥ go to its next picker, as from the line.
+        if key.key == "tab" && matches!(self.model.mark_input, Some(MarkInput::Name { .. })) {
+            cx.stop_propagation();
+            let delta = if key.modifiers.shift { -1 } else { 1 };
+            self.dispatch(Action::ComposePickerStep { delta }, self.input, window, cx);
+            return cx.notify();
+        }
         // A name is a text field: it edits as the others do, and what types text is left to
         // the input method.
         if renaming && !matches!(key.key.as_str(), "escape" | "enter") {
@@ -370,6 +377,11 @@ impl Workspace {
         // The key that ended the wait is still down: its repeats are for nothing else. A held ↵
         // after a rename must not run what sits at the shell's prompt, nor a held letter type.
         self.sneak_spent = self.model.mark_input.is_none();
+        // From a moved page's window its address is still to be sent.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.sneak_spent = ws.model.mark_input.is_none()));
+        }
     }
 
     /// Carries out `Effect::HostWindow`: hosts the app's window, or starts the app first.

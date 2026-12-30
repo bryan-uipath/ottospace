@@ -483,6 +483,10 @@ pub struct Task {
     /// Its agent's permission mode, the user's pick or what it went on to after one. `None`: the CLI's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
+    /// Its level on its worker, for itself alone: the user's pick at ↵, its job's to keep. Its file, which an agent
+    /// could write, has only that it asks (`stricter`).
+    #[serde(default, skip_serializing_if = "stricter::none", with = "stricter")]
+    pub access: Option<crate::workers::Access>,
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
@@ -622,6 +626,9 @@ pub struct Task {
     /// Its file has their facts, a private one their words (`dispatch.rs`): they quote other tasks.
     #[serde(default, skip_serializing, deserialize_with = "valid_each")]
     pub runs: Vec<crate::dispatch::Run>,
+    /// The dispatcher's proposal that waits here for the user's Send. In its private file alone.
+    #[serde(skip)]
+    pub waits: Option<Box<crate::dispatch::Waits>>,
     /// Back from a worker with settings an agent here loads by itself: none starts but by the user's own act.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loads: bool,
@@ -651,6 +658,9 @@ pub struct Task {
     /// new one's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_draft: Option<String>,
+    /// What the user named the routine or agent its agent writes (`box_name`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_name: Option<String>,
     /// A bug report saved for later: the user's start makes its new worktree of `repo` first
     /// (`Model::bug_saved_start`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -785,6 +795,7 @@ impl Task {
             asleep: None,
             // Their words quote other tasks: in a private file (`dispatch::written`).
             runs: self.runs.iter().map(crate::dispatch::Run::facts).collect(),
+            waits: None,
             ..self.clone()
         }
     }
@@ -798,6 +809,11 @@ impl Task {
     /// `dir`, else the folder of the notes its session was started in. Never for the state.
     pub fn works_in(&self) -> Option<&String> {
         self.dir().or(self.notes.as_ref())
+    }
+
+    /// The folder it works in, no repository's: e.g. the routines folder, for a routine's run.
+    pub fn own_folder(&self) -> Option<&String> {
+        self.folder.as_ref().or(self.notes.as_ref())
     }
 }
 
@@ -1288,6 +1304,7 @@ impl Tasks {
             persona: None,
             effort,
             permission: None,
+            access: None,
             machine: None,
             suggested: None,
             alias: None,
@@ -1324,6 +1341,7 @@ impl Tasks {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            draft_name: None,
             bug_saved: false,
             fresh: None,
             dispatched: false,
@@ -1331,6 +1349,7 @@ impl Tasks {
             report: None,
             handoff: None,
             runs: Vec::new(),
+            waits: None,
             notes: None,
             loads: false,
             said: None,
@@ -1375,7 +1394,7 @@ impl Tasks {
         }
     }
 
-    /// The dispatcher's (an ask moved into it), not yet done: listed under Dispatcher.
+    /// The dispatcher's (an ask kept in it), not yet done: listed under Dispatcher.
     pub fn mark_dispatched(&mut self, id: TaskId) {
         if let Some(task) = self.get_mut(id) {
             task.dispatched = true;
@@ -1385,6 +1404,13 @@ impl Tasks {
     pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
         if let Some(task) = self.get_mut(id) {
             task.agent_draft = Some(name);
+        }
+    }
+
+    /// What the user named the routine or agent it writes.
+    pub fn set_draft_name(&mut self, id: TaskId, name: String) {
+        if let Some(task) = self.get_mut(id) {
+            task.draft_name = Some(name);
         }
     }
 
@@ -1526,6 +1552,13 @@ impl Tasks {
         }
     }
 
+    /// Its level on its worker: `None`, its runner's there.
+    pub fn set_access(&mut self, id: TaskId, access: Option<crate::workers::Access>) {
+        if let Some(task) = self.get_mut(id) {
+            task.access = access;
+        }
+    }
+
     /// Its agent's permission mode: `None`, the CLI's own.
     pub fn set_permission(&mut self, id: TaskId, permission: Option<crate::agents::Permission>) {
         if let Some(task) = self.get_mut(id) {
@@ -1536,6 +1569,10 @@ impl Tasks {
     /// The worker it runs on: `None`, this Mac.
     pub fn set_machine(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
         if let Some(task) = self.get_mut(id) {
+            // More than its runner's was for the machine it was picked on.
+            if task.machine != machine {
+                task.access = task.access.filter(|access| *access == crate::workers::Access::Ask);
+            }
             task.machine = machine;
             // A job is its worker's: none here or on another.
             if task.job.as_ref().is_some_and(|j| Some(j.worker) != machine) {
@@ -1707,14 +1744,6 @@ impl Tasks {
         }
     }
 
-    /// A device's or the dispatcher's snooze taken back: woken only while it is still the one that
-    /// ends at `until`. No move of the user's, so their Undo stays theirs.
-    pub fn wake_unsaid(&mut self, id: TaskId, until: u64) {
-        if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() == Some(until)) {
-            task.unsnooze();
-        }
-    }
-
     /// Pauses a task. Not one that is finished: there is nothing left to pause. Nor one on hold already.
     pub fn hold(&mut self, id: TaskId) {
         let open = |task: &&mut Task| !matches!(task.state, State::Done | State::Cleaned | State::Parked);
@@ -1773,6 +1802,29 @@ impl Tasks {
                 task.unsnooze();
             }
         }
+    }
+}
+
+/// `Task::access` as its file has it: `ask`, or nothing. More would be an agent's to write; read back, *auto* asks and
+/// *full access* is its runner's level: never more than was picked.
+pub(crate) mod stricter {
+    use super::*;
+    use crate::workers::Access;
+
+    pub(crate) fn kept(access: Option<Access>) -> Option<Access> {
+        access.filter(|a| *a != Access::Full).map(|_| Access::Ask)
+    }
+
+    pub(crate) fn none(access: &Option<Access>) -> bool {
+        kept(*access).is_none()
+    }
+
+    pub(crate) fn serialize<S: serde::Serializer>(_: &Option<Access>, to: S) -> Result<S::Ok, S::Error> {
+        Access::Ask.serialize(to)
+    }
+
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Access>, D::Error> {
+        Ok(Option::<String>::deserialize(from)?.map(|_| Access::Ask))
     }
 }
 
@@ -2035,6 +2087,7 @@ mod tests {
             persona: None,
             effort: None,
             permission: None,
+            access: None,
             machine: None,
             suggested: None,
             alias: None,
@@ -2071,6 +2124,7 @@ mod tests {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            draft_name: None,
             bug_saved: false,
             fresh: None,
             dispatched: false,
@@ -2078,6 +2132,7 @@ mod tests {
             report: None,
             handoff: None,
             runs: Vec::new(),
+            waits: None,
             notes: None,
             loads: false,
             said: None,

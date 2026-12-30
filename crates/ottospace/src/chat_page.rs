@@ -182,8 +182,6 @@ pub(crate) struct Sent {
     card: String,
     /// The first push of the card on show as it looks now (`Chat::card_look`): drawn once that push is.
     carded: (u64, Option<(CardId, bool)>),
-    /// The dispatcher's ask's JSON as sent (`DispatchNote`).
-    pre: String,
     /// What waits for the user, its JSON as sent (`FootRow`).
     asks: String,
     view: Option<View>,
@@ -482,10 +480,15 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+/// The settings' `runner_activity`: what the runner did is a row of each turn's.
+fn runner_activity() -> bool {
+    crate::config::live().runner_activity.unwrap_or(true)
+}
+
 /// The id the page knows `row` by.
 fn row_id(row: &Row) -> u64 {
     match row {
-        Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
+        Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } | Row::Activity { id, .. } => *id,
         Row::Note { id, .. } | Row::Notice { id, .. } | Row::Uses { id, .. } => *id,
         Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
@@ -1063,9 +1066,12 @@ impl Workspace {
         if sent.rect("talk:menu").is_some_and(|[_, top, ..]| top < foot) {
             return None;
         }
+        // The list's room: from under the dot's own line down to the message box.
+        const DOT: f32 = 28.;
+        let room = sent.rect("talk:composer").map_or(f32::MAX, |[_, top, ..]| top - y - DOT);
         drop(sent);
         let added = self.model.chat(subject)?.added.clone()?;
-        let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
+        let dot = self.context_dot(subject, &crate::talk::key(subject), &added, room, cx);
         // Opened, its list drops over the transcript on the drawer's ground, as a menu does; shut,
         // over a city behind (`city_behind`), the header's own see-through ground.
         let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();
@@ -1105,6 +1111,10 @@ impl Workspace {
             controls.push(control("talk-hide", "Hide", None, "Until it asks again".into(), ControlLook::Plain));
         }
         let buttons = self.model.finish(place).filter(|_| subject.task().is_some());
+        if let Some(task) = buttons.and(place.task()).and_then(|id| self.model.tasks.get(id)) {
+            let (label, tip) = (crate::finish::priority_label(task.priority), crate::finish::PRIORITY_TIP.into());
+            controls.push(control("talk-priority", &label, None, tip, ControlLook::Plain));
+        }
         if buttons.is_some_and(|b| b.snooze) {
             let tip = crate::finish::SNOOZE_TIP.into();
             controls.push(control("talk-snooze", crate::finish::SNOOZE, None, tip, ControlLook::Plain));
@@ -1144,6 +1154,10 @@ impl Workspace {
             };
             (readout.state, readout.dots, readout.status) = (theirs.state, theirs.dots, status);
         }
+        let worker = self.model.worker_of(subject);
+        if let Some(worker) = self.model.away_worker(subject) {
+            chat_page::readout_away(&mut readout, &worker.name);
+        }
         Some(chat_page::Head {
             readout,
             lanes,
@@ -1153,6 +1167,7 @@ impl Workspace {
             prompt,
             tip,
             place: self.head_place(subject),
+            machine: worker.map(|worker| chat_page::machine(worker, now)),
             controls,
             // None on a page read from its file: it says Chat, the view it is not in.
             view: (self.model.drawable(subject) && chat.is_some()).then(|| self.model.talk_switchable()),
@@ -1346,6 +1361,10 @@ impl Workspace {
             // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
             ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
         }
+        let activity = runner_activity();
+        for did in t.did().iter().filter(|_| activity) {
+            (did.id, did.rev, look.is_some_and(|look| look.opened(did.id))).hash(&mut hasher);
+        }
         // One that waits is docked, not a row (`held_at_foot`).
         chat_page::foot_rows(&self.model, subject).hash(&mut hasher);
         // A call's board: its posts, its clock.
@@ -1357,6 +1376,7 @@ impl Workspace {
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
         });
+        self.model.away_words(subject, now).hash(&mut hasher);
         ticking.then_some(now / 1000).hash(&mut hasher);
         let all = self.drawer.thumbs.values().chain(self.drawer.page_thumbs.values());
         let read = all.filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
@@ -1421,13 +1441,8 @@ impl Workspace {
         let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
-        // A dispatcher's ask that only arranged this task: a line under it.
-        let note = subject.task().and_then(|task| self.model.dispatch_note(task));
-        let pre_json = json!({ "note": note });
-        let pre_text = pre_json.to_string();
         let clear = self.chat_clear(host, subject);
-        let signature =
-            self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{pre_text}{clear}{quiet}"));
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}{quiet}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -1440,6 +1455,7 @@ impl Workspace {
         let drilled = chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone());
         let (group_open, row_open) =
             (|id: u64| look.is_some_and(|look| look.opened(id)), |id: u64| look.is_some_and(|look| look.row_open(id)));
+        let away = self.model.away_words(subject, crate::now_ms());
         let seen = chat_page::Look {
             group_open: &group_open,
             row_open: &row_open,
@@ -1450,7 +1466,9 @@ impl Workspace {
             now: crate::now_ms(),
             calm: crate::dial::calm(),
             still,
+            activity: runner_activity(),
             win: self.win_of(subject),
+            away: away.as_ref().map(|(said, since)| (said.as_str(), *since)),
         };
         let key = crate::talk::key(subject);
         let reset = sent.key != key;
@@ -1507,7 +1525,6 @@ impl Workspace {
         view.card = card;
         view.ask = ask;
         view.menu = menu;
-        view.dispatch_note = note;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
         if reset {
             sent.rows.clear();
@@ -1515,7 +1532,6 @@ impl Workspace {
             sent.foot.clear();
             sent.head.clear();
             sent.card.clear();
-            sent.pre.clear();
             sent.asks.clear();
             sent.pictures.clear();
             sent.thumbs.clear();
@@ -1603,10 +1619,6 @@ impl Workspace {
         if sent.head != head_text {
             patch["head"] = head_json;
             sent.head = head_text;
-        }
-        if sent.pre != pre_text {
-            patch["pre"] = pre_json;
-            sent.pre = pre_text;
         }
         let asks_json = serde_json::to_value(&view.asks).unwrap_or(Value::Null);
         let asks_text = asks_json.to_string();
@@ -2536,6 +2548,7 @@ impl Workspace {
             | Ask::Tag(_)
             | Ask::Switch
             | Ask::There
+            | Ask::Now
             | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
                 if let Some(path) = self.chat_checkout(subject) {
@@ -2547,17 +2560,10 @@ impl Workspace {
             Ask::RowAsk { id, act } => {
                 self.dispatch(act.action(id), self.input, window, cx);
             }
-            Ask::Dispatch { ask, act } => {
+            Ask::Dispatch { act, .. } => {
                 let held = self.sent_at(host).and_then(|sent| chat_page::held(sent.view.as_ref()?));
-                let action = match act {
-                    DispatchAct::Undo | DispatchAct::Redo => {
-                        Some(Action::AskUndo { ask, redo: act == DispatchAct::Redo })
-                    }
-                    DispatchAct::Send | DispatchAct::Drop => {
-                        held.map(|held| Action::AskTaskAnswer { task: held.task, send: act == DispatchAct::Send })
-                    }
-                };
-                if let Some(action) = action {
+                if let Some(held) = held {
+                    let action = Action::AskTaskAnswer { task: held.task, send: act == DispatchAct::Send };
                     self.dispatch(action, Origin::User, window, cx);
                 }
             }
@@ -2588,6 +2594,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "says": count(|row| matches!(row, Row::Say { .. })),
             // Notes (a subtask's, the CLI's), and notices on a rule (an agent stopped, resumed) or not.
             "notes": count(|row| matches!(row, Row::Note { .. })),
+            // What the runner did, a row a turn; and those open.
+            "activity": count(|row| matches!(row, Row::Activity { .. })),
+            "activity_open": count(|row| matches!(row, Row::Activity { open: true, .. })),
             // Runs of the task's uses of an app pane.
             "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
@@ -2749,11 +2758,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
         _ => None,
     });
     let dispatched: Vec<Value> = dispatched.collect();
-    let note = sent.view.as_ref().and_then(|view| view.dispatch_note.as_ref()).map(|n| json!({ "undo": n.undo }));
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
         "dispatched": test.then_some(dispatched),
-        "dispatch_note": note,
         "on": on,
         "ready": sent.ready,
         // Its cover says it is loading.

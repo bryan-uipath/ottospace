@@ -97,6 +97,7 @@ pub struct Settings {
     /// (`false`). Default: `true`.
     /// `"ignore_whitespace": true`: diffs leave out changes of white space only. Default: off.
     /// `"language_servers": { "typescript": "~/ts7/tsc" }`: what ⌘Y asks (`language` flag). Default: none.
+    /// `"suggest_as_you_type": false`: what may finish a word is listed at ⌃Space alone. Default: `true`.
     #[serde(default)]
     pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
@@ -374,6 +375,9 @@ pub struct Settings {
     /// How much shows of the files a change leaves alone: `solid`, `glass`, `faint` or `outlines`. Default: faint.
     #[serde(default)]
     pub city_unchanged: crate::city_layers::Rest,
+    /// `false`: no Runner activity row in a chat (`transcript::Did`). On by default.
+    #[serde(default)]
+    pub runner_activity: Option<bool>,
     /// `false`: a slate city, not the indigo one with cyan and pink grid lighting. On by default.
     #[serde(default)]
     pub city_synthwave: Option<bool>,
@@ -423,7 +427,7 @@ pub struct Developer {
     #[serde(default)]
     pub city_opaque: bool,
     /// Where the code city's fitted middle sits, a share of the room between a tall pane's hints
-    /// and the new-task box (`scene::framed`), from its top (0.3 to 0.8; none: 0.66, `scene::LOWER`,
+    /// and the new-task box (`space::framed`), from its top (0.3 to 0.8; none: 0.66, `space::LOWER`,
     /// 0.72 over the box, `FOOT_LOWER`): for picking. Not documented for users.
     #[serde(default)]
     pub city_frame: Option<f32>,
@@ -564,6 +568,9 @@ pub struct Editor {
     /// The user's language servers (`language` flag).
     #[serde(default)]
     pub language_servers: LanguageServers,
+    /// What may finish a word is listed as it is typed too. Default: `true`.
+    #[serde(default)]
+    pub suggest_as_you_type: Option<bool>,
 }
 
 /// `editor.language_servers`: each one's program, by its path.
@@ -1504,6 +1511,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         city_changes: _,
         city_unchanged: _,
         city_synthwave: _,
+        // Read each time a chat's page is made.
+        runner_activity: _,
         // Read at each Done.
         done_style: _,
         // The code city reads it for each read of a checkout.
@@ -2582,7 +2591,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories, desktop_apps, config_ts"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

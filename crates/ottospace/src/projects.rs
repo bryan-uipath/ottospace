@@ -123,6 +123,15 @@ impl Reader {
     }
 }
 
+/// `path` to the Trash. A test run's made-up file or folder is removed instead: never put in the user's Trash.
+pub(crate) fn trash(path: &Path) -> Result<(), String> {
+    match std::env::var_os("OTTOSPACE_E2E") {
+        Some(_) if path.is_dir() => fs::remove_dir_all(path).map_err(|why| why.to_string()),
+        Some(_) => fs::remove_file(path).map_err(|why| why.to_string()),
+        None => ottospace_mac::trash::trash(path),
+    }
+}
+
 impl Workspace {
     /// The notes folder to the core, set up once named, and a read of it while its names show
     /// (`projects::due`).
@@ -438,17 +447,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The user's yes to Delete…: to the Trash. A test run's made-up file is removed instead.
+    /// The user's yes to Delete…: to the Trash.
     pub(crate) fn note_trash(&mut self, path: &str) {
         if self.note_unsaved(path) {
             return;
         }
-        let path = Path::new(path);
-        let done = match std::env::var_os("OTTOSPACE_E2E") {
-            Some(_) if path.is_dir() => fs::remove_dir_all(path).map_err(|why| why.to_string()),
-            Some(_) => fs::remove_file(path).map_err(|why| why.to_string()),
-            None => ottospace_mac::trash::trash(path),
-        };
+        let done = trash(Path::new(path));
         if done.is_err() {
             self.broke("Couldn't move it to the Trash".into());
         }
@@ -568,14 +572,9 @@ impl Workspace {
             ("folder", "Use my notes folder…", None, Add::Folder),
         ];
         let row = |(id, label, key, add): (&'static str, &'static str, Option<&'static str>, Add)| {
-            sidebar_row(SharedString::from(format!("projects-empty-{id}")), false)
-                .child(gpui::svg().path("icons/plus.svg").size(px(12.)).flex_none().text_color(rgb(theme::PRIMARY)))
-                .child(div().flex_1().child(label))
-                .children(key.map(row_meta))
-                .child(self.controls.mark(format!("projects-empty:{id}")))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.row_menu_act(Action::ProjectAdd { add }, window, cx)),
-                )
+            self.empty_row(format!("projects-empty:{id}"), label, key).on_click(
+                cx.listener(move |this, _, window, cx| this.row_menu_act(Action::ProjectAdd { add }, window, cx)),
+            )
         };
         div()
             .flex()
@@ -719,15 +718,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let control = format!("project-group:{}", group.name());
-        let state = ui::State::focus(self.model.list == Some(listed));
         let open = !self.model.projects.is_folded(group);
-        ui::section_heading(SharedString::from(control.clone()), open, group.label(), count, None, state)
-            .when(listed > 0, |d| d.mt_1())
-            .mb_1()
-            .child(self.controls.mark(control))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(Action::ProjectGroupFold { group }, this.input, window, cx);
-            }))
+        let name = (group.label().into(), count);
+        self.group_heading(control, (open, listed), name, None, Action::ProjectGroupFold { group }, cx)
     }
 
     /// The to-do list's heading and rows, and how many of list mode's rows they are.
@@ -776,9 +769,8 @@ impl Workspace {
     fn todo_head(&self, head: &str, count: usize, open: bool, listed: usize, cx: &mut Context<Self>) -> AnyElement {
         let head = head.to_string();
         self.virtual_row(Some(listed), None, crate::ROW, cx, move |this, cx| {
-            let fold = div().flex_none().w(px(10.)).flex().items_center();
             sidebar_row(("todo-head", listed), this.model.list == Some(listed))
-                .child(fold.child(ui::fold_mark(open).text_color(rgb(theme::MUTED))))
+                .child(ui::fold_cell(open))
                 .child(cut_text(head.clone()).flex_1().text_color(rgb(theme::MUTED)))
                 .child(row_meta(count.to_string()))
                 .child(this.controls.mark(format!("todo-head:{listed}")))
@@ -941,7 +933,7 @@ impl Workspace {
             sidebar_row(("project-file", listed), selected)
                 .group("project-file")
                 .relative()
-                .pl(px(UNDER + 14. * depth.min(8) as f32))
+                .pl(px(UNDER + ui::NEST * depth.min(8) as f32))
                 .child(fold)
                 .child(match this.model.projects.by_agent(&path, folder) {
                     true => explorer_pane::icon_svg("icons/robot.svg"),

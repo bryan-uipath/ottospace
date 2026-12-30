@@ -2,6 +2,7 @@
 //! its standard input, its output read up to a cap, killed if it takes too long.
 
 use std::io::Read;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -13,19 +14,35 @@ pub struct Said {
     pub err: String,
 }
 
+/// Program `name` in `PATH`, Homebrew's folders or `more`: an app started from the Dock has a short `PATH`.
+pub fn installed(name: &str, more: &[PathBuf]) -> Option<PathBuf> {
+    let path: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let dirs = path.into_iter().filter(|dir| dir.is_absolute());
+    let dirs = dirs.chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from)).chain(more.iter().cloned());
+    dirs.map(|dir| dir.join(name)).find(|p| p.is_file())
+}
+
 /// Runs `command` (its argv and environment set by the caller) for at most `timeout`.
 pub fn run(command: Command, timeout: Duration, most: u64) -> Result<Said, String> {
     run_until(command, timeout, most, &|| false)
 }
 
 /// `run`, killed as soon as `stop` says so (looked at while it waits).
-pub fn run_until(command: Command, timeout: Duration, most: u64, stop: &dyn Fn() -> bool) -> Result<Said, String> {
-    run_fed(command, None, timeout, most, stop)
+pub fn run_until(mut command: Command, timeout: Duration, most: u64, stop: &dyn Fn() -> bool) -> Result<Said, String> {
+    command.stdin(Stdio::null());
+    run_fed(command, None, timeout, most, stop, false)
+}
+
+/// `run_until` in a process group of its own, killed whole as it ends: what it started goes too.
+/// Its stdin is as the caller set it.
+pub fn run_group(mut command: Command, timeout: Duration, most: u64, stop: &dyn Fn() -> bool) -> Result<Said, String> {
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    run_fed(command, None, timeout, most, stop, true)
 }
 
 /// `run` with `input` on its stdin: what must not be in an argv, which others may list.
 pub fn run_with(command: Command, input: String, timeout: Duration, most: u64) -> Result<Said, String> {
-    run_fed(command, Some(input), timeout, most, &|| false)
+    run_fed(command, Some(input), timeout, most, &|| false, false)
 }
 
 fn run_fed(
@@ -34,9 +51,12 @@ fn run_fed(
     timeout: Duration,
     most: u64,
     stop: &dyn Fn() -> bool,
+    group: bool,
 ) -> Result<Said, String> {
     let name = command.get_program().to_string_lossy().rsplit('/').next().unwrap_or("program").to_string();
-    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|err| format!("{name}: {err}"))?;
     // Its stdin ends with the input: written on a thread, as a full pipe would hold this up.
@@ -61,13 +81,21 @@ fn run_fed(
     // Looked at often first, then less: a git that ends in 5 ms is not waited on for 50.
     let mut pause = Duration::from_millis(1);
     let status = loop {
-        match child.try_wait() {
+        // Its group is killed once it ended and before it is reaped: after, its id may be another's.
+        let runs = group && alive(&child);
+        if group && !runs {
+            kill_group(&child);
+        }
+        match if runs { Ok(None) } else { child.try_wait() } {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline && !stop() => {
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(Duration::from_millis(50));
             }
             Ok(None) => {
+                if group {
+                    kill_group(&child);
+                }
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(format!("{name} took longer than {} seconds", timeout.as_secs()));
@@ -129,22 +157,31 @@ impl Lined {
         Ok(Self { child, asks, lines })
     }
 
-    /// Still running. Asked without reaping it: until `Drop` reaps it, its id names no other group.
     pub fn alive(&self) -> bool {
-        // SAFETY: `info` is a zeroed `siginfo_t` that `waitid` writes into; `WNOWAIT` leaves it unreaped.
-        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-        let id = self.child.id() as libc::id_t;
-        let waited = unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
-        waited == 0 && info.si_pid == 0
+        alive(&self.child)
     }
 }
 
 impl Drop for Lined {
     fn drop(&mut self) {
-        // SAFETY: a signal to the group this child leads.
-        unsafe { libc::kill(-(self.child.id() as libc::pid_t), libc::SIGKILL) };
+        kill_group(&self.child);
         let _ = self.child.wait();
     }
+}
+
+/// Still running. Asked without reaping it: until it is reaped, its id names no other group.
+fn alive(child: &Child) -> bool {
+    // SAFETY: `info` is a zeroed `siginfo_t` that `waitid` writes into; `WNOWAIT` leaves it unreaped.
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let id = child.id() as libc::id_t;
+    let waited = unsafe { libc::waitid(libc::P_PID, id, &mut info, libc::WEXITED | libc::WNOHANG | libc::WNOWAIT) };
+    waited == 0 && info.si_pid == 0
+}
+
+/// Kills the group `child` leads.
+fn kill_group(child: &Child) {
+    // SAFETY: a signal to the group this child leads.
+    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
 }
 
 /// `git -C <dir>`: no prompt, and no environment that points it at another repository.

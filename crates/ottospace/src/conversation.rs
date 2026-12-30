@@ -636,7 +636,7 @@ impl Workspace {
         // Its own, for its tool shells' `ottospace ctl` and its MCP server: the user's shells in the
         // task's tab have none.
         let pass = subject.task().map(|_| crate::pass::Live::mint()).transpose()?;
-        let server = pass.as_ref().and_then(crate::talk::mcp_server);
+        let server = pass.as_ref().and_then(|pass| crate::talk::mcp_server(pass, self.model.bug_repo.clone()));
         // The box's images, with the first message of a new session.
         let images = match start {
             Start::New(launch) => self.images_of(&launch.images),
@@ -763,6 +763,7 @@ impl Workspace {
                     effort: launch.effort.clone(),
                     told: told.text,
                     work: moved.map(|m| m.work.clone()),
+                    access: task.access,
                     branch: None,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,
@@ -779,6 +780,9 @@ impl Workspace {
         }
         if !left.is_empty() {
             self.workers.jobs.note(&job, &format!("Not sent to the worker: {}.", left.join("; ")));
+        }
+        if let Some(access) = task.access.filter(|_| fresh) {
+            self.workers.jobs.note(&job, &format!("For this task alone, on {name}: {}.", access.label()));
         }
         // Unsent: the worker cannot have it, so Run here is offered. Else it may run there now.
         if !up {
@@ -939,7 +943,7 @@ impl Workspace {
                         crate::event_log::event(name, fields);
                         continue;
                     }
-                    Said::Unknown { ref kind } if !ottospace_agents::is_quiet(kind) => log_unknown(&task, kind),
+                    Said::Unknown { ref kind } => log_unknown(&task, kind),
                     _ => {}
                 }
                 let mut kept = false;
@@ -1365,12 +1369,14 @@ impl Workspace {
     }
 
     /// A dot before the first message for what ottospace added to the agent's run beside the
-    /// user's words (`agents::Added`); a click lists it. Nothing of the list is built while shut.
+    /// user's words (`agents::Added`); a click lists it, at most `room` points tall. Nothing of the list is
+    /// built while shut.
     pub(crate) fn context_dot(
         &self,
         subject: &Subject,
         key: &str,
         added: &agents::Added,
+        room: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
@@ -1419,10 +1425,19 @@ impl Workspace {
             let routine = added
                 .authoring
                 .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
-            let rows = div().flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
-            rows.children(brief).children(skills).children(folder).children(routine)
+            // Past its room it scrolls: it never covers the message box.
+            let rows = div().id("chat-context-rows").max_h(px(room.clamp(0., 240.))).overflow_y_scroll();
+            let rows = rows.flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
+            let rows = rows.children(brief).children(skills).children(folder).children(routine);
+            let id = format!("chat-context-list:{key}");
+            // Marked only in a test run: a mark is a sneak target, and the list does nothing.
+            let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
+            let list = div().relative().child(self.bars.area(&id, rows, theme::BACKGROUND));
+            list.when(test_run, |d| d.child(self.controls.mark(id)))
         });
-        div().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
+        // The dot as wide as its words: the strip beside it opens nothing.
+        let dot = div().flex().child(dot);
+        div().w_full().min_w_0().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
     }
 
     pub(crate) fn toggle_row(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
@@ -1443,6 +1458,10 @@ impl Workspace {
         }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
         let Some(transcript) = self.model.kept_transcript(subject) else { return };
+        // What the runner did: no item's, a row by itself.
+        if transcript.did().iter().any(|did| did.id == id) {
+            return self.toggle_row(subject, id, cx);
+        }
         let all = ottospace_core::transcript::drawn(transcript.items().collect());
         let look = self.drawer.looks.entry(subject.clone()).or_default();
         let groups = ottospace_core::transcript::groups(&all, |id| look.opened(id));
@@ -1503,8 +1522,11 @@ impl Workspace {
             });
             let watching = watching(cx);
             let drilled = chat.drilled().is_some() || self.chat_page_heads(subject);
-            let context =
-                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            let context = chat
+                .added
+                .as_ref()
+                .filter(|_| !drilled)
+                .map(|added| self.context_dot(subject, &key, added, f32::MAX, cx));
             return div()
                 .relative()
                 .flex_1()
@@ -2215,13 +2237,14 @@ impl Workspace {
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the
-    /// turn's), and whether it sweeps. Null with no turn.
+    /// turn's), whether it sweeps, and its machine's link while it is down (`away`). Null with no turn.
     fn working_snapshot(&self, subject: &Subject, chat: &chat::Chat) -> serde_json::Value {
         let Some(turn) = chat.transcript.turn.as_ref() else { return serde_json::Value::Null };
         let verb = working::waits_on(turn.tool.as_deref())
             .is_none()
             .then(|| working::verb(turn.since, crate::now_ms(), crate::dial::calm()));
-        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject), "tokens": turn.tokens })
+        let away = self.model.away_worker(subject).map(|worker| worker.state_text(crate::now_ms()));
+        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject), "tokens": turn.tokens, "away": away })
     }
 
     /// A working line drawn still: Reduce Motion, or something waits on the user (`working_sweeps`).
@@ -2246,6 +2269,13 @@ impl Workspace {
             _ if ending => ("Stopping…", ""),
             _ if card && chat.deny => ("Why deny it?", "↵ denies with this message · esc back to the request"),
             _ if card => ("", ""),
+            // Its machine away: ↵ still queues for the turn's end, ⌘↵ waits for the link alone.
+            _ if chat.transcript.live && self.model.away_worker(subject).is_some() => {
+                match chat.transcript.turn.is_some() {
+                    true => ("Write the next message", "↵ queues · ⌘↵ goes once its machine reconnects"),
+                    false => ("Message", "its machine is offline"),
+                }
+            }
             // No task keeps a queue: ↵ goes into the turn.
             _ if chat.transcript.turn.is_some() && subject.task().is_none() => {
                 ("Write the next message", "↵ sends into the turn · esc stops")
@@ -2259,6 +2289,8 @@ impl Workspace {
             _ if chat.transcript.preview => ("Add to its task…", "↵ starts it with this, after its task"),
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
+            // As many tasks run as may: its turn comes by priority.
+            _ if self.model.reply_waits(subject) => ("Message", "↵ waits for room · ⌘↵ sends now"),
             // Sending resumes the session.
             _ if !chat.transcript.live && self.model.draft_open(&chat.subject) => ("Resume…", ""),
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
@@ -2277,6 +2309,9 @@ impl Workspace {
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
         let suggestion = subject.task().and_then(|id| self.model.suggestion(id));
         match suggestion {
+            Some(summary::Suggestion::Reply(text)) if self.model.reply_waits(subject) => {
+                (text.to_string().into(), "⇥ takes the suggestion · ↵ waits for room · ⌘↵ sends now", true)
+            }
             Some(summary::Suggestion::Reply(text)) => (text.to_string().into(), "⇥ takes the suggestion", true),
             Some(summary::Suggestion::Choices(..)) if hint.is_empty() => {
                 (placeholder.into(), "⌥1–3 take a choice", false)
@@ -2402,6 +2437,8 @@ impl Workspace {
                     // Images pasted for the message being written: how many, never their names.
                     "images": chat.images.len(),
                     "held": chat.held,
+                    // Its queue waits for room (`max_running_tasks`).
+                    "lined": chat.lined,
                     // The user's editor has its draft (⌃G).
                     "editing": self.model.edits(&subject),
                     "deny": chat.deny,
@@ -2558,7 +2595,9 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::Exited { code, signal, .. } => Event::Exited { code, signal, details },
         // A hook of the user's that starts: the dial's Hooks station. Its other lines are quiet.
         Said::Unknown { kind } if kind == "system.hook_started" => Event::Hook,
-        Said::Unknown { kind } if ottospace_agents::is_quiet(&kind) => return None,
+        Said::Unknown { kind } if ottospace_agents::is_quiet(&kind) => {
+            return ottospace_agents::activity(&kind).map(|what| Event::Did { what: what.into() });
+        }
         Said::Unknown { kind } => Event::Unknown { kind },
         Said::Started { .. } | Said::Permission { .. } | Said::PermissionClosed { .. } | Said::Race(_) => return None,
     })
@@ -2578,15 +2617,21 @@ fn race_fields(subject: &Subject, race: Race) -> (&'static str, serde_json::Valu
     (name, whose)
 }
 
-/// Logs a line no rule reads, for the owner to teach the app its kind: by its kind alone, at that
+/// Logs a line that is no row of its own (`quiet_output`), or that no rule reads (`unknown_output`),
+/// for the owner to teach the app its kind: by its kind alone, at that
 /// kind's 1st, 2nd, 4th, 8th.. time, so one that comes every 30 s does not fill the log.
 fn log_unknown(subject: &Subject, kind: &str) {
     static SEEN: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
     let n = crate::event_log::nth(&mut SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), kind);
     if let Some(n) = n {
         let mut fields = ottospace_core::drafts::whom(subject);
-        (fields["level"], fields["kind"], fields["n"]) = ("WARN".into(), kind.into(), n.into());
-        crate::event_log::event("unknown_output", fields);
+        (fields["kind"], fields["n"]) = (kind.into(), n.into());
+        // One known and quiet is no warning.
+        let quiet = ottospace_agents::is_quiet(kind);
+        if !quiet {
+            fields["level"] = "WARN".into();
+        }
+        crate::event_log::event(if quiet { "quiet_output" } else { "unknown_output" }, fields);
     }
 }
 

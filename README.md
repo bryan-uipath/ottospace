@@ -28,7 +28,7 @@ it there.
 
 ![The Tasks list: three need you, two run, one is for later, two are done today. The first one's question is open beside it.](site/shots/needs-you.jpg)
 
-<sub>Experimental: run a task on another machine you paired, and move it back.</sub>
+<sub>Run a task on another machine you paired, and move it back.</sub>
 
 ## Routines that report, not just run
 
@@ -44,11 +44,11 @@ works it.
 
 ![The Agents list, built in and yours, ada's answer to a design question, and the file that says who she is.](site/shots/agents.jpg)
 
-### Put several agents on one question (experimental)
+### Put several agents on one question
 
 Tag two to four on a new task in one of your repositories. Each answers alone, in a worktree of its
 own, and none sees another's. Then the agent you picked reads them all, makes the change and answers
-you. Off until you turn on `calls`.
+you.
 
 <img src="site/shots/several.jpg" width="640" alt="A call with ada and max: both have answered apart, and the worker is making the change.">
 

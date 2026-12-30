@@ -242,18 +242,27 @@ fn tip(level: Level, terminal: bool, picked: bool) -> String {
 fn read_answer(
     pane: PaneId,
     task: Option<TaskId>,
+    read: (Frame, f64, Tree),
+    page: (Option<String>, Option<&'static str>),
+    pick: Option<(Pick, Limits)>,
+) -> String {
+    let answer = answered(serde_json::json!({ "ok": true, "pane": pane }), task, read, page, pick);
+    answer.unwrap_or_else(|why| control::error(&why))
+}
+
+/// What was read, in `answer`: no password's value, quoted as untrusted. Err: nothing the pick asks for.
+pub(crate) fn answered(
+    mut answer: serde_json::Value,
+    task: Option<TaskId>,
     (window, millis, tree): (Frame, f64, Tree),
     (url, refused): (Option<String>, Option<&'static str>),
     pick: Option<(Pick, Limits)>,
-) -> String {
+) -> Result<String, String> {
     // Seen first: a pick never reaches under a secure field.
     let tree = Tree { root: agent_mode::seen(tree.root), ..tree };
     let tree = match pick {
         None => tree,
-        Some((pick, limits)) => match ottospace_core::ax::pick(tree, &pick, limits) {
-            Ok(tree) => tree,
-            Err(why) => return control::error(&why),
-        },
+        Some((pick, limits)) => ottospace_core::ax::pick(tree, &pick, limits)?,
     };
     let mut captured = serde_json::json!({
         "untrusted": true, "warning": ottospace_core::capture::WARNING,
@@ -266,12 +275,15 @@ fn read_answer(
     if let Some(why) = refused {
         captured["stopped"] = why.into();
     }
-    serde_json::json!({ "ok": true, "pane": pane, "task": task, "window": window, "millis": millis, "captured": captured })
-        .to_string()
+    answer["task"] = serde_json::json!(task);
+    answer["window"] = serde_json::json!(window);
+    answer["millis"] = millis.into();
+    answer["captured"] = captured;
+    Ok(answer.to_string())
 }
 
 /// A read with a pick reads all it may, and the pick keeps the asked limits from its node.
-fn picked(
+pub(crate) fn picked(
     pick: Pick,
     (depth, nodes): (Option<usize>, Option<usize>),
 ) -> (Option<(Pick, Limits)>, (Option<usize>, Option<usize>)) {
@@ -347,8 +359,9 @@ impl Workspace {
 
     /// Opens (or shuts) the menu of `pane`, default the focused one. `keys`: by a key or a label.
     pub(crate) fn agent_open(&mut self, pane: Option<PaneId>, keys: bool, window: &Window, cx: &mut Context<Self>) {
+        // Read first: from a moved pane's window the menu is still to open.
+        let robot = pane.or(self.model.focused).and_then(|pane| self.controls.bounds(&robot_control(pane)));
         self.agent_send(Action::AgentMenu { pane, keys }, window, cx);
-        let robot = self.model.agent.menu.and_then(|menu| self.controls.bounds(&robot_control(menu.pane)));
         self.looks.robot = robot.map(rect);
     }
 
@@ -571,7 +584,7 @@ impl Workspace {
     /// How `pane`'s page is seen now, as its browser is told.
     pub(crate) fn web_seen(&self, pane: PaneId) -> crate::web::Seen {
         crate::web::Seen {
-            shown: self.model.drawn_panes().contains(&pane),
+            shown: self.model.seen(pane),
             drawn: self.model.web_drawn(pane),
             live: self.model.web_paints(pane),
         }

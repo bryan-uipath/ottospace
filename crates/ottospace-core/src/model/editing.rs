@@ -177,9 +177,12 @@ impl Model {
     /// True if `key` changes the focused viewer's text or saves it, or is vim's there (`editor.vim`):
     /// the user's alone.
     pub(super) fn edit_keyed(&self, key: &str) -> bool {
+        // In a diff too.
+        if self.language_key(key).is_some() {
+            return true;
+        }
         let Some(id) = self.keyboard_editor() else { return false };
         caret::edit_key(key).is_some()
-            || self.language_key(key).is_some()
             || super::cursors::adds(key).is_some()
             || super::cursors::nexts(key)
             || self.viewers.get(&id).is_some_and(|view| Self::vim_takes(view, key))
@@ -213,11 +216,14 @@ impl Model {
                 continue;
             }
             files.push(file);
-            // Another pane keeps it while it can hold a caret and is not in a closing workspace.
+            // Another pane keeps it while it can hold a caret, or is its Preview, and is not in a closing workspace.
             let keeps = |id: &PaneId| {
                 !panes.contains(id)
                     && !closing.contains(id)
-                    && self.viewers.get(id).is_some_and(|v| v.caret.is_some() || super::caret::takes_caret(v))
+                    && self
+                        .viewers
+                        .get(id)
+                        .is_some_and(|v| v.caret.is_some() || v.drawn() || super::caret::takes_caret(v))
             };
             if !self.file_viewers(file).iter().any(keeps) {
                 lost.push(*pane);
@@ -334,6 +340,9 @@ impl Model {
                 let run = if text.contains('\n') { Run::Alone } else { Run::Typing { at } };
                 let over = self.vim_composed(id, over, &text, mark, caret.marked.is_some());
                 self.change(id, over, &text, run, mark, effects);
+                if !mark {
+                    self.completion_typed(id, &text, effects);
+                }
             }
             Input::Unmark => {
                 let kept = caret.marked.clone().and_then(|marked| doc.buffer.text().get(marked)).map(String::from);
@@ -694,12 +703,11 @@ impl Model {
                 open(self)?
             }
         };
-        let Some(view) = self.viewers.get_mut(&id).filter(|view| view.caret.is_none()) else { return Some(id) };
         // Drawn markdown until now: read again, as text.
-        if std::mem::replace(&mut view.shows, Shows::Code) != Shows::Code {
-            effects.push(Effect::ViewFile { pane: id });
-            view.read = Read::Reading;
+        if self.viewers.get(&id).is_some_and(Viewer::drawn) {
+            self.viewer_turn(id, Shows::Code, effects);
         }
+        let Some(view) = self.viewers.get_mut(&id).filter(|view| view.caret.is_none()) else { return Some(id) };
         if let Some(doc) = self.buffers.get(&path) {
             view.read = Read::Shown { lines: counted(&doc.buffer) };
             (view.file, view.caret) = (Some(path), Some(Caret::default()));
@@ -855,9 +863,9 @@ impl Model {
             }
             return;
         }
-        let Some(view) = self.viewers.get_mut(&pane).filter(|view| shows && super::caret::takes_caret(view)) else {
-            return;
-        };
+        // A Preview's too, of the text it keeps: a change on disk is asked about there as well.
+        let takes = |view: &&mut Viewer| super::caret::takes_caret(view) || (view.drawn() && view.file.is_some());
+        let Some(view) = self.viewers.get_mut(&pane).filter(|view| shows && takes(view)) else { return };
         let joins = view.file.as_deref() != Some(file);
         view.file = Some(file.to_string());
         let (doc, fresh) = match self.buffers.remove(file) {
@@ -901,7 +909,7 @@ impl Model {
             view.dirty = doc.buffer.dirty();
         }
         // The pane that read it: a caret, kept within.
-        if let Some(view) = self.viewers.get_mut(&pane) {
+        if let Some(view) = self.viewers.get_mut(&pane).filter(|view| !view.drawn()) {
             view.caret = Some(view.caret.as_ref().map_or_else(Caret::default, |c| c.within(&doc.buffer)));
         }
         self.buffers.insert(file.to_string(), doc);
@@ -963,8 +971,8 @@ impl Model {
     /// The file under viewer `pane`'s unsaved changes is gone or no longer text: they are kept,
     /// with its read as it was, and the foot asks. True: so kept.
     pub(super) fn viewer_lost(&mut self, pane: PaneId, read: &Read) -> bool {
-        let Some((view, doc)) = self.view_doc(pane) else { return false };
-        if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() || view.caret.is_none() {
+        let Some((_, doc)) = self.view_doc(pane) else { return false };
+        if matches!(read, Read::Shown { .. }) || !doc.buffer.dirty() {
             return false;
         }
         // Gone: Keep mine makes it again. Else its stamp is learnt from Keep mine's first try.
@@ -1843,7 +1851,7 @@ mod tests {
         typed(&mut m, "Words", 1_000);
         assert!(!m.viewer_unsaved(id));
         assert!(written(m.update(Action::IdeasSave.sent_by(Origin::System))).is_some(), "at once");
-        // Drawn by another way in, a click on its row still opens it to type in.
+        // Its Preview on show, a click on its row still opens it to type in.
         let mut m = Model::default();
         m.projects.ideas_dir = Some("/n/raw/ideas".into());
         m.projects.idea_saved(IDEA, Some("City".into()), 1);
@@ -1856,6 +1864,7 @@ mod tests {
             owner: None,
             tab: false,
         });
+        m.update(Action::ViewerEdit { pane: None });
         assert_eq!(m.viewers[&m.focused.unwrap()].shows, Shows::Markdown);
         let effects = m.update(Action::ProjectOpen { path: IDEA.into(), axis: Axis::Right });
         let id = m.focused.unwrap();

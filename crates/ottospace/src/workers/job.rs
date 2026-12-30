@@ -177,7 +177,8 @@ impl Jobs {
             runner: record.runner.clone(),
             model: record.model.clone(),
             alias: record.alias.clone(),
-            mode: None,
+            // An older worker refuses it: a stricter one is never dropped.
+            mode: record.access.map(|a| a.id().into()),
             prompt: record.prompt.clone(),
             policy_rev: rev,
             effort: record.effort.clone(),
@@ -253,6 +254,13 @@ impl Jobs {
     pub(crate) fn note(&self, job: &JobId, text: &str) {
         if let Some(j) = self.jobs.get(job) {
             drop(j.tx.send(Event::Note { text: note(text) }));
+        }
+    }
+
+    /// The same in each of `worker`'s jobs' conversations, one it has not answered too.
+    pub(crate) fn note_all(&self, worker: WorkerId, text: &str) {
+        for (job, _) in self.jobs.iter().filter(|(_, j)| j.worker == worker) {
+            self.note(job, text);
         }
     }
 
@@ -771,6 +779,7 @@ mod tests {
             told: None,
             work: None,
             own: None,
+            access: None,
             branch: None,
             stage: state,
             stopped: false,

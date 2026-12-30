@@ -1,7 +1,9 @@
 # What the word at the caret is (`language`, vim's `K` or ⌘Y): the question before a server first runs in a repository, then its
 # answer beside the caret. The server is made up (`bin/tsc`), and the code.
-{"env":{"OTTOSPACE_FEATURES":"language"}}
+{"env":{"OTTOSPACE_FEATURES":"language,side_rail"}}
+{"write": "code/harbour/src/tides.ts", "text": "import { readTable, type Tide } from \"./table\";\n\n/** The first tide after a time, or none in the table. */\nexport function nextTide(tides: Tide[]): Tide | undefined {\n  return tides[0];\n}\n\nexport async function sailBy(harbour: string, now = new Date()): Promise<string> {\n  const table = await readTable(harbour);\n  const high = nextTide(table);\n  if (!high) return \"No tide left today\";\n  const minutes = Math.round((high.at.getTime() - now.getTime()) / 60_000);\n  return `High water in ${minutes} min: ${high.height.toFixed(1)} m`;\n}\n"}
 {"commit":"code/harbour"}
+{"write": "code/harbour/src/tides.ts", "text": "import { readTable, type Tide } from \"./table\";\n\n/** The first tide after a time, or none in the table. */\nexport function nextTide(tides: Tide[], after: Date): Tide | undefined {\n  return tides.find((tide) => tide.at > after);\n}\n\nexport async function sailBy(harbour: string, now = new Date()): Promise<string> {\n  const table = await readTable(harbour);\n  const high = nextTide(table, now);\n  if (!high) return \"No tide left today\";\n  const minutes = Math.round((high.at.getTime() - now.getTime()) / 60_000);\n  return `High water in ${minutes} min: ${high.height.toFixed(1)} m`;\n}\n"}
 {"cmd":"open_file","path":"{ROOT}/code/harbour/src/tides.ts"}
 {"until":"state.viewers.1.most","exists":true}
 {"cmd":"key","keys":"1 0 G 2 w w","as":"user"}
@@ -14,9 +16,52 @@
 {"until":"language.hover.text","exists":true}
 {"settle":300}
 {"shot":"hover"}
-{"cmd":"key","keys":"escape 9 G 4 w","as":"user"}
+# Its other uses, once the caret has rested there.
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":900}
+{"shot":"uses"}
+{"cmd":"key","keys":"9 G 4 w","as":"user"}
 {"settle":300}
 {"cmd":"key","keys":"g d","as":"user"}
 {"until":"state.focused","is":2}
 {"settle":600}
 {"shot":"definition"}
+{"cmd":"key","keys":"g g O","as":"user"}
+{"cmd":"key","keys":"t","as":"user"}
+{"cmd":"key","keys":"ctrl-space","as":"user"}
+{"until":"language.hover.offers","exists":true}
+{"settle":300}
+{"shot":"completion"}
+# As a word is begun: no key asks for it.
+{"cmd":"key","keys":"escape escape u O","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"f","as":"user"}
+{"until":"language.hover.offers","exists":true}
+{"settle":300}
+{"shot":"as-you-type"}
+# In a review (`gh`), the code view's diff: of the file as it is now, then on a line that is not in it any more.
+{"cmd":"key","keys":"escape escape u","as":"user"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2}],"main":"built-in"}
+{"cmd":"repo_add","path":"{ROOT}/code/harbour"}
+{"cmd":"open_repo","path":"{ROOT}/code/harbour"}
+{"settle":1200}
+{"cmd":"key","keys":"cmd-ctrl-c","as":"user"}
+{"until":"rail_review.row","exists":true}
+{"cmd":"key","keys":"j enter","as":"user"}
+{"until":"rail_review.keys","is":true}
+{"settle":1500}
+{"cmd":"key","keys":"2 j w w g h","as":"user"}
+{"settle":1500}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"diff"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"settle":900}
+{"shot":"diff-uses"}
+{"cmd":"key","keys":"2 k g h","as":"user"}
+{"settle":500}
+{"shot":"diff-removed"}
+# Where it is defined, asked in the diff: the file itself, among the panes.
+{"cmd":"key","keys":"escape 1 3 G 3 w g d","as":"user"}
+{"until":"code_button.here","is":false}
+{"settle":900}
+{"shot":"diff-definition"}

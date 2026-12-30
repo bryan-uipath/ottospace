@@ -41,14 +41,16 @@ use ottospace_core::model::city::{
 };
 use ottospace_core::motion::{Anim, Why};
 use ottospace_core::review::Status;
-use ottospace_core::scene::{self, Block, Camera, Kind, Layout, RowOf, Scene, View};
+use ottospace_core::scene::{self, Block, Kind, Layout, RowOf, Scene};
 use ottospace_core::settings::expand_home;
+use ottospace_core::space::{self, Camera, View};
 use ottospace_core::stats::rank;
 use ottospace_core::tasks::{Group, TaskId};
 use ottospace_core::transcript::{Mood, Work};
 use ottospace_core::{status_bar, strata, theme};
 
-use crate::city_gpu::{Boxes, Gpu, Picture};
+use crate::boxes_gpu::{Gpu, Picture};
+use crate::city_gpu::Boxes;
 use crate::city_text::Label;
 use crate::home::Floor;
 use crate::look::rgb;
@@ -68,12 +70,12 @@ pub(crate) struct CityDrag {
 }
 
 /// A press that moves less than this (points) is a click: it focuses, never turns the camera.
-const CLICK_SLOP: f32 = 4.;
+pub(crate) const CLICK_SLOP: f32 = 4.;
 /// Degrees the camera turns per point of a left drag, or of a trackpad's ⌥ scroll.
-const ORBIT_PER_POINT: f32 = 0.4;
+pub(crate) const ORBIT_PER_POINT: f32 = 0.4;
 /// A mouse wheel's line zooms by this; a trackpad's ⌘ scroll by the second, per point.
-const ZOOM_PER_LINE: f32 = 1.15;
-const ZOOM_PER_POINT: f32 = 1.006;
+pub(crate) const ZOOM_PER_LINE: f32 = 1.15;
+pub(crate) const ZOOM_PER_POINT: f32 = 1.006;
 /// A reset eases back over this long; at once under Reduce Motion.
 const EASE: Duration = Duration::from_millis(200);
 /// A new task's city glides into its pane over this long; at once under Reduce Motion.
@@ -206,7 +208,7 @@ fn bits(view: &View) -> [u32; 7] {
     [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift, view.elevation].map(f32::to_bits)
 }
 
-fn latest_each<J, K, R>(
+pub(crate) fn latest_each<J, K, R>(
     key: fn(&J) -> K,
     mut work: impl FnMut(&J) -> R + Send + 'static,
     answered: impl Fn() + Send + 'static,
@@ -627,7 +629,7 @@ struct Key {
     rise: u16,
     /// The camera's view, as bits: yaw, pitch, zoom, pan, lift, elevation.
     view: [u32; 7],
-    /// How far below the picture's middle the fitted city's is, as bits (`scene::LOWER`).
+    /// How far below the picture's middle the fitted city's is, as bits (`space::LOWER`).
     lower: u32,
     /// The shares of its height kept clear over its top (under a tall tab's hints) and bottom
     /// (the new-task box), as bits.
@@ -1392,10 +1394,10 @@ fn refused() -> bool {
 fn open_gpu(backoff: &Locked<Backoff>, lost: &Arc<std::sync::atomic::AtomicBool>) -> Result<Gpu, String> {
     let since = lock(backoff).displays;
     let opened = if refused() {
-        Err(crate::city_gpu::NoGpu { stage: "test", error: "no GPU (test)".into(), adapter: None })
+        Err(crate::boxes_gpu::NoGpu { stage: "test", error: "no GPU (test)".into(), adapter: None })
     } else {
         std::panic::catch_unwind(Gpu::new).unwrap_or_else(|_| {
-            Err(crate::city_gpu::NoGpu { stage: "panic", error: "opening the GPU panicked".into(), adapter: None })
+            Err(crate::boxes_gpu::NoGpu { stage: "panic", error: "opening the GPU panicked".into(), adapter: None })
         })
     };
     let now = Instant::now();
@@ -1476,11 +1478,13 @@ impl Painter {
         let (targets, counted) = (live.clone(), stats.clone());
         // Each place's surface over its live layer, made on this thread: its layer and size.
         let mut surfaces: HashMap<Floor, (usize, (u32, u32), wgpu::Surface<'static>)> = HashMap::new();
+        let mut opens = 0;
         let mut paint = move |(floor, key, plan, asked): &PaintJob| {
             let mut gpu = lock(&held);
             let (fresh, opened) = reopen(&mut gpu, &backoff_held, &lost_held);
-            // A new GPU makes its own surfaces.
-            if fresh {
+            // A new GPU makes its own surfaces, opened here or for a factory's floor (`SharedGpu`).
+            let now = lock(&backoff_held).opens;
+            if std::mem::replace(&mut opens, now) != now || fresh {
                 surfaces.clear();
             }
             // A panic in the GPU's code fails this picture, and the GPU is opened again next time.
@@ -1556,6 +1560,11 @@ impl Painter {
         }
     }
 
+    /// Its GPU, for another thread's pictures (`factory_floor`).
+    pub(crate) fn shared(&self) -> SharedGpu {
+        SharedGpu { gpu: self.gpu.clone(), backoff: self.backoff.clone(), lost: self.lost.clone() }
+    }
+
     /// The displays changed: a GPU that failed opens at the next picture.
     pub(crate) fn displays_changed(&self, now: Instant) {
         lock(&self.backoff).displays_changed(now);
@@ -1563,10 +1572,33 @@ impl Painter {
 
     /// Whether pictures that failed are asked for again: a failed GPU may open again, the device
     /// was lost, or a GPU opened since `seen` opens (a failure that came before it is stale).
-    fn retry(&self, now: Instant, seen: &mut u64) -> bool {
+    pub(crate) fn retry(&self, now: Instant, seen: &mut u64) -> bool {
         let backoff = lock(&self.backoff);
         let opened = std::mem::replace(seen, backoff.opens) != backoff.opens;
         backoff.due(now) || opened || self.lost.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The painter's GPU, taken one picture at a time.
+pub(crate) struct SharedGpu {
+    gpu: Locked<Option<Result<Gpu, String>>>,
+    backoff: Locked<Backoff>,
+    lost: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl SharedGpu {
+    /// `draw` with the GPU, opened if none is held. A panic in its code fails this picture, and it opens
+    /// again next time.
+    pub(crate) fn with<R>(&self, draw: impl FnOnce(&Gpu) -> Result<R, String>) -> Result<R, String> {
+        let mut gpu = lock(&self.gpu);
+        let (_, opened) = reopen(&mut gpu, &self.backoff, &self.lost);
+        let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            opened.as_ref().map_err(Clone::clone).and_then(draw)
+        }));
+        drawn.unwrap_or_else(|_| {
+            *gpu = None;
+            Err("the render panicked".into())
+        })
     }
 }
 
@@ -1732,7 +1764,7 @@ fn make(
         }
     }
     let ink = |hex, a: f32| {
-        let [r, g, b] = crate::city_gpu::rgb(hex);
+        let [r, g, b] = crate::boxes_gpu::rgb(hex);
         [r, g, b, a]
     };
     let rgba = |token, a| ink(crate::look::hex(token), a);
@@ -2160,6 +2192,11 @@ impl Workspace {
         if on_show.keys().any(|dir| self.city.held.contains_key(dir)) {
             self.city_painter.warm();
         }
+        // The repository of a factory on show: its city stands in the factory's (`factory_floor`).
+        for repo in self.model.factory_repos() {
+            let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
+            on_show.entry(repo.to_string()).or_insert_with(|| (roots, exclude.clone(), Vec::new()));
+        }
         // A checkout whose city a remote device follows is read too, on show or not, and again
         // when a file is lit anew there; no picture is made of it.
         for dir in self.model.remote_city_dirs() {
@@ -2241,7 +2278,7 @@ impl Workspace {
                     }
                 }
                 // No drawable from a live layer (covered, resized): asked again, not failed.
-                Err(why) if key.live && why.starts_with(crate::city_gpu::NO_DRAWABLE) => {}
+                Err(why) if key.live && why.starts_with(crate::boxes_gpu::NO_DRAWABLE) => {}
                 // The standing picture failed: the place says why, and none of its frames is asked again.
                 Err(why) => drop(drawn.failed.insert(key, why)),
             }
@@ -2722,11 +2759,11 @@ impl Workspace {
                     // Over its repository's name.
                     _ if floor == Floor::Curtain => 0.45,
                     _ if centred => 0.5,
-                    _ if foot > px(0.) => 0.5 + scene::FOOT_LOWER,
-                    _ => 0.5 + scene::LOWER,
+                    _ if foot > px(0.) => 0.5 + space::FOOT_LOWER,
+                    _ => 0.5 + space::LOWER,
                 });
                 let share = |v: Pixels| f32::from(v) / h.max(1.);
-                let (lower, room) = scene::framed(middle, share(head), share(foot));
+                let (lower, room) = space::framed(middle, share(head), share(foot));
                 // Not the roof of the folder it showed before, a file of that name there.
                 let same = place.of.as_ref() == Some(&dir);
                 let open = place.roof.as_ref().filter(|_| same).and_then(roof::Roof::lined);
@@ -3014,12 +3051,12 @@ impl Workspace {
     }
 
     /// The camera a place's picture shows, where it is, and its fit: for the ground under the pointer.
-    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
+    fn city_camera(&self, floor: Floor, at: At) -> Option<(Camera, Bounds<Pixels>, space::Fit)> {
         self.city_camera_of(floor, &self.eased_view(at, self.model.city_view(at)))
     }
 
     /// `city_camera`, seen from `view`.
-    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, scene::Fit)> {
+    fn city_camera_of(&self, floor: Floor, view: &View) -> Option<(Camera, Bounds<Pixels>, space::Fit)> {
         let drawn = self.city_drawn.borrow();
         let place = drawn.places.get(&floor)?;
         let fit = drawn.fitted(place)?.scene.fit?;
@@ -3288,6 +3325,7 @@ impl Workspace {
     /// The button went up: the drag ends where it is. A left click that never moved on a
     /// building asks for its diff (`review`: the core opens it if the file is in the change).
     pub(crate) fn city_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.floor_release(window, cx);
         match self.city_drag.take() {
             Some(drag) if drag.moving => self.city_step(drag.at, CameraStep::Let, window, cx),
             Some(drag) if drag.button == MouseButton::Left => {
@@ -3432,6 +3470,9 @@ impl Workspace {
     /// A pinch at `position`, `nearer` times nearer (the native hook's: GPUI has none), over the
     /// city of this window it is on, not over its hints. The user's alone.
     pub(crate) fn city_pinch(&mut self, position: Point<Pixels>, nearer: f32, window: &Window, cx: &mut Context<Self>) {
+        if self.floor_pinch(position, nearer, window, cx) {
+            return;
+        }
         let id = window.window_handle().window_id();
         let found = {
             let drawn = self.city_drawn.borrow();
@@ -4140,7 +4181,7 @@ fn ground(camera: &Camera, b: Bounds<Pixels>, p: Point<Pixels>) -> Option<[f32; 
 }
 
 /// `p` as shares of `b`, from its top left.
-fn shares(b: Bounds<Pixels>, p: Point<Pixels>) -> [f32; 2] {
+pub(crate) fn shares(b: Bounds<Pixels>, p: Point<Pixels>) -> [f32; 2] {
     let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
     [share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height)]
 }
@@ -4289,7 +4330,7 @@ fn paint(
         // the hints' words are dark.
         let panel = match crate::look::theme().is_light() {
             true => Hsla::from(rgb(theme::BACKGROUND)).opacity(0.5),
-            false => Hsla::from(rgb(crate::city_gpu::on_ground(0))).opacity(0.25),
+            false => Hsla::from(rgb(crate::boxes_gpu::on_ground(0))).opacity(0.25),
         };
         window.paint_quad(fill(hints.dilate(px(HINTS_PAD)), panel).corner_radii(px(theme::RADIUS_MD)));
     }
@@ -6276,7 +6317,7 @@ mod tests {
             synthwave: false,
             rise: 1000,
             view: [0; 7],
-            lower: scene::LOWER.to_bits(),
+            lower: space::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
             moving: false,
@@ -6298,7 +6339,7 @@ mod tests {
         // The one-off stages apart: layout, folder colours, boxes (as `make` does them once).
         let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
         let t = Instant::now();
-        let layout = scene::layout(plan, &[], w as f32 / h as f32, scene::LOWER);
+        let layout = scene::layout(plan, &[], w as f32 / h as f32, space::LOWER);
         let layout_ms = ms(t);
         let t = Instant::now();
         let tints = city_colours::tints(plan, &layout.blocks, &FolderColours::built_in());
@@ -6476,7 +6517,7 @@ mod tests {
                 let v = View::default();
                 bits(&v)
             },
-            lower: scene::LOWER.to_bits(),
+            lower: space::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
             moving: false,
@@ -6500,7 +6541,7 @@ mod tests {
                 .expect("the grid's picture");
         assert_eq!(made.scene.blocks.len(), 1, "its ground alone");
         let picture = gpu.render(&made.scene, 400, 250, 1., true, &[]).expect("drawn");
-        let bg = crate::city_gpu::rgb(crate::look::on_dark::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
+        let bg = crate::boxes_gpu::rgb(crate::look::on_dark::hex(theme::BACKGROUND)).map(|c| (c * 255.).round() as i32);
         let lit = picture.bgra.chunks(4).filter(|p| (i32::from(p[1]) - bg[1]).abs() > 8).count();
         assert!(lit > 1000, "grid lines drawn: {lit} pixels");
     }
@@ -6525,7 +6566,7 @@ mod tests {
             synthwave: false,
             rise: 1000,
             view: [0; 7],
-            lower: scene::LOWER.to_bits(),
+            lower: space::LOWER.to_bits(),
             room: [0; 2],
             folders: Vec::new(),
             moving: false,

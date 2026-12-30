@@ -47,12 +47,15 @@ pub(super) struct Before {
 }
 
 impl Model {
-    /// The panes drawn: the zen one alone, none under the code view, else every one of the tab on show.
+    /// The panes ottospace's window draws: the zen one alone, none under the code view, else every one of the tab
+    /// on show but the one on the rail's display (`stage`).
     pub fn drawn_panes(&self) -> Vec<PaneId> {
         if self.code_here() {
             return Vec::new();
         }
-        self.zen.as_ref().map_or_else(|| self.shown_panes(), |zen| vec![zen.pane])
+        let mut drawn = self.zen.as_ref().map_or_else(|| self.shown_panes(), |zen| vec![zen.pane]);
+        drawn.retain(|pane| Some(*pane) != self.stage());
+        drawn
     }
 
     /// ⌘⇧↵: the focused pane alone, or every pane back.
@@ -128,7 +131,11 @@ impl Model {
         let named = self.mark_input.as_ref().is_some_and(|input| {
             let in_pane = matches!(
                 input,
-                MarkInput::Jump | MarkInput::Address { .. } | MarkInput::Comment { .. } | MarkInput::Design { .. }
+                MarkInput::Jump
+                    | MarkInput::Address { .. }
+                    | MarkInput::Comment { .. }
+                    | MarkInput::Design { .. }
+                    | MarkInput::Packet { .. }
             );
             !in_pane
         });

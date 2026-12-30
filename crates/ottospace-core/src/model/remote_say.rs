@@ -2,7 +2,7 @@
 //! what they were looking at, goes to a router (a small model, no tools); its answer is one
 //! decision. The answer is data: parsed and checked here before anything is filed or sent.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::ask_bar::Trust;
 use super::question::{self, Form};
@@ -33,7 +33,8 @@ pub const MAX_SNOOZE_MINUTES: u32 = 7 * 24 * 60;
 const MAX_CHOICES: usize = 5;
 
 /// What the user was looking at as they spoke, all optional, from the device.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Context {
     pub task: Option<TaskId>,
     pub pane: Option<PaneId>,
@@ -75,7 +76,8 @@ pub(crate) fn task_of(words: &str, context: &Context) -> Decision {
 }
 
 /// The router's one decision, as the device reads it back.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// Read back only as a proposal kept over a restart (`dispatch::Waits`): never one that is stale by then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Decision {
     /// A new task, as the new-task box's ↵ files it.
@@ -90,7 +92,7 @@ pub enum Decision {
         /// The paired worker it runs on, by name (`%name`); none: this Mac.
         machine: Option<String>,
         /// The user asked to file it and not start it yet. Ask's alone.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         later: bool,
     },
     /// An idea to keep in the notes, the user's words as said. Ask's alone.
@@ -107,12 +109,15 @@ pub enum Decision {
     /// task looked at.
     Ask { text: String, tasks: Vec<TaskId> },
     /// A setting of ottospace's, `value` as JSON text. Ask's alone, as the next two.
+    #[serde(skip_deserializing)]
     Setting { key: String, value: String },
     /// Windows on the desktop opened, placed or tiled: `"act":"open","app":"Slack"`.
+    #[serde(skip_deserializing)]
     Windows(super::ask_bar::Intent),
     /// A command of ottospace's own (`ask_here::command`).
     /// `at`: the pane that had the focus as it was asked; one that closes acts on no other.
     /// `changes`: that moment's `changes_root`, for the command that shows them.
+    #[serde(skip_deserializing)]
     Command {
         command: crate::commands::Command,
         at: Option<super::PaneId>,
@@ -360,6 +365,10 @@ fn said(why: Refused) -> &'static str {
     }
 }
 
+/// What the router is told of `config.ts` while its flag is on.
+const OWN_COMMANDS: &str = "a command of the user's own: new_task, its text also asking to add it to ~/.ottospace/config.ts, \
+run `ottospace config check`, and ask the user to turn it on\n";
+
 impl Model {
     /// What the router is told: the words and the note fenced as untrusted data, the context as
     /// facts, and the candidates (open tasks, titles fenced too; repositories; saved agents).
@@ -415,7 +424,7 @@ impl Model {
             rows.reverse();
             input.push_str(&fence("conversation", &rows.join("\n")));
         }
-        // A moved ask's own task is no one's to message: its agent would hide its Send.
+        // A kept ask's own task is no one's to message: its agent would hide its Send.
         let asks = |task: &crate::tasks::Task| self.dispatches.iter().any(|d| d.task == task.id);
         let open = self.task_inbox().into_iter().filter(|(group, task)| *group != Group::Done && !asks(task));
         let row = |(_, task): (Group, &crate::tasks::Task)| {
@@ -438,6 +447,9 @@ impl Model {
             input.push_str(if self.projects.on { "ideas: yes\nto-dos: yes\n" } else { "ideas: no\nto-dos: no\n" });
             input.push_str(&format!("windows of: {}\n", self.ask_windows_said()));
             input.push_str(&self.ask_here_said());
+            if self.features.on(crate::features::Feature::ConfigTs) {
+                input.push_str(OWN_COMMANDS);
+            }
         }
         input
     }
@@ -1801,6 +1813,14 @@ mod tests {
         let tasks: serde_json::Value = serde_json::from_str(tasks.unwrap_or_default()).unwrap_or_default();
         assert_eq!(tasks, serde_json::json!({ "id": 1, "title": "Rebase it", "state": "triaged" }), "{input}");
         assert!(input.contains("repos: app\nagents: Bob\n"), "{input}");
+        // The user's own Ask, with the flag on, is told of config.ts; a device's say is not.
+        let own = |m: &Model, machines| {
+            m.remote_say_input("hi", &Context { machines, ..Context::default() }, ALL, &plain).contains("config.ts")
+        };
+        assert!(own(&m, true) && !own(&m, false));
+        let mut off = model();
+        off.features = off.features.with(crate::features::Feature::ConfigTs, false);
+        assert!(!own(&off, true));
         // A context that names nothing known says nothing of it.
         let stray = Context { task: Some(9), pane: Some(99), repo: Some("web".into()), ..Context::default() };
         assert!(!m.remote_say_input("hi", &stray, ALL, &plain).contains("looking at"));

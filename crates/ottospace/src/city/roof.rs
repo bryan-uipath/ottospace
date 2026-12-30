@@ -1,7 +1,8 @@
 //! A near file's roof is a page of its code, small: its lines as bars in their syntax's colours, an
 //! edit's green and red, drawn in the picture (`Scene::open`); here, its sections' names over them.
 use super::*;
-use crate::city_gpu::{PAGE, on_ground};
+use crate::boxes_gpu::on_ground;
+use crate::city_gpu::PAGE;
 use ottospace_core::model::city::Hunk;
 use ottospace_core::{
     diff::Sign,

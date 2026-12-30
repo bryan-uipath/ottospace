@@ -47,6 +47,10 @@ pub enum Item {
     ProjectsAdd(Add),
     /// An app pane's ⋯: the slot dialog, to keep this place for its app's windows.
     SlotKeep,
+    /// A pane goes to the side rail's display, or comes back (`Act::Move`).
+    Stage {
+        back: bool,
+    },
     /// A slot's ⋯: the dialog on its rule; the windows passed over offered again (while there
     /// are any); its window given back (while filled); or Clear slot.
     SlotEdit,
@@ -107,6 +111,8 @@ pub enum Item {
     /// A Projects row: its file or folder into the notes' archive; or moved to the Trash, after a question.
     Archive,
     DeleteNote,
+    /// An app's ⋯, the user's own: moved to the Trash, after a question.
+    DeleteApplet,
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -184,9 +190,8 @@ pub enum Item {
     Terminal,
     /// The user's editor on a machine, by its provider's command.
     Editor,
-    /// Let its agents do anything there, or ask again: its row confirms.
-    FullAccess,
-    AskFirst,
+    /// What a runner may do there unasked: its row asks which.
+    Access(crate::runner::RunnerId),
     /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
     /// row at its place closes the menu).
     Start(u16, u64),
@@ -197,6 +202,11 @@ pub enum Item {
 
 /// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
 pub(crate) const PRIORITIES: std::ops::RangeInclusive<u8> = 1..=5;
+
+/// The levels a task's menu offers: `PRIORITIES`, and its own past them (`p9` when filed).
+fn priority_items(own: u8) -> impl Iterator<Item = Item> {
+    PRIORITIES.chain((own > *PRIORITIES.end()).then_some(own)).map(Item::Priority)
+}
 
 /// How long Snooze's menu snoozes a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,8 +246,7 @@ impl Item {
             Item::Desktop => "desktop",
             Item::Terminal => "terminal",
             Item::Editor => "editor",
-            Item::FullAccess => "full_access",
-            Item::AskFirst => "ask_first",
+            Item::Access(_) => "access",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
@@ -248,6 +257,8 @@ impl Item {
             Item::ProjectsAdd(Add::Todo) => "new_todo",
             Item::ProjectsAdd(Add::Folder) => "notes_folder",
             Item::SlotKeep => "slot_keep",
+            Item::Stage { back: false } => "to_display_two",
+            Item::Stage { back: true } => "from_display_two",
             Item::SlotEdit => "slot_edit",
             Item::SlotLookAgain => "slot_look_again",
             Item::SlotGiveBack => "slot_give_back",
@@ -279,6 +290,7 @@ impl Item {
             Item::Promote => "promote",
             Item::Archive => "archive",
             Item::DeleteNote => "delete_note",
+            Item::DeleteApplet => "delete_app",
             Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
@@ -336,8 +348,8 @@ impl Item {
             Item::Desktop => "Open desktop",
             Item::Terminal => "Open terminal",
             Item::Editor => "Open editor",
-            Item::FullAccess => "Full access…",
-            Item::AskFirst => "Ask before acts…",
+            Item::Access(crate::runner::RunnerId::Claude) => "Claude's access…",
+            Item::Access(crate::runner::RunnerId::Codex) => "Codex's access…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
@@ -348,6 +360,8 @@ impl Item {
             Item::ProjectsAdd(Add::Todo) => "New to-do",
             Item::ProjectsAdd(Add::Folder) => "Change notes folder…",
             Item::SlotKeep => "Create slot…",
+            Item::Stage { back: false } => "Move to display two",
+            Item::Stage { back: true } => "Bring back from display two",
             Item::SlotEdit => "Edit slot…",
             Item::SlotLookAgain => "Offer again",
             Item::SlotGiveBack => "Give back the window",
@@ -379,6 +393,7 @@ impl Item {
             Item::Promote => "Promote to project…",
             Item::Archive => "Archive",
             Item::DeleteNote => "Delete…",
+            Item::DeleteApplet => "Delete app…",
             Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
@@ -477,6 +492,8 @@ pub enum MenuOf {
     Task(crate::tasks::TaskId),
     /// That menu's Set project.
     HeadProject(crate::tasks::TaskId),
+    /// That header's `P3 ▾`: the task's priorities alone.
+    HeadPriority(crate::tasks::TaskId),
     /// A project's priorities, chosen from its row's Priority…, by its path.
     ProjectPriority(String),
     /// The status bar's ☕.
@@ -615,10 +632,11 @@ impl Model {
             }
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
+            // A repository's is a file of its checkout: git's to remove.
+            MenuOf::Row(ListRow::Applet(id)) if self.applets.owns(id) => &[Item::Discuss, Item::DeleteApplet],
             MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if let Some(task) = self.tasks.get(*id) => {
-                let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
-                let levels = PRIORITIES.chain(own).map(Item::Priority);
+                let levels = priority_items(task.priority);
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
                 return (self.waits_to_start(*id).then_some(Item::StartNow).into_iter())
                     .chain(self.starters(*id).into_iter().map(|w| Item::StartOn(w.id)))
@@ -630,7 +648,12 @@ impl Model {
                     .chain(self.move_items(*id))
                     .chain(self.cancels(*id).then_some(Item::CancelTask))
                     .chain(self.can_stop(*id).then_some(Item::StopAgent))
+                    // The conversation's own ⋯: its pane, to the second display and back.
+                    .chain(matches!(of, MenuOf::Task(_)).then(|| self.stage_talk(*id)).flatten())
                     .collect();
+            }
+            MenuOf::HeadPriority(id) => {
+                return self.tasks.get(*id).into_iter().flat_map(|task| priority_items(task.priority)).collect();
             }
             // None first, then each.
             MenuOf::TaskProject(_) | MenuOf::HeadProject(_) => {
@@ -658,10 +681,12 @@ impl Model {
                 if worker.is_some_and(|w| self.hosts.asked == Some(Ask::Remove(w))) {
                     return Vec::new();
                 }
+                let access = |r| Some((Item::Access(r), Ask::Levels(id.clone(), r)));
+                let [claude, codex] = crate::runner::RunnerId::ALL.map(access);
                 let acts = [
                     worker.map(|_| (Item::SetUpAgain, Ask::Connect(id.clone()))),
-                    Some((Item::FullAccess, Ask::Access(id.clone(), true))),
-                    Some((Item::AskFirst, Ask::Access(id.clone(), false))),
+                    claude,
+                    codex,
                     worker.map(|w| (Item::RemoveMachine, Ask::Remove(w))),
                     Some((Item::DeleteMachine, Ask::Delete(id.clone()))),
                 ];
@@ -782,7 +807,12 @@ impl Model {
                 None => &[],
             },
         };
-        items.to_vec()
+        let mut items = items.to_vec();
+        // To the second display and back.
+        if let MenuOf::Pane(id) = of {
+            items.extend(self.stage_item(*id));
+        }
+        items
     }
 
     /// A slot's menu: Edit slot…, Offer again (while it passed over any), Give back the window
@@ -996,7 +1026,7 @@ impl Model {
         let there = match of {
             MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => self.task_listed(*id),
             MenuOf::Row(row) => self.list_rows().contains(row),
-            MenuOf::Task(id) | MenuOf::HeadProject(id) => {
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
                 self.talk.as_ref().is_some_and(|talk| talk.open && self.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => {
@@ -1038,7 +1068,7 @@ impl Model {
             | MenuOf::ReviewOthers(At::Pane(id)) => self.shown_panes().contains(id) && self.review(*id).is_some(),
             MenuOf::ReviewBase(_) | MenuOf::ReviewStack(..) | MenuOf::ReviewOthers(_) => false,
             // On the tab on show.
-            MenuOf::Pane(id) => self.layout.as_ref().is_some_and(|layout| layout.leaves().contains(id)),
+            MenuOf::Pane(id) => self.on_show(*id),
             // A row of an explorer on show; a file pane's title on show.
             MenuOf::Explorer(pane, _) | MenuOf::Title(pane) | MenuOf::Crumb(pane, _) => {
                 self.shown_panes().contains(pane)
@@ -1151,9 +1181,10 @@ impl Model {
     /// The task a menu is of: its row's, or its conversation's.
     fn menu_task(row: &MenuOf) -> Option<crate::tasks::TaskId> {
         match row {
-            MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) | MenuOf::Model(crate::talk::Subject::Task(id)) => {
-                Some(*id)
-            }
+            MenuOf::Row(ListRow::Task(id))
+            | MenuOf::Task(id)
+            | MenuOf::HeadPriority(id)
+            | MenuOf::Model(crate::talk::Subject::Task(id)) => Some(*id),
             _ => None,
         }
     }
@@ -1274,7 +1305,7 @@ impl Model {
             }
             (MenuOf::Host(id), _) => {
                 let ask = match item {
-                    Item::FullAccess | Item::AskFirst => Ask::Access(id.clone(), *item == Item::FullAccess),
+                    Item::Access(runner) => Ask::Levels(id.clone(), *runner),
                     Item::SetUpAgain => Ask::Connect(id.clone()),
                     Item::RemoveMachine => Ask::Remove(self.host_worker(id)?.id),
                     _ => Ask::Delete(id.clone()),
@@ -1306,6 +1337,10 @@ impl Model {
             // Keep and Edit stand for the dialog: the shell reads the app's windows for its look.
             (MenuOf::Pane(pane), Item::SlotKeep | Item::SlotEdit) => {
                 return Some(Action::SlotDialogOpen { pane: *pane, look: crate::slot::Look::default() });
+            }
+            (MenuOf::Pane(pane), Item::Stage { .. }) => return Some(crate::model::stage::toggled(*pane)),
+            (MenuOf::Task(id), Item::Stage { .. }) => {
+                return self.talk_pane(&crate::talk::Subject::Task(*id)).map(crate::model::stage::toggled);
             }
             (MenuOf::Pane(pane), Item::SlotClear) => return Some(Action::SlotClear { pane: *pane }),
             (MenuOf::Pane(pane), Item::SlotLookAgain) => return Some(Action::SlotLookAgain { pane: *pane }),
@@ -1347,7 +1382,10 @@ impl Model {
                 return Some(Action::CloseTab { index });
             }
             // Moved, or asked about, as the menu closes (`note_put_away`).
-            (_, Item::NoteSet(_) | Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote)
+            (
+                _,
+                Item::NoteSet(_) | Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote | Item::DeleteApplet,
+            )
             | (MenuOf::ProjectPriority(_), Item::Priority(_)) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
             // the question is asked as the menu closes (`routine_delete_ask`). Neither waits.
@@ -1371,6 +1409,7 @@ impl Model {
                 MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_),
                 Item::Priority(_) | Item::StartNow | Item::StartOn(_),
             )
+            | (MenuOf::HeadPriority(_), Item::Priority(_))
             | (MenuOf::TaskProject(_) | MenuOf::HeadProject(_), Item::Project(..))
             | (MenuOf::Start(..), Item::Start(..)) => {
                 return Some(Action::RowMenuClose);
@@ -1413,6 +1452,11 @@ impl Model {
         {
             return self.routine_delete_ask(name.clone(), effects);
         }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Applet(id)), selected, items, .. }) = &menu
+            && let Some(Item::DeleteApplet) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.applet_delete_ask(id.clone(), effects);
+        }
         if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
             && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row
             && let Some(item) = index.or(*selected).and_then(|at| items.get(at)).filter(|i| **i != Item::NotePriority)
@@ -1443,10 +1487,11 @@ impl Model {
         {
             return Self::menu_task(row).into_iter().for_each(|id| self.new_brief(id, effects));
         }
-        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
+        if let Some(RowMenu { row, selected, items, .. }) = &menu
+            && let Some(id) = Self::menu_task(row)
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
-            return self.tasks.set_priority(*id, *level);
+            return self.tasks.set_priority(id, *level);
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
             && let Some(Item::StartNow) = index.or(*selected).and_then(|at| items.get(at))
@@ -1573,6 +1618,7 @@ impl Model {
             | Action::HostVars { .. }
             | Action::MachineNewTask { .. }) => self.worker_act(action, effects),
             Action::PageOpen { page } => self.page_open(page, effects),
+            Action::SideRail(act) => self.side_rail_act(act, effects),
             // A past notice's words, whole.
             Action::CopyPath { path } => effects.push(crate::model::Effect::Clip { text: path }),
             _ => {}
@@ -1926,6 +1972,25 @@ mod tests {
         m.update(open(ListRow::Task(1).into(), false));
         let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
         assert_eq!(items.last().map(|item| m.menu_label(*item)).as_deref(), Some("✓ P9"));
+    }
+
+    /// The header's `P3 ▾`: the levels alone, only while its conversation shows.
+    #[test]
+    fn a_conversations_header_sets_its_priority() {
+        let mut m = Model::default();
+        let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::Triaged);
+        m.update(Action::TaskAdd { title: "Fix login".into(), priority: 3, state, tab: None, assign });
+        let head = || Action::RowMenu { row: MenuOf::HeadPriority(1), dots: None, keys: false };
+        m.update(head());
+        assert!(m.row_menu().is_none(), "no header shows");
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(head());
+        let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["P1 · urgent", "P2", "✓ P3 · default", "P4", "P5"]);
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert!(m.row_menu().is_none());
+        assert_eq!(m.tasks.get(1).map(|task| task.priority), Some(1));
     }
 
     /// Set project…: offered once there is a project; its menu checks the task's own.

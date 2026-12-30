@@ -14,12 +14,15 @@ use crate::marks::MarkInput;
 /// Why a client's step that would take the keyboard to a hidden app waits.
 pub const IN_CODE: &str = "the user is reading the code view";
 
+/// Why another's Review Changes is refused where it opens the code view.
+pub const USERS_ALONE: &str = "only the user opens the code view";
+
 /// The top row's Code button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CodeButton {
     /// The code view is open: here, or on the rail's display.
     pub on: bool,
-    /// The lines of the workspace's change, once read.
+    /// The lines of the workspace's change, once read; none for a task on a machine: its change is there.
     pub lines: Option<(u32, u32)>,
 }
 
@@ -59,10 +62,45 @@ impl Model {
         if !self.features.on(Feature::SideRail) {
             return None;
         }
-        let change = self.own_folder(At::Rail).and_then(|root| self.changes.get(root));
+        // A task on a machine, the `workers` flag on or off: the checkout here is not what its agent changes.
+        let there = self.space().task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some());
+        let change = self.own_folder(At::Rail).filter(|_| !there).and_then(|root| self.changes.get(root));
         let files = change.map_or(&[][..], |change| &change.lit);
         let lines = (files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());
         Some(CodeButton { on: self.code_open(), lines: Some(lines).filter(|lines| *lines != (0, 0)) })
+    }
+
+    /// Review Changes opens the code view, not a review list.
+    pub fn reviews_in_code(&self) -> bool {
+        self.features.on(Feature::SideRail)
+    }
+
+    /// The code view is what the user sees: over the apps on the rail's display, or here.
+    pub fn code_seen(&self) -> bool {
+        self.side_rail_code_seen() || self.code_here()
+    }
+
+    /// The code view, on the whole change of the checkout at `root`, its files with the keyboard: opened, never
+    /// closed. The user's alone.
+    pub(super) fn code_show(&mut self, root: String, effects: &mut Vec<Effect>) {
+        if !self.by_user {
+            return;
+        }
+        if !self.code_seen() {
+            self.side_rail_act(Act::Code, effects);
+        }
+        // Not opened: a capture is under way.
+        if !self.code_open() {
+            return;
+        }
+        // A new task being written over it would keep the keyboard.
+        if self.code_here() && self.compose.is_some() {
+            self.put_compose_aside();
+        }
+        self.rail_show(root);
+        self.rail_commit_pick(None, effects);
+        self.rail_rows_start();
+        effects.push(Effect::CodeKeys);
     }
 
     /// Turns the workspace on show over to its code, or back.
@@ -95,6 +133,35 @@ impl Model {
             self.rail_rows_end();
         }
         self.side_rail.here.retain(|of| *of != space);
+    }
+
+    /// Something its diff led to opens among the panes, with the keyboard: they are back, or their window has it.
+    pub(super) fn code_leave(&mut self, effects: &mut Vec<Effect>) {
+        if self.code_here() {
+            return self.code_back();
+        }
+        self.rail_keys_told(false, effects);
+        self.code_keys(effects);
+        if self.compose.is_some() {
+            self.put_compose_aside();
+        }
+        effects.push(Effect::PanesKeys);
+    }
+
+    /// The code view again, its diff with the keyboard. False: that is of another checkout than its files are.
+    pub(super) fn code_return(&mut self, effects: &mut Vec<Effect>) -> bool {
+        let root = self.side_rail.reading.open.as_ref().map(|open| open.root.as_str());
+        if root.is_none() || root != self.empty_folder(At::Rail) {
+            return false;
+        }
+        if !self.code_seen() {
+            self.side_rail_act(Act::Code, effects);
+        }
+        if self.code_open() {
+            self.rail_rows_end();
+            effects.push(Effect::CodeKeys);
+        }
+        true
     }
 
     /// The keyboard to the code view: from a live app, a list, a conversation.
@@ -219,6 +286,10 @@ mod tests {
     }
 
     fn listed(m: &mut Model) {
+        lists(m, ["src/a.rs", "src/b.rs"]);
+    }
+
+    fn lists(m: &mut Model, files: [&str; 2]) {
         let file = |path: &str| File {
             path: path.into(),
             from: None,
@@ -228,9 +299,10 @@ mod tests {
             commits: 0,
             seen: "1".into(),
             binary: false,
+            kept: false,
         };
         let asked = m.changes_asked().iter().find(|(of, ..)| *of == APP).map(|(_, bases, _)| bases.to_vec()).unwrap();
-        let files = Some(vec![file("src/a.rs"), file("src/b.rs")]);
+        let files = Some(files.map(file).to_vec());
         let read =
             Action::ReviewListed { root: APP.into(), asked, base: Some("main".into()), files, cut: false, head: None };
         m.update(read.sent_by(Origin::System));
@@ -252,6 +324,106 @@ mod tests {
         flip(&mut m);
         assert_eq!((m.code_here(), m.drawn_panes(), m.focused), (false, vec![pane], Some(pane)));
         assert_eq!((m.mode(), &m.layout), (Mode::Normal, &layout));
+    }
+
+    /// Its repository's checkout here has a change of its own, never counted as the task's.
+    #[test]
+    fn a_task_on_a_machine_counts_no_lines_of_this_macs_checkout() {
+        let (mut m, _) = laptop();
+        let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);
+        m.tasks.get_mut(id).unwrap().repo = Some(APP.into());
+        m.tabs[m.active].space = Owner::Task { id };
+        assert_eq!(m.code_button().unwrap().lines, Some((6, 2)), "a task here");
+        m.tasks.set_machine(id, Some(crate::workers::WorkerId(9)));
+        assert_eq!(m.code_button(), Some(CodeButton { on: false, lines: None }));
+        let off = m.features.clone().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(m.code_button(), Some(CodeButton { on: false, lines: None }), "the flag off");
+    }
+
+    fn code_has_keys(m: &mut Model, on: bool) {
+        m.update(Action::SideRail(Act::Review(Step::Keys { on })).sent_by(Origin::System));
+    }
+
+    /// F12 in the code view's diff of `src/a.ts`, on one display or two, with `main` done in ottospace's window first;
+    /// and the server's answer to come: in `src/b.ts`.
+    fn asked(second: bool, main: impl FnOnce(&mut Model)) -> (Model, Action) {
+        use crate::model::language::{Place, Spot, Step as Asks};
+        use crate::viewer::Read;
+        let (mut m, _) = laptop();
+        let servers = r#"{"typescript":"/ts7/tsc"}"#;
+        let set = format!(r#"{{"editor":{{"language_servers":{servers}}},"language_repos":["{APP}"]}}"#);
+        m.update(Action::SettingsRead { text: set, written: false }.sent_by(Origin::System));
+        let all = [display("built-in", 0.), display("desk", 1512.)];
+        displays(&mut m, &all[..1 + usize::from(second)]);
+        lists(&mut m, ["src/a.ts", "src/b.ts"]);
+        main(&mut m);
+        flip(&mut m);
+        read(&mut m, "src/a.ts");
+        code_has_keys(&mut m, true);
+        let system = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::System));
+        let (hunks, ends, folds, moved) = (vec![1], vec![1], vec![], vec![]);
+        let rows = Read::Diff { rows: 2, hunks, ends, added: 1, removed: 0, cut: false, gone: false, folds, moved };
+        let of = m.rail_reads().unwrap();
+        system(&mut m, Action::SideRail(Act::Read { of, read: rows }));
+        let (path, text) = (format!("{APP}/src/a.ts"), "let a\nlet b\n".to_string());
+        let rows = text.trim_end().into();
+        let shown =
+            Action::ViewerText { pane: RAIL, path: path.clone(), file: path.clone().into(), text: rows, stamp: None };
+        system(&mut m, shown);
+        let place = Some(Place { repo: APP.into(), checkout: APP.into() });
+        system(&mut m, Action::Language(Asks::Placed { file: path.clone(), place }));
+        assert_eq!(m.keyboard_viewer(), Some(RAIL));
+        let effects = user(&mut m, Action::ViewerKey { key: "f12".into() });
+        let read = effects.iter().find_map(|e| match e {
+            Effect::LanguageRead { read, row: Some(_), .. } => Some(*read),
+            _ => None,
+        });
+        let now = Asks::Read { read: read.unwrap(), file: path, text: Some(text), line: Some(1) };
+        let ask = system(&mut m, Action::Language(now)).iter().find_map(|e| match e {
+            Effect::LanguageAsk { ask, .. } => Some(*ask),
+            _ => None,
+        });
+        let spot = Spot { file: format!("{APP}/src/b.ts"), line: 0, column: 4, utf16: true };
+        (m, Action::Language(Asks::Found { ask: ask.unwrap(), said: Ok(Some(spot)) }))
+    }
+
+    #[test]
+    fn a_definition_asked_in_its_diff_opens_among_the_panes_and_comes_back_to_it() {
+        type Main = fn(&mut Model);
+        let zen: Main = |m| drop(user(m, Action::Zen));
+        let chat: Main = |m| {
+            let task = crate::talk::Subject::Task(1);
+            (m.talk, m.agents) = (Some(crate::talk::Talk { task: task.clone(), open: true, keys: true }), vec![task]);
+        };
+        let list: Main = |m| {
+            (0..2).for_each(|_| drop(user(m, Action::FocusDir { dir: Dir::Left })));
+            assert_eq!(m.mode(), Mode::List);
+        };
+        let compose: Main = |m| drop(user(m, Action::ComposeEnter));
+        let home: Main = |m| drop(user(m, Action::SpaceSelect { index: 0 }));
+        let all = [("", false, (|_| ()) as Main), ("", true, |_| ()), ("home", false, home), ("home", true, home)];
+        let more = [("zen", true, zen), ("chat", true, chat), ("list", true, list), ("compose", true, compose)];
+        for (what, second, main) in all.into_iter().chain(more) {
+            let (mut m, found) = asked(second, main);
+            let terminals = |m: &Model| {
+                let drawn = m.drawn_panes().into_iter();
+                drawn.filter(|id| m.pane(*id).unwrap().kind == Kind::Terminal).count()
+            };
+            let effects = m.update(found.sent_by(Origin::System));
+            let to = m.focused.unwrap();
+            let at = (m.code_here(), m.code_open(), m.keyboard_viewer());
+            assert_eq!(at, (false, second, Some(to)), "{what} {second}: {:?}", m.mode());
+            assert_eq!(effects.contains(&Effect::PanesKeys), second);
+            assert!(m.drawn_panes().contains(&to) && m.language_back(), "{what}");
+            assert!(what == "zen" || terminals(&m) > 0, "{what}: none is covered");
+            assert_eq!(m.pane(to).unwrap().kind, Kind::File { path: format!("{APP}/src/b.ts") });
+            let effects = user(&mut m, Action::Language(crate::model::language::Step::Back));
+            assert!(effects.contains(&Effect::CodeKeys), "{what}");
+            code_has_keys(&mut m, true);
+            assert_eq!((m.code_here(), m.keyboard_viewer()), (!second, Some(RAIL)), "{what}");
+            assert_eq!(m.rail_diff().map(|(path, _)| path), Some("src/a.ts"));
+        }
     }
 
     #[test]
@@ -443,5 +615,61 @@ mod tests {
         let off = m.features.clone().with(Feature::SideRail, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!(m.code_button(), None);
+    }
+
+    /// Review Changes, of the workspace's checkout and another: the code view, never closed by it, no review list.
+    #[test]
+    fn review_changes_opens_the_code_view() {
+        const OTHER: &str = "/code/other";
+        let review = |root: Option<&str>| Action::ReviewOpen { root: root.map(String::from) };
+        let (mut m, _) = laptop();
+        let panes = m.panes.len();
+        assert_eq!(m.refusal(&review(None), Origin::Socket), Some(USERS_ALONE));
+        for origin in [Origin::Socket, Origin::System] {
+            m.update(review(None).sent_by(origin));
+            assert!(!m.code_open(), "the user's alone");
+        }
+        for (root, shows) in [(None, APP), (None, APP), (Some(OTHER), OTHER), (None, OTHER), (Some(APP), APP)] {
+            assert!(user(&mut m, review(root)).contains(&Effect::CodeKeys));
+            assert_eq!(
+                (m.code_here(), m.empty_folder(At::Rail), m.panes.len()),
+                (true, Some(shows), panes),
+                "{root:?}"
+            );
+        }
+        assert!(m.rail_rows_came(), "its files have the keyboard");
+        // Off: the list, as before.
+        flip(&mut m);
+        let off = m.features.clone().with(Feature::SideRail, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        user(&mut m, review(None));
+        assert!(m.panes.iter().any(|pane| pane.kind == Kind::Review { root: APP.into() }));
+    }
+
+    /// A new task being written is put aside, its line kept: the files have the keyboard.
+    #[test]
+    fn review_changes_puts_a_new_task_aside() {
+        let (mut m, _) = laptop();
+        user(&mut m, Action::OpenCompose { text: String::new() });
+        user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::Insert("fix it".into()) });
+        user(&mut m, Action::ReviewOpen { root: Some(APP.into()) });
+        assert!(m.code_here() && m.compose.is_none() && m.rail_rows_keys());
+        user(&mut m, Action::OpenCompose { text: String::new() });
+        assert_eq!(m.compose.as_ref().map(|line| line.text()), Some("fix it"));
+    }
+
+    /// With a second display: the workspace's checkout, not another picked there; nowhere, nothing is taken.
+    #[test]
+    fn review_changes_on_a_second_display_is_the_workspaces() {
+        let (mut m, _) = laptop();
+        displays(&mut m, &[display("built-in", 0.), display("b", 1512.)]);
+        user(&mut m, Action::ReviewOpen { root: Some("/code/other".into()) });
+        assert_eq!((m.code_here(), m.code_seen(), m.empty_folder(At::Rail)), (false, true, Some("/code/other")));
+        user(&mut m, Action::ReviewOpen { root: None });
+        assert_eq!(m.empty_folder(At::Rail), Some(APP));
+        let home = m.tabs.iter().position(|tab| tab.id == crate::model::HOME_TAB).unwrap();
+        user(&mut m, Action::SelectTab { index: home });
+        let said = user(&mut m, Action::ReviewOpen { root: None });
+        assert!(matches!(said[..], [Effect::Notice { .. }]), "{said:?}");
     }
 }

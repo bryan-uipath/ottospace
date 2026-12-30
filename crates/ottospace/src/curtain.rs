@@ -101,8 +101,9 @@ pub struct Answers {
     told_lost: Option<Instant>,
     /// Times brought back in front (`counts.curtain_fronts`); a test run brings none.
     pub fronts: u64,
-    /// What the windows last drew: the counts and prompt, which has them, the blur, and the rest.
-    drawn: Option<(String, bool, Vec<bool>, bool, Shows)>,
+    /// What the windows last drew: the counts and prompt, which has them, the blur, the rest, and whether what
+    /// is behind draws on (`Model::keeps_behind`).
+    drawn: Option<(String, bool, Vec<bool>, bool, Shows, bool)>,
     /// What the window's own curtain last drew besides the counts and prompt.
     shown: Option<Shows>,
     /// The windows last wanted over the displays: a lift fades them.
@@ -328,7 +329,8 @@ impl Workspace {
         let curtain = self.model.curtain.filter(|_| !want.is_empty());
         let drawn = curtain.map(|c| {
             let prompts = want.iter().map(|cover| cover.prompt).collect();
-            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), self.curtain_shows(&c))
+            let (shows, behind) = (self.curtain_shows(&c), self.model.keeps_behind());
+            (self.model.agents().text(false), c.prompt(now_ms()), prompts, blurred(), shows, behind)
         });
         let redraw = drawn != self.curtain.drawn;
         self.curtain.drawn = drawn;
@@ -374,7 +376,8 @@ impl Workspace {
         };
         // Fading in as drawn: the whole window, its blur too.
         let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
-        cover_alpha(window, veil, false);
+        let most = if self.model.keeps_behind() { ottospace_mac::window::LETS_BEHIND_DRAW as f32 } else { 1. };
+        cover_alpha(window, veil.min(most), false);
         let moved =
             cx.listener(move |ws, e: &gpui::MouseMoveEvent, window, cx| ws.curtain_moved(Some(at), e, window, cx));
         let base = div().size_full().on_any_mouse_down(cx.listener(stirred)).on_mouse_move(moved);

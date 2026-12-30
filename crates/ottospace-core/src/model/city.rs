@@ -14,7 +14,7 @@ use crate::model::rail_review::Page;
 use crate::model::spaces::Owner;
 use crate::model::{Action, Effect, Model, Origin};
 use crate::runner::{RunnerId, Support};
-use crate::scene::View;
+use crate::space::View;
 use crate::talk::{self, Subject};
 use crate::tasks::{Caller, TaskId};
 use crate::transcript::{Event, Transcript};
@@ -383,10 +383,10 @@ struct Tour {
     stop: Option<Stop>,
 }
 
-/// The stop of review list `list`'s tour the user went to, `n` from 0.
+/// The stop of a review's tour the user went to, `n` from 0.
 #[derive(Clone, Debug, PartialEq)]
 struct Stop {
-    list: PaneId,
+    of: super::tour::Of,
     n: usize,
     /// The shell answered (`CameraStep::Stop`).
     framed: bool,
@@ -1171,7 +1171,7 @@ impl Model {
     /// The stop of a review's tour marked in the city at `at`: its number, from 1, and its file.
     pub fn city_stop(&self, at: At) -> Option<(usize, &str)> {
         let stop = self.tour_on(at)?.stop.as_ref()?;
-        let tour = &self.reviews.get(&stop.list)?.tour;
+        let tour = self.tour_at(&stop.of)?;
         // A client's step moves no camera: its stop is not the one marked.
         (tour.at == Some(stop.n)).then_some((stop.n + 1, &tour.stops.get(stop.n)?.file))
     }
@@ -1209,7 +1209,7 @@ impl Model {
             }
         };
         let Some((tab, dir)) = self.tab_at(at).zip(self.camera_of(at)) else { return };
-        let stop = Some(Stop { list, n, framed: false });
+        let stop = self.tour_of(list).map(|of| Stop { of, n, framed: false });
         self.cameras.tour = Some(Tour { at, tab, dir, from, trail: Vec::new(), stop });
     }
 
@@ -1229,7 +1229,7 @@ impl Model {
     /// After every step: a review's tour that ended, however it did, gives the camera back.
     pub(super) fn settle_city_stop(&mut self, effects: &mut Vec<Effect>) {
         let Some(Tour { at, tab, stop: Some(stop), .. }) = &self.cameras.tour else { return };
-        let on = self.reviews.get(&stop.list).is_some_and(|review| review.tour.at.is_some());
+        let on = self.tour_at(&stop.of).is_some_and(|tour| tour.at.is_some());
         let there = *at == At::Rail || self.tab_at(*at) == Some(*tab);
         if !on || !there {
             self.city_tour_back(effects);
@@ -1238,26 +1238,28 @@ impl Model {
 
     /// The user took the camera at `at` from a tour. A review's follows no more until started again.
     fn city_tour_left(&mut self, at: At) {
-        let along = |tour: &Tour| tour.stop.as_ref().map(|stop| stop.list);
-        let lists: Vec<PaneId> = if self.tour_on(at).is_some() {
+        let along = |tour: &Tour| tour.stop.as_ref().map(|stop| stop.of.clone());
+        let left: Vec<super::tour::Of> = if self.tour_on(at).is_some() {
             self.cameras.tour.take().as_ref().and_then(along).into_iter().collect()
         } else {
             // One no city goes along with yet (opened since its last step) leaves this one be too.
             let elsewhere = self.cameras.tour.as_ref().and_then(along);
             let of = |id: &PaneId| matches!(self.pane(*id).map(|p| &p.kind), Some(crate::Kind::Review { root }) if self.empty_folder(at) == Some(root));
-            self.reviews.keys().copied().filter(|id| Some(*id) != elsewhere && of(id)).collect()
+            let lists = self.reviews.keys().copied().filter(of).map(super::tour::Of::List);
+            lists.chain(self.code_tour_at(at)).filter(|of| Some(of) != elsewhere.as_ref()).collect()
         };
-        for list in lists {
-            if let Some(review) = self.reviews.get_mut(&list) {
-                review.tour.city_left = review.tour.at.is_some();
+        for of in left {
+            if let Some(tour) = self.tour_at_mut(&of) {
+                tour.city_left = tour.at.is_some();
             }
         }
     }
 
     /// A step not the user's went to another stop of `list`: no camera goes for the one they were at.
     pub(super) fn city_stop_missed(&mut self, list: PaneId) {
+        let of = self.tour_of(list);
         let stop = self.cameras.tour.as_mut().and_then(|tour| tour.stop.as_mut());
-        if let Some(stop) = stop.filter(|stop| stop.list == list) {
+        if let Some(stop) = stop.filter(|stop| Some(&stop.of) == of.as_ref()) {
             stop.framed = true;
         }
     }
@@ -1336,9 +1338,9 @@ impl Model {
                 if let Some(Grab { place, from, folder_was, tour }) = self.cameras.grab.take() {
                     // Its city goes along again (ended meanwhile, `settle_city_stop` gives it back).
                     if let Some(tour) = tour.filter(|_| self.cameras.tour.is_none()) {
-                        let list = tour.stop.as_ref().map(|stop| stop.list);
-                        if let Some(review) = list.and_then(|list| self.reviews.get_mut(&list)) {
-                            review.tour.city_left = false;
+                        let of = tour.stop.as_ref().map(|stop| stop.of.clone());
+                        if let Some(tour) = of.and_then(|of| self.tour_at_mut(&of)) {
+                            tour.city_left = false;
                         }
                         self.cameras.tour = Some(tour);
                     }
@@ -1707,7 +1709,7 @@ mod tests {
     use crate::layout::Axis;
     use crate::model::{Action, Effect, Kind, Origin};
     use crate::repos::{Repo, Worktree};
-    use crate::scene::View;
+    use crate::space::View;
     use crate::transcript::{Event, Outcome, Text};
 
     /// A task started in the listed checkout `/code/app`, its workspace on show.
@@ -3356,9 +3358,9 @@ src/main.rs:9:loop
         };
         assert_eq!(step(&mut m, CameraStep::Orbit { yaw: 30., pitch: 0. }, Origin::Socket), Some(View::default()));
         let turned = step(&mut m, CameraStep::Orbit { yaw: 30., pitch: 90. }, Origin::User).unwrap();
-        assert_eq!((turned.yaw, turned.pitch), (View::default().yaw + 30., crate::scene::PITCH_RANGE.1));
+        assert_eq!((turned.yaw, turned.pitch), (View::default().yaw + 30., crate::space::PITCH_RANGE.1));
         let near = step(&mut m, CameraStep::Zoom { factor: 0.001, about: [0.; 3] }, Origin::User).unwrap();
-        assert_eq!(near.zoom, crate::scene::ZOOM_RANGE.0);
+        assert_eq!(near.zoom, crate::space::ZOOM_RANGE.0);
         let moved =
             step(&mut m, CameraStep::Pan { dx: 5., dz: f32::NAN, up: f32::INFINITY, lower: f32::NAN }, Origin::User)
                 .unwrap();
@@ -3875,7 +3877,7 @@ src/main.rs:9:loop
         let go = |m: &mut Model, step| drop(m.update(Action::CityCamera { at, step }));
         go(&mut m, CameraStep::Grab);
         go(&mut m, CameraStep::Orbit { yaw: 40., pitch: -5. });
-        go(&mut m, CameraStep::Pan { dx: 0.2, dz: 0.1, up: 0.1, lower: crate::scene::LOWER });
+        go(&mut m, CameraStep::Pan { dx: 0.2, dz: 0.1, up: 0.1, lower: crate::space::LOWER });
         assert!(m.camera_grabbed());
         go(&mut m, CameraStep::Cancel);
         assert_eq!((m.city_view(at), m.camera_grabbed()), (View::default(), false));
@@ -3909,6 +3911,7 @@ src/main.rs:9:loop
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let files = vec![
             file("src/a.rs", Status::Modified),
@@ -3945,7 +3948,7 @@ src/main.rs:9:loop
         ];
         assert_eq!(city, Some((all, None)));
         // A review list of the checkout beside the city: its cursor is the beam.
-        m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
+        m.open_review_list("/code/app");
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
         let empty = m.empty_places()[0];
         assert_eq!(m.city_at(empty).and_then(|c| c.cursor.map(String::from)), Some("old.rs".into()), "the first row");
@@ -3999,7 +4002,7 @@ src/main.rs:9:loop
         assert_eq!(m.viewer(pane).unwrap().top, 9);
         // Through the list beside it.
         let mut m = with_change();
-        m.update(Action::ReviewOpen { root: Some("/code/app".into()) });
+        m.open_review_list("/code/app");
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Empty });
         let at = m.empty_places()[0];
         let list = m.reviews.keys().next().copied().unwrap_or_default();

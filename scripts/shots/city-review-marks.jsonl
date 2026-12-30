@@ -1,4 +1,5 @@
 # A review's marks in the city: two of its changed files ticked in the list, a comment on another. Made-up files.
+{"env": {"OTTOSPACE_FEATURES": "-side_rail"}}
 {"tree": "repos/app", "files": 150}
 {"write": "repos/app/m0/part0/f0.rs", "text": "// made up, changed\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n\n"}
 {"write": "repos/app/m2/part2/f2.rs", "text": "// made up, changed\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\nfn x() {}\n\n"}

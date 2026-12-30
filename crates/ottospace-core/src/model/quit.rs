@@ -90,6 +90,8 @@ impl Confirm {
             && self.done.is_none()
             && self.routine.is_none()
             && self.note.is_none()
+            && self.applet.is_none()
+            && self.config_ts.is_none()
             && self.review.is_empty()
     }
 }

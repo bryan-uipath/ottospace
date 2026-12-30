@@ -33,13 +33,11 @@ use crate::{Workspace, config, ui, web};
 const FILE: &str = "index.html";
 /// Where the draft's changes are, in the app's repository: no branch of the user's.
 const DRAFT: &str = "refs/ottospace/draft";
-/// The builder's model: the fastest of those tried that got each change right (`docs/ai/apps/plan.md`).
-const MODEL: &str = "sonnet";
 /// The bar's controls, each `design-<name>:<pane>`.
 const BAR: [&str; 7] = ["comment", "whole", "line", "undo", "before", "discard", "keep"];
 /// How long one git command may take.
 const WITHIN: Duration = Duration::from_secs(20);
-/// How long a version may take to draw (`otto.ready`).
+/// How long a version may take to draw (`taloplex.ready`).
 const DRAWS: Duration = Duration::from_secs(2);
 
 type Said<T> = Result<T, String>;
@@ -83,8 +81,14 @@ struct Shown {
     turn: u64,
 }
 
+/// What the thread is given, in order: Design's job, or something once those before it are done.
+enum Asked {
+    Job(u64, u64, DesignJob, Option<Files>),
+    Then(Box<dyn FnOnce() + Send>),
+}
+
 pub(crate) struct Designs {
-    jobs: Sender<(u64, u64, DesignJob, Option<Files>)>,
+    jobs: Sender<Asked>,
     told: Receiver<(u64, Told)>,
     shown: Option<Shown>,
     /// By pane: one left may still load as another opens.
@@ -95,16 +99,26 @@ pub(crate) struct Designs {
 
 impl Designs {
     pub(super) fn new() -> Self {
-        let (jobs, asked) = channel::<(u64, u64, DesignJob, Option<Files>)>();
+        let (jobs, asked) = channel::<Asked>();
         let (tell, told) = channel();
         let thread = std::thread::spawn(move || {
             let mut bench: Option<Bench> = None;
-            while let Ok((id, turn, job, files)) = asked.recv() {
-                Bench::work(&mut bench, id, turn, job, files, &tell);
-                web::PAINTED.ring();
+            while let Ok(asked) = asked.recv() {
+                match asked {
+                    Asked::Job(id, turn, job, files) => {
+                        Bench::work(&mut bench, id, turn, job, files, &tell);
+                        web::PAINTED.ring();
+                    }
+                    Asked::Then(then) => then(),
+                }
             }
         });
         Self { jobs, told, shown: None, loading: HashMap::new(), loads: 0, thread: Some(thread) }
+    }
+
+    /// `then` once the jobs given so far are done: a builder closed has ended.
+    pub(super) fn after(&self, then: impl FnOnce() + Send + 'static) {
+        let _ = self.jobs.send(Asked::Then(Box::new(then)));
     }
 }
 
@@ -315,14 +329,14 @@ struct Builder {
 
 impl Builder {
     /// Started in the draft's folder; what it does is told as Design `id`'s builder of `turn`.
-    fn start(draft: &Path, id: u64, turn: u64, tell: &Sender<(u64, Told)>) -> Said<Self> {
+    fn start(draft: &Path, model: &str, id: u64, turn: u64, tell: &Sender<(u64, Told)>) -> Said<Self> {
+        let argv = build::claude(model).ok_or("the builder's model is no model")?;
         let command = if std::env::var_os("OTTOSPACE_E2E").is_some() {
             let mut stand_in =
                 Command::new(std::env::var("OTTOSPACE_BUILDER").map_err(|_| "no builder in a test run")?);
-            stand_in.current_dir(draft);
+            stand_in.args(&argv.args).current_dir(draft);
             stand_in
         } else {
-            let argv = build::claude(MODEL).ok_or("the builder's model is no model")?;
             crate::dictate_card::in_folder(&argv, "ottospace-design", draft)?
         };
         let mut process = Lined::start(command).map_err(|why| format!("it did not start: {why}"))?;
@@ -366,6 +380,7 @@ impl Builder {
 struct Bench {
     id: u64,
     files: Files,
+    model: String,
     builder: Option<Builder>,
 }
 
@@ -379,7 +394,7 @@ impl Bench {
         tell: &Sender<(u64, Told)>,
     ) {
         let told = |told| drop(tell.send((id, told)));
-        if let DesignJob::Open { .. } = &job {
+        if let DesignJob::Open { model, .. } = &job {
             *bench = None;
             let Some(mut files) = files else {
                 return told(Told::News(DesignNews::Shut { why: "there is no home".into() }));
@@ -387,8 +402,8 @@ impl Bench {
             return match files.open() {
                 Ok((kept, draft, steps)) => {
                     // Started now: the first comment does not wait for it.
-                    let builder = Builder::start(&files.draft, id, turn, tell).ok();
-                    *bench = Some(Bench { id, files, builder });
+                    let builder = Builder::start(&files.draft, model, id, turn, tell).ok();
+                    *bench = Some(Bench { id, files, model: model.clone(), builder });
                     told(Told::Open { kept, draft, steps })
                 }
                 Err(why) => told(Told::News(DesignNews::Shut { why })),
@@ -407,7 +422,7 @@ impl Bench {
             DesignJob::Open { .. } | DesignJob::Show { .. } => Ok(()),
             DesignJob::Ask { words } => {
                 if at.builder.as_ref().is_none_or(|builder| builder.gone.load(SeqCst)) {
-                    match Builder::start(&at.files.draft, id, turn, tell) {
+                    match Builder::start(&at.files.draft, &at.model, id, turn, tell) {
                         Ok(builder) => at.builder = Some(builder),
                         Err(why) => return told(Told::Built { turn, heard: Err(Err(why)) }),
                     }
@@ -421,7 +436,7 @@ impl Bench {
                 // Ended before the file is put back: it writes nothing after.
                 at.builder = None;
                 let done = back(at);
-                at.builder = Builder::start(&at.files.draft, id, turn, tell).ok();
+                at.builder = Builder::start(&at.files.draft, &at.model, id, turn, tell).ok();
                 done
             }
             DesignJob::Commit { words } => at.files.change(&words),
@@ -474,7 +489,7 @@ impl Workspace {
             DesignJob::Open { app, .. } => self.applet_place(app).and_then(|place| Files::of(app, &place)),
             _ => None,
         };
-        let _ = self.applets.designs.jobs.send((id, turn, job.clone(), files));
+        let _ = self.applets.designs.jobs.send(Asked::Job(id, turn, job.clone(), files));
     }
 
     /// Version `bytes` in pane `pane`, the picture there now up until it drew; `tried`: a draft, which may not.
@@ -511,7 +526,7 @@ impl Workspace {
                 if this.model.pane(pane).is_some() && !this.model.drawn_panes().contains(&pane) {
                     return this.design_due(pane, n, window, cx);
                 }
-                let late = format!("it did not call otto.ready() in {} seconds", DRAWS.as_secs());
+                let late = format!("it did not call taloplex.ready() in {} seconds", DRAWS.as_secs());
                 this.design_loaded(pane, n, Some((late, true)), window, cx);
             });
         })

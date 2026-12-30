@@ -7,17 +7,17 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
-use ottospace_core::applets::{self, App, Ask, Call, MAX_STORE, Refused, Start, Store};
+use ottospace_core::applets::{self, About, App, Ask, Call, MAX_STORE, Make, Refused, Start, Store};
 use ottospace_core::calendar::fetch::size;
 use ottospace_core::features::Feature;
-use ottospace_core::list::ListRow;
+use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::web::Page;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, settings, theme};
 
 use crate::look::rgb;
-use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, web, well};
+use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, ui, web, well};
 
 mod design;
 
@@ -65,6 +65,12 @@ impl Place {
     }
 }
 
+/// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
+enum Work {
+    Ask(PaneId, PathBuf, Ask),
+    Then(Box<dyn FnOnce() + Send>),
+}
+
 /// The reader thread, the one that answers pages, and which pages said they drew.
 pub struct Reader {
     asks: Sender<Of>,
@@ -74,7 +80,7 @@ pub struct Reader {
     places: HashMap<String, Place>,
     last: Option<u64>,
     open: bool,
-    calls: Sender<(PaneId, PathBuf, Ask)>,
+    calls: Sender<Work>,
     answers: Receiver<(PaneId, String)>,
     ready: BTreeSet<PaneId>,
     designs: design::Designs,
@@ -93,10 +99,8 @@ impl Reader {
                 let own = ottospace_routines::applets::read(&of.apps).into_iter();
                 let own = own.filter(|app| !applets::is_repo_id(&app.id));
                 let mut read: Vec<_> = own.filter_map(|app| Some((Place::own(&app.id)?, app))).collect();
-                // The home folder may be a repository: its apps are the user's, listed once.
-                let once = |(checkout, _): &&(PathBuf, String)| {
-                    checkout.join(applets::IN_REPO).canonicalize().ok() != of.apps.canonicalize().ok()
-                };
+                // The user's own are listed once.
+                let once = |(checkout, _): &&(PathBuf, String)| !is_home(checkout, &of.apps);
                 if let Some((checkout, name)) = of.repo.as_ref().filter(once) {
                     // By git, not by what is listed: a worktree may be, and its main repository not yet.
                     let main = checkout.canonicalize().ok().and_then(|dir| crate::repos::repository_of(&dir));
@@ -111,11 +115,18 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        let (calls, called) = channel::<(PaneId, PathBuf, Ask)>();
+        let (calls, called) = channel::<Work>();
         let (answer, answers) = channel();
         // One at a time, in the order asked: a get after a set reads it.
         std::thread::spawn(move || {
-            while let Ok((pane, dir, ask)) = called.recv() {
+            while let Ok(work) = called.recv() {
+                let (pane, dir, ask) = match work {
+                    Work::Ask(pane, dir, ask) => (pane, dir, ask),
+                    Work::Then(then) => {
+                        then();
+                        continue;
+                    }
+                };
                 let script = script(&ask, ask.call.clone().and_then(|call| answered(&dir, call)));
                 if answer.send((pane, script)).is_err() {
                     return;
@@ -165,7 +176,7 @@ impl Render for Card {
 }
 
 /// `call` carried out in data folder `dir`: its value as JSON text. A set is on disk before it is answered.
-fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
+pub(crate) fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
     match call {
         Call::Ready | Call::Broke { .. } | Call::Parts { .. } => Ok("null".into()),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
@@ -205,11 +216,11 @@ fn script(ask: &Ask, answer: Result<String, Refused>) -> String {
     )
 }
 
-/// A folder of its own in `apps` for a new app from `start`, its page in it. The user's file is copied, never
+/// A folder of its own in `apps` for the new app `make` says, its page in it. The user's file is copied, never
 /// changed. `taken`: whether an id is an app's of before, whose data or draft is still there.
-fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App, String> {
-    let (page, called) = match start {
-        Start::Words { words } => (applets::starter(STARTER, words), words.clone()),
+fn make(apps: &Path, make: &Make, taken: impl Fn(&str) -> bool) -> Result<App, String> {
+    let (page, called) = match &make.start {
+        Start::Words { words } => (applets::starter(STARTER, make.name.as_ref().unwrap_or(words)), words.clone()),
         Start::File { path } => {
             let path = settings::expand_home(path, &config::user_home());
             let path = Path::new(&path);
@@ -223,9 +234,10 @@ fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App,
         }
     };
     let title = applets::title(&page);
-    // No name with a title: that is it, also once it is another.
-    let about = serde_json::json!({ "name": title.is_none().then_some(&called) }).to_string();
-    let name = title.unwrap_or(called);
+    // Not named, with a title: that is it, also once it is another.
+    let kept = make.name.clone().or_else(|| title.is_none().then(|| called.clone()));
+    let about = serde_json::json!({ "name": &kept, "model": &make.model }).to_string();
+    let name = kept.or(title).unwrap_or(called);
     let base = applets::id_for(&name);
     let failed = |why: std::io::Error| format!("its folder was not made: {why}");
     std::fs::create_dir_all(apps).map_err(failed)?;
@@ -246,33 +258,98 @@ fn make(apps: &Path, start: &Start, taken: impl Fn(&str) -> bool) -> Result<App,
             let _ = std::fs::remove_dir_all(&dir);
             return Err(failed(why));
         }
-        return Ok(App { id, name, why: None, about: Default::default() });
+        return Ok(App { id, name, why: None, about: About { model: make.model.clone(), ..Default::default() } });
     }
     Err("there are too many of that name".into())
 }
 
+/// `checkout`'s apps are `apps`, the user's, there yet or not: the home folder may be a repository.
+fn is_home(checkout: &Path, apps: &Path) -> bool {
+    let same = |a: &Path, b: &Path| a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b));
+    let own = checkout.join(applets::IN_REPO);
+    same(&own, apps) || own.parent().zip(apps.parent()).is_some_and(|(own, home)| same(own, home))
+}
+
+/// The new app `make` says, and where it is: in the user's `apps`, or a checkout's own.
+fn made(apps: PathBuf, make: &Make) -> Result<(App, Place), String> {
+    // A link counts, wherever it goes: its volume may be away.
+    let gone = |dir: PathBuf| dir.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    let there = |dir: Option<PathBuf>| dir.is_some_and(|dir| !gone(dir));
+    let taken = |id: &str| there(config::applet_data(id)) || there(config::applet_draft(id));
+    let repo = make.repo.as_ref().filter(|(checkout, _)| !is_home(Path::new(checkout), &apps));
+    let Some((checkout, name)) = repo else {
+        let app = self::make(&apps, make, taken)?;
+        let place = Place::own(&app.id).ok_or("there is no home")?;
+        return Ok((app, place));
+    };
+    let checkout = Path::new(checkout);
+    let main = checkout.canonicalize().map_err(|_| "the repository is not there")?;
+    let main = crate::repos::repository_of(&main).unwrap_or_else(|| checkout.to_path_buf());
+    let dir = checkout.join(applets::IN_REPO);
+    // As a read of it: never through a link, to anywhere.
+    if dir.ancestors().take(2).any(Path::is_symlink) {
+        return Err(format!("the repository's {} is a link", applets::IN_REPO));
+    }
+    let id = |checkout: &Path, folder: &str| ottospace_routines::applets::id_in(checkout, folder);
+    // Its data is one for all checkouts, its draft each one's.
+    let taken = |folder: &str| {
+        there(config::applet_data(&id(&main, folder))) || there(config::applet_draft(&id(checkout, folder)))
+    };
+    let mut app = self::make(&dir, make, taken)?;
+    let folder = dir.join(&app.id);
+    (app.id, app.about.repo) = (id(checkout, &app.id), Some(name.clone()));
+    let place = Place::in_repo(&app.id, folder, &main).ok_or("there is no home")?;
+    Ok((app, place))
+}
+
 impl Workspace {
     /// `Effect::AppletMake`: off the main thread, a disk may be slow.
-    pub(crate) fn applet_make(&mut self, start: Start, window: &gpui::Window, cx: &mut Context<Self>) {
+    pub(crate) fn applet_make(&mut self, make: Make, window: &gpui::Window, cx: &mut Context<Self>) {
         let Some(apps) = config::applets_dir() else { return };
-        let made = cx.background_executor().spawn(async move {
-            // A link counts, wherever it goes: its volume may be away.
-            let gone = |dir: PathBuf| dir.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-            let there = |dir: Option<PathBuf>| dir.is_some_and(|dir| !gone(dir));
-            let taken = |id: &str| there(config::applet_data(id)) || there(config::applet_draft(id));
-            (make(&apps, &start, taken), start)
-        });
+        let made = cx.background_executor().spawn(async move { (made(apps, &make), make) });
         cx.spawn_in(window, async move |this, cx| {
-            let (made, start) = made.await;
+            let (made, make) = made.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match made {
-                    Ok(app) => {
-                        this.dispatch(Action::AppletMade { app, start }, Origin::System, window, cx);
+                    Ok((app, place)) => {
+                        this.applets.places.insert(app.id.clone(), place);
+                        this.dispatch(Action::AppletMade { app: Some(app), make }, Origin::System, window, cx);
                         // A read begun before it was there may answer after.
                         this.applets_read();
                     }
-                    Err(why) => this.broke(format!("No app was made: {why}")),
+                    Err(why) => {
+                        this.dispatch(Action::AppletMade { app: None, make }, Origin::System, window, cx);
+                        this.broke(format!("No app was made: {why}"));
+                    }
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `Effect::AppletTrash`: what it keeps, its draft, then its folder, to the Trash: one that stays leaves it listed,
+    /// to try again. After what Design's thread and then the pages' were given before: a save would make its folder again.
+    pub(crate) fn applet_trash(&mut self, id: &str, window: &gpui::Window, cx: &mut Context<Self>) {
+        let Some(place) = Place::own(id) else { return };
+        let there = |dir: &PathBuf| dir.symlink_metadata().is_ok();
+        let dirs = [Some(place.data), config::applet_draft(id), Some(place.dir)];
+        let (done, moved) = channel();
+        let trash = move || {
+            let moved = dirs.into_iter().flatten().filter(there).try_for_each(|dir| crate::projects::trash(&dir));
+            let _ = done.send(moved.is_ok());
+        };
+        let calls = self.applets.calls.clone();
+        self.applets.designs.after(move || drop(calls.send(Work::Then(Box::new(trash)))));
+        let moved = cx.background_executor().spawn(async move { moved.recv().unwrap_or(false) });
+        cx.spawn_in(window, async move |this, cx| {
+            let moved = moved.await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                if !moved {
+                    // No path in the toast: its words reach socket replies.
+                    this.broke("Couldn't move the app to the Trash".into());
+                }
+                this.applets_read();
                 cx.notify();
             });
         })
@@ -368,7 +445,7 @@ impl Workspace {
                 _ => {}
             }
             if let Some(place) = self.applet_place(&id) {
-                let _ = self.applets.calls.send((pane, place.data, ask));
+                let _ = self.applets.calls.send(Work::Ask(pane, place.data, ask));
             }
         }
         for (pane, script) in self.applets.answers.try_iter() {
@@ -392,15 +469,13 @@ impl Workspace {
         Some(place.page()).filter(|file| file.is_file())
     }
 
-    /// The Apps section: the workspace's repository's under its name, then yours, a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
+    /// The Apps section: the workspace's repository's under its name, then Global, each a heading that folds over a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let apps = &self.model.applets.listed;
-        let empty = apps.is_empty().then(|| {
-            let hint = "No apps yet. + makes one from a sentence or an HTML file.";
-            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
-        });
-        let row = |at: usize| {
-            self.virtual_row(Some(at), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
+        let empty = apps.is_empty().then(|| self.empty_add(Section::Apps, "New app", "applets-empty:add", cx));
+        // `at`: its place among the apps (controls, marks); `listed`: among the list's rows.
+        let row = |at: usize, listed: usize, cx: &mut Context<Self>| {
+            self.virtual_row(Some(listed), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
                 let app = &this.model.applets.listed[at];
                 let name = cut_text(app.name.clone()).flex_1();
                 let (app_of, file) = (app.clone(), this.applet_file(&app.id));
@@ -416,7 +491,7 @@ impl Workspace {
                     .px_1()
                     .child(dots);
                 let page = Page::App { id: app.id.clone() };
-                sidebar_row(("applet", at), this.model.list == Some(at))
+                sidebar_row(("applet", at), this.model.list == Some(listed))
                     .group("applet-row")
                     .child(if app.why.is_some() { name.text_color(rgb(theme::ERROR)) } else { name })
                     .children(app.why.as_ref().map(|_| row_meta("can't open")))
@@ -430,38 +505,55 @@ impl Workspace {
                     }))
             })
         };
-        // No headings with no repository's: they are all yours.
-        let theirs = apps.iter().filter(|app| app.about.repo.is_some()).count();
-        let name = apps.first().and_then(|app| app.about.repo.as_deref());
-        let group = |name: Option<&str>, rows: std::ops::Range<usize>| {
-            let heading = name.filter(|_| !rows.is_empty());
-            let heading = heading.map(|name| crate::skills::sub_heading(name, rows.len()).into_any_element());
-            well(heading.into_iter().chain(rows.map(row)).collect(), 0.)
-        };
-        let groups = [group(name, 0..theirs), group(name.map(|_| "Yours"), theirs..apps.len())];
+        // Each group's heading, then its rows in a well unless it is folded.
+        let (mut groups, mut from, mut listed) = (Vec::new(), 0, 0);
+        for of in apps.chunk_by(|a, b| a.about.repo == b.about.repo) {
+            let repo = of[0].about.repo.clone();
+            let name = repo.clone().unwrap_or_else(|| "Global".into());
+            let tip = if repo.is_some() { format!("{name}/{}", applets::IN_REPO) } else { "~/.ottospace/apps".into() };
+            let group = self.model.apps_group(repo.as_deref());
+            let control = match &group {
+                ListGroup::Apps(Some(folder)) => format!("applet-group:{folder}"),
+                _ => "applet-group:".into(),
+            };
+            let open = !self.model.is_folded(&group);
+            let fold = Action::GroupFold { group };
+            let heading = self.group_heading(control, (open, listed), (name, of.len()), Some(tip), fold, cx);
+            groups.push(heading.into_any_element());
+            listed += 1;
+            if open {
+                groups.extend(well((0..of.len()).map(|n| row(from + n, listed + n, cx)).collect(), 0.));
+                listed += of.len();
+            }
+            from += of.len();
+        }
         let list = div().id("applets").flex_1().flex().flex_col().p_2().overflow_y_scroll();
-        let typing = matches!(self.model.mark_input, Some(MarkInput::Applet { .. })).then(|| {
-            let field = self.render_field_of("applet", "What should it do? Or an HTML file", cx);
-            let line =
-                div().flex_none().mt_2().mx_2().px_2().py_0p5().rounded_md().border_1().border_color(rgb(theme::MARK));
-            line.text_size(px(13.)).child(field)
-        });
-        let list = list.drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED))).on_drop(
-            cx.listener(|this, dropped: &gpui::ExternalPaths, window, cx| {
-                if let Some(path) = dropped.paths().first().and_then(|path| path.to_str()) {
-                    this.dispatch(Action::AppletBring { path: path.into() }, this.input, window, cx);
-                    cx.notify();
-                }
-            }),
-        );
-        let list = list.track_scroll(&self.list_scroll).children(empty).children(groups.into_iter().flatten());
-        let list = self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED).min_h(px(0.));
-        // The line stays over the rows, however far they are scrolled.
-        div().flex_1().min_h_0().flex().flex_col().children(typing).child(list)
+        let list = list
+            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED)))
+            .on_drop(cx.listener(|this, dropped, window, cx| this.applet_dropped(dropped, window, cx)));
+        let list = list.track_scroll(&self.list_scroll).children(empty).children(groups);
+        self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED)
+    }
+
+    /// A file dropped on the section: brought in as an app.
+    fn applet_dropped(&mut self, dropped: &gpui::ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = dropped.paths().first().and_then(|path| path.to_str()) {
+            self.dispatch(Action::AppletBring { path: path.into() }, self.input, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// What the new app, routine or agent in the box is called, while it is typed: over the box, at its picker.
+    pub(crate) fn render_box_name(&self, right: bool, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
+        self.model.mark_input.as_ref().filter(|input| matches!(input, MarkInput::Name { .. }))?;
+        let field = self.render_field_of("name", "Named from what it does", cx);
+        let field = ui::dialog::text_box(true).w(px(crate::new_task::PICKER_WIDTH)).child(field);
+        let field = div().absolute().occlude().text_color(rgb(theme::TEXT)).child(field);
+        Some(self.over_box(field.rounded(px(theme::SPACE_1_5)).shadow(crate::dialog::shadow()), right))
     }
 
     /// The section as the state gives it: never a name, only whether each row is broken and where it
-    /// was drawn, and the panes whose app said it drew (`otto.ready`).
+    /// was drawn, and the panes whose app said it drew (`taloplex.ready`).
     pub(crate) fn apps_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let row = |(at, app): (usize, &App)| {
@@ -471,7 +563,9 @@ impl Workspace {
         let rows: Vec<serde_json::Value> = self.model.applets.listed.iter().enumerate().map(row).collect();
         let ready: Vec<PaneId> =
             self.applets.ready.iter().copied().filter(|pane| self.model.pane(*pane).is_some()).collect();
-        serde_json::json!({ "on": self.model.applets.on, "rows": rows, "ready": ready, "design": self.design_json() })
+        serde_json::json!({
+            "on": self.model.applets.on, "rows": rows, "ready": ready, "design": self.design_json()
+        })
     }
 }
 
@@ -504,7 +598,7 @@ mod tests {
     fn a_new_app_has_a_folder_of_its_own_and_a_brought_file_stays_as_it_was() {
         let temp = Temp(std::env::temp_dir().join(format!("ottospace-applets-new-{}", std::process::id())));
         let apps = temp.0.join("apps");
-        let make = |start: &Start| make(&apps, start, |id| id == "tea-timer-2");
+        let make = |start: &Start| make(&apps, &start.clone().into(), |id| id == "tea-timer-2");
         let words = Start::Words { words: "a tea timer".into() };
         assert_eq!(
             make(&words).unwrap(),
@@ -525,6 +619,25 @@ mod tests {
         std::fs::write(temp.0.join("notes.txt"), "hi").unwrap();
         assert!(bring(&temp.0.join("notes.txt")).is_err() && bring(&temp.0.join("none.html")).is_err());
         assert_eq!(std::fs::read_dir(&apps).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_named_app_keeps_its_name_and_model_and_one_in_a_repository_is_in_its_checkout() {
+        let temp = Temp(std::env::temp_dir().join(format!("ottospace-applets-repo-{}", std::process::id())));
+        let checkout = temp.0.join("canvas");
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        let mut make = Make::from(Start::Words { words: "a timer for tea".into() });
+        (make.name, make.model) = (Some("Tea & cake".into()), Some("claude-opus-5-5".into()));
+        make.repo = Some((checkout.to_str().unwrap().into(), "canvas".into()));
+        let (app, place) = made(temp.0.join("apps"), &make).unwrap();
+        assert_eq!((app.name.as_str(), app.about.repo.as_deref()), ("Tea & cake", Some("canvas")));
+        assert!(place.dir.ends_with("canvas/.ottospace/apps/tea-cake") && !temp.0.join("apps").exists());
+        // Listed as it was made.
+        let (_, read) = ottospace_routines::applets::read_repo(&checkout, "canvas").pop().unwrap();
+        assert_eq!((read.id, read.name, read.about.model), (app.id, app.name, make.model.clone()));
+        std::fs::remove_dir_all(checkout.join(".ottospace")).unwrap();
+        std::os::unix::fs::symlink(temp.0.join("away"), checkout.join(".ottospace")).unwrap();
+        assert!(made(temp.0.join("apps"), &make).is_err_and(|why| why.contains("a link")));
     }
 
     #[test]

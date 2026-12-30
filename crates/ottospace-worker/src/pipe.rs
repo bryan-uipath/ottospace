@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io;
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
 
+use ottospace_worker_core::policy::hex;
 use windows_sys::Win32::Foundation::{ERROR_PIPE_CONNECTED, GetLastError, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
 use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
@@ -33,7 +34,7 @@ unsafe impl Send for Listener {}
 impl Listener {
     /// The pipe, its name written for clients.
     pub(crate) fn new(home: &Home) -> Result<Self, String> {
-        let name = format!("{PREFIX}{}", home::hex(&home::random::<16>()));
+        let name = format!("{PREFIX}{}", hex(&home::random::<16>()));
         let sd = Descriptor::of(&format!("D:P(A;;GA;;;{})", win::user_sid()?))?;
         let wide = win::wide(&name);
         let next = instance(&wide, &sd, true).map_err(|e| format!("{name}: {e}"))?;

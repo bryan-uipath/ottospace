@@ -1,6 +1,6 @@
 # The site's review demo, from the real app: the tour's first two stops, a city of the checkout beside flying to each.
 # The made-up change is the page's own (`DEMOS.review`).
-{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WINDOW":"1232x720","FAKE_SAY_PASS":"1"}}
+{"env":{"OTTOSPACE_FEATURES": "-side_rail", "OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WINDOW":"1232x720","FAKE_SAY_PASS":"1"}}
 {"tree":"repos/taloplex","files":300}
 {"write":"repos/taloplex/crates/taloplex-core/src/model.rs","text":"// made up\n","repeat":409,"tail":"    /// The question ⌘J opens next.\n    pub fn next_needs(&self) -> Option<TaskId> {\n        self.asks.first().map(|ask| ask.task)\n    }\n\n    pub fn needs_count(&self) -> usize {\n        self.asks.len()\n    }\n"}
 {"write":"repos/taloplex/crates/taloplex-core/src/model/tests/prop.rs","text":"// made up\n","repeat":87,"tail":"fn check(m: &Model) {\n    check_focus(m);\n    }\n    check_members(m);\n}\n"}

@@ -1,0 +1,7 @@
+#!/bin/sh
+# The summarizer's stand-in: a made-up name for a title, a made-up needs line for a reply.
+in=$(cat)
+case "$in" in
+  '<reply>'*) echo "Choose: open the PR or add a test first" ;;
+  *) echo "Login redirect" ;;
+esac

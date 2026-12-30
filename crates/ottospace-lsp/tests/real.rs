@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use ottospace_lsp::client::{Event, address, definition, hover_text};
+use ottospace_lsp::client::{Event, address, completions, definition, highlights, hover_text};
 use ottospace_lsp::known::{Known, RUST, TYPESCRIPT};
 use ottospace_lsp::position::position;
 use ottospace_lsp::server::Server;
@@ -100,6 +100,72 @@ fn typescript_says_where_a_word_is_defined() {
     };
     let text = "import * as b from './b c';\nb.tide;\n";
     asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide;"], "textDocument/definition", right);
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7"]
+fn typescript_says_where_else_a_word_is_used() {
+    let project = Project::new("ts-uses", &[("tsconfig.json", "{}"), ("a.ts", "")]);
+    // The inner one is another.
+    let text = "const tide = 1;\n{ const tide = 2; }\ntide;\n";
+    let right = |answer: &Value| {
+        let found = highlights(answer);
+        let found: Vec<_> = found.iter().map(|[from, to]| (from.line, from.character, to.character)).collect();
+        found == [(0, 6, 10), (2, 0, 4)]
+    };
+    let method = "textDocument/documentHighlight";
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "tide"], method, right);
+}
+
+#[test]
+#[ignore = "needs a real TypeScript 7"]
+fn typescript_finishes_a_word() {
+    let files = [
+        ("tsconfig.json", r#"{"compilerOptions": {"strict": true}}"#),
+        ("a.ts", ""),
+        ("c.tsx", ""),
+        ("b.ts", "export const tideAway = 1;\n"),
+    ];
+    let project = Project::new("ts-completion", &files);
+    let right = |answer: &Value| {
+        let offered = completions(answer);
+        let of = |label: &str| offered.iter().find(|offer| offer.label == label);
+        let at = |label: &str| offered.iter().position(|offer| offer.label == label);
+        // One that may be missing takes the `.` before it; one it would import is not offered. As declared.
+        at("tide") < at("ebb")
+            && of("tide")
+                .is_some_and(|offer| offer.text == "?.tide" && offer.over.is_some_and(|[from, _]| from.character == 1))
+            && of("tideAway").is_none()
+    };
+    let text = "o.;\ndeclare const o: { tide: number; ebb: number } | undefined;\nexport {};\n";
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, ";"], "textDocument/completion", right);
+    let right = |answer: &Value| {
+        let offered = completions(answer);
+        offered.iter().any(|offer| offer.label == "tide") && offered.iter().all(|offer| offer.label != "tideAway")
+    };
+    let text = "export {};\nconst tide = 1;\nti;\n";
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "i;"], "textDocument/completion", right);
+    // From before a word of ours, and past the caret.
+    let over = |label: &'static str, want: [usize; 2]| {
+        move |answer: &Value| {
+            let offered = completions(answer);
+            let found = offered.iter().find(|offer| offer.text == label).and_then(|offer| offer.over);
+            found.is_some_and(|over| over.map(|at| at.character) == want)
+        }
+    };
+    let text = "const x = <div aria-la />;\ndeclare namespace JSX { interface IntrinsicElements { div: { 'aria-label'?: 1 } } }\n";
+    let right = over("aria-label", [15, 22]);
+    asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["c.tsx", text, " />"], "textDocument/completion", right);
+    let text = "const t: 'primary' | 'other' = 'primary';\nexport {};\n";
+    let right = over("other", [32, 39]);
+    asks(
+        &TYPESCRIPT,
+        "OTTOSPACE_LSP_TYPESCRIPT",
+        &project,
+        ["a.ts", text, "imary';"],
+        "textDocument/completion",
+        right,
+    );
 }
 
 #[test]

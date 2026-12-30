@@ -168,7 +168,8 @@ fn hsl(hue: f32, s: f32, l: f32) -> u32 {
 mod tests {
     use super::*;
     use crate::atlas::{atlas, repo};
-    use crate::scene::{View, scene};
+    use crate::scene::scene;
+    use crate::space::View;
 
     fn rule() -> FolderColours {
         FolderColours::built_in()

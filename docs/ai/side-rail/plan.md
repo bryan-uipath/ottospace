@@ -177,7 +177,7 @@ diff beside them, in one column as ottospace's own diffs.
 | PR | What | State |
 |---|---|---|
 | 1. Reading | A changed file or lit building opens its diff there. The map has ✕ (hide) and Expand; hidden, a City button beside Tree and List brings it back. Tree first. Both remembered | Building |
-| 2. Keys and the beam | `j`/`k`, Space (read, next), `t`, Esc; "changed since you read it"; held when the workspace changes, with Switch or Stay; the beam from the building to its diff | Next |
+| 2. Keys and the beam | `j`/`k`, Space (read, next) and Esc: built. `t`; "changed since you read it"; held when the workspace changes, with Switch or Stay; the beam from the building to its diff | Next |
 | 3. Comments and threads | A line's comment to its agent or the pull request; replies; resolve | |
 | 4. Sign off | Submit from there: Comment, Approve or Request changes, with a note on the whole change | |
 
@@ -258,10 +258,30 @@ to the files (`rail_rows`): ↵ takes it on to the diff, Esc back a step at a ti
 With one display (Bryan, 2026-12-27: "in the title bar we could have a button for the diff city view, so we could flip between
 it"; [options](one-display.html), the flip chosen): the top row's Code button turns the workspace's panes over to the same view
 and back. The split tree is untouched, as under zen. With a second display it is the rail's own Code button. A long task title
-is cut before the button is; with little room the button is its icon alone. Next there: "Open in Code" from
-Changes; Review folded in.
+is cut before the button is; with little room the button is its icon alone.
 
-Next, each a pull request, in this order:
+Review is folded in (Bryan, 2026-12-28: "lets make the code view the only review view"; on one display "I'll ahve to switch to
+the 'Code' tab on a singel screen, but i think thats fine", so no side by side): Review Changes, from the palette or a Repos
+row, opens the code view on that checkout (`Model::code_show`) and never closes it. The review list is only where `side_rail`
+is off, or one that was open already.
+
+## A pane on the rail's display
+
+Bryan, 2026-12: "a general mechanism to extract a pane out to the second screen". ⌃⌘O moves the focused terminal, conversation or
+web page there, in the city's place, and back ([mock](watch.html)). `model/stage.rs`:
+
+- The pane keeps its place in its workspace's split tree; the main window draws the tree without it. So back is exact.
+- One at a time. The city comes back when it goes home, if it was open.
+- It goes home when its display goes, when another tab shows in its place, when any pane is in zen, and to be drawn on (a capture).
+- Going to it (a click, ⌘J, the line's name) brings its workspace forward. Switching workspaces leaves it there.
+- A web page there is seen (`Model::seen`: drawn in either window), so it paints, has the keys and shows an agent's cursor.
+- An app that comes over it covers it alone: it stays over the windows behind (Bryan, 2026-12-28: under them all, as
+  the city goes, it "just kind of disappeared").
+
+Next: files, diffs and the explorer; then app panes, with an eye button on the rail that moves the app an agent is using.
+Not built: dragging a header there.
+
+Next for the code view, each a pull request, in this order:
 
 1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its
    glide it is an image. The mountain line stays where it is in the picture as the city turns, also about a point panned to.

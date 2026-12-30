@@ -10,15 +10,15 @@ macOS agent multiplexer: terminals and real app windows tiled in one workspace. 
 | `ottospace-mac` | macOS calls: AX, ScreenCaptureKit, displays, input; Parakeet's recogniser | system APIs; FluidAudio (Swift, pinned by `Package.resolved`), its local loader only: never its downloader |
 | `ottospace-sessions` | Reads Claude Code and Codex session files: sessions of a directory, events, snapshot. A `SessionReader` per `RunnerId` | std, serde, read-only files, `ottospace-core` (pure: for `runner::RunnerId`, `activity::Station`, `sessions::WaitsFor`), windows-sys on Windows (a file's identity). No network, clock, writes |
 | `ottospace-agents` | Speaks to agent CLIs in their structured modes: starts, sends, reads events. A `Wire` per `RunnerId` | std, serde_json, the two crates above, libc (unix) or windows-sys (Windows: a Job Object); spawns child processes. No network of its own, clock decisions, or reading other apps |
-| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions. Reads the user's apps (`applets`): each `~/.ottospace/apps/<id>`'s `app.json`, and a checkout's own in `.ottospace/apps` | std, serde, serde_json, serde_norway, croner, jiff, libc on unix (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
+| `ottospace-routines` | Reads routine files (ottobot's skill format) and their cron triggers: the fires either side of a time it is given, and each file's hash. Reads skills (`skills`): each runner's `SKILL.md` folders and installed plugins'. Reads saved agents (`agents`): each `~/.ottospace/agents/<name>.md`'s runner, model and instructions. Reads the user's apps (`applets`): each `~/.ottospace/apps/<id>`'s `app.json`, and a checkout's own in `.ottospace/apps`. Reads factory files (`factories`): each `.yml` of `~/.ottospace/factories` and of a repository's `.ottospace/factories`, with what is wrong with it | std, serde, serde_json, serde_norway, croner, jiff, libc on unix (to open a file plain), sha2 (the hash arming records), read-only files, `ottospace-core` (pure: for `routines::Routine`). No network, writes, child processes; the clock only as the caller passes it, the time zone the system's |
 | `ottospace-remote` | Remote devices' dev transport (`remote` flag): plain HTTP/1.1 and WebSocket on the addresses the shell gives, its routes (the token in the path), the change feed, a phone's page (static, built in), and a CLI client. Every request is a `Call` the shell answers from the model | std (TCP, threads), serde_json. No TLS, async runtime, model or files |
 | `ottospace-link` | Remote workers' link (`docs/ai/remote-workers/plan.md`): frames and their limits, the Noise handshakes (`XXpsk3` to pair, `IK` after), the pairing rules and code, the wire messages. Not wired into the app yet | std, serde, serde_json, snow (no getrandom). No sockets, clock or randomness of its own: the time and every random byte are passed in |
 | `ottospace-moves` | A moved task's work (`docs/ai/remote-workers/plan.md` §11), the same git on both sides: a checkout taken as one commit and a pack of what the other side lacks, read only (`take`; also evidence's tree), and landed as a branch and worktree of its own (`land`). The user's checkout is read by their own git, their filters kept; an ended job's by a repository of ours over its files (`give`): nothing its config, index or hooks say counts | std, base64, `ottospace-core` and `ottospace-link` (pure), libc (unix) or windows-sys (Windows: the disk's free space); spawns `git`, a fixed argv. No network of its own (a partial clone of the user's may fetch), no app or worker state |
-| `ottospace-lsp` | Speaks to language servers over stdio (`docs/ai/language-support/plan.md`): the protocol (`client`, pure), the process (`server`), and those it knows how to start (`known`: TypeScript 7, rust-analyzer). The app runs TypeScript's for its hover (`language` flag, `language.rs`), only in a repository the user turned on | std, serde_json, `ottospace-agents` (its `driver::launch` and `Untrusted`); spawns the server the caller names. No network of its own, clock decisions, or file reads |
+| `ottospace-lsp` | Speaks to language servers over stdio (`docs/ai/language-support/plan.md`): the protocol (`client`, pure), the process (`server`), and those it knows how to start (`known`: TypeScript 7, rust-analyzer). The app runs TypeScript's for its hover, definitions and completion (`language` flag, `language.rs`), only in a repository the user turned on | std, serde_json, `ottospace-agents` (its `driver::launch` and `Untrusted`); spawns the server the caller names. No network of its own, clock decisions, or file reads |
 | `ottospace-worker-core` | A remote worker's rules (`docs/ai/remote-workers/plan.md` §1, §5): its policy and `Policy::decide` (origins `Local`, `Main(key)`; every policy change from a main refused), the job table its journal replays, leases, pending approvals, its control socket's messages (`control`: what its window asks and is shown). `ottospace-worker` runs on it | std, serde, `ottospace-link` (pure: its `Key`, `JobId`, `Ticket`), `ottospace-core` (pure: `paths::inside`, shared with Codex's reader). No I/O, clock or randomness of its own: the time is passed in |
-| `ottospace-worker` | The remote worker (bin, macOS, Windows and Linux): pairs at its own console, dials paired mains with `IK` (it opens no port), journals and runs their jobs through `ottospace-agents`' `Driver` under a guard (`guard.rs`; Windows: the driver's Job Object), ends a job's every process it can find (`tree.rs`; on Linux the guard is the job's subreaper), a control socket in its home for `status`, `stop`, `forget`, `policy` (Windows: a named pipe, `pipe.rs`; `client.rs`, shared with the window); `join` and `carry` (`join.rs`), a main's over SSH as its user: the pin with no code, the user's repositories shared, the forward's port; `clone` (`clone.rs`), a repository its user named there, by that machine's `gh` or `git` (a fixed argv, no hook), then shared; `access full` or `ask` (`join.rs`: whether its agents do anything unasked); a moved task's work (`moves.rs`: a git pack over the link, `ottospace-moves`', into a branch and worktree of its own in the shared folder, no hook or filter run); `variables` (`variables.rs`): what its user gives every job in its environment, sealed as its key is, never in a message, log or argument; `start-at-login` (a LaunchAgent in `~/Library/LaunchAgents`; Linux: a systemd user unit; Windows: an `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value; a test run's in its home); the screen's lock (`screen.rs`, `CGSessionCopyCurrentDictionary`; Windows `screen_windows.rs`; Linux: always locked, `screen_linux.rs`). Its rules are `ottospace-worker-core`'s | std (TCP to the mains it paired with, a Unix socket in its 0700 home), serde, serde_json, libc, core-foundation (the lock), security-framework (its key in the Keychain; files only in a test run: `OTTOSPACE_E2E` and its own `OTTOSPACE_HOME`); on Linux its key sealed by `systemd-creds --user` (spawned, a fixed argv, the key by pipes; systemd 256 or later); on Windows windows-sys (its key sealed by DPAPI, user scope; its home `%LOCALAPPDATA%\ottospace\worker` under a protected DACL; the pipe, this user only, no remote clients), the link, `ottospace-moves`, worker-core, `ottospace-agents`, `ottospace-core`. Spawns the runner CLIs, each with a config folder of its own: signed in there on its own (`login`), else given the user's stored access token alone in a file there (`signin.rs`; read on macOS through a fixed `/usr/bin/security` argv, on Windows and Linux from `.credentials.json` in the user's Claude folder; a test run only `OTTOSPACE_SIGN_IN`'s made-up store), never in a job's environment; no listener, no other network |
+| `ottospace-worker` | The remote worker (bin, macOS, Windows and Linux): pairs at its own console, dials paired mains with `IK` (it opens no port), journals and runs their jobs through `ottospace-agents`' `Driver` under a guard (`guard.rs`; Windows: the driver's Job Object), ends a job's every process it can find (`tree.rs`; on Linux the guard is the job's subreaper), a control socket in its home for `status`, `stop`, `forget`, `policy` (Windows: a named pipe, `pipe.rs`; `client.rs`, shared with the window); `join` and `carry` (`join.rs`), a main's over SSH as its user: the pin with no code, the user's repositories shared, the forward's port; `clone` (`clone.rs`), a repository its user named there, by that machine's `gh` or `git` (a fixed argv, no hook), then shared; `access ask|auto|full [<runner>]` (`join.rs`: what a runner does unasked); a moved task's work (`moves.rs`: a git pack over the link, `ottospace-moves`', into a branch and worktree of its own in the shared folder, no hook or filter run); `variables` (`variables.rs`): what its user gives every job in its environment, sealed as its key is, never in a message, log or argument; `start-at-login` (a LaunchAgent in `~/Library/LaunchAgents`; Linux: a systemd user unit; Windows: an `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` value; a test run's in its home); the screen's lock (`screen.rs`, `CGSessionCopyCurrentDictionary`; Windows `screen_windows.rs`; Linux: always locked, `screen_linux.rs`). Its rules are `ottospace-worker-core`'s | std (TCP to the mains it paired with, a Unix socket in its 0700 home), serde, serde_json, libc, core-foundation (the lock), security-framework (its key in the Keychain; files only in a test run: `OTTOSPACE_E2E` and its own `OTTOSPACE_HOME`); on Linux its key sealed by `systemd-creds --user` (spawned, a fixed argv, the key by pipes; systemd 256 or later); on Windows windows-sys (its key sealed by DPAPI, user scope; its home `%LOCALAPPDATA%\ottospace\worker` under a protected DACL; the pipe, this user only, no remote clients), the link, `ottospace-moves`, worker-core, `ottospace-agents`, `ottospace-core`. Spawns the runner CLIs, each with a config folder of its own: signed in there on its own (`login`), else given the user's stored access token alone in a file there (`signin.rs`; read on macOS through a fixed `/usr/bin/security` argv, on Windows and Linux from `.credentials.json` in the user's Claude folder; a test run only `OTTOSPACE_SIGN_IN`'s made-up store), never in a job's environment; no listener, no other network |
 | `ottospace-worker-window` | The remote worker's window on its own screen (bin, macOS and Windows; elsewhere it says so and exits): pairing (the code, the six digits, Allow or Reject, what it allows), the policy editor (the local user is the only one who changes policy; the pairing screen's box for the main approving commands), start at login (a box, checked on first run), jobs with Stop and Stop all, Remove a main, the lock. Holds nothing: it asks the running worker over its control socket (the worker's `client.rs`, compiled in) | gpui (the workspace's fork), worker-core (its `control` and `policy` types), `ottospace-link` (the code's `WINDOW_MS`), serde_json. Spawns `ottospace-worker pair`, `run`, `policy` and `start-at-login`; no network, no files beyond the worker's control socket, `worker.log`, the last Mac address (`worker-window-last-mac`) and a policy file it hands `policy` and removes |
-| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories (their files and authors too while a repository's own city is on show), and the review threads and description of one whose diff or review list is open (`pr_threads`), through the user's `gh` (`repos_prs`; `prs.rs`), read-only, a fixed argv; and, started only by the user, posting the review they wrote on a pull request's diff and resolving or reopening a thread of it (`pr_post`; `review_post.rs`), through the user's `gh`, a fixed argv, the request on stdin, never an agent's or a client's act; and, started only by the user, fetching a stack's commits that are not on this Mac (`stack_fetch.rs`), through their `git`, a fixed argv, into `refs/ottospace/stack/` alone, never `origin/*`; and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and, started only by the user (a transcript's or dictation's start), downloading a Whisper model of a fixed list, or Parakeet's pinned files, from Hugging Face, through `/usr/bin/curl`, `https:` only, each SHA-256 checked (`model_files.rs`; Whisper's with the `whisper` flag); and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`); and another there, for a machine's desktop the user opened, its secret path too, to that machine alone over its provider's SSH (`workers/desktop.rs`); and, started only by the user (the `workers` flag), listing a machine provider's machines, making or deleting one, and setting one up as a worker, through the commands the user's own settings name (`workers.providers`), then keeping that worker's SSH forward up (`workers/hosts.rs`), each an argv run by no shell; and, with the `remote` flag on, `ottospace-remote`'s listener on 127.0.0.1 and the interfaces the user named, the token in each path (`remote.rs`) |
+| `ottospace` | Shell: GPUI views, control socket. Turns input into `Action`s, carries out `Effect`s | everything; the network only to read the calendar feed (`calendar_ics`), through `/usr/bin/curl`, `https:` only, and the open and closed pull requests of listed GitHub repositories (their files and authors too while a repository's own city is on show), and the review threads and description of one whose diff or review list is open (`pr_threads`), through the user's `gh` (`repos_prs`; `prs.rs`; where those on show are now, every 20 seconds, `prs_watch.rs`), read-only, a fixed argv; and, started only by the user, posting the review they wrote on a pull request's diff and resolving or reopening a thread of it (`pr_post`; `review_post.rs`), through the user's `gh`, a fixed argv, the request on stdin, never an agent's or a client's act; and, started only by the user, fetching a stack's commits that are not on this Mac (`stack_fetch.rs`), through their `git`, a fixed argv, into `refs/ottospace/stack/` alone, never `origin/*`, or moving a checkout behind its own pull request forward to it (Update: `git merge --ff-only`, `origin/<branch>` with it, only where nothing of the user's could be lost; `docs/ai/review/stacks.md`); and, started only by the user, listing the user's repositories and cloning one the user chose, through the user's `gh` (`clone.rs`), each a fixed argv; and, started only by the user (a transcript's or dictation's start), downloading a Whisper model of a fixed list, or Parakeet's pinned files, from Hugging Face, through `/usr/bin/curl`, `https:` only, each SHA-256 checked (`model_files.rs`; Whisper's with the `whisper` flag); and a listener on 127.0.0.1 only, for a web pane's DevTools the user opened, one secret path each (`devtools_bridge.rs`); and another there, for a machine's desktop the user opened, its secret path too, to that machine alone over its provider's SSH (`workers/desktop.rs`); and, started only by the user (the `workers` flag), listing a machine provider's machines, making or deleting one, and setting one up as a worker, through the commands the user's own settings name (`workers.providers`), then keeping that worker's SSH forward up (`workers/hosts.rs`), each an argv run by no shell; and, with the `remote` flag on, `ottospace-remote`'s listener on 127.0.0.1 and the interfaces the user named, the token in each path (`remote.rs`) |
 
 Rules:
 
@@ -52,7 +52,7 @@ Goals, which the rules below serve:
   almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
   delight now and then in how the app looks and moves.
 
-Design rules for every feature. Each change answers to all five.
+Design rules for every feature. Each change answers to all seven.
 
 ### Human attention
 
@@ -128,6 +128,38 @@ Design note: `docs/ai/sessions-seamless.md`.
 - Who hears it is told what it is: the file, the part and how to change it, not a picture alone.
 
 Design note: `docs/ai/comment-anywhere.md`.
+
+### Consistent UX (wording proposed)
+
+> Two things that do the same job look, read and work the same.
+
+- Before new UX, find the nearest one there is and reuse its component, words, keys and order. The rules, and
+  which to start from: `docs/ai/ui.md`.
+- A difference that should be the rule changes `docs/ai/ui.md` in the same pull request.
+
+### Scaffolding, not features (wording proposed)
+
+> ottospace is scaffolding: features are built on it, not into it, so the person and their agents shape the
+> environment themselves.
+
+- Before a feature goes in Rust, try what is there: a command in `config.ts` (behind `config_ts`), an app, a
+  routine, a skill, a saved agent. e.g. Toggle Dock is a command in `config.builtins.ts`, not a `Command`.
+- If one almost can, add the piece it lacks, once two uses want it (a call, an event, a place to show), then
+  build the feature on it.
+- Rust is for what these cannot do or must not: trust, drawing and typing speed, system APIs. A pull request
+  that builds a feature in says why.
+- What everyone should have lands in the repository: the missing piece, or a command in `config.builtins.ts`
+  (`crates/ottospace/assets/config-ts/`). One that changes the Mac or keeps something of the person's has a unit test with
+  stand-ins, its steps made to fail (`dock.rs`). The person's own `~/.ottospace` files change only when they ask.
+- **One API, `taloplex`, for apps and `config.ts`.** A call both have is the same in both: name, arguments, answer,
+  errors. Each call has a row in `docs/ai/taloplex-api.md`, which says who may use it and whether it is built.
+- A new way to customise is a plain file an agent can write, told of in the guide, with a command that checks
+  it (today `config.ts` alone: `ottospace config check`, which runs its top level).
+- More to customise is never more trust: the person's own code that runs as them runs in ottospace only once they
+  turn it on, and is not contained then (`config.builtins.ts`, reviewed here, needs no yes); an app stays in its
+  box. No call ottospace gives either acts where a client is refused.
+
+Design notes: `docs/ai/taloplex-api.md`, `docs/ai/config-ts/plan.md`, `docs/ai/apps/`, `docs/ai/language-support/plan.md` (extensions, not built).
 
 When they conflict (wording proposed): ottospace offers and waits. It may show that something
 needs you; it never acts on your screen, focus or keyboard to make you look.
@@ -270,7 +302,7 @@ Design note: `docs/ai/attention/plan.md`.
   `worker-windows-latest` prerelease's assets (its `publish` job, the only one with a write token).
   Never on pull requests; not in "main is red" yet.
 - `.github/workflows/site-city.yml`, on pull requests and pushes to `main` that change `ottospace-core`,
-  `city_gpu.rs`, `city_text.rs`, `site-src/city-wasm/` or the root `Cargo.toml`, on `ubuntu-latest`: `cargo check` of the
+  `boxes_gpu.rs`, `city_gpu.rs`, `city_text.rs`, `site-src/city-wasm/` or the root `Cargo.toml`, on `ubuntu-latest`: `cargo check` of the
   home page's code city for wasm. A source `build.rs` starts to copy is added to its `paths`. Not a required check.
 - `.github/workflows/app-windows.yml`, by hand only: `cargo e2e-apps` once, or one test repeated
   (`repeat`, `test`), on a hosted runner, whose image grants bash Accessibility and Screen Recording.
@@ -346,6 +378,14 @@ Design note: `docs/ai/attention/plan.md`.
   before and an after picture in its body (or a short recording when the change is motion), taken
   locally (`scripts/shot --compare`) before it is opened or marked ready. A tool, CLI, parser or CI change has
   the command's output, before and after where there is a before. No evidence, no merge.
+- **New or changed UX names what it was compared with**: a `Compared with:` line in the body, the nearest
+  existing UI, each deliberate difference with why, and a picture of both side by side. A change to nothing a person
+  sees or does (look, word, key, click, order) says `Compared with: none, <why>`. When the diff changes any of these,
+  whatever the line says, its xreview runs one more reviewer, `.claude/skills/ux-review` (`docs/ai/ui.md`, "Reviewing UX").
+- **To let the user try a pull request, build it here** and give the command that runs it beside their own app, with a
+  home and socket of its own: `OTTOSPACE_HOME=<dir> OTTOSPACE_SOCKET=<dir>/sock
+  <app>/Contents/MacOS/ottospace`, `<app>` as `scripts/web-bundle` prints it. Not `osi install pr <n>`: it takes a
+  macOS runner, which are scarce. Only if they ask for it.
 - Pictures come from a private test instance (`OTTOSPACE_E2E`, its own `OTTOSPACE_HOME` and
   `OTTOSPACE_SOCKET` under `$TMPDIR`, made-up content), by window id only (`screencapture -l <id>`),
   never a screen region, never the user's own windows. Look at each one before it is uploaded.
@@ -368,7 +408,7 @@ Design note: `docs/ai/attention/plan.md`.
   ready and squash-merges when all four hold, on its latest commit, and main is not red:
   1. Its smoke run (`scripts/e2e-for --smoke --run --wait --ci-size`) is green, its summary in the
      body. Not run again after `main` is merged in.
-  2. Its evidence (before and after pictures, or the command's output) is in the body.
+  2. Its evidence (before and after pictures and, for UX, `Compared with:`; or the command's output) is in the body.
   3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
      body pastes that job's own test run locally instead.
   4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment
@@ -479,6 +519,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-158`; the script links it at `target/cef`, the one path
   cargo builds against (`.cargo/config.toml`). `--release` builds what
   `build-web.yml` and `release.yml` zip. Never ship `ottospace-canary` in it.
+  bun, which runs `config.ts`, is `Contents/Helpers/bun`, pinned there by version and SHA-256.
 - `scripts/dmg/build <app> <out.dmg>` packs the web app into the DMG `package.sh` publishes
   (dmgbuild, pinned by hash). Its window's picture is generated: change `scripts/dmg/background.svg`
   and run `scripts/dmg/background.sh`.
@@ -501,6 +542,16 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 - `docs/ai/<n>-<name>/` — AI-derived output for that note: plans, refinements, research.
   e.g. `docs/ideas/1-initial-brainstorm.md` → `docs/ai/1-initial-brainstorm/plan.md`.
   Plan changes go here, never back into `docs/ideas/`.
+
+## UI
+
+Read `docs/ai/ui.md`, the design system, before you draw anything. What agents get wrong most:
+
+- **Menus**: a new one is a `MenuOf` in `row_menu.rs`; "One menu" in `ui.md` has the order and the words.
+- **Native or web**: the sidebar, a pane's header and a new dialog are GPUI. The conversation with its header, its composer
+  with the menus it opens, its card in a city and Ask's, the new-task box and reports are pages. A change moves none from one
+  to the other unless asked to.
+- **Tokens**: a colour is a `theme::Token` by its role, a size a name in `theme.rs`.
 
 ## Style
 

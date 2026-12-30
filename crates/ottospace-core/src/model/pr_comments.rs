@@ -150,7 +150,7 @@ impl Model {
         self.pr_threads.iter().find(|read| same(&read.of, &of))
     }
 
-    /// The pull requests whose diffs or briefs are open in viewers, or whose review lists are, each once: whose
+    /// The pull requests whose diffs or briefs are open in viewers, or whose review lists or code view are, each once: whose
     /// threads and description are read.
     pub fn prs_viewed(&self) -> Vec<Of> {
         let mut all: Vec<Of> = Vec::new();
@@ -159,7 +159,7 @@ impl Model {
             _ => None,
         });
         let briefs = self.viewers.values().filter_map(|view| view.base.as_ref().filter(|base| base.is_brief()));
-        let briefs = briefs.filter_map(|base| self.review_pr(&base.root));
+        let briefs = briefs.filter_map(|base| self.review_pr(&base.root)).chain(self.rail_brief());
         for of in self.viewers.keys().flat_map(|pane| self.viewer_all_prs(*pane)).chain(lists).chain(briefs) {
             if !all.contains(&of) {
                 all.push(of);

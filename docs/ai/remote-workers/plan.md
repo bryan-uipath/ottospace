@@ -38,9 +38,11 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
 7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
    the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
    task is never re-routed.
-8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
-9. **Codex is refused on workers** (the owner, 2026-12-19): only a runner the worker can confine
-   (`RunnerSpec::confined`, Claude Code).
+8. **Frames stay on the worker; evidence is sent.** Screenshots and image blocks are stripped before sending.
+   Apart from a task's work brought back (§11) and a routine's `Artifacts` (§7: text), a file goes only when the
+   job's agent attaches it by name, from its own worktree (§12).
+9. **Only a runner the worker can confine** (`RunnerSpec::confined`): Claude Code by its flags, Codex by its thread's
+   own fields (refused until probed, 2026-12-29: §5).
 
 Rejected: SSH to each worker (a whole shell, past the policy; allowed as a carrier only), remote
 MCP, the dev transport, the devices' listener (Wi-Fi only), a relay of our own. iroh/QUIC
@@ -70,6 +72,8 @@ deferred. Chosen: Noise over TCP, any carrier.
   is `Rejected{stale}`. `Send`'s `op` is applied once.
 - **Reconnect:** a per-job event ring with `seq`; pending approvals resent; a gap too old gets
   `Snapshot`.
+- **Silence:** the main drops a link it has read no byte from for 40 s (`Vitals` come every 5 s), lost since
+  the last.
 - **Leases:** `Renew` keeps a job; disconnected past `offline_limit` it is interrupted, then
   killed. A waiting approval is never answered by time.
 - **Stop** ends the job's tree: a Job Object on Windows. macOS and Linux: every process
@@ -162,7 +166,7 @@ Sealed on the worker, edited only there; `Policy::decide` refuses every policy a
 | `network` for the agent's children | on |
 | `bypass`, per folder | off |
 | `offline_limit` | 1 h |
-| `full`: *Full access*, the home folder as `~` and everything unasked | off; `access full` there, or the user's menu over SSH |
+| `access`, per runner: ask / auto / full; `full` is the home folder as `~`, there while a runner has full | ask; `access <level> [<runner>]` there, or the user's menu over SSH |
 
 **Variables** (`ottospace-worker variables set | remove`, its user's alone): `.env` text on stdin, given to every job
 in its environment, a resumed one too. Kept as the static key is (Keychain, `systemd-creds --user`, DPAPI), never in an argument,
@@ -170,11 +174,27 @@ the journal, a log or a message to a main; a listing says names alone. The agent
 its conversation is on the Mac. Refused by name: what the worker or its runner is held by (`PATH`, `LD_*`, `CLAUDE_*`, a sign-in's).
 Not readable: the job does not start and says why, never without them.
 
-**Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
-is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
-a command reaches any: its key and journal are the agents' to read. A main still cannot give it over the link: the Mac's
-menu runs `ottospace-worker access full` over the provider's SSH, as its user. The greeting says it (`Hello.full`), so an
-older Mac sends no task to the home folder. Taken back, every job running there is stopped. Not with the shell off.
+**A runner's level** (`Policy::level`) is its default for every job; the levels share one account, so one runner's full
+access reaches another's sign-in. `Hello.access` says them. Lower than it was, that runner's jobs running there are stopped.
+Neither auto nor full with the shell off.
+
+- **Auto** starts the runner in its own auto mode (`Flags.auto`), without the rules that ask of each command. What it
+  still asks is decided as ever; what it approves itself never reaches `Policy::decide`, so no path check holds it
+  (probed 2026-12-29: `touch ../x` ran unasked). The user's words say so.
+- **Codex** is pinned as its thread opens (`codex::Pins`), in the worker's `CODEX_HOME`, shed of settings, rules and skills: ask is
+  `untrusted`, auto `on-request`, both in `workspace-write` with no network or temp folder; full is `never` with
+  `danger-full-access`. The folder is named untrusted, or `workspace-write` trusts it by itself and loads its MCP servers and
+  rules. A thread that opens as anything else runs no turn. Its sandbox reads any file, its sign-in too. Signed in by the
+  worker's own `login codex` alone. Probed with codex-cli 0.179.0-alpha.3 and a made-up model; an older one is refused.
+- **Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
+  is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
+  a command reaches any: its key and journal are the agents' to read. `Hello.full` says it to an older Mac.
+
+A main still cannot give either over the link: the Mac's menu runs `ottospace-worker access` over the provider's SSH, as its user.
+
+**One task's level** (`Start.mode`: `ask`, `auto`, `full`; `msg::TASKS`) is less than its runner's always, more only from a main
+in `Policy.raises`: `join` puts it there, as it runs over that user's own SSH, `access tasks off` is remembered, a pairing by
+code clears it. It is the user's ↵ alone, kept in the job's record; the task's file never holds more than `ask`.
 
 **Nothing confines a granted shell to the folders yet.** What holds: the path checks on each file
 request (inside the job's folder, never the worker's own files or runner settings), the CLI's
@@ -267,6 +287,8 @@ Connect is the user's next act. A machine deleted takes its worker here with it.
 task is not). Weighed against running it on the Mac with its commands sent over SSH: no runner documents that, each
 file read would cost a round trip (0.2 s), and the Mac would have to stay awake. The worker says whether a job would
 find a sign-in (`signed-in`); the user's Sign in to Claude… runs its `login` in a terminal, over the provider's `ssh`.
+Sign in to Codex… is the same, where Codex is installed: signed out, no task of its is sent there (`worker_takes`), as its
+sign-in is the worker's own and cannot come back unseen.
 Sign in to GitHub… is the same for that machine's `gh`, offered after Claude's: optional, as only private repositories need it.
 
 The provider's `ssh` gets `-R 127.0.0.1:<there>:127.0.0.1:7879`, so the worker dials its own loopback. `<there>` is a
@@ -302,7 +324,7 @@ Proposed, not built:
   is the Mac's that started it, until handed over. An idle machine is offered for deletion, never deleted by itself.
   Not shared with other people: it holds its user's sign-ins.
 
-Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
+Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; on a VM kept
 for agents.
 
 ## 10. Where a routine runs (proposed)
@@ -386,6 +408,39 @@ name is taken out and the conversation says so. Not built: removing one once its
   Not followed: a file an unchanged `CLAUDE.md` imports (`@notes.md`), text its agent reads as any other there.
 - **An older worker** (`Hello.version` under 5): not offered.
 
+## 12. Evidence from a machine
+
+Not built. A job's agent attaches a file there; it is a piece on the task's shelf here, as `task_evidence`'s are.
+
+- **The agent's act, a file at a time:** a `task_evidence` tool of the worker's own, over the pipes it holds to
+  the CLI (as `lookups.rs`; Codex: a dynamic tool): `path`, `kind`, `summary`, `subject`, `role`. It attaches
+  files alone: no snippet (its reply says those lines), no list.
+- **There:** only a job with a worktree of its own (`Job.dir`): not one in the shared folder or the home folder,
+  where the user's own files and other jobs' worktrees are. A regular file inside it, by no link out of it,
+  git-ignored or not, at most `evidence::MAX_BYTES`. Opened once, checked and read by that handle; one with a
+  second name (a hard link) is refused: it may be another job's.
+- **The link:** the tool's fields, the file's name and its size, then parts, each after the last is taken, as a
+  moved task's pack; one file a job at a time.
+- **The call answers once the piece is kept here,** or why not, within a bound. No main connected that takes
+  evidence, or the link lost on the way: it fails at once and the agent may attach again. Nothing waits for the
+  Mac (a job held open would be killed at `offline_limit`) and nothing is sent again by itself. Attached again
+  though the first was kept, its answer lost: the same piece, by its bytes, name, kind, subject and role, never
+  a second.
+- **Versions:** the main says it takes evidence on each connection, only to a worker whose `Hello.version` knows
+  that message; the worker sends a file only to a main that said so. An unknown message ends the session.
+- **Here:** untrusted, so all of it is checked again: `evidence::refusal` on the fields, a size over `MAX_BYTES`
+  refused before a byte is written, no more bytes than it said, its name never a path. Written whole into the
+  task's evidence folder or not at all, only for the task whose job that is. No tree: its status is unknown.
+- **An `html` page is opened sealed:** its `Proof` says it came from a machine, and such a page is never
+  `file://`, nor in the browser. It is a page of ours (`ottospace://local/…`, as a routine's report) but in a
+  mode of its own, stricter than a report's, which loads public images and opens a clicked link in the browser:
+  `web::local_allows` alone (itself and `data:`), no network, no other file, no logins, and a link opens
+  nothing. Its scripts run. So it must be self-contained, as `Kind::Html` asks already. By whatever way it is
+  opened: the shelf, an agent's `open_file`, a path in a chat. No Chromium: its source.
+
+Slices: the tool and the worker's checks, the link and the shelf, for pictures, video and test logs; then `html`,
+sealed; then a picture named in a reply drawn in the conversation, once attached.
+
 ## Tests
 
 - **Link:** every pairing path, replay, malformed and oversized frames, `IK` pinned and unknown.
@@ -437,6 +492,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    before 4b ships; sign if required, at the latest for the install (slice 6).
 9. **Unknown messages.** A peer meeting an unknown `msg` tag ends the session. Recommended: the
    main refuses an older `Hello.version` at `Welcome` with a reason (slice 5).
+10. ~~A switch for evidence in the worker's policy~~ (§12)? None: a job's agent can already say what a file in its
+    folder holds (2026-12-30).
 
 ## Later
 

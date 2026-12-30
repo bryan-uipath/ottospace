@@ -71,6 +71,9 @@ pub struct Layout {
     /// The Machines section's workers whose rows show their tasks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines_open: Vec<crate::workers::WorkerId>,
+    /// Those whose Repos are open (null), and the repositories open in them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
     /// The window filled its display (`Action::FillDisplay`): it does again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fill: bool,
@@ -84,7 +87,7 @@ pub struct Layout {
     pub extra: Extra,
 }
 
-/// A code city's camera as the user left it: its checkout and its view (`scene::View`).
+/// A code city's camera as the user left it: its checkout and its view (`space::View`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedCamera {
     pub folder: String,
@@ -388,6 +391,10 @@ impl Layout {
         if self.machines_open.len() > MAX_FOLDED {
             return Some("it opens too many machines");
         }
+        let named = |repo: &Option<String>| repo.as_deref().is_none_or(folded_name);
+        if self.machine_repos_open.len() > MAX_FOLDED || !self.machine_repos_open.iter().all(|(_, repo)| named(repo)) {
+            return Some("it opens too many machines' repositories, or one by what is not a name");
+        }
         if self.cameras.len() > MAX_CAMERAS || !self.cameras.iter().all(|camera| folded_path(&camera.folder)) {
             return Some("it keeps too many cameras, or one of what is not a path");
         }
@@ -590,7 +597,7 @@ impl Model {
             running: self.running_tasks(),
             snoozed: self.timed_snoozes().into_iter().filter(|(task, _)| self.tasks.live(*task).is_some()).collect(),
         };
-        // Not the Calendar, Agents, Projects, Routines, Apps, Skills, Changes or History: a build without it could not read the file back.
+        // Not the Calendar, Agents, Projects, Routines, Factories, Apps, Skills, Changes or History: a build without it could not read the file back.
         let section = self.sidebar().filter(|s| {
             !matches!(
                 s,
@@ -598,6 +605,7 @@ impl Model {
                     | Section::Agents
                     | Section::Projects
                     | Section::Routines
+                    | Section::Factories
                     | Section::Apps
                     | Section::Skills
                     | Section::Changes
@@ -614,7 +622,7 @@ impl Model {
         let (fill, extra) = (self.layout_fill(), Extra::new());
         // A camera moved from its fitted view, of a folder that is a path.
         let cameras = (self.cameras.views.iter())
-            .filter(|(folder, view)| folded_path(folder) && **view != crate::scene::View::default())
+            .filter(|(folder, view)| folded_path(folder) && **view != crate::space::View::default())
             .take(MAX_CAMERAS)
             .map(|(folder, v)| SavedCamera {
                 folder: folder.clone(),
@@ -639,6 +647,11 @@ impl Model {
             repos_folded,
             agents_folded,
             machines_open: self.machines_open.iter().take(MAX_FOLDED).copied().collect(),
+            machine_repos_open: (self.machine_repos_open.iter())
+                .filter(|(_, repo)| repo.as_deref().is_none_or(folded_name))
+                .take(MAX_FOLDED)
+                .cloned()
+                .collect(),
             fill,
             cameras,
             last_comment: Some(self.next_comment).filter(|last| *last > 0),
@@ -706,9 +719,14 @@ impl Model {
                 self.machines_open.push(*id);
             }
         }
+        for open in &layout.machine_repos_open {
+            if !self.machine_repos_open.contains(open) {
+                self.machine_repos_open.push(open.clone());
+            }
+        }
         // A camera out of its clamps (a file edited by hand) is not kept.
         for c in &layout.cameras {
-            let view = crate::scene::View {
+            let view = crate::space::View {
                 yaw: c.yaw,
                 pitch: c.pitch,
                 zoom: c.zoom,
@@ -1046,9 +1064,9 @@ mod tests {
     #[test]
     fn a_moved_city_camera_is_kept_by_its_folder() {
         let mut m = workspace();
-        let moved = crate::scene::View::default().orbited(40., -10.).zoomed(0.5, [0.1, 0., 0.]).panned(0., 0., 0.2);
+        let moved = crate::space::View::default().orbited(40., -10.).zoomed(0.5, [0.1, 0., 0.]).panned(0., 0., 0.2);
         m.cameras.views.insert("/code/app".into(), moved);
-        m.cameras.views.insert("/code/web".into(), crate::scene::View::default());
+        m.cameras.views.insert("/code/web".into(), crate::space::View::default());
         let file = m.layout_file(&[], &[], 0);
         assert_eq!(file.cameras.iter().map(|c| c.folder.as_str()).collect::<Vec<_>>(), ["/code/app"]);
         let file = parse(&write(&file)).unwrap();
