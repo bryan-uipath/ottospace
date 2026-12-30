@@ -5111,8 +5111,8 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
 }
 
 /// A brief is kept only with `task_summaries` on, of a reply it was asked for, its links among
-/// those its input held; a suggestion shows only in an empty composer, a recommended choice one
-/// it has.
+/// those its input held; a suggestion shows only in an empty composer with no answer queued, a
+/// recommended choice one it has.
 fn check_briefs(m: &Model) -> Result<(), String> {
     for (task, item, brief) in &m.briefs {
         ensure!(m.briefing.briefs, "task {task}'s brief with the setting off");
@@ -5123,6 +5123,8 @@ fn check_briefs(m: &Model) -> Result<(), String> {
         if m.suggestion(*task).is_some() {
             let chat = m.chat(&crate::talk::Subject::Task(*task));
             ensure!(chat.is_some_and(|chat| chat.draft.text().is_empty()), "task {task}'s suggestion over a draft");
+            let mut queue = m.queue_of(&crate::talk::Subject::Task(*task)).iter();
+            ensure!(queue.all(|queued| queued.draft.is_some()), "task {task}'s suggestion beside a queued answer");
         }
         let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
         let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
