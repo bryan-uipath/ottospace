@@ -37,7 +37,7 @@ const DRAFT: &str = "refs/ottospace/draft";
 const BAR: [&str; 7] = ["comment", "whole", "line", "undo", "before", "discard", "keep"];
 /// How long one git command may take.
 const WITHIN: Duration = Duration::from_secs(20);
-/// How long a version may take to draw (`otto.ready`).
+/// How long a version may take to draw (`taloplex.ready`).
 const DRAWS: Duration = Duration::from_secs(2);
 
 type Said<T> = Result<T, String>;
@@ -526,7 +526,7 @@ impl Workspace {
                 if this.model.pane(pane).is_some() && !this.model.drawn_panes().contains(&pane) {
                     return this.design_due(pane, n, window, cx);
                 }
-                let late = format!("it did not call otto.ready() in {} seconds", DRAWS.as_secs());
+                let late = format!("it did not call taloplex.ready() in {} seconds", DRAWS.as_secs());
                 this.design_loaded(pane, n, Some((late, true)), window, cx);
             });
         })

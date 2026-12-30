@@ -199,7 +199,28 @@ pub struct Palette {
     /// Go to (⌘P): places, then a file; a query starting `>` lists the commands. Never in the state.
     #[serde(skip)]
     pub goto: Option<GoTo>,
+    /// The user's own commands (`config_ts`), by title, as they were when it opened: no row moves under the highlight. Never in the state: they are the user's words.
+    #[serde(skip)]
+    pub own: Vec<String>,
+    /// Those that come with Taloplex in `config.builtins.ts`, but for a title in `own`: the user's is run in its place.
+    #[serde(skip)]
+    pub built_in: Vec<String>,
 }
+
+/// A row of the palette while it lists commands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    Command(Command),
+    /// The user's own, by title (`model::config_ts`).
+    Own(String),
+    /// One of `config.builtins.ts`, by title.
+    BuiltIn(String),
+}
+
+/// Where the user's own commands are listed, and what is under each one's name.
+pub const OWN_GROUP: &str = "config.ts";
+pub const OWN_ABOUT: &str = "Your own command";
+pub const BUILT_IN_ABOUT: &str = "Comes with Taloplex; a command of yours with this title replaces it";
 
 /// What the palette lists.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -251,13 +272,13 @@ impl Palette {
     }
 
     /// The commands the query matches (in go-to, after its `>`); none while it lists anything else.
-    pub fn matches(&self) -> Vec<Command> {
+    pub fn matches(&self) -> Vec<Row> {
         if self.view() != View::Commands {
             return Vec::new();
         }
         let text = self.query.text();
         let query = if self.goto.is_some() { text.strip_prefix('>').unwrap_or(text) } else { text };
-        rank(query)
+        rank(query, &self.own, &self.built_in)
     }
 
     /// The flags the query matches, by id, title or description.
@@ -299,22 +320,25 @@ impl Palette {
 
 /// The commands `query` matches, best first: its letters in order, ignoring case, in the
 /// command's name, else in its group and name ("dev" finds every Developer command). Nothing
-/// typed: all of them, in `ALL`'s order. Ties keep that order.
-pub fn rank(query: &str) -> Vec<Command> {
+/// typed: all of them, the user's `own` first, then in `ALL`'s order, then `built_in`. Ties keep that order.
+pub fn rank(query: &str, own: &[String], built_in: &[String]) -> Vec<Row> {
     let query = letters(query);
-    let mut scored: Vec<(i64, usize, Command)> = ALL
-        .iter()
-        .enumerate()
-        .filter_map(|(at, &command)| {
-            let named = score(&query, command.name());
+    let own = own.iter().map(|title| (OWN_GROUP, title.as_str(), Row::Own(title.clone())));
+    let all = ALL.iter().map(|&command| (command.group().label(), command.name(), Row::Command(command)));
+    let built_in = built_in.iter().map(|title| (Group::App.label(), title.as_str(), Row::BuiltIn(title.clone())));
+    let mut scored: Vec<(i64, Row)> = own
+        .chain(all)
+        .chain(built_in)
+        .filter_map(|(group, name, row)| {
+            let named = score(&query, name);
             // Behind every match of the name alone.
-            let grouped =
-                || score(&query, &format!("{} {}", command.group().label(), command.name())).map(|s| s - 1000);
-            named.or_else(grouped).map(|score| (score, at, command))
+            let grouped = || score(&query, &format!("{group} {name}")).map(|s| s - 1000);
+            named.or_else(grouped).map(|score| (score, row))
         })
         .collect();
-    scored.sort_by_key(|(score, at, _)| (-score, *at));
-    scored.into_iter().map(|(.., command)| command).collect()
+    // Stable: ties keep their order.
+    scored.sort_by_key(|(score, _)| -score);
+    scored.into_iter().map(|(_, row)| row).collect()
 }
 
 /// A query as `score` takes it: lowercase, no spaces.
@@ -406,6 +430,22 @@ pub(crate) fn hits(query: &[char], text: &str) -> Option<(i64, Vec<usize>)> {
 mod tests {
     use super::*;
     use crate::fuzz::Rng;
+
+    /// Ottospace's own commands alone.
+    fn rank(query: &str) -> Vec<Command> {
+        let command = |row| if let Row::Command(command) = row { command } else { panic!("{row:?}") };
+        super::rank(query, &[], &[]).into_iter().map(command).collect()
+    }
+
+    #[test]
+    fn the_users_own_come_first_and_are_found_by_name_or_file() {
+        let own = ["Toggle Dock".to_string(), "Next Tab".to_string()];
+        let first = |query: &str| super::rank(query, &own, &[]).swap_remove(0);
+        assert_eq!((first(""), first("togdock")), (Row::Own(own[0].clone()), Row::Own(own[0].clone())));
+        assert_eq!(first("next tab"), Row::Own(own[1].clone()), "a tie is theirs");
+        assert_eq!(first("quit"), Row::Command(Command::Quit));
+        assert!(super::rank("config.ts", &own, &[]).contains(&Row::Own(own[0].clone())));
+    }
 
     fn names(query: &str) -> Vec<&'static str> {
         rank(query).into_iter().map(Command::name).collect()

@@ -594,6 +594,7 @@ mod tests {
             still: true,
             activity: true,
             win: None,
+            away: None,
         };
         let mut rows = crate::chat_page::rows(t, &look);
         m.dispatch_rows(&Subject::Task(1), t, &mut rows);

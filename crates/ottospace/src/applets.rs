@@ -553,7 +553,7 @@ impl Workspace {
     }
 
     /// The section as the state gives it: never a name, only whether each row is broken and where it
-    /// was drawn, and the panes whose app said it drew (`otto.ready`).
+    /// was drawn, and the panes whose app said it drew (`taloplex.ready`).
     pub(crate) fn apps_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let row = |(at, app): (usize, &App)| {

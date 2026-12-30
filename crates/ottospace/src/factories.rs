@@ -20,6 +20,7 @@ use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta,
 struct Of {
     dir: PathBuf,
     repos: Vec<String>,
+    machines: Vec<String>,
 }
 
 /// The reader thread, and when it was last asked.
@@ -29,11 +30,13 @@ pub struct Reader {
     of: Option<Of>,
     last: Option<u64>,
     open: bool,
+    /// The factory files on show, as each was last read.
+    files: Vec<(ottospace_core::PaneId, crate::viewer::Stamp)>,
 }
 
 /// The routines and saved agents a factory may name: those their own lists take, so a repository's routine
 /// that is refused there, or a file named as a runner's model (`codex-reviewer`), is none here.
-fn known(repos: &[String]) -> Known {
+fn known(Of { repos, machines, .. }: &Of) -> Known {
     let mut routines = Routines::default();
     if let Some(dir) = config::routine_files() {
         let (listed, broken) = ottospace_routines::read(&dir, repos, now_ms());
@@ -49,6 +52,7 @@ fn known(repos: &[String]) -> Known {
     let saved = |agent: &Saved| ottospace_core::agents::kind(&agent.name) == "saved agent";
     Known {
         routines: routines.listed.into_iter().map(named).collect(),
+        machines: machines.clone(),
         agents: agents.into_iter().flatten().filter(saved).map(|agent| (agent.name, agent.runner)).collect(),
     }
 }
@@ -63,14 +67,14 @@ impl Reader {
                 while let Ok(newer) = inbox.try_recv() {
                     of = newer;
                 }
-                let read = ottospace_routines::factories::read(&of.dir, &of.repos, &known(&of.repos));
+                let read = ottospace_routines::factories::read(&of.dir, &of.repos, &known(&of));
                 if done.send((of, read)).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, of: None, last: None, open: false }
+        Self { asks, reads, of: None, last: None, open: false, files: Vec::new() }
     }
 }
 
@@ -98,7 +102,7 @@ impl Render for Card {
 }
 
 /// A row's fact: `5 stations`, or `2 problems`.
-fn said(factory: &Factory) -> String {
+pub(crate) fn said(factory: &Factory) -> String {
     let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     match factory.problems.len() {
         0 => count(factory.stations.len(), "station"),
@@ -111,13 +115,22 @@ impl Workspace {
     /// repositories change, then every 10 s (`projects::due`).
     pub(crate) fn tick_factories(&mut self, window: &Window, cx: &mut Context<Self>) {
         let dir = config::factories_dir().filter(|_| self.model.features.on(Feature::Factories));
-        let of = dir.map(|dir| Of { dir, repos: self.model.repos.iter().map(|repo| repo.path.clone()).collect() });
+        let workers = self.model.features.on(Feature::Workers);
+        let of = dir.map(|dir| Of {
+            dir,
+            repos: self.model.repos.iter().map(|repo| repo.path.clone()).collect(),
+            machines: self.model.workers.iter().filter(|_| workers).map(|worker| worker.name.clone()).collect(),
+        });
         if of.is_some() != self.model.factories.on {
             let set = Action::SetFactories { on: of.is_some(), listed: Vec::new() };
             self.dispatch(set, Origin::System, window, cx);
         }
-        let open = self.model.sidebar() == Some(Section::Factories);
-        let opened = open && (!self.factories.open || self.factories.of != of);
+        // A factory's file on show is its city: read at once when it changes, not at the next look.
+        let files = if of.is_some() { self.factory_files() } else { Vec::new() };
+        let changed = !files.is_empty() && files != self.factories.files;
+        let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty();
+        self.factories.files = files;
+        let opened = open && (changed || !self.factories.open || self.factories.of != of);
         self.factories.open = open;
         self.factories.of = of.clone();
         let now = now_ms();
@@ -131,6 +144,16 @@ impl Workspace {
             self.dispatch(Action::SetFactories { on: true, listed }, Origin::System, window, cx);
             cx.notify();
         }
+    }
+
+    /// The panes on show whose file is in a `factories` folder.
+    fn factory_files(&self) -> Vec<(ottospace_core::PaneId, crate::viewer::Stamp)> {
+        let at = |id: ottospace_core::PaneId| {
+            let ottospace_core::Kind::File { path } = &self.model.pane(id)?.kind else { return None };
+            let folder = std::path::Path::new(path).parent()?.file_name()?;
+            (folder == "factories").then(|| (id, self.viewer_stamp(id)))
+        };
+        self.model.drawn_panes().into_iter().filter_map(at).collect()
     }
 
     /// A click on row `at`: its file, in a pane beside.

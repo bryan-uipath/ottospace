@@ -21,10 +21,10 @@ use core_foundation::base::TCFType;
 use core_video::pixel_buffer::{CVPixelBuffer, CVPixelBufferRef};
 use gpui::{
     AnyElement, AnyView, App, Application, AssetSource, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask,
-    Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
-    Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, fill,
-    img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
+    Context, CursorStyle, DispatchPhase, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent,
+    SharedString, Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas,
+    div, fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -128,6 +128,7 @@ mod event_log;
 mod evidence;
 mod explorer_pane;
 mod factories;
+mod factory_floor;
 mod features;
 mod field;
 mod finish;
@@ -1083,6 +1084,14 @@ fn shown_mark(marks: &Marks, key: Mark) -> impl IntoElement + use<> {
     canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
 }
 
+/// The controls drawn in the title bar, where a press is theirs: `title`, the header's title too.
+fn bar_controls(controls: &sneak::Controls, chip_line: Option<Bounds<Pixels>>, title: bool) -> Vec<Bounds<Pixels>> {
+    let drawn = controls.drawn_with("").into_iter().filter(|(id, _)| title || !id.starts_with("space:"));
+    let drawn = drawn.map(|(_, b)| b).chain(chip_line).filter(|b| b.top() < px(TOP_BAR));
+    // Two points round each: its border, and the gap to the next button.
+    drawn.map(|b| b.dilate(px(2.))).collect()
+}
+
 /// `[x, y, w, h]` in window points.
 pub(crate) fn rect(b: Bounds<Pixels>) -> [f32; 4] {
     [b.origin.x.into(), b.origin.y.into(), b.size.width.into(), b.size.height.into()]
@@ -1357,8 +1366,12 @@ struct Workspace {
     divider: Option<divider::Hold>,
     /// Where the button went down on a Workspaces row or a top-row space: a drag starts past a few points.
     reorder_from: Option<gpui::Point<Pixels>>,
-    /// A press on the top row's spaces never moves the window, as last drawn (`hold_bar`).
+    /// A press on the top row's spaces never moves the window, as last drawn (`bar_controls`).
     title_held: Cell<bool>,
+    /// The last first press was on a control of the title bar: Fill moves from under its second (`bar_press`).
+    bar_held: bool,
+    /// Double-clicks of `mouse` requests that would zoom the window (`counts.bar_zooms`, test runs).
+    bar_zooms: u64,
     /// The room the item a reorder drag carries took, as last drawn (a space's width, a row's
     /// height and gap): its row or list keeps it while it is not drawn.
     reorder_room: f32,
@@ -1622,6 +1635,8 @@ struct Workspace {
     routines: routines::Reader,
     /// Reads `<home>/factories` and the repositories' own while the Factories section is open.
     factories: factories::Reader,
+    /// The factories' cities on show (`factory_floor`).
+    floors: factory_floor::Floors,
     /// Reads `<home>/apps` while the Apps section is open, and answers apps' pages.
     applets: applets::Reader,
     /// Reads the skills folders while the Skills section is open.
@@ -2033,7 +2048,11 @@ impl Workspace {
             let Ok(bell) = this.update(cx, |this, _| this.city_painter.bell.clone()) else { return };
             loop {
                 bell.rung().await;
-                if this.update(cx, |this, cx| this.read_city(cx)).is_err() {
+                let took = this.update(cx, |this, cx| {
+                    this.read_city(cx);
+                    this.take_floors(cx);
+                });
+                if took.is_err() {
                     return;
                 }
             }
@@ -2119,6 +2138,8 @@ impl Workspace {
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
+                    this.take_floors(cx);
+                    this.end_demos(window, cx);
                     this.city_card_glide(window, cx);
                     this.city_stop_go(window, cx);
                     this.read_status_usage(cx);
@@ -2299,6 +2320,7 @@ impl Workspace {
                         this.take_curtain_answers(window, cx);
                         this.sync_curtain_covers(cx);
                         this.sync_curtain_guard(window);
+                        this.sync_behind(window);
                         // A minute.
                         if ticks.every(3750, 0) {
                             this.sweep_audits(cx);
@@ -2500,6 +2522,8 @@ impl Workspace {
             divider: None,
             reorder_from: None,
             title_held: Cell::default(),
+            bar_held: false,
+            bar_zooms: 0,
             reorder_room: 0.,
             held: false,
             abandoned: None,
@@ -2648,6 +2672,7 @@ impl Workspace {
             review_shown: RefCell::default(),
             city_drawn: city::Shared::default(),
             city_painter: city::Painter::new(),
+            floors: factory_floor::Floors::default(),
             city_drag: None,
             middle_held: false,
             city_ease: RefCell::new(None),
@@ -3395,10 +3420,14 @@ impl Workspace {
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
-                Effect::LanguagePlace { .. } | Effect::LanguageAsk { .. } => self.language_effect(effect),
-                Effect::ConfigTsOn { .. } | Effect::ConfigTsOff | Effect::ConfigTsRun { .. } => {
-                    self.config_ts_effect(effect)
+                Effect::LanguagePlace { .. } | Effect::LanguageRead { .. } | Effect::LanguageAsk { .. } => {
+                    self.language_effect(effect)
                 }
+                Effect::ConfigTsOn { .. }
+                | Effect::ConfigTsOff
+                | Effect::ConfigTsRun { .. }
+                | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
                     self.save_list(|| config::save_language_repo(repo));
                 }
@@ -3770,6 +3799,14 @@ impl Workspace {
                     let roots = self.model.checkout_roots();
                     self.stack_fetcher.fetch(root.clone(), stack.clone(), keep.clone(), roots)
                 }
+                Effect::PrsRefresh { repo } => {
+                    let of = self.model.repos.iter().find(|of| of.path == *repo);
+                    let checkouts = of.map(|of| of.checkouts().into_iter().map(|c| (c.path, c.branch)).collect());
+                    let files = self.model.city_prs_wanted().contains(repo);
+                    if !checkouts.is_some_and(|checkouts| self.prs.refresh(repo.clone(), checkouts, files, now_ms())) {
+                        agents.push(Action::PrsRefreshed { repo: repo.clone(), why: Some("it is not on github.com") });
+                    }
+                }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::MenuOpen { row } => {
@@ -3821,6 +3858,8 @@ impl Workspace {
                 Effect::CopyText { text } => self.clipboard.copy(text.clone(), cx),
                 Effect::Yanked { pane, text } => self.copy_text(text.clone(), Some(*pane), Verb::Copied, cx),
                 Effect::ForgetLayout => self.forget_layout(),
+                Effect::CodeKeys => self.code_keys(window, cx),
+                Effect::PanesKeys => self.side_rail_main_forward(cx),
                 // An agent moved into a folder the list does not hold yet: a worktree just made.
                 Effect::ReadRepos => {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));
@@ -6918,6 +6957,8 @@ impl Workspace {
                 "browser_opens": self.browser_opens,
                 // Frames a copy's or paste's pulse asked for: none once it is over.
                 "clip_frames": self.clip_frames,
+                // Double-clicks on the title bar that would zoom the window (a `mouse` request zooms none).
+                "bar_zooms": self.bar_zooms,
                 // "File…" choices: the open panel a test run does not show.
                 "file_prompts": self.file_prompts,
                 // Local folder… choices: the folder picker a test run does not show.
@@ -7074,6 +7115,11 @@ impl Workspace {
             // Test runs only: what the Curtain draws besides the counts and prompt: its first-use
             // `note`, the `low_battery` line, its words' `drift` from the middle. Null while it is down.
             "curtain_drawn": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_drawn_state()),
+            // Test runs only: the main window's alpha, just under 1 while what it covers draws on.
+            "window_alpha": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
+                // SAFETY: GPUI's own view, on the main thread.
+                ns_view(window).and_then(|view| unsafe { ottospace_mac::window::alpha(view) })
+            }),
             "curtain_face": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_face_state()),
             "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let blur = curtain::blurred();
@@ -8143,7 +8189,9 @@ impl Workspace {
         }
         let elsewhere =
             !ask_panel::test_run() && self.model.keyboard_viewer() == Some(ottospace_core::model::rail_review::RAIL);
-        if self.model.keyboard_viewer().is_some() && !elsewhere && self.viewer_key(event, window, cx) {
+        let keyed = self.model.keyboard_viewer().is_some()
+            || viewer::key_name(event).is_some_and(|key| self.model.city_takes(&key));
+        if keyed && !elsewhere && self.viewer_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -8230,6 +8278,10 @@ impl Workspace {
     /// A press, before the element under it acts: on the root, and on an open overlay (which
     /// occludes the root, so its capture never sees a press there).
     pub(crate) fn press_first(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Seen here, not by the title bar: some of its buttons stop the press. `hold_bar` sees the rest.
+        if event.click_count == 1 {
+            self.bar_held = self.on_bar_control(event.position);
+        }
         if self.input == Origin::User {
             self.chat_page_unpress();
         }
@@ -9471,9 +9523,7 @@ impl Workspace {
             MouseButton::Left,
             cx.listener(|this, e: &MouseDownEvent, window, cx| {
                 this.dispatch(Action::Leave, this.input, window, cx);
-                if e.click_count == 2 && !this.injected {
-                    window.titlebar_double_click();
-                }
+                this.bar_press(e, window);
             }),
         )
     }
@@ -9743,6 +9793,10 @@ impl Workspace {
                 self.dispatch(Action::ChangesPr { root, number: None }, Origin::System, window, cx);
             }
             self.pr_note = None;
+            // What was asked before is dropped, and the user's ↻ over.
+            for read in self.prs.take(now_ms()).into_iter().filter(|read| read.pressed) {
+                self.dispatch(Action::PrsRefreshed { repo: read.repo, why: None }, Origin::System, window, cx);
+            }
             return;
         }
         let checkouts = |repo: &Repo| repo.checkouts().into_iter().map(|c| (c.path, c.branch)).collect();
@@ -9769,8 +9823,13 @@ impl Workspace {
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
         self.prs.ask(listed, chat.as_deref(), reviewed, &cities, repos, now_ms());
-        for prs::Read { repo, result, .. } in self.prs.take() {
+        for prs::Read { repo, result, pressed, unchecked, .. } in self.prs.take(now_ms()) {
+            let unread = unchecked.then_some("new pushes came, the checks did not");
+            let ended = pressed
+                .then(|| Action::PrsRefreshed { repo: repo.clone(), why: result.as_ref().err().copied().or(unread) });
             match result {
+                // The user's ↻ failed, or is on its way after this one: said then, and what was known stays.
+                Err(_) if self.model.repo_refreshing(&repo) => {}
                 Ok((prs, branches)) => {
                     self.pr_note = None;
                     self.dispatch(Action::SetPrs { repo, prs, branches }, Origin::System, window, cx);
@@ -9781,6 +9840,9 @@ impl Workspace {
                     let none = Action::SetPrs { repo, prs: Vec::new(), branches: Vec::new() };
                     self.dispatch(none, Origin::System, window, cx);
                 }
+            }
+            if let Some(ended) = ended {
+                self.dispatch(ended, Origin::System, window, cx);
             }
             cx.notify();
         }
@@ -12213,11 +12275,7 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
                     this.dispatch(Action::Leave, this.input, window, cx);
-                    // With a custom title bar, the system no longer zooms on double-click. Not
-                    // for a `mouse` request: it would zoom or minimise the real window.
-                    if e.click_count == 2 && !this.injected {
-                        window.titlebar_double_click();
-                    }
+                    this.bar_press(e, window);
                 }),
             )
             .child(
@@ -12312,16 +12370,31 @@ impl Workspace {
         (parts, pr)
     }
 
+    /// With a custom title bar, the system no longer zooms on double-click: the parts that move the window
+    /// do, its controls do not. A `mouse` request's is only counted: it would zoom the real window.
+    fn bar_press(&mut self, e: &MouseDownEvent, window: &Window) {
+        if e.click_count != 2 || self.bar_held || self.on_bar_control(e.position) {
+            return;
+        }
+        match self.injected {
+            true => self.bar_zooms += 1,
+            false => window.titlebar_double_click(),
+        }
+    }
+
+    fn on_bar_control(&self, at: gpui::Point<Pixels>) -> bool {
+        let held = bar_controls(&self.controls, self.chip_line.get(), self.title_held.get());
+        held.iter().any(|b| b.contains(&at))
+    }
+
     /// A press on a control in the title bar never moves the window. Laid out last: where each is, the
     /// ones over the row too (a menu, the bug report's), is known.
-    fn hold_bar(&self) -> impl IntoElement + use<> {
+    fn hold_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (controls, chip_line) = (self.controls.clone(), self.chip_line.clone());
         let (title, bug) = (self.title_held.get(), self.model.bug.is_some());
         let hold = move |_, window: &mut Window, _: &mut App| {
-            let drawn = controls.drawn_with("").into_iter().filter(|(id, _)| title || !id.starts_with("space:"));
-            let drawn = drawn.map(|(_, b)| b).chain(chip_line.get()).filter(|b| b.top() < px(TOP_BAR));
-            // Two points round each: its border, and the gap to the next button.
-            let mut rects: Vec<_> = drawn.map(|b| rect(b.dilate(px(2.))).map(f64::from)).collect();
+            let held = bar_controls(&controls, chip_line.get(), title);
+            let mut rects: Vec<_> = held.into_iter().map(|b| rect(b).map(f64::from)).collect();
             // A bug report's box is drawn from anywhere.
             if bug {
                 rects = vec![[0., 0., f32::from(window.viewport_size().width).into(), TOP_BAR.into()]];
@@ -12331,7 +12404,17 @@ impl Workspace {
                 unsafe { ottospace_mac::window::hold_titlebar(view, &rects) };
             }
         };
-        canvas(hold, |_, _, _, _| {}).absolute().size_0()
+        // A first press on what covers the root (a menu, the bug report) is seen here alone: it may close
+        // that, and leave its second press on the bar.
+        let workspace = cx.weak_entity();
+        let listen = move |_, _, window: &mut Window, _: &mut App| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.click_count == 1 {
+                    let _ = workspace.update(cx, |this, _| this.bar_held = this.on_bar_control(event.position));
+                }
+            });
+        };
+        canvas(hold, listen).absolute().size_0()
     }
 
     /// Comment, then new tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
@@ -13331,6 +13414,7 @@ impl Workspace {
                 this.mouse_move(e, &shown, cx);
                 this.city_hover(e.position, window, cx);
                 this.city_drag_move(e, window, cx);
+                this.floor_drag_move(e, window, cx);
                 this.annotate_move(e, window, cx);
                 this.bug_move(e, window, cx);
             }))
@@ -13652,6 +13736,7 @@ impl Workspace {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Down }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
+                this.review_opens(window, cx);
                 this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
@@ -14187,7 +14272,7 @@ impl Render for Workspace {
             .children(self.render_curtain_lift(window_size, cx))
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
-            .child(self.hold_bar())
+            .child(self.hold_bar(cx))
             .child(frame_probe(frame.clone(), self.typing_log.clone(), self.renders, self.seq));
         frame.built.set(Instant::now());
         root

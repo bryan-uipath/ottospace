@@ -525,6 +525,7 @@ mod tests {
             place: None,
             elsewhere: false,
             win: None,
+            away: None,
             now: 2_000,
             calm: false,
             still: true,

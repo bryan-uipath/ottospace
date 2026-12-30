@@ -258,8 +258,12 @@ to the files (`rail_rows`): ↵ takes it on to the diff, Esc back a step at a ti
 With one display (Bryan, 2026-12-27: "in the title bar we could have a button for the diff city view, so we could flip between
 it"; [options](one-display.html), the flip chosen): the top row's Code button turns the workspace's panes over to the same view
 and back. The split tree is untouched, as under zen. With a second display it is the rail's own Code button. A long task title
-is cut before the button is; with little room the button is its icon alone. Next there: "Open in Code" from
-Changes; Review folded in.
+is cut before the button is; with little room the button is its icon alone.
+
+Review is folded in (Bryan, 2026-12-28: "lets make the code view the only review view"; on one display "I'll ahve to switch to
+the 'Code' tab on a singel screen, but i think thats fine", so no side by side): Review Changes, from the palette or a Repos
+row, opens the code view on that checkout (`Model::code_show`) and never closes it. The review list is only where `side_rail`
+is off, or one that was open already.
 
 ## A pane on the rail's display
 

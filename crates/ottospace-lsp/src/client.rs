@@ -139,6 +139,16 @@ pub fn definition(answer: &Value) -> Option<(PathBuf, Position)> {
     Some((path(first["uri"].as_str()?)?, place(&first["range"]["start"])?))
 }
 
+/// The most of a highlight's answer that is kept.
+const USES: usize = 2_000;
+
+/// The places a `textDocument/documentHighlight` answer names, each within one line.
+pub fn highlights(answer: &Value) -> Vec<[Position; 2]> {
+    let ranges = answer.as_array().into_iter().flatten().take(USES);
+    let ranges = ranges.filter_map(|at| Some([place(&at["range"]["start"])?, place(&at["range"]["end"])?]));
+    ranges.filter(|[from, to]| from.line == to.line).collect()
+}
+
 /// What a server offers to finish a word.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Completion {
@@ -165,7 +175,12 @@ pub fn completions(answer: &Value) -> Vec<Completion> {
     let items = answer["items"].as_array().or(answer.as_array());
     let mut items: Vec<&Value> = items.into_iter().flatten().take(OFFERS).collect();
     let text = |item: &Value, name: &str| item[name].as_str().map(str::to_string);
-    items.sort_by_cached_key(|item| [text(item, "sortText"), text(item, "label")].map(Option::unwrap_or_default));
+    // TypeScript gives every member one `sortText`: a value's stay as it sent them, as declared (`filter` before `fill`).
+    // Names in scope it sends in no order of its own (a type's parameters as properties too): by their label.
+    let members = items.iter().all(|item| matches!(item["kind"].as_u64(), Some(2 | 5 | 10)));
+    items.sort_by_cached_key(|item| {
+        (text(item, "sortText").unwrap_or_default(), text(item, "label").filter(|_| !members))
+    });
     let read = |item: &Value| {
         // TypeScript says an import only so until it is asked for the rest.
         let imports = !item["data"]["autoImport"].is_null();
@@ -238,6 +253,7 @@ impl Client {
                     // Without it TypeScript's answers in plain text.
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": {},
+                    "documentHighlight": {},
                     // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
                     "completion": { "completionItem": { "insertReplaceSupport": true } },
                 },
@@ -559,6 +575,19 @@ mod tests {
     }
 
     #[test]
+    fn a_words_uses_are_those_within_a_line() {
+        let at = |[line, from, last, to]: [u32; 4]| {
+            let (start, end) = (json!({ "line": line, "character": from }), json!({ "line": last, "character": to }));
+            json!({ "range": { "start": start, "end": end }, "kind": 2 })
+        };
+        let answer = json!([at([1, 2, 1, 6]), at([1, 2, 3, 6]), { "range": null }, at([4, 0, 4, 4])]);
+        let found: Vec<_> =
+            highlights(&answer).iter().map(|[from, to]| (from.line, from.character, to.character)).collect();
+        assert_eq!(found, [(1, 2, 6), (4, 0, 4)]);
+        assert!(highlights(&Value::Null).is_empty());
+    }
+
+    #[test]
     fn a_definition_is_the_first_place_named() {
         let at = |uri: &str, line| json!({ "uri": uri, "range": { "start": { "line": line, "character": 2 } } });
         let found = |answer: Value| definition(&answer).map(|(path, at)| (path, at.line, at.character));
@@ -606,6 +635,21 @@ mod tests {
         assert_eq!(read(items.clone()), offered);
         assert_eq!(read(json!({ "isIncomplete": false, "items": items })), offered);
         assert_eq!(read(Value::Null), []);
+    }
+
+    #[test]
+    fn members_stay_as_sent_and_other_names_go_by_their_label() {
+        let item = |label: &str, kind: u32, sort: &str| json!({ "label": label, "kind": kind, "sortText": sort });
+        let labels = |items: Value| completions(&items).into_iter().map(|offer| offer.label).collect::<Vec<_>>();
+        let members =
+            json!([item("status", 10, "11"), item("filter", 2, "11"), item("at", 5, "10"), item("fill", 2, "11")]);
+        assert_eq!(labels(members), ["at", "status", "filter", "fill"]);
+        let names = json!([item("tide", 6, "11"), item("boat", 3, "15"), item("sail", 3, "11")]);
+        assert_eq!(labels(names), ["sail", "tide", "boat"]);
+        let scope = json!([item("Zed", 10, "11"), item("Bee", 10, "11"), item("Apple", 8, "11")]);
+        assert_eq!(labels(scope), ["Apple", "Bee", "Zed"], "a type's parameters among the names in scope");
+        // One sent with no `sortText` is as one with an empty one.
+        assert_eq!(labels(json!([{ "label": "tide", "kind": 6 }, item("sail", 3, "")])), ["sail", "tide"]);
     }
 
     #[test]

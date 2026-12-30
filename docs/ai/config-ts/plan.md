@@ -1,6 +1,6 @@
 # `config.ts`: commands and rules of your own, in TypeScript
 
-2026-12-28; reordered 2026-12-29, commands first. Slice 1 is built, behind `config_ts`. Takes over from [scripting.md](../1-initial-brainstorm/scripting.md) (2026-11-11, not agreed) on how a
+2026-12-28; reordered 2026-12-29, commands first. Slices 1 and 2 are built, behind `config_ts`. Takes over from [scripting.md](../1-initial-brainstorm/scripting.md) (2026-11-11, not agreed) on how a
 script runs and what it may do; the action deck's design stays there.
 
 Bryan: "i'd like to avoid 'baking' zoom in and making the configuration customizable"; "i'm wondering if our settings should actually
@@ -38,17 +38,18 @@ command("Toggle Dock", async () => {
 It goes with `hide_dock`: a quit still puts the user's own Dock settings back. Rules, later:
 
 ```ts
-import { layout, when, windows } from "taloplex";
+import { layout, open, when, windows, type AppWindow } from "taloplex";
 
 const zoom = "us.zoom.xos";
-const meeting = () => windows(zoom).some((w) => w.id === "zm.meeting.window.main");
-const chat = () => windows(zoom).some((w) => w.title === "Zoom Workplace");
+const zooms = async (is: (w: AppWindow) => boolean) => (await windows.list()).some((w) => w.app === zoom && is(w));
+const meeting = () => zooms((w) => w.identifier === "zm.meeting.window.main");
+const chat = () => zooms((w) => w.title === "Zoom Workplace");
 
 // Which saved layout a click on Zoom's icon uses.
-layout(zoom, () => (chat() ? "with chat" : "no chat"));
+layout(zoom, async () => ((await chat()) ? "with chat" : "no chat"));
 
 // Later: something offered only while it is true.
-when(meeting, { action: { title: "Spin", icon: "dice", open: "https://example.com/wheel" } });
+when(meeting, { action: { title: "Spin", icon: "dice", run: () => open("https://example.com/wheel") } });
 ```
 
 Rules are functions of what is open now, called again when that changes. No timers, no order to get right.
@@ -61,7 +62,7 @@ The product's rules hold for a script too: nothing moves, takes the keyboard or 
 |---|---|
 | Choose which saved layout your click uses | Move a window by itself |
 | Offer an action (a tile, a palette row) you press | Press or type in another app |
-| Read open windows: app, id, title, kind, place | Read window contents, the calendar, tasks or transcripts |
+| Read open windows: `windows.list`, as [apps do](../taloplex-api.md) | Read window contents, the calendar, tasks or transcripts |
 
 Moving windows as they open ("someone shares: go to the sharing layout") is the obvious next wish. It breaks "nothing rearranges itself",
 so it is not in the first slices: see question 2.
@@ -70,8 +71,8 @@ so it is not in the first slices: see question 2.
 
 **Commands: bun, started once to read the file and once for each press, then gone** (2026-12-29). About 20 ms each, warm: nothing to
 keep alive, restart or stop at rest. So the file's top level only registers: it runs again at each press, and keeps nothing between them.
-`host.ts` runs the file and says what it registered as the last line of its stdout; over 5 s, or when ottospace quits, it is
-killed with all it started.
+`host.ts` runs the file and says what it registered in `said.json` beside it; over 5 s (a command: 60 s), or when ottospace quits, it is
+killed with all it started. A press gives it the command's title.
 
 **Rules, if they come, may need the child below**: a click cannot wait for a cold start, and `when()` hears of changes. Measure first.
 
@@ -80,7 +81,7 @@ A child process, bun, talking JSON lines over its own stdin and stdout:
 - *A child*: a loop or a crash in your file cannot stall or take down ottospace. It is killed when a reply is over 1 s late, and the click
   goes on as if there were no rule.
 - *bun*: runs TypeScript as it is, no build step. Bryan chose it, bundled, on 2026-11-11. Measured here (1.3.10): 20 ms to start and answer
-  once warm, 28 MB resident, no CPU at rest. The binary is 58 MB; the app is 456 MB today.
+  once warm, 28 MB resident, no CPU at rest. The bundled one (1.4.5) is 89 MB.
 - *Its own pipes, not the control socket* (a change from scripting.md): any program of yours can connect to the socket, and there is no way
   to tell it from your file. A pipe has one end, so what arrives on it is your file's. It also sees titles, which the socket withholds.
 
@@ -90,7 +91,8 @@ For rules, a new `Origin::Script` in the core, refused everything but the table 
 **Facts.** ottospace already reads the desktop's windows on a timer, and tells the core only when they changed. The same change is sent to
 the script: no new polling. A rule can lag by one read (2 s); a click reads afresh.
 
-**Types** (slice 2). `ottospace` writes `~/.ottospace/taloplex.d.ts`, so an editor completes and checks the file. bun does not check types: a type
+**Types.** ottospace puts `taloplex.ts` itself in `~/.ottospace/node_modules/taloplex`, where an editor looks for what the file imports: no
+second copy of the types to keep in step, and nothing runs from there. bun does not check types: a type
 error shows in the editor, not in ottospace.
 
 ## Trust
@@ -109,8 +111,8 @@ This guards against a silent change, not against a program already running as yo
 
 ## When it goes wrong
 
-The state's `config_ts` says off, on, changed or failed, and a notice that it failed, once for each failure. Why is
-`ottospace config check`'s to say: a notice is in the state, which every client reads, and an error may quote the file. A failed file is not tried again
+The state's `config_ts` says off, on, changed or failed, and a card why it failed, a command's failure too. The state, which
+every client reads, has `config.ts failed` alone: an error may quote the file. A command that worked says nothing. A failed file is not tried again
 until it changes or is turned on again. `ottospace config check [file]` runs the file by hand and prints what it registers.
 
 ## Slices
@@ -118,16 +120,21 @@ until it changes or is turned on again. `ottospace config check [file]` runs the
 Each ships alone, behind a `config_ts` flag. Commands first (Bryan, 2026-12-29): they need no facts about windows, so they prove the
 runner and the trust with the least.
 
-1. **`command()` read.** The runner, turning on by hash, `ottospace config check`, the state's `config_ts`. The user's installed bun. Built.
+1. **`command()` read.** The runner, turning on by hash, `ottospace config check`, the state's `config_ts`. Built.
 2. **Commands run.** Palette rows of your own (`Command` is a fixed enum today: a second kind of row), run by the user alone; `shell.cmd`
    (its output, exit code and a timeout; it adds no power, as the file runs as you); types for the editor. **Agents are told**: one line in
    the agents' guide and the dispatcher's prompt, only while the flag is on: "To add a command for the user, edit
-   `~/.ottospace/config.ts`, run `ottospace config check`, and ask them to turn it on." Not before, as nothing would run.
-3. **Keys** for your commands, and the diff since it was turned on.
-4. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
-5. **bun bundled.** Pinned by version and SHA-256, signed with the app. First to check: whether it needs the `allow-jit` entitlement
-   under our signing.
-6. **`when()`**: tiles and palette rows that come and go, then the action deck.
+   `~/.ottospace/config.ts`, run `ottospace config check`, and ask them to turn it on." The guide is one text for all, so its line
+   names the flag; the dispatcher's is there only while it is on. Built.
+3. **bun bundled** (Bryan, 2026-12-29: commands that ship need it). `Contents/Helpers/bun`, pinned by version and SHA-256, signed with
+   the app. It needs no entitlement under our signing (no hardened runtime): its JIT runs. 1.4.5, not 1.5.0: 89 MB against 139, starts in
+   20 ms against 40 to 70, and no published advisory is open on it. Notarizing would need the hardened runtime: check its entitlements then. Built.
+4. **Commands that ship: `config.builtins.ts`**, in the app, Toggle Dock the first. Reviewed as the rest of the app, so nobody turns it on.
+   Read apart from the user's file, so neither's error stops the other. A command of the user's with the same title wins. Toggle Dock
+   keeps the user's Dock settings in `hide_dock`'s own record (`dock.rs`), so either puts back what the other hid. Built.
+5. **Keys** for your commands, and the diff since it was turned on.
+6. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
+7. **`when()`**: tiles and palette rows that come and go, then the action deck.
 
 Stop before `layout()` if the nearest saved layout, which needs no script, already picks right every time.
 

@@ -7,6 +7,7 @@ use gpui::{
 use ottospace_core::hosts::{Ask, HostId, Login, Vars, VarsDo};
 use ottospace_core::load::{cores_text, ram_text};
 use ottospace_core::row_menu::MenuOf;
+use ottospace_core::runner::RunnerId;
 use ottospace_core::status_bar::bytes_text;
 use ottospace_core::workers::{Access, Os, Pairing, Peer, State, Worker, WorkerId};
 use ottospace_core::{Action, PaneId, progress, theme};
@@ -83,15 +84,6 @@ fn deep(line: gpui::AnyElement) -> gpui::AnyElement {
 /// Why something failed, under its row or heading.
 fn failed(why: &str) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::ERROR)).child(why.to_string()).into_any_element()
-}
-
-/// `online`, `busy`, `paired · connecting`, `reconnecting`, `offline · 3h`.
-pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
-    match worker.state(now) {
-        State::Offline { since } => format!("offline · {}", ottospace_core::tasks::age(since, now)),
-        State::Connecting => "paired · connecting".into(),
-        _ => state_word(worker, now).into(),
-    }
 }
 
 /// What it is (`Windows PC · x86_64 · 8 cores`), or how long its jobs go on without this Mac. Its load is `load_line`'s.
@@ -633,8 +625,9 @@ impl Workspace {
         let going = hosts.deleting.as_ref() == Some(id);
         let unfit = known.as_ref().and_then(|host| ottospace_core::hosts::unfit(host, worker, now_ms()));
         let button = |kind, look, action, cx: &mut Context<Self>| self.machine_act(kind, at, look, action, cx);
-        let login = self.model.host_login(id);
-        let unsigned = hosts.signed.get(id).is_some_and(|s| s.claude == Some(false)) && worker.is_some();
+        let logins = self.model.host_logins(id);
+        let unsigned =
+            hosts.signed.get(id).is_some_and(|s| s.runners.get(&RunnerId::DEFAULT) == Some(&false)) && worker.is_some();
         let signing = hosts.signing.as_ref().filter(|s| s.host == *id);
         // Its menu's acts ask, as a worker's Remove….
         let menu = MenuOf::Host(id.clone());
@@ -687,9 +680,9 @@ impl Workspace {
             (None, false) if hosts.cloning.as_ref() == Some(id) => None,
             // Said above.
             (None, false) if signing.is_some() => None,
-            (None, false) if unsigned => Some("Claude is not signed in there: no task can run yet.".to_string()),
+            (None, false) if unsigned => Some("Claude is not signed in there: its tasks cannot run yet.".to_string()),
             (None, false) => match (worker, unfit) {
-                (Some(_), _) if login == Some(Login::GitHub) => Some(
+                (Some(_), _) if logins.contains(&Login::GitHub) => Some(
                     "Sign in to GitHub for your private repositories: tasks there can then use it as you.".to_string(),
                 ),
                 // Its row's tooltip, or its state, says it.
@@ -705,11 +698,18 @@ impl Workspace {
                 format!("Signing in to GitHub… Enter {code} on its page; this ends by itself once you have.")
             }
             (Login::GitHub, None) => "Signing in to GitHub… Asking for a code.".to_string(),
-            (Login::Claude, _) => "Signing in to Claude… Finish in the terminal opened, which then closes.".into(),
+            (login, _) => format!("Signing in to {}… Finish in the terminal opened, which then closes.", login.name()),
         });
         // Beside whatever else its row says or asks.
         let opening = (hosts.opening.as_ref() == Some(id)).then(|| "Opening your editor…".to_string());
-        rows.extend(opening.into_iter().chain(signs).chain(said).map(hint));
+        // Each other runner signed out: only its own tasks wait on it.
+        let others = logins.iter().filter(|_| free).filter_map(|login| match login {
+            Login::Runner(runner) if *runner != RunnerId::DEFAULT => {
+                Some(format!("{} is not signed in there: its tasks cannot run yet.", login.name()))
+            }
+            _ => None,
+        });
+        rows.extend(opening.into_iter().chain(signs).chain(said).chain(others).map(hint));
         if free && hosts.cloning.as_ref() == Some(id) {
             rows.extend(self.render_clones(id, cx));
         }
@@ -722,14 +722,14 @@ impl Workspace {
         if worker.is_some_and(|w| w.older()) && self.model.host_may(&connect) {
             acts.push(button("host-ask", ghost_label("Set up again…"), ask(connect), cx));
         }
-        if let Some(login) = login {
+        for (kind, login) in ["host-sign-in", "host-sign-in-too"].into_iter().zip(logins) {
             let label = format!("{}…", login.title());
-            // No task runs without Claude; GitHub is only for private repositories.
+            // The default runner's tasks need it; the others are for who uses them.
             let look = match login {
-                Login::Claude => ui::Button::Primary(label.into()),
-                Login::GitHub => ui::Button::Ghost(ui::Face::Label(label.into())),
+                Login::Runner(RunnerId::DEFAULT) => ui::Button::Primary(label.into()),
+                _ => ui::Button::Ghost(ui::Face::Label(label.into())),
             };
-            acts.push(button("host-sign-in", look, Action::HostSignIn { host: id.clone(), login }, cx));
+            acts.push(button(kind, look, Action::HostSignIn { host: id.clone(), login }, cx));
         }
         if let (Some(runner), Some(worker)) = (access, worker) {
             let mut acts = vec![button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx)];
@@ -1065,7 +1065,7 @@ impl Workspace {
                 .child(crate::home::dot(state_colour(worker, now)))
                 .child(cut_text(worker.name.clone()).flex_1())
                 // Confirming, the state gives way so the name and both buttons fit.
-                .when(!asks, |r| r.child(row_meta(state_text(worker, now))))
+                .when(!asks, |r| r.child(row_meta(worker.state_text(now))))
                 .children(ends)
                 .children(new)
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))

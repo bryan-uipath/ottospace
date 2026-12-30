@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use ottospace_core::factories::{
-    Agent, Answer, Factory, IN_REPO, Kind, Known, Limits, MAX_FACTORIES, Station, Worktree,
+    Agent, Answer, Factory, IN_REPO, Kind, Known, Limits, MAX_FACTORIES, MAX_STATIONS, Station, Worktree,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -59,6 +59,7 @@ struct AgentOf {
     #[serde(default)]
     access: Access,
     worktree: String,
+    machine: Option<String>,
     #[serde(default)]
     unasked: bool,
     timeout: Option<String>,
@@ -198,7 +199,11 @@ fn parse(text: &str, own: Option<&str>, known: &Known) -> Factory {
             continue;
         };
         match station(id, value) {
-            Ok(station) => stations.push(station),
+            Ok(station) => {
+                // A file of more is not drawn: not searched once each.
+                let lines = (stations.len() < MAX_STATIONS).then(|| lines_of(text, id)).flatten();
+                stations.push(Station { lines, ..station })
+            }
             Err(why) => (unread, _) = (true, problems.push(format!("{id}: {why}"))),
         }
     }
@@ -216,12 +221,16 @@ fn station(id: &str, value: Value) -> Result<Station, String> {
     fn of<T: DeserializeOwned>(value: Value) -> Result<T, String> {
         serde_norway::from_value(value).map_err(|why| why.to_string())
     }
-    if value.get("machine").is_some() {
-        return Err("machine: not built yet, every station runs on this Mac: leave it out".into());
-    }
     let kinds = ["routine", "queue", "agent", "gate"];
     let said: Vec<&str> = kinds.into_iter().filter(|kind| value.get(kind).is_some()).collect();
     let [kind] = said[..] else { return Err("needs exactly one of routine, queue, agent, gate".into()) };
+    if kind != "agent" && value.get("machine").is_some() {
+        return Err("machine: only an agent's station runs on another".into());
+    }
+    // Left blank it would be this Mac, unsaid.
+    if value.get("machine").is_some_and(Value::is_null) {
+        return Err("machine: name one of Machines, or leave it out".into());
+    }
     let auto = |release: Release| matches!(release, Release::Auto);
     let (kind, to) = match kind {
         "routine" => {
@@ -235,7 +244,27 @@ fn station(id: &str, value: Value) -> Result<Station, String> {
         "gate" => (Kind::Gate { auto: auto(of::<GateOf>(value)?.release) }, Vec::new()),
         _ => agent(of(value)?)?,
     };
-    Ok(Station { id: id.into(), kind, to })
+    Ok(Station { id: id.into(), kind, to, lines: None })
+}
+
+/// Station `id`'s first and last line in `text`, from 1: its key under `stations:` to the next as far in.
+/// None for one written another way (`stations: { … }`, a quoted key): it is told by its name alone.
+fn lines_of(text: &str, id: &str) -> Option<[u32; 2]> {
+    let lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    let said = |line: &&str| !line.trim_start().is_empty() && !line.trim_start().starts_with('#');
+    let deep = |line: &str| line.len() - line.trim_start().len();
+    let head = lines.iter().position(|line| line.split('#').next().is_some_and(|l| l.trim_end() == "stations:"))?;
+    let within = lines[head + 1..].iter().take_while(|line| !said(line) || deep(line) > 0).count();
+    let within = &lines[head + 1..head + 1 + within];
+    let step = within.iter().find(|line| said(line)).map(|line| deep(line))?;
+    let key =
+        |line: &str| line.trim_start().split_once(':').is_some_and(|(key, _)| key.trim_matches(['"', '\'']) == id);
+    let first = within.iter().position(|line| said(line) && deep(line) == step && key(line))?;
+    let after = within[first + 1..].iter().take_while(|line| !said(line) || deep(line) > step);
+    // Not the blank lines or comments before the next.
+    let long = after.enumerate().filter(|(_, line)| said(line)).last().map_or(0, |(n, _)| n + 1);
+    let at = (head + 1 + first + 1) as u32;
+    Some([at, at + long as u32])
 }
 
 /// Where a station leads, each by the answer that takes it there.
@@ -265,6 +294,7 @@ fn agent(agent: AgentOf) -> Result<(Kind, To), String> {
         name: agent.agent,
         read: matches!(agent.access, Access::Read),
         worktree,
+        machine: agent.machine,
         unasked: agent.unasked,
         timeout_ms,
         attempts: agent.attempts,
@@ -316,13 +346,26 @@ stations:
 
     fn known() -> Known {
         let agent = |name: &str| (name.to_string(), Some(RunnerId::Claude));
-        Known { routines: vec![(None, "nightly".into())], agents: vec![agent("fixer"), agent("reviewer")] }
+        let agents = vec![agent("fixer"), agent("reviewer")];
+        Known { routines: vec![(None, "nightly".into())], agents, machines: vec!["atlas".into()] }
     }
 
     /// What is wrong with `APP`, `from` in it said as `to`.
     fn wrong(from: &str, to: &str) -> Vec<String> {
         assert!(from.is_empty() || APP.contains(from), "{from}");
         parse(&APP.replacen(from, to, 1), None, &known()).problems
+    }
+
+    #[test]
+    fn a_station_knows_its_lines() {
+        let lines = |text: &str| parse(text, None, &known()).stations.iter().map(|s| s.lines).collect::<Vec<_>>();
+        let of = |a, b| Some([a, b]);
+        assert_eq!(lines(APP), [of(9, 12), of(13, 16), of(17, 23), of(24, 29), of(30, 32)]);
+        // A comment before the next is not this one's.
+        let said = APP.replace("  backlog:\n    queue", "\n  # where it waits\n  backlog:\n    queue");
+        assert_eq!(lines(&said)[..2], [of(9, 12), of(15, 18)]);
+        assert_eq!(lines(&APP.replace("  fix:\n", "  \"fix\":\n"))[2], of(17, 23));
+        assert_eq!(lines_of("stations: { a: { queue: priority } }", "a"), None);
     }
 
     #[test]
@@ -354,6 +397,7 @@ stations:
             name: "fixer".into(),
             read: false,
             worktree: Worktree::New,
+            machine: None,
             unasked: true,
             timeout_ms: Some(90 * 60_000),
             attempts: Some(2),
@@ -395,8 +439,12 @@ stations:
         assert_eq!(wrong("    gate: ready-to-land\n", ""), [format!("land: {kinds}")]);
         assert_eq!(
             wrong("    gate: ready", "    machine: studio\n    gate: ready"),
-            ["land: machine: not built yet, every station runs on this Mac: leave it out"]
+            ["land: machine: only an agent's station runs on another"]
         );
+        let there = parse(&APP.replace("worktree: ", "machine: atlas\n    worktree: "), None, &known());
+        assert_eq!((there.problems.len(), there.stations[2].machine()), (0, Some("atlas")));
+        let blank = wrong("    worktree: new", "    machine:\n    worktree: new");
+        assert_eq!(blank, ["fix: machine: name one of Machines, or leave it out"]);
         let two = APP.replace("attempts: 2", "attempts: 0").replace("trust: internal", "trust: mine");
         let said = parse(&two, None, &known()).problems;
         assert!(said.len() == 2 && said[0].starts_with("e2e: ") && said[1].starts_with("fix: "), "{said:?}");

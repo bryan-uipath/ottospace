@@ -251,6 +251,9 @@ impl Workspace {
                 if self.input == Origin::User && matches!(stood, Some(Action::MachineNewTask { .. })) {
                     self.read_for_box(cx);
                 }
+                if matches!(stood, Some(Action::ReviewOpen { .. })) {
+                    self.review_opens(window, cx);
+                }
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
                 if let Some(act) = routine {
                     self.dispatch(act, self.input, window, cx);

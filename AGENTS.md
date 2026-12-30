@@ -52,7 +52,7 @@ Goals, which the rules below serve:
   almost as a video game does: a dopamine hit each time an outcome of theirs lands, a moment of
   delight now and then in how the app looks and moves.
 
-Design rules for every feature. Each change answers to all six.
+Design rules for every feature. Each change answers to all seven.
 
 ### Human attention
 
@@ -136,6 +136,30 @@ Design note: `docs/ai/comment-anywhere.md`.
 - Before new UX, find the nearest one there is and reuse its component, words, keys and order. The rules, and
   which to start from: `docs/ai/ui.md`.
 - A difference that should be the rule changes `docs/ai/ui.md` in the same pull request.
+
+### Scaffolding, not features (wording proposed)
+
+> ottospace is scaffolding: features are built on it, not into it, so the person and their agents shape the
+> environment themselves.
+
+- Before a feature goes in Rust, try what is there: a command in `config.ts` (behind `config_ts`), an app, a
+  routine, a skill, a saved agent. e.g. Toggle Dock is a command in `config.builtins.ts`, not a `Command`.
+- If one almost can, add the piece it lacks, once two uses want it (a call, an event, a place to show), then
+  build the feature on it.
+- Rust is for what these cannot do or must not: trust, drawing and typing speed, system APIs. A pull request
+  that builds a feature in says why.
+- What everyone should have lands in the repository: the missing piece, or a command in `config.builtins.ts`
+  (`crates/ottospace/assets/config-ts/`). One that changes the Mac or keeps something of the person's has a unit test with
+  stand-ins, its steps made to fail (`dock.rs`). The person's own `~/.ottospace` files change only when they ask.
+- **One API, `taloplex`, for apps and `config.ts`.** A call both have is the same in both: name, arguments, answer,
+  errors. Each call has a row in `docs/ai/taloplex-api.md`, which says who may use it and whether it is built.
+- A new way to customise is a plain file an agent can write, told of in the guide, with a command that checks
+  it (today `config.ts` alone: `ottospace config check`, which runs its top level).
+- More to customise is never more trust: the person's own code that runs as them runs in ottospace only once they
+  turn it on, and is not contained then (`config.builtins.ts`, reviewed here, needs no yes); an app stays in its
+  box. No call ottospace gives either acts where a client is refused.
+
+Design notes: `docs/ai/taloplex-api.md`, `docs/ai/config-ts/plan.md`, `docs/ai/apps/`, `docs/ai/language-support/plan.md` (extensions, not built).
 
 When they conflict (wording proposed): ottospace offers and waits. It may show that something
 needs you; it never acts on your screen, focus or keyboard to make you look.
@@ -357,6 +381,10 @@ Design note: `docs/ai/attention/plan.md`.
 - **New or changed UX names what it was compared with**: a `Compared with:` line in the body, the nearest
   existing UI, each deliberate difference with why, and a picture of both side by side. A change to nothing a person
   sees or does (look, word, key, click, order) says `Compared with: none, <why>`. Its xreview applies the check in `docs/ai/ui.md`, "Reviewing UX".
+- **To let the user try a pull request, build it here** and give the command that runs it beside their own app, with a
+  home and socket of its own: `OTTOSPACE_HOME=<dir> OTTOSPACE_SOCKET=<dir>/sock
+  <app>/Contents/MacOS/ottospace`, `<app>` as `scripts/web-bundle` prints it. Not `osi install pr <n>`: it takes a
+  macOS runner, which are scarce. Only if they ask for it.
 - Pictures come from a private test instance (`OTTOSPACE_E2E`, its own `OTTOSPACE_HOME` and
   `OTTOSPACE_SOCKET` under `$TMPDIR`, made-up content), by window id only (`screencapture -l <id>`),
   never a screen region, never the user's own windows. Look at each one before it is uploaded.
@@ -490,6 +518,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-158`; the script links it at `target/cef`, the one path
   cargo builds against (`.cargo/config.toml`). `--release` builds what
   `build-web.yml` and `release.yml` zip. Never ship `ottospace-canary` in it.
+  bun, which runs `config.ts`, is `Contents/Helpers/bun`, pinned there by version and SHA-256.
 - `scripts/dmg/build <app> <out.dmg>` packs the web app into the DMG `package.sh` publishes
   (dmgbuild, pinned by hash). Its window's picture is generated: change `scripts/dmg/background.svg`
   and run `scripts/dmg/background.sh`.
@@ -512,6 +541,16 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 - `docs/ai/<n>-<name>/` — AI-derived output for that note: plans, refinements, research.
   e.g. `docs/ideas/1-initial-brainstorm.md` → `docs/ai/1-initial-brainstorm/plan.md`.
   Plan changes go here, never back into `docs/ideas/`.
+
+## UI
+
+Read `docs/ai/ui.md`, the design system, before you draw anything. What agents get wrong most:
+
+- **Menus**: a new one is a `MenuOf` in `row_menu.rs`; "One menu" in `ui.md` has the order and the words.
+- **Native or web**: the sidebar, a pane's header and a new dialog are GPUI. The conversation with its header, its composer
+  with the menus it opens, its card in a city and Ask's, the new-task box and reports are pages. A change moves none from one
+  to the other unless asked to.
+- **Tokens**: a colour is a `theme::Token` by its role, a size a name in `theme.rs`.
 
 ## Style
 

@@ -2358,7 +2358,11 @@ const MAKERS: &[Make] = &[
     |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
     |g| Action::HostSignIn {
         host: g.host_id(),
-        login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
+        login: g.rng.pick(&[
+            crate::hosts::Login::Runner(RunnerId::Claude),
+            crate::hosts::Login::Runner(RunnerId::Codex),
+            crate::hosts::Login::GitHub,
+        ]),
     },
     |g| Action::HostShell { host: g.host_id() },
     |g| Action::HostClone { host: g.host_id() },
@@ -2381,7 +2385,10 @@ const MAKERS: &[Make] = &[
     |g| Action::HostSigned {
         host: g.host_id(),
         ask: g.m.hosts.sign_asks,
-        claude: g.rng.coin().then(|| g.rng.coin()),
+        runners: RunnerId::ALL
+            .into_iter()
+            .filter_map(|r| g.rng.pick(&[None, Some((r, None)), Some((r, Some(false))), Some((r, Some(true)))]))
+            .collect(),
         github: g.rng.pick(&[
             None,
             Some(crate::hosts::Gh::In),
@@ -3154,6 +3161,7 @@ const MAKERS: &[Make] = &[
                 commits: 0,
                 seen: String::new(),
                 binary: g.rng.one_in(6),
+                kept: false,
             })
             .collect();
         Action::ReviewListed { root, asked, base, files: g.rng.coin().then_some(files), cut: g.rng.coin(), head: None }
@@ -3276,6 +3284,8 @@ const MAKERS: &[Make] = &[
         Action::StackSeen { root, stack, missing, refs, behind }
     },
     |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
+    |g| Action::PrsRefresh { root: g.name(DIRS) },
+    |g| Action::PrsRefreshed { repo: g.repo_path(), why: g.rng.coin().then_some("gh did not answer") },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -3717,6 +3727,7 @@ const MAKERS: &[Make] = &[
                         commits: 0,
                         seen: id.clone(),
                         binary: false,
+                        kept: false,
                     };
                     let files = paths[..g.rng.below(4)].iter().map(|path| file(path)).collect();
                     Commit {
@@ -3751,6 +3762,7 @@ const MAKERS: &[Make] = &[
                     commits: 0,
                     seen: g.rng.below(3).to_string(),
                     binary: false,
+                    kept: false,
                 };
                 let paths = ["src/a.rs", "src/main.rs", "new.md", "../x", ""];
                 let files = (0..g.rng.below(4)).map(|_| file(paths[g.rng.below(paths.len())], g)).collect();
@@ -3870,23 +3882,34 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::config_ts::Step;
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(6) {
+        Action::ConfigTs(match g.rng.below(8) {
+            7 => Step::BuiltIn { said: Ok(vec![g.text()]) },
             0 | 1 => Step::Toggle,
             2 => Step::Ran { hash: hash(g), said: Err(g.text()) },
             3 => Step::Ran { hash: hash(g), said: Ok(vec![g.text()]) },
+            4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => Step::Read { file: g.rng.coin().then(|| hash(g)), on: g.rng.coin().then(|| hash(g)) },
         })
     },
     |g| {
         use crate::model::completion::Offer;
-        use crate::model::language::{Doing, Place, Spot, Step};
+        use crate::model::language::{Doing, Place, Spot, Step, Use};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(16) {
+        Action::Language(match g.rng.below(19) {
             0 | 1 => Step::Hover,
             15 => Step::Start,
+            18 => Step::Rest { now: g.m.now.saturating_add(g.rng.below(400) as u64) },
+            17 => {
+                let used = Use { line: g.rng.below(6), columns: [g.rng.below(9), g.rng.below(9)] };
+                Step::Used { ask, uses: vec![used; 2], utf16: g.rng.coin() }
+            }
+            16 => {
+                let text = g.rng.coin().then(|| "let a\nlet b\n".to_string());
+                Step::Read { read: ask, file, text, line: g.rng.coin().then(|| g.rng.below(3) as u32) }
+            }
             2 => Step::TurnOn,
             3 => Step::Placed { file, place },
             4 => Step::Ended { repo, why: "gone".into() },
@@ -4260,6 +4283,19 @@ const MAKERS: &[Make] = &[
             ..Default::default()
         };
         Action::SetFactories { on: g.rng.coin(), listed: (0..g.rng.below(4)).map(|_| factory(g)).collect() }
+    },
+    |g| {
+        use crate::factory_city::Step;
+        let step = match g.rng.below(7) {
+            0 => Step::Pick(g.rng.coin().then(|| g.text())),
+            1 => Step::Flat(g.rng.coin()),
+            2 => Step::Orbit { yaw: g.rng.below(90) as f32, pitch: g.rng.below(90) as f32 - 45. },
+            3 => Step::Pan { dx: g.rng.below(5) as f32 - 2., dz: g.rng.below(5) as f32 - 2., up: 0.1 },
+            4 => Step::Zoom { factor: 0.5 + g.rng.below(3) as f32 / 2., about: [0.1, 0., 0.2] },
+            5 => Step::Demo(g.rng.coin()),
+            _ => Step::Reset,
+        };
+        Action::FactoryStep { pane: g.file_pane(), step }
     },
     |g| {
         // A few made-up apps, one sometimes twice or broken.
@@ -5090,8 +5126,8 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
 }
 
 /// A brief is kept only with `task_summaries` on, of a reply it was asked for, its links among
-/// those its input held; a suggestion shows only in an empty composer, a recommended choice one
-/// it has.
+/// those its input held; a suggestion shows only in an empty composer with no answer queued, a
+/// recommended choice one it has.
 fn check_briefs(m: &Model) -> Result<(), String> {
     for (task, item, brief) in &m.briefs {
         ensure!(m.briefing.briefs, "task {task}'s brief with the setting off");
@@ -5102,6 +5138,8 @@ fn check_briefs(m: &Model) -> Result<(), String> {
         if m.suggestion(*task).is_some() {
             let chat = m.chat(&crate::talk::Subject::Task(*task));
             ensure!(chat.is_some_and(|chat| chat.draft.text().is_empty()), "task {task}'s suggestion over a draft");
+            let mut queue = m.queue_of(&crate::talk::Subject::Task(*task)).iter();
+            ensure!(queue.all(|queued| queued.draft.is_some()), "task {task}'s suggestion beside a queued answer");
         }
         let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
         let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
@@ -9945,6 +9983,10 @@ impl Run {
                     user && matches!(action, Action::StackFetch { .. }),
                     "{origin:?}'s {action:?} fetched a stack"
                 ),
+                Effect::PrsRefresh { .. } => ensure!(
+                    user && matches!(action, Action::PrsRefresh { .. }),
+                    "{origin:?}'s {action:?} read pull requests again"
+                ),
                 Effect::ThreadResolve { .. } => ensure!(
                     user && matches!(action, Action::Thread { .. } | Action::ViewerKey { .. }),
                     "{origin:?}'s {action:?} resolved a thread"
@@ -10937,16 +10979,14 @@ impl Run {
                     // The shell found the transcript's mic stopped, while it heard the mic.
                     let mic_lost = origin == Origin::System
                         && matches!(&action, Action::ListenMicLost { id, .. } if mic_before.as_ref() == Some(id));
-                    // The user's Fetch stack failed.
-                    let fetched =
-                        origin != Origin::Socket && matches!(&action, Action::StackFetched { why: Some(_), .. });
-                    // The config.ts the user turned on failed.
-                    let config = matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Ran { .. }));
+                    // The user's Fetch stack, or their ↻, failed.
+                    let fetched = origin != Origin::Socket
+                        && matches!(
+                            &action,
+                            Action::StackFetched { why: Some(_), .. } | Action::PrsRefreshed { why: Some(_), .. }
+                        );
                     ensure!(
-                        mic_lost
-                            || fetched
-                            || config
-                            || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
+                        mic_lost || fetched || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
                         "{action:?} said {text:?}"
                     )
                 }
@@ -11112,7 +11152,7 @@ impl Run {
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
                 ),
-                Effect::LanguagePlace { .. } => {
+                Effect::LanguagePlace { .. } | Effect::LanguageRead { .. } => {
                     ensure!(m.features.on(Feature::Language), "{action:?} placed a file, the flag off")
                 }
                 Effect::LanguageAsk { repo, .. } => {
@@ -11128,6 +11168,18 @@ impl Run {
                     m.features.on(Feature::ConfigTs) && m.config_ts.on.as_ref() == Some(hash),
                     "{action:?} runs a config.ts the user did not turn on"
                 ),
+                // The user's own choice alone, of a command of the text they turned on.
+                Effect::ConfigTsCall { hash, title } => ensure!(
+                    user && matches!(action, Action::PaletteChoose { .. })
+                        && match hash {
+                            Some(_) => m.config_ts.on == *hash && m.config_ts_commands().contains(title),
+                            None => m.config_ts_built_in().contains(title),
+                        },
+                    "{origin:?}'s {action:?} runs {title:?} of config.ts"
+                ),
+                Effect::ConfigTsFailed { .. } => {
+                    ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
+                }
                 Effect::SaveLanguageRepo { .. } => ensure!(
                     user && matches!(action, Action::Language(_) | Action::ViewerKey { .. }),
                     "{origin:?}'s {action:?} wrote language_repos"
@@ -11245,6 +11297,15 @@ impl Run {
                         _ => false,
                     };
                     ensure!(reads, "{origin:?}'s {action:?} asked for the Repos list");
+                }
+                Effect::CodeKeys => {
+                    let back = matches!(action, Action::Language(_) | Action::ViewerKey { .. });
+                    let asks = back || matches!(action, Action::ReviewOpen { .. } | Action::RowMenuChoose { .. });
+                    ensure!(user && asks && m.code_open(), "{origin:?} took the keyboard to the code view: {action:?}");
+                }
+                Effect::PanesKeys => {
+                    let found = matches!(action, Action::Language(crate::model::language::Step::Found { .. }));
+                    ensure!(found && !m.code_here(), "{origin:?} took the keyboard to the panes: {action:?}");
                 }
                 // Only the user starts fresh; after that the layout is never told to the shell.
                 Effect::ForgetLayout => {
@@ -12485,6 +12546,7 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
+            _ if token == "Use" => out += "crate::model::language::Use",
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.

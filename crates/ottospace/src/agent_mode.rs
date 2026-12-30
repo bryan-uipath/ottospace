@@ -1592,7 +1592,7 @@ impl Workspace {
     ) {
         let (at, caller) = (now_ms(), self.caller(pass.as_ref()));
         let of = (id, AppUse::Look);
-        let seen = self.seen(id);
+        let seen = self.seen(id, window);
         let listed = self.model.desktop().windows().iter().find(|w| w.id == id);
         let name = listed.map(|w| w.name.clone());
         let listed = listed.map(|w| (w.pid, w.app.clone()));
@@ -1618,10 +1618,12 @@ impl Workspace {
         let (folder, path) = (dir.clone(), dir.join(format!("look-{count}.png")));
         let work = cx.background_executor().spawn(async move { window_png(id, frame, real) });
         cx.spawn_in(window, async move |this, cx| {
-            let may = |this: &Self| this.model.window_may(this.caller(pass.as_ref()), id, this.seen(id).as_ref());
+            let may = |this: &Self, window: &Window| {
+                this.model.window_may(this.caller(pass.as_ref()), id, this.seen(id, window).as_ref())
+            };
             let mut made = work.await;
             // In the agent's folder only once the window is still in view: it may guess the file's name.
-            if made.is_ok() && this.read_with(cx, |this, _| may(this).is_ok()).unwrap_or(false) {
+            if made.is_ok() && this.update_in(cx, |this, window, _| may(this, window).is_ok()).unwrap_or(false) {
                 let keep = cx.background_executor().spawn(async move {
                     let png = made?;
                     let kept = crate::config::write_private(&dir, &format!("look-{count}.png"), &png);
@@ -1632,7 +1634,7 @@ impl Workspace {
             let shown = this.update_in(cx, |this, window, cx| {
                 let tracked = this.look_tracked((LookOf::Window { id, app }, task), &folder);
                 let off = "agents' reach of that app changed while it was pictured: ask again";
-                let answer = may(this).and_then(|_| tracked.then_some(()).ok_or(off.into())).and(made);
+                let answer = may(this, window).and_then(|_| tracked.then_some(()).ok_or(off.into())).and(made);
                 if answer.is_err() {
                     let _ = std::fs::remove_file(&path);
                 }
