@@ -40776,13 +40776,20 @@ fn factories_section_lists_made_up_factories_and_what_is_wrong() {
 }
 
 /// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once
-/// it changes. A stand-in for bun says the file registers two commands.
+/// it changes; its commands are rows of the palette, run by the user alone. A stand-in for bun says the file
+/// registers two commands, notes the one it is asked to run, and fails the second.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn config_ts_runs_only_the_text_the_user_turned_on() {
     let home = user_folder("config-ts", r#"{"restore_layout": false}"#);
     let bun = home.join("bun");
-    std::fs::write(&bun, "#!/bin/sh\necho '{\"commands\":[\"One\",\"Two\"]}'\n").unwrap();
+    let ran = home.join("ran");
+    let script = format!(
+        "#!/bin/sh\n[ -n \"$3\" ] && echo \"$3\" >> '{}'\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' && exit\n\
+         echo '{{\"commands\":[\"One\",\"Two\"]}}'\n",
+        ran.display()
+    );
+    std::fs::write(&bun, script).unwrap();
     std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     std::fs::write(home.join("config.ts"), "// made up\n").unwrap();
     let env = [
@@ -40808,6 +40815,28 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("off", 0);
     otto.user_key("cmd-enter");
     is("on", 2);
+    // Their rows come first; a client chooses none.
+    let first = &otto.user_key("cmd-shift-p")["palette_rows"][0];
+    assert_eq!(
+        (&first["name"], &first["group"], &first["command"]),
+        (&json!("One"), &json!("config.ts"), &Value::Null)
+    );
+    assert_eq!(otto.raw(r#"{"cmd":"key","keys":"enter"}"#)["ok"], false, "a client's");
+    assert!(!ran.exists());
+    otto.user_key("enter");
+    let calls = |want: &str| {
+        otto.wait_for("the command", |_| (std::fs::read_to_string(&ran).ok()? == want).then_some(()));
+    };
+    calls("One\n");
+    // A failure is a card, without the file's words in the state.
+    otto.user_key("cmd-shift-p t w o enter");
+    calls("One\nTwo\n");
+    otto.wait_for("the failure's card", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        assert!(!state.to_string().contains("made up"));
+        let mut cards = state["toast"]["cards"].as_array()?.iter();
+        cards.any(|card| card["kind"] == "config_ts" && card["text"] == "config.ts failed").then_some(())
+    });
     std::fs::write(home.join("config.ts"), "// another\n").unwrap();
     is("changed", 0);
     // The person is told, though no step of theirs found it.
