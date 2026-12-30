@@ -45349,24 +45349,94 @@ fn a_routines_run_keeps_notes_in_its_memory_and_its_row_opens_them() {
     let pane = state["panes"].as_array().and_then(|p| p.iter().find(|p| p["kind"]["type"] == "file").cloned());
     let pane = pane.and_then(|p| p["id"].as_u64()).unwrap_or_default();
     let tabs = &state["viewers"][pane.to_string()]["routine"];
-    assert_eq!((tabs["name"].as_str(), tabs["memory"].as_bool()), (Some("made-up-ci"), Some(true)), "{tabs}");
+    assert_eq!((tabs["name"].as_str(), tabs["tab"].as_str()), (Some("made-up-ci"), Some("memory")), "{tabs}");
     otto.wait_for("the run that wrote them", |o| o.control_opt("notes-writer:1"));
     let shown = |o: &Otto| {
         let state = o.call(json!({"cmd": "state"}))["state"].clone();
         let file = state["panes"].as_array()?.iter().find(|p| p["id"] == pane)?["kind"]["path"].as_str()?.to_string();
-        Some((file, state["viewers"][pane.to_string()]["routine"]["memory"].as_bool()?))
+        Some((file, state["viewers"][pane.to_string()]["routine"]["tab"].as_str()?.to_string()))
     };
     // File: its routine's file, in the same pane.
     otto.user_click(at(otto.wait_for("its File tab", |o| o.control_opt(&format!("viewer-tab:{pane}:file"))), 0.5, 0.5));
-    let file = otto.wait_for("its file shown", |o| shown(o).filter(|(_, memory)| !memory));
+    let file = otto.wait_for("its file shown", |o| shown(o).filter(|(_, tab)| tab == "file"));
     assert!(file.0.ends_with("made-up-ci.md"), "{file:?}");
-    // Tab in it: Memory again.
+    // Tab in it: Memory again (past it, its Board).
     otto.call(json!({"cmd": "focus", "pane": pane}));
     otto.call(json!({"cmd": "key", "keys": "tab"}));
-    let notes = otto.wait_for("its notes shown again", |o| shown(o).filter(|(_, memory)| *memory));
+    let notes = otto.wait_for("its notes shown again", |o| shown(o).filter(|(_, tab)| tab == "memory"));
     assert_eq!(PathBuf::from(notes.0).canonicalize().ok(), kept.canonicalize().ok());
     drop(otto);
     let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// An agent's note for a routine (`routine_note`) waits for the user's word; let through on the
+/// routine's Board tab, its next run is given it, and says what it did (`routine_note_done`).
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_routines_run_is_given_the_notes_the_user_let_through() {
+    let (root, record, env) = native_setup("routine-board", &[], &[("FAKE_SAY_PASS", "1")]);
+    let dir = root.join("home/routines");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = "---\nname: made-up-ci\ntrigger:\n  cron: \"0 7 * * *\"\n---\n\nMade-up instructions.\n";
+    std::fs::write(dir.join("made-up-ci.md"), file).unwrap();
+    let otto = launch_env("routine-board", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = |not: &str| {
+        otto.wait_for("a pass", |_| {
+            let read = std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n'))?;
+            Some(read.trim().to_string()).filter(|pass| pass != not)
+        })
+    };
+    let first = pass("");
+    let ask = |line: Value| otto.raw(&line.to_string());
+    let note =
+        json!({"cmd": "routine_note", "routine": "made-up-ci", "text": "made-up PR closed on purpose", "why": "w"});
+    assert_eq!(ask(note.clone())["ok"], false, "no pass");
+    let (mut note, mut other) = (note.clone(), note);
+    (note["pass"], other["pass"], other["routine"]) = (json!(first), json!(first), json!("made-up-other"));
+    assert_eq!(ask(other)["ok"], false, "no such routine");
+    // Nothing had read the folder yet: that refusal does.
+    let left = otto.wait_for("its note left", |_| Some(ask(note.clone())).filter(|said| said["ok"] == true));
+    assert_eq!(left, json!({"ok": true, "status": "asked", "note": 1}));
+    otto.wait_for("its row in its conversation", |o| o.control_opt("chat-note:1:1:leave"));
+    // The routine's board: a client's click lets nothing through, the user's does.
+    otto.call(json!({"cmd": "section", "section": "routines"}));
+    let steady = |control: &str| {
+        let last = std::cell::Cell::new(None);
+        otto.wait_for(control, |o| {
+            let now = o.control_opt(control)?;
+            (last.replace(Some(now)) == Some(now)).then_some(now)
+        })
+    };
+    let row = |o: &Otto| o.drawn()["routines_bar"]["rows"][0].clone();
+    let p = at(steady("routine-board:0"), 0.5, 0.5);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": p[0], "y": p[1], "as": "user"}));
+    otto.user_click(p);
+    let leave = at(steady("routine-note:1:leave"), 0.5, 0.5);
+    otto.click(leave, 1);
+    assert_eq!((row(&otto)["asked"].as_u64(), row(&otto)["queued"].as_u64()), (Some(1), Some(0)));
+    otto.user_click(leave);
+    otto.wait_for("it let through", |o| (row(o)["queued"] == 1).then_some(()));
+    let state = otto.call(json!({"cmd": "state"}));
+    assert!(!state.to_string().contains("closed on purpose"), "its words are in the state");
+    // Its next run's first message has it; that run alone says it handled it.
+    otto.user_click(at(steady("routine-run:0"), 0.5, 0.5));
+    otto.wait_for("the run given it", |_| {
+        let told = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+        told.lines().any(|l| l.contains("routine-notes") && l.contains("closed on purpose")).then_some(())
+    });
+    let run = pass(&first);
+    let done = |pass: &str| json!({"cmd": "routine_note_done", "note": 1, "did": "made-up: not raised", "pass": pass});
+    assert_eq!(ask(done(&first))["ok"], false, "not a run's");
+    assert_eq!(ask(done(&run)), json!({"ok": true}));
+    otto.wait_for("none queued", |o| (row(o)["queued"] == 0).then_some(()));
+    let kept = std::fs::read_to_string(root.join("home/routines.json")).unwrap();
+    assert!(kept.contains("made-up: not raised"), "{kept}");
+    drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }
 
