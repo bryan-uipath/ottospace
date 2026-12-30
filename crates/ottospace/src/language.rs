@@ -34,6 +34,14 @@ const TALLEST: f32 = 320.;
 /// The completion list's width, and its rows' height.
 const LIST: f32 = 340.;
 const ROW: f32 = 22.;
+/// The most characters of an import's module.
+const MODULE: usize = 26;
+
+/// The last `most` characters of `text`, after a `…` if it has more.
+fn tail(text: &str, most: usize) -> String {
+    let from = text.char_indices().rev().nth(most - 1).map_or(0, |(at, _)| at);
+    if from == 0 { text.to_string() } else { format!("…{}", &text[from..]) }
+}
 
 struct Running {
     server: Server,
@@ -220,8 +228,8 @@ impl Workspace {
                 self.languages.held.retain(|held| apart(held, *want));
                 self.languages.held.push(Question { ask: *ask, about: About::Word(*want), repo, file, byte: *byte });
             }
-            Effect::LanguageAdds { ask, of, item, repo, file } => {
-                let offered = self.languages.offered.as_ref().filter(|(ask, _)| ask == of);
+            Effect::LanguageAdds { ask, item, repo, file } => {
+                let offered = self.languages.offered.as_ref().filter(|(of, _)| of == ask);
                 if let Some(item) = offered.and_then(|(_, answer)| completion_item(answer, *item)) {
                     let (about, repo, file) = (About::Item(item.clone()), repo.clone(), file.clone());
                     self.languages.held.push(Question { ask: *ask, about, repo, file, byte: 0 });
@@ -281,10 +289,13 @@ impl Workspace {
                         let utf16 = running.server.encoding() == Some(Encoding::Utf16);
                         let want = match question.about {
                             About::Word(want) => want,
-                            // The text changed meanwhile: its places are others now.
-                            About::Item(_) if revision != self.model.revision_now(&question.file) => {
-                                languages.held.push(question);
-                                ottospace_mac::wake::post();
+                            // Of another text by now, or once an import before it is in: asked again.
+                            About::Item(_)
+                                if revision != self.model.revision_now(&question.file)
+                                    || steps.iter().any(|step| matches!(step, Step::Added { .. })) =>
+                            {
+                                let text = self.model.language_text(&question.file);
+                                languages.held.extend(text.and_then(|text| running.ask(question, text)));
                                 continue;
                             }
                             About::Item(_) => {
@@ -294,9 +305,8 @@ impl Workspace {
                                     to: place(to),
                                     text,
                                 };
-                                let edits = result.map(|said| additions(&said)).unwrap_or_default();
-                                let edits = edits.into_iter().map(edit).collect();
-                                steps.extend(revision.map(|revision| Step::Added { ask, revision, edits }));
+                                let said = result.map(|said| additions(&said).into_iter().map(edit).collect());
+                                steps.extend(revision.map(|revision| Step::Added { ask, revision, said }));
                                 continue;
                             }
                         };
@@ -314,7 +324,10 @@ impl Workspace {
                             Want::Completion => {
                                 let said = result.map(|said| {
                                     let offers = offers(&said, &question.file, at, utf16);
-                                    languages.offered = Some((ask, said));
+                                    // Not a late one's, of another server.
+                                    if self.model.language_hover().is_some_and(|hover| hover.ask == ask) {
+                                        languages.offered = Some((ask, said));
+                                    }
                                     offers
                                 });
                                 Step::Offered { ask, said }
@@ -370,7 +383,12 @@ impl Workspace {
                 cx.stop_propagation();
                 cx.notify();
             });
-            let said = [row.offer.kind, &clean(&row.offer.detail)].join(" ");
+            let detail = clean(&row.offer.detail);
+            // An import's module: its end tells it from another's.
+            let said = match row.offer.adds {
+                Some(_) => tail(&detail, MODULE),
+                None => [row.offer.kind, &detail].join(" "),
+            };
             div()
                 .id(("completion", at))
                 .h(px(ROW))

@@ -3908,7 +3908,7 @@ const MAKERS: &[Make] = &[
                 };
                 let edit = Edit { from: spot(), to: spot(), text: "import é\n".into() };
                 let revision = g.m.revision_now(&file).unwrap_or_default();
-                Step::Added { ask, revision, edits: vec![edit; 2] }
+                Step::Added { ask, revision, said: Ok(vec![edit; 2]) }
             }
             17 => {
                 let used = Use { line: g.rng.below(6), columns: [g.rng.below(9), g.rng.below(9)] };

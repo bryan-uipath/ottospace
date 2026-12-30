@@ -6615,11 +6615,10 @@ pub enum Effect {
         file: String,
         byte: usize,
     },
-    /// Offer `item` of question `of`'s answer was taken: ask what else it changes in `file`, as its text is then, and
+    /// Offer `item` of question `ask`'s answer was taken: ask what else it changes in `file`, as its text is then, and
     /// again if that changes meanwhile (`language::Step::Added`).
     LanguageAdds {
         ask: u64,
-        of: u64,
         item: usize,
         repo: String,
         file: String,

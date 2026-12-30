@@ -120,9 +120,15 @@ impl Model {
         let typed = buffer.text().get(word.start..head)?;
         // One that came by itself offers no `answer` to an `n`: its first letter is typed.
         let first = |text: &str| text.chars().flat_map(char::to_lowercase).next();
+        // Thousands of imports have one place: it is found once.
+        let mut last: Option<(&Spot, usize)> = None;
         let found = offers.iter().enumerate().filter_map(|(index, offer)| {
             // On the word's own line, or a server took text the user does not see go.
-            let from = offer.from.as_ref().map(|spot| spot.byte(buffer));
+            let from = offer.from.as_ref().map(|spot| {
+                let byte = last.filter(|(of, _)| *of == spot).map_or_else(|| spot.byte(buffer), |(_, byte)| byte);
+                last = Some((spot, byte));
+                byte
+            });
             let from = from.filter(|from| *from <= word.start && buffer.line_of(*from) == buffer.line_of(head));
             let from = from.unwrap_or(word.start);
             let whole = &buffer.text()[from..head];
@@ -133,8 +139,8 @@ impl Model {
             let (rank, _) = complete::matching(whole, &offer.filter)?;
             let label = |typed| complete::matching(typed, &offer.label).map(|(_, matched)| matched);
             let matched = label(whole).or_else(|| label(typed)).unwrap_or_default();
-            // All of it typed first, then as it was typed, its case too.
-            let order = (offer.filter != whole, rank, !offer.filter.starts_with(whole));
+            // All of it typed first, then as it was typed, its case too, then what is in scope.
+            let order = (offer.filter != whole, rank, !offer.filter.starts_with(whole), offer.adds.is_some());
             let done = offer.text == whole || offer.label == typed;
             Some((order, Row { offer, index, from, matched, done }))
         });
@@ -217,7 +223,7 @@ impl Model {
         self.vim_typed_over(pane, &(from..head), &text);
         self.change(pane, from..to, &text, Run::Alone, false, effects);
         if let Some(item) = adds {
-            self.addition_ask(hover, head, item, effects);
+            self.addition_ask(hover, from, text, item, effects);
         }
     }
 

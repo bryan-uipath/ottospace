@@ -160,7 +160,7 @@ pub struct Completion {
     pub text: String,
     /// What `text` takes the place of, if not the word up to the caret.
     pub over: Option<[Position; 2]>,
-    /// It changes the file elsewhere too, e.g. imports itself: its number in the answer (`completion_item`), to ask how.
+    /// It is imported too: its number in the answer (`completion_item`), to ask how.
     pub adds: Option<usize>,
 }
 
@@ -172,7 +172,7 @@ const KINDS: &str = "text method function constructor field variable class inter
     keyword snippet color file reference folder member constant struct event operator type";
 
 /// A `textDocument/completion` answer's, in the server's order. Left out: a snippet, for its
-/// stops, and one of several lines or with a control character.
+/// stops, one that says at once what else it changes, and one of several lines or with a control character.
 pub fn completions(answer: &Value) -> Vec<Completion> {
     let items = answer["items"].as_array().or(answer.as_array());
     let mut items: Vec<(usize, &Value)> = items.into_iter().flatten().enumerate().collect();
@@ -193,7 +193,7 @@ pub fn completions(answer: &Value) -> Vec<Completion> {
         // Of two, the one that leaves what follows the caret.
         let range = edit.get("insert").unwrap_or(&edit["range"]);
         let plain = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
-        if item["insertTextFormat"] == 2 || !plain(&label) || !plain(&typed) {
+        if edits || item["insertTextFormat"] == 2 || !plain(&label) || !plain(&typed) {
             return None;
         }
         let kind = item["kind"]
@@ -202,8 +202,11 @@ pub fn completions(answer: &Value) -> Vec<Completion> {
         Some(Completion {
             kind: kind.unwrap_or_default(),
             // An import's: where from.
-            detail: text(item, "detail").or_else(|| text(&item["labelDetails"], "description")).unwrap_or_default(),
-            adds: (imports || edits).then_some(at),
+            detail: text(&item["labelDetails"], "description")
+                .filter(|_| imports)
+                .or_else(|| text(item, "detail"))
+                .unwrap_or_default(),
+            adds: imports.then_some(at),
             filter: text(item, "filterText").unwrap_or_else(|| label.clone()),
             over: place(&range["start"]).zip(place(&range["end"])).map(<[Position; 2]>::from),
             text: typed,
@@ -640,7 +643,8 @@ mod tests {
         let items = json!([
             { "label": "tide", "kind": 6, "sortText": "15", "textEdit": two },
             { "label": "a", "kind": 5, "sortText": "11", "filterText": ".a", "insertText": "no", "textEdit": edit },
-            { "label": "imported", "kind": 6, "sortText": "16", "labelDetails": { "description": "./b" }, "data": { "autoImport": {} } },
+            { "label": "imported", "kind": 6, "sortText": "16", "detail": "const", "labelDetails": { "description": "./b" }, "data": { "autoImport": {} } },
+            { "label": "used", "additionalTextEdits": [{}] },
             { "label": "for", "insertTextFormat": 2, "insertText": "for ($1)" },
             { "label": "two", "insertText": "a\nb" },
             { "label": "\u{1b}[2J" },

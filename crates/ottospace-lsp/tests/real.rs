@@ -51,18 +51,17 @@ fn asks(
     method: &str,
     right: impl Fn(&Value) -> bool,
 ) {
-    asks_on(known, program, project, [file, text, word], method, |answer| right(answer).then_some(None));
+    asks_on(known, program, project, [file, text, word], method, |answer, _| right(answer));
 }
 
-/// As `asks`; `right` may have one more thing to ask of the same server, and what its answer is to be.
-type More = (&'static str, Value, fn(&Value) -> bool);
+/// As `asks`; `right` may ask the same server more.
 fn asks_on(
     known: &Known,
     program: &str,
     project: &Project,
     [file, text, word]: [&str; 3],
     method: &str,
-    right: impl Fn(&Value) -> Option<Option<More>>,
+    right: impl Fn(&Value, &dyn Fn(&str, Value) -> Value) -> bool,
 ) {
     let program = std::env::var(program).unwrap_or_else(|_| panic!("name the server's program in {program}"));
     let mut command = Command::new(program);
@@ -88,11 +87,7 @@ fn asks_on(
     };
     loop {
         let answer = ask(method, json!({ "textDocument": { "uri": address(&file) }, "position": place }));
-        if let Some(more) = right(&answer) {
-            if let Some((method, params, right)) = more {
-                let answer = ask(method, params);
-                assert!(right(&answer), "{answer}");
-            }
+        if right(&answer, &ask) {
             break;
         }
         assert!(Instant::now() < until, "last answer: {answer}");
@@ -160,17 +155,17 @@ fn typescript_finishes_a_word() {
     };
     let text = "o.;\ndeclare const o: { tide: number; ebb: number } | undefined;\nexport {};\n";
     asks(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, ";"], "textDocument/completion", right);
-    let right = |answer: &Value| {
+    let right = |answer: &Value, ask: &dyn Fn(&str, Value) -> Value| {
         let offered = completions(answer);
         let at = |label: &str| offered.iter().position(|offer| offer.label == label);
-        let away = &offered[at("tideAway").filter(|away| at("tide").is_some_and(|tide| tide < *away))?];
-        let item = completion_item(answer, away.adds?)?.clone();
+        let Some(away) = at("tideAway") else { return false };
+        assert!(at("tide").is_some_and(|tide| tide < away) && offered[away].detail == "./b");
+        let item = completion_item(answer, offered[away].adds.unwrap()).unwrap();
         // Its import, on a line of its own.
-        let right: fn(&Value) -> bool = |answer| {
-            matches!(&additions(answer)[..], [([from, to], text)]
-                if from == to && from.line < 2 && text.trim() == "import { tideAway } from \"./b\";")
-        };
-        (away.detail == "./b").then_some(Some(("completionItem/resolve", item, right)))
+        let said = ask("completionItem/resolve", item.clone());
+        let [([from, to], text)] = &additions(&said)[..] else { panic!("{said}") };
+        assert!(from == to && from.line < 2 && text.trim() == "import { tideAway } from \"./b\";", "{said}");
+        true
     };
     let text = "export {};\nconst tide = 1;\nti;\n";
     asks_on(&TYPESCRIPT, "OTTOSPACE_LSP_TYPESCRIPT", &project, ["a.ts", text, "i;"], "textDocument/completion", right);
