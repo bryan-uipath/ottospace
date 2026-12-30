@@ -61,24 +61,17 @@ impl Workspace {
         self.side_rail.front = None;
     }
 
-    /// Review Changes, by `act`: in the code view, its files take the keyboard; else in a review list.
-    pub(crate) fn review_changes(
-        &mut self,
-        window: &Window,
-        cx: &mut Context<Self>,
-        act: impl FnOnce(&mut Self, &mut Context<Self>),
-    ) {
-        if self.input != Origin::User || !self.model.reviews_in_code() {
-            return act(self, cx);
-        }
-        if !self.model.side_rail_code_seen() && !self.model.code_here() {
+    /// Review Changes is about to open the code view, if it does.
+    pub(crate) fn review_opens(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User && self.model.reviews_in_code() && !self.model.code_seen() {
             self.code_opens(window, cx);
         }
-        act(self, cx);
-        if self.model.code_open() {
-            self.rail_window_take(window, cx);
-            self.rail_row_shown();
-        }
+    }
+
+    /// Its files take the keyboard, their row in sight.
+    pub(crate) fn code_keys(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.rail_window_take(window, cx);
+        self.rail_row_shown();
     }
 
     /// ⌃⌘C, and ⌘⇧G in place of the Changes section: the user's alone.
@@ -99,8 +92,7 @@ impl Workspace {
         }
         if self.model.code_open() {
             self.rail_step(Step::Rows { on: true }, window, cx);
-            self.rail_window_take(window, cx);
-            self.rail_row_shown();
+            self.code_keys(window, cx);
         }
     }
 

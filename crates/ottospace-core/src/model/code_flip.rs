@@ -73,18 +73,32 @@ impl Model {
         self.features.on(Feature::SideRail)
     }
 
-    /// The code view, on the checkout at `root`, its files with the keyboard: opened, never closed. The user's alone.
+    /// The code view is what the user sees: over the apps on the rail's display, or here.
+    pub fn code_seen(&self) -> bool {
+        self.side_rail_code_seen() || self.code_here()
+    }
+
+    /// The code view, on the whole change of the checkout at `root`, its files with the keyboard: opened, never
+    /// closed. The user's alone.
     pub(super) fn code_show(&mut self, root: String, effects: &mut Vec<Effect>) {
         if !self.by_user {
             return;
         }
-        if !self.side_rail_code_seen() && !self.code_here() {
+        if !self.code_seen() {
             self.side_rail_act(Act::Code, effects);
         }
-        if self.code_open() {
-            self.rail_show(root);
-            self.rail_rows_start();
+        // Not opened: a capture is under way.
+        if !self.code_open() {
+            return;
         }
+        // A new task being written over it would keep the keyboard.
+        if self.code_here() && self.compose.is_some() {
+            self.put_compose_aside();
+        }
+        self.rail_show(root);
+        self.rail_commit_pick(None, effects);
+        self.rail_rows_start();
+        effects.push(Effect::CodeKeys);
     }
 
     /// Turns the workspace on show over to its code, or back.
@@ -470,23 +484,17 @@ mod tests {
     /// Review Changes, of the workspace's checkout and another: the code view, never closed by it, no review list.
     #[test]
     fn review_changes_opens_the_code_view() {
-        use crate::repos::{Repo, Worktree};
+        const OTHER: &str = "/code/other";
         let review = |root: Option<&str>| Action::ReviewOpen { root: root.map(String::from) };
-        let mut m = Model::default();
-        let tree = Worktree { name: "b".into(), path: "/w/b".into(), branch: Some("fix/b".into()), locked: false };
-        let app = Repo { name: "app".into(), path: "/w/a".into(), branch: Some("main".into()), worktrees: vec![tree] };
-        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
-        m.update(Action::RepoClick { path: "/w/a".into(), axis: crate::Axis::Right });
+        let (mut m, _) = laptop();
         let panes = m.panes.len();
-        assert!(m.refusal(&review(None), Origin::Socket).is_some());
+        assert_eq!(m.refusal(&review(None), Origin::Socket), Some(USERS_ALONE));
         for origin in [Origin::Socket, Origin::System] {
             m.update(review(None).sent_by(origin));
             assert!(!m.code_open(), "the user's alone");
         }
-        for (root, shows) in
-            [(None, "/w/a"), (None, "/w/a"), (Some("/w/b"), "/w/b"), (None, "/w/b"), (Some("/w/a"), "/w/a")]
-        {
-            m.update(review(root).sent_by(Origin::User));
+        for (root, shows) in [(None, APP), (None, APP), (Some(OTHER), OTHER), (None, OTHER), (Some(APP), APP)] {
+            assert!(user(&mut m, review(root)).contains(&Effect::CodeKeys));
             assert_eq!(
                 (m.code_here(), m.empty_folder(At::Rail), m.panes.len()),
                 (true, Some(shows), panes),
@@ -495,10 +503,37 @@ mod tests {
         }
         assert!(m.rail_rows_came(), "its files have the keyboard");
         // Off: the list, as before.
-        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        flip(&mut m);
         let off = m.features.clone().with(Feature::SideRail, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
-        m.update(review(None).sent_by(Origin::User));
-        assert!(m.panes.iter().any(|pane| pane.kind == Kind::Review { root: "/w/a".into() }));
+        user(&mut m, review(None));
+        assert!(m.panes.iter().any(|pane| pane.kind == Kind::Review { root: APP.into() }));
+    }
+
+    /// A new task being written is put aside, its line kept: the files have the keyboard.
+    #[test]
+    fn review_changes_puts_a_new_task_aside() {
+        let (mut m, _) = laptop();
+        user(&mut m, Action::OpenCompose { text: String::new() });
+        user(&mut m, Action::FieldEdit { edit: crate::edit::Edit::Insert("fix it".into()) });
+        user(&mut m, Action::ReviewOpen { root: Some(APP.into()) });
+        assert!(m.code_here() && m.compose.is_none() && m.rail_rows_keys());
+        user(&mut m, Action::OpenCompose { text: String::new() });
+        assert_eq!(m.compose.as_ref().map(|line| line.text()), Some("fix it"));
+    }
+
+    /// With a second display: the workspace's checkout, not another picked there; nowhere, nothing is taken.
+    #[test]
+    fn review_changes_on_a_second_display_is_the_workspaces() {
+        let (mut m, _) = laptop();
+        displays(&mut m, &[display("built-in", 0.), display("b", 1512.)]);
+        user(&mut m, Action::ReviewOpen { root: Some("/code/other".into()) });
+        assert_eq!((m.code_here(), m.code_seen(), m.empty_folder(At::Rail)), (false, true, Some("/code/other")));
+        user(&mut m, Action::ReviewOpen { root: None });
+        assert_eq!(m.empty_folder(At::Rail), Some(APP));
+        let home = m.tabs.iter().position(|tab| tab.id == crate::model::HOME_TAB).unwrap();
+        user(&mut m, Action::SelectTab { index: home });
+        let said = user(&mut m, Action::ReviewOpen { root: None });
+        assert!(matches!(said[..], [Effect::Notice { .. }]), "{said:?}");
     }
 }

@@ -43,8 +43,8 @@ impl Model {
     /// checkout the Repos section lists. Its change is read again: its branch may have moved
     /// since a city or a list read it. Where the code view is on, it opens there instead.
     pub(crate) fn review_open(&mut self, root: Option<String>, effects: &mut Vec<Effect>) {
-        // The palette's, over the code view: the checkout it shows.
-        let shown = || self.empty_folder(super::city::At::Rail).filter(|_| self.code_open()).map(String::from);
+        // The palette's, over the code view in the panes' place: the checkout it shows.
+        let shown = || self.empty_folder(super::city::At::Rail).filter(|_| self.code_here()).map(String::from);
         let root = root.or_else(shown);
         let Some(root) = self.checkout_to_open(root, NO_CHECKOUT, effects) else { return };
         if let Some(change) = self.changes.get_mut(&root) {

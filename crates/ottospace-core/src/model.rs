@@ -7295,6 +7295,8 @@ pub enum Effect {
     },
     /// Start Fresh: remove `layout.json`, and write none this run.
     ForgetLayout,
+    /// Review Changes opened the code view: its window takes the keyboard, its files' row in sight.
+    CodeKeys,
     /// Read the Repos list again (`SetRepos`): an agent moved into a folder it does not hold yet.
     ReadRepos,
     /// Show a workbook's saved history in terminal `pane`, just opened (`Opened`), above its

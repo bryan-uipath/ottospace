@@ -33519,12 +33519,15 @@ fn review_changes_opens_the_code_view() {
     std::fs::write(app.join("a.rs"), "one\n").unwrap();
     git_as(&["add", "-A"]);
     git_as(&["commit", "-q", "-m", "second"]);
-    let env = [("OTTOSPACE_FEATURES".into(), "side_rail".into()), ("OTTOSPACE_REDUCE_MOTION".into(), "1".into())];
-    let otto = launch_env("review-code", &env);
+    let app = app.canonicalize().unwrap();
+    let env = [
+        ("OTTOSPACE_REPOS", app.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("review-code", &env);
     let display = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
     otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "built-in"}));
-    otto.call(json!({"cmd": "repo_add", "path": app}));
-    otto.wait_for("the repository", |o| o.drawn()["repos_bar"][0]["rows"][0]["row"].is_array().then_some(()));
     otto.call(json!({"cmd": "open_repo", "path": app}));
     let reads = |what: &str| {
         let s = otto.wait_for(what, |o| {
@@ -33541,10 +33544,7 @@ fn review_changes_opens_the_code_view() {
     otto.user_key("j enter");
     otto.wait_for("its diff", |o| (o.call(json!({"cmd": "state"}))["rail_review"]["open"] == "a.rs").then_some(()));
     otto.user_key("cmd-ctrl-c");
-    otto.wait_for("closed", |o| {
-        let r = o.call(json!({"cmd": "state"}))["rail_review"].clone();
-        (r.is_null() || r["lines"].is_null()).then_some(())
-    });
+    otto.wait_for("closed", |o| o.call(json!({"cmd": "state"}))["rail_review"]["lines"].is_null().then_some(()));
     // From the row's menu.
     otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
     let s = otto.wait_for("the row", |o| Some(o.drawn()).filter(|s| s["repos_bar"][0]["rows"][0]["row"].is_array()));
@@ -43446,7 +43446,6 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     let env = [
         ("OTTOSPACE_REPOS", app_s),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
-        ("OTTOSPACE_FEATURES", "side_rail"),
         ("OTTOSPACE_REDUCE_MOTION", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -43512,7 +43511,10 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     assert_eq!(review["stack"]["behind"], 0);
     otto.user_key("g a");
     otto.wait_for("one again", |o| whole(o, false));
-    // On the second display too: a pick there is every view's.
+    drop(otto);
+    // On the second display (`side_rail`), where Review Changes opens the code view: a pick there too.
+    let otto = Otto::launch_with("review-stack-rail", &[&env[..], &[("OTTOSPACE_FEATURES", "side_rail")]].concat());
+    otto.call(json!({"cmd": "open_repo", "path": app_s}));
     let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
     let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
     otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
@@ -43525,7 +43527,12 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     };
     press("side-rail:code");
     press("side-rail:stack:pr:1"); // By place: 0 is the root.
-    let (state, _) = otto.wait_for("the list follows", |o| list(o, ["both.rs", "s1.rs"], ["root", "me", "child"]));
+    let state = otto.wait_for("the one under it, there", |o| {
+        let s = o.drawn();
+        let chips = s["rail_review"]["stack"]["chips"].as_array()?;
+        let at: Vec<&str> = chips.iter().filter_map(|chip| chip["place"].as_str()).collect();
+        (at == ["root", "me", "child"]).then_some(s.clone())
+    });
     assert!(!state.to_string().contains("Secret"), "no title in the state");
     // Its base: the last commit's, from the menu there.
     press("side-rail:stack:base");
