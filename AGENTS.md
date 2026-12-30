@@ -513,6 +513,16 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   e.g. `docs/ideas/1-initial-brainstorm.md` → `docs/ai/1-initial-brainstorm/plan.md`.
   Plan changes go here, never back into `docs/ideas/`.
 
+## UI
+
+Read `docs/ai/ui.md`, the design system, before you draw anything. What agents get wrong most:
+
+- **Menus**: a new one is a `MenuOf` in `row_menu.rs`; "One menu" in `ui.md` has the order and the words.
+- **Native or web**: the sidebar, a pane's header and a new dialog are GPUI. The conversation with its header, its composer
+  with the menus it opens, its card in a city and Ask's, the new-task box and reports are pages. A change moves none from one
+  to the other unless asked to.
+- **Tokens**: a colour is a `theme::Token` by its role, a size a name in `theme.rs`.
+
 ## Style
 
 - Format with `cargo fmt` (`rustfmt.toml`: 120 columns).
