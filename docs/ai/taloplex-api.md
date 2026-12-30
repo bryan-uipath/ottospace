@@ -8,7 +8,7 @@ one API with several ways in, not several.
 
 ```ts
 taloplex.store.get("seen");            // an app: the page's global
-import { store } from "taloplex";      // config.ts: the same call, by import. Not built
+import { store } from "taloplex";      // config.ts: the same call, by import
 store.get("seen");
 ```
 
@@ -18,6 +18,7 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 ## Who has what
 
 `config.ts` here is a command you ran, or an offered action you pressed. A rule (`layout`, `when`) has `windows.list` alone.
+The file's top level has `command` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
 
 | Call | An app | `config.ts` | Built |
 |---|---|---|---|
@@ -26,10 +27,10 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 | `source`, `on("source")` | a command you approved | no: it has `shell.cmd` | no |
 | `ready`, `theme`, `on("theme")` | yes | no: it has no page | apps |
 | `view` | yes | no: it has no page | no |
-| `store` | yes, the app's own | yes, `config.ts`'s own | apps |
+| `store` | yes, the app's own | yes, `config.ts`'s own | both |
 | `fetch` | a host you allowed, to read or to write | any host; `login: "gh"` for `api.github.com` alone, as in apps | no: apps' in #1888, #1889 |
 | `open` | a site you allowed, as you click | any `https:` site | no |
-| `windows.list` | the apps you allowed | any app | no |
+| `windows.list` | the apps you allowed | any app | `config.ts` |
 | `windows.read` | the apps you allowed | not yet | no |
 | `tasks.propose` | as you click; never a draft or a widget | yes | no |
 | `ai.ask` | once allowed | yes | no |
@@ -37,7 +38,7 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 | `layout`, `when` | no: it shows only in its pane | yes | no |
 
 - A window is `{ id, identifier, app, title, frame, front }` in both: `id` is what `windows.read` takes, `identifier` macOS's own name for it
-  (`zm.meeting.window.main`; may be null), `app` the bundle id. `identifier` is to be added to [apps/api.md](apps/api.md).
+  (`zm.meeting.window.main`; may be null), `app` the bundle id. Not Taloplex's own windows, nor one in a pane of it.
 - `fetch` answers `{ status, body }`, not the `Response` of bun's own, which `config.ts` has as well.
 
 ## Rules
@@ -54,8 +55,9 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 
 1. **One file of types** for both (`api.ts`), told to the apps' builder in place of its prompt's own list, and an e2e test in which the app's
    bun checks the page's script against it. A `code` on `shell.cmd`'s errors. No new power. Built.
-2. **The pipe, with the first call `config.ts` cannot do for itself** (`windows.list` or `tasks.propose`). Today it only answers, in `said.json`,
-   and can ask ottospace nothing. `store` comes with it: small, and Toggle Dock had to keep a file of its own.
+2. **The pipe, with the first call `config.ts` cannot do for itself**, `windows.list`, and `store`. The pipe is a socket used both ways, bun's
+   alone: what a command starts has no end of it, and its stdin is empty. A line asks, a line answers, one at a time, while a command runs. What it keeps: `~/.ottospace/config-data`. An app's
+   `windows.list` waits for its permissions (`uses`). Built.
 3. **The rest**, each once apps have it.
 
 Extensions, if they come, are a third place to call from, and a third column here.

@@ -41396,6 +41396,16 @@ fn an_apps_page_has_the_calls_its_types_say() {
         let off = off.filter(|said| !["on type 'Window", "TS2531"].iter().any(|own| said.contains(own)));
         off.map(String::from).collect()
     };
+    // `config.ts`'s, but for what bun and Node have (TS2304, TS2552, TS2591) and what those untyped give (TS7006).
+    std::fs::write(dir.join("taloplex.ts"), include_str!("../assets/config-ts/taloplex.ts")).unwrap();
+    let mut check = Command::new(support::app().ancestors().nth(2).unwrap().join("Helpers/bun"));
+    check.args(["check", "--no-script", "--no-pretty", "--all", "--noEmit", "--strict", "--target", "esnext"]);
+    let said = check.args(["--lib", "esnext", "taloplex.ts"]).current_dir(&dir).output().unwrap();
+    let said = String::from_utf8([said.stdout, said.stderr].concat()).unwrap();
+    assert!(said.contains("error TS2591"), "it was checked: {said}");
+    let theirs = ["TS2304", "TS2552", "TS2591", "TS7006"];
+    let ours = said.lines().filter(|said| said.contains("error TS") && !theirs.iter().any(|code| said.contains(code)));
+    assert_eq!(ours.collect::<Vec<_>>(), Vec::<&str>::new());
     let script = include_str!("../assets/applet/otto.js");
     assert_eq!(off(script), Vec::<String>::new());
     let ready = "\n    ready: async";
@@ -41417,10 +41427,12 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     let bun = home.join("bun");
     let ran = home.join("ran");
     let script = format!(
-        "#!/bin/sh\n[ -n \"$3\" ] && echo \"$3\" >> '{}'\n\
+        "#!/bin/sh\n[ \"$3\" = One ] && echo '{{\"op\":\"windows\"}}' >&3 && read -r said <&3 && echo \"$said\" > '{ran}.said'\n\
+         [ \"$3\" = One ] && echo '{{\"op\":\"set\",\"key\":\"k\",\"value\":\"[1]\"}}' >&3 && read -r said <&3\n\
+         [ -n \"$3\" ] && echo \"$3\" >> '{ran}'\n\
          grep -q 'Toggle Dock' config.ts && echo '{{\"commands\":[\"Toggle Dock\"]}}' > said.json && exit\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
          echo '{{\"commands\":[\"One\",\"Two\"]}}' > said.json\n",
-        ran.display()
+        ran = ran.display()
     );
     std::fs::write(&bun, script).unwrap();
     std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
@@ -41431,6 +41443,8 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
         ("OTTOSPACE_BUN", bun.to_str().unwrap()),
     ];
     let otto = Otto::launch_with("config-ts", &env);
+    let window = json!({"id": 9, "pid": 9, "app": "com.made.up", "name": "Madeup", "frame": {"x": 0, "y": 0, "w": 400, "h": 300}, "title": "Weekly", "front": true});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window]}));
     let is = |status: &str, commands: u64| {
         let want = json!({"status": status, "commands": commands});
         otto.wait_for(status, |o| (o.call(json!({"cmd": "state"}))["config_ts"] == want).then_some(()));
@@ -41458,6 +41472,15 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
         otto.wait_for("the command", |_| (std::fs::read_to_string(&ran).ok()? == want).then_some(()));
     };
     calls("One\n");
+    // What it asked by its pipe: the desktop's windows, titles too, and its own store.
+    let said: Value = serde_json::from_slice(&std::fs::read(home.join("ran.said")).unwrap()).unwrap();
+    let windows: Value = serde_json::from_str(said["value"].as_str().unwrap()).unwrap();
+    let frame = json!({"x": 0.0, "y": 0.0, "w": 400.0, "h": 300.0});
+    assert_eq!(
+        windows,
+        json!([{"id": 9, "identifier": null, "app": "com.made.up", "title": "Weekly", "frame": frame, "front": true}])
+    );
+    assert_eq!(std::fs::read_to_string(home.join("config-data/store.json")).unwrap(), r#"{"k":[1]}"#);
     // A failure is a card, without the file's words in the state.
     otto.user_key("cmd-shift-p t w o enter");
     calls("One\nTwo\n");
@@ -44550,6 +44573,7 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
     let env = [
         ("OTTOSPACE_REPOS", notes.to_str().unwrap()),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_PRS_WATCH", "1"),
         ("OTTOSPACE_FEATURES", "side_rail"),
         ("OTTOSPACE_REDUCE_MOTION", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -44574,10 +44598,13 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
         otto.wait_for(what, |o| stack(o).filter(|stack| stack["update"] == says))
     };
     press("side-rail:code");
-    says("up to date", Value::Null);
+    let fresh = |is: &'static str| {
+        otto.wait_for(is, |o| (o.drawn()["rail_review"]["stack"]["fresh"] == is).then_some(()));
+    };
+    fresh("current");
+    // Pushed to: noticed with no press.
     std::fs::write(root.join("stage"), "own").unwrap();
-    press("side-rail:refresh");
-    says("behind", json!("offered"));
+    assert_eq!(says("behind", json!("offered"))["fresh"], Value::Null);
     // An agent's click moves nothing.
     otto.click(middle("side-rail:stack:update"), 1);
     says("still behind", json!("offered"));
@@ -44595,6 +44622,11 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
     otto.wait_for("asked", |o| (o.drawn()["rail_review"]["refreshing"] == false).then_some(()));
     press("side-rail:stack:update");
     says("updated", Value::Null);
+    fresh("current");
+    std::fs::write(root.join("gh-down"), "").unwrap();
+    fresh("unread");
+    std::fs::remove_file(root.join("gh-down")).unwrap();
+    fresh("current");
     assert!(notes.join("docs/take.md").exists() && notes.join("docs/new.md").exists());
     middle("side-rail:piece-2"); // Its third file: the diff is read again.
     // A change of the user's in the way: no button.
