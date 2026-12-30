@@ -71,7 +71,7 @@ pub struct Layout {
     /// The Machines section's workers whose rows show their tasks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machines_open: Vec<crate::workers::WorkerId>,
-    /// Those whose Repos are open (null), and the repositories open in them.
+    /// The repositories open in their Repos. An older build's null, its Repos open, is dropped: they always are.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
     /// The window filled its display (`Action::FillDisplay`): it does again.
@@ -648,9 +648,9 @@ impl Model {
             agents_folded,
             machines_open: self.machines_open.iter().take(MAX_FOLDED).copied().collect(),
             machine_repos_open: (self.machine_repos_open.iter())
-                .filter(|(_, repo)| repo.as_deref().is_none_or(folded_name))
+                .filter(|(_, repo)| folded_name(repo))
                 .take(MAX_FOLDED)
-                .cloned()
+                .map(|(worker, repo)| (*worker, Some(repo.clone())))
                 .collect(),
             fill,
             cameras,
@@ -719,9 +719,10 @@ impl Model {
                 self.machines_open.push(*id);
             }
         }
-        for open in &layout.machine_repos_open {
-            if !self.machine_repos_open.contains(open) {
-                self.machine_repos_open.push(open.clone());
+        for (worker, repo) in &layout.machine_repos_open {
+            let Some(open) = repo.clone().map(|repo| (*worker, repo)) else { continue };
+            if !self.machine_repos_open.contains(&open) {
+                self.machine_repos_open.push(open);
             }
         }
         // A camera out of its clamps (a file edited by hand) is not kept.

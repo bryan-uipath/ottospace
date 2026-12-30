@@ -5,7 +5,7 @@
 //! possible. Read-only tools but the app and web panes' acts, on agent mode's terms, `open_file`, a
 //! pane beside the user's, `task_decision`, a question card, `task_new`, a captured task
 //! in the inbox (no agent started, no focus taken; its `machine` only a suggestion the user picks), `task_handoff`, its own task's checkpoint,
-//! `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
+//! `task_link_pr`, its own task's pull request, `task_evidence`, a file kept for its own task's review, and `task_rename`, a task's name the
 //! user asked for, and `terminal_open` and `terminal_type`, a terminal of its own and
 //! keys to that one alone: never to another terminal, no keys to ottospace, nothing that closes.
 
@@ -36,7 +36,7 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 54] = [
+const TOOLS: [Tool; 55] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -357,6 +357,12 @@ const TOOLS: [Tool; 54] = [
         ],
     },
     Tool {
+        name: "task_link_pr",
+        about: "Link your task to a pull request it works on, each of a stack's. One you open with gh pr create is linked already.",
+        cmd: Some("task_link_pr"),
+        args: &[("pr", "string", "GitHub URL, owner/repo#12 or 12", true)],
+    },
+    Tool {
         name: "task_handoff",
         about: "Save a checkpoint for the next runner; replaces the last.",
         cmd: Some("task_handoff"),
@@ -588,7 +594,7 @@ fn tools() -> Vec<Value> {
             "description": tool.about,
             "inputSchema": { "type": "object", "properties": properties, "required": required, "additionalProperties": false },
             // A proposal, a pane opened, a task filed, a handoff saved or evidence kept: no read, the user sees it.
-            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
+            "annotations": { "readOnlyHint": !tool.cmd.is_some_and(|cmd| matches!(cmd, "settings_propose" | "task_move" | "todos" | "session_send" | "open_file" | "task_new" | "task_rename" | "task_link_pr" | "task_handoff" | "agent_memory" | "comment_reply" | "review_tour" | "task_evidence" | "task_decision" | "pane_focus" | "pane_record_start" | "pane_record_stop") || ottospace_core::agents::MCP_ACTS.contains(&cmd)) },
         })
     };
     TOOLS.iter().map(tool).collect()
@@ -1073,6 +1079,25 @@ mod tests {
         let sent: Vec<Value> = lines.try_iter().collect();
         let want = json!({ "cmd": "task_handoff", "summary": "tests pass", "open": ["docs"], "files": ["src/a.rs"], "pass": PASS });
         assert_eq!(sent, [want]);
+    }
+
+    /// `task_link_pr` sends what it was given with the pass, and passes the refusal on.
+    #[test]
+    fn task_link_pr_links_its_own_task() {
+        let (_dir, socket, lines) = fake("task-link-pr", |request| match request["pr"].as_str() {
+            Some("o/r#7") => json!({ "ok": true, "task": 3, "prs": [{ "repo": "o/r", "number": 7, "own": true }] }),
+            _ => json!({ "ok": false, "error": "pr: no" }),
+        });
+        let calls = [
+            tool(1, "task_link_pr", json!({ "pr": "o/r#7" })),
+            tool(2, "task_link_pr", json!({ "pr": "x" })),
+            tool(3, "task_link_pr", json!({})),
+        ];
+        let replies = talk(&socket, Some(PASS), &calls);
+        let errors: Vec<&Value> = (1..=3).map(|id| &of(&replies, id)["result"]["isError"]).collect();
+        assert_eq!(errors, [&json!(false), &json!(true), &json!(true)]);
+        let sent: Vec<Value> = lines.try_iter().collect();
+        assert!(sent.contains(&json!({ "cmd": "task_link_pr", "pr": "o/r#7", "pass": PASS })), "{sent:?}");
     }
 
     /// `task_evidence` sends its file with the pass and never an `id`: an agent reaches its own

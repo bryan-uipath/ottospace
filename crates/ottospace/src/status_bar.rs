@@ -1022,7 +1022,7 @@ fn dots_width(cores: &[u8]) -> f32 {
 }
 
 /// A dot for each core, `wide` to a row, coloured by how pegged it is.
-pub(crate) fn core_dots(cores: &[u8], wide: usize) -> Div {
+fn core_dots(cores: &[u8], wide: usize) -> Div {
     let dot = |c: &u8| div().size(px(DOT)).flex_none().rounded_full().bg(rgb(theme::heat(Heat::of(*c))));
     let row = |row: &[u8]| div().flex().gap(px(DOT_GAP)).children(row.iter().map(dot));
     div().flex_none().flex().flex_col().gap(px(DOT_GAP)).children(cores.chunks(wide.max(1)).map(row))

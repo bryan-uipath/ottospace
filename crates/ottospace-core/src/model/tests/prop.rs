@@ -472,7 +472,10 @@ impl Gen<'_> {
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadPriority(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
-            1 if self.rng.coin() => MenuOf::Host(self.host_id()),
+            1 if self.rng.coin() => match self.rng.coin() {
+                true => MenuOf::Host(self.host_id()),
+                false => MenuOf::Access(self.host_id(), RunnerId::Claude),
+            },
             0 if self.rng.coin() => {
                 let mut keys: Vec<String> = self.m.personas().iter().map(|p| p.key()).collect();
                 keys.push("@made-up".into());
@@ -680,7 +683,6 @@ impl Gen<'_> {
             6 => Ask::Editor(self.host_id()),
             0 => Ask::Connect(self.host_id()),
             5 => Ask::Tree(self.worker_id(), "app".into(), self.rng.pick(&["one", "two"]).into()),
-            4 if self.rng.coin() => Ask::Levels(self.host_id(), RunnerId::Claude),
             4 => Ask::Access(self.host_id(), RunnerId::Claude, self.rng.pick(&crate::workers::Access::ALL)),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
             2 => Ask::Remove(self.worker_id()),
@@ -1290,6 +1292,8 @@ impl Gen<'_> {
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
+            prs: Vec::new(),
+            prs_read: false,
             runs: Vec::new(),
             waits: None,
             notes: None,
@@ -2145,6 +2149,17 @@ const MAKERS: &[Make] = &[
         }),
         at: g.time(),
     },
+    |g| Action::TaskPrs {
+        id: g.task(),
+        links: (0..g.rng.below(3))
+            .map(|_| crate::pr_links::Link {
+                repo: g.rng.coin().then(|| "o/r".to_string()),
+                number: 1 + g.rng.below(200) as u32,
+                own: g.rng.coin(),
+            })
+            .collect(),
+        read: g.rng.coin(),
+    },
     |g| Action::LayoutSaved { on: g.rng.coin() },
     |g| Action::CommentReply {
         task: g.task(),
@@ -2345,10 +2360,7 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairConfirm,
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
-    |g| Action::MachineRepos {
-        worker: g.worker_id(),
-        repo: g.rng.coin().then(|| g.rng.pick(&["app", "web", "gone"]).into()),
-    },
+    |g| Action::MachineRepos { worker: g.worker_id(), repo: g.rng.pick(&["app", "web", "gone"]).into() },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
     |g| Action::HostsRead { provider: g.rng.pick(&["lab", "lab", "gone"]).into() },
     |g| Action::HostsSaid {
@@ -6843,7 +6855,9 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::ProjectsAdd => m.sidebar() == Some(Section::Projects),
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
-            MenuOf::Machine(_) | MenuOf::Host(_) => m.sidebar() == Some(Section::Machines) && !items.is_empty(),
+            MenuOf::Machine(_) | MenuOf::Host(_) | MenuOf::Access(..) => {
+                m.sidebar() == Some(Section::Machines) && !items.is_empty()
+            }
             // The selected space, with two tasks or more to pick.
             MenuOf::SpaceTasks(of) => of == m.space() && items.len() > 1,
             MenuOf::Back => !items.is_empty(),
@@ -9684,7 +9698,10 @@ impl Run {
                 }
                 Effect::HostAccess { host, .. } => {
                     let there = m.hosts.granting.as_ref() == Some(host) && m.host_worker(host).is_some();
-                    let said = matches!(action, Action::HostDo { ask: crate::hosts::Ask::Access(..) });
+                    let said = matches!(
+                        action,
+                        Action::HostDo { ask: crate::hosts::Ask::Access(..) } | Action::RowMenuChoose { .. }
+                    );
                     ensure!(user && said && there, "{origin:?}'s {action:?} changed what agents may do on {host:?}")
                 }
                 Effect::HostConnect { host, .. } => {
@@ -9697,7 +9714,7 @@ impl Run {
                 }
                 // A worktree goes at the user's yes alone, no agent in it.
                 Effect::TreesRead { worker, gone: None } => {
-                    ensure!(m.repos_open(*worker, None), "{origin:?}'s {action:?} read {worker:?}'s, closed")
+                    ensure!(m.machines_open.contains(worker), "{origin:?}'s {action:?} read {worker:?}'s, closed")
                 }
                 Effect::TreesRead { worker, gone: Some((alias, name, _)) } => {
                     let asked = crate::hosts::Ask::Tree(*worker, alias.clone(), name.clone());
