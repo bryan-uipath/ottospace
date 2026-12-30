@@ -38,10 +38,10 @@ command("Toggle Dock", async () => {
 It goes with `hide_dock`: a quit still puts the user's own Dock settings back. Rules, later:
 
 ```ts
-import { layout, open, when, windows } from "taloplex";
+import { layout, open, when, windows, type AppWindow } from "taloplex";
 
 const zoom = "us.zoom.xos";
-const zooms = async (is: (w: Window) => boolean) => (await windows.list()).some((w) => w.app === zoom && is(w));
+const zooms = async (is: (w: AppWindow) => boolean) => (await windows.list()).some((w) => w.app === zoom && is(w));
 const meeting = () => zooms((w) => w.identifier === "zm.meeting.window.main");
 const chat = () => zooms((w) => w.title === "Zoom Workplace");
 
@@ -51,8 +51,6 @@ layout(zoom, async () => ((await chat()) ? "with chat" : "no chat"));
 // Later: something offered only while it is true.
 when(meeting, { action: { title: "Spin", icon: "dice", run: () => open("https://example.com/wheel") } });
 ```
-
-What it calls is what apps call: [one API](../taloplex-api.md).
 
 Rules are functions of what is open now, called again when that changes. No timers, no order to get right.
 
@@ -64,7 +62,7 @@ The product's rules hold for a script too: nothing moves, takes the keyboard or 
 |---|---|
 | Choose which saved layout your click uses | Move a window by itself |
 | Offer an action (a tile, a palette row) you press | Press or type in another app |
-| Read open windows: app, id, title, kind, place | Read window contents, the calendar, tasks or transcripts |
+| Read open windows: `windows.list`, as [apps do](../taloplex-api.md) | Read window contents, the calendar, tasks or transcripts |
 
 Moving windows as they open ("someone shares: go to the sharing layout") is the obvious next wish. It breaks "nothing rearranges itself",
 so it is not in the first slices: see question 2.
