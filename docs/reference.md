@@ -1634,7 +1634,8 @@ says so.
   --merge-base <base> HEAD`, committed changes only, hardened as above. The list: by folder (the
   top's files first), the biggest change first in each, a test right after the code it tests,
   lock files and snapshots last, folded to one row (↵ opens it). Each row: `A`/`M`/`D`/`R`, the
-  name, `+n −m`; the header the base and totals. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
+  name, `+n −m`; the header the base and totals. In the code view, an open file that was deleted or renamed (from
+  where) says so. ↑ ↓ (`j` `k`) move, ↵ or a click opens the file's
   diff from that base in the viewer beside (the same one for the next file). Each file has a box, yours to
   tick when you are done with it: a click on it or Space, again to clear it; the header counts them.
   Opening a file ticks nothing, and one that changes again is no longer done. In a diff it opened, Space

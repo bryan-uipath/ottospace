@@ -26533,6 +26533,14 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     lit(1, 0);
     press("side-rail:keep");
     review("let go, there until the next workspace", &|r| r["kept"] == false);
+    // A deleted file says so.
+    git(&app, &["rm", "-q", "src/b.rs"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b gone"]);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    press("side-rail:list");
+    review("a.rs and b.rs", &|r| r["tree"] == false && r["lines"] == 2);
+    press("side-rail:file-1");
+    review("b.rs deleted", &|r| r["open"] == "src/b.rs" && r["fate"] == "This file was deleted");
 }
 
 /// With one display the top row's Code button puts the code view in the panes' place, its diff too, and

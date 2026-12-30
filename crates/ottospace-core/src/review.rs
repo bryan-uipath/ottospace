@@ -335,6 +335,15 @@ pub struct File {
 }
 
 impl File {
+    /// What became of the file as a whole, where its lines do not say it: deleted, or renamed from where.
+    pub fn fate(&self) -> Option<String> {
+        match (self.status, &self.from) {
+            (Status::Removed, _) => Some("This file was deleted".into()),
+            (Status::Renamed, Some(from)) => Some(format!("Renamed from {}", crate::changes::short_path(from, 80))),
+            _ => None,
+        }
+    }
+
     /// Side and height fractions. Count replacements once and keep tiny edits visible.
     pub fn inset(&self, lines: u32, levels: usize) -> (f32, f32) {
         let changed = self.added.max(self.removed);
@@ -1140,6 +1149,9 @@ index 1111111..2222222 100644
             ]
         );
         assert_eq!((files[3].from.as_deref(), cut), (Some("old.txt"), false));
+        let fates: Vec<Option<String>> = files.iter().map(File::fate).collect();
+        let says = |text: &str| Some(text.to_string());
+        assert_eq!(fates, [None, says("This file was deleted"), None, says("Renamed from old.txt")]);
         assert_eq!(parse_change(""), (vec![], false));
     }
 

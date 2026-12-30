@@ -330,6 +330,7 @@ impl Workspace {
             "last": self.model.rail_is_last(),
             "kept": self.model.rail_pick_kept(),
             "open": path,
+            "fate": self.model.rail_shown_file().and_then(File::fate),
             "brief": self.model.rail_brief_shown(),
             "open_uncommitted": self.model.rail_is_local(),
             "function": self.model.rail_function().map(|picked| serde_json::json!({
@@ -757,6 +758,11 @@ impl Workspace {
             let place = div().flex_1().flex().items_center().justify_center().p_4().text_sm();
             place.text_color(rgb(theme::MUTED)).child(says)
         };
+        // The file's fate over it, where it has one.
+        let told = |fate: Option<gpui::Div>, says: &'static str| {
+            let place = div().flex_1().flex().flex_col().items_center().justify_center().gap_1().p_4().text_sm();
+            place.text_color(rgb(theme::MUTED)).children(fate).child(says)
+        };
         let Some((path, view)) = self.model.rail_diff() else {
             // The city on its way over it.
             if self.model.rail_page() == Some(Page::City) {
@@ -771,6 +777,17 @@ impl Workspace {
         // A title's `/` is none of a path.
         let (dir, name) = title.rsplit_once('/').filter(|_| !brief).unwrap_or(("", &title));
         let done = self.model.rail_shown_done();
+        // Deleted or renamed: said in the head over a diff, else in the middle, where its lines would be.
+        let file = self.model.rail_shown_file();
+        let removed = file.is_some_and(|file| file.status == Status::Removed);
+        let fate = file.and_then(File::fate).map(|fate| {
+            let colour = crate::look::hex(if removed { theme::REMOVED } else { theme::TEXT });
+            div().max_w_full().truncate().text_color(rgb(colour)).child(fate)
+        });
+        let (headed, fate) = match &view.read {
+            Read::Diff { .. } => (fate.map(|fate| fate.max_w(gpui::relative(0.5)).text_xs()), None),
+            _ => (None, fate),
+        };
         let lines = match &view.read {
             Read::Diff { added, removed, .. } => Some(counts(*added, *removed)),
             _ => None,
@@ -793,6 +810,7 @@ impl Workspace {
             .map(|head| if side == Side::Left { head.pl(clear) } else { head.pr(clear) })
             .child(div().flex_none().max_w(gpui::relative(0.6)).truncate().child(name.to_string()))
             .child(cut_text(dir.to_string()).flex_1().text_xs().text_color(rgb(theme::MUTED)))
+            .children(headed)
             .children(self.model.rail_is_local().then(|| count("uncommitted".into(), theme::MUTED)))
             .children(self.model.rail_commit().map(|commit| count(commit.id[..7].to_string(), theme::MUTED)))
             .children(lines)
@@ -837,10 +855,11 @@ impl Workspace {
                     }
                 }
             }
-            (Read::NoChange, _) => said("No line of it changed"),
-            (Read::Binary, _) => said("A binary file: no lines to show"),
-            (Read::TooLarge { .. }, _) => said("Too large to show here"),
-            _ => said("git could not read its change"),
+            (Read::NoChange, _) if removed => told(fate, "It was empty"),
+            (Read::NoChange, _) => told(fate, "No line of it changed"),
+            (Read::Binary, _) => told(fate, "A binary file: no lines to show"),
+            (Read::TooLarge { .. }, _) => told(fate, "Too large to show here"),
+            _ => told(fate, "git could not read its change"),
         };
         pane.child(head).child(body).into_any_element()
     }
