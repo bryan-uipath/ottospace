@@ -4970,6 +4970,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::DropPane { .. }
             | Action::MovePane { .. }
             | Action::Focus { .. }
+            // A pane sent to the rail's display from its row takes the focus, in its tab (seed 266).
+            | Action::SideRail(crate::model::side_rail::Act::Move { .. })
             // The status bar's "in a terminal": focuses that agent's pane, as `Focus` does.
             | Action::TerminalAgentGo
             | Action::Enter { .. }
@@ -19151,6 +19153,34 @@ fn a_box_whose_last_capture_goes_takes_the_keys_from_the_live_app() {
             .sent_by(Origin::User),
         Action::Enter { pane: 1 }.sent_by(Origin::User),
         Action::CaptureRemove { material: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A pane of another tab sent to the rail's display takes the focus, so its tab is on show (seed 266).
+#[test]
+fn a_pane_of_another_tab_sent_to_the_rails_display_shows_its_tab() {
+    let task = |title: &str| Action::TaskAdd {
+        title: title.into(),
+        priority: 2,
+        state: State::Triaged,
+        tab: None,
+        assign: Assign::default(),
+    };
+    let display = |uid: &str, x: f64| Display {
+        uid: uid.into(),
+        frame: Frame { x, y: 0.0, w: 1728.0, h: 1117.0 },
+        scale: 2.0,
+        visible: None,
+    };
+    replay(&[
+        task("a").sent_by(Origin::User),
+        task("b").sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::SetDisplays { displays: vec![display("d1", 0.0), display("d2", 1728.0)], main: Some("d1".into()) }
+            .sent_by(Origin::User),
+        Action::SideRail(crate::model::side_rail::Act::Move { pane: Some(1) }).sent_by(Origin::User),
     ])
     .unwrap();
 }
