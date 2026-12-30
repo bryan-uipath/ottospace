@@ -6275,7 +6275,7 @@ fn check(m: &Model) -> Result<(), String> {
         (
             Some((
                 "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                | "name",
+                | "name" | "packet",
                 field,
             )),
             Some(name),

@@ -280,13 +280,16 @@ mod tests {
         let (mut m, pane) = city();
         m.update(Action::FactoryStep { pane, step: Step::Write("backlog".into()) });
         assert_eq!(m.field().map(|(of, _)| of), Some("packet"));
-        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("a".into()) });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("Made up".into()) });
+        let state = || serde_json::to_string(&m).unwrap();
+        assert!(m.field_hidden() && !state().contains("Made up"), "a title is never in the state");
         let logged = asked(&m.update(Action::MarkSubmit)).expect("to be written");
         assert_eq!(waiting(&m), 0, "not yet on disk");
         assert!(m.field().is_some_and(|(_, text)| text.text().is_empty()), "the next is typed at once");
         m.update(logged.sent_by(Origin::System));
         let factory = m.factories.listed[0].clone();
         assert!(waiting(&m) == 1 && m.factory_work(&factory).held(0).yours);
+        assert!(!serde_json::to_string(&m).unwrap().contains("Made up"));
         assert_eq!(asked(&m.update(Action::MarkSubmit)), None, "an empty one ends it");
         assert!(m.mark_input.is_none());
 
@@ -295,6 +298,15 @@ mod tests {
         let gone = asked(&m.update(reject)).unwrap();
         m.update(gone.sent_by(Origin::System));
         assert_eq!(waiting(&m), 0);
+    }
+
+    #[test]
+    fn zen_stays_while_a_packet_is_typed() {
+        let (mut m, pane) = city();
+        m.update(Action::Zen);
+        assert!(m.zen.is_some());
+        m.update(Action::FactoryStep { pane, step: Step::Write("backlog".into()) });
+        assert!(m.zen.is_some() && m.mark_input.is_some());
     }
 
     #[test]
