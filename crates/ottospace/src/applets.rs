@@ -85,11 +85,24 @@ impl Place {
 
 /// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
 enum Work {
-    /// Its place, and Design's folder where that is its page.
-    Ask(PaneId, Place, Option<PathBuf>, Ask),
-    /// An app's files as its page asks for the network: its id, its place, Design's folder as above, and the page itself.
-    Look(String, Box<network::Call>, Place, Option<PathBuf>, Option<std::sync::Arc<[u8]>>),
+    /// Its place, and in Design the `app.json` of the version loaded.
+    Ask(PaneId, Place, Option<Listed>, Ask),
+    /// An app's files as its page asks for the network: its id, its place, the `app.json` as above, and the page itself.
+    Look(String, Box<network::Call>, Place, Option<Listed>, Option<std::sync::Arc<[u8]>>),
     Then(Box<dyn FnOnce() + Send>),
+}
+
+/// In Design: the `app.json` loaded with the page, which the draft's folder may be past. None: the app's own, as
+/// Design opens.
+#[derive(Clone)]
+struct Listed(Option<Vec<u8>>);
+
+/// What the document of the app at `place` lists.
+fn uses(place: &Place, design: Option<&Listed>) -> Result<Vec<applets::grants::Line>, String> {
+    match design {
+        Some(Listed(Some(text))) => applets::grants::uses(&String::from_utf8_lossy(text)),
+        _ => ottospace_routines::applets::uses(&place.dir),
+    }
 }
 
 /// Where the document in a pane keeps its data: by what its app listed as it first asked for anything, so that none
@@ -97,30 +110,28 @@ enum Work {
 struct Bound {
     doc: String,
     data: PathBuf,
-    /// It is all checkouts': no network for this document.
+    /// It is all checkouts': no network for this document, nor for the next in its page, which may be handed it by
+    /// Chromium's stores. That one keeps to it too: its own data would take it past the page.
     shared: bool,
-    /// One before it in its page had, and may have handed it on by Chromium's stores: no network for it either.
-    after_shared: bool,
 }
 
 impl Bound {
-    /// `pane`'s, for its document `doc` of the app at `place`; `draft`: Design's folder, whose app it is.
+    /// `pane`'s, for its document `doc` of the app at `place`; `design`: as in `Work`.
     fn of<'a>(
         all: &'a mut HashMap<PaneId, Self>,
         pane: PaneId,
         doc: &str,
         place: &Place,
-        draft: Option<&Path>,
+        design: Option<&Listed>,
     ) -> &'a Self {
         let before = all.remove(&pane);
         // The same opening (`web::Bytes.doc`).
-        let handed = |before: &Self| before.doc.get(..16) == doc.get(..16) && (before.shared || before.after_shared);
-        let after_shared = before.as_ref().is_some_and(handed);
+        let handed = before.as_ref().is_some_and(|before| before.shared && before.doc.get(..16) == doc.get(..16));
         let bound = before.filter(|bound| bound.doc == doc).unwrap_or_else(|| {
             // One that can't be read may ask for anything.
-            let asks = ottospace_routines::applets::uses(draft.unwrap_or(&place.dir)) != Ok(Vec::new());
+            let asks = uses(place, design) != Ok(Vec::new()) && !handed;
             let data = place.apart(asks).to_path_buf();
-            Self { doc: doc.into(), shared: place.in_a_repo() && !asks, data, after_shared }
+            Self { doc: doc.into(), shared: place.in_a_repo() && !asks, data }
         });
         all.entry(pane).or_insert(bound)
     }
@@ -188,13 +199,13 @@ impl Reader {
             let mut bound = HashMap::new();
             while let Ok(work) = called.recv() {
                 let (pane, dir, ask) = match work {
-                    Work::Ask(pane, place, draft, ask) => {
-                        let dir = Bound::of(&mut bound, pane, &ask.doc, &place, draft.as_deref()).data.clone();
+                    Work::Ask(pane, place, design, ask) => {
+                        let dir = Bound::of(&mut bound, pane, &ask.doc, &place, design.as_ref()).data.clone();
                         (pane, dir, ask)
                     }
-                    Work::Look(app, call, place, draft, served) => {
-                        let bound = Bound::of(&mut bound, call.pane, &call.ask.doc, &place, draft.as_deref());
-                        let _ = look.send(call.look(app, &place, draft, served, bound));
+                    Work::Look(app, call, place, design, served) => {
+                        let bound = Bound::of(&mut bound, call.pane, &call.ask.doc, &place, design.as_ref());
+                        let _ = look.send(call.look(app, &place, design, served, bound));
                         web::PAINTED.ring();
                         continue;
                     }
@@ -501,8 +512,7 @@ impl Workspace {
                 }
             }
             if let Some(place) = self.applet_place(&id) {
-                let draft = self.applet_draft_in(pane).then(|| config::applet_draft(&id)).flatten();
-                let _ = self.applets.calls.send(Work::Ask(pane, place, draft, ask));
+                let _ = self.applets.calls.send(Work::Ask(pane, place, self.applet_listed(pane), ask));
             }
         }
         // After all the page there said: a save of its is no other version's to lose.
@@ -709,15 +719,15 @@ mod tests {
         assert_eq!(of("one"), (shared.clone(), true));
         lists(asks);
         assert_eq!(of("one"), (shared.clone(), true), "the same page, whatever its files say since");
-        assert_eq!(of("two"), (alone.clone(), false));
+        assert_eq!(of("00000000000000002"), (alone.clone(), false));
         lists("{");
-        assert_eq!(of("three"), (alone.clone(), false), "one that can't be read may ask for anything");
+        assert_eq!(of("00000000000000003"), (alone.clone(), false), "one that can't be read may ask for anything");
         // The network's own look at it: none for the first, and all it could have read is said of the second.
         lists(asks);
         std::fs::create_dir_all(&shared).unwrap();
         std::fs::write(shared.join(STORE), r#"{"a":1}"#).unwrap();
         let found = |shared: bool| {
-            let bound = Bound { doc: "d".into(), data: alone.clone(), shared, after_shared: false };
+            let bound = Bound { doc: "d".into(), data: alone.clone(), shared };
             network::tests::looked(&repo, None, Some(b"a"), &bound)
         };
         assert_eq!((found(true), found(false)), (None, Some(true)));
@@ -727,6 +737,7 @@ mod tests {
         lists("{}");
         assert!(Bound::of(&mut all, 1, "0123456789abcdef5", &repo, None).shared);
         lists(asks);
+        assert_eq!(Bound::of(&mut all, 1, "0123456789abcdef5a", &repo, None).data, shared, "nor may it keep it apart");
         for (doc, found) in
             [("0123456789abcdef6", None), ("0123456789abcdef7", None), ("fedcba98765432108", Some(true))]
         {
@@ -735,9 +746,15 @@ mod tests {
         }
         let after = Bound::of(&mut all, 1, "fedcba98765432108", &repo, None);
         // Another page than the user saw, by a pull, has no part in what is allowed: nor by a draft's card.
-        for draft in [None, Some(dir.as_path())] {
-            assert_eq!(network::tests::looked(&repo, draft, Some(b"other"), after), None, "{draft:?}");
+        for design in [None, Some(Listed(Some(asks.into())))] {
+            assert_eq!(network::tests::looked(&repo, design, Some(b"other"), after), None);
         }
+        // In Design by the version loaded, whatever the files say.
+        lists("{}");
+        let design = |text: &str| Some(Listed(Some(text.into())));
+        assert!(!Bound::of(&mut HashMap::new(), 1, "one", &repo, design(asks).as_ref()).shared);
+        lists(asks);
+        assert!(Bound::of(&mut HashMap::new(), 1, "one", &repo, design("{}").as_ref()).shared);
         let own = Place { versions: dir.clone(), alone: shared.clone(), repo: None, ..repo.clone() };
         assert_eq!(Bound::of(&mut HashMap::new(), 1, "one", &own, None).data, shared);
         assert!(!Bound::of(&mut HashMap::new(), 1, "one", &own, None).shared, "the user's own has one");

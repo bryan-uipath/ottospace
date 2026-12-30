@@ -24,7 +24,7 @@ use ottospace_core::marks::MarkInput;
 use ottospace_core::model::design::{DesignAct, DesignJob, DesignNews};
 use ottospace_core::{Action, Origin, PaneId, theme};
 
-use super::Place;
+use super::{Listed, Place};
 use crate::child::{self, Lined};
 use crate::look::rgb;
 use crate::{Workspace, config, ui, web};
@@ -649,6 +649,12 @@ impl Workspace {
         self.applets.designs.shown.as_ref().is_some_and(|shown| shown.pane == pane)
     }
 
+    /// The `app.json` of what `pane` shows of Design. None: it is not in Design.
+    pub(super) fn applet_listed(&self, pane: PaneId) -> Option<Listed> {
+        let shown = self.applets.designs.shown.as_ref().filter(|shown| shown.pane == pane)?;
+        Some(Listed(shown.up.about.clone()))
+    }
+
     /// The page the app in Design was as the user saw it. None for a draft on another version: it is other code.
     pub(super) fn applet_seen(&self) -> Option<Arc<[u8]>> {
         self.applets.designs.shown.as_ref().filter(|shown| shown.based)?.seen.clone()
@@ -684,6 +690,9 @@ impl Workspace {
                     let load = (!first || draft != kept).then(|| draft.clone());
                     if first {
                         shown.up = kept.clone();
+                    } else if steps == 0 {
+                        // Loaded now: the user sees it.
+                        shown.seen = Some(Arc::from(&kept.page[..]));
                     }
                     (shown.kept, shown.tried, shown.draft, shown.based) = (Some(kept), draft.clone(), draft, based);
                     if let Some(draft) = load {
@@ -696,7 +705,8 @@ impl Workspace {
                     if shown.tried == both {
                         continue;
                     }
-                    let wrong = both.wrong();
+                    let gone = both.about.is_none() && shown.tried.about.is_some();
+                    let wrong = both.wrong().or_else(|| gone.then(|| "its app.json is gone".into()));
                     shown.tried = both.clone();
                     self.design_load(pane, both, true, false, window, cx);
                     let n = self.applets.designs.loads;
