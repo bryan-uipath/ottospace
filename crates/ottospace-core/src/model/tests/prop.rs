@@ -3283,6 +3283,19 @@ const MAKERS: &[Make] = &[
         Action::StackSeen { root, stack, missing, refs, behind }
     },
     |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
+    |g| Action::StackUpdate { root: g.name(DIRS) },
+    |g| {
+        use crate::model::stack_update::{Own, Seen};
+        // One asked for, or one of a commit no longer its pull request's.
+        let asks = g.m.own_asks(true);
+        let (root, oid) = asks.into_iter().next().unwrap_or_else(|| (g.name(DIRS), "9".repeat(40)));
+        let hows = [Own::Has, Own::Newer, Own::Parted { here: 1, there: 2 }];
+        Action::OwnSeen { root, oid, seen: Seen { how: hows[g.rng.below(3) as usize], dirty: g.rng.coin() } }
+    },
+    |g| Action::StackUpdated {
+        root: g.name(DIRS),
+        came: if g.rng.coin() { Ok(2) } else { Err(crate::model::stack_fetch::Why::Parted) },
+    },
     |g| Action::PrsRefresh { root: g.name(DIRS) },
     |g| Action::PrsRefreshed { repo: g.repo_path(), why: g.rng.coin().then_some("gh did not answer") },
     |g| {
@@ -9982,6 +9995,10 @@ impl Run {
                     user && matches!(action, Action::StackFetch { .. }),
                     "{origin:?}'s {action:?} fetched a stack"
                 ),
+                Effect::StackUpdate { .. } => ensure!(
+                    user && matches!(action, Action::StackUpdate { .. }),
+                    "{origin:?}'s {action:?} moved the user's branch"
+                ),
                 Effect::PrsRefresh { .. } => ensure!(
                     user && matches!(action, Action::PrsRefresh { .. }),
                     "{origin:?}'s {action:?} read pull requests again"
@@ -12199,6 +12216,8 @@ fn code(sent: &Envelope) -> String {
         ("same_site", "crate::cookie_import::SameSite"),
         ("from", "crate::listen::Speaker"),
         ("why", "crate::listen::Ended"),
+        ("came", "crate::model::stack_fetch::Why"),
+        ("how", "crate::model::stack_update::Own"),
         ("read", "crate::viewer::Read"),
         ("pointer", "crate::caret::Pointer"),
         ("input", "crate::caret::Input"),

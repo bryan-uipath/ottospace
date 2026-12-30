@@ -105,6 +105,20 @@ never a timer, an agent or a client.
 - The next fetch removes the refs of commits no open pull request is at, so git can drop their objects.
 - It uses the user's git sign-in.
 
+## Update
+
+Built (`model/stack_update.rs`, the shell's `stack_fetch.rs`; every case drawn in `stack-update-mockup.html`). A checkout behind its own pull request says so over
+its files; Fetch stack alone would bring the commits while the diff still shows the checkout's older ones.
+
+- The user's press alone, and only where nothing could be lost: tracked files clean, the checkout under GitHub's commit,
+  no agent at work there. Otherwise the line says what is in the way, with no button.
+- Checked again just before: the branch, its files, what each side has. Then `git merge --ff-only --no-overwrite-ignore`,
+  hooks off. All of it moves, or nothing.
+- `origin/<branch>` moves forward with it: the user's branch has those commits, so their `--force-with-lease` stays
+  honest, and `git status` does not call it ahead.
+- Rebased or amended here since it was pushed (the reflog has GitHub's commit): nothing new there, so no line.
+- It never rebases or merges a pull request on another.
+
 **↻** in the Code view, after the pull request and its checks (`Action::PrsRefresh`, the user's alone; not in the strip: there
 it would fold one more of the stack away) reads the repository's open pull requests now, not at
 the next 5 minutes. One read at a time. Failed, it says why and the strip stays as it was.
