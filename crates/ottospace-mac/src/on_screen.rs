@@ -73,7 +73,18 @@ pub fn covered(under: u32) -> bool {
     listed[..at].iter().any(over)
 }
 
-/// The desktop's windows for desktop tools, front to back: an app's own (layer 0), not this
+/// Those of `listed` that are the desktop's: an app's ordinary windows (layer 0), and its floating ones
+/// (Zoom's popped-out chat), but no strip or tooltip. Above `TOP_LAYER` are the Dock's and the menu bar's
+/// too: there only an app with an ordinary window.
+fn of_desktop(mut listed: Vec<Listed>) -> Vec<Listed> {
+    let own = |w: &Listed| w.layer == 0 && w.frame.w >= 2. && w.frame.h >= 2.;
+    let apps: std::collections::HashSet<i32> = listed.iter().filter(|w| own(w)).map(|w| w.pid).collect();
+    let app = |w: &Listed| w.layer <= ottospace_core::block::TOP_LAYER || apps.contains(&w.pid);
+    listed.retain(|w| own(w) || w.layer > 0 && w.frame.w.min(w.frame.h) >= 100. && app(w));
+    listed
+}
+
+/// The desktop's windows, front to back: an app's own (`of_desktop`), not this
 /// process's nor one in `skip` (ottospace's hosted ones). A title is read, from its app, only of
 /// an app `titled` names; the user is in the front app's first window.
 pub fn desktop(
@@ -88,13 +99,10 @@ pub fn desktop(
         std::collections::HashMap::new();
     let mut fronted = false;
     let mut desktop = Vec::new();
-    for listed in windows() {
-        let tiny = listed.frame.w < 2. || listed.frame.h < 2.;
-        // `only`: no other process is asked anything (an app-window test run's canary).
-        let other = only.is_some_and(|pid| pid != listed.pid);
-        if listed.layer != 0 || listed.pid == me || skip.contains(&listed.id) || tiny || other {
-            continue;
-        }
+    // `only`: no other process is asked anything (an app-window test run's canary).
+    let ours = |w: &Listed| w.pid == me || skip.contains(&w.id) || only.is_some_and(|pid| pid != w.pid);
+    for listed in of_desktop(windows().into_iter().filter(|w| !ours(w)).collect()) {
+        let floats = listed.layer > 0;
         // Its bundle id, else its name: `com.tinyspeck.slackmacgap`, `Slack`.
         let (app, name) = (apps.entry(listed.pid))
             .or_insert_with(|| {
@@ -106,15 +114,15 @@ pub fn desktop(
         if app.is_empty() {
             continue;
         }
-        let is_front = !fronted && front == Some(listed.pid);
+        let is_front = !floats && !fronted && front == Some(listed.pid);
         fronted |= is_front;
         // Each granted app's windows asked once, briefly: a hung app stalls no read.
-        let title = (titled(&app))
+        let title = (!floats && titled(&app))
             .then(|| titles.entry(listed.pid).or_insert_with(|| titles_of(listed.pid)).get(&listed.id).cloned())
             .flatten()
             .unwrap_or_default();
         let (id, pid, frame) = (listed.id, listed.pid, listed.frame);
-        desktop.push(ottospace_core::model::desktop::Window { id, pid, app, name, frame, title, front: is_front });
+        desktop.push(ottospace_core::model::desktop::Window { id, pid, app, name, frame, title, front: is_front, floats });
     }
     desktop
 }
@@ -188,6 +196,24 @@ impl std::fmt::Display for Refused {
 
 #[cfg(test)]
 mod tests {
+    use ottospace_core::ax::Frame;
+    use ottospace_core::block::Listed;
+
+    #[test]
+    fn an_apps_floating_window_is_the_desktops_but_no_menu_bar_apps_nor_a_strip() {
+        let of = |id, pid, layer, w, h| Listed { id, pid, layer, frame: Frame::new(0., 0., w, h) };
+        let listed = vec![
+            of(1, 7, 3, 400., 500.), // Zoom's chat
+            of(2, 7, 3, 961., 58.),  // its toolbar
+            of(3, 8, 25, 300., 300.), // an app with no ordinary window
+            of(4, 9, 3, 400., 500.),  // one whose ordinary windows are minimized
+            of(5, 7, 0, 800., 600.),
+            of(6, 7, 0, 1., 1.),
+        ];
+        let found: Vec<_> = super::of_desktop(listed).iter().map(|w| w.id).collect();
+        assert_eq!(found, [1, 4, 5]);
+    }
+
     /// No title is read of an app not named, and ottospace's own windows are never listed.
     #[test]
     fn the_desktop_lists_no_title_unasked_and_none_of_ours() {

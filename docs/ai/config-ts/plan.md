@@ -1,0 +1,151 @@
+# `config.ts`: commands and rules of your own, in TypeScript
+
+2026-12-28; reordered 2026-12-29, commands first. Slices 1 and 2 are built, behind `config_ts`. Takes over from [scripting.md](../1-initial-brainstorm/scripting.md) (2026-11-11, not agreed) on how a
+script runs and what it may do; the action deck's design stays there.
+
+Bryan: "i'd like to avoid 'baking' zoom in and making the configuration customizable"; "i'm wondering if our settings should actually
+support typescript or js ?"
+
+## The answer
+
+Two files:
+
+| File | Holds | Written by |
+|---|---|---|
+| `~/.ottospace/settings.json` | Values: fonts, flags, pinned apps, saved layouts | You and ottospace |
+| `~/.ottospace/config.ts` (optional) | Commands you run, and rules: when this, then that | You, or an agent you ask; you alone turn it on |
+
+`settings.json` stays JSON because ottospace writes it (Save layout, a pin, a flag), and it cannot safely rewrite code. No value is set in
+both. With no `config.ts` nothing runs, and everything works.
+
+An app is known in one place: your file. ottospace gives windows, layouts and actions; "in a Zoom meeting" is a function you write or copy.
+
+## What it looks like
+
+A command (slices 1 and 2), Bryan's first: "register a command in typescript that runs a shell like taloplex.shell.cmd(...)".
+
+```ts
+import { command, shell } from "taloplex";
+
+command("Toggle Dock", async () => {
+  const hidden = (await shell.cmd("defaults read com.apple.dock autohide", { ok: [0, 1] })).out.trim() === "1";
+  await shell.cmd(hidden
+    ? "defaults delete com.apple.dock autohide; defaults delete com.apple.dock autohide-delay; killall Dock"
+    : "defaults write com.apple.dock autohide -bool true; defaults write com.apple.dock autohide-delay -float 1000; killall Dock");
+});
+```
+
+It goes with `hide_dock`: a quit still puts the user's own Dock settings back. Rules, later:
+
+```ts
+import { layout, when, windows } from "taloplex";
+
+const zoom = "us.zoom.xos";
+const meeting = () => windows(zoom).some((w) => w.id === "zm.meeting.window.main");
+const chat = () => windows(zoom).some((w) => w.title === "Zoom Workplace");
+
+// Which saved layout a click on Zoom's icon uses.
+layout(zoom, () => (chat() ? "with chat" : "no chat"));
+
+// Later: something offered only while it is true.
+when(meeting, { action: { title: "Spin", icon: "dice", open: "https://example.com/wheel" } });
+```
+
+Rules are functions of what is open now, called again when that changes. No timers, no order to get right.
+
+## What a rule may do
+
+The product's rules hold for a script too: nothing moves, takes the keyboard or covers your work unless you asked.
+
+| A rule may | It may not |
+|---|---|
+| Choose which saved layout your click uses | Move a window by itself |
+| Offer an action (a tile, a palette row) you press | Press or type in another app |
+| Read open windows: app, id, title, kind, place | Read window contents, the calendar, tasks or transcripts |
+
+Moving windows as they open ("someone shares: go to the sharing layout") is the obvious next wish. It breaks "nothing rearranges itself",
+so it is not in the first slices: see question 2.
+
+## How it runs
+
+**Commands: bun, started once to read the file and once for each press, then gone** (2026-12-29). About 20 ms each, warm: nothing to
+keep alive, restart or stop at rest. So the file's top level only registers: it runs again at each press, and keeps nothing between them.
+`host.ts` runs the file and says what it registered in `said.json` beside it; over 5 s (a command: 60 s), or when ottospace quits, it is
+killed with all it started. A press gives it the command's title.
+
+**Rules, if they come, may need the child below**: a click cannot wait for a cold start, and `when()` hears of changes. Measure first.
+
+A child process, bun, talking JSON lines over its own stdin and stdout:
+
+- *A child*: a loop or a crash in your file cannot stall or take down ottospace. It is killed when a reply is over 1 s late, and the click
+  goes on as if there were no rule.
+- *bun*: runs TypeScript as it is, no build step. Bryan chose it, bundled, on 2026-11-11. Measured here (1.3.10): 20 ms to start and answer
+  once warm, 28 MB resident, no CPU at rest. The binary is 58 MB; the app is 456 MB today.
+- *Its own pipes, not the control socket* (a change from scripting.md): any program of yours can connect to the socket, and there is no way
+  to tell it from your file. A pipe has one end, so what arrives on it is your file's. It also sees titles, which the socket withholds.
+
+For rules, a new `Origin::Script` in the core, refused everything but the table above. The core asks and holds the answers (`Effect::ScriptAsk`,
+`Action::ScriptSaid`); the shell owns the process. A late or stale answer is dropped by its number.
+
+**Facts.** ottospace already reads the desktop's windows on a timer, and tells the core only when they changed. The same change is sent to
+the script: no new polling. A rule can lag by one read (2 s); a click reads afresh.
+
+**Types.** ottospace puts `taloplex.ts` itself in `~/.ottospace/node_modules/taloplex`, where an editor looks for what the file imports: no
+second copy of the types to keep in step, and nothing runs from there. bun does not check types: a type
+error shows in the editor, not in ottospace.
+
+## Trust
+
+The file runs as you, with your files and network. Your agents can write to your home folder, so a changed file must not run by itself.
+
+As routines do: **a file runs only once you turn it on, and its SHA-256 is recorded**. Changed since, it is let go (its copy is
+removed, so the old text put back does not bring it on), a notice says so once, and Turn config.ts On or Off (the palette) asks again. What runs is a private copy of the text turned on (`~/.ottospace/config-on/config.ts`),
+never the file as it is now. It runs in a folder of its own, so it is one file: `./other` and npm packages are not found;
+bun's and Node's own modules work. An import by full path does work, and a change to that file is not noticed: the hash vouches for
+`config.ts` alone. The diff since it was on is still to do.
+
+Only the user's ⌘↵, or their click on Turn on, turns it on; no client's key, request or agent's.
+
+This guards against a silent change, not against a program already running as you: that one can edit ottospace's own records.
+
+## When it goes wrong
+
+The state's `config_ts` says off, on, changed or failed, and a card why it failed, a command's failure too. The state, which
+every client reads, has `config.ts failed` alone: an error may quote the file. A command that worked says nothing. A failed file is not tried again
+until it changes or is turned on again. `ottospace config check [file]` runs the file by hand and prints what it registers.
+
+## Slices
+
+Each ships alone, behind a `config_ts` flag. Commands first (Bryan, 2026-12-29): they need no facts about windows, so they prove the
+runner and the trust with the least.
+
+1. **`command()` read.** The runner, turning on by hash, `ottospace config check`, the state's `config_ts`. The user's installed bun. Built.
+2. **Commands run.** Palette rows of your own (`Command` is a fixed enum today: a second kind of row), run by the user alone; `shell.cmd`
+   (its output, exit code and a timeout; it adds no power, as the file runs as you); types for the editor. **Agents are told**: one line in
+   the agents' guide and the dispatcher's prompt, only while the flag is on: "To add a command for the user, edit
+   `~/.ottospace/config.ts`, run `ottospace config check`, and ask them to turn it on." The guide is one text for all, so its line
+   names the flag; the dispatcher's is there only while it is on. Built.
+3. **Keys** for your commands, and the diff since it was turned on.
+4. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
+5. **bun bundled.** Pinned by version and SHA-256, signed with the app. First to check: whether it needs the `allow-jit` entitlement
+   under our signing.
+6. **`when()`**: tiles and palette rows that come and go, then the action deck.
+
+Stop before `layout()` if the nearest saved layout, which needs no script, already picks right every time.
+
+## Other ways
+
+| Way | Why not |
+|---|---|
+| `settings.ts` in place of `settings.json` | ottospace could no longer write its own settings |
+| More JSON (`"if": {"title": …}`) | Fine for one condition; "and", "or" and "not" make it a poor language. It is the fallback if `layout()` does not earn its keep |
+| JavaScriptCore, which macOS has | No files or network by default, and nothing to bundle: safer. But it runs no TypeScript, so we would ship a compiler step. The best second choice |
+| CEF, already in the app | A browser page alive for a few rules, and a build step too |
+
+## Questions for Bryan
+
+1. **Is `layout()` worth building?** Saved layouts already pick by the windows open. Recommended: decide after commands have been used.
+2. **May a rule move windows without a click?** Recommended: no; it offers, you press. If yes, only per rule (`auto: true`), and never the
+   window you are in.
+3. **bun or JavaScriptCore?** Recommended: bun, as chosen. JavaScriptCore if you want a config that cannot touch files or the network.
+4. **npm packages?** Recommended: no, until something needs one: the hash cannot vouch for them.

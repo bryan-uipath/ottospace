@@ -27,8 +27,18 @@ pub const SHELL_HERE: &str = "shell: each command asked here";
 pub const FULL: &str = "FULL ACCESS: does anything this account can, unasked";
 /// With `Access::Auto`: no folder holds what it runs.
 pub const AUTO: &str = "AUTO: runs what it judges safe unasked, in any folder of this account";
+/// Codex's: its sandbox holds what it writes.
+pub const AUTO_HELD: &str =
+    "AUTO: reads any file and writes in its task's folder, agents' instructions there too, unasked, with no network";
+/// With `raises`.
+pub const RAISES: &str = "TASKS: a Mac set up over your SSH may give a task more than its agent has here";
 /// The one runner a worker had before levels: a policy saved with `full` alone gave it to that one.
 const FIRST: &str = "claude";
+
+/// As `Policy::raises` names a main by its key.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// The one permission mode a job may name: `bypassPermissions`.
 pub const BYPASS: &str = "bypass";
@@ -97,6 +107,11 @@ pub struct Policy {
     /// command or address. For a machine kept for agents, and only this machine's user's to give.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub access: BTreeMap<String, Access>,
+    /// The mains (`hex`) whose user may give a job more than that as they start it: one that is this user
+    /// already (it set this machine up over their SSH), or that this machine's user says. `false`: said not to, and
+    /// a set-up again keeps it so. Less always may.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub raises: BTreeMap<String, bool>,
     pub shell: Shell,
     /// The worker's user lets the main approve each command (`Shell::Ask`). Unsandboxed, one runs
     /// as the user, with the account's reach: so only a local grant (pairing's *Allow*, the window).
@@ -120,6 +135,7 @@ impl Default for Policy {
             full: None,
             home: None,
             access: BTreeMap::new(),
+            raises: BTreeMap::new(),
             shell: Shell::Ask,
             // Shown checked on the pairing screen: *Allow* there is the grant.
             main_approves_shell: true,
@@ -146,7 +162,7 @@ pub struct Host {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Request<'a> {
     /// A job's start, in the folder `alias`, under the main's `policy_rev`. `mode`: the runner's
-    /// permission mode: none (it asks), or `BYPASS`. Any other is refused: a mode that edits
+    /// permission mode: none (its runner's level), a level (`job_level`), or `BYPASS`. Any other is refused: a mode that edits
     /// unasked would pass a read-only folder.
     /// `data`: the worker's own folder (canonical), which no granted folder may hold or be in.
     Start { runner: &'a str, alias: &'a str, mode: Option<&'a str>, policy_rev: u64, data: &'a str },
@@ -208,7 +224,7 @@ pub enum Why {
     /// The policy changed since the main chose.
     Stale,
     Bypass,
-    /// A permission mode other than none or `BYPASS`.
+    /// A permission mode other than none, a level it may have, or `BYPASS`.
     Mode,
     ReadOnly,
     ShellOff,
@@ -260,6 +276,29 @@ impl Policy {
         if saved_before { Access::Full } else { self.access.get(runner).copied().unwrap_or_default() }
     }
 
+    /// Whether `by`'s user may give a job more than its runner's level. With the shell off, as `check` has it: none.
+    pub fn raised(&self, by: Origin) -> bool {
+        self.shell != Shell::Off && matches!(by, Origin::Main(main) if self.raises.get(&hex(&main)) == Some(&true))
+    }
+
+    /// What a job of `runner` may do unasked, started with `mode`: a level of its own, else its runner's.
+    /// `None`: not a level, or more than this machine lets a job have.
+    pub fn job_level(&self, runner: &str, mode: Option<&str>, by: Origin) -> Option<Access> {
+        let had = self.level(runner);
+        let Some(mode) = mode else { return Some(had) };
+        Access::named(mode).filter(|a| *a <= had || self.raised(by))
+    }
+
+    /// This, as a job of `runner` started with `mode` has it: what it may no longer have, it asks for.
+    pub fn of_job(&self, runner: &str, mode: Option<&str>, by: Origin) -> Self {
+        let own = mode.filter(|mode| Access::named(mode).is_some());
+        let level = self.job_level(runner, own, by).unwrap_or_default();
+        let mut of = self.clone();
+        of.access.insert(FIRST.into(), self.level(FIRST));
+        of.access.insert(runner.into(), level);
+        of
+    }
+
     /// Whether a runner has all of it.
     pub fn gives_all(&self) -> bool {
         self.level(FIRST) == Access::Full || self.access.values().any(|a| *a == Access::Full)
@@ -287,9 +326,10 @@ impl Policy {
         self.full.as_ref().or(self.home.as_ref())
     }
 
-    /// Every runner asks again.
+    /// Every runner asks again, and no job has more.
     pub fn ask_first(&mut self) {
         (self.full, self.home, self.access) = (None, None, BTreeMap::new());
+        self.raises.values_mut().for_each(|on| *on = false);
     }
 
     pub fn decide(&self, request: &Request, origin: Origin, host: Host) -> Decision {
@@ -301,14 +341,16 @@ impl Policy {
             },
             Request::Start { policy_rev, .. } if policy_rev != self.rev => Decision::Deny(Why::Stale),
             // The home folder is a runner's that has all of it.
-            Request::Start { runner, alias, .. } if alias == HOME_ALIAS && self.level(runner) != Access::Full => {
+            Request::Start { runner, alias, mode, .. }
+                if alias == HOME_ALIAS && self.job_level(runner, mode, origin) != Some(Access::Full) =>
+            {
                 Decision::Deny(Why::Alias)
             }
-            Request::Start { alias, mode, data, .. } => match (self.folder(alias), self.check(host, data)) {
+            Request::Start { runner, alias, mode, data, .. } => match (self.folder(alias), self.check(host, data)) {
                 (None, _) => Decision::Deny(Why::Alias),
                 // What it restricts can no longer be enforced here (the sandbox went).
                 (_, Err(why)) => Decision::Deny(why),
-                (Some(_), Ok(())) if mode.is_none() => Decision::Allow,
+                (Some(_), Ok(())) if self.job_level(runner, mode, origin).is_some() => Decision::Allow,
                 (Some(f), Ok(())) if mode == Some(BYPASS) && f.bypass && host.sandbox => Decision::Allow,
                 (Some(_), Ok(())) if mode == Some(BYPASS) => Decision::Deny(Why::Bypass),
                 (Some(_), Ok(())) => Decision::Deny(Why::Mode),
@@ -429,6 +471,18 @@ impl Policy {
         Ok(())
     }
 
+    /// What runs unasked, a line each: what `ask_first` takes back.
+    pub fn given(&self) -> Vec<String> {
+        let runners = ottospace_core::runner::RunnerId::ALL.map(|r| r.name());
+        let given = runners.iter().filter_map(|r| match self.level(r) {
+            Access::Ask => None,
+            Access::Auto if *r == "codex" => Some(format!("{r}: {AUTO_HELD}")),
+            Access::Auto => Some(format!("{r}: {AUTO}")),
+            Access::Full => Some(format!("{r}: {FULL}")),
+        });
+        given.chain(self.raises.values().any(|on| *on).then(|| RAISES.to_string())).collect()
+    }
+
     /// What it allows, a line each: the pairing screen shows them.
     pub fn lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self
@@ -442,13 +496,7 @@ impl Policy {
         if lines.is_empty() {
             lines.push("no folders".into());
         }
-        let runners = ottospace_core::runner::RunnerId::ALL.map(|r| r.name());
-        let given = runners.iter().filter_map(|r| match self.level(r) {
-            Access::Ask => None,
-            Access::Auto => Some(format!("{r}: {AUTO}")),
-            Access::Full => Some(format!("{r}: {FULL}")),
-        });
-        lines.splice(0..0, given.collect::<Vec<_>>());
+        lines.splice(0..0, self.given());
         lines.push(
             match self.shell {
                 Shell::Off => "shell: off",
@@ -713,6 +761,31 @@ mod tests {
         assert!(shell_on().change(off, Origin::Local, Host::default(), &data).is_err());
     }
 
+    /// A job's own level: less than its runner's always, more only where this machine lets one.
+    #[test]
+    fn a_job_may_have_less_and_more_only_where_let() {
+        let home = Folder { alias: HOME_ALIAS.into(), path: at("home"), write: true, bypass: false };
+        let mut p = shell_on();
+        p.set_level("claude", Access::Auto, home);
+        let main = Origin::Main([1; 32]);
+        let level = |p: &Policy, mode| p.job_level("claude", mode, main);
+        assert_eq!((level(&p, None), level(&p, Some("ask"))), (Some(Access::Auto), Some(Access::Ask)));
+        assert_eq!((level(&p, Some("full")), level(&p, Some("acceptEdits"))), (None, None));
+        let shell = |p: &Policy, mode| {
+            let of = p.of_job("claude", mode, main);
+            let request = Request::Tool { runner: "claude", alias: "app", bound: &at("app"), tool: Tool::Shell };
+            of.decide(&request, main, Host::default())
+        };
+        assert_eq!(shell(&p, Some("full")), Decision::AskMain, "not let: it asks");
+        p.raises.insert(hex(&[1; 32]), true);
+        assert_eq!(p.job_level("claude", Some("full"), Origin::Main([2; 32])), None, "that main's alone");
+        assert_eq!((level(&p, Some("full")), shell(&p, Some("full"))), (Some(Access::Full), Decision::Allow));
+        assert_eq!(shell(&p, None), Decision::AskMain, "its own alone");
+        assert_eq!(p.of_job("codex", Some("full"), main).level("claude"), Access::Auto);
+        p.shell = Shell::Off;
+        assert_eq!((level(&p, Some("full")), level(&p, Some("ask"))), (None, Some(Access::Ask)));
+    }
+
     /// Each runner has its own level: one's full access gives another nothing, its home folder neither.
     #[test]
     fn a_runners_level_is_its_own() {
@@ -734,7 +807,7 @@ mod tests {
             p.decide(&request, main, Host::default())
         };
         assert_eq!((start(&p, "claude"), start(&p, "codex")), (Decision::Allow, Decision::Deny(Why::Alias)));
-        assert_eq!(p.lines()[..2], [format!("claude: {FULL}"), format!("codex: {AUTO}")]);
+        assert_eq!(p.lines()[..2], [format!("claude: {FULL}"), format!("codex: {AUTO_HELD}")]);
         // The last to have all of it takes the home folder with it.
         p.set_level("claude", Access::Ask, home());
         assert_eq!((p.level("claude"), p.level("codex"), &p.full), (Access::Ask, Access::Auto, &None));

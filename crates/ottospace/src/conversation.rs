@@ -763,6 +763,7 @@ impl Workspace {
                     effort: launch.effort.clone(),
                     told: told.text,
                     work: moved.map(|m| m.work.clone()),
+                    access: task.access,
                     branch: None,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,
@@ -779,6 +780,9 @@ impl Workspace {
         }
         if !left.is_empty() {
             self.workers.jobs.note(&job, &format!("Not sent to the worker: {}.", left.join("; ")));
+        }
+        if let Some(access) = task.access.filter(|_| fresh) {
+            self.workers.jobs.note(&job, &format!("For this task alone, on {name}: {}.", access.label()));
         }
         // Unsent: the worker cannot have it, so Run here is offered. Else it may run there now.
         if !up {

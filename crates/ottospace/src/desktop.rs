@@ -106,7 +106,7 @@ impl Workspace {
                 if this.desktop.moving || this.desktop.last.is_none() {
                     return;
                 }
-                let changed = this.model.desktop().windows() != windows.as_slice();
+                let changed = !this.model.desktop().reads(&windows);
                 if changed || this.model.desktop().waits() {
                     this.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
                 }

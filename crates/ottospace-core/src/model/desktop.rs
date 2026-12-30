@@ -62,7 +62,7 @@ const SETTLE_READS: u8 = 20;
 const RESTORE_READS: u8 = 3;
 
 /// A window on the desktop, as the shell read it. Its title is the user's data: never in the state.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Window {
     pub id: u32,
     pub pid: i32,
@@ -74,6 +74,9 @@ pub struct Window {
     pub title: String,
     /// The window the user is in: the front app's front window.
     pub front: bool,
+    /// It floats over ordinary windows (Zoom's popped-out chat): a layout's to place, no tool's.
+    #[serde(default)]
+    pub floats: bool,
 }
 
 /// Where on a display's usable area (`Display::usable`) a window goes: a half, all of it, or a
@@ -126,6 +129,8 @@ pub struct DisplayView {
 #[derive(Clone, Debug)]
 pub struct Desktop {
     pub(crate) windows: Vec<Window>,
+    /// Those that float (`Window::floats`), apart: only layouts and Undo know them.
+    floating: Vec<Window>,
     /// Each app's level, by `Window::app`. An app not here is Off.
     pub(crate) grants: BTreeMap<String, Level>,
     /// Agents may arrange (`desktop_arrange`).
@@ -324,6 +329,7 @@ impl Default for Desktop {
             windows: Vec::new(),
             grants: BTreeMap::new(),
             arrange: true,
+            floating: Vec::new(),
             undo: Vec::new(),
             pending: Vec::new(),
             listed: Vec::new(),
@@ -337,6 +343,17 @@ impl Desktop {
     /// The windows as last read.
     pub fn windows(&self) -> &[Window] {
         &self.windows
+    }
+
+    /// Whether `read` is what is known already.
+    pub fn reads(&self, read: &[Window]) -> bool {
+        let of = |floats| read.iter().filter(move |w| w.floats == floats);
+        of(false).eq(&self.windows) && of(true).eq(&self.floating)
+    }
+
+    /// Window `id`, one that floats too.
+    pub(super) fn window(&self, id: u32) -> Option<&Window> {
+        self.windows.iter().chain(&self.floating).find(|w| w.id == id)
     }
 
     /// Whether an opened app's placement waits on the next reads.
@@ -677,7 +694,7 @@ impl Model {
                 // A window a pane took meanwhile is the pane's.
                 windows.retain(|w| !self.holds(w.id));
                 let was = self.side_rail_user_in();
-                self.desktop.windows = windows;
+                (self.desktop.floating, self.desktop.windows) = windows.into_iter().partition(|w| w.floats);
                 self.side_rail_fronted(was);
                 self.place_pending(effects);
             }
@@ -698,7 +715,8 @@ impl Model {
             }
             // The user's unsized rect is a step that does nothing (`desktop_refusal`).
             Action::WindowPlace { window, display, region } if sized(region) => {
-                if let Some(at) = self.display_of(window, display) {
+                let own = self.desktop.windows.iter().any(|w| w.id == window);
+                if let Some(at) = self.display_of(window, display).filter(|_| own) {
                     self.arrange(vec![(window, region_frame(at, region))], by_user, effects);
                 }
             }
@@ -750,14 +768,17 @@ impl Model {
         self.desktop.pending.push(Pending { app, region, seen, by_user, reads: 0, placed: None });
     }
 
-    /// A hidden app's windows (none is in the list of those on screen), as a look read them: to be placed.
+    /// A hidden app's windows (none is in the list of those on screen), as a look read them: to be placed. A look
+    /// does not say what floats: until the next read, a dialog does.
     pub(super) fn desktop_unhides(&mut self, look: &crate::slot::Look, windows: &[u32]) {
         let app = look.bundle.clone().unwrap_or_else(|| look.name.clone());
         for seen in look.windows.iter().filter(|seen| windows.contains(&seen.window)) {
             if self.frame_of(seen.window).is_none() {
                 let (id, pid, frame) = (seen.window, seen.pid, seen.frame);
                 let (app, name) = (app.clone(), look.name.clone());
-                self.desktop.windows.push(Window { id, pid, app, name, frame, title: String::new(), front: false });
+                let floats = seen.subrole != "AXStandardWindow";
+                let known = if floats { &mut self.desktop.floating } else { &mut self.desktop.windows };
+                known.push(Window { id, pid, app, name, frame, floats, ..Window::default() });
             }
         }
     }
@@ -815,7 +836,7 @@ impl Model {
     pub(super) fn app_unsnaps(&self, app: &str, bundle: Option<&str>) -> bool {
         let app = AppId { named: app.into(), bundle: bundle.map(str::to_string) };
         let there = |m: &Move| {
-            let window = self.desktop.windows.iter().find(|w| w.id == m.window && w.pid == m.pid);
+            let window = self.desktop.window(m.window).filter(|w| w.pid == m.pid);
             window.is_some_and(|w| app.owns(w) && put_at(w.frame, m.frame))
         };
         self.desktop.undo.last().is_some_and(|u| u.by_user && u.placed.iter().all(there))
@@ -856,7 +877,7 @@ impl Model {
 
     /// What the last arrangement's undo moves back: each window still there, of the same process
     /// (an id may be another's by now), in no pane; for an agent, only where it was put: a window
-    /// the user moved since is theirs.
+    /// the user moved since is theirs, and one that floats by now.
     fn undoable(&self, origin: Origin) -> Vec<Move> {
         let Some(last) = self.desktop.undo.last() else { return Vec::new() };
         let unmoved = |m: &Move| {
@@ -866,13 +887,14 @@ impl Model {
                     .iter()
                     .any(|p| p.window == m.window && self.frame_of(m.window).is_some_and(|f| near(f, p.frame)))
         };
-        let there =
-            |m: &Move| self.desktop.windows.iter().any(|w| w.id == m.window && w.pid == m.pid) && !self.holds(m.window);
+        let may = |w: &Window| origin == Origin::User || !w.floats;
+        let known = |m: &Move| self.desktop.window(m.window).is_some_and(|w| w.pid == m.pid && may(w));
+        let there = |m: &Move| known(m) && !self.holds(m.window);
         last.moves.iter().filter(|m| there(m) && unmoved(m)).cloned().collect()
     }
 
     pub(super) fn frame_of(&self, id: u32) -> Option<Frame> {
-        self.desktop.windows.iter().find(|w| w.id == id).map(|w| w.frame)
+        self.desktop.window(id).map(|w| w.frame)
     }
 
     /// Moves each window to its frame, keeping where they were for Undo.
@@ -880,7 +902,7 @@ impl Model {
         let mut before = Vec::new();
         let mut moves = Vec::new();
         for (id, frame) in to {
-            let Some(w) = self.desktop.windows.iter().find(|w| w.id == id) else { continue };
+            let Some(w) = self.desktop.window(id) else { continue };
             if w.frame != frame {
                 before.push(Move { window: id, pid: w.pid, frame: w.frame });
                 moves.push(Move { window: id, pid: w.pid, frame });
@@ -926,7 +948,8 @@ impl Model {
     /// The windows where they were sent, until the shell reads them again.
     fn desktop_moved(&mut self, moves: &[Move]) {
         for m in moves {
-            if let Some(w) = self.desktop.windows.iter_mut().find(|w| w.id == m.window) {
+            let mut known = self.desktop.windows.iter_mut().chain(&mut self.desktop.floating);
+            if let Some(w) = known.find(|w| w.id == m.window) {
                 w.frame = m.frame;
             }
         }
@@ -1001,7 +1024,8 @@ mod tests {
     fn window(id: u32, name: &str, x: f64, front: bool) -> Window {
         let app = format!("com.example.{}", name.to_lowercase());
         let frame = Frame::new(x, 100., 600., 400.);
-        Window { id, pid: id as i32 * 10, app, name: name.into(), frame, title: format!("{name} window"), front }
+        let title = format!("{name} window");
+        Window { id, pid: id as i32 * 10, app, name: name.into(), frame, title, front, ..Window::default() }
     }
 
     /// Two displays side by side, and a Slack and a Zoom window on the first; Zoom in front.
@@ -1471,6 +1495,23 @@ mod tests {
         windows[0].frame = Frame::new(800., 0., 800., 1000.);
         m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
         assert_eq!(m.refusal(&Action::LayoutUndo, Origin::Socket), Some(FRONTMOST));
+    }
+
+    #[test]
+    fn no_tool_moves_a_window_that_floats() {
+        let mut m = model();
+        m.desktop.arrange = true;
+        let place = |window| Action::WindowPlace { window, display: Some(0), region: Region::Left };
+        let moves = |effects: &[Effect]| effects.iter().filter(|e| matches!(e, Effect::MoveWindows { .. })).count();
+        assert_eq!(moves(&m.update(place(1).sent_by(Origin::Socket))), 1);
+        // Set to stay on top since: not the agent's to put back, the user's still.
+        let mut windows = m.desktop.windows.clone();
+        windows[0].floats = true;
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(m.refusal(&Action::LayoutUndo, Origin::Socket), Some(NOTHING_TO_UNDO));
+        assert_eq!(m.refusal(&place(1), Origin::Socket), Some(NO_WINDOW));
+        assert_eq!(moves(&m.update(place(1).sent_by(Origin::User))), 0);
+        assert_eq!(moves(&m.update(Action::LayoutUndo.sent_by(Origin::User))), 1);
     }
 
     #[test]

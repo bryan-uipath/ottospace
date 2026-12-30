@@ -308,8 +308,9 @@ impl Model {
                         limits,
                         access,
                         levels,
+                        raises,
                     } => {
-                        (w.access, w.levels) = (access, levels);
+                        (w.access, w.levels, w.raises) = (access, levels, raises);
                         let full = w.full();
                         w.folders = aliases.len();
                         let aliases = aliases
@@ -1331,7 +1332,23 @@ impl Model {
         if worker.link != Link::Up && worker.runners.is_empty() {
             return Some(format!("{name} has not connected yet: try again once it is online"));
         }
+        // A level picked that it cannot give: never started at another, looser maybe.
+        if let Some(access) = self.compose_picked.access
+            && !self.agent_runner(draft.agent.as_deref()).is_some_and(|r| worker.task_levels(r).contains(&access))
+        {
+            let why = match worker.raises {
+                None => "Set up again… in Machines, or pick its default",
+                Some(_) => "pick its default",
+            };
+            return Some(format!("{name} cannot give a task {} of its own: {why}", access.label()));
+        }
         let alias = draft.repo.as_deref().map(|repo| self.alias_there(worker, repo));
+        // The home folder is Full access's alone.
+        if let Some(access) =
+            self.compose_picked.access.filter(|a| alias.is_none() && *a != workers::Access::Full && worker.full())
+        {
+            return Some(format!("{name} runs {} in a shared folder alone: name one", access.label()));
+        }
         let ask = Ask { runner: self.agent_runner(draft.agent.as_deref()), alias, ..Ask::default() };
         // One it names, not found, or this Mac's: never the home folder in its place.
         let named = not_found(&draft.title).or_else(|| self.taken_named().map(|taken| taken.typed.clone()));
@@ -1398,6 +1415,7 @@ pub(super) mod tests {
             gives: true,
             access: Default::default(),
             levels: true,
+            raises: None,
             limits: false,
             host: None,
         }
@@ -1977,6 +1995,7 @@ pub(super) mod tests {
             told: None,
             work: None,
             own: None,
+            access: None,
             branch: None,
             stage: state,
             stopped: false,
@@ -2200,6 +2219,7 @@ pub(super) mod tests {
         let hello = Said::Hello {
             access: Default::default(),
             levels: true,
+            raises: None,
             os: Os::Windows,
             arch: "aarch64".into(),
             runners: vec![RunnerId::Claude, RunnerId::Codex],
@@ -2715,6 +2735,7 @@ pub(super) mod tests {
             aliases: vec!["app".into()],
             access: Default::default(),
             levels: true,
+            raises: None,
             policy_rev: 2,
             offline_limit: 0,
             moves: true,
@@ -3244,6 +3265,7 @@ pub(super) mod tests {
                 aliases: vec!["app".into()],
                 access: [(RunnerId::Claude, access)].into(),
                 levels: true,
+                raises: None,
                 policy_rev: 2,
                 offline_limit: 0,
                 moves: true,
@@ -3379,7 +3401,7 @@ pub(super) mod tests {
         let line = "what is here %atlas >app";
         assert_eq!(submit(&mut m, line), kept("atlas has no app: pick >spike, >hello", line));
         let line = "what is here %atlas >hello @codex";
-        assert_eq!(submit(&mut m, line), kept("atlas does not run codex: pick another agent or machine", line));
+        assert_eq!(submit(&mut m, line), kept("atlas has no codex: pick another agent or machine", line));
         m.workers[0].aliases.clear();
         m.workers[0].folders = 0;
         let line = "what is here %atlas";
@@ -3576,6 +3598,77 @@ pub(super) mod tests {
         assert!(!m.tag_keys().any(|(key, _)| key == "%"), "none paired");
     }
 
+    /// `?` on a machine: its agent's level there, or one for this task alone, the user's own pick.
+    #[test]
+    fn a_task_on_a_machine_may_have_a_level_of_its_own() {
+        let mut m = paired();
+        let open = |m: &mut Model, line: &str| {
+            m.update(Action::CloseCompose);
+            m.update(Action::OpenCompose { text: line.into() });
+        };
+        let line = "fix it %atlas >app";
+        open(&mut m, line);
+        assert!(!m.compose_pickers().contains(&'?'), "an older worker has none");
+        let shown = |m: &mut Model, raises| {
+            m.workers[0].raises = Some(raises);
+            m.update(Action::ComposePicker { mark: Some('?') });
+            let menu = m.picker_menu().expect("open");
+            let rows: Vec<String> = menu.rows.iter().map(|row| row.name.clone()).collect();
+            m.update(Action::ComposePicker { mark: Some('?') });
+            rows
+        };
+        assert_eq!(shown(&mut m, false), ["default · ask first", "ask first"]);
+        assert_eq!(shown(&mut m, true), ["default · ask first", "ask first", "auto", "full access"]);
+        let pick = |m: &mut Model, name: &str| m.update(Action::ComposePick { mark: '?', name: Some(name.into()) });
+        // A client's pick is none.
+        m.update(Action::ComposePick { mark: '?', name: Some("full access".into()) }.sent_by(Origin::Socket));
+        assert_eq!(m.compose_picked.access, None);
+        pick(&mut m, "full access");
+        // Taken back there since: said, never started at another.
+        m.workers[0].raises = Some(false);
+        m.update(Action::ComposeSubmit { open: true });
+        let said = "atlas cannot give a task full access of its own: pick its default";
+        assert_eq!((m.tasks.list.len(), m.compose_note()), (0, Some(said)));
+        m.workers[0].raises = Some(true);
+        m.update(Action::ComposeSubmit { open: true });
+        let last = |m: &Model| m.tasks.list.last().map(|task| (task.machine, task.access));
+        assert_eq!(last(&m), Some((Some(WorkerId(9)), Some(Access::Full))));
+        // The next has its agent's again.
+        open(&mut m, line);
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(last(&m), Some((Some(WorkerId(9)), None)));
+        // The home folder is full access's.
+        m.workers[0].access = [(RunnerId::Claude, Access::Full)].into();
+        open(&mut m, "look around %atlas");
+        pick(&mut m, "ask first");
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.compose_note(), Some("atlas runs ask first in a shared folder alone: name one"));
+        // Moved elsewhere: more was for that machine, less stays.
+        let id = m.tasks.list.last().unwrap().id;
+        for (access, kept) in [(Access::Full, None), (Access::Ask, Some(Access::Ask))] {
+            m.tasks.set_machine(id, Some(WorkerId(9)));
+            m.tasks.set_access(id, Some(access));
+            m.tasks.set_machine(id, Some(WorkerId(10)));
+            assert_eq!(m.tasks.get(id).unwrap().access, kept);
+        }
+    }
+
+    /// Its file never has more than was picked, nor gives more than its agent's level.
+    #[test]
+    fn a_tasks_file_only_ever_asks() {
+        let read = |access| {
+            let mut m = paired();
+            m.update(Action::OpenCompose { text: "fix it".into() });
+            m.update(Action::ComposeSubmit { open: true });
+            let mut task = m.tasks.list.pop().expect("filed");
+            task.access = access;
+            let text = serde_json::to_string(&task).unwrap();
+            serde_json::from_str::<crate::tasks::Task>(&text).unwrap().access
+        };
+        assert_eq!([None, Some(Access::Full)].map(read), [None, None]);
+        assert_eq!([Access::Ask, Access::Auto].map(|a| read(Some(a))), [Some(Access::Ask); 2]);
+    }
+
     /// The quick note's ⌘↵ starts it, so it says why too; a routine's line is written here, whatever it names.
     #[test]
     fn the_other_boxes_never_send_or_start_a_machines_line_by_mistake() {
@@ -3723,6 +3816,7 @@ pub(super) mod tests {
         let hello = Said::Hello {
             access: Default::default(),
             levels: true,
+            raises: None,
             os: Os::Windows,
             arch: "x".into(),
             runners: vec![],

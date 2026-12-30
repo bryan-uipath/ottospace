@@ -51,10 +51,11 @@ pub enum Feature {
     DesktopApps,
     /// They act on them too, at See and act (`window_press`, `window_set`).
     DesktopAct,
+    ConfigTs,
 }
 
 /// Every flag, in the order the docs and the palette list them.
-pub const ALL: [Feature; 19] = [
+pub const ALL: [Feature; 20] = [
     Feature::SideQuestions,
     Feature::Whisper,
     Feature::Remote,
@@ -74,6 +75,7 @@ pub const ALL: [Feature; 19] = [
     Feature::Factories,
     Feature::DesktopApps,
     Feature::DesktopAct,
+    Feature::ConfigTs,
 ];
 
 /// Flags whose feature is stable now or removed (`REMOVED`): a setting of one is ignored, with a warning.
@@ -168,6 +170,7 @@ impl Feature {
             Feature::Factories => "factories",
             Feature::DesktopApps => "desktop_apps",
             Feature::DesktopAct => "desktop_act",
+            Feature::ConfigTs => "config_ts",
         }
     }
 
@@ -191,7 +194,8 @@ impl Feature {
             | Feature::Language
             | Feature::Factories
             | Feature::DesktopApps
-            | Feature::DesktopAct => Stage::Experimental,
+            | Feature::DesktopAct
+            | Feature::ConfigTs => Stage::Experimental,
         }
     }
 
@@ -222,6 +226,7 @@ impl Feature {
             Feature::Factories => "Factories",
             Feature::DesktopApps => "Agents read your apps' windows",
             Feature::DesktopAct => "Agents act on your apps' windows",
+            Feature::ConfigTs => "Your own commands (config.ts)",
         }
     }
 
@@ -291,6 +296,9 @@ impl Feature {
             Feature::DesktopAct => {
                 "With `desktop_apps`: a task's agent presses a control or fills a field in the window of an app you set to See and act in the status bar's robot (those you set before count too), in no pane, its cursor drawn over the window. Only what shows uncovered, never in the window you are in; click into the window to take it back. It takes no focus and no keys, never a password field; each act is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
             }
+            Feature::ConfigTs => {
+                "TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun you have installed. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md)"
+            }
             Feature::Apps => {
                 "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md)"
             }
@@ -323,6 +331,7 @@ impl Feature {
             Feature::Factories => "feature off: factories",
             Feature::DesktopApps => "feature off: desktop_apps",
             Feature::DesktopAct => "feature off: desktop_act",
+            Feature::ConfigTs => "feature off: config_ts",
         }
     }
 }
@@ -462,6 +471,7 @@ mod tests {
             Feature::Factories,
             Feature::DesktopApps,
             Feature::DesktopAct,
+            Feature::ConfigTs,
         ];
         assert_eq!(Features::default(), Features::all().only(|f| !experimental.contains(&f)), "the previews today");
     }
@@ -499,6 +509,7 @@ mod tests {
                 Feature::Factories,
                 Feature::DesktopApps,
                 Feature::DesktopAct,
+                Feature::ConfigTs,
             ])
         );
         assert_eq!(
@@ -521,10 +532,11 @@ mod tests {
                 .with(Feature::Language, true)
                 .with(Feature::Factories, true)
                 .with(Feature::DesktopApps, true)
-                .with(Feature::DesktopAct, true),
+                .with(Feature::DesktopAct, true)
+                .with(Feature::ConfigTs, true),
             Features::all()
         );
-        let list = " desktop_act,desktop_apps,factories,language,full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
+        let list = " config_ts,desktop_act,desktop_apps,factories,language,full_speed,network_usage,terminal_editor,apps,calls,side_rail,pr_post,pr_threads,change_dots,workers,web_devtools,native_editing,remote,whisper,side_questions ";
         assert_eq!(Features::parse_list(list).unwrap(), Features::all());
         assert_eq!(Features::parse_list("").unwrap(), Features(Vec::new()));
         assert_eq!(Features::parse_list("code_city,place_box,whisper").unwrap(), Features(vec![Feature::Whisper]));
@@ -553,7 +565,7 @@ mod tests {
             let mut m = terminal();
             m.update(set(Features::default()));
             // Its name finds it first in the palette. No client opens it.
-            assert_eq!(crate::commands::rank("features")[0], Command::Features);
+            assert_eq!(crate::commands::rank("features", &[])[0], crate::commands::Row::Command(Command::Features));
             assert!(m.update(Action::PaletteFeatures.sent_by(Origin::Socket)).is_empty());
             assert!(m.palette.is_none());
             m.update(Action::PaletteFeatures);
@@ -580,7 +592,8 @@ mod tests {
                     ("language", false),
                     ("factories", false),
                     ("desktop_apps", false),
-                    ("desktop_act", false)
+                    ("desktop_act", false),
+                    ("config_ts", false)
                 ]
             );
             assert_eq!(m.palette.as_ref().map(|p| p.matches()), Some(Vec::new()), "flags, not commands");
@@ -615,7 +628,7 @@ mod tests {
         assert_eq!(wrong("whisper", &yes), None);
         assert_eq!(
             wrong("bookmarks", &yes).unwrap(),
-            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories, desktop_apps, desktop_act"
+            "\"bookmarks\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories, desktop_apps, desktop_act, config_ts"
         );
         assert_eq!(wrong("whisper", &serde_json::json!("on")).unwrap(), "\"whisper\" must be true or false");
         assert!(retired("tabs", &["tabs"]).unwrap().contains("stable now") && retired("routines", RETIRED).is_some());

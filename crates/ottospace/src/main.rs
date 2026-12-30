@@ -103,6 +103,7 @@ mod collect;
 mod commands;
 mod comment;
 mod config;
+mod config_ts;
 mod confirm;
 mod control;
 mod conversation;
@@ -695,6 +696,8 @@ impl AssetSource for Assets {
             "icons/stack.svg" => Some(include_bytes!("../assets/icons/stack.svg")),
             "icons/merged.svg" => Some(include_bytes!("../assets/icons/merged.svg")),
             "icons/marks.svg" => Some(include_bytes!("../assets/icons/marks.svg")),
+            "icons/layout.svg" => Some(include_bytes!("../assets/icons/layout.svg")),
+            "icons/undo.svg" => Some(include_bytes!("../assets/icons/undo.svg")),
             "icons/projects.svg" => Some(include_bytes!("../assets/icons/projects.svg")),
             "icons/factories.svg" => Some(include_bytes!("../assets/icons/factories.svg")),
             "icons/routines.svg" => Some(include_bytes!("../assets/icons/routines.svg")),
@@ -989,6 +992,7 @@ enum Mark {
     StatusMode,
     StatusResting,
     StatusPlace,
+    StatusLanguage,
     StatusMeeting,
     StatusAgents,
     StatusUsage,
@@ -1291,6 +1295,8 @@ struct Workspace {
     viewers: HashMap<PaneId, viewer::FileView>,
     /// The user's language servers (`language`).
     languages: language::Languages,
+    /// The user's `config.ts` as last read, and its runs (`config_ts`).
+    config_ts: config_ts::ConfigTs,
     /// Saves being written (`editing`): the file (real path), its save's id, and what the write did.
     saves: Vec<(String, u64, std::sync::mpsc::Receiver<ottospace_core::caret::Saved>)>,
     /// Programs waiting for the user to edit a file, and the last one's ticket (`program_edit`).
@@ -2275,6 +2281,7 @@ impl Workspace {
                         }
                         if ticks.every(15, 7) {
                             this.watch_settings(window, cx);
+                            this.sync_config_ts(window, cx);
                         }
                         this.sync_sneak(window, cx);
                         this.sync_row_menu(window, cx);
@@ -2455,6 +2462,7 @@ impl Workspace {
             terminals: HashMap::new(),
             viewers: HashMap::new(),
             languages: Default::default(),
+            config_ts: Default::default(),
             saves: Vec::new(),
             program_waits: Vec::new(),
             program_tickets: 0,
@@ -2920,6 +2928,7 @@ impl Workspace {
         self.listen_quit();
         self.curtain_quit();
         remote::quit();
+        self.config_ts.quit();
         // Its agents end with it: none is left on a session, to hold it from the next run.
         self.drawer.agents.values().for_each(|agent| agent.terminal.signal(libc::SIGHUP));
         self.drawer.native.clear();
@@ -3379,6 +3388,11 @@ impl Workspace {
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::LanguagePlace { .. } | Effect::LanguageAsk { .. } => self.language_effect(effect),
+                Effect::ConfigTsOn { .. }
+                | Effect::ConfigTsOff
+                | Effect::ConfigTsRun { .. }
+                | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
                     self.save_list(|| config::save_language_repo(repo));
                 }
@@ -6305,6 +6319,7 @@ impl Workspace {
             let why = match () {
                 _ if confirm.destroys() => ottospace_core::repos::DELETE_USERS,
                 _ if !confirm.review.is_empty() => ottospace_core::model::pr_post::USERS_ALONE,
+                _ if confirm.config_ts.is_some() => ottospace_core::model::config_ts::USERS_ALONE,
                 _ => CONFIRM_UP,
             };
             return self.confirm_answer(key, Origin::Socket).is_none().then_some(why);
@@ -6743,6 +6758,8 @@ impl Workspace {
             // Each file viewer as drawn: `body` (`markdown` with its blocks' `shape`, `lines`, `image`,
             // or null), never the file's text. Its path, kind, line and count are `state.viewers`.
             "viewers": self.viewers_snapshot(),
+            // The user's `config.ts`: whether it is on, and how many commands it registered.
+            "config_ts": self.config_ts_json(),
             // A test run's: the language hover, and the repositories whose server runs.
             "language": self.language_json(),
             // Each explorer's shape (rows, selected, open folders), never a name; a test run's adds its paths.
@@ -6779,8 +6796,7 @@ impl Workspace {
             // The box's line is a new routine's (the Routines section's +).
             "compose_routine": self.model.compose_routine,
             "compose_agent": self.model.compose_agent,
-            // Whether, never the name typed.
-            "compose_applet": self.model.compose_applet.is_some(),
+            "compose_applet": self.model.compose_applet,
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
             "quick_pills": self.model.quick_pills().map(|pills| pills.iter().map(|pill| pill.kind()).collect::<Vec<_>>()),
@@ -6852,7 +6868,7 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
-            // The Factories section (`factories`): `on` with the flag, and each row's counts of nodes and
+            // The Factories section (`factories`): `on` with the flag, and each row's counts of stations and
             // problems, whether it is a repository's `own`, and where it was drawn. Never a name or path.
             "factories_bar": self.factories_bar(),
             // The Apps section (`applets`): `on` with the flag, whether each row is `broken`, and the
@@ -9542,6 +9558,36 @@ impl Workspace {
         (n > 0).then_some(button)
     }
 
+    /// A group's heading in a section, which its click folds (`fold`): `control` its sneak id, `tip` its hover, and
+    /// `listed` its place among the list's rows.
+    pub(crate) fn group_heading(
+        &self,
+        control: String,
+        (open, listed): (bool, usize),
+        (name, count): (String, usize),
+        tip: Option<String>,
+        fold: Action,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let state = ui::State::focus(self.model.list == Some(listed));
+        ui::section_heading(SharedString::from(control.clone()), open, name, count, None, state)
+            .when(listed > 0, |d| d.mt_1())
+            .mb_1()
+            .child(self.controls.mark(control))
+            .when_some(tip, |d, tip| d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into())))))
+            .on_click(cx.listener(move |this, _, window, cx| drop(this.dispatch(fold.clone(), this.input, window, cx))))
+    }
+
+    /// A row of a section with nothing in it yet: a +, what it adds and its key, if any. `mark`: its sneak id.
+    pub(crate) fn empty_row(&self, mark: String, label: &'static str, key: Option<&'static str>) -> Stateful<Div> {
+        let plus = svg().path("icons/plus.svg").size(px(theme::ICON_SM)).flex_none();
+        sidebar_row(SharedString::from(mark.clone()), false)
+            .child(plus.text_color(rgb(theme::PRIMARY)))
+            .child(div().flex_1().child(label))
+            .children(key.map(row_meta))
+            .child(self.controls.mark(mark))
+    }
+
     /// A section with nothing in it yet: one row, its header's + by another name, `mark` its sneak id.
     pub(crate) fn empty_add(
         &self,
@@ -9550,10 +9596,7 @@ impl Workspace {
         mark: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let row = sidebar_row("section-empty", false).text_color(rgb(theme::MUTED));
-        row.child(div().flex_none().child("+"))
-            .child(div().flex_1().child(label))
-            .child(self.controls.mark(mark))
+        self.empty_row(mark.into(), label, None)
             .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
     }
 
@@ -10756,16 +10799,9 @@ impl Workspace {
                         ("clone", "Clone from GitHub…", Action::CloneOpen),
                     ]
                     .map(|(id, label, action)| {
-                        list_row(SharedString::from(format!("repos-empty-{id}")), false)
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(svg().path("icons/plus.svg").size(px(12.)).text_color(rgb(theme::PRIMARY)))
-                            .child(label)
-                            .child(self.controls.mark(format!("repos-empty:{id}")))
-                            .on_click(
-                                cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
-                            )
+                        self.empty_row(format!("repos-empty:{id}"), label, None).on_click(
+                            cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
+                        )
                     }),
                 )
                 .child(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child("Or drop its folder here."))
@@ -11176,10 +11212,16 @@ impl Workspace {
                     drop(this.dispatch(action.clone(), this.input, window, cx));
                 }))
         };
-        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
-        // on a file no viewer takes. None on a picture, nor where the editor types in place.
-        let edit = self.model.viewer_edit_shown(id).then(|| {
-            word_for("edit", "Edit", false, format!("viewer-edit:{id}"), Action::ViewerEdit { pane: Some(id) })
+        // A viewer's Edit (⌃G): drawn markdown's source in its place, and Preview back; a diff's after
+        // beside it; the user's editor on a file no viewer takes. None on a picture, nor on other text
+        // typed into in place.
+        let turn = match (self.model.viewer_edit_shown(id), self.model.viewer_preview_shown(id)) {
+            (true, _) => Some(("Edit", "viewer-edit")),
+            (_, true) => Some(("Preview", "viewer-preview")),
+            _ => None,
+        };
+        let edit = turn.map(|(word, mark)| {
+            word_for("edit", word, false, format!("{mark}:{id}"), Action::ViewerEdit { pane: Some(id) })
         });
         // A diff's page: the file as it was, or as it is. First to go where the header has no room.
         let sides = self
@@ -12588,7 +12630,7 @@ impl Workspace {
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
-                Some(MarkInput::Applet { .. }) => ("", "↵ name it · esc cancels"),
+                Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")
@@ -12664,6 +12706,7 @@ impl Workspace {
             )
             // Where you are: the focused pane's folder and branch, or its app.
             .children(segments.place)
+            .children(segments.language)
             // Its conversation's usage limits.
             .children(segments.limits)
             // The middle: what the mode says, and short messages. Its hover names the build.
@@ -13864,6 +13907,7 @@ impl Render for Workspace {
                     | Mark::StatusMode
                     | Mark::StatusResting
                     | Mark::StatusPlace
+                    | Mark::StatusLanguage
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
                     | Mark::StatusUsage
@@ -14340,6 +14384,10 @@ fn main() {
         print!("{text}");
         return;
     }
+    // `ottospace config check`: what `config.ts` registers, run by hand.
+    if args.get(1).is_some_and(|a| a == "config") {
+        config_ts::command(&args[2..]);
+    }
     // Hidden: the made-up full-screen program a timed run types into (`typing`).
     if args.get(1).is_some_and(|a| a == "typing-echo") {
         typing::echo_main();
@@ -14374,7 +14422,7 @@ fn main() {
     // open a second window and restore the running instance's hosted windows.
     if let Some(unknown) = args.get(1) {
         eprintln!(
-            "unknown command: {unknown}\nusage: ottospace [ctl '<json request>' | mcp | skill [--stub] | rescue | freeze [--picture] | --version]"
+            "unknown command: {unknown}\nusage: ottospace [ctl '<json request>' | mcp | skill [--stub] | config check [file] | rescue | freeze [--picture] | --version]"
         );
         std::process::exit(2);
     }

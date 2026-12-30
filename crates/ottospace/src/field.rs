@@ -185,7 +185,7 @@ impl Workspace {
             // The picker and the palette are never open together.
             "picker" | "palette" => self.picker_field.clone(),
             "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-            | "applet" => self.mark_field.clone(),
+            | "name" => self.mark_field.clone(),
             "inspector" => self.inspector_field.clone(),
             "slot" => self.slot_field.clone(),
             // Drawn beside the composer: each its own.
@@ -229,7 +229,7 @@ impl Workspace {
             "address",
             "comment",
             "design",
-            "applet",
+            "name",
             "inspector",
             "slot",
         ] {
@@ -256,7 +256,7 @@ impl Workspace {
                     | "address"
                     | "comment"
                     | "design"
-                    | "applet"
+                    | "name"
             )
         });
         // A comment's: who sees it, under its field.

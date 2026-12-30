@@ -1,7 +1,7 @@
 # Factories
 
 A factory is a file that connects routines, agents, queues and gates: a routine finds work, each finding
-is an item, and the item goes from node to node until a pull request lands or it comes to the user.
+is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
 Built (`factories` flag): files are read, checked and listed. **Nothing runs.** Next: the graph drawn, a
 kept backlog, then arming and runs, each a pull request of its own.
@@ -22,7 +22,7 @@ limits:                    # each optional
   runs_per_day: 12
   open_items: 30
 
-nodes:
+stations:
   e2e:
     routine: e2e-nightly   # keeps its own cron
     trust: internal        # internal | external (the default)
@@ -44,7 +44,7 @@ nodes:
   review:
     agent: reviewer
     access: read           # read | write (the default)
-    worktree: fix          # the one that node made
+    worktree: fix          # the one that station made
     on: { approve: land, changes: fix }
     rounds: 2              # then it goes to the user
 
@@ -55,16 +55,16 @@ nodes:
 
 ## What is refused
 
-All of a file's problems are said at once, each with its node.
+All of a file's problems are said at once, each with its station.
 
 - A `*`, in a comment too: a YAML alias could make gigabytes of a small file from a clone.
 - Over 100 `[` and `{`: how long deep nesting takes to parse grows with its square.
 - A key it does not know: never ignored, so a typo is no silent default.
-- A node that is not exactly one of `routine`, `queue`, `agent`, `gate`; an agent without exactly one of `to`, `on`.
-- A name that is not there: a node, a routine, a saved agent, an agent with no runner.
-- A node nothing leads to. A queue is a start: the user can add items by hand.
-- A loop no node of which has `rounds`.
-- A worktree an item can get to before the node that makes it.
+- A station that is not exactly one of `routine`, `queue`, `agent`, `gate`; an agent without exactly one of `to`, `on`.
+- A name that is not there: a station, a routine, a saved agent, an agent with no runner.
+- A station nothing leads to. A queue is a start: the user can add items by hand.
+- A loop no station of which has `rounds`.
+- A worktree an item can get to before the station that makes it.
 - `trust: external` that can reach an agent that writes without a queue with `release: ask` before it.
 - `access: read` on a Codex agent. Codex's read-only sandbox is passed by the user's own command rules and a trusted
   repository's `.codex`; it waits for a `CODEX_HOME` of its own.
@@ -72,7 +72,7 @@ All of a file's problems are said at once, each with its node.
 
 A link in a factories folder is not listed: opening it would show what it leads to.
 
-If a node does not read, the graph's rules wait for it: they would report its hole.
+If a station does not read, the graph's rules wait for it: they would report its hole.
 
 ## Where
 

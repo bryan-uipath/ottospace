@@ -8,6 +8,7 @@ use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window,
 use ottospace_core::agents::Saved;
 use ottospace_core::factories::{Factory, Known};
 use ottospace_core::features::Feature;
+use ottospace_core::list::ListGroup;
 use ottospace_core::routines::{Routine, Routines};
 use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
 
@@ -73,7 +74,7 @@ impl Reader {
     }
 }
 
-/// A factory's hover: its file, then its nodes and where each leads, or what is wrong with it.
+/// A factory's hover: its file, then its stations and where each leads, or what is wrong with it.
 struct Card(Factory, String);
 
 impl Render for Card {
@@ -84,23 +85,23 @@ impl Render for Card {
             _ => (theme::ERROR, said(factory)),
         };
         let line = |text: String| div().text_xs().child(text);
-        let nodes = factory.nodes.iter().filter(|_| factory.problems.is_empty()).map(|node| {
-            let leads = node.leads().map(|leads| div().text_color(rgb(theme::MUTED)).child(leads));
-            let what = div().flex_1().min_w(px(0.)).flex().flex_col().child(node.said()).children(leads);
-            div().flex().gap_2().text_xs().child(div().w(px(72.)).flex_none().child(node.id.clone())).child(what)
+        let stations = factory.stations.iter().filter(|_| factory.problems.is_empty()).map(|station| {
+            let leads = station.leads().map(|leads| div().text_color(rgb(theme::MUTED)).child(leads));
+            let what = div().flex_1().min_w(px(0.)).flex().flex_col().child(station.said()).children(leads);
+            div().flex().gap_2().text_xs().child(div().w(px(72.)).flex_none().child(station.id.clone())).child(what)
         });
         progress::frame_with(factory.name.clone(), Some(file.clone()), color, state)
             .children(factory.problems.iter().cloned().map(line))
             .children((factory.more > 0).then(|| line(format!("and {} more", factory.more))))
-            .children(nodes)
+            .children(stations)
     }
 }
 
-/// A row's fact: `5 nodes`, or `2 problems`.
+/// A row's fact: `5 stations`, or `2 problems`.
 fn said(factory: &Factory) -> String {
     let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     match factory.problems.len() {
-        0 => count(factory.nodes.len(), "node"),
+        0 => count(factory.stations.len(), "station"),
         n => count(n + factory.more, "problem"),
     }
 }
@@ -139,7 +140,7 @@ impl Workspace {
     }
 
     /// The Factories section: the user's, then each repository's own under its name; a row each, its
-    /// hover its nodes or its problems. A click opens its file.
+    /// hover its stations or its problems. A click opens its file.
     pub(crate) fn render_factories_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let listed = &self.model.factories.listed;
         let home = config::user_home();
@@ -151,14 +152,15 @@ impl Workspace {
             );
             div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
         });
-        let row = |at: usize| {
+        // `at`: its place among the factories; `listed`: among the list's rows.
+        let row = |at: usize, listed: usize, cx: &mut Context<Self>| {
             let home = home.clone();
-            self.virtual_row(Some(at), Some(Mark::Factory(at)), crate::ROW, cx, move |this, cx| {
+            self.virtual_row(Some(listed), Some(Mark::Factory(at)), crate::ROW, cx, move |this, cx| {
                 let factory = this.model.factories.listed[at].clone();
                 let name = cut_text(factory.name.clone()).flex_1();
                 let broken = !factory.problems.is_empty();
                 let file = crate::routines::short(&factory.file, &home);
-                sidebar_row(("factory", at), this.model.list == Some(at))
+                sidebar_row(("factory", at), this.model.list == Some(listed))
                     .child(if broken { name.text_color(rgb(theme::ERROR)) } else { name })
                     .child(row_meta(said(&factory)))
                     .child(this.controls.mark(format!("factory:{at}")))
@@ -170,30 +172,41 @@ impl Workspace {
                     }))
             })
         };
-        // One well a group: the user's with no heading, then each repository's own.
-        let (mut groups, mut from) = (Vec::new(), 0);
-        for rows in listed.chunk_by(|a, b| a.group() == b.group()) {
-            let named = rows[0].group();
-            let heading = named.map(|repo| {
-                let name = ottospace_core::repos::name_of(repo);
-                crate::skills::sub_heading(&name, rows.len()).into_any_element()
-            });
-            groups.extend(well(heading.into_iter().chain((from..from + rows.len()).map(row)).collect(), 0.));
-            from += rows.len();
+        // Each group's heading, then its rows in a well unless it is folded.
+        let (mut groups, mut from, mut at) = (Vec::new(), 0, 0);
+        for of in listed.chunk_by(|a, b| a.group() == b.group()) {
+            let repo = of[0].group();
+            let name = repo.map_or_else(|| "Global".into(), ottospace_core::repos::name_of);
+            let folder = match repo {
+                Some(repo) => format!("{repo}/{}", ottospace_core::factories::IN_REPO),
+                None => "~/.ottospace/factories".into(),
+            };
+            let control = format!("factory-group:{}", repo.unwrap_or_default());
+            let group = ListGroup::Factories(repo.map(str::to_string));
+            let open = !self.model.is_folded(&group);
+            let (tip, fold) = (crate::routines::short(&folder, &home), Action::GroupFold { group });
+            let heading = self.group_heading(control, (open, at), (name, of.len()), Some(tip), fold, cx);
+            groups.push(heading.into_any_element());
+            at += 1;
+            if open {
+                groups.extend(well((0..of.len()).map(|n| row(from + n, at + n, cx)).collect(), 0.));
+                at += of.len();
+            }
+            from += of.len();
         }
         let list = div().id("factories").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list.track_scroll(&self.list_scroll).children(empty).children(groups);
         self.bars.tracked("factories", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
-    /// The section as the state gives it: never a name or path, only each row's nodes and problems
+    /// The section as the state gives it: never a name or path, only each row's stations and problems
     /// by count, and where it was drawn.
     pub(crate) fn factories_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let row = |(at, factory): (usize, &Factory)| {
             let row = marks.get(&Mark::Factory(at)).copied().map(rect);
-            let (nodes, problems) = (factory.nodes.len(), factory.problems.len() + factory.more);
-            serde_json::json!({ "nodes": nodes, "problems": problems, "own": factory.own, "row": row })
+            let (stations, problems) = (factory.stations.len(), factory.problems.len() + factory.more);
+            serde_json::json!({ "stations": stations, "problems": problems, "own": factory.own, "row": row })
         };
         let rows: Vec<serde_json::Value> = self.model.factories.listed.iter().enumerate().map(row).collect();
         serde_json::json!({ "on": self.model.factories.on, "rows": rows })
