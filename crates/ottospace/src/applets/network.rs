@@ -190,7 +190,7 @@ fn sent(
     // `-q` first: no `.curlrc` of the user's applies.
     curl.args(["-q", "--config", "-"]);
     let time = Duration::from_secs(fetch::MAX_SECS + 2);
-    let said = crate::child::run_fed(curl, Some(config), time, fetch::MAX_ANSWER + 1, &|| stop.load(SeqCst))
+    let said = crate::child::run_fed(curl, Some(config), time, fetch::MAX_ANSWER + 1, &|| stop.load(SeqCst), false)
         .map_err(|_| Refused::Unavailable)?;
     // Over the cap by what was read, or by what curl was told of it (63).
     if said.out.len() as u64 > fetch::MAX_ANSWER || said.code == Some(63) {

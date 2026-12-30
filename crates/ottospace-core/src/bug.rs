@@ -71,6 +71,7 @@ const NUMBERED_KINDS: &[&str] = &[
     "listen-start",
     "unfilled-open",
     "viewer-edit",
+    "viewer-preview",
     "workbook",
 ];
 
@@ -435,9 +436,10 @@ pub struct Facts {
 }
 
 /// The log's last notices as a report keeps them, by how long before its key (`key`) each came: `-6s refused: No
-/// repository in /tmp`. None that came after it. Never a meeting's: its title is other people's.
+/// repository in /tmp`. None that came after it. Never a meeting's: its title is other people's; nor config.ts's, the file's words.
 pub(crate) fn notices(log: &crate::notice::Log, key: u64) -> Vec<String> {
-    let past = log.past().filter(|past| past.at <= key && past.notice.kind != crate::notice::Kind::Meeting);
+    use crate::notice::Kind::{ConfigTs, Meeting};
+    let past = log.past().filter(|past| past.at <= key && !matches!(past.notice.kind, ConfigTs | Meeting));
     let line = |past: &crate::notice::Past| {
         let ago = key.saturating_sub(past.at) / 1_000;
         format!("-{ago}s {}: {}", crate::motion::word(past.notice.kind), plain(&past.notice.text, MAX_NOTICE))

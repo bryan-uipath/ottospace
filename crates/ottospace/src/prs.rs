@@ -155,16 +155,7 @@ pub(crate) fn found() -> Option<PathBuf> {
     match std::env::var_os("OTTOSPACE_E2E") {
         // Absolute: a bare name would be looked up in `PATH`, and could be the user's gh.
         Some(_) => std::env::var_os("OTTOSPACE_GH").map(PathBuf::from).filter(|p| p.is_absolute() && p.is_file()),
-        // An app started from the Dock has a short PATH: Homebrew's folders too.
-        None => {
-            let path: Vec<PathBuf> =
-                std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-            let dirs = path
-                .into_iter()
-                .filter(|dir| dir.is_absolute())
-                .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-            dirs.map(|dir| dir.join("gh")).find(|p| p.is_file())
-        }
+        None => crate::child::installed("gh", &[]),
     }
 }
 

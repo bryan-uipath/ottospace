@@ -97,6 +97,12 @@ pub enum Record {
         signal: Option<i32>,
         at: u64,
     },
+    /// The session its runner named itself (Codex), in place of the one chosen for it.
+    Session {
+        main: Key,
+        job: JobId,
+        session: String,
+    },
     /// An exited job goes on with its session (`Resume`).
     Resumed {
         main: Key,
@@ -221,6 +227,11 @@ impl Jobs {
             Record::Op { main, job, op } => {
                 if let Some(j) = self.jobs.get_mut(&(*main, job.clone())) {
                     j.op = j.op.max(Some(*op));
+                }
+            }
+            Record::Session { main, job, session } => {
+                if let Some(j) = self.jobs.get_mut(&(*main, job.clone())) {
+                    j.session = session.clone();
                 }
             }
             Record::Exited { main, job, code, signal, at } => {

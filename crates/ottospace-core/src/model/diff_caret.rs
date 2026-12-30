@@ -30,6 +30,8 @@ fn reads(command: &Command) -> bool {
         | Command::Reselect
         | Command::Mark(_)
         | Command::Comment
+        | Command::Hover
+        | Command::Definition
         | Command::Jump { .. } => true,
         _ => false,
     }
@@ -58,7 +60,12 @@ impl Model {
         // A thread in focus is by its caret's place.
         view.thread = view.thread.map(|(id, _)| (id, head));
         (view.caret, view.file, view.on) = (Some(Caret::at(head)), Some(file.clone()), Some(row as u32));
-        self.buffers.insert(file, Doc::new(&text, None));
+        let was = self.buffers.insert(file, Doc::new(&text, None));
+        // A staged change reads the same, whatever its file says since.
+        self.after_stale(pane);
+        if was.is_some_and(|was| was.buffer.text() != text) {
+            self.hover_leaves(pane);
+        }
     }
 
     /// The lines of the characters picked in diff `id` (vim's Visual).
@@ -104,8 +111,10 @@ impl Model {
                 (true, "up" | "down") => vim.press_row(key),
                 _ => vim.press(key),
             };
-            // What takes text away or to the clipboard, and a comment under their name, is the user's alone.
-            if reads(&command) && (self.by_user || !matches!(command, Command::Operate { .. } | Command::Comment)) {
+            // What takes text away or to the clipboard, a comment under their name, and a server asked, is the user's alone.
+            let users =
+                matches!(command, Command::Operate { .. } | Command::Comment | Command::Hover | Command::Definition);
+            if reads(&command) && (self.by_user || !users) {
                 self.diff_vim_run(id, command, effects);
             }
         }

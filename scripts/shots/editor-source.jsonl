@@ -1,10 +1,12 @@
-# Edit on drawn markdown: its source beside it, to type into; typed there and saved, the drawn one follows.
+# A markdown file opens as its source, to type into; Preview draws it in its pane, unsaved text too.
 {"env":{"VISUAL":"/usr/bin/vi"}}
 {"write":"notes/plan.md","text":"# Tide tables\n\nA made-up plan.\n\n- Read the tides\n- Draw the **curve**\n- Say when it turns\n"}
 {"cmd":"open_file","path":"{ROOT}/notes/plan.md"}
-{"until":"viewers.1.body","is":"markdown"}
+{"until":"state.viewers.1.most","exists":true}
 {"settle":300}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"opened"}
+{"cmd":"key","keys":"cmd-down - space M o o n enter","as":"user"}
 {"cmd":"key","keys":"ctrl-g","as":"user"}
 {"settle":900}
-{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
-{"shot":"source"}
+{"shot":"ctrl-g"}

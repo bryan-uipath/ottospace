@@ -14,11 +14,13 @@ use ottospace_core::full_speed::{Heard, Pace, Watch};
 use ottospace_core::limits::{Bar, Shown};
 use ottospace_core::load::{Heat, cores_text, ram_text};
 use ottospace_core::model::Owner;
+use ottospace_core::model::language::{Doing, Status, Step};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::{
     self, Agents, Fit, Heavy, Holder, LimitsForm, Meeting, Part, Place, Root, Usage, Widths,
 };
 use ottospace_core::tasks::Group;
+use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Kind, theme};
 
 use crate::look::rgb;
@@ -275,6 +277,7 @@ pub struct Segments {
     pub limits: Option<Stateful<Div>>,
     pub usage: Option<Stateful<Div>>,
     pub place: Option<Stateful<Div>>,
+    pub language: Option<Stateful<Div>>,
     pub meeting: Option<Stateful<Div>>,
     pub pages: Option<Stateful<Div>>,
     pub agents: Stateful<Div>,
@@ -450,6 +453,9 @@ impl Workspace {
         // The pages agents use behind: never left out, so its room is taken first.
         let pages = self.pages_text();
         let middle = middle + pages.as_ref().map_or(0., |text| width(window, text) + ICON + GAP);
+        // The file's language server: as `pages`.
+        let language = self.model.language_status();
+        let middle = middle + language.as_ref().map_or(0., |s| width(window, &s.text()).min(LANGUAGE) + GAP);
         // The load's gap is in its width: it may be left out. So is the time left; the bell, the
         // phone, the cup and the robot are not.
         let room = f32::from(window.viewport_size().width) - 16. - GAP * (shown - 1) as f32 - 1. - middle - 48.;
@@ -458,6 +464,7 @@ impl Workspace {
             limits: limits.map(|shown| self.limits_segment(&shown, fit.limits)),
             usage: (usage_width > 0. && !fit.usage_hidden).then(|| self.usage_segment(&fit)),
             place: place.map(|place| self.place_segment(&place, fit.folder_name, cx)),
+            language: language.map(|status| self.language_segment(status, cx)),
             meeting: meeting.map(|meeting| self.meeting_segment(&meeting, fit.meeting_short, cx)),
             pages: pages.map(|text| self.pages_segment(text, cx)),
             agents: self.agents_segment(agents, fit.agents_short, cx),
@@ -467,6 +474,34 @@ impl Workspace {
             apps: self.apps_segment(cx),
             fit,
         }
+    }
+
+    /// The focused file's language server and what it is at: `TypeScript`, `TypeScript: starting…`. One that is
+    /// off or stopped starts at a click.
+    fn language_segment(&self, status: Status, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (color, tip) = match &status {
+            Status::Off(why) => (theme::MUTED, format!("TypeScript's language server is off: {why}")),
+            Status::Placing => (theme::MUTED, "Reading this file".into()),
+            Status::Runs(Doing::Ready) => (theme::MUTED, "TypeScript's language server is ready".into()),
+            Status::Runs(_) => (theme::WARNING, "TypeScript's language server: answers may take a while".into()),
+            Status::Stopped(why) => (theme::ERROR, format!("TypeScript's language server stopped: {}", clean(why))),
+        };
+        let starts = status.starts();
+        let tip = if starts { format!("{tip}\nClick to start it") } else { tip };
+        div()
+            .id("status-language")
+            .relative()
+            .flex_none()
+            .max_w(px(LANGUAGE))
+            .text_color(rgb(color))
+            .child(cut_text(status.text()))
+            .child(mark(&self.marks, Mark::StatusLanguage))
+            .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
+            .when(starts, |d| {
+                d.cursor_pointer()
+                    .child(self.controls.mark("status:language"))
+                    .on_click(cx.listener(|this, _, window, cx| this.click_status("language", window, cx)))
+            })
     }
 
     /// The load's figures the bar has room for.
@@ -801,6 +836,13 @@ impl Workspace {
                     self.dispatch(Action::CalendarJoin { id }, self.input, window, cx);
                 }
             }
+            "language" if self.model.language_status().is_some_and(|status| status.starts()) => {
+                // The keyboard may be in the sidebar or a conversation: the word asked about is the file's.
+                if let Some(pane) = self.model.status_pane().map(|pane| pane.id) {
+                    self.dispatch(Action::Focus { pane }, self.input, window, cx);
+                }
+                self.dispatch(Action::Language(Step::Start), self.input, window, cx);
+            }
             "agents" => self.next_task(window, cx),
             "pages" => {
                 if let Some((pane, _)) = self.model.pages_behind().into_iter().next() {
@@ -843,6 +885,19 @@ impl Workspace {
             "mode": drawn(Mark::StatusMode),
             "resting": drawn(Mark::StatusResting),
             "place": place.map(|p| serde_json::json!({ "text": self.place_line(&p, fit.folder_name), "rect": drawn(Mark::StatusPlace) })),
+            // Its words only in a test run: some are the server's own.
+            "language": self.model.language_status().map(|status| serde_json::json!({
+                "state": match status {
+                    Status::Placing => "placing",
+                    Status::Off(_) => "off",
+                    Status::Runs(Doing::Starting) => "starting",
+                    Status::Runs(Doing::Working(_)) => "working",
+                    Status::Runs(Doing::Ready) => "ready",
+                    Status::Stopped(_) => "stopped",
+                },
+                "text": test.then(|| status.text()),
+                "rect": drawn(Mark::StatusLanguage),
+            })),
             "meeting": self.status_meeting().map(|_| serde_json::json!({ "rect": drawn(Mark::StatusMeeting), "join": join })),
             "agents": {
                 "text": agents.text(fit.agents_short),
@@ -901,6 +956,9 @@ impl Workspace {
         })
     }
 }
+
+/// The language server's widest, in points: its own words may be long.
+const LANGUAGE: f32 = 220.;
 
 /// A limit's bar, in points.
 const LIMIT_TRACK: f32 = 56.;

@@ -61,6 +61,8 @@ pub enum Anim {
     PaneSlide,
     /// The building of an agent just answered from a city.
     CityGlow,
+    /// Made-up work going through a factory's city.
+    FactoryDemo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

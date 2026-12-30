@@ -11,7 +11,9 @@ use super::city::{At, Hunk};
 use super::{Effect, Kind, Model, Pane, PaneId};
 use crate::changes::{Area, Done, Tree, tree};
 use crate::marks::MarkInput;
-use crate::review::{BRIEF, BRIEF_NAME, Base, File, Listing, MAX_FILES, UNCOMMITTED, generated, order};
+use crate::review::{
+    BRIEF, BRIEF_NAME, Base, File, Listing, MAX_FILES, Page as Sheet, Seen, UNCOMMITTED, generated, order,
+};
 use crate::viewer::{Read, Viewer};
 
 /// The viewer that shows the diff there.
@@ -149,6 +151,10 @@ pub(super) struct Reading {
     pub(super) commit: Option<(String, String)>,
     pub(super) commits_shut: bool,
     pub(super) rows: super::rail_rows::Rows,
+    /// What was on show of each diff opened, by what its tick would be.
+    seen: HashMap<Done, Seen>,
+    /// The tours of the changes it showed, by workspace and checkout.
+    pub(super) tours: HashMap<(super::spaces::Owner, String), super::tour::Tour>,
     /// The pull requests whose commits are folded, each with its checkout; none: those of none.
     pub(super) prs_shut: BTreeSet<(String, Option<u32>)>,
 }
@@ -171,6 +177,8 @@ impl Default for Reading {
             commit: None,
             commits_shut: false,
             rows: Default::default(),
+            seen: HashMap::new(),
+            tours: HashMap::new(),
             prs_shut: BTreeSet::new(),
         }
     }
@@ -424,9 +432,17 @@ impl Model {
 
     /// A file's change now, as listed.
     fn rail_seen(&self, area: Area, path: &str) -> String {
-        let files = self.rail_change().into_iter().flat_map(|(_, files)| files);
-        let file = files.into_iter().find(|(of, file)| *of == area && file.path == path);
-        file.map(|(_, file)| file.seen.clone()).unwrap_or_default()
+        self.rail_listed(area, path).map(|file| file.seen.clone()).unwrap_or_default()
+    }
+
+    fn rail_listed(&self, area: Area, path: &str) -> Option<&File> {
+        let (_, files) = self.rail_change()?;
+        files.into_iter().find(|(of, file)| *of == area && file.path == path).map(|(_, file)| file)
+    }
+
+    /// The open diff's file as listed: its uncommitted change and its branch's may differ.
+    pub fn rail_shown_file(&self) -> Option<&File> {
+        self.rail_open().filter(|open| !open.brief).and_then(|open| self.rail_listed(open.area, &open.path))
     }
 
     /// What the shell is to read for that diff: another once the change moved, and it is read again.
@@ -507,8 +523,12 @@ impl Model {
 
     /// `file` is still to be read: not one a tool wrote, unless those are open.
     fn rail_unread(&self, root: &str, area: Area, file: &File) -> bool {
-        !self.done.contains(&Self::rail_tick(root, area, file))
-            && !(generated(&file.path) && self.rail_shut(root, area == Area::Uncommitted, GENERATED))
+        !self.done.contains(&Self::rail_tick(root, area, file)) && !self.rail_tucked(root, area, file)
+    }
+
+    /// A generated file, those folded away.
+    fn rail_tucked(&self, root: &str, area: Area, file: &File) -> bool {
+        generated(&file.path) && self.rail_shut(root, area == Area::Uncommitted, GENERATED)
     }
 
     /// The file after the open one not read yet, round from the end to the start, or with none open the first with
@@ -560,6 +580,38 @@ impl Model {
         Some((open.root.clone(), open.area, open.path.clone(), open.seen.clone()?))
     }
 
+    /// Its view was still for a moment: the changed rows on show in it were seen. One strip's commits alone: not the
+    /// file's.
+    pub(super) fn rail_rested(&mut self) {
+        let whole = self.rail_open().is_some_and(|open| !open.brief && open.pinned.is_none());
+        let Some((tick, view)) = self.rail_shown_tick().filter(|_| whole).zip(self.viewer(RAIL)) else { return };
+        let (changes, rows) = (view.changes(), view.rows_shown());
+        self.side_rail.reading.seen.entry(tick.clone()).or_default().rest(tick.3, changes, rows);
+    }
+
+    /// Each change of the open diff, whether it was on show. None of one strip's commits alone.
+    pub fn rail_seen_changes(&self) -> Vec<bool> {
+        let whole = self.rail_open().filter(|open| open.pinned.is_none()).and_then(|_| self.viewer(RAIL));
+        let changes = whole.map(Viewer::changes).unwrap_or_default();
+        let seen = self.rail_shown_tick().and_then(|tick| self.side_rail.reading.seen.get(&tick));
+        seen.filter(|seen| seen.changes == changes).map_or(vec![false; changes.len()], Seen::whole)
+    }
+
+    /// What there is to read, as listed: the description, then each file (`row`, its place in `rail_files`), generated
+    /// ones only while they are open; and how many of `rail_files`, the first, are not committed.
+    pub fn rail_pages(&self) -> (usize, Vec<Sheet>) {
+        let Some((root, files)) = self.rail_change() else { return Default::default() };
+        let brief = self.rail_brief().map(|_| Sheet::brief(0, self.brief_done(root)));
+        let page = |at: usize| {
+            let (area, file) = files[at];
+            let tick = Self::rail_tick(root, area, file);
+            let seen = self.side_rail.reading.seen.get(&tick);
+            (!self.rail_tucked(root, area, file)).then(|| Sheet::file(at, file, self.done.contains(&tick), seen))
+        };
+        let locals = files.iter().filter(|(area, _)| *area == Area::Uncommitted).count();
+        (locals, brief.into_iter().chain(self.rail_order(&files).into_iter().filter_map(page)).collect())
+    }
+
     /// The same, while its rows are the change as listed now: moved since, they are read again first.
     fn rail_shown_now(&self) -> Option<Done> {
         let brief = self.rail_brief_shown();
@@ -570,7 +622,6 @@ impl Model {
     /// Not drawn yet, or not as listed now: it waits. Its change gone, or one strip's commits alone: on, nothing read.
     pub(super) fn rail_reads_on(&mut self) {
         let Some((open, view)) = self.rail_open().zip(self.viewer(RAIL)) else { return };
-        let whole = self.rail_base(open.area, &open.path);
         if open.brief {
             // Its words came and are not drawn yet: it waits. None came: on.
             match self.rail_shown_tick() {
@@ -578,16 +629,33 @@ impl Model {
                 None if view.read == Read::Reading && self.brief_tick(&open.root).is_some() => return,
                 None => {}
             }
-        } else if whole.is_some() && (open.pinned.is_none() || view.base == whole) {
+        } else if self.rail_marks() {
             let drawn = !matches!(view.read, Read::Reading | Read::Unreadable | Read::Missing);
             let Some(tick) = self.rail_shown_now().filter(|_| drawn) else { return };
             self.done.insert(tick);
         }
         if let Some((area, path)) = self.rail_next().map(|(area, path)| (area, path.to_string())) {
             self.rail_file(area, &path, None);
-        } else if self.rail_lines().first() == Some(&Line::Brief { done: false }) {
+        } else if self.rail_brief_left() {
             self.rail_brief_open();
         }
+    }
+
+    /// Space marks the open page read: not one no longer of the change, nor one strip's commits alone.
+    pub fn rail_marks(&self) -> bool {
+        let Some((open, view)) = self.rail_open().zip(self.viewer(RAIL)) else { return false };
+        let whole = self.rail_base(open.area, &open.path);
+        open.brief || whole.is_some() && (open.pinned.is_none() || view.base == whole)
+    }
+
+    fn rail_brief_left(&self) -> bool {
+        self.rail_brief().is_some() && self.rail_change().is_some_and(|(root, _)| !self.brief_done(root))
+    }
+
+    /// The page Space goes on to: the next file not read (`rail_next`), else the description if it is another.
+    pub fn rail_next_page(&self) -> Option<&str> {
+        let brief = || (self.rail_brief_left() && !self.rail_brief_shown()).then_some(BRIEF_NAME);
+        self.rail_next().map(|(_, path)| path).or_else(brief)
     }
 
     /// The pull request whose description is the first page of what is listed there: the one that shows, its change
@@ -806,6 +874,12 @@ impl Model {
             view.base = Some(of.base);
         }
         self.viewer_read(RAIL, &of.path, read);
+        // Its changes are others now (white space hidden): none of them seen. One strip's say nothing of the file's.
+        let whole = self.rail_open().is_some_and(|open| open.pinned.is_none());
+        if let Some((tick, view)) = self.rail_shown_tick().filter(|_| whole).zip(self.viewer(RAIL)) {
+            let changes = view.changes();
+            self.side_rail.reading.seen.retain(|of, seen| *of != tick || seen.changes == changes);
+        }
     }
 
     /// What the open diff's rows are in came.
@@ -928,7 +1002,7 @@ impl Model {
     }
 
     /// The code view's window has the keyboard, or no longer; a checkout there or not.
-    fn rail_keys_told(&mut self, on: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn rail_keys_told(&mut self, on: bool, effects: &mut Vec<Effect>) {
         // Here it has them while nothing over it does (`code_reads`).
         if self.code_here() {
             if on && !self.rail_writing() {
@@ -958,7 +1032,17 @@ mod tests {
 
     fn file(path: &str) -> File {
         let (path, from) = (path.to_string(), None);
-        File { path, from, status: Status::Modified, added: 3, removed: 1, commits: 0, seen: "1".into(), binary: false }
+        File {
+            path,
+            from,
+            status: Status::Modified,
+            added: 3,
+            removed: 1,
+            commits: 0,
+            seen: "1".into(),
+            binary: false,
+            kept: false,
+        }
     }
 
     fn listed(m: &mut Model, files: Vec<File>) {
@@ -1355,8 +1439,15 @@ mod tests {
         assert_eq!(behind(&m), (false, 1.));
         let frame = crate::ax::Frame::new(-1900., 40., 800., 600.);
         let (app, title) = ("/Applications/Slack.app".into(), String::new());
-        let slack =
-            crate::model::desktop::Window { id: 9, pid: 7, app, name: "Slack".into(), frame, title, front: false };
+        let slack = crate::model::desktop::Window {
+            id: 9,
+            pid: 7,
+            app,
+            name: "Slack".into(),
+            frame,
+            title,
+            ..Default::default()
+        };
         m.update(Action::DesktopWindows { windows: vec![slack] }.sent_by(Origin::System));
         m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
         assert_eq!(behind(&m), (true, 0.85));
@@ -1874,6 +1965,17 @@ mod tests {
         assert_eq!(m.rail_lines()[0], Line::Brief { done: true });
         step(&mut m, Step::RowOpen);
         assert!(shown(&m).0);
+        // The page Space's hint names.
+        assert_eq!(m.rail_next_page(), Some("a.rs"));
+        m.side_rail.reading.open = None;
+        while let Some((area, path)) = m.rail_next().map(|(area, path)| (area, path.to_string())) {
+            step(&mut m, Step::Done { path, folder: false, local: area == Area::Uncommitted });
+        }
+        assert_eq!(m.rail_next_page(), None, "all read");
+        step(&mut m, Step::BriefDone);
+        assert_eq!(m.rail_next_page(), Some(BRIEF_NAME), "the files read, not it");
+        step(&mut m, Step::Brief);
+        assert_eq!(m.rail_next_page(), None, "it is the open one");
         // A picked commit has none, a file named as it is in it or not.
         commits(&mut m, vec![commit(2, &["a.rs", BRIEF_NAME])]);
         step(&mut m, Step::Commit { id: Some("2".repeat(40)) });
@@ -1947,6 +2049,47 @@ mod tests {
         step(&mut m, made());
         let dirs = |m: &Model| m.rail_lines().iter().filter(|l| matches!(l, Line::File { dir: true, .. })).count();
         assert_eq!(dirs(&m), 2);
+    }
+
+    /// A change is seen once each row of it was on show at rest; another file and back, it still is; the file's change
+    /// another's, it is not.
+    #[test]
+    fn the_changes_on_show_in_the_diff_are_seen() {
+        let mut m = reading();
+        listed(&mut m, vec![file("a.rs"), file("b.rs"), file("Cargo.lock")]);
+        let rest = |m: &mut Model, top| {
+            m.update(Action::ViewerScrolled { pane: RAIL, top, most: 90, page: 10 }.sent_by(Origin::System));
+            m.update(Action::ViewerRested { pane: RAIL }.sent_by(Origin::System));
+        };
+        let show = |m: &mut Model, path: &str| {
+            open(m, path);
+            let of = m.rail_reads().unwrap();
+            read(m, of, diff(90));
+            m.update(Action::DiffFold { pane: RAIL, at: None }.sent_by(Origin::User));
+        };
+        show(&mut m, "a.rs");
+        assert_eq!(m.rail_seen_changes(), [false]);
+        let row = m.viewer(RAIL).unwrap().insets.clone();
+        let at = (0..90).find(|at| row.at(*at) == crate::insets::Shown::Line(40)).unwrap();
+        rest(&mut m, at - 9);
+        assert_eq!(m.rail_seen_changes(), [false], "its last row is under the view");
+        rest(&mut m, at - 5);
+        assert_eq!(m.rail_seen_changes(), [true]);
+        show(&mut m, "b.rs");
+        assert_eq!(m.rail_seen_changes(), [false]);
+        let pages = |m: &Model| m.rail_pages().1.iter().map(|p| (p.name().to_string(), p.seen())).collect::<Vec<_>>();
+        assert_eq!(pages(&m), [("a.rs".into(), 1), ("b.rs".into(), 0)], "none folded away");
+        show(&mut m, "a.rs");
+        assert_eq!(m.rail_seen_changes(), [true]);
+        // One strip's commits of it: none of them were, and Space only goes on.
+        let hunk = Some(Hunk { row: 0, base: "1".repeat(40), head: "2".repeat(40) });
+        m.update(Action::CityDiff { at: At::Rail, id: "a.rs".into(), hunk }.sent_by(Origin::User));
+        let of = m.rail_reads().unwrap();
+        read(&mut m, of, diff(80));
+        assert_eq!((m.rail_seen_changes(), m.rail_marks()), (vec![], false));
+        assert_eq!(pages(&m)[0], ("a.rs".into(), 1), "the file's own stay seen");
+        listed(&mut m, vec![File { seen: "2".into(), ..file("a.rs") }]);
+        assert_eq!(pages(&m), [("a.rs".into(), 0)]);
     }
 
     /// Space on a row of the files: it alone, or its whole folder; again, no longer.
@@ -2056,6 +2199,23 @@ mod tests {
             lines(&m),
             ["uncommitted 2 8", "0 new.rs", "0 src/a.rs ✓", "committed 2 6", "0 z.md", "0 src/a.rs ✓"]
         );
+    }
+
+    /// Renamed on the branch, deleted since: each of its two changes says its own.
+    #[test]
+    fn the_open_files_fate_is_that_of_the_change_shown() {
+        let mut m = reading();
+        listed(&mut m, vec![File { status: Status::Renamed, from: Some("old.rs".into()), ..file("a.rs") }]);
+        local(&mut m, "1", vec![File { status: Status::Removed, seen: "w1".into(), ..file("a.rs") }]);
+        let fate = |m: &Model| m.rail_shown_file().and_then(|file| file.fate(80));
+        assert_eq!(fate(&m), None);
+        step(&mut m, Step::File { path: "a.rs".into(), local: true });
+        assert_eq!(fate(&m).as_deref(), Some("This file was deleted"));
+        let kept = File { status: Status::Removed, seen: "w1".into(), kept: true, ..file("a.rs") };
+        local(&mut m, "1", vec![kept]);
+        assert_eq!(fate(&m).as_deref(), Some("Git no longer tracks this file"));
+        step(&mut m, Step::File { path: "a.rs".into(), local: false });
+        assert_eq!(fate(&m).as_deref(), Some("Renamed from old.rs"));
     }
 
     #[test]

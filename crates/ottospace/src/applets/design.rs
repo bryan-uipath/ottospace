@@ -35,8 +35,6 @@ const FILE: &str = "index.html";
 const ABOUT: &str = "app.json";
 /// Where the draft's changes are, in the app's repository: no branch of the user's.
 const DRAFT: &str = "refs/ottospace/draft";
-/// The builder's model: the fastest of those tried that got each change right (`docs/ai/apps/plan.md`).
-const MODEL: &str = "sonnet";
 /// The bar's controls, each `design-<name>:<pane>`.
 const BAR: [&str; 7] = ["comment", "whole", "line", "undo", "before", "discard", "keep"];
 /// How long one git command may take.
@@ -397,14 +395,14 @@ struct Builder {
 
 impl Builder {
     /// Started in the draft's folder; what it does is told as Design `id`'s builder of `turn`.
-    fn start(draft: &Path, id: u64, turn: u64, tell: &Sender<(u64, Told)>) -> Said<Self> {
+    fn start(draft: &Path, model: &str, id: u64, turn: u64, tell: &Sender<(u64, Told)>) -> Said<Self> {
+        let argv = build::claude(model).ok_or("the builder's model is no model")?;
         let command = if std::env::var_os("OTTOSPACE_E2E").is_some() {
             let mut stand_in =
                 Command::new(std::env::var("OTTOSPACE_BUILDER").map_err(|_| "no builder in a test run")?);
-            stand_in.current_dir(draft);
+            stand_in.args(&argv.args).current_dir(draft);
             stand_in
         } else {
-            let argv = build::claude(MODEL).ok_or("the builder's model is no model")?;
             crate::dictate_card::in_folder(&argv, "ottospace-design", draft)?
         };
         let mut process = Lined::start(command).map_err(|why| format!("it did not start: {why}"))?;
@@ -448,6 +446,7 @@ impl Builder {
 struct Bench {
     id: u64,
     files: Files,
+    model: String,
     builder: Option<Builder>,
 }
 
@@ -461,7 +460,7 @@ impl Bench {
         tell: &Sender<(u64, Told)>,
     ) {
         let told = |told| drop(tell.send((id, told)));
-        if let DesignJob::Open { .. } = &job {
+        if let DesignJob::Open { model, .. } = &job {
             *bench = None;
             let Some(mut files) = files else {
                 return told(Told::News(DesignNews::Shut { why: "there is no home".into() }));
@@ -469,9 +468,9 @@ impl Bench {
             return match files.open() {
                 Ok((kept, draft, steps)) => {
                     // Started now: the first comment does not wait for it.
-                    let builder = Builder::start(&files.draft, id, turn, tell).ok();
+                    let builder = Builder::start(&files.draft, model, id, turn, tell).ok();
                     let based = files.based;
-                    *bench = Some(Bench { id, files, builder });
+                    *bench = Some(Bench { id, files, model: model.clone(), builder });
                     told(Told::Open { kept, draft, steps, based })
                 }
                 Err(why) => told(Told::News(DesignNews::Shut { why })),
@@ -494,7 +493,7 @@ impl Bench {
             DesignJob::Open { .. } | DesignJob::Show { .. } => Ok(()),
             DesignJob::Ask { words } => {
                 if at.builder.as_ref().is_none_or(|builder| builder.gone.load(SeqCst)) {
-                    match Builder::start(&at.files.draft, id, turn, tell) {
+                    match Builder::start(&at.files.draft, &at.model, id, turn, tell) {
                         Ok(builder) => at.builder = Some(builder),
                         Err(why) => return told(Told::Built { turn, heard: Err(Err(why)) }),
                     }
@@ -508,7 +507,7 @@ impl Bench {
                 // Ended before the file is put back: it writes nothing after.
                 at.builder = None;
                 let done = back(at);
-                at.builder = Builder::start(&at.files.draft, id, turn, tell).ok();
+                at.builder = Builder::start(&at.files.draft, &at.model, id, turn, tell).ok();
                 done
             }
             DesignJob::Commit { words } => at.files.change(&words),
@@ -531,7 +530,7 @@ impl Workspace {
     /// `Effect::Design`: the thread's part to it, the pane's here.
     pub(crate) fn design_job(&mut self, id: u64, job: &DesignJob, window: &Window, cx: &mut Context<Self>) {
         match job {
-            DesignJob::Open { app, pane } => {
+            DesignJob::Open { app, pane, .. } => {
                 let repo = self.applet_place(app).is_some_and(|place| place.in_a_repo());
                 let (draft, tried, up) = Default::default();
                 let (seen, based) = (self.web.served(*pane), false);

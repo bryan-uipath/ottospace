@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/bryan-uipath/taloplex/main/install.
 This installs, with no `sudo`:
 
 - `osi`, the ottospace installer, in `~/.local/bin`.
-- The latest build of `main`, with web panes (Chromium inside, ~400 MB): `ottospace.app` in
+- The latest build of `main`, with web panes (Chromium and bun inside, ~550 MB): `ottospace.app` in
   `~/Applications`, and the command `ottospace` in `~/.local/bin`, which runs the app's binary in
   place (Chromium must sit beside it). There is no tagged release yet.
 

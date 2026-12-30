@@ -77,7 +77,12 @@ pub type Stamp = (std::time::SystemTime, u64);
 /// `settings.json` as it is now, through a link. `None`: there is no folder in this run, no
 /// file, or not a small plain file (a pipe would hang the read).
 pub fn settings_stamp() -> Option<Stamp> {
-    let meta = fs::metadata(get().home.as_ref()?.join("settings.json")).ok()?;
+    stamp(&get().home.as_ref()?.join("settings.json"))
+}
+
+/// `settings_stamp` of `file`.
+pub fn stamp(file: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(file).ok()?;
     (meta.is_file() && meta.len() <= 1_048_576).then(|| meta.modified().ok().map(|at| (at, meta.len()))).flatten()
 }
 
