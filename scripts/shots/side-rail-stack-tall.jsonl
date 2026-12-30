@@ -60,10 +60,7 @@
 {"click":"side-rail:code"}
 {"until":"city.picture"}
 {"settle":2000}
-{"click":"side-rail:file-1"}
-{"until":"rail_review.drawn","is":true}
-{"settle":2000}
 {"shot":"rail"}
-{"click":"side-rail:stack:fold:0:6"}
+{"click":"side-rail:stack:fold:0:12"}
 {"settle":800}
 {"shot":"rail-fold"}
