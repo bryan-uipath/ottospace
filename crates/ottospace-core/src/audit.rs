@@ -19,7 +19,7 @@ pub const MOST_PICTURES: usize = 1_000;
 /// One read, look, press or field filled, as it ended.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Step {
-    /// ms since 1970; no two of a run share one. A later line with the same time is the same step, pictured.
+    /// ms since 1970; no two of a run share one. A later line with the same time is the same step, as it ended.
     pub at: u64,
     pub window: u32,
     /// Its app's name.
@@ -48,10 +48,10 @@ pub struct Step {
 }
 
 /// The control an act was on: outlined on its pictures by who shows them.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Control {
     pub role: String,
-    /// What the app calls it, on one line.
+    /// What the app called it in the read the act was asked from, on one line.
     pub name: String,
     /// Where it was in its window, in points, and the window's size.
     pub at: Frame,
@@ -59,11 +59,11 @@ pub struct Control {
 }
 
 /// `lines`, as written, without those let go at `now`: each step once, oldest first. Past the most, refusals go
-/// first: an agent refused again and again pushes out nothing it did. A picture no step left names goes too.
+/// first (not an act that was tried): an agent refused again and again pushes out nothing it did. A picture no step left names goes too.
 pub fn kept(lines: Vec<Step>, now: u64) -> Vec<Step> {
     let mut steps: BTreeMap<u64, Step> = BTreeMap::new();
     for step in lines.into_iter().filter(|s| now.saturating_sub(s.at) < KEEP_MS) {
-        // The two lines of a step may come in either order.
+        // The two lines of a read may come in either order; an act's come in its own.
         if step.picture.is_some() || steps.get(&step.at).is_none_or(|had| had.picture.is_none()) {
             steps.insert(step.at, step);
         }
@@ -71,7 +71,7 @@ pub fn kept(lines: Vec<Step>, now: u64) -> Vec<Step> {
     let mut over = steps.len().saturating_sub(MOST_STEPS);
     for refusals in [true, false] {
         steps.retain(|_, step| {
-            let goes = over > 0 && (!refusals || step.refused.is_some());
+            let goes = over > 0 && (!refusals || step.refused.is_some() && step.control.is_none());
             over -= usize::from(goes);
             !goes
         });
@@ -156,6 +156,11 @@ mod tests {
         let flood: Vec<Step> = [step(0, "a")].into_iter().chain((1..=MOST_STEPS as u64 + 3).map(refused)).collect();
         let left = kept(flood, 10);
         assert_eq!((left.len(), &left[0], left[1].at), (MOST_STEPS, &step(0, "a"), 5));
+        // An act that failed may have been done: no refusal.
+        let control = Control { role: "AXButton".into(), name: "Send".into(), at: Frame::default(), of: [1., 1.] };
+        let tried = Step { control: Some(control), ..refused(0) };
+        let flood = [tried.clone()].into_iter().chain((1..=MOST_STEPS as u64 + 3).map(refused));
+        assert_eq!(kept(flood.collect(), 10)[0], tried);
         let same: Vec<Step> = (0..MOST_STEPS as u64 + 3).map(|n| step(n, "same")).collect();
         let left = kept(same, 10);
         assert_eq!((left.len(), left[0].at), (MOST_STEPS, 3));

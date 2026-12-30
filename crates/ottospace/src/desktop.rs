@@ -62,10 +62,16 @@ fn shown(moves: &[desktop::Move]) -> bool {
 
 /// Window `id`, at `frame`, for the user's audit: never brings up macOS's Screen Recording prompt.
 fn audit_shot(id: u32, frame: Frame, real: bool) -> crate::audit::Shot {
-    if real && !ottospace_mac::capture::allowed() {
+    if !real {
+        return crate::agent_mode::window_png(id, frame, real);
+    }
+    if !ottospace_mac::capture::allowed() {
         return Err("Taloplex has no Screen Recording".to_string());
     }
-    crate::agent_mode::window_png(id, frame, real)
+    // macOS's capture may not answer for a minute: an act does not wait that long.
+    let (made, picture) = std::sync::mpsc::channel();
+    std::thread::spawn(move || made.send(crate::agent_mode::window_png(id, frame, real)));
+    picture.recv_timeout(Duration::from_secs(2)).unwrap_or_else(|_| Err("macOS did not give one in time".into()))
 }
 
 /// Where window `id` is in `listed` (front to back), and what is over it.
@@ -450,26 +456,36 @@ impl Workspace {
         let (at, typed) = (target.at, value.clone());
         let (usable, displays) = (self.usable_displays(), self.model.display_areas());
         let (skip, _) = self.desktop_skip_titled();
-        let step = self.audit_act(task, (id, what), &target, value.clone());
+        let mut audit = self.audit_act(task, (id, what), &target, value.clone());
         let acted = cx.background_executor().spawn(async move {
             let act = value.as_deref().map_or(ax_press::Act::Press, ax_press::Act::Set);
+            // The screen now, not as last polled.
+            let user_in = |frame: Frame| {
+                let front = ottospace_mac::on_screen::front_window(&skip);
+                front.is_some_and(|front| desktop::users((front.id, front.pid, front.frame), (id, pid, frame)))
+            };
+            let listed = || ottospace_mac::on_screen::windows().into_iter().find(|w| w.id == id).map(|w| w.frame);
             // Finding the control took a moment: the screen is asked again, last.
             let still = |now: Frame| {
-                let front = ottospace_mac::on_screen::front_window(&skip).map(|w| (w.id, w.pid, w.frame));
                 let shows = |seen: desktop::Seen| {
                     let at = Frame { x: now.x - seen.frame.x, y: now.y - seen.frame.y, ..now };
-                    !front.is_some_and(|front| desktop::users(front, (id, pid, seen.frame)))
-                        && desktop::act_shows(&seen, at, &displays)
+                    !user_in(seen.frame) && desktop::act_shows(&seen, at, &displays)
                 };
                 seen_on_screen(id, None, &usable, true).is_some_and(shows) && gate.load(Ordering::SeqCst)
             };
             // Its size may have changed since the list was read.
-            let shot = || {
-                let now = ottospace_mac::on_screen::windows().into_iter().find(|w| w.id == id);
-                audit_shot(id, now.ok_or(desktop::NO_WINDOW)?.frame, true)
+            if let (Some((_, step)), Some(now)) = (&mut audit, listed()) {
+                step.control.iter_mut().for_each(|control| control.of = [now.w, now.h]);
+            }
+            let shot = || audit_shot(id, listed().ok_or(desktop::NO_WINDOW)?, true);
+            // An act may close its window: that is not the user's doing.
+            let taken = || {
+                let Some(frame) = listed() else { return Some(desktop::NO_WINDOW.to_string()) };
+                let theirs = user_in(frame) || !gate.load(Ordering::SeqCst) || ottospace_mac::auth::system_in_front();
+                theirs.then(|| "the user is in the window, or its app's level changed".into())
             };
             let press = || ax_press::act(pid, id, &target.path, (target.role.as_str(), at), act, still);
-            crate::audit::around(step, shot, press, || !gate.load(Ordering::SeqCst))
+            crate::audit::around(audit, shot, press, taken)
         });
         cx.spawn_in(window, async move |this, cx| {
             let failed = acted.await.err().map(str::to_string);

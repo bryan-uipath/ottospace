@@ -55,19 +55,20 @@ fn add(dir: &Path, mut step: Step, before: Option<Shot>, picture: Option<Shot>) 
 const SETTLES: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// Carries out `act` on a window between two pictures of it (`shot`). Its step is written before it is done, so
-/// a quit in between loses none. `taken`, asked after it: the window is the user's now, not pictured.
+/// a quit in between loses none. `taken`, asked around the second picture: why there is none (the user is in there).
 pub(crate) fn around(
-    (dir, step): (Option<PathBuf>, Step),
+    audit: Option<(PathBuf, Step)>,
     shot: impl Fn() -> Shot,
     act: impl FnOnce() -> Result<(), &'static str>,
-    taken: impl FnOnce() -> bool,
+    taken: impl Fn() -> Option<String>,
 ) -> Result<(), &'static str> {
-    let Some(dir) = dir else { return act() };
+    let Some((dir, step)) = audit else { return act() };
     let tell = |why: std::io::Error| eprintln!("audit: a step was not kept: {why}");
     let step = add(&dir, step.clone(), Some(shot()), None).map_err(tell).unwrap_or(step);
     let done = act();
     std::thread::sleep(SETTLES);
-    let after = if taken() { Err("the user took the window, or its app's level changed".into()) } else { shot() };
+    let after = taken().map_or_else(&shot, Err);
+    let after = taken().map_or(after, Err);
     let step = Step { refused: done.err().map(str::to_string), ..step };
     let _ = add(&dir, step, None, Some(after)).map_err(tell);
     done
@@ -129,7 +130,7 @@ impl Workspace {
         picture: Option<Shot>,
         cx: &mut Context<Self>,
     ) {
-        let (Some(dir), step) = self.audit_step(task, (window, what, at), app) else { return };
+        let Some((dir, step)) = self.audit_step(task, (window, what, at), app) else { return };
         let no_picture = step.no_picture.filter(|_| refused.is_none());
         let step = Step { refused, no_picture, ..step };
         cx.background_executor()
@@ -141,18 +142,18 @@ impl Workspace {
             .detach();
     }
 
-    /// `task`'s use of a window of `app` at `at` as a step not pictured yet, and its audit's folder (a test run may
-    /// have none).
+    /// `task`'s use of a window of `app` at `at` as a step not pictured yet, and its audit's folder. None: a
+    /// test run that keeps none.
     fn audit_step(
         &self,
         task: TaskId,
         (window, what, at): (u32, AppUse, u64),
         app: Option<String>,
-    ) -> (Option<PathBuf>, Step) {
-        let dir = crate::config::audit_dir().map(|dir| dir.join(self.model.audit_name(task)));
+    ) -> Option<(PathBuf, Step)> {
+        let dir = crate::config::audit_dir()?.join(self.model.audit_name(task));
         let app = app.filter(|app| !app.is_empty()).unwrap_or_else(|| agent_mode::NO_NAME.into());
         let what = serde_json::to_value(what).ok().and_then(|v| Some(v.as_str()?.to_string())).unwrap_or_default();
-        (dir, Step { at, window, app, what, no_picture: Some(NOT_YET.into()), ..Step::default() })
+        Some((dir, Step { at, window, app, what, no_picture: Some(NOT_YET.into()), ..Step::default() }))
     }
 
     /// The step of `task`'s act on `target`, a control of window `id`, about to be done (`around`).
@@ -162,13 +163,13 @@ impl Workspace {
         (id, what): (u32, AppUse),
         target: &agent_mode::AppTarget,
         typed: Option<String>,
-    ) -> (Option<PathBuf>, Step) {
+    ) -> Option<(PathBuf, Step)> {
         let at = self.looks.window_at();
         let listed = self.model.desktop().windows().iter().find(|w| w.id == id);
         let of = listed.map_or([0.; 2], |w| [w.frame.w, w.frame.h]);
-        let (dir, step) = self.audit_step(task, (id, what, at), listed.map(|w| w.name.clone()));
+        let (dir, step) = self.audit_step(task, (id, what, at), listed.map(|w| w.name.clone()))?;
         let control = Control { role: target.role.clone(), name: target.name.clone(), at: target.at, of };
-        (dir, Step { control: Some(control), typed, ..step })
+        Some((dir, Step { control: Some(control), typed, ..step }))
     }
 
     /// Once a minute: what is over goes. A task's audit once two of these in a row found it cleared: until then
@@ -260,7 +261,7 @@ mod tests {
             let lines = text.lines().filter_map(|line| serde_json::from_str::<Step>(line).ok());
             kept(lines.collect(), 9).pop().unwrap()
         };
-        let act = |at| (Some(dir.clone()), Step { at, what: "press".into(), ..Step::default() });
+        let act = |at| Some((dir.clone(), Step { at, what: "press".into(), ..Step::default() }));
         let shows = std::cell::Cell::new(b"off");
         let shot = || Ok(shows.get().to_vec());
         let press = || {
@@ -269,13 +270,18 @@ mod tests {
             shows.set(b"on.");
             Ok(())
         };
-        assert_eq!(around(act(1), shot, press, || false), Ok(()));
+        assert_eq!(around(act(1), shot, press, || None), Ok(()));
         let step = last();
         assert!(step.before.is_some() && step.picture.is_some() && step.before != step.picture, "{step:?}");
-        assert_eq!(around(act(2), shot, || Err("it moved"), || true), Err("it moved"));
+        assert_eq!(around(act(2), shot, || Err("it moved"), || Some("the user took it".into())), Err("it moved"));
         let step = last();
         assert_eq!((step.refused.as_deref(), step.before.is_some(), step.picture), (Some("it moved"), true, None));
         assert!(step.no_picture.is_some_and(|why| why.contains("the user took")));
+        // Taken while it was pictured: that picture goes.
+        let asked = std::cell::Cell::new(0);
+        let taken = || (asked.replace(asked.get() + 1) > 0).then(|| "the user took it".to_string());
+        assert_eq!(around(act(3), shot, || Ok(()), taken), Ok(()));
+        assert_eq!((last().picture, asked.get()), (None, 2));
         // Both pictures of a step stay with it.
         sweep(&root, &BTreeSet::new(), 9);
         let pictures = std::fs::read_dir(&dir).unwrap().flatten();

@@ -958,7 +958,7 @@ over: each `window_read`, `window_look`, `window_press` and `window_set`, when, 
 picture of the window as it was (none of a refused one, or without Screen Recording). A press or a field filled has
 one right before it (`before`) and one right after (`picture`), the control and where it was, and the text put there.
 
-- **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture may come in a second line of the
+- **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture, and an act's outcome, may come in a second line of the
   same `at`), and the pictures, readable by your
   account alone. A window that did not change has one picture for all its steps.
 - **Kept**: 7 days, or until you clear or dismiss the task (one to two minutes after, so an Undo has it back). A

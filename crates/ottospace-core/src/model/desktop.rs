@@ -1184,6 +1184,10 @@ mod tests {
         assert!(may(&m, 1, &[], 0).is_err_and(|why| why.contains("Slack only lets agents see")));
         m.update(grant(Level::Act));
         assert_eq!(may(&m, 1, &[], 0), Ok(1));
+        // Not under the Curtain, though a read goes there.
+        m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
+        assert_eq!(may(&m, 1, &[], 0), Err(NOT_IN_VIEW.into()));
+        m.curtain = None;
         // Its flag off: an app at Act only sees, and its menu says so.
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopAct, false) });
         assert_eq!(may(&m, 1, &[], 0), Err(Feature::DesktopAct.off().into()));

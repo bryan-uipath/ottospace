@@ -198,8 +198,8 @@ pub(crate) struct Looks {
     /// The reads and looks that wait their turn, each with its ticket, in the order asked.
     line: Vec<(PaneId, AppUse, u64)>,
     next_ticket: u64,
-    /// When a desktop window was last read or looked at: no two rows share a time, so a picture finds its own.
-    pub(crate) window_used: u64,
+    /// What `window_at` last gave: no two rows share a time, so a picture finds its own.
+    window_used: u64,
 }
 
 /// What a look's folder is of: a pane, or a desktop window in none, of `app`.
