@@ -3920,7 +3920,7 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::config_ts::{Own, Step};
         let own = |g: &mut Gen| {
-            let key = g.name(&["cmd-ctrl-d", "ctrl-cmd-t", "d"]).to_string();
+            let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
             Own { title: g.text(), key: g.rng.coin().then_some(key) }
         };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
@@ -11261,7 +11261,7 @@ impl Run {
                     },
                     "{origin:?}'s {action:?} runs {title:?} of config.ts"
                 ),
-                Effect::ConfigTsFailed { .. } => {
+                Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
                 }
                 Effect::SaveLanguageRepo { .. } => ensure!(

@@ -13,8 +13,7 @@ export type Command = { title: string; run: () => unknown; key?: string };
 export type CommandOptions = {
   /**
    * The key that runs it while Taloplex has the keyboard: ⌘⌃ and a letter, with ⇧ too if you like, e.g. `cmd-ctrl-y` or
-   * `cmd-ctrl-shift-y`. One that is Taloplex's own stays its: `ottospace config check` says so. Not `cmd-ctrl-q`: macOS
-   * locks the screen with it.
+   * `cmd-ctrl-shift-y`. One that is Taloplex's own or macOS's stays so: `ottospace config check` says which.
    */
   key?: string;
 };
@@ -34,7 +33,7 @@ export function command(title: string, run: () => unknown, { key }: CommandOptio
   if (registered.some((known) => known.title === title)) throw new Error(`command "${title}" is there twice`);
   if (key !== undefined) {
     // In one order, so two that are the same key read the same.
-    const [letter, ...held] = String(key).split("-").reverse();
+    const [letter, ...held] = (typeof key === "string" ? key : "").split("-").reverse();
     key = [...held.sort(), letter].join("-");
     if (!/^cmd-ctrl-(shift-)?[a-z]$/.test(key)) {
       throw new Error(`command "${title}": its key is not cmd-ctrl- and a letter, or cmd-ctrl-shift- and a letter`);

@@ -20,21 +20,15 @@ const ERROR: usize = 300;
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct Own {
     pub title: String,
-    /// The key that runs it, as `own_key` writes it.
+    /// The key that runs it, e.g. `cmd-ctrl-y`.
     pub key: Option<String>,
 }
 
-/// A key a command may have: ⌘⌃ and a letter, ⇧ too or not, e.g. `cmd-ctrl-d`. None types text, and few are Taloplex's.
-/// In one order, whichever it was written in. `taloplex.ts` says why another is refused.
-pub fn own_key(key: &str) -> Option<String> {
-    let mut parts: Vec<&str> = key.split('-').collect();
-    let letter = parts.pop().filter(|key| key.len() == 1 && key.as_bytes()[0].is_ascii_lowercase())?;
-    parts.sort_unstable();
-    match parts[..] {
-        ["cmd", "ctrl"] => Some(format!("cmd-ctrl-{letter}")),
-        ["cmd", "ctrl", "shift"] => Some(format!("cmd-ctrl-shift-{letter}")),
-        _ => None,
-    }
+/// A key a command may have, as `taloplex.ts` writes it: ⌘⌃ and a letter, ⇧ too or not. None types text, and few are
+/// Taloplex's. Checked again here: what a run says is input.
+fn own_key(key: &str) -> bool {
+    let letter = key.strip_prefix("cmd-ctrl-").unwrap_or("");
+    matches!(letter.strip_prefix("shift-").unwrap_or(letter).as_bytes(), [b'a'..=b'z'])
 }
 
 /// One action (`Action::ConfigTs`).
@@ -44,8 +38,8 @@ pub enum Step {
     Toggle,
     /// The SHA-256 of the file as it is, and of the text turned on; none: there is none.
     Read { file: Option<String>, on: Option<String> },
-    /// What the text of `hash` registered, or why it failed. `taken`: the keys of these that are Taloplex's own, each with
-    /// what it does.
+    /// What the text of `hash` registered, or why it failed. `taken`: the keys of these that are Taloplex's own or
+    /// macOS's, each with why, e.g. "⌘⌃T is Taloplex's Transcribe".
     Ran { hash: String, said: Result<Vec<Own>, String>, taken: Vec<(String, String)> },
     /// What `config.builtins.ts`, the app's own, registered: read once a run.
     BuiltIn { said: Result<Vec<Own>, String> },
@@ -185,11 +179,12 @@ impl Model {
                 let told = std::mem::take(&mut self.config_ts.told);
                 let own = |Own { title, key }: Own| {
                     let title = truncate(&one_line(&title), TITLE);
-                    let key = key.and_then(|key| own_key(&key));
-                    if let Some((key, does)) = taken.iter().find(|(taken, _)| key.as_ref() == Some(taken)) {
+                    let key = key.filter(|key| own_key(key));
+                    if let Some((_, why)) = taken.iter().find(|(taken, _)| key.as_ref() == Some(taken)) {
                         // The command stays: a new Taloplex may take a key it did not have.
-                        let text = format!("{title} has no key: {key} is Taloplex's own ({does})");
-                        effects.push(Effect::ConfigTsFailed { title: None, text });
+                        // Not whose it was: a title is the user's words, and this is in the state.
+                        let text = format!("{why}: a command of config.ts has no key");
+                        effects.push(Effect::ConfigTsKeyTaken { text });
                         return Own { title, key: None };
                     }
                     Own { title, key }
@@ -273,7 +268,11 @@ mod tests {
     fn notices(effects: &[Effect]) -> Vec<&str> {
         let mut said = Vec::new();
         for effect in effects {
-            if let Effect::Notice { text } | Effect::Told { text } | Effect::ConfigTsFailed { text, .. } = effect {
+            if let Effect::Notice { text }
+            | Effect::Told { text }
+            | Effect::ConfigTsKeyTaken { text }
+            | Effect::ConfigTsFailed { text, .. } = effect
+            {
                 said.push(text.as_str());
             }
         }
@@ -444,9 +443,7 @@ mod tests {
 
     #[test]
     fn a_key_is_command_control_and_a_letter() {
-        let same = ["cmd-ctrl-d", "ctrl-cmd-d"].map(own_key);
-        assert_eq!(same, [Some("cmd-ctrl-d".into()), Some("cmd-ctrl-d".into())]);
-        assert_eq!(own_key("shift-ctrl-cmd-d").as_deref(), Some("cmd-ctrl-shift-d"));
+        assert!(own_key("cmd-ctrl-d") && own_key("cmd-ctrl-shift-d"));
         for no in [
             "",
             "d",
@@ -457,9 +454,9 @@ mod tests {
             "cmd-ctrl-1",
             "cmd-ctrl-D",
             "cmd-ctrl-é",
-            "cmd-cmd-ctrl-d",
+            "ctrl-cmd-d",
         ] {
-            assert_eq!(own_key(no), None, "{no}");
+            assert!(!own_key(no), "{no}");
         }
     }
 
@@ -487,13 +484,13 @@ mod tests {
         read(&mut m, Some("a"), Some("a"));
         let said = Ok(vec![
             own("Toggle Dock", None),
-            own("Mine", Some("ctrl-cmd-y")),
+            own("Mine", Some("cmd-ctrl-y")),
             own("Lost", Some("cmd-ctrl-t")),
             own("Bad", Some("nope")),
         ]);
-        let taken = vec![("cmd-ctrl-t".into(), "Transcribe".into())];
+        let taken = vec![("cmd-ctrl-t".into(), "⌘⌃T is Taloplex's Transcribe".into())];
         let told = step(&mut m, Step::Ran { hash: "a".into(), said, taken });
-        assert_eq!(notices(&told), ["Lost has no key: cmd-ctrl-t is Taloplex's own (Transcribe)"]);
+        assert_eq!(notices(&told), ["⌘⌃T is Taloplex's Transcribe: a command of config.ts has no key"]);
         assert_eq!((bound(&m), m.config_ts_commands().len()), (vec!["cmd-ctrl-y Mine false".to_string()], 4));
         assert_eq!(press(&mut m, "Mine", false, Origin::User), [call(Some("a"), "Mine")]);
         // Off since: nothing of it runs, and ours have their keys again.

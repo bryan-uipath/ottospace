@@ -3425,6 +3425,7 @@ impl Workspace {
                 | Effect::ConfigTsOff
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
                     self.save_list(|| config::save_language_repo(repo));

@@ -1,4 +1,4 @@
 #!/bin/sh
 # Stands for bun: registers two commands, runs none; asked for one, it fails.
 [ -n "$3" ] && echo '{"error":"`killall Dock` ended with 1: No matching processes were found","line":7}' > said.json && exit
-echo '{"commands":[{"title":"Toggle Dock","key":"cmd-ctrl-d"},{"title":"Empty Downloads"}]}' > said.json
+echo '{"commands":[{"title":"Toggle Dock","key":"cmd-ctrl-y"},{"title":"Empty Downloads","key":"cmd-ctrl-t"}]}' > said.json

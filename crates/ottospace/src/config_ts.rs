@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use gpui::{Context, KeyBinding, Keystroke, Window};
 use ottospace_core::applets::API;
+use ottospace_core::commands::ALL;
 use ottospace_core::features::Feature;
-use ottospace_core::model::config_ts::{Ask, Own, Step, ask, counted, own_key};
+use ottospace_core::model::config_ts::{Ask, Own, Step, ask, counted};
 use ottospace_core::model::desktop::Listed;
 use ottospace_core::{Action, Effect, Origin};
 use ottospace_routines::hash;
@@ -171,17 +172,27 @@ pub(crate) struct OwnCommand {
     pub(crate) built_in: bool,
 }
 
-/// The keys of `commands` that are Taloplex's own, each with what it does.
+/// The keys of `commands` that are Taloplex's own or macOS's, each with why.
 fn taken(commands: &[Own]) -> Vec<(String, String)> {
     let ours = crate::keymap();
-    let does = |key: &String| {
-        let stroke = Keystroke::parse(key).ok()?;
-        let of = ours.iter().find(|b| matches!(b.keystrokes(), [one] if *one.inner() == stroke))?;
-        let named = |c: &&ottospace_core::commands::Command| commands::action(**c).name() == of.action().name();
-        let name = ottospace_core::commands::ALL.iter().find(named).map(|c| c.name());
-        Some((key.clone(), name.unwrap_or("a shortcut").to_string()))
+    let why = |own: &Own| {
+        let key = own.key.clone()?;
+        let stroke = Keystroke::parse(&key).ok()?;
+        let whose = match key.as_str() {
+            // macOS takes these before any app hears them.
+            "cmd-ctrl-d" => "macOS's Look Up".into(),
+            "cmd-ctrl-q" => "macOS's Lock Screen".into(),
+            crate::BUG_KEY => "Taloplex's bug report".into(),
+            _ => {
+                let of = ours.iter().find(|b| matches!(b.keystrokes(), [one] if *one.inner() == stroke))?;
+                let named = |c: &&ottospace_core::commands::Command| commands::action(**c).name() == of.action().name();
+                format!("Taloplex's {}", ALL.iter().find(named).map_or("own", |command| command.name()))
+            }
+        };
+        let why = format!("{} is {whose}", commands::key_text(&stroke));
+        Some((key, why))
     };
-    commands.iter().filter_map(|own| own.key.as_deref().and_then(own_key)).filter_map(|key| does(&key)).collect()
+    commands.iter().filter_map(why).collect()
 }
 
 /// What a command that runs may ask of Taloplex (`store`, `windows` in `taloplex.ts`), and where from.
@@ -299,7 +310,7 @@ fn check_file(file: Option<&String>) -> Result<String, String> {
     let row = |Own { title, key }: &Own| {
         let Some(key) = key else { return format!("\n  {title}") };
         match taken.iter().find(|(taken, _)| taken == key) {
-            Some((_, does)) => format!("\n  {title}: no key, as {key} is Taloplex's own ({does})"),
+            Some((_, why)) => format!("\n  {title}: no key, as {why}"),
             None => format!("\n  {title}: {key}"),
         }
     };
@@ -367,6 +378,7 @@ impl Workspace {
             Effect::ConfigTsRun { hash } => return self.run_config_ts(home, Some(hash.clone()), None),
             Effect::ConfigTsCall { hash, title } => return self.run_config_ts(home, hash.clone(), Some(title.clone())),
             Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
+            Effect::ConfigTsKeyTaken { text } => return self.key_notice = Some(text.clone()),
             _ => return,
         };
         // Told again at the next look, whichever way it went.
@@ -431,13 +443,18 @@ mod tests {
         assert_eq!(text(&on_dir(&home)), None);
     }
 
-    /// Taloplex's own keys are told by name, and none of a command that comes with it is one.
+    /// Whose a key is, by name; none of a command that comes with Taloplex is taken.
     #[test]
-    fn a_key_of_taloplexs_own_is_known() {
+    fn a_key_of_taloplexs_or_macos_own_is_known() {
         let own = |key: &str| Own { title: "A".into(), key: Some(key.into()) };
-        let of = taken(&[own("ctrl-cmd-t"), own("cmd-ctrl-d"), own("cmd-ctrl-shift-t")]);
-        assert_eq!(of.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>(), ["cmd-ctrl-t"]);
-        assert_ne!(of[0].1, "a shortcut");
+        let why = |key: &str| taken(&[own(key)]).pop().map(|(_, why)| why);
+        assert_eq!(why("cmd-ctrl-f").as_deref(), Some("⌘⌃F is Taloplex's Fill the Whole Display"));
+        assert_eq!(why("cmd-ctrl-b").as_deref(), Some("⌘⌃B is Taloplex's bug report"));
+        assert_eq!(why("cmd-ctrl-d").as_deref(), Some("⌘⌃D is macOS's Look Up"));
+        assert_eq!((why("cmd-ctrl-y"), why("cmd-ctrl-shift-f")), (None, None));
+        for key in ('a'..='z').filter_map(|letter| why(&format!("cmd-ctrl-{letter}"))) {
+            assert!(!key.ends_with(" own"), "{key} has no name");
+        }
         let Ok(bun) = bun() else { return eprintln!("skipped: no bun") };
         let built_in = run(&bun, BUILT_INS, None, None).unwrap();
         assert!(built_in.iter().any(|own| own.key.is_some()) && taken(&built_in).is_empty(), "{built_in:?}");
@@ -498,6 +515,8 @@ mod tests {
         assert!(
             keyed(["cmd-y", "cmd-ctrl-y"]).is_err_and(|why| why.starts_with("line 2: command \"A\": its key is not"))
         );
+        let odd = said(&format!("{import}command(\"A\", () => {{}}, {{ key: [\"cmd-ctrl-y\"] }});"));
+        assert!(odd.is_err_and(|why| why.starts_with("line 2: ")), "no text");
         assert!(said("const a = ;").is_err_and(|why| why.starts_with("line 1: ")));
         // The rest is each bun's own words; the folder it ran in is never among them.
         let missing = said("import x from \"./x\";\nx();").unwrap_err();

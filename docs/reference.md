@@ -578,8 +578,8 @@ command("Open Today's Note", async () => {
 ```
 
 `key` runs it with no palette, while Taloplex has the keyboard (not while an app's window in a pane has it): `cmd-ctrl-` and a letter, or `cmd-ctrl-shift-` and a letter.
-Its row in ⌘⇧P shows it. A key that is Taloplex's own stays so: the command has none, and a card and `ottospace config check` say so. Not
-`cmd-ctrl-q`: macOS locks the screen with it.
+Its row in ⌘⇧P shows it. A key that is Taloplex's own, or macOS's (⌘⌃D looks a word up, ⌘⌃Q locks the screen), stays so: the command has none, and a card and
+`ottospace config check` say whose it is.
 
 A command can also ask Taloplex, as it runs: `windows.list()` gives the windows on screen, front to back, each with its `app` (a bundle id), `title`,
 `identifier` (macOS's own name for it, or null), `frame`, `front` and `id`; not Taloplex's own, nor one in a pane of it. `store.get(key)` and
@@ -597,7 +597,7 @@ command("Back to the Last Meeting App", async () => {
 ```
 
 Commands that come with Taloplex, in its own `config.builtins.ts`, need no turning on, only the flag: they are rows of the App group. A command of yours with
-the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
+the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃⇧D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.
 
 Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.

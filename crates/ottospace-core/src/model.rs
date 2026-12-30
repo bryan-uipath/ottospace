@@ -6657,6 +6657,10 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
     },
+    /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
+    ConfigTsKeyTaken {
+        text: String,
+    },
     /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
     /// `title`: the command's, none for the file.
     ConfigTsFailed {

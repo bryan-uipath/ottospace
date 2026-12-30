@@ -191,7 +191,7 @@ pub fn action_key(keymap: &Keymap, action: &dyn gpui::Action) -> Option<String> 
     Some(strokes.join(" "))
 }
 
-fn key_text(stroke: &Keystroke) -> String {
+pub(crate) fn key_text(stroke: &Keystroke) -> String {
     let (mods, key) = key_parts(stroke);
     mods + &key
 }
