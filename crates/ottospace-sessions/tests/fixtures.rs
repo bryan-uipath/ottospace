@@ -1032,9 +1032,10 @@ fn each_runners_reader_is_found_by_its_id_and_keeps_to_its_spec() {
     // No folder for Codex: no reader.
     let none = ottospace_sessions::ConfigDirs { claude: Vec::new(), codex: None };
     assert!(ottospace_sessions::reader(RunnerId::Codex, &none).is_none());
-    // Claude's file follows from where it started and its id; Codex's does not.
+    // Claude's file follows from where it started and its id; Codex's from its id alone.
     let claude = ottospace_sessions::reader(RunnerId::Claude, &dirs).unwrap();
     let codex = ottospace_sessions::reader(RunnerId::Codex, &dirs).unwrap();
-    assert_eq!(codex.path_of(&fixtures(), CODEX_NEW), None);
+    assert!(codex.path_of(Path::new("/no/such/dir"), CODEX_NEW).is_some());
+    assert_eq!(codex.path_of(&fixtures(), CLAUDE_MAIN), None);
     assert_eq!(claude.path_of(Path::new("/no/such/dir"), CLAUDE_MAIN), None);
 }

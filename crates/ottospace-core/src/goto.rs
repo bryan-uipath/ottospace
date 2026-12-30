@@ -587,9 +587,10 @@ mod tests {
             assert_eq!(names(&goto, typed), all[..2], "{typed}");
         }
         // Another repository's, or a part of a number.
-        for typed in ["o/other#7645", "other#7645", "764"] {
+        for typed in ["o/other#7645", "other#7645"] {
             assert!(names(&goto, typed).is_empty(), "{typed}");
         }
+        assert_eq!(names(&goto, "764"), ["Filed about it"], "its prompt's: no pull request's");
         // Any of a stack; its title and how it stands; with the task's state.
         assert_eq!(names(&goto, "7646"), ["Redact"]);
         for typed in ["secrets", "failing", "7645 running", "draft run"] {
