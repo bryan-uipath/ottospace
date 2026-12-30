@@ -6846,7 +6846,7 @@ impl Workspace {
             // The Routines section (`routines`): `on` while there is a routines folder, and each row
             // in its order: `kind`, `next_fire`, `bypass` and where it was drawn. Never a name or file.
             "routines_bar": self.routines_bar(),
-            // The Factories section (`factories`): `on` with the flag, and each row's counts of nodes and
+            // The Factories section (`factories`): `on` with the flag, and each row's counts of stations and
             // problems, whether it is a repository's `own`, and where it was drawn. Never a name or path.
             "factories_bar": self.factories_bar(),
             // The Apps section (`applets`): `on` with the flag, whether each row is `broken`, and the
@@ -11167,10 +11167,16 @@ impl Workspace {
                     drop(this.dispatch(action.clone(), this.input, window, cx));
                 }))
         };
-        // A viewer's Edit (⌃G): a diff's after or drawn markdown's source beside it; the user's editor
-        // on a file no viewer takes. None on a picture, nor where the editor types in place.
-        let edit = self.model.viewer_edit_shown(id).then(|| {
-            word_for("edit", "Edit", false, format!("viewer-edit:{id}"), Action::ViewerEdit { pane: Some(id) })
+        // A viewer's Edit (⌃G): drawn markdown's source in its place, and Preview back; a diff's after
+        // beside it; the user's editor on a file no viewer takes. None on a picture, nor on other text
+        // typed into in place.
+        let turn = match (self.model.viewer_edit_shown(id), self.model.viewer_preview_shown(id)) {
+            (true, _) => Some(("Edit", "viewer-edit")),
+            (_, true) => Some(("Preview", "viewer-preview")),
+            _ => None,
+        };
+        let edit = turn.map(|(word, mark)| {
+            word_for("edit", word, false, format!("{mark}:{id}"), Action::ViewerEdit { pane: Some(id) })
         });
         // A diff's page: the file as it was, or as it is. First to go where the header has no room.
         let sides = self

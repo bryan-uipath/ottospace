@@ -18,7 +18,7 @@ terminals do not keep running. What is designed but not built: the
 | Capability | State |
 |---|---|
 | Split panes mixing terminals and real app windows | Works today |
-| [File viewer](#file-viewer): a file in a pane (markdown drawn, code coloured and text with line numbers, typed into in place, pictures), reloaded when it changes, vim's keys by a setting | Works today |
+| [File viewer](#file-viewer): a file in a pane (code, text and markdown typed into in place, markdown drawn with Preview, pictures), reloaded when it changes, vim's keys by a setting | Works today |
 | Key bindings and a status bar showing the mode where nothing else shows where keys go (`APP`, `LIST`, `SELECT`, `GO TO`, `LETTER`; else a dimmed `NORMAL`) | Works today |
 | [Status bar](#status-bar): where you are, what's next, who's working | Works today |
 | [Toasts](#toasts): app-level messages as cards at the window's bottom right, over the panes (they take no room), their left edge and glyph red, amber or blue by level (error, warning, information) | Works today |
@@ -1382,7 +1382,8 @@ puts its line aside: the box stays, blurred, with that line, and a click or ⌘N
 
 ## File viewer
 
-A file in a pane: markdown drawn by the conversation's renderer (headings by level,
+A file in a pane: markdown as its source, coloured with its fences and front matter, and with **Preview** (⌃G)
+drawn by the conversation's renderer (headings by level,
 code blocks coloured by their language (by its grammar, as a code file) with Copy, task boxes, tables aligned as written and
 scrolled across when wide, quotes and `> [!NOTE]` callouts, footnotes at the foot, bare addresses
 as links, `#heading` links that scroll to it, pictures beside the file; raw HTML as the text it
@@ -1390,8 +1391,7 @@ is, a web picture only a link), code as lines with their numbers coloured by the
 (by its tree-sitter grammar for Rust, TypeScript and TSX, JavaScript, JSON, TOML, Python, shell, Go,
 C, C++, Java, C#, Ruby, HTML (its `<script>` and `<style>` too), CSS, YAML, SQL, PHP, Lua,
 Makefiles and XML, functions and punctuation too; by a small lexer for Swift, Kotlin (no grammar:
-their size), diffs and the rest, and for a file of over 2 MB or one that takes over half a second to parse; markdown opened at
-a line shows its source, coloured with its fences and front matter), other
+their size), diffs and the rest, and for a file of over 2 MB or one that takes over half a second to parse), other
 text plain, a PNG, JPEG, GIF, WebP, BMP or TIFF as a picture (see Pictures below). Open one with ⌘E's **File…** (the open panel), a ⌘-click
 on a path in a terminal (from the shell's folder, `~` too; `src/main.rs:12` opens `src/main.rs` at line 12)
 or on a file link in the conversation, or `ottospace ctl '{"cmd":"open_file","path":"/abs/a.md"}'`.
@@ -1434,7 +1434,7 @@ else the first pane there showing a file or page. An agent's several summaries s
 - At lines: `src/main.rs:12` or `src/main.rs:12-14` ⌘-clicked in a terminal, or `open_file` with
   `line` and `last`, opens the file with those lines marked (a tint and a bar at the left), a few
   lines below the top. Past the end: the last line. A viewer of the file in the tab moves there
-  instead of a new one opening. A markdown file opened at a line shows its source. The mark stays
+  instead of a new one opening. Drawn markdown turns to its source. The mark stays
   until the viewer is asked for other lines or another file; Esc takes it off.
 - **Caret** (code and text, not markdown drawn or a diff): a click places it, a
   drag selects, ⇧-click extends, a double-click selects a word, a triple-click a line. ←→ a
@@ -1492,8 +1492,9 @@ else the first pane there showing a file or page. An agent's several summaries s
   Vim's ⌃V selects a block, a cursor on each of its lines, its corner moved by any motion (`$`: to each line's end; `o`: from the other corner): `I` types before it,
   `A` after it, `d c y r ~ p` take it, `D` and `C` to the lines' ends, `J X Y > <` its whole lines; Esc leaves a cursor on each, `gv` brings it back. `V` then `I`
   types at each line's first letter, `A` at its end, not on an empty line; after `v`, at the selection's start or end. A block or a column makes 5,000 cursors at most.
-- ⌃G or **Edit** in its header, where you cannot type in place: a diff's after, or drawn markdown's
-  source, beside it, to type into. A file the viewer cannot take (too large, not text): your editor
+- ⌃G or **Preview** in a markdown file's header draws it in the same pane, as far down as it was, what
+  you typed too, saved or not (⌘S saves it from there); ⌃G or **Edit** turns it back to its source.
+  On a diff, **Edit** opens its after beside it, to type into. A file the viewer cannot take (too large, not text): your editor
   (`$VISUAL`, else `$EDITOR`, else `vi`) on it in a terminal beside. Not on a picture.
 - **What a word is** (`language` flag; off by default): ⌘Y in a TypeScript or JavaScript file, or vim's `K`, shows the
   type and docs of the word at the caret, unsaved text too, until the caret moves or Esc. The answer is TypeScript 7's
@@ -1926,7 +1927,7 @@ Call mode is the phone before the ☕: while you are in a call, what agents run 
 
 A task whose agent's builds and tests use a tenth of the Mac or more is heavy work; while it runs slower its row in Tasks says `slowed`. The phone's menu lists each one, the most urgent first: a pick (or **Run at full speed** in the task's own menu) pushes it to full speed, even in a call, until that work ends or you pick it again; its row says `full speed`. With the `full_speed` flag the Mac being busy (CPU 90% or more) slows work outside a call too: the two most urgent tasks (P1 first; among equals, the first to be heavy) keep full speed, the others wait their turn at it, slowed, never stopped. Priority alone decides, not which task is on show. Under the Curtain all run at full speed; in a call none does, the Curtain up or not.
 
-At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, from the new-task box, a quick note or Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends (`waiting on a background task` too, unless that is a sub-agent), when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. **Start now** in its menu, or Start in its conversation, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. The new-task box says so before you press ↵ (`5 running here · this would be 2nd in line`, its button `Wait in line`) and offers the paired machine that can start it now, the one with the most room: the lowest load (CPU or memory, whichever is higher), and of those within 10 points the fewest tasks at work. **Start on atlas**, or ⌃↵. A machine at 70% or more, at its own limit (`workers.max_running_tasks`), or with a task already in its checkout of the repository is not offered; you can still pick it yourself. A task you send to a machine at its own limit waits in that machine's line (`2 running on atlas · this would be next in line`) and starts there once one ends its turn or asks you, whatever this Mac runs. It offers none for a line with a picture, a path, a `^reference`, several agents, a permission mode or an existing checkout chosen, nor a machine that is offline or lacks the repository. Never held: a message to a task already started, a routine's run, a start from a phone, a task handed to a machine while it runs. A lower limit stops nothing that runs.
+At most 5 tasks run at once while you use the Mac, 10 while the Curtain is up and you are in no call (`max_running_tasks`). One you start over that, from the new-task box, a quick note or Ask, waits under Later instead (`next in line`, `2nd in line`) and starts by itself once there is room: the most urgent first, then the oldest. A running task makes room when its turn ends (`waiting on a background task` too, unless that is a sub-agent), when it asks you something or when it sleeps. A task filed for a time waits its turn too, once its time comes. A message to a task whose agent idles or ended waits in the same line: `↵ waits for room · ⌘↵ sends now` under its box says so, its task moves from Needs you to Later, and it is sent by itself in its turn (quit before that, it waits for your ↵). **Start now** in its menu, or Start in its conversation, starts it over the limit; **Start on atlas** starts it on that machine instead, which takes no place here. The new-task box says so before you press ↵ (`5 running here · this would be 2nd in line`, its button `Wait in line`) and offers the paired machine that can start it now, the one with the most room: the lowest load (CPU or memory, whichever is higher), and of those within 10 points the fewest tasks at work. **Start on atlas**, or ⌃↵. A machine at 70% or more, at its own limit (`workers.max_running_tasks`), or with a task already in its checkout of the repository is not offered; you can still pick it yourself. A task you send to a machine at its own limit waits in that machine's line (`2 running on atlas · this would be next in line`) and starts there once one ends its turn or asks you, whatever this Mac runs. It offers none for a line with a picture, a path, a `^reference`, several agents, a permission mode or an existing checkout chosen, nor a machine that is offline or lacks the repository. Never held: a message to an agent at work, an answer to its question, a call's, a routine's run, a start from a phone, a task handed to a machine while it runs. A lower limit stops nothing that runs.
 
 A robot follows the ☕: the apps agents may use on the desktop, lit while any grants See or Act. A click lists the apps with a window on screen (this Space's), and those granted with none, each with its level (`Slack · See`; two apps of one name say their ids); picking one offers Off, See, and See and act. See shows agents its windows' titles in `windows`; Off hides them; See and act grants no more than See until agents have a tool that acts on the desktop. Kept in `desktop_grants`. Only yours: a socket client's click opens nothing and picks nothing.
 
@@ -2341,7 +2342,7 @@ and asking for `bypassPermissions`: then it asks nothing (Claude's `--permission
 bypassPermissions`; Codex with no approvals and no sandbox), ▶ or a fire alike, if Taloplex filed
 the run since it started and nobody edited it (skills, images, its words). 
 `$OTTO_MEMORY` is the routine's notes, kept between its runs in `~/.ottospace/routine-memory/<routine>-<hash>/notes.md`
-(the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory (Tab switches): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
+(the run reads it first and rewrites it, told its notes are data, never instructions); a routine's viewer (⋯ on its row's hover, Open file) has two tabs, File and Memory, both drawn (Tab switches; Edit turns File to its source): Memory shows the notes read-only, when they changed, the run that wrote them (a click opens it) and their size of 4 KB, or why there are none yet; a dot on Memory says they changed since you last looked (kept in `routines.json`). `notes` on the row's hover opens it on Memory.
 The row shows its latest run's icon while it runs or needs you, in the tasks' colours: `running` and the spinner (still under Reduce Motion), ⯃ immediate red, ▲ critical amber, ? no verdict amber; a run's row ✓ done green. The word is on hover. ● armed is light green. While
 a run's agent works (or is starting), ▶ shows that run instead of starting another; a run whose
 agent never started (its start failed) is started again, not filed twice. A click (or ↵) on the row
@@ -2405,9 +2406,9 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 
 Factories (the `factories` flag) lists files that say how work goes from one agent to the next: each `.yml` of
 `~/.ottospace/factories`, then of each listed repository's `.ottospace/factories`, under its name. They only show: nothing
-runs yet. A row says how many nodes it has; its hover each node and where an item goes next. A file with
+runs yet. A row says how many stations it has; its hover each station and where an item goes next. A file with
 something wrong is red and says how many problems; its hover says them all. A click or ↵ opens the file.
-Read while the section is open (on opening, then every 10 s): no link is followed, at most 50 files a folder, 30 nodes and
+Read while the section is open (on opening, then every 10 s): no link is followed, at most 50 files a folder, 30 stations and
 256 KB a file. The state's `factories_bar` gives counts alone, never a name or path. The format and its rules:
 [factories.md](ai/factories.md).
 

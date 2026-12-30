@@ -24252,6 +24252,76 @@ fn messages_queue_while_the_agent_works_and_send_now_steers_the_turn() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// `max_running_tasks`: ↵ to an idle task while as many run waits under Later and is sent by itself once one ends;
+/// ⌘↵ with words sends at once, never Done.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_reply_over_the_most_that_run_waits_for_room_and_command_enter_does_not() {
+    let said =
+        r#"{"type":"assistant","parent_tool_use_id":null,"message":{"content":[{"type":"text","text":"Done."}]}}"#;
+    let done = r#"{"type":"result","subtype":"success","is_error":false}"#;
+    let working = r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Working"}}}"#;
+    // Each agent's second turn is a long one: the other's reply meets it.
+    let fixtures = [
+        ("turn1.jsonl", [said, done].join("\n")),
+        ("turn2.jsonl", [working, r#"{"_sleep":10}"#, said, done].join("\n")),
+        ("turn3.jsonl", [said, done].join("\n")),
+    ];
+    let (root, record, env) = native_setup("reply-room", &fixtures, &[]);
+    let file = root.join("home/settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    settings["max_running_tasks"] = json!({"working": 1});
+    std::fs::write(&file, settings.to_string()).unwrap();
+    let otto = launch_env("reply-room", &env);
+    let stdin = || std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
+    let chat = |o: &Otto, id: u8| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"][id.to_string()].clone();
+    let idle = |o: &Otto, id: u8| {
+        let chat = chat(o, id);
+        chat["transcript"]["turn"].is_null() && chat["replies"].as_array().is_some_and(|said| !said.is_empty())
+    };
+    let open = |o: &Otto, id: u8| {
+        o.wait_for("the task's conversation", |o| {
+            if o.call(json!({"cmd": "state"}))["state"]["sidebar"] != "tasks" {
+                o.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+            }
+            let reply = o.user_click(at(o.control(&format!("task:{id}")), 0.3, 0.3));
+            (reply["state"]["talk"]["task"] == id).then_some(())
+        });
+        o.user_click(at(o.control("talk"), 0.5, 0.5));
+    };
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    for id in [1, 2] {
+        otto.call(json!({"cmd": "task_new", "line": format!("task {id} >app")}));
+        otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+        otto.start_task(id.into());
+        otto.wait_for("its first reply", |o| idle(o, id).then_some(()));
+    }
+    // The second takes the one place.
+    open(&otto, 2);
+    otto.user_key("g o enter");
+    otto.wait_for("one at work", |o| (!chat(o, 2)["transcript"]["turn"].is_null()).then_some(()));
+    open(&otto, 1);
+    let state = otto.user_key("a l p h a enter");
+    let mine = &state["drawer"]["native"]["chats"]["1"];
+    assert_eq!((&mine["lined"], &mine["queued"], &mine["draft_chars"]), (&json!(true), &json!(1), &json!(0)), "{mine}");
+    assert!(!stdin().contains("alpha"));
+    let sections = state["tasks_bar"]["sections"].as_array().unwrap();
+    let later = sections.iter().find(|section| section["heading"] == "later").expect("under Later");
+    assert_eq!(later["rows"][0]["fact"], "next in line");
+    otto.wait_for("sent once there is room", |o| {
+        (stdin().contains("alpha") && chat(o, 1)["lined"] == false && !idle(o, 1)).then_some(())
+    });
+    // The first at work now: ⌘↵ takes what waits along, over the limit.
+    open(&otto, 2);
+    let state = otto.user_key("b e t a enter");
+    assert_eq!(state["drawer"]["native"]["chats"]["2"]["lined"], true);
+    otto.user_key("n o w cmd-enter");
+    otto.wait_for("sent as one", |_| stdin().contains(r#""beta\n\nnow""#).then_some(()));
+    assert!(chat(&otto, 2)["lined"] == false && !idle(&otto, 1), "the first is still at work");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// An image on the clipboard (the test's stand-in: a made-up PNG) pasted in the composer is a chip;
 /// sent, it reaches the agent as an image block and shows under the message, a thumbnail the
 /// user's click shows big; its file stays while it shows. Pasted in the new-task box, it is the
@@ -31715,6 +31785,17 @@ fn viewer_read(otto: &Otto, pane: u64, lines: u64) -> Value {
     })
 }
 
+/// The user's Preview of markdown viewer `pane`, focused: drawn, and laid out.
+fn previewed(otto: &Otto, pane: u64, lines: u64) -> Value {
+    viewer_read(otto, pane, lines);
+    otto.user_key("ctrl-g");
+    otto.wait_for("the markdown drawn", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["viewers"][pane.to_string()]["body"] == "markdown" && view(&state, pane)["most"].is_u64())
+            .then_some(state)
+    })
+}
+
 fn line_count(path: &Path) -> u64 {
     std::fs::read_to_string(path).unwrap().lines().count() as u64
 }
@@ -32167,8 +32248,8 @@ fn a_files_breadcrumbs_list_its_parts_and_go_to_one() {
     otto.call(json!({"cmd": "open_file", "path": note.to_str().unwrap()}));
     otto.wait_for("the note read", |o| {
         let s = o.call(json!({"cmd": "state"}));
-        let read = s["viewers"].as_object()?.values().any(|v| v["body"] == "markdown");
-        read.then_some(())
+        let read = s["viewers"].as_object()?.values().filter(|v| v["body"] == "lines").count();
+        (read == 2).then_some(())
     });
     std::thread::sleep(Duration::from_secs(1));
     let sent = || otto.call(json!({"cmd": "state"}))["frame"]["seq"].as_u64().unwrap();
@@ -34297,7 +34378,7 @@ fn the_comment_tray_discards_with_undo_and_cmd_enter_sends_them_as_one() {
 
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
-fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_beside() {
+fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_in_its_pane() {
     let dir = fixture_copy("viewer");
     let file = dir.join("fixture.md");
     let path = file.to_str().unwrap();
@@ -34314,10 +34395,12 @@ fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_beside() {
     // A client opens it beside the terminal: the pane says its path, the state its kind and lines.
     let reply = otto.call(json!({"cmd": "open_file", "path": path}));
     assert_eq!(reply["state"]["panes"][1]["kind"], json!({"type": "file", "path": path}));
-    assert_eq!((reply["state"]["focused"].as_u64(), view(&reply, 2)["shows"].as_str()), (Some(2), Some("markdown")));
+    assert_eq!((reply["state"]["focused"].as_u64(), view(&reply, 2)["shows"].as_str()), (Some(2), Some("code")));
     let lines = line_count(&file);
-    let state = viewer_read(&otto, 2, lines);
-    assert_eq!(state["viewers"]["2"]["body"], "markdown");
+    // Its source, to type into; Preview draws it.
+    let source = viewer_read(&otto, 2, lines);
+    assert_eq!(source["viewers"]["2"]["body"], "lines");
+    let state = previewed(&otto, 2, lines);
     assert_eq!(state["viewers"]["2"]["shape"]["blocks"]["table"], 2);
     assert_eq!(state["titles"]["2"], "fixture.md");
     // Never the file's text.
@@ -34344,13 +34427,42 @@ fn a_file_opens_in_a_viewer_moves_by_counts_reloads_and_edits_beside() {
     let state = viewer_read(&otto, 2, line_count(&file));
     assert_eq!(view(&state, 2)["top"], 5);
 
-    // ⌃G: its source beside it, to type into; there ⌃G opens nothing.
-    otto.call(json!({"cmd": "key", "keys": "ctrl-g"}));
-    let reply = viewer_read(&otto, 3, line_count(&file));
-    assert_eq!((pane_ids(&reply), reply["state"]["focused"].as_u64()), (vec![1, 2, 3], Some(3)));
-    assert_eq!((&view(&reply, 3)["shows"], &view(&reply, 3)["cursor"]), (&json!("code"), &json!(0)));
-    assert_eq!(pane_ids(&otto.user_key("ctrl-g")), [1, 2, 3]);
-    otto.call(json!({"cmd": "close", "pane": 3}));
+    // Edit: its source in its own pane, to type into, as far down as it was.
+    otto.user_click(at(otto.control("viewer-edit:2"), 0.5, 0.5));
+    let state = otto.wait_for("its source", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["viewers"]["2"]["body"] == "lines" && view(&s, 2)["cursor"].as_u64() > Some(0)).then_some(s)
+    });
+    assert_eq!((pane_ids(&state), state["state"]["focused"].as_u64()), (vec![1, 2], Some(2)));
+    assert_eq!((&view(&state, 2)["shows"], otto.control_opt("viewer-edit:2")), (&json!("code"), None));
+    // Typed, then Preview: drawn in the same pane, unsaved text and all; ⌘Z there after Edit takes it back.
+    let headings = |s: &Value| s["viewers"]["2"]["shape"]["blocks"]["heading"].as_u64();
+    otto.user_key("cmd-up");
+    otto.user_key("# space h i enter enter");
+    otto.user_click(at(otto.control("viewer-preview:2"), 0.5, 0.5));
+    let typed = otto.wait_for("the preview", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["viewers"]["2"]["body"] == "markdown").then_some(s)
+    });
+    assert_eq!((view(&typed, 2)["dirty"].as_bool(), pane_ids(&typed)), (Some(true), vec![1, 2]));
+    assert!(!std::fs::read_to_string(&file).unwrap().starts_with("# hi"), "not saved by Preview");
+    // ⌘S in Preview saves it. Undone and saved again, the file is as it was.
+    let saved = |o: &Otto| (view(&o.call(json!({"cmd": "state"})), 2)["dirty"] != true).then_some(());
+    let was = std::fs::read_to_string(&file).unwrap();
+    otto.user_key("cmd-s");
+    otto.wait_for("saved from Preview", |_| std::fs::read_to_string(&file).ok().filter(|t| t.starts_with("# hi")));
+    otto.wait_for("the dot gone", saved);
+    otto.user_key("ctrl-g");
+    otto.user_key("cmd-z cmd-z cmd-z cmd-z cmd-z cmd-s");
+    otto.wait_for("undone", |_| std::fs::read_to_string(&file).ok().filter(|t| *t == was));
+    otto.wait_for("the dot gone again", saved);
+    otto.user_key("ctrl-g");
+    viewer_read(&otto, 2, line_count(&file));
+    let plain = otto.wait_for("drawn again", |o| {
+        let s = o.call(json!({"cmd": "state"}));
+        (s["viewers"]["2"]["body"] == "markdown").then_some(s)
+    });
+    assert_eq!(headings(&typed), headings(&plain).map(|n| n + 1));
     // A file no viewer takes: the user's editor on it, in a terminal beside.
     let raw = dir.join("raw.txt");
     std::fs::write(&raw, b"a\0b").unwrap();
@@ -34595,9 +34707,8 @@ fn a_code_file_is_coloured_by_its_grammar_or_the_lexer_when_it_has_none_or_is_to
     for (name, text, syntax) in cases {
         let file = dir.join(name);
         std::fs::write(&file, text).unwrap();
-        // Each in a viewer of its own: the newest pane. Markdown at a line: its source.
-        let line = name.ends_with(".md").then_some(1);
-        let open = json!({"cmd": "open_file", "path": file, "line": line});
+        // Each in a viewer of its own: the newest pane.
+        let open = json!({"cmd": "open_file", "path": file});
         let id = pane_ids(&otto.call(open)).into_iter().max().unwrap();
         let drawn = viewer_read(&otto, id, line_count(&file))["viewers"][id.to_string()].clone();
         assert_eq!((&drawn["body"], &drawn["syntax"]), (&json!("lines"), &syntax), "{name}");
@@ -34617,7 +34728,7 @@ fn a_right_click_on_a_link_offers_open_link_and_copy_link() {
     std::fs::write(&file, format!("[made-up words of a link across the first line]({url})\n\nMore text.\n")).unwrap();
     let otto = Otto::launch("link-menu");
     otto.call(json!({"cmd": "open_file", "path": file}));
-    viewer_read(&otto, 1, 3);
+    previewed(&otto, 1, 3);
     let pane = rect(&otto.drawn()["bounds"]["1"]);
     let right = |p: [f64; 2], user: bool| {
         for action in ["down", "up"] {
@@ -34674,7 +34785,7 @@ fn with_web_panes_a_cmd_click_on_a_viewers_link_opens_the_browser() {
         .unwrap();
     let otto = Otto::launch("link-cmd");
     otto.call(json!({"cmd": "open_file", "path": file}));
-    viewer_read(&otto, 1, 3);
+    previewed(&otto, 1, 3);
     let pane = rect(&otto.drawn()["bounds"]["1"]);
     // No link's place is in the state: down the pane's top until a right click finds its menu.
     let p = (0..40)
@@ -34711,7 +34822,7 @@ fn a_click_on_an_html_files_path_in_code_opens_it_in_a_web_pane() {
     std::fs::write(&file, format!("`{}`\n\nMore text.\n", page.display())).unwrap();
     let otto = Otto::launch("page-path");
     otto.call(json!({"cmd": "open_file", "path": file}));
-    viewer_read(&otto, 1, 3);
+    previewed(&otto, 1, 3);
     let pane = rect(&otto.drawn()["bounds"]["1"]);
     // No link's place is in the state: down the pane's top until a right click finds its menu.
     let p = (0..40)
@@ -34745,7 +34856,7 @@ fn the_markdown_viewer_draws_callouts_footnotes_tasks_and_wide_blocks_that_scrol
     let otto = Otto::launch("viewer-structure");
     // In the empty tab's only pane: pane 1.
     otto.call(json!({"cmd": "open_file", "path": file}));
-    let state = viewer_read(&otto, 1, line_count(&file));
+    let state = previewed(&otto, 1, line_count(&file));
     let blocks = &state["viewers"]["1"]["shape"]["blocks"];
     let counts = ["quote", "callout", "footnotes", "task", "image"].map(|kind| blocks[kind].as_u64());
     assert_eq!(counts, [Some(2), Some(3), Some(1), Some(5), Some(1)], "{blocks}");
@@ -34775,7 +34886,7 @@ fn a_viewer_comes_back_after_a_restart_at_its_line() {
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap())];
     let mut otto = Otto::launch_with("viewer-restart-1", &env);
     otto.call(json!({"cmd": "open_file", "path": path}));
-    viewer_read(&otto, 1, line_count(&file));
+    previewed(&otto, 1, line_count(&file));
     otto.call(json!({"cmd": "key", "keys": "2 0 j"}));
     otto.wait_for("the view at line 20", |o| (view(&o.call(json!({"cmd": "state"})), 1)["top"] == 20).then_some(()));
     otto.call(json!({"cmd": "quit"}));
@@ -34786,6 +34897,7 @@ fn a_viewer_comes_back_after_a_restart_at_its_line() {
 
     let otto = Otto::launch_with("viewer-restart-2", &env);
     let state = viewer_read(&otto, 1, line_count(&file));
+    assert_eq!(view(&state, 1)["shows"], "markdown", "its Preview still");
     assert_eq!(state["state"]["panes"][0]["kind"], json!({"type": "file", "path": path}));
     otto.wait_for("the view back at line 20", |o| {
         (view(&o.call(json!({"cmd": "state"})), 1)["top"] == 20).then_some(())
@@ -40626,7 +40738,7 @@ fn factories_section_lists_made_up_factories_and_what_is_wrong() {
     put("agents/made-up-fixer.md", "---\nrunner: claude\n---\nFix it.\n");
     let factory = |name: &str, to: &str| {
         format!(
-            "version: 1\nname: {name}\nrepo: /made-up\nnodes:\n  todo:\n    queue: priority\n    to: {to}\n  \
+            "version: 1\nname: {name}\nrepo: /made-up\nstations:\n  todo:\n    queue: priority\n    to: {to}\n  \
              fix:\n    agent: made-up-fixer\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n"
         )
     };
@@ -40644,9 +40756,9 @@ fn factories_section_lists_made_up_factories_and_what_is_wrong() {
             (rest && said == problems.map(Some)).then_some(rows)
         })
     };
-    // The mistyped way, and the two nodes nothing leads to for it.
+    // The mistyped way, and the two stations nothing leads to for it.
     let drawn = rows([0, 3]);
-    assert_eq!((&drawn[0]["nodes"], &drawn[0]["own"]), (&json!(3), &json!(false)));
+    assert_eq!((&drawn[0]["stations"], &drawn[0]["own"]), (&json!(3), &json!(false)));
     let bar = otto.call(json!({"cmd": "state"}))["factories_bar"].to_string();
     assert!(!bar.contains("made-up"), "no name in the state: {bar}");
 

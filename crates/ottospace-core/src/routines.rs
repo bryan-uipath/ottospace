@@ -1763,8 +1763,11 @@ pub(crate) mod tests {
         let pane = m.focused.unwrap_or_default();
         let path = |m: &Model| m.pane(pane).map(|p| p.kind.clone());
         assert_eq!(path(&m), Some(crate::model::Kind::File { path: "/r/ci.md".into() }));
-        assert!(m.viewer_takes("tab"));
+        // Both drawn: Memory is read only.
+        let drawn = |m: &Model| m.viewer(pane).map(|v| v.shows) == Some(crate::viewer::Shows::Markdown);
+        assert!(m.viewer_takes("tab") && drawn(&m));
         let fx = m.update(Action::ViewerKey { key: "tab".into() });
+        assert!(drawn(&m));
         assert_eq!(path(&m), Some(crate::model::Kind::File { path: "/m/ci/notes.md".into() }));
         assert!(fx.iter().any(|e| matches!(e, Effect::SaveRoutineArms { kept } if kept.seen.get("ci") == Some(&200))));
         assert!(!m.routine_notes_unseen("ci"));

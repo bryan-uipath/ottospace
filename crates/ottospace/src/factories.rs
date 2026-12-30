@@ -73,7 +73,7 @@ impl Reader {
     }
 }
 
-/// A factory's hover: its file, then its nodes and where each leads, or what is wrong with it.
+/// A factory's hover: its file, then its stations and where each leads, or what is wrong with it.
 struct Card(Factory, String);
 
 impl Render for Card {
@@ -84,23 +84,23 @@ impl Render for Card {
             _ => (theme::ERROR, said(factory)),
         };
         let line = |text: String| div().text_xs().child(text);
-        let nodes = factory.nodes.iter().filter(|_| factory.problems.is_empty()).map(|node| {
-            let leads = node.leads().map(|leads| div().text_color(rgb(theme::MUTED)).child(leads));
-            let what = div().flex_1().min_w(px(0.)).flex().flex_col().child(node.said()).children(leads);
-            div().flex().gap_2().text_xs().child(div().w(px(72.)).flex_none().child(node.id.clone())).child(what)
+        let stations = factory.stations.iter().filter(|_| factory.problems.is_empty()).map(|station| {
+            let leads = station.leads().map(|leads| div().text_color(rgb(theme::MUTED)).child(leads));
+            let what = div().flex_1().min_w(px(0.)).flex().flex_col().child(station.said()).children(leads);
+            div().flex().gap_2().text_xs().child(div().w(px(72.)).flex_none().child(station.id.clone())).child(what)
         });
         progress::frame_with(factory.name.clone(), Some(file.clone()), color, state)
             .children(factory.problems.iter().cloned().map(line))
             .children((factory.more > 0).then(|| line(format!("and {} more", factory.more))))
-            .children(nodes)
+            .children(stations)
     }
 }
 
-/// A row's fact: `5 nodes`, or `2 problems`.
+/// A row's fact: `5 stations`, or `2 problems`.
 fn said(factory: &Factory) -> String {
     let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     match factory.problems.len() {
-        0 => count(factory.nodes.len(), "node"),
+        0 => count(factory.stations.len(), "station"),
         n => count(n + factory.more, "problem"),
     }
 }
@@ -139,7 +139,7 @@ impl Workspace {
     }
 
     /// The Factories section: the user's, then each repository's own under its name; a row each, its
-    /// hover its nodes or its problems. A click opens its file.
+    /// hover its stations or its problems. A click opens its file.
     pub(crate) fn render_factories_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let listed = &self.model.factories.listed;
         let home = config::user_home();
@@ -186,14 +186,14 @@ impl Workspace {
         self.bars.tracked("factories", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
     }
 
-    /// The section as the state gives it: never a name or path, only each row's nodes and problems
+    /// The section as the state gives it: never a name or path, only each row's stations and problems
     /// by count, and where it was drawn.
     pub(crate) fn factories_bar(&self) -> serde_json::Value {
         let marks = self.marks.borrow();
         let row = |(at, factory): (usize, &Factory)| {
             let row = marks.get(&Mark::Factory(at)).copied().map(rect);
-            let (nodes, problems) = (factory.nodes.len(), factory.problems.len() + factory.more);
-            serde_json::json!({ "nodes": nodes, "problems": problems, "own": factory.own, "row": row })
+            let (stations, problems) = (factory.stations.len(), factory.problems.len() + factory.more);
+            serde_json::json!({ "stations": stations, "problems": problems, "own": factory.own, "row": row })
         };
         let rows: Vec<serde_json::Value> = self.model.factories.listed.iter().enumerate().map(row).collect();
         serde_json::json!({ "on": self.model.factories.on, "rows": rows })

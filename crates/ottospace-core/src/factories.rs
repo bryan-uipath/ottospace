@@ -10,9 +10,9 @@ use serde::Deserialize;
 use crate::runner::RunnerId;
 use crate::skills::clean;
 
-/// The most factory files read of a folder, and the most nodes one has: a folder and a file are input.
+/// The most factory files read of a folder, and the most stations one has: a folder and a file are input.
 pub const MAX_FACTORIES: usize = 50;
-pub const MAX_NODES: usize = 30;
+pub const MAX_STATIONS: usize = 30;
 /// The most problems one file says.
 const MAX_PROBLEMS: usize = 20;
 /// Where a repository keeps its own, inside it.
@@ -30,7 +30,7 @@ pub struct Factory {
     pub own: bool,
     pub limits: Limits,
     /// In the file's order.
-    pub nodes: Vec<Node>,
+    pub stations: Vec<Station>,
     pub problems: Vec<String>,
     /// Problems past `MAX_PROBLEMS`, counted alone.
     pub more: usize,
@@ -46,7 +46,7 @@ pub struct Limits {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Node {
+pub struct Station {
     pub id: String,
     pub kind: Kind,
     /// Where an item goes next: `to:`, or each answer of `on:`.
@@ -82,7 +82,7 @@ pub struct Agent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Worktree {
     New,
-    /// The one this node made.
+    /// The one this station made.
     Of(String),
 }
 
@@ -109,7 +109,7 @@ pub struct Known {
     pub agents: Vec<(String, Option<RunnerId>)>,
 }
 
-impl Node {
+impl Station {
     /// What it is, on one line: `agent fixer · new worktree · unasked`.
     pub fn said(&self) -> String {
         let release = |auto: bool| if auto { "releases by itself" } else { "you release" };
@@ -123,7 +123,7 @@ impl Node {
                 let mut said = vec![format!("agent {}", agent.name)];
                 said.push(match &agent.worktree {
                     Worktree::New => "new worktree".into(),
-                    Worktree::Of(node) => format!("{node}'s worktree"),
+                    Worktree::Of(station) => format!("{station}'s worktree"),
                 });
                 said.extend(agent.read.then(|| "reads only".into()));
                 said.extend(agent.unasked.then(|| "unasked".into()));
@@ -155,20 +155,20 @@ impl Factory {
         self.repo.as_deref().filter(|_| self.own)
     }
 
-    fn node(&self, id: &str) -> Option<&Node> {
-        self.nodes.iter().find(|node| node.id == id)
+    fn station(&self, id: &str) -> Option<&Station> {
+        self.stations.iter().find(|station| station.id == id)
     }
 
-    /// The nodes an item at `from` can get to, itself first. `past`: whether it goes on from a node.
-    fn reached<'a>(&'a self, from: &'a Node, past: impl Fn(&Node) -> bool) -> Vec<&'a Node> {
+    /// The stations an item at `from` can get to, itself first. `past`: whether it goes on from a station.
+    fn reached<'a>(&'a self, from: &'a Station, past: impl Fn(&Station) -> bool) -> Vec<&'a Station> {
         let mut seen = vec![from];
         let mut at = 0;
-        while let Some(node) = seen.get(at).copied() {
+        while let Some(station) = seen.get(at).copied() {
             at += 1;
-            if !past(node) {
+            if !past(station) {
                 continue;
             }
-            for next in node.to.iter().filter_map(|(_, to)| self.node(to)) {
+            for next in station.to.iter().filter_map(|(_, to)| self.station(to)) {
                 if !seen.iter().any(|n| n.id == next.id) {
                     seen.push(next);
                 }
@@ -181,32 +181,32 @@ impl Factory {
     /// (keys, types) is its reader's to say.
     pub fn check(&self, known: &Known) -> Vec<String> {
         let mut wrong = Vec::new();
-        if self.nodes.is_empty() {
-            wrong.push("nodes: none".into());
+        if self.stations.is_empty() {
+            wrong.push("stations: none".into());
         }
-        if self.nodes.len() > MAX_NODES {
-            wrong.push(format!("nodes: {}, at most {MAX_NODES}", self.nodes.len()));
+        if self.stations.len() > MAX_STATIONS {
+            wrong.push(format!("stations: {}, at most {MAX_STATIONS}", self.stations.len()));
             return wrong;
         }
-        for node in &self.nodes {
-            self.check_node(node, known, &mut wrong);
+        for station in &self.stations {
+            self.check_station(station, known, &mut wrong);
         }
         self.check_ways(&mut wrong);
         wrong
     }
 
-    fn check_node(&self, node: &Node, known: &Known, wrong: &mut Vec<String>) {
-        let id = &node.id;
-        for (_, to) in &node.to {
-            match self.node(to) {
-                None => wrong.push(format!("{id}: no node {to:?}")),
-                Some(Node { kind: Kind::Routine { .. }, .. }) => {
+    fn check_station(&self, station: &Station, known: &Known, wrong: &mut Vec<String>) {
+        let id = &station.id;
+        for (_, to) in &station.to {
+            match self.station(to) {
+                None => wrong.push(format!("{id}: no station {to:?}")),
+                Some(Station { kind: Kind::Routine { .. }, .. }) => {
                     wrong.push(format!("{id}: {to} is a routine, items only leave it"))
                 }
                 Some(_) => {}
             }
         }
-        match &node.kind {
+        match &station.kind {
             Kind::Routine { name, .. } => {
                 // A repository's routine is for its factories alone. As paths: `/code/app/` is `/code/app`.
                 let here = |repo: &String| self.repo.as_ref().is_some_and(|own| Path::new(own) == Path::new(repo));
@@ -232,7 +232,7 @@ impl Factory {
                     wrong.push(format!("{id}: access: read never asks, leave out unasked"));
                 }
                 if let Worktree::Of(of) = &agent.worktree
-                    && !self.node(of).is_some_and(makes)
+                    && !self.station(of).is_some_and(makes)
                 {
                     wrong.push(format!("{id}: worktree: {of:?} is no agent with worktree: new"));
                 }
@@ -241,33 +241,33 @@ impl Factory {
         }
     }
 
-    /// The whole graph's rules: every node reached, no endless loop, and nothing from outside to an
+    /// The whole graph's rules: every station reached, no endless loop, and nothing from outside to an
     /// agent that writes without the user.
     fn check_ways(&self, wrong: &mut Vec<String>) {
         // A queue is a start too: the user adds items to one by hand.
-        let starts = self.nodes.iter().filter(|n| matches!(n.kind, Kind::Routine { .. } | Kind::Queue { .. }));
+        let starts = self.stations.iter().filter(|n| matches!(n.kind, Kind::Routine { .. } | Kind::Queue { .. }));
         let reached: BTreeSet<&str> =
-            starts.flat_map(|start| self.reached(start, |_| true)).map(|node| node.id.as_str()).collect();
-        for node in self.nodes.iter().filter(|node| !reached.contains(node.id.as_str())) {
-            wrong.push(format!("{}: nothing leads to it", node.id));
+            starts.flat_map(|start| self.reached(start, |_| true)).map(|station| station.id.as_str()).collect();
+        for station in self.stations.iter().filter(|station| !reached.contains(station.id.as_str())) {
+            wrong.push(format!("{}: nothing leads to it", station.id));
         }
         self.check_worktrees(wrong);
-        // A loop is ended by a node of it that counts its rounds.
-        let counts = |node: &Node| node.agent().is_some_and(|agent| agent.rounds.is_some());
-        let comes_back = |node: &&Node| {
-            let mut next = node.to.iter().filter_map(|(_, to)| self.node(to));
-            !counts(node) && next.any(|n| self.reached(n, |n| !counts(n)).iter().any(|n| n.id == node.id))
+        // A loop is ended by a station of it that counts its rounds.
+        let counts = |station: &Station| station.agent().is_some_and(|agent| agent.rounds.is_some());
+        let comes_back = |station: &&Station| {
+            let mut next = station.to.iter().filter_map(|(_, to)| self.station(to));
+            !counts(station) && next.any(|n| self.reached(n, |n| !counts(n)).iter().any(|n| n.id == station.id))
         };
-        let looped: Vec<&str> = self.nodes.iter().filter(comes_back).map(|node| node.id.as_str()).collect();
+        let looped: Vec<&str> = self.stations.iter().filter(comes_back).map(|station| station.id.as_str()).collect();
         if !looped.is_empty() {
             wrong.push(format!("{}: a loop with no rounds never ends", looped.join(", ")));
         }
-        for source in self.nodes.iter().filter(|n| matches!(n.kind, Kind::Routine { external: true, .. })) {
-            let asks = |node: &Node| matches!(node.kind, Kind::Queue { auto: false });
-            let writes = |node: &Node| node.agent().is_some_and(|agent| !agent.read);
+        for source in self.stations.iter().filter(|n| matches!(n.kind, Kind::Routine { external: true, .. })) {
+            let asks = |station: &Station| matches!(station.kind, Kind::Queue { auto: false });
+            let writes = |station: &Station| station.agent().is_some_and(|agent| !agent.read);
             // The first to write on each way: past it the fix is the same queue.
-            let unasked = self.reached(source, |node| !asks(node) && !writes(node));
-            for writes in unasked.iter().filter(|node| writes(node)) {
+            let unasked = self.reached(source, |station| !asks(station) && !writes(station));
+            for writes in unasked.iter().filter(|station| writes(station)) {
                 let (from, to) = (&source.id, &writes.id);
                 wrong.push(format!("{to}: items of {from} (external) need a queue with release: ask before it"));
             }
@@ -277,26 +277,26 @@ impl Factory {
     /// A worktree is made before it is worked in, on every way there: `todo → review → fix` with review
     /// in fix's is none. A queue another start leads to is a stop on the way, not a start of its own.
     fn check_worktrees(&self, wrong: &mut Vec<String>) {
-        let start = |n: &&Node| matches!(n.kind, Kind::Routine { .. } | Kind::Queue { .. });
-        let fed = |node: &Node| {
-            let others = self.nodes.iter().filter(start).filter(|other| other.id != node.id);
-            others.into_iter().any(|other| self.reached(other, |_| true).iter().any(|n| n.id == node.id))
+        let start = |n: &&Station| matches!(n.kind, Kind::Routine { .. } | Kind::Queue { .. });
+        let fed = |station: &Station| {
+            let others = self.stations.iter().filter(start).filter(|other| other.id != station.id);
+            others.into_iter().any(|other| self.reached(other, |_| true).iter().any(|n| n.id == station.id))
         };
-        let starts: Vec<&Node> = self.nodes.iter().filter(start).filter(|node| !fed(node)).collect();
-        for node in &self.nodes {
-            let Some(Worktree::Of(of)) = node.agent().map(|agent| &agent.worktree) else { continue };
-            let past = |start: &&Node| self.reached(start, |n| n.id != *of).iter().any(|n| n.id == node.id);
+        let starts: Vec<&Station> = self.stations.iter().filter(start).filter(|station| !fed(station)).collect();
+        for station in &self.stations {
+            let Some(Worktree::Of(of)) = station.agent().map(|agent| &agent.worktree) else { continue };
+            let past = |start: &&Station| self.reached(start, |n| n.id != *of).iter().any(|n| n.id == station.id);
             // `of` that makes none is said already.
-            if self.node(of).is_some_and(makes) && starts.iter().any(past) {
-                wrong.push(format!("{}: an item can get to it before {of} makes its worktree", node.id));
+            if self.station(of).is_some_and(makes) && starts.iter().any(past) {
+                wrong.push(format!("{}: an item can get to it before {of} makes its worktree", station.id));
             }
         }
     }
 }
 
 /// It is an agent with a worktree of its own.
-fn makes(node: &Node) -> bool {
-    node.agent().is_some_and(|agent| agent.worktree == Worktree::New)
+fn makes(station: &Station) -> bool {
+    station.agent().is_some_and(|agent| agent.worktree == Worktree::New)
 }
 
 /// The section's list.
@@ -336,8 +336,8 @@ mod tests {
     use crate::list::ListRow;
     use crate::model::{Action, Model, Origin, Section};
 
-    fn node(id: &str, kind: Kind, to: &[&str]) -> Node {
-        Node { id: id.into(), kind, to: to.iter().map(|to| (None, to.to_string())).collect() }
+    fn station(id: &str, kind: Kind, to: &[&str]) -> Station {
+        Station { id: id.into(), kind, to: to.iter().map(|to| (None, to.to_string())).collect() }
     }
 
     fn agent(name: &str) -> Agent {
@@ -367,12 +367,12 @@ mod tests {
             file: "/f/ottospace.yml".into(),
             name: "ottospace".into(),
             repo: Some("/code/app".into()),
-            nodes: vec![
-                node("e2e", Kind::Routine { name: "nightly".into(), external: false }, &["backlog"]),
-                node("backlog", Kind::Queue { auto: false }, &["fix"]),
-                node("fix", Kind::Agent(agent("fixer")), &["review"]),
-                Node { id: "review".into(), kind: Kind::Agent(review), to: answers },
-                node("land", Kind::Gate { auto: false }, &[]),
+            stations: vec![
+                station("e2e", Kind::Routine { name: "nightly".into(), external: false }, &["backlog"]),
+                station("backlog", Kind::Queue { auto: false }, &["fix"]),
+                station("fix", Kind::Agent(agent("fixer")), &["review"]),
+                Station { id: "review".into(), kind: Kind::Agent(review), to: answers },
+                station("land", Kind::Gate { auto: false }, &[]),
             ],
             ..Factory::default()
         }
@@ -398,9 +398,9 @@ mod tests {
     }
 
     fn agent_of(factory: &mut Factory, at: usize) -> &mut Agent {
-        match &mut factory.nodes[at].kind {
+        match &mut factory.stations[at].kind {
             Kind::Agent(agent) => agent,
-            _ => panic!("node {at} is no agent"),
+            _ => panic!("station {at} is no agent"),
         }
     }
 
@@ -411,15 +411,15 @@ mod tests {
 
     #[test]
     fn what_it_names_must_be_there() {
-        assert_eq!(wrong(|f| f.nodes[1].to[0].1 = "fxi".into())[0], r#"backlog: no node "fxi""#);
+        assert_eq!(wrong(|f| f.stations[1].to[0].1 = "fxi".into())[0], r#"backlog: no station "fxi""#);
         let routine = |name: &str| Kind::Routine { name: name.into(), external: false };
-        assert_eq!(wrong(|f| f.nodes[0].kind = routine("gone")), [r#"e2e: no routine "gone""#]);
-        assert_eq!(wrong(|f| f.nodes[0].kind = routine("theirs")), [r#"e2e: no routine "theirs""#], "another's");
-        let here = |f: &mut Factory| (f.nodes[0].kind, f.repo) = (routine("Theirs"), Some("/code/other/".into()));
+        assert_eq!(wrong(|f| f.stations[0].kind = routine("gone")), [r#"e2e: no routine "gone""#]);
+        assert_eq!(wrong(|f| f.stations[0].kind = routine("theirs")), [r#"e2e: no routine "theirs""#], "another's");
+        let here = |f: &mut Factory| (f.stations[0].kind, f.repo) = (routine("Theirs"), Some("/code/other/".into()));
         assert_eq!(wrong(here), [""; 0], "its repository's, a slash at the end, any case");
         assert_eq!(wrong(|f| agent_of(f, 2).name = "gone".into()), [r#"fix: no saved agent "gone""#]);
         assert_eq!(wrong(|f| agent_of(f, 2).name = "lost".into()), ["fix: agent lost names no runner"]);
-        assert_eq!(wrong(|f| f.nodes.clear()), ["nodes: none"]);
+        assert_eq!(wrong(|f| f.stations.clear()), ["stations: none"]);
     }
 
     #[test]
@@ -443,25 +443,25 @@ mod tests {
     fn a_worktree_is_made_before_it_is_worked_in() {
         let said = ["review: an item can get to it before fix makes its worktree"];
         let swapped = |f: &mut Factory| {
-            f.nodes[1].to[0].1 = "review".into();
-            f.nodes[3].to = vec![(None, "fix".into())];
-            f.nodes[2].to[0].1 = "land".into();
+            f.stations[1].to[0].1 = "review".into();
+            f.stations[3].to = vec![(None, "fix".into())];
+            f.stations[2].to[0].1 = "land".into();
         };
         assert_eq!(wrong(swapped), said);
-        let by_hand = |f: &mut Factory| f.nodes.push(node("again", Kind::Queue { auto: false }, &["review"]));
+        let by_hand = |f: &mut Factory| f.stations.push(station("again", Kind::Queue { auto: false }, &["review"]));
         assert_eq!(wrong(by_hand), said, "a queue straight to it");
         let between = |f: &mut Factory| {
-            f.nodes[2].to[0].1 = "wait".into();
-            f.nodes.push(node("wait", Kind::Queue { auto: true }, &["review"]));
+            f.stations[2].to[0].1 = "wait".into();
+            f.stations.push(station("wait", Kind::Queue { auto: true }, &["review"]));
         };
         assert_eq!(wrong(between), [""; 0], "a queue on the way");
     }
 
     #[test]
-    fn every_node_is_reached_and_none_leads_into_a_routine() {
-        assert_eq!(wrong(|f| f.nodes[3].to.remove(0).1.clear()), ["land: nothing leads to it"]);
+    fn every_station_is_reached_and_none_leads_into_a_routine() {
+        assert_eq!(wrong(|f| f.stations[3].to.remove(0).1.clear()), ["land: nothing leads to it"]);
         assert_eq!(
-            wrong(|f| f.nodes[2].to[0].1 = "e2e".into()),
+            wrong(|f| f.stations[2].to[0].1 = "e2e".into()),
             [
                 "fix: e2e is a routine, items only leave it",
                 "review: nothing leads to it",
@@ -470,7 +470,7 @@ mod tests {
             ]
         );
         // With no routine the user fills the queue by hand.
-        assert_eq!(wrong(|f| drop(f.nodes.remove(0))), [""; 0]);
+        assert_eq!(wrong(|f| drop(f.stations.remove(0))), [""; 0]);
     }
 
     #[test]
@@ -478,40 +478,40 @@ mod tests {
         assert_eq!(
             wrong(|f| agent_of(f, 3).rounds = None),
             ["fix, review: a loop with no rounds never ends"],
-            "not the nodes before it"
+            "not the stations before it"
         );
-        assert_eq!(wrong(|f| f.nodes[1].to[0].1 = "backlog".into())[0], "fix: nothing leads to it");
-        let own = wrong(|f| f.nodes[1].to.push((None, "backlog".into())));
+        assert_eq!(wrong(|f| f.stations[1].to[0].1 = "backlog".into())[0], "fix: nothing leads to it");
+        let own = wrong(|f| f.stations[1].to.push((None, "backlog".into())));
         assert_eq!(own, ["backlog: a loop with no rounds never ends"], "itself");
     }
 
     #[test]
     fn what_comes_from_outside_waits_for_the_user_before_it_can_write() {
         let external = Kind::Routine { name: "nightly".into(), external: true };
-        assert_eq!(wrong(|f| f.nodes[0].kind = external.clone()), [""; 0], "backlog asks");
+        assert_eq!(wrong(|f| f.stations[0].kind = external.clone()), [""; 0], "backlog asks");
         let said = ["fix: items of e2e (external) need a queue with release: ask before it"];
         let auto = |f: &mut Factory| {
-            f.nodes[0].kind = external.clone();
-            f.nodes[1].kind = Kind::Queue { auto: true };
+            f.stations[0].kind = external.clone();
+            f.stations[1].kind = Kind::Queue { auto: true };
         };
         assert_eq!(wrong(auto), said);
         let past = |f: &mut Factory| {
-            f.nodes[0].kind = external.clone();
-            f.nodes[0].to[0].1 = "fix".into();
+            f.stations[0].kind = external.clone();
+            f.stations[0].to[0].1 = "fix".into();
         };
         assert_eq!(wrong(past), said, "past the queue");
         let two = |f: &mut Factory| {
             past(f);
-            f.nodes[0].to.push((None, "other".into()));
-            f.nodes.push(node("other", Kind::Agent(agent("fixer")), &["land"]));
+            f.stations[0].to.push((None, "other".into()));
+            f.stations.push(station("other", Kind::Agent(agent("fixer")), &["land"]));
         };
         assert_eq!(wrong(two).len(), 2, "each way's");
     }
 
     #[test]
-    fn a_node_says_what_it_is_and_where_it_leads() {
+    fn a_station_says_what_it_is_and_where_it_leads() {
         let factory = ottospace();
-        let said: Vec<_> = factory.nodes.iter().map(|n| (n.said(), n.leads())).collect();
+        let said: Vec<_> = factory.stations.iter().map(|n| (n.said(), n.leads())).collect();
         let some = |text: &str| Some(text.to_string());
         assert_eq!(
             said,
