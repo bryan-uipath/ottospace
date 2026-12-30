@@ -133,6 +133,31 @@ impl Model {
         self.side_rail.here.retain(|of| *of != space);
     }
 
+    /// Something its diff led to opens among the panes, with the keyboard: they are back, or their window has it.
+    pub(super) fn code_leave(&mut self, effects: &mut Vec<Effect>) {
+        if self.code_here() {
+            return self.code_back();
+        }
+        self.rail_keys_told(false, effects);
+        effects.push(Effect::PanesKeys);
+    }
+
+    /// The code view again, its diff with the keyboard. False: that is of another checkout than its files are.
+    pub(super) fn code_return(&mut self, effects: &mut Vec<Effect>) -> bool {
+        let root = self.side_rail.reading.open.as_ref().map(|open| open.root.as_str());
+        if root.is_none() || root != self.empty_folder(At::Rail) {
+            return false;
+        }
+        if !self.code_seen() {
+            self.side_rail_act(Act::Code, effects);
+        }
+        if self.code_open() {
+            self.rail_rows_end();
+            effects.push(Effect::CodeKeys);
+        }
+        true
+    }
+
     /// The keyboard to the code view: from a live app, a list, a conversation.
     pub(super) fn code_keys(&mut self, effects: &mut Vec<Effect>) {
         self.leave(effects);
@@ -255,6 +280,10 @@ mod tests {
     }
 
     fn listed(m: &mut Model) {
+        lists(m, ["src/a.rs", "src/b.rs"]);
+    }
+
+    fn lists(m: &mut Model, files: [&str; 2]) {
         let file = |path: &str| File {
             path: path.into(),
             from: None,
@@ -267,7 +296,7 @@ mod tests {
             kept: false,
         };
         let asked = m.changes_asked().iter().find(|(of, ..)| *of == APP).map(|(_, bases, _)| bases.to_vec()).unwrap();
-        let files = Some(vec![file("src/a.rs"), file("src/b.rs")]);
+        let files = Some(files.map(file).to_vec());
         let read =
             Action::ReviewListed { root: APP.into(), asked, base: Some("main".into()), files, cut: false, head: None };
         m.update(read.sent_by(Origin::System));
@@ -289,6 +318,66 @@ mod tests {
         flip(&mut m);
         assert_eq!((m.code_here(), m.drawn_panes(), m.focused), (false, vec![pane], Some(pane)));
         assert_eq!((m.mode(), &m.layout), (Mode::Normal, &layout));
+    }
+
+    #[test]
+    fn a_definition_asked_in_its_diff_opens_among_the_panes_and_comes_back_to_it() {
+        use crate::model::language::{Place, Spot, Step as Asks};
+        use crate::viewer::Read;
+        for second in [false, true] {
+            let (mut m, _) = laptop();
+            let set = r#"{"side_rail":true,"editor":{"language_servers":{"typescript":"/ts7/tsc"}},"language_repos":["/code/app"]}"#;
+            m.update(Action::SettingsRead { text: set.into(), written: false }.sent_by(Origin::System));
+            let all = [display("built-in", 0.), display("desk", 1512.)];
+            displays(&mut m, &all[..1 + usize::from(second)]);
+            lists(&mut m, ["src/a.ts", "src/b.ts"]);
+            flip(&mut m);
+            read(&mut m, "src/a.ts");
+            let step = |m: &mut Model, step| m.update(Action::Language(step).sent_by(Origin::System));
+            let keys = |m: &mut Model, on| {
+                m.update(Action::SideRail(Act::Review(Step::Keys { on })).sent_by(Origin::System));
+            };
+            keys(&mut m, true);
+            let (hunks, ends, folds, moved) = (vec![1], vec![1], vec![], vec![]);
+            let rows = Read::Diff { rows: 2, hunks, ends, added: 1, removed: 0, cut: false, gone: false, folds, moved };
+            let of = m.rail_reads().unwrap();
+            m.update(Action::SideRail(Act::Read { of, read: rows }).sent_by(Origin::System));
+            let (path, text) = ("/code/app/src/a.ts", "let a\nlet b");
+            let shown =
+                Action::ViewerText { pane: RAIL, path: path.into(), file: path.into(), text: text.into(), stamp: None };
+            m.update(shown.sent_by(Origin::System));
+            let place = Some(Place { repo: APP.into(), checkout: APP.into() });
+            step(&mut m, Asks::Placed { file: path.into(), place });
+            assert_eq!(m.keyboard_viewer(), Some(RAIL));
+            let effects = user(&mut m, Action::ViewerKey { key: "f12".into() });
+            let read = effects.iter().find_map(|e| match e {
+                Effect::LanguageRead { read, row: Some(_), .. } => Some(*read),
+                _ => None,
+            });
+            let read = Asks::Read {
+                read: read.unwrap(),
+                file: path.into(),
+                text: Some("let a\nlet b\n".into()),
+                line: Some(1),
+            };
+            let effects = step(&mut m, read);
+            let ask = effects.iter().find_map(|e| match e {
+                Effect::LanguageAsk { ask, .. } => Some(*ask),
+                _ => None,
+            });
+            let spot = Spot { file: "/code/app/src/b.ts".into(), line: 0, column: 4, utf16: true };
+            let effects = step(&mut m, Asks::Found { ask: ask.unwrap(), said: Ok(Some(spot)) });
+            let to = m.focused.unwrap();
+            assert_eq!((m.code_here(), m.code_open(), m.keyboard_viewer()), (false, second, Some(to)));
+            assert_eq!(effects.contains(&Effect::PanesKeys), second);
+            assert!(m.drawn_panes().contains(&to) && m.language_back());
+            assert_eq!(m.pane(to).unwrap().kind, Kind::File { path: "/code/app/src/b.ts".into() });
+            let effects = user(&mut m, Action::Language(Asks::Back));
+            assert!(effects.contains(&Effect::CodeKeys));
+            keys(&mut m, true);
+            assert_eq!((m.code_here(), m.keyboard_viewer()), (!second, Some(RAIL)));
+            assert_eq!(m.rail_diff().map(|(path, _)| path), Some("src/a.ts"));
+        }
     }
 
     #[test]

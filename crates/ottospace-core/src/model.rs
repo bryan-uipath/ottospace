@@ -7310,6 +7310,8 @@ pub enum Effect {
     ForgetLayout,
     /// Review Changes opened the code view: its window takes the keyboard, its files' row in sight.
     CodeKeys,
+    /// A definition asked in the code view on another display opened in a pane: ottospace's window takes the keyboard.
+    PanesKeys,
     /// Read the Repos list again (`SetRepos`): an agent moved into a folder it does not hold yet.
     ReadRepos,
     /// Show a workbook's saved history in terminal `pane`, just opened (`Opened`), above its

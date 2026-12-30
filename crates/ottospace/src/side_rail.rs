@@ -1228,6 +1228,12 @@ impl Workspace {
         self.rail_window_take(window, cx);
     }
 
+    /// The code view has the keyboard from now on, for what is asked in it at once: its window takes it at the next tick.
+    pub(crate) fn rail_keys_now(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.dispatch(Action::SideRail(Act::Review(Step::Keys { on: true })), Origin::System, window, cx);
+        self.rail_window_take(window, cx);
+    }
+
     /// The code view gets the keyboard: its own window at the next tick.
     fn rail_window_take(&mut self, window: &Window, cx: &mut Context<Self>) {
         let here = self.model.code_here();

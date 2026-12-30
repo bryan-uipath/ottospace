@@ -2315,6 +2315,9 @@ impl Workspace {
         if self.model.language_reads(id) {
             // The pane's own click focuses it after this one's: too late to ask there.
             self.dispatch(Action::Focus { pane: id }, self.input, window, cx);
+            if id == ottospace_core::model::rail_review::RAIL {
+                self.rail_keys_now(window, cx);
+            }
             self.viewer_point(id, line, column, Pointer::Down { clicks: 1, shift: false }, window, cx);
             self.viewer_point(id, line, column, Pointer::Up, window, cx);
             let step = ottospace_core::model::language::Step::Definition;
@@ -5006,9 +5009,12 @@ impl DiffCaret {
         };
         let left = gpui::MouseButton::Left;
         let (press, drag, up, out) = (send.clone(), send.clone(), send.clone(), send);
-        let along = column.clone();
+        let (along, click, asks) = (column.clone(), column.clone(), self.workspace.clone());
         row.on_mouse_down(left, move |e, window, cx| {
-            if !e.modifiers.platform && !e.modifiers.alt {
+            if e.modifiers.platform {
+                let on = click(e.position, false);
+                let _ = asks.update(cx, |this, cx| this.definition_click(id, at, on, window, cx));
+            } else if !e.modifiers.alt {
                 let clicks = e.click_count.clamp(1, 3) as u8;
                 press(column(e.position, clicks == 1), Pointer::Down { clicks, shift: e.modifiers.shift }, window, cx);
             }

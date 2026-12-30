@@ -1002,7 +1002,7 @@ impl Model {
     }
 
     /// The code view's window has the keyboard, or no longer; a checkout there or not.
-    fn rail_keys_told(&mut self, on: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn rail_keys_told(&mut self, on: bool, effects: &mut Vec<Effect>) {
         // Here it has them while nothing over it does (`code_reads`).
         if self.code_here() {
             if on && !self.rail_writing() {

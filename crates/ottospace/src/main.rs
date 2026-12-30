@@ -3841,6 +3841,7 @@ impl Workspace {
                 Effect::Yanked { pane, text } => self.copy_text(text.clone(), Some(*pane), Verb::Copied, cx),
                 Effect::ForgetLayout => self.forget_layout(),
                 Effect::CodeKeys => self.code_keys(window, cx),
+                Effect::PanesKeys => self.side_rail_main_forward(cx),
                 // An agent moved into a folder the list does not hold yet: a worktree just made.
                 Effect::ReadRepos => {
                     self.model.update(Action::SetRepos { repos: repos::scan() }.sent_by(Origin::System));

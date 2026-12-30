@@ -34216,6 +34216,7 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
         git(&repo, &["add", "-A"]);
         git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
     };
+    std::fs::write(repo.join("quay.ts"), "const sail = 1;\nconst boat = 2;\n").unwrap();
     commit("tide;\n");
     git(&repo, &["checkout", "-q", "-b", "feature"]);
     commit("tide;\nboat;\ntide;\n");
@@ -34292,6 +34293,28 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     std::fs::write(repo.join("tides.ts"), "tide;\nboat;\ntide;\n").unwrap();
     otto.user_key("g g j g h");
     says("const boat");
+    // Where it is defined: that file among the panes, and ⌃- back in the code view, by `gd` and a ⌘-click.
+    let rail = "4294967294";
+    let gone = || {
+        let there = until("its definition", &|s| {
+            let id = s["state"]["focused"].to_string();
+            s["code_button"]["here"] == false && s["state"]["viewers"][&id]["cursor"] == 22
+        });
+        let id = there["state"]["focused"].to_string();
+        assert_ne!(there["viewers"][&id]["body"], "diff", "{}", there["viewers"][&id]);
+        otto.user_key("ctrl--");
+        until("the commit's line again", &|s| {
+            let drawn = rect_opt(&s["viewers"][rail]["caret_rect"]).is_some();
+            drawn && s["rail_review"]["keys"] == true && s["state"]["viewers"][rail]["cursor"] == 6
+        })
+    };
+    otto.user_key("g d");
+    let at = rect(&gone()["viewers"][rail]["caret_rect"]);
+    for action in ["down", "up"] {
+        let (x, y) = (at[0] + 2., at[1] + at[3] / 2.);
+        otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "modifiers": ["cmd"], "as": "user"}));
+    }
+    gone();
 }
 
 /// A word's definition (`language`): ⌘-click and F12 go to it, in a file not open yet too, the caret on it and
