@@ -25,11 +25,12 @@ pub fn app_menus() -> Vec<Menu> {
     let mark_tab = [MenuItem::separator(), item("Mark Tab", MarkTab), item("Go to Mark…", MarkJump)];
     vec![
         Menu {
-            name: "ottospace".into(),
+            name: "Taloplex".into(),
             items: vec![
-                item("About ottospace", About),
+                item("About Taloplex", About),
                 MenuItem::separator(),
                 item("Open Settings", commands::EditSettings),
+                item("Turn config.ts On or Off", commands::ConfigTs),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
@@ -37,9 +38,9 @@ pub fn app_menus() -> Vec<Menu> {
                 item("Color Theme…", themes::ShowThemes),
                 MenuItem::separator(),
                 item("Draw the Curtain", commands::DrawCurtain),
-                item("Hide ottospace", Hide),
+                item("Hide Taloplex", Hide),
                 MenuItem::separator(),
-                item("Quit ottospace", Quit),
+                item("Quit Taloplex", Quit),
             ],
         },
         Menu {
@@ -80,6 +81,7 @@ pub fn app_menus() -> Vec<Menu> {
                 item("Drive the Bar with the Keyboard", ListMode),
                 item("Label the Controls", SneakMode),
                 item("Fill the Whole Display", FillDisplay),
+                item("Zen", crate::Zen),
                 item("Command Palette…", commands::CommandPalette),
                 item("Go to Place or File…", commands::GoToPlace),
                 item("File Explorer", commands::FileExplorer),
@@ -95,7 +97,8 @@ pub fn app_menus() -> Vec<Menu> {
             .chain(mark_tab)
             .chain(transcribe)
             .chain([item("Pause or Resume Routines", commands::PauseRoutines)])
-            .chain([item("Show Changes", commands::ShowChanges)])
+            .chain([item("Show Changes", commands::ShowChanges), item("Show Code", commands::ShowCode)])
+            .chain([item("Move Pane to Display Two", commands::MovePane)])
             .chain([item("Past Notices", commands::ShowNotices)])
             .chain(agent)
             .chain([
@@ -163,6 +166,10 @@ pub fn app_menus() -> Vec<Menu> {
                 .chain([
                     item("Quick Note", QuickNote),
                     item("New Idea", NewIdea),
+                    item("New Idea Below", NewIdeaBelow),
+                    item("New Idea in a Workspace", NewIdeaWorkspace),
+                    item("New Project", NewProject),
+                    item("New To-Do", NewTodo),
                     item("This Week's Focus…", crate::week_focus::WeekFocus),
                     item("Capture the Pane", CapturePane),
                     item("Comment on Any Window", crate::comment::CommentAnywhere),
@@ -188,9 +195,10 @@ pub fn app_menus() -> Vec<Menu> {
                 item("Read the Inspected App Again", commands::InspectorRefresh),
                 item("Copy State as JSON", commands::CopyState),
                 item("Spin the City and Time Its Frames", commands::CitySpin),
+                item("Compare Speech Engines", commands::CompareSpeech),
                 item("Time Typing in This Terminal", commands::TypingTime),
                 item("Open the Settings File", commands::OpenSettings),
-                item("Open the ottospace Folder", commands::OpenFolder),
+                item("Open the Taloplex Folder", commands::OpenFolder),
                 item("Bring All Windows Back", commands::BringBack),
             ],
         },

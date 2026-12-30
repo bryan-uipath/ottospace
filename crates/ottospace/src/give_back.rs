@@ -211,17 +211,9 @@ fn start_guard() {
     let Ok(program) = std::env::current_exe() else { return };
     let mut command = Command::new(program);
     command.arg("guard").arg(me().to_string()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    unsafe extern "C" {
-        fn setsid() -> c_int;
-    }
-    // Its own session: the ^C or hangup from the terminal that ends ottospace must not end it.
-    // SAFETY: `setsid` is async-signal-safe, as `pre_exec` requires.
-    unsafe {
-        command.pre_exec(|| {
-            setsid();
-            Ok(())
-        })
-    };
+    // Its own group: the ^C or hangup from the terminal that ends ottospace must not end it. Not `setsid`:
+    // a `pre_exec` forks, which can crash the child with Chromium loaded.
+    command.process_group(0);
     *guard = command.spawn().map_err(|err| eprintln!("guardian off: {err}")).ok();
 }
 

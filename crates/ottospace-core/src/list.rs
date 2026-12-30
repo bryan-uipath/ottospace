@@ -25,12 +25,19 @@ pub enum ListRow {
     Mark(MarkId),
     /// A meeting of the Calendar section, by its id. Opening it joins it.
     Meeting(u64),
-    /// A project or area of the Projects section, by its path.
+    /// A project, area or resource of the Projects section, or a folder in one, by its path.
     ProjectEntry(String),
-    /// The note of an unfolded project, by the project's path: ↵ opens it. Its tasks are `Task` rows after it.
-    ProjectNote(String),
+    /// A file under an unfolded one, or an idea, by its path: ↵ opens it. A project's tasks are `Task` rows
+    /// after its files.
+    ProjectFile(String),
+    /// A link of a project's note, by the project's path and its place among them: ↵ opens it.
+    ProjectLink(String, usize),
     /// A heading of the Projects section: ↵ folds it.
     ProjectGroup(crate::projects::Group),
+    /// An item of the to-do list, by its line in the note: ↵ ticks it.
+    Todo(usize),
+    /// A heading of the to-do note over its items: ↵ folds it.
+    TodoHead(String),
     /// A routine of the Routines section, by its name.
     Routine(String),
     /// A file of the Routines section that did not read, by its path in the folder.
@@ -43,6 +50,10 @@ pub enum ListRow {
     Skill(String),
     /// A scope's heading in the Skills section: ↵ folds it.
     SkillGroup(crate::skills::Scope),
+    /// An app of the Apps section, by its id: ↵ opens it.
+    Applet(String),
+    /// A factory of the Factories section, by its file: ↵ opens it.
+    Factory(String),
     /// An agent of the Agents section, by its name; its tasks are `Task` rows after it.
     Agent(String),
     /// A changed file of the Changes section, by where it is and its path.

@@ -195,12 +195,12 @@ impl Marks<'_> {
     /// It needs the person: an amber ring stays (on its roof, `ring` seen through the camera; else
     /// round its icon), and every few seconds one wave leaves it.
     pub(super) fn radar(&mut self, at: Point<Pixels>, ring: Vec<[f32; 2]>, colour: Hsla) {
-        for (name, opacity) in [("still", 0.75), ("ping", 0.)] {
+        for (name, opacity) in [("still", 1.), ("ping", 0.)] {
             if self.calm && name == "ping" {
                 return;
             }
             let mark = self.mark(name, at, ring.clone(), RADAR);
-            (mark.closed, mark.line, mark.opacity) = (true, Some((rgba(colour), 2.)), opacity);
+            (mark.closed, mark.line, mark.opacity) = (true, Some((rgba(colour), beacon::RING)), opacity);
         }
         self.plays(vec![
             Track(Of::Scale, vec![(0., 1.), (0.4, 1.9), (1., 1.9)]),

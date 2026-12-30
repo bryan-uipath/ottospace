@@ -103,7 +103,7 @@ empty, not "none". Nothing about the default branch's checks is held, so none is
 | `draft` | bool | |
 | `branch` | string or null | Its head branch |
 | `base` | string or null | The branch it merges into. Null for a merged or closed one |
-| `checks` | string or null | `passing`, `failing`, `pending`, `none` (it has none). Null for a merged or closed one: not read |
+| `checks` | string or null | `passing`, `failing`, `pending`, `none` (it has none). Null: not read (a merged or closed one, one past the newest 24 that no checkout is on) |
 | `worktree` | string or null | The checkout its branch is, by the name `repos` gives |
 | `task` | number or null | The live task working in that checkout |
 | `url` | string or null | Only a plain `https://github.com/<owner>/<repo>/pull/<n>` |

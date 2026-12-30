@@ -285,6 +285,8 @@ fn the_code_lapses_on_the_worker_too() {
 fn worker_hello(pin: &Pin) -> Hello {
     Hello {
         full: false,
+        access: Default::default(),
+        raises: false,
         pairing: pin.pairing,
         pin: pin.state,
         version: 1,
@@ -365,6 +367,7 @@ fn ik_reconnects_with_pinned_keys_and_carries_jobs() {
         effort: None,
         told: None,
         work: None,
+        own: None,
     };
     let wire = main.seal(&start).unwrap();
     assert_eq!(worker.open::<ToWorker>(&one(&wire)), Ok(Some(start)));

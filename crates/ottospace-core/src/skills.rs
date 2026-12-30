@@ -173,7 +173,7 @@ impl crate::model::Model {
 }
 
 /// Text read from a file, for a row: no control characters, at most `MAX_TEXT`.
-fn clean(text: &str) -> String {
+pub(crate) fn clean(text: &str) -> String {
     crate::ax::truncate(&crate::spoken::one_line(text), MAX_TEXT)
 }
 

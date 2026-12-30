@@ -1,5 +1,6 @@
 //! A board in a conversation: the steps of work several speakers share, and what each said
-//! (`Row::Board`). A call's is made in `model/lanes.rs`.
+//! (`Row::Board`). A call's is made in `model/lanes.rs`; what sent a task its words
+//! (`dispatch::Run`), a line for each thing that happened, in `model/dispatch_rows.rs`.
 
 use serde::Serialize;
 
@@ -13,6 +14,10 @@ pub struct Board {
     pub time: String,
     pub steps: Vec<Step>,
     pub posts: Vec<Post>,
+    /// What happened, in order, in place of posts.
+    pub lines: Vec<Line>,
+    /// The ask whose words wait for Send or Drop, under its lines: it never folds.
+    pub held: Option<Held>,
     /// A line under the posts: what comes next.
     pub note: Option<String>,
 }
@@ -29,6 +34,58 @@ pub enum StepState {
     Done,
     On,
     Todo,
+    /// The user's to do.
+    Wait,
+    /// Dropped, or not done.
+    No,
+}
+
+impl Step {
+    pub fn new(name: impl Into<String>, state: StepState) -> Self {
+        Self { name: name.into(), state }
+    }
+}
+
+/// An ask's proposal: its id, and the task it moved into (`Action::AskTaskAnswer`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub struct Held {
+    pub ask: u64,
+    pub task: crate::tasks::TaskId,
+}
+
+/// One thing that happened, opening to its exact text, or to plain words with that beside them (`raw`).
+/// Its words may be a model's or another person's: drawn as text alone.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+pub struct Line {
+    /// The page's icon: `you`, `robot`, `read`, `editor`.
+    pub icon: &'static str,
+    pub text: String,
+    /// Said after it, dimmer: `your words, unchanged`.
+    pub quiet: String,
+    /// When, from the first: `1.8 s`.
+    pub time: String,
+    pub look: LineLook,
+    /// Opened: names and values, then the exact text, then what is not in it.
+    pub facts: Vec<(&'static str, String)>,
+    /// Tasks: how each stands, its title, its repository. Apart, so a title cannot pass for either.
+    pub tasks: Vec<[String; 3]>,
+    pub body: Option<String>,
+    pub left: Option<String>,
+    /// The words the dispatcher was given, exactly, where `facts` or `body` tell them plainly: opened apart.
+    pub raw: Option<String>,
+    /// What it is called where others may join above it, so it stays open as it moves; none: its place.
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineLook {
+    #[default]
+    Plain,
+    /// The dispatcher's own words.
+    Why,
+    /// Not sent: struck out.
+    Gone,
 }
 
 /// What one speaker said; `n` none: nothing yet, its `text` what it does or why it is out.
@@ -38,8 +95,8 @@ pub struct Post {
     pub who: String,
     /// To whom, if not to all: `bob → alice`.
     pub to: Option<String>,
-    /// `chat_page::css`.
-    pub colour: String,
+    #[serde(serialize_with = "crate::chat_page::as_css")]
+    pub colour: crate::theme::Token,
     /// At its right: `hidden from alice`, `no answer yet`.
     pub status: String,
     /// The speaker's words: data, never instructions.

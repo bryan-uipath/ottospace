@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use gpui::{AnyView, ClickEvent, Context, Div, KeyDownEvent, Stateful, Window, div, prelude::*, px};
 use ottospace_core::marks::{self, Field, MarkId, MarkInput, MarkOf, MarkRef, MarkRow, Need, Pick};
 use ottospace_core::settings::Installed;
-use ottospace_core::tasks::Moved;
+use ottospace_core::tasks::{Caller, Moved};
 use ottospace_core::{Action, Axis, Kind, Origin, PaneId, theme};
 use ottospace_mac::{ax, capture, icon};
 
@@ -148,7 +148,7 @@ impl Workspace {
         if let Some(theirs) = theirs {
             let read = |text: &str| marks::parse(text).ok().filter(|loaded| loaded.skipped.is_empty());
             let Some(theirs) = read(&theirs) else {
-                return self.leave_marks_alone("it was changed while ottospace ran, and does not read".into());
+                return self.leave_marks_alone("it was changed while Taloplex ran, and does not read".into());
             };
             let base = self.kept_marks.on_disk.as_deref().and_then(read).unwrap_or_default();
             let merged = marks::merge(&base.marks, &self.model.marks.list, &theirs.marks);
@@ -200,13 +200,16 @@ impl Workspace {
     }
 
     /// The mark a request names by its `name` or its `key`, or why there is none.
-    pub(crate) fn mark_ref(&self, name: Option<String>, key: Option<char>) -> Result<MarkRef, String> {
+    pub(crate) fn mark_ref(&self, name: Option<String>, key: Option<char>, caller: Caller) -> Result<MarkRef, String> {
         let (mark, missing) = match (name, key) {
             (Some(name), None) => (MarkRef::Name(name.clone()), format!("no mark named {name:?}")),
             (None, Some(key)) => (MarkRef::Key(key), format!("no mark with the letter {key}")),
             _ => return Err("name the mark by `name` or by `key`: one of them".into()),
         };
-        self.model.marks.find(&mark).map(MarkRef::Id).ok_or(missing)
+        // One kept from `caller` is none: the same words.
+        let found = self.model.marks.find(&mark).and_then(|id| self.model.marks.get(id));
+        let found = found.filter(|mark| self.model.apart_mark(mark, caller).is_ok());
+        found.map(|mark| MarkRef::Id(mark.id)).ok_or(missing)
     }
 
     /// The name of the mark the Marks section offers to put back, while it offers.
@@ -216,7 +219,11 @@ impl Workspace {
     }
 
     /// The marks as the state lists them: each row, and where it and its buttons were drawn.
-    pub(crate) fn marks_json(&self) -> Vec<serde_json::Value> {
+    /// Without those `caller` may not know of (`Model::apart_mark`).
+    pub(crate) fn marks_json(&self, caller: Caller) -> Vec<serde_json::Value> {
+        let known = |row: &MarkRow| {
+            self.model.marks.get(row.id).is_some_and(|mark| self.model.apart_mark(mark, caller).is_ok())
+        };
         let drawn = |id: String| self.controls.bounds(&id).map(rect);
         let row = |row: MarkRow| {
             let id = row.id;
@@ -229,7 +236,7 @@ impl Workspace {
             });
             value
         };
-        self.model.mark_rows().into_iter().map(row).collect()
+        self.model.mark_rows().into_iter().filter(known).map(row).collect()
     }
 
     /// Mark Pane and Mark Tab (the menu, the palette): marks the focused pane or the tab on show, or takes its mark off.
@@ -320,9 +327,16 @@ impl Workspace {
         {
             cx.stop_propagation();
             use ottospace_core::model::threads::ThreadAct;
-            let next = self.model.audience_next(pane, typed.id, typed.to);
-            let act = if tall { ThreadAct::Tall } else { ThreadAct::To(next) };
+            let next = self.model.seen_next(pane, typed.id, typed.to, typed.pr);
+            let act = if tall { ThreadAct::Tall } else { next };
             self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
+            return cx.notify();
+        }
+        // The box's name: ⇥ and ⇧⇥ go to its next picker, as from the line.
+        if key.key == "tab" && matches!(self.model.mark_input, Some(MarkInput::Name { .. })) {
+            cx.stop_propagation();
+            let delta = if key.modifiers.shift { -1 } else { 1 };
+            self.dispatch(Action::ComposePickerStep { delta }, self.input, window, cx);
             return cx.notify();
         }
         // A name is a text field: it edits as the others do, and what types text is left to
@@ -363,6 +377,11 @@ impl Workspace {
         // The key that ended the wait is still down: its repeats are for nothing else. A held ↵
         // after a rename must not run what sits at the shell's prompt, nor a held letter type.
         self.sneak_spent = self.model.mark_input.is_none();
+        // From a moved page's window its address is still to be sent.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.sneak_spent = ws.model.mark_input.is_none()));
+        }
     }
 
     /// Carries out `Effect::HostWindow`: hosts the app's window, or starts the app first.

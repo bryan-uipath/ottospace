@@ -217,6 +217,8 @@ pub struct Usage {
     pub ram: Option<(u64, u64)>,
     /// Free for important use, as Finder says it, and the disk's size.
     pub disk: Option<(u64, u64)>,
+    /// Received and sent, in bytes a second (`network_usage`).
+    pub network: Option<(u64, u64)>,
 }
 
 /// How full a share `used` is, as a figure is coloured: calm, amber from 85% (a disk: under 15%
@@ -239,9 +241,24 @@ pub fn bytes_text(bytes: u64) -> String {
     }
 }
 
+/// Bytes a second as the hover says them: `40 KB/s`, `1.5 MB/s`, `24 MB/s`.
+pub fn rate_text(bytes: u64) -> String {
+    match bytes {
+        // To the nearest 10 KB: a trickle does not redraw at each look.
+        ..995_000 => format!("{} KB/s", (bytes + 5_000) / 10_000 * 10),
+        _ => format!("{} MB/s", megabytes(bytes)),
+    }
+}
+
+/// `0.3`, `24`.
+fn megabytes(bytes: u64) -> String {
+    let mb = bytes as f64 / 1e6;
+    if mb >= 9.95 { format!("{mb:.0}") } else { format!("{mb:.1}") }
+}
+
 impl Usage {
     /// Its parts, each with its load: `CPU 23%`, `GPU 8%`, `Mem 22.4/36 GB` (its size
-    /// not read: `Mem 61%`), `412 GB free`. A figure not read is left out.
+    /// not read: `Mem 61%`), `412 GB free`, `↓ 1.2 ↑ 0.3 MB/s`. A figure not read is left out.
     pub fn parts(&self) -> Vec<(String, Level)> {
         let share = |label: &str, used: Option<u8>| used.map(|n| (format!("{label} {n}%"), load(n)));
         let disk = self.disk.map(|(free, total)| {
@@ -253,7 +270,10 @@ impl Usage {
             (Some(n), Some(ram)) => Some((format!("Mem {}", crate::load::ram_text(ram)), load(n))),
             (n, _) => share("Mem", n),
         };
-        [share("CPU", self.cpu), share("GPU", self.gpu), memory, disk].into_iter().flatten().collect()
+        // Never coloured: how much is too much is not known.
+        let network =
+            self.network.map(|(down, up)| (format!("↓ {} ↑ {} MB/s", megabytes(down), megabytes(up)), Level::Calm));
+        [share("CPU", self.cpu), share("GPU", self.gpu), memory, disk, network].into_iter().flatten().collect()
     }
 
     /// The parts as one line: `CPU 23% · GPU 8% · Mem 22.4/36 GB · 412 GB free`. Nothing read: empty.
@@ -270,8 +290,18 @@ pub enum Holder {
     Agent(Subject),
 }
 
-/// A space whose processes use the most memory or CPU: their total (bytes, or millionths of the
-/// Mac's CPU), and its largest programs, each with how many of it run.
+/// A tree of processes to weigh, by its root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Root {
+    pub space: Owner,
+    /// Whose work it is (`Model::holder_work`), and whether what its agents run runs slower now.
+    pub work: Owner,
+    pub slow: bool,
+    pub pid: i32,
+}
+
+/// A space whose processes use the most memory, CPU or network: their total (bytes, millionths of
+/// the Mac's CPU, or bytes a second), and its largest programs, each with how many of it run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Heavy {
     pub space: Owner,
@@ -284,11 +314,13 @@ pub const HEAVIEST: usize = 3;
 pub const HEAVY: u64 = 100_000_000;
 /// The least CPU a space needs to be named, in millionths of the Mac's: 2%.
 pub const BUSY: u64 = 20_000;
+/// The least a space receives and sends to be named, in bytes a second: an idle connection is not.
+pub const MOVING: u64 = 10_000;
 /// The most programs named for a space: its largest, and those using at least a tenth of what it does.
 const PROGRAMS: usize = 3;
 
 /// The spaces using the most, most first, from each root's processes (name, amount) by its space:
-/// a space's panes and agents add up. Under `least` none is named (`HEAVY`, `BUSY`).
+/// a space's panes and agents add up. Under `least` none is named (`HEAVY`, `BUSY`, `MOVING`).
 pub fn heaviest(trees: &[(Owner, Vec<(String, u64)>)], least: u64) -> Vec<Heavy> {
     let mut spaces: Vec<(&Owner, Vec<(&str, u64, usize)>)> = Vec::new();
     for (space, procs) in trees {
@@ -331,14 +363,19 @@ pub fn percent(millionths: u64) -> u64 {
 
 impl Model {
     /// The space each holder's processes count toward: a pane's tab's; a conversation's, a joined
-    /// task's workspace. A pane in no tab is left out.
-    pub fn holder_spaces(&self, holders: Vec<(Holder, i32)>) -> Vec<(Owner, i32)> {
+    /// task's workspace; and whose work they are (`holder_work`). A pane in no tab is left out.
+    pub fn holder_spaces(&self, holders: Vec<(Holder, i32)>) -> Vec<Root> {
         let tabs: Vec<(&Owner, Vec<PaneId>)> = self.tabs.iter().map(|tab| &tab.space).zip(self.tab_panes()).collect();
         let space = |holder: &Holder| match holder {
             Holder::Pane(pane) => tabs.iter().find(|(_, panes)| panes.contains(pane)).map(|(of, _)| (*of).clone()),
             Holder::Agent(subject) => Some(self.subject_space(subject)),
         };
-        holders.into_iter().filter_map(|(holder, pid)| Some((space(&holder)?, pid))).collect()
+        let root = |(holder, pid): (Holder, i32)| {
+            let space = space(&holder)?;
+            let work = self.holder_work(&holder, &space);
+            Some(Root { slow: self.gives_way(&work), space, work, pid })
+        };
+        holders.into_iter().filter_map(root).collect()
     }
 
     /// The hover's lines under Memory: `Fix the form 28 GB · tsc ×5, node`.
@@ -349,6 +386,11 @@ impl Model {
     /// The hover's lines under CPU, each a share of the whole Mac's: `Fix the form 34% · tsc ×5`.
     pub fn busy_lines(&self, busy: &[Heavy]) -> Vec<String> {
         self.use_lines(busy, |millionths| format!("{}%", percent(millionths)))
+    }
+
+    /// The hover's lines under Network, received and sent together: `Fix the form 1.5 MB/s · claude`.
+    pub fn moving_lines(&self, moving: &[Heavy]) -> Vec<String> {
+        self.use_lines(moving, rate_text)
     }
 
     fn use_lines(&self, heavy: &[Heavy], said: impl Fn(u64) -> String) -> Vec<String> {
@@ -369,8 +411,10 @@ impl Model {
 pub struct Widths {
     /// A timed On's time left beside the ☕ (`awake`); the ☕ itself never goes.
     pub awake_left: f32,
-    /// The Mac's load (`Usage`), with its gap, less its cores' dots.
+    /// The Mac's load (`Usage`), with its gap, less its cores' dots and its network.
     pub usage: f32,
+    /// The network's figures, with the dot before them.
+    pub network: f32,
     /// The cores' dots beside the CPU's figure.
     pub cores: f32,
     pub folder: f32,
@@ -403,7 +447,9 @@ pub struct Fit {
     pub awake_left_hidden: bool,
     /// The cores' dots are left out: next.
     pub cores_hidden: bool,
-    /// The Mac's load is left out: then.
+    /// The network's figures are left out: then.
+    pub network_hidden: bool,
+    /// The rest of the Mac's load is left out: then.
     pub usage_hidden: bool,
     /// The usage limits' bars go next, then the emptier window.
     pub limits: LimitsForm,
@@ -414,11 +460,12 @@ pub struct Fit {
 }
 
 impl Fit {
-    /// How many steps it took: 0 (all whole) to 8.
+    /// How many steps it took: 0 (all whole) to 9.
     pub fn steps(&self) -> usize {
         let steps = [
             self.awake_left_hidden,
             self.cores_hidden,
+            self.network_hidden,
             self.usage_hidden,
             self.folder_name,
             self.meeting_short,
@@ -429,15 +476,18 @@ impl Fit {
 }
 
 /// The shortening that fits `room` (the bar less its middle and gaps): the Mac's load left out
-/// first (its cores' dots before its figures), then the usage limits' bars and their emptier window, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
+/// first (its cores' dots, then its network, before its other figures), then the usage limits' bars and their emptier window, then the folder (its name alone, then cut to `FOLDER_MIN`), then the meeting (`12 min`),
 /// then the agents (`● 2 ● 1`).
 pub fn fit(room: f32, w: Widths) -> Fit {
     let whole = w.folder + w.meeting + w.agents + w.limits;
-    if w.awake_left > 0. && whole + w.usage + w.cores + w.awake_left > room {
+    if w.awake_left > 0. && whole + w.usage + w.network + w.cores + w.awake_left > room {
         return Fit { awake_left_hidden: true, ..fit(room, Widths { awake_left: 0., ..w }) };
     }
-    if w.cores > 0. && whole + w.usage + w.cores > room {
+    if w.cores > 0. && whole + w.usage + w.network + w.cores > room {
         return Fit { cores_hidden: true, ..fit(room, Widths { cores: 0., ..w }) };
+    }
+    if w.network > 0. && whole + w.usage + w.network > room {
+        return Fit { network_hidden: true, ..fit(room, Widths { network: 0., ..w }) };
     }
     if w.usage > 0. && whole + w.usage > room {
         return Fit { usage_hidden: true, ..fit(room, Widths { usage: 0., ..w }) };
@@ -636,6 +686,7 @@ mod tests {
         awake_left: 0.,
         usage: 0.,
         cores: 0.,
+        network: 0.,
         folder: 200.,
         folder_name: 120.,
         meeting: 150.,
@@ -666,6 +717,7 @@ mod tests {
                 usage_hidden: false,
                 limits: LimitsForm::Bars,
                 cores_hidden: false,
+                network_hidden: false,
                 awake_left_hidden: false
             }
         );
@@ -770,8 +822,11 @@ mod tests {
         let tab = m.tabs.iter().find(|t| Some(t.id) == m.tab_of(pane)).map(|t| t.space.clone());
         let session = Subject::Session { runner: "claude".into(), id: "s".into() };
         let holders = vec![(Holder::Pane(pane), 10), (Holder::Pane(9_999), 11), (Holder::Agent(session.clone()), 12)];
+        let spaces = |m: &Model, holders| {
+            m.holder_spaces(holders).into_iter().map(|root| (root.space, root.pid)).collect::<Vec<_>>()
+        };
         assert_eq!(
-            m.holder_spaces(holders),
+            spaces(&m, holders),
             vec![(tab.clone().expect("its tab"), 10), (Owner::of(&session), 12)],
             "a pane gone since is left out"
         );
@@ -779,7 +834,7 @@ mod tests {
         let tab = tab.expect("its tab");
         let space = m.spaces.iter_mut().find(|space| space.of == tab).expect("the tab's space");
         space.joined.push(7);
-        assert_eq!(m.holder_spaces(vec![(Holder::Agent(Subject::Task(7)), 13)]), vec![(tab, 13)]);
+        assert_eq!(spaces(&m, vec![(Holder::Agent(Subject::Task(7)), 13)]), vec![(tab, 13)]);
     }
 
     #[test]
@@ -810,6 +865,33 @@ mod tests {
         assert_eq!(fit(690., with), Fit::default(), "all whole");
         assert_eq!(fit(689., with), Fit { cores_hidden: true, ..Fit::default() });
         assert_eq!(fit(629., with), Fit { cores_hidden: true, usage_hidden: true, ..Fit::default() });
+    }
+
+    #[test]
+    fn the_network_goes_after_the_cores_dots_and_before_the_rest_of_the_load() {
+        let with = Widths { cores: 60., network: 90., usage: 100., ..WIDE };
+        assert_eq!(fit(780., with), Fit::default(), "all whole");
+        let cores = Fit { cores_hidden: true, ..Fit::default() };
+        assert_eq!(fit(779., with), cores);
+        assert_eq!(fit(719., with), Fit { network_hidden: true, ..cores });
+        assert_eq!(fit(629., with), Fit { network_hidden: true, usage_hidden: true, ..cores });
+    }
+
+    #[test]
+    fn the_network_is_said_both_ways_and_its_tasks_by_what_they_move() {
+        let usage = |down, up| Usage { network: Some((down, up)), ..Usage::default() };
+        assert_eq!(usage(1_240_000, 300_000).parts(), [("↓ 1.2 ↑ 0.3 MB/s".to_string(), Level::Calm)]);
+        assert_eq!(usage(0, 240_000_000).text(), "↓ 0.0 ↑ 240 MB/s");
+        let said = [0, 14_000, 994_999, 995_000, 9_940_000, 9_960_000].map(rate_text);
+        assert_eq!(said, ["0 KB/s", "10 KB/s", "990 KB/s", "1.0 MB/s", "9.9 MB/s", "10 MB/s"]);
+        let m = Model::default();
+        let session = |id: &str| Owner::of(&Subject::Session { runner: "claude".into(), id: id.into() });
+        let trees = [
+            (session("a"), vec![("claude".to_string(), 1_400_000), ("node".to_string(), 200_000)]),
+            (session("b"), vec![("claude".to_string(), MOVING - 1)]),
+        ];
+        let lines = m.moving_lines(&heaviest(&trees, MOVING));
+        assert!(lines.len() == 1 && lines[0].ends_with(" 1.6 MB/s · claude, node"), "an idle one is not: {lines:?}");
     }
 
     #[test]

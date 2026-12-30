@@ -1,6 +1,8 @@
 //! Tasks as an inbox: what needs the user first. See `docs/ai/1-initial-brainstorm/tasks-inbox.md`.
 //! Time comes in with the actions; nothing here reads a clock.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::later::{Later, Then};
@@ -171,6 +173,12 @@ pub struct TaskRow {
     pub glyph: Glyph,
     /// The worktree it works in, while its workspace's tasks work in more than one (`app-2`).
     pub worktree: Option<String>,
+    /// The machine it is on, in place of `worktree`; none: this Mac.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine: Option<String>,
+    /// Its heavy work runs slower, or at full speed by the user's push (`full_speed`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pace: Option<crate::full_speed::Pace>,
     /// The cards its conversation waits on, a line each under it: the first `PENDING_LINES`;
     /// `more` the rest. Kinds and counts: their words are the agent's, drawn only.
     pub pending: Vec<Pending>,
@@ -352,6 +360,8 @@ pub enum Moved {
     Snoozed,
     Held,
     Dismissed,
+    /// A task never started, dismissed (`Model::cancels`).
+    Cancelled,
     /// A done task taken off the list (its row's Clear).
     Cleared,
     /// Not a task's: a mark was taken off. The Marks section offers it back.
@@ -364,6 +374,7 @@ impl Moved {
             Moved::Snoozed => "Snoozed",
             Moved::Held => "On hold",
             Moved::Dismissed => "Dismissed",
+            Moved::Cancelled => "Cancelled",
             Moved::Cleared => "Cleared",
             Moved::MarkRemoved => "Mark removed",
         }
@@ -472,6 +483,10 @@ pub struct Task {
     /// Its agent's permission mode, the user's pick or what it went on to after one. `None`: the CLI's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
+    /// Its level on its worker, for itself alone: the user's pick at ↵, its job's to keep. Its file, which an agent
+    /// could write, has only that it asks (`stricter`).
+    #[serde(default, skip_serializing_if = "stricter::none", with = "stricter")]
+    pub access: Option<crate::workers::Access>,
     /// The worker it runs on (`workers` flag), the user's choice. `None`: this Mac.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine: Option<crate::workers::WorkerId>,
@@ -607,6 +622,13 @@ pub struct Task {
         deserialize_with = "crate::handoff::kept"
     )]
     pub handoff: Option<crate::handoff::Handoff>,
+    /// What sent it its words, oldest first: the dispatcher's runs, one agent handing it to the next.
+    /// Its file has their facts, a private one their words (`dispatch.rs`): they quote other tasks.
+    #[serde(default, skip_serializing, deserialize_with = "valid_each")]
+    pub runs: Vec<crate::dispatch::Run>,
+    /// The dispatcher's proposal that waits here for the user's Send. In its private file alone.
+    #[serde(skip)]
+    pub waits: Option<Box<crate::dispatch::Waits>>,
     /// Back from a worker with settings an agent here loads by itself: none starts but by the user's own act.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loads: bool,
@@ -614,6 +636,10 @@ pub struct Task {
     /// (`returning.rs`). Only its file has it (`file_json`).
     #[serde(default, skip_serializing)]
     pub said: Option<String>,
+    /// What it is asked besides its title, filed from another task's brief (`new_brief`): an agent's words,
+    /// the user's edits in them. Only its file has it (`file_json`).
+    #[serde(default, skip_serializing)]
+    pub brief: Option<String>,
     /// The folder of the user's notes it works in, having no other (`project_home`): its session goes on
     /// there. Only its file has it (`file_json`): the state gives no path of the notes.
     #[serde(default, skip_serializing)]
@@ -632,6 +658,9 @@ pub struct Task {
     /// new one's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_draft: Option<String>,
+    /// What the user named the routine or agent its agent writes (`box_name`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_name: Option<String>,
     /// A bug report saved for later: the user's start makes its new worktree of `repo` first
     /// (`Model::bug_saved_start`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -659,7 +688,7 @@ pub struct Task {
 pub(crate) const RENAMES_USERS: &str = "only the user renames a task";
 
 /// Why a client's `TaskNamed` is refused.
-pub(crate) const NAMES_SHELLS: &str = "only ottospace names a task";
+pub(crate) const NAMES_SHELLS: &str = "only Taloplex names a task";
 
 /// The longest title a row shows whole (`Task::needs_name`): a longer one is named.
 pub const NAME_FITS: usize = 26;
@@ -721,7 +750,8 @@ impl Task {
 
     /// The task's file: `for_file`, with its queued messages' words, which nothing else serialises.
     pub fn file_json(&self) -> serde_json::Value {
-        let mut value = serde_json::to_value(self.for_file()).unwrap_or_default();
+        let file = self.for_file();
+        let mut value = serde_json::to_value(&file).unwrap_or_default();
         if let Some(fields) = value.as_object_mut().filter(|_| !self.queued.is_empty()) {
             fields.insert("queued".into(), serde_json::to_value(&self.queued).unwrap_or_default());
         }
@@ -734,8 +764,14 @@ impl Task {
         if let Some((fields, handoff)) = value.as_object_mut().zip(self.handoff.as_ref()) {
             fields.insert("handoff".into(), serde_json::to_value(handoff).unwrap_or_default());
         }
+        if let Some(fields) = value.as_object_mut().filter(|_| !self.runs.is_empty()) {
+            fields.insert("runs".into(), serde_json::to_value(&file.runs).unwrap_or_default());
+        }
         if let Some((fields, said)) = value.as_object_mut().zip(self.said.as_ref()) {
             fields.insert("said".into(), said.as_str().into());
+        }
+        if let Some((fields, brief)) = value.as_object_mut().zip(self.brief.as_ref()) {
+            fields.insert("brief".into(), brief.as_str().into());
         }
         if let Some((fields, notes)) = value.as_object_mut().zip(self.notes.as_ref()) {
             fields.insert("notes".into(), notes.as_str().into());
@@ -757,6 +793,9 @@ impl Task {
             asks: false,
             call: None,
             asleep: None,
+            // Their words quote other tasks: in a private file (`dispatch::written`).
+            runs: self.runs.iter().map(crate::dispatch::Run::facts).collect(),
+            waits: None,
             ..self.clone()
         }
     }
@@ -770,6 +809,11 @@ impl Task {
     /// `dir`, else the folder of the notes its session was started in. Never for the state.
     pub fn works_in(&self) -> Option<&String> {
         self.dir().or(self.notes.as_ref())
+    }
+
+    /// The folder it works in, no repository's: e.g. the routines folder, for a routine's run.
+    pub fn own_folder(&self) -> Option<&String> {
+        self.folder.as_ref().or(self.notes.as_ref())
     }
 }
 
@@ -855,7 +899,7 @@ pub fn material_file(id: TaskId, file: &str) -> Option<(&str, u32)> {
     materials_dir(id, word).map(|_| (dir, number.parse().ok())).and_then(|(dir, n)| Some((dir, n?)))
 }
 
-fn default_priority() -> u8 {
+pub(crate) fn default_priority() -> u8 {
     3
 }
 
@@ -1007,7 +1051,7 @@ impl TryFrom<RawPasted> for Pasted {
     type Error = &'static str;
 
     fn try_from(raw: RawPasted) -> Result<Self, Self::Error> {
-        let pasted = Pasted::new(&raw.id, &raw.kind).ok_or("not an image name ottospace makes")?;
+        let pasted = Pasted::new(&raw.id, &raw.kind).ok_or("not an image name Taloplex makes")?;
         Ok(Pasted { comment: raw.comment, ..pasted })
     }
 }
@@ -1094,6 +1138,7 @@ fn texts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Queued
 #[derive(Debug, Default, Serialize)]
 pub struct Tasks {
     /// The tasks there are, as every list, count and space takes them: no member of a call.
+    /// By id, lowest first, as `members` is: `placed` relies on it.
     pub list: Vec<Task>,
     /// The agents of calls (`Task::member_of`): tasks by id alone, on no list. One id space with `list`.
     #[serde(skip)]
@@ -1105,14 +1150,22 @@ pub struct Tasks {
     next_id: TaskId,
 }
 
+/// Where task `id` is in `tasks`, which are by id: halved, not walked, as a step asks once a workspace.
+fn placed(tasks: &[Task], id: TaskId) -> Option<usize> {
+    tasks.binary_search_by_key(&id, |task| task.id).ok()
+}
+
 impl Tasks {
     /// Task `id`, a member of a call too.
     pub fn get(&self, id: TaskId) -> Option<&Task> {
-        self.all().find(|t| t.id == id)
+        placed(&self.list, id).map(|at| &self.list[at]).or_else(|| Some(&self.members[placed(&self.members, id)?]))
     }
 
     pub fn get_mut(&mut self, id: TaskId) -> Option<&mut Task> {
-        self.all_mut().find(|t| t.id == id)
+        match placed(&self.list, id) {
+            Some(at) => self.list.get_mut(at),
+            None => placed(&self.members, id).and_then(|at| self.members.get_mut(at)),
+        }
     }
 
     /// The list, then the members of calls: only for what would lose a member's work without
@@ -1128,7 +1181,7 @@ impl Tasks {
     /// A task there is and that is not dismissed: one a tab, a badge or the rail may stand for.
     /// Never a member.
     pub fn live(&self, id: TaskId) -> Option<&Task> {
-        self.list.iter().find(|task| task.id == id && !task.dismissed)
+        placed(&self.list, id).map(|at| &self.list[at]).filter(|task| !task.dismissed)
     }
 
     /// As `live`, a member of a live task too: its agent may run, its conversation be kept.
@@ -1251,6 +1304,7 @@ impl Tasks {
             persona: None,
             effort,
             permission: None,
+            access: None,
             machine: None,
             suggested: None,
             alias: None,
@@ -1287,15 +1341,19 @@ impl Tasks {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            draft_name: None,
             bug_saved: false,
             fresh: None,
             dispatched: false,
             verdict: None,
             report: None,
             handoff: None,
+            runs: Vec::new(),
+            waits: None,
             notes: None,
             loads: false,
             said: None,
+            brief: None,
             extra: Default::default(),
         });
         self.next_id
@@ -1310,6 +1368,7 @@ impl Tasks {
                 repo: host.repo.clone(),
                 line: host.line.clone(),
                 body: host.body.clone(),
+                brief: host.brief.clone(),
                 filed_by: host.filed_by,
                 images: host.images.clone(),
                 refs: host.refs.clone(),
@@ -1335,7 +1394,7 @@ impl Tasks {
         }
     }
 
-    /// The dispatcher's (an ask moved into it), not yet done: listed under Dispatcher.
+    /// The dispatcher's (an ask kept in it), not yet done: listed under Dispatcher.
     pub fn mark_dispatched(&mut self, id: TaskId) {
         if let Some(task) = self.get_mut(id) {
             task.dispatched = true;
@@ -1345,6 +1404,13 @@ impl Tasks {
     pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
         if let Some(task) = self.get_mut(id) {
             task.agent_draft = Some(name);
+        }
+    }
+
+    /// What the user named the routine or agent it writes.
+    pub fn set_draft_name(&mut self, id: TaskId, name: String) {
+        if let Some(task) = self.get_mut(id) {
+            task.draft_name = Some(name);
         }
     }
 
@@ -1486,9 +1552,16 @@ impl Tasks {
         }
     }
 
+    /// Its level on its worker: `None`, its runner's there.
+    pub fn set_access(&mut self, id: TaskId, access: Option<crate::workers::Access>) {
+        if let Some(task) = self.get_mut(id) {
+            task.access = access;
+        }
+    }
+
     /// Its agent's permission mode: `None`, the CLI's own.
     pub fn set_permission(&mut self, id: TaskId, permission: Option<crate::agents::Permission>) {
-        if let Some(task) = self.list.iter_mut().find(|t| t.id == id) {
+        if let Some(task) = self.get_mut(id) {
             task.permission = permission;
         }
     }
@@ -1496,6 +1569,10 @@ impl Tasks {
     /// The worker it runs on: `None`, this Mac.
     pub fn set_machine(&mut self, id: TaskId, machine: Option<crate::workers::WorkerId>) {
         if let Some(task) = self.get_mut(id) {
+            // More than its runner's was for the machine it was picked on.
+            if task.machine != machine {
+                task.access = task.access.filter(|access| *access == crate::workers::Access::Ask);
+            }
             task.machine = machine;
             // A job is its worker's: none here or on another.
             if task.job.as_ref().is_some_and(|j| Some(j.worker) != machine) {
@@ -1586,8 +1663,9 @@ impl Tasks {
     /// A task that became done since `before` (each task's state then) was finished at `now`;
     /// one that is no longer done is not finished. `now` 0 (no clock yet): not known.
     pub fn finished(&mut self, before: &[(TaskId, State)], now: u64) {
+        let before: HashMap<TaskId, State> = before.iter().copied().collect();
         for task in self.all_mut() {
-            let Some((_, was)) = before.iter().find(|(id, _)| *id == task.id) else { continue };
+            let Some(was) = before.get(&task.id) else { continue };
             match (*was == State::Done, task.state == State::Done) {
                 (false, true) => task.finished_at = Some(now).filter(|now| *now > 0),
                 (true, false) => task.finished_at = None,
@@ -1618,6 +1696,10 @@ impl Tasks {
             let needs_you = |state: State| state.group() == Some(Group::NeedsYou);
             if needs_you(state) && !needs_you(task.state) {
                 task.unsnooze();
+                // Cancelled, then back by a report, not the user's Undo: it no longer starts by itself.
+                if let Some(later) = task.later.as_mut().filter(|later| task.dismissed && later.then == Then::Start) {
+                    later.missed = true;
+                }
                 task.dismissed = false;
             }
             task.state = state;
@@ -1662,14 +1744,6 @@ impl Tasks {
         }
     }
 
-    /// A device's or the dispatcher's snooze taken back: woken only while it is still the one that
-    /// ends at `until`. No move of the user's, so their Undo stays theirs.
-    pub fn wake_unsaid(&mut self, id: TaskId, until: u64) {
-        if let Some(task) = self.get_mut(id).filter(|t| t.snoozed_until() == Some(until)) {
-            task.unsnooze();
-        }
-    }
-
     /// Pauses a task. Not one that is finished: there is nothing left to pause. Nor one on hold already.
     pub fn hold(&mut self, id: TaskId) {
         let open = |task: &&mut Task| !matches!(task.state, State::Done | State::Cleaned | State::Parked);
@@ -1688,6 +1762,12 @@ impl Tasks {
     /// There is a snooze, hold or dismiss that `undo` would take back.
     pub fn can_undo(&self) -> bool {
         self.undo.is_some()
+    }
+
+    /// The task `undo` would change.
+    pub fn undoes(&self) -> Option<TaskId> {
+        let (Undo::Snooze { id, .. } | Undo::Hold { id, .. } | Undo::Dismiss { id }) = self.undo.as_ref()?;
+        Some(*id)
     }
 
     /// Takes back the last snooze, hold or dismiss. One step only. The task it changed back.
@@ -1722,6 +1802,29 @@ impl Tasks {
                 task.unsnooze();
             }
         }
+    }
+}
+
+/// `Task::access` as its file has it: `ask`, or nothing. More would be an agent's to write; read back, *auto* asks and
+/// *full access* is its runner's level: never more than was picked.
+pub(crate) mod stricter {
+    use super::*;
+    use crate::workers::Access;
+
+    pub(crate) fn kept(access: Option<Access>) -> Option<Access> {
+        access.filter(|a| *a != Access::Full).map(|_| Access::Ask)
+    }
+
+    pub(crate) fn none(access: &Option<Access>) -> bool {
+        kept(*access).is_none()
+    }
+
+    pub(crate) fn serialize<S: serde::Serializer>(_: &Option<Access>, to: S) -> Result<S::Ok, S::Error> {
+        Access::Ask.serialize(to)
+    }
+
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Access>, D::Error> {
+        Ok(Option::<String>::deserialize(from)?.map(|_| Access::Ask))
     }
 }
 
@@ -1984,6 +2087,7 @@ mod tests {
             persona: None,
             effort: None,
             permission: None,
+            access: None,
             machine: None,
             suggested: None,
             alias: None,
@@ -2020,15 +2124,19 @@ mod tests {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            draft_name: None,
             bug_saved: false,
             fresh: None,
             dispatched: false,
             verdict: None,
             report: None,
             handoff: None,
+            runs: Vec::new(),
+            waits: None,
             notes: None,
             loads: false,
             said: None,
+            brief: None,
             extra: Default::default(),
         };
         let mut tasks = Tasks::default();

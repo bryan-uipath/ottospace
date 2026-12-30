@@ -1,0 +1,10 @@
+# An Undo's bar runs down over its 6 s, filmed (`--record --fps 60`): evenly, no steps.
+{"cmd":"key","keys":"cmd-t","as":"user"}
+{"settle":true}
+{"record":"start"}
+{"cmd":"key","keys":"cmd-ctrl-w","as":"user"}
+{"until":"notice_level","is":"info"}
+{"sleep_ms":2500}
+{"shot":"running"}
+{"sleep_ms":2500}
+{"record":"stop"}

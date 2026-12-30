@@ -18,7 +18,7 @@ pub fn runner_config(name: &str) -> bool {
 
 /// True if `path` is `cwd` or below it, part by part. A relative path is read from `cwd`; a `..`
 /// anywhere counts as outside.
-#[cfg(unix)]
+#[cfg(not(windows))]
 pub fn inside(cwd: &str, path: &str) -> bool {
     let parts = |path: &str| -> Vec<String> {
         path.split('/').filter(|part| !part.is_empty() && *part != ".").map(str::to_string).collect()
@@ -27,7 +27,7 @@ pub fn inside(cwd: &str, path: &str) -> bool {
     !path.iter().any(|part| part == "..") && path.starts_with(&parts(cwd))
 }
 
-/// As on unix, by Windows' own parse, ASCII compared without case (`C:\Work` is `c:/work`). Its
+/// As elsewhere, by Windows' own parse, ASCII compared without case (`C:\Work` is `c:/work`). Its
 /// prefix (a drive, a UNC share, a verbatim or device path) and root must be `cwd`'s, kind and all:
 /// `C:x`, `\x` (the drive's root) and `\\C:\x` (a share) are outside `C:\`. Fails closed, with no
 /// file read: a name Win32 would rewrite (`work.`, `work `, `...`, a device such as `NUL.txt`) is

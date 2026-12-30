@@ -1,0 +1,16 @@
+# A project's front matter: its icon, priority, due date and links, on its row and under it.
+{"cmd":"split","kind":"empty"}
+{"write":"home/notes/projects/offline-sync/index.md","text":"---\nicon: 🛰️\npriority: 1\ndue: 2026-12-01\nlinks:\n  - ../../resources/api-guides\n  - ../../resources/writing-style.md\n  - https://example.com/spec\n  - ~/code/not-there\n---\n# Offline sync\n\nEdits are kept while offline.\n"}
+{"write":"home/notes/projects/checkout-redesign/README.md","text":"---\nicon: 🛒\npriority: 2\ndue: 2027-06-15\n---\n# Checkout redesign\n"}
+{"write":"home/notes/projects/hiring-loop/README.md","text":"---\nicon: 🌱\n---\n# Hiring loop\n"}
+{"settle":300}
+{"cmd":"section","section":"projects"}
+{"until":"projects_bar.rows","len":11}
+{"settle":500}
+{"shot":"list"}
+{"click":"projects-row:0"}
+{"settle":800}
+{"shot":"links"}
+{"click":"project-link:3"}
+{"settle":800}
+{"shot":"opened"}

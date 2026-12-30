@@ -25,7 +25,7 @@ const REFRESH: Duration = Duration::from_secs(2);
 /// What the panel says of an app that exposes almost nothing.
 pub fn sparse_note(nodes: usize) -> String {
     format!(
-        "This app exposes {nodes} elements. Electron/Chromium apps build their full tree only when an assistive app asks; ottospace does not switch that on."
+        "This app exposes {nodes} elements. Electron/Chromium apps build their full tree only when an assistive app asks; Taloplex does not switch that on."
     )
 }
 
@@ -129,7 +129,7 @@ impl Workspace {
     /// live window covers ottospace).
     fn inspector_outline(&self) -> Option<Frame> {
         let inspector = self.model.inspector.as_ref()?;
-        let drawn = self.model.shown_panes().contains(&inspector.pane);
+        let drawn = self.model.drawn_panes().contains(&inspector.pane);
         if !drawn || self.model.live == Some(inspector.pane) {
             return None;
         }

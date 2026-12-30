@@ -1,9 +1,8 @@
-//! The plan's usage limits of a conversation's account (`usage_limits` flag), for the status bar:
+//! The plan's usage limits of a conversation's account, for the status bar:
 //! how full each window (5 hours, a week) is. A reading is its agent process's own: two tasks may
 //! run on two accounts. Design: `docs/ai/usage-limits/plan.md`.
 
 use crate::activity::Level;
-use crate::features::Feature;
 use crate::model::Model;
 use crate::talk::Subject;
 use crate::transcript::View;
@@ -18,7 +17,7 @@ pub const STALE_MS: u64 = 10 * 60_000;
 /// The most windows kept of an account: a worker may name any.
 pub const MAX_WINDOWS: usize = 4;
 /// Only ottospace's own clock asks an agent for its limits.
-pub const CLOCKS: &str = "only ottospace reads an agent's limits";
+pub const CLOCKS: &str = "only Taloplex reads an agent's limits";
 
 /// One window of the plan, e.g. 5 hours (`mins` 300), 38% used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,8 +173,7 @@ impl Model {
         let open = || self.talk.as_ref().filter(|talk| talk.open).map(|talk| &talk.task).filter(|s| front(s));
         let subject = focused.or_else(open)?;
         let live = self.chat(subject).is_some_and(|chat| chat.transcript.live && !chat.transcript.watched);
-        let native = live && self.talk_view(subject) == View::Native;
-        (self.features.on(Feature::UsageLimits) && native).then_some(subject)
+        (live && self.talk_view(subject) == View::Native).then_some(subject)
     }
 
     /// The worker `subject`'s agent runs on.
@@ -196,7 +194,7 @@ impl Model {
         let stale = at.is_some_and(|at| now.saturating_sub(at) >= STALE_MS);
         let worker = self.limits_worker(subject);
         let machine = worker.map(|w| w.name.clone());
-        let older = worker.is_some_and(|w| w.link == Link::Up && !w.limits);
+        let older = worker.is_some_and(crate::workers::Worker::older);
         Some(Shown { runner: self.runner_of(subject)?.spec().display, machine, older, bars, at, stale })
     }
 
@@ -213,7 +211,7 @@ impl Model {
         let subject = self.limits_asked_of();
         let limits = subject.and_then(|s| self.chat(s)).map(|chat| &chat.transcript.limits);
         let changed = subject != self.limits_seen.as_ref();
-        self.features.on(Feature::UsageLimits) && (changed || limits.is_some_and(|limits| limits.wanted(now, EVERY_MS)))
+        changed || limits.is_some_and(|limits| limits.wanted(now, EVERY_MS))
     }
 
     /// Marks the read asked for; whose it is, if one is due.

@@ -15,8 +15,12 @@ use crate::{PaneId, Tooltip, Workspace, ui};
 
 /// Done's green: never mistaken for Snooze.
 pub(crate) const DONE: theme::Token = theme::Token::Seal;
+/// The header's ⋯.
+pub(crate) const MORE_TIP: &str = "Rename, brief another agent, project, priority";
 /// Snooze's tooltip: what it does, and when the task is back.
 pub(crate) const SNOOZE_TIP: &str = "Keep working; back when it needs you, or at a time";
+/// Cancel's: a task never started.
+pub(crate) const CANCEL_TIP: &str = "Off the list, never started";
 /// Its label: ▾, it opens a menu of how long.
 pub(crate) const SNOOZE: &str = "Snooze ▾";
 /// A resume's time, local: `16:41`, or `Mon 16 Nov 16:41` past today (a weekly window's).
@@ -53,7 +57,7 @@ impl Workspace {
         Some(above.child(body.child(done).child(line).child(undo)).into_any_element())
     }
 
-    /// Snooze, then ✓ Done, at the header's right, as the core says for its agent now.
+    /// Snooze, or Cancel, then ✓ Done, at the header's right, as the core says for its agent now.
     pub(crate) fn finish_buttons(&self, subject: &Subject, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let (Some(buttons), Some(id)) = (self.model.finish(subject), subject.task()) else { return Vec::new() };
         let mut out = Vec::new();
@@ -61,11 +65,34 @@ impl Workspace {
             let snooze = self.talk_action("talk-snooze", SNOOZE, SNOOZE_TIP);
             out.push(snooze.on_click(cx.listener(move |this, _, window, cx| this.snooze(id, window, cx))));
         }
+        if buttons.cancel {
+            let cancel = self.talk_action("talk-cancel", "Cancel", CANCEL_TIP);
+            // As its row's.
+            let click = cx.listener(move |this, _, window, cx| this.click_row_button("task-dismiss", id, window, cx));
+            out.push(cancel.on_click(click));
+        }
         if buttons.done {
             let done =
                 self.talk_action_bare("talk-done", "✓ Done").tooltip(Self::done_tip(id, cx)).text_color(rgb(DONE));
-            out.push(done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx))));
+            // While the page loads, on the press: the page may take the header's place before the release.
+            out.push(if self.drawer.page.borrow().loading() {
+                done.on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.done(id, window, cx)
+                    }),
+                )
+            } else {
+                done.on_click(cx.listener(move |this, _, window, cx| this.done(id, window, cx)))
+            });
         }
+        let more = self.talk_action("talk-more", "⋯", MORE_TIP);
+        out.push(
+            more.on_click(
+                cx.listener(move |this, _, window, cx| this.open_row_menu(MenuOf::Task(id), false, window, cx)),
+            ),
+        );
         out
     }
 
@@ -129,6 +156,7 @@ impl Workspace {
         serde_json::json!({
             "done": buttons.is_some_and(|b| b.done),
             "snooze": buttons.is_some_and(|b| b.snooze),
+            "cancel": buttons.is_some_and(|b| b.cancel),
             "restart": self.model.restart_offered(subject),
             // Limited with no `account_switch`: the line says how to set it.
             "unset": self.model.restart_unset(subject),
@@ -141,6 +169,7 @@ impl Workspace {
             "rects": {
                 "done": rect("talk-done"),
                 "snooze": rect("talk-snooze"),
+                "cancel": rect("talk-cancel"),
                 "offer_restart": rect("offer-restart"),
                 "offer_resume": rect("offer-resume"),
                 "offer_resume_cancel": rect("offer-resume-cancel"),

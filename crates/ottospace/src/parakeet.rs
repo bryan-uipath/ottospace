@@ -62,9 +62,13 @@ fn loaded() -> Result<Arc<Parakeet>, String> {
     Ok(parakeet)
 }
 
-/// A recogniser of `rate` Hz mono samples. Waits on the load: off the main thread.
-pub(crate) fn recogniser(rate: f64, on: impl Fn(Heard) + Send + Sync + 'static) -> Result<whisper::Recogniser, String> {
-    whisper::Recogniser::with(loaded, rate, on, |parakeet| {
+/// A recogniser of `rate` Hz mono samples, of faint speech too (`whisper::speech_level`). Waits on the load: off the main thread.
+pub(crate) fn recogniser(
+    rate: f64,
+    faint: bool,
+    on: impl Fn(Heard) + Send + Sync + 'static,
+) -> Result<whisper::Recogniser, String> {
+    whisper::Recogniser::with(loaded, faint, rate, on, |parakeet| {
         Ok(Box::new(move |sound: &[f32]| {
             // A segment a sentence: a line cut mid-speech keeps its last for the rest of its words.
             let said = parakeet.decode(sound)?;
@@ -96,6 +100,53 @@ mod tests {
     #[test]
     #[ignore]
     fn parakeet_hears_a_said_sentence() {
-        whisper::tests::hears_a_said_sentence(files, |rate, on| recogniser(rate, on));
+        whisper::tests::hears_a_said_sentence(files, |rate, on| recogniser(rate, false, on));
+    }
+
+    /// "ls" as held and let go, loud and faint, in a quiet room and filling the whole hold, comes to the
+    /// prompt as `ls`. Run by hand, as `parakeet_hears_a_said_sentence`.
+    #[test]
+    #[ignore]
+    fn parakeet_hears_a_short_word_said_low() {
+        use ottospace_core::dictation::{Runs, typed_for};
+        let home = std::path::PathBuf::from(std::env::var_os("OTTOSPACE_HOME").expect("OTTOSPACE_HOME"));
+        model_files::download(&files()).expect("the model");
+        let hears = |sound: &[f32]| {
+            let (send, heard) = std::sync::mpsc::channel();
+            let ear = recogniser(48_000., true, move |line| drop(send.send(line))).expect("a recogniser");
+            sound.chunks(480).for_each(|buffer| ear.feed(buffer));
+            drop(ear);
+            let finals = heard.iter().filter_map(|line| match line {
+                Heard::Line { text, is_final: true, .. } => Some(text),
+                Heard::Failed(why) => panic!("{why}"),
+                _ => None,
+            });
+            finals.collect::<Vec<_>>().join(" ")
+        };
+        let room = |ms: usize| (0..ms * 48).map(|n| if n / 24 % 2 == 0 { 0.0006 } else { -0.0006 });
+        let (mut missed, mut silent) = (Vec::new(), 0);
+        for voice in ["Samantha", "Daniel", "Karen", "Fred", "Moira"] {
+            let said = whisper::tests::spoken(&home, voice, "ls");
+            let loud = |s: &f32| s.abs() > 0.01;
+            let word = &said[said.iter().position(loud).unwrap()..=said.iter().rposition(loud).unwrap()];
+            for gain in [1., 0.1, 0.05, 0.03, 0.02] {
+                let word = || word.iter().map(|s| s * gain);
+                let sounds = [
+                    ("a room", room(300).chain(word()).chain(room(150)).collect::<Vec<_>>()),
+                    ("alone", word().collect()),
+                ];
+                for (around, sound) in sounds {
+                    let heard = hears(&sound);
+                    let typed = typed_for(&heard, Runs::Shell, false);
+                    eprintln!("{voice:9} x{gain:<4} {around:6} heard {heard:?}, typed {typed:?}");
+                    silent += usize::from(heard.is_empty());
+                    if typed != "ls" {
+                        missed.push(format!("{voice} x{gain} {around}: {heard:?}"));
+                    }
+                }
+            }
+        }
+        // Synthetic voices, some mangled: most of 50, and never silence.
+        assert!(missed.len() <= 12 && silent == 0, "{missed:#?}");
     }
 }

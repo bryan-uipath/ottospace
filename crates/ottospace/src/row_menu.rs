@@ -2,9 +2,11 @@
 //! has none: a right click opens its menu at the pointer). What it offers, what a key does and
 //! when it closes are the core's (`ottospace_core::row_menu`).
 
-use gpui::{Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
+use gpui::{AnyElement, Context, MouseButton, MouseDownEvent, Window, div, prelude::*, px, rems, svg};
+use ottospace_core::city_layers::{Pick, REST, Rest};
 use ottospace_core::layout::Rect;
 use ottospace_core::list::ListRow;
+use ottospace_core::model::city::At;
 use ottospace_core::row_menu::{Item, MenuOf, crumb_key, menu_key};
 use ottospace_core::{Action, Origin, theme};
 
@@ -29,21 +31,37 @@ fn item_control(index: usize) -> String {
     format!("row-menu:{index}")
 }
 
+/// One the side rail's code view draws, in its own window.
+pub(crate) fn on_rail(row: &MenuOf) -> bool {
+    matches!(
+        row,
+        MenuOf::CityLayers(At::Rail)
+            | MenuOf::ReviewBase(At::Rail)
+            | MenuOf::ReviewStack(At::Rail, ..)
+            | MenuOf::ReviewOthers(At::Rail)
+    )
+}
+
 /// The control that opens a menu: its ….
 fn dots_control(row: &MenuOf) -> Option<String> {
     match row {
         MenuOf::Space(id) => Some(format!("space-menu:{id}")),
-        MenuOf::ReposAdd => Some("bar:add".into()),
+        MenuOf::ReposAdd | MenuOf::ProjectsAdd => Some("bar:add".into()),
         MenuOf::RailTools => Some("rail:more".into()),
         MenuOf::Model(_) => Some("talk:talk-model".into()),
         MenuOf::Effort(_) => Some("talk:talk-effort".into()),
         MenuOf::Start(_, pick) => Some(format!("talk:{}", pick.control())),
         MenuOf::Permission(_) => Some("talk:talk-mode".into()),
         MenuOf::Snooze(_) => Some("talk:talk-snooze".into()),
+        MenuOf::Task(_) | MenuOf::HeadProject(_) => Some("talk:talk-more".into()),
         MenuOf::RowSnooze(id) => Some(format!("task-snooze:{id}")),
         MenuOf::ChangesBase => Some("changes:base".into()),
+        MenuOf::ReviewBase(at) => Some(crate::stack_strip::control(*at, "base")),
+        MenuOf::ReviewStack(at, from, to) => Some(crate::stack_strip::control(*at, &format!("fold:{from}:{to}"))),
+        MenuOf::ReviewOthers(at) => Some(crate::stack_strip::control(*at, "others")),
         MenuOf::ChangesPr => Some("changes:pr".into()),
         MenuOf::Awake => Some("status:awake".into()),
+        MenuOf::CallMode => Some("status:call".into()),
         MenuOf::CityLayers(at) => Some(format!("city:layers:{}", crate::city::place_id(*at))),
         MenuOf::Notices => Some("status:notices".into()),
         MenuOf::DesktopApps | MenuOf::DesktopApp(_) => Some("status:apps".into()),
@@ -75,8 +93,19 @@ impl Workspace {
                 return Some(format!("machine-more:{at}"));
             }
             MenuOf::Host(id) => {
-                let at = self.model.hosts.all().position(|h| h.id == *id)?;
+                let at = self.model.host_rows().iter().position(|h| h == id)?;
                 return Some(format!("host-more:{at}"));
+            }
+            MenuOf::Row(ListRow::Applet(id)) => {
+                let at = self.model.applets.listed.iter().position(|app| app.id == *id)?;
+                return Some(format!("applet-menu:{at}"));
+            }
+            MenuOf::Row(row @ (ListRow::ProjectEntry(_) | ListRow::ProjectFile(_))) => {
+                let listed = self.model.list_rows().iter().position(|r| r == row)?;
+                return Some(format!("projects-menu:{listed}"));
+            }
+            MenuOf::ProjectPriority(path) => {
+                return self.menu_control(&MenuOf::Row(ListRow::ProjectEntry(path.clone())));
             }
             _ => {}
         }
@@ -93,6 +122,12 @@ impl Workspace {
 
     /// Where a right click opened `row`'s menu, when its … is not drawn: the item itself.
     fn clicked_control(&self, row: &MenuOf) -> Option<String> {
+        if let MenuOf::Row(row) = row {
+            return self.note_control(row);
+        }
+        if let MenuOf::ProjectPriority(path) = row {
+            return self.note_control(&ListRow::ProjectEntry(path.clone()));
+        }
         let MenuOf::Space(id) = row else { return None };
         let of = ottospace_core::model::Owner::Workbook { id: *id };
         let place = self.model.shown_spaces().iter().position(|space| space.of == of)?;
@@ -106,7 +141,7 @@ impl Workspace {
                 self.chat_page_footed(subject)
             }
             MenuOf::Start(id, _) => self.chat_page_footed(&ottospace_core::talk::Subject::Task(*id)),
-            _ => false,
+            _ => on_rail(row),
         }
     }
 
@@ -115,6 +150,10 @@ impl Workspace {
         // A link's: where it was right-clicked; it has no control of its own.
         if let (MenuOf::Link(..), Some(at)) = (row, self.row_menu_at) {
             return Some(Rect { x: f32::from(at.x), y: f32::from(at.y), w: 0., h: 0. });
+        }
+        // In a window of its own, whose controls the main one's frame clears: its page places the menu.
+        if on_rail(row) {
+            return Some(Rect { x: 0., y: 0., w: 0., h: 0. });
         }
         let control = |name: Option<String>| self.controls.bounds(&name?);
         let at = control(self.menu_control(row));
@@ -195,7 +234,7 @@ impl Workspace {
                 // An undo it offers counts its seconds from now.
                 self.tick_now();
                 // A routine's Open file: its viewer, as its ≡ opened it (the shell knows the notes' path).
-                // A run's Discuss: its task (the shell knows the reports' and notes' paths).
+                // A run's or an app's Discuss: its task (the shell knows the reports' and notes' paths).
                 let routine = self.model.row_menu().and_then(|(menu, items)| {
                     match (&menu.row, items.get(index.or(menu.selected)?)) {
                         (MenuOf::Row(ListRow::Routine(name)), Some(Item::RoutineFile)) => {
@@ -204,9 +243,14 @@ impl Workspace {
                         (MenuOf::Row(ListRow::RoutineRun(task)), Some(Item::Discuss)) => {
                             crate::routines::discuss(&self.model, *task)
                         }
+                        (MenuOf::Row(ListRow::Applet(id)), Some(Item::Discuss)) => self.applet_discuss(id),
                         _ => None,
                     }
                 });
+                // A machine's New task…, as its button.
+                if self.input == Origin::User && matches!(stood, Some(Action::MachineNewTask { .. })) {
+                    self.read_for_box(cx);
+                }
                 self.row_menu_act(Action::RowMenuChoose { index }, window, cx);
                 if let Some(act) = routine {
                     self.dispatch(act, self.input, window, cx);
@@ -247,6 +291,11 @@ impl Workspace {
         }
         // Held past the menu's end, the key is not for what was under it.
         self.row_menu_spent = self.model.row_menu().is_none();
+        // From a moved pane's window the choice is still to be carried out.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.row_menu_spent = ws.model.row_menu().is_none()));
+        }
         true
     }
 
@@ -407,9 +456,8 @@ impl Workspace {
                 .child(self.controls.mark(item_control(index)))
                 .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)))
         });
-        // The keys' item in view, as it changes; a wheel's scroll stays meanwhile.
-        if full > height && SELECTED.replace(menu.selected) != menu.selected {
-            self.bars.scroll_to_item("row-menu", menu.selected.unwrap_or_default());
+        if full > height {
+            self.menu_follow("row-menu", menu.selected);
         }
         let list =
             div().id("row-menu-rows").flex().flex_col().max_h(px(height - 10.)).overflow_y_scroll().children(rows);
@@ -420,6 +468,46 @@ impl Workspace {
         // What is under the list gets no hover and no click through it.
         let panel = dialog::floating(width).absolute().left(px(left)).top(px(top)).p_1().text_sm().occlude();
         Some(panel.child(self.bars.rounded("row-menu", list, fade)))
+    }
+
+    /// The keys' item of the open menu in view in its list `area`, as it changes; a wheel's scroll stays meanwhile.
+    pub(crate) fn menu_follow(&self, area: &str, selected: Option<usize>) {
+        if SELECTED.replace(selected) != selected {
+            self.bars.scroll_to_item(area, selected.unwrap_or_default());
+        }
+    }
+
+    /// The side rail's city's layers, over its own page above their button, `off` from its right; a press
+    /// beside them closes them.
+    pub(crate) fn rail_layers_view(&self, off: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (menu, _) = self.model.row_menu().filter(|(menu, _)| menu.row == MenuOf::CityLayers(At::Rail))?;
+        let layers = self.model.city_layers;
+        let rows = layers.picks().enumerate().map(|(index, pick)| {
+            // How the rest looks: its four under one heading.
+            let heading = (pick == Pick::Rest(Rest::Solid)).then(|| {
+                let line = div().mt_1().pt_1().border_t_1().border_color(rgb(theme::BORDER));
+                line.px_2().text_xs().text_color(rgb(theme::MUTED)).child(REST)
+            });
+            // A check's room on every row: the names line up.
+            let check = div().flex_none().w(px(18.)).children(layers.has(pick).then_some("✓"));
+            let row = div().id(("rail-layer", index)).relative().h(px(ITEM)).px_2().flex().items_center().rounded_sm();
+            let row = row
+                .cursor_pointer()
+                .when(menu.selected == Some(index), |d| d.bg(rgb(theme::SELECTED)))
+                .hover(|s| s.bg(rgb(theme::SELECTED)))
+                .child(check)
+                .child(pick.name())
+                .child(self.controls.mark(item_control(index)))
+                .on_click(cx.listener(move |this, _, window, cx| this.row_menu_choose(Some(index), window, cx)));
+            div().children(heading).child(row)
+        });
+        let list = dialog::floating(WIDTH).absolute().right(px(off)).bottom(px(42.)).p_1().text_sm().occlude();
+        let list = list.children(rows);
+        let close = cx.listener(|this: &mut Self, _: &MouseDownEvent, window, cx| {
+            this.row_menu_act(Action::RowMenuClose, window, cx);
+        });
+        let around = div().id("rail-layers").absolute().inset_0().occlude().on_any_mouse_down(close);
+        Some(around.child(list).into_any_element())
     }
 
     /// The open menu as the state shows it: its row, the item the keys are on (null: none), and
@@ -481,6 +569,7 @@ impl Workspace {
                 | ottospace_core::row_menu::Item::Start(..)
                 | ottospace_core::row_menu::Item::Persona(_)
                 | ottospace_core::row_menu::Item::MoveTo(_)
+                | ottospace_core::row_menu::Item::StartOn(_)
                 | ottospace_core::row_menu::Item::DesktopApp(_)
                 | ottospace_core::row_menu::Item::Grant(_)
                 | ottospace_core::row_menu::Item::Front(_) => self.model.menu_label(*item),

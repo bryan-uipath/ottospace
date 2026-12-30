@@ -12,11 +12,24 @@ note") and its "Decided" note.
   headings Active, Quiet and Areas. The plan from here: [beyond-repos/plan.md](beyond-repos/plan.md).
 - A Projects section on the left rail, like Repos. Its notes are read once at the start, then while it, the
   new-task box, the focus editor or Tasks needs the names (since 2026-12-24).
-- Order: projects the user dragged come first, in that order; the rest by most recently used. No
-  switch between the two.
+- Order: projects the user dragged come first, in that order, with a pin (Unpin in the row's menu);
+  the rest by title, so a click moves no row (since 2026-12-26; by most recently used before).
 - ottospace may read the notes. The user's own typed words may later be written into them;
-  agent-written text never: it lives in ottospace's own folder and links to the note.
-- No MCP server: agents reach projects through the control socket, read-only.
+  agent-written text only in a folder `ai` (since 2026-12-25:
+  [Yours and the agents'](beyond-repos/plan.md#yours-and-the-agents)).
+- **Since (2026-12-25)**: ottospace makes a project's or area's folder and its `README.md`, when the user names one
+  (New project, New area). Only the title they typed is in it.
+- **Since (2026-12-25)**: a folder unfolds to its files and folders, by name (not a "Note" row); a lone file with no
+  open task opens on click. Resources are listed, folded. What a folder holds is read only while it is unfolded.
+- **Since (2026-12-25)**: Archive moves a row's file or folder into the notes' `archives`, at the same place, with Undo;
+  Delete… moves it to the Trash after a question. The user alone; never one with unsaved text or a running task.
+- **Since (2026-12-25)**: a note's front matter gives its project an `icon`, `priority`, `due` and `links`
+  (`ottospace-core::note_front`). Priority, then due date, orders those not placed; one with either is active.
+- **Since (2026-12-26)**: a project's + picks its first linked repository or worktree in Repos as the place.
+- **Since (2026-12-27)**: a row's menu sets its icon, priority, due date and links: that key's lines alone.
+- **Since (2026-12-27)**: a to-do list over them, the checkboxes of one note (`ottospace-core::todo`, `todo_note`): shown, ticked, added.
+  Agents: `projects` (names, dates, note paths), and `todos` with `agents_todos`: open items read, one suggested, the user adds it.
+  Carrying a dated note's open ones over to the next is not built.
 
 ## Assumptions (made here, not by the owner)
 
@@ -26,20 +39,20 @@ note") and its "Decided" note.
   most recently changed `.md`. A lone `.md` is its own note. A folder with none has no note.
 - **Its title.** The note's first ATX heading (`#` to `######`), past a front matter block and
   outside fenced code; else the name, without `.md`. Control characters dropped, 120 characters at
-  most. No front matter key is read yet.
+  most.
 - **Recently used.** The latest of: the folder's own time (an entry added, removed or renamed;
   most editors save by renaming), any note's in it, and the last time ottospace opened it.
-- **Opening** (slice 2; since 2026-12-24 from the Note row of an unfolded project): the note in
+- **Opening** (slice 2; since 2026-12-25 a file's own row): the note in
   a file viewer pane, read-only, beside the focused pane (⇧: below), as ⌘-click on a path opens
-  one. A project with no note opens nothing; its row says "no note". Its viewer pane has the
+  one. Its viewer pane has the
   note's path in the state, as any viewer's does, so only the user opens one
   (`projects::USERS_ALONE`); a drag's state never names its path.
-- **Placing** (slice 2): a drag lands among the placed rows or just after them (the line); a
-  placed row dragged below stays placed, last ("Back to recent" is open). Kept with the open
+- **Placing** (slice 2): a drag lands among the placed rows or just after them; a
+  placed row dragged below stays placed, last (its menu's Unpin takes it out). Kept with the open
   times in `~/.ottospace/projects.json` (`{version, placed, used}`, at most 1000 times), never
   in the notes; a test run with no folder of its own keeps none.
 - **Limits.** At most 500 projects, of the first 2000 entries; 200 entries looked at in a folder;
-  a note over 256 KB is titled by its name. Read with `O_NOFOLLOW | O_NONBLOCK` (no link, no pipe).
+  the first 256 KB of a note. Read with `O_NOFOLLOW | O_NONBLOCK` (no link, no pipe).
 - **When read.** Once at the start, so a task that starts is told of its project; then while its names
   show: on opening, then every 10 s, on a thread of its own. The setting is read live: another `notes_dir` is listed at once.
 - **What the socket sees.** Every reply carries the state, so titles and paths are not in it, as
@@ -50,7 +63,7 @@ note") and its "Decided" note.
 
 `ottospace-core::projects`: `Project { path, title, note, modified }` and `Projects { on, listed,
 placed }`. `ordered()` is the rule: each placed path that is listed, in `placed` order; then the
-rest by `modified` (newest first), title, path. `title_of`, `note_of` and `due` are pure and
+rest by priority, due date, title, path. `title_of`, `note_of` and `due` are pure and
 tested; the shell's `projects.rs` only lists the folder and reads notes.
 
 `Action::SetProjects { on, listed, areas, ideas }` (the shell's): whether there is a notes folder, and a read. With `on`
@@ -73,10 +86,9 @@ a build without it.
 1. **The list** (this): flag, setting, model and order rule, the rail cell and the list (title,
    last change), the folder read in the shell. e2e on a made-up folder; a shots scenario.
 2. **Drag and open.** Drag a row to place it (the reorder the Workspaces and Repos rows use; Esc
-   puts it back); placed paths kept in `~/.ottospace/projects.json`, never in the notes. A thin
-   line between placed and the rest. Opening a project (click, ↵): its note in a file viewer pane,
+   puts it back); placed paths kept in `~/.ottospace/projects.json`, never in the notes. Opening a project (click, ↵): its note in a file viewer pane,
    read-only, as ⌘-click on a path opens one; a project with no note opens nothing and says so on
-   its row. Opening counts as use for the order.
+   its row. Opening counts as use for the row's age, not the order.
 3. **Repositories.** Link a listed repository to a project, from either side (a project's ⋯ ›
    Link repository…; a Repos row's menu › Link to project…). Kept in `projects.json` with the
    order, keyed by the project's path; shown on both rows (the repo's name under the project, the
@@ -102,9 +114,6 @@ From the canvas (C3), what can be shown with no bookkeeping:
 
 ## Open questions
 
-- **"Back to recent"** in a row's menu (unplace a dragged project): left out until decided.
-  Recommendation: add it in slice 2 as the menu's only item; dragging a row below the line does
-  the same.
 - **A read-only `projects` request** giving titles and note paths to agents (as `calendar` gives
   meeting titles), labelled untrusted data. Recommendation: yes in slice 3, once links exist.
 - **Front matter** (`status`, `repos`): read it when present, as C2.2 suggests? Recommendation: not

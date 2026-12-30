@@ -1,0 +1,46 @@
+#!/bin/sh
+# A stand-in for gh: logged in; the stack's pull requests, each at its branch's commit, another's.
+# Its threads are the lines of `threads-<number>` beside it: id|side|line|its text in the diff|who|words. A review sent to it is kept beside it, a request a line (`posted`).
+# As GitHub in a busy repository: asked for 100 with their checks, it gives up.
+case "$*" in *"--limit 100 "*statusCheckRollup*) echo 'HTTP 504: 504 Gateway Timeout' >&2; exit 1 ;; esac
+[ "$1" = auth ] && exit 0
+here=$(dirname "$0")
+head() { cat "$here/head-$1"; }
+pr() {
+  git rev-parse "$3" > "$here/head-$1"
+  printf '%s{"number":%s,"title":"%s","headRefName":"%s","baseRefName":"%s","headRefOid":"%s","isDraft":false,' \
+    "$5" "$1" "$2" "$3" "$4" "$(head "$1")"
+  printf '"headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,'
+  # Its checks: passing, failing, running.
+  case "$1" in 683) run='"COMPLETED","conclusion":"SUCCESS"' ;; 684) run='"COMPLETED","conclusion":"FAILURE"' ;; *) run='"IN_PROGRESS"' ;; esac
+  printf '"statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":%s}],' "$run"
+  printf '"url":"https://github.com/o/notes/pull/%s"}' "$1"
+}
+case "$*" in
+  *--input*)
+    asked=$(cat); printf '%s\n' "$asked" >> "$here/posted"
+    case "$asked" in
+      *submitPullRequestReview*) echo '{"data":{"submitPullRequestReview":{"pullRequestReview":{"state":"COMMENTED"}}}}' ;;
+      *addPullRequestReview*) echo '{"data":{"addPullRequestReview":{"pullRequestReview":{"id":"R","comments":{"totalCount":1}}}}}' ;;
+      *states:PENDING*)
+        printf '%s' "$asked" | sed 's/.*"number":\([0-9]*\).*/\1/' > "$here/going"
+        printf '{"data":{"repository":{"pullRequest":{"id":"P","headRefOid":"%s","reviews":{"nodes":[]}}}}}\n' "$(head "$(cat "$here/going")")" ;;
+      *) printf '{"data":{"node":{"state":"PENDING","pullRequest":{"headRefOid":"%s"}}}}\n' "$(head "$(cat "$here/going")")" ;;
+    esac
+    exit 0 ;;
+  *graphql*)
+    number=$(printf '%s' "$*" | sed 's/.*number=\([0-9]*\).*/\1/')
+    nodes=
+    if [ -e "$here/threads-$number" ]; then
+      while IFS='|' read -r id side line text who words; do
+        nodes="$nodes${nodes:+,}$(printf '{"id":"%s","isResolved":false,"viewerCanResolve":true,"viewerCanUnresolve":true,"isOutdated":false,"path":"src/store.rs","line":%s,"startLine":null,"diffSide":"%s","startDiffSide":null,"on":{"nodes":[{"diffHunk":"@@ -1 +1 @@\\n%s"}]},"comments":{"totalCount":1,"nodes":[{"author":{"login":"%s"},"body":"%s","state":"SUBMITTED"}]}}' "$id" "$line" "$side" "$text" "$who" "$words")"
+      done < "$here/threads-$number"
+    fi
+    printf '{"data":{"repository":{"pullRequest":{"headRefOid":"%s","viewerDidAuthor":false,"title":"store: next is pub","body":"A store can be made with `new`, its next number for all to read.\\n\\n- `Store::new` starts at 1\\n- `next` is public\\n\\nMade up.","reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s]}}}}}\n' "$(head "$number")" "$nodes"
+    exit 0 ;;
+esac
+printf '['
+pr 683 "store: a made-up store" store main
+pr 684 "store: next is pub" store-new store ,
+pr 685 "store: take" feature-store-take store-new ,
+printf ']'

@@ -37,11 +37,15 @@ actions!(
         WebToolsBelow,
         ReviewChanges,
         ShowChanges,
+        ShowCode,
+        MovePane,
         CopyState,
         CitySpin,
+        CompareSpeech,
         TypingTime,
         OpenSettings,
         EditSettings,
+        ConfigTs,
         OpenFolder,
         AxInspector,
         InspectorFilter,
@@ -103,10 +107,16 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::WebToolsBelow => Box::new(WebToolsBelow),
         Command::ReviewChanges => Box::new(ReviewChanges),
         Command::ShowChanges => Box::new(ShowChanges),
+        Command::ShowCode => Box::new(ShowCode),
+        Command::MovePane => Box::new(MovePane),
         Command::ZoomOut => Box::new(crate::zoom::ZoomToggle),
         Command::NewTask => Box::new(NewTask),
         Command::QuickNote => Box::new(QuickNote),
         Command::NewIdea => Box::new(NewIdea),
+        Command::NewIdeaBelow => Box::new(NewIdeaBelow),
+        Command::NewIdeaWorkspace => Box::new(NewIdeaWorkspace),
+        Command::NewProject => Box::new(NewProject),
+        Command::NewTodo => Box::new(NewTodo),
         Command::NextNeedsYou => Box::new(NextTask),
         Command::WeekFocus => Box::new(crate::week_focus::WeekFocus),
         Command::CapturePane => Box::new(CapturePane),
@@ -132,6 +142,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::SneakMode => Box::new(SneakMode),
         Command::VisualMode => Box::new(VisualMode),
         Command::FillDisplay => Box::new(FillDisplay),
+        Command::Zen => Box::new(crate::Zen),
         Command::ShowKeys => Box::new(ShowKeys),
         Command::ResetKeyCounts => Box::new(ResetKeyCounts),
         Command::AxOverlay => Box::new(AxOverlay),
@@ -140,6 +151,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::InspectorRefresh => Box::new(InspectorRefresh),
         Command::CopyState => Box::new(CopyState),
         Command::CitySpin => Box::new(CitySpin),
+        Command::CompareSpeech => Box::new(CompareSpeech),
         Command::TypingTime => Box::new(TypingTime),
         Command::CalendarBack => Box::new(CalendarBack),
         Command::CalendarForward => Box::new(CalendarForward),
@@ -157,6 +169,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::OpenFolder => Box::new(OpenFolder),
         Command::BringBack => Box::new(BringBack),
         Command::EditSettings => Box::new(EditSettings),
+        Command::ConfigTs => Box::new(ConfigTs),
         Command::About => Box::new(About),
         Command::Hide => Box::new(Hide),
         Command::Quit => Box::new(Quit),
@@ -218,6 +231,7 @@ impl Workspace {
                 this.copy_text(state, None, ottospace_core::clip::Verb::Copied, cx);
             }))
             .on_action(cx.listener(|this, _: &CitySpin, window, cx| this.city_spin_start(this.input, window, cx)))
+            .on_action(cx.listener(|this, _: &CompareSpeech, window, cx| this.speech_compare_open(window, cx)))
             .on_action(cx.listener(|this, _: &PauseRoutines, window, cx| this.routines_pause(window, cx)))
             .on_action(cx.listener(|this, _: &ShowNotices, window, cx| this.show_notices(true, window, cx)))
             .on_action(cx.listener(|this, _: &DrawCurtain, window, cx| {
@@ -244,6 +258,14 @@ impl Workspace {
                 this.dispatch(Action::PaletteThemes, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &EditSettings, window, cx| this.edit_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &ConfigTs, window, cx| {
+                if !this.model.features.on(ottospace_core::features::Feature::ConfigTs) {
+                    this.error = Some("config.ts is behind a flag: turn on Your own commands in Features…".into());
+                    return cx.notify();
+                }
+                let toggle = ottospace_core::model::config_ts::Step::Toggle;
+                this.dispatch(Action::ConfigTs(toggle), this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ResetKeyCounts, window, cx| this.reset_key_use(window, cx)))
             .on_action(cx.listener(|this, _: &RecheckModels, window, cx| {
                 this.dispatch(Action::RecheckModels { told: true }, this.input, window, cx);
@@ -637,7 +659,7 @@ fn place_mark(place: &PlaceRow) -> gpui::AnyElement {
 }
 
 /// `text` on one line, cut to its room, its chars at `hits` bold (and in `colour`).
-fn lit_text(text: &str, hits: &[usize], colour: Option<theme::Token>) -> gpui::Div {
+pub(crate) fn lit_text(text: &str, hits: &[usize], colour: Option<theme::Token>) -> gpui::Div {
     // Drawn bold, the unlit runs set back to normal: `cut_text`'s room measures it bold, never short.
     let style = HighlightStyle {
         font_weight: Some(FontWeight::BOLD),
@@ -808,7 +830,7 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
 
 /// Opens the user's folder, or a file in it, as Finder would. A test run that named no folder has none.
 fn open_in_user_folder(file: Option<&str>) -> Result<(), String> {
-    let Some(home) = config::get().home.as_ref() else { return Err("no ottospace folder in this run".into()) };
+    let Some(home) = config::get().home.as_ref() else { return Err("no Taloplex folder in this run".into()) };
     let path = file.map_or_else(|| home.clone(), |file| home.join(file));
     if !path.exists() {
         return Err(format!("{} does not exist yet", path.display()));

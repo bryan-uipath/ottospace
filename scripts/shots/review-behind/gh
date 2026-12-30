@@ -1,0 +1,16 @@
+#!/bin/sh
+# A stand-in for gh: logged in; the stack, #684 with a commit pushed since #685 left it.
+[ "$1" = auth ] && exit 0
+pr() {
+  printf '%s{"number":%s,"title":"%s","headRefName":"%s","baseRefName":"%s","headRefOid":"%s","isDraft":false,' \
+    "$5" "$1" "$2" "$3" "$4" "$(git rev-parse "${6:-$3}")"
+  printf '"headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,'
+  printf '"url":"https://github.com/o/notes/pull/%s"}' "$1"
+}
+more=$(GIT_AUTHOR_DATE='1700000000 +0000' GIT_COMMITTER_DATE='1700000000 +0000' git -c user.name=t -c user.email=t@t commit-tree 'store-new^{tree}' -p store-new -m more)
+git update-ref refs/heads/store-more "$more"
+printf '['
+pr 683 "store: a made-up store" store main
+pr 684 "store: next is pub" store-new store , store-more
+pr 685 "store: take" feature-store-take store-new ,
+printf ']'

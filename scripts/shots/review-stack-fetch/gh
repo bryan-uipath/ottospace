@@ -1,0 +1,23 @@
+#!/bin/sh
+# A stand-in for gh: logged in; the stack's pull requests. The top one's commit only in `far`, which git reads for origin.
+root=$(cd "$(dirname "$0")" && pwd)
+if [ ! -d "$root/far" ]; then
+  cd "$root/repos/notes" || exit 1
+  git clone -q --bare . "$root/far"
+  git config "url.$root/far.insteadOf" git@github.com:o/notes.git
+  git branch -q -D store-docs
+  git reflog expire --expire=now --all
+  git gc -q --prune=now
+fi
+[ "$1" = auth ] && exit 0
+pr() {
+  printf '%s{"number":%s,"title":"%s","headRefName":"%s","baseRefName":"%s","headRefOid":"%s","isDraft":false,' \
+    "$5" "$1" "$2" "$3" "$4" "$(git -C "$root/far" rev-parse "$3")"
+  printf '"headRepository":{"name":"notes"},"headRepositoryOwner":{"login":"o"},"isCrossRepository":false,'
+  printf '"url":"https://github.com/o/notes/pull/%s"}' "$1"
+}
+printf '['
+pr 683 "store: a made-up store" store main
+pr 684 "store: next is pub" store-next store ,
+pr 685 "docs: the store" store-docs store-next ,
+printf ']'

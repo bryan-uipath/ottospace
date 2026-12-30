@@ -656,7 +656,7 @@ fn the_feed_link_is_refused_without_being_named() {
 
 #[test]
 fn curls_config_holds_the_link_and_the_limits_and_follows_no_redirect() {
-    let config = curl_config("https://calendar.example.com/private-abc/basic.ics", None).unwrap();
+    let config = curl_config("https://calendar.example.com/private-abc/basic.ics", &[]).unwrap();
     for line in ["proto = \"=https\"", "max-redirs = 0", "globoff", "fail", "max-time = 30", "connect-timeout = 10"] {
         assert!(config.lines().any(|l| l == line), "{line}: {config}");
     }
@@ -664,15 +664,16 @@ fn curls_config_holds_the_link_and_the_limits_and_follows_no_redirect() {
         assert!(!config.contains(never), "{never}: {config}");
     }
     assert!(config.contains("write-out = \"%{stderr}%{http_code}\""));
-    // Pinned to the address that was checked.
-    let ip = Some("93.184.215.14".parse().unwrap());
-    let pinned = curl_config("https://calendar.example.com:8443/a.ics", ip).unwrap();
+    // Pinned to every address that was checked: with IPv6 broken, curl still has IPv4 to try.
+    let (v4, v6) = ("93.184.215.14".parse().unwrap(), "2606:2800:21f:cb07::1".parse().unwrap());
+    let pinned = curl_config("https://calendar.example.com:8443/a.ics", &[v4]).unwrap();
     assert!(pinned.contains("resolve = \"calendar.example.com:8443:93.184.215.14\"\n"), "{pinned}");
-    let v6 = curl_config("https://calendar.example.com/a.ics", Some("2606:2800:21f:cb07::1".parse().unwrap())).unwrap();
-    assert!(v6.contains("resolve = \"calendar.example.com:443:[2606:2800:21f:cb07::1]\"\n"), "{v6}");
+    let both = curl_config("https://calendar.example.com/a.ics", &[v6, v4]).unwrap();
+    let line = "resolve = \"calendar.example.com:443:[2606:2800:21f:cb07::1],93.184.215.14\"\n";
+    assert!(both.contains(line), "{both}");
     assert!(config.contains("max-filesize = 5242880"));
     assert!(config.ends_with("url = \"https://calendar.example.com/private-abc/basic.ics\"\n"));
-    assert_eq!(curl_config("https://calendar.example.com/a\"\nupload-file = /etc/passwd", None), None);
+    assert_eq!(curl_config("https://calendar.example.com/a\"\nupload-file = /etc/passwd", &[]), None);
 }
 
 /// Every refused range: its first and last address are refused, the neighbours outside are not.
@@ -715,10 +716,10 @@ fn every_refused_range_and_its_neighbours() {
     }
     // Every address a host resolved to must pass: one that does not refuses the fetch.
     let ip = |s: &str| -> IpAddr { s.parse().unwrap() };
-    assert_eq!(pin_address(&[ip("93.184.215.14"), ip("8.8.8.8")]), Some(ip("93.184.215.14")));
-    assert_eq!(pin_address(&[ip("93.184.215.14"), ip("10.0.0.1")]), None);
-    assert_eq!(pin_address(&[ip("127.0.0.1"), ip("93.184.215.14")]), None);
-    assert_eq!(pin_address(&[]), None);
+    assert!(may_pin(&[ip("93.184.215.14"), ip("8.8.8.8")]));
+    assert!(!may_pin(&[ip("93.184.215.14"), ip("10.0.0.1")]));
+    assert!(!may_pin(&[ip("127.0.0.1"), ip("93.184.215.14")]));
+    assert!(!may_pin(&[]));
 }
 
 #[test]

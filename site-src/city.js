@@ -5,10 +5,9 @@
 // `host` holds the picture and may be moved in the page; `onframe(city)` runs after each picture.
 (() => {
   const W = 2590, H = 1604, BOX = { x: 523, y: 231, w: 1652, h: 1144 };
-  const at = (x, y) => ({ x: x * 1.4 - 118, y: y * 1.4 - 140 });
-  const core = 'crates/ottospace-core/src/', app = 'crates/ottospace/';
-  // The roofs the page names, in the still.
-  const ROOFS = { [core + 'model.rs']: at(872, 452), [core + 'model/tests/prop.rs']: at(1057, 573), [app + 'src/main.rs']: at(1246, 573), [app + 'tests/e2e.rs']: at(1524, 440), 'docs/reference.md': at(714, 338) };
+  const core = 'crates/taloplex-core/src/', app = 'crates/taloplex/';
+  // The roofs the page names, in the still: `check/stills.mjs` prints them.
+  const ROOFS = { [core + 'model.rs']: { x: 990, y: 793 }, [core + 'model/tests/prop.rs']: { x: 1361, y: 947 }, [app + 'src/main.rs']: { x: 1603, y: 946 }, [app + 'tests/e2e.rs']: { x: 1922, y: 771 }, 'docs/reference.md': { x: 858, y: 682 } };
   function still(host, onframe, calm) {
     const img = host.querySelector('img'), whole = { x: BOX.x + BOX.w / 2, y: BOX.y + BOX.h / 2, zoom: 1 };
     let v = { ...whole }, me = 0;

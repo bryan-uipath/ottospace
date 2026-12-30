@@ -10,6 +10,9 @@ use the a11y tree to select a block to delegate a task". Decided with him:
 | The button | 💬 in the top bar (left of the splits) and a menu-bar item, plus a key |
 | Then | The new-task box opens with the block as a pill (as ✎ does); type the ask, ↵ files the task |
 
+The rule for every surface ("we should have a single unified comment experience", Bryan, 2026-12-26):
+`AGENTS.md`, "One comment experience".
+
 It builds [pick-and-app-profiles.md](pick-and-app-profiles.md) §1–2 (Pick on screen, the box
 rules), unbuilt there, for the whole screen instead of ottospace's panes.
 
@@ -26,8 +29,12 @@ captured … never the screen, never a window it does not host". Capture itself 
    the block. Its outline is drawn. ↑/↓ widen or narrow it.
    ottospace's own main window too (Bryan, 2026-12-14: "i can comment on a open viewed file"):
    GPUI exposes no accessibility tree, so its tree is what it drew (`comment::own_tree`, nested by
-   `block::nest`): each pane (not an app's), a viewed file's rows or markdown blocks on show and a
+   `block::nest`): each pane (not an app's window), an app's page (`~/.ottospace/apps`) by its elements under the pointer (`__ottoAt`), a viewed file's rows or markdown blocks on show and a
    terminal's rows, with their text, and its controls by id.
+   The second display's windows too (Bryan, 2026-12-28): its rail while out, its grid, an app's menu and its
+   code view where no app is over it (`side_rail_numbers`; the rest of the rail's windows let clicks
+   through, and are looked through). Their tree is their controls and the diff's rows (`beside_tree`);
+   anywhere else on the code view (its city has no parts) is all of it: drag a box for less.
 4. **Click** takes it: the window's picture (ScreenCaptureKit, by window id), the block boxed on it,
    and the text under it (`capture::nodes_under`). **Drag** takes the box drawn instead,
    for an app whose tree has no good block (Bryan, 2026-12-23: "a click-and-drag gesture if there
@@ -108,6 +115,8 @@ Not built yet: a big text area's paragraph (§2 rule 5 of the pick design: needs
    (`guard.rs`) keeps the clicks for the mode, so none presses what is under it. The picture: ScreenCaptureKit, that
    window alone. A test run opens no panel and reads no window: `comment_fixture` and
    `comment_input` (test-only) stand for the screen and the hand.
+   On a pane of one of the user's apps the take opens that app's Design about the part (`Model::app_pointed`), unless
+   it was started from the new-task box or a conversation.
 5. **In a conversation** (Bryan, 2026-12-18: "can i add a 'capture' comment button hr too", with
    "the pid, application, a11y tree if available, and image"): 💬 in the composer, where its agent
    takes images. `CommentStart { chat: true }` aims the take at the shown conversation; the take is

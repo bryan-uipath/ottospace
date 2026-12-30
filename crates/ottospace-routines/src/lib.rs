@@ -1,6 +1,6 @@
 //! Reads routine files: ottobot's skill format (`docs/ai/routines.md`), a Markdown file whose
 //! frontmatter has a `trigger:`. Gives the core's `routines::Routine`, with the cron fires either
-//! side of a time the caller passes and the file's hash. Read-only; never follows a link. Also reads skills (`skills`) and saved agents (`agents`).
+//! side of a time the caller passes and the file's hash. Read-only; never follows a link. Also reads skills (`skills`), saved agents (`agents`) and factories (`factories`).
 
 use std::path::Path;
 use std::time::Duration;
@@ -12,6 +12,8 @@ use ottospace_core::routines::{Broken, IN_REPO, MAX_ROUTINES, Routine, Trigger, 
 use serde::Deserialize;
 
 pub mod agents;
+pub mod applets;
+pub mod factories;
 pub mod skills;
 
 /// The largest routine file read; a larger one is broken.
@@ -62,22 +64,26 @@ struct Spec {
     check_every: Option<String>,
 }
 
+/// Whether `dir` and the folders over it, `levels` in all, are folders themselves, no links: what is read as a
+/// repository's is in it.
+pub fn itself(dir: &Path, levels: usize) -> bool {
+    dir.ancestors().take(levels).all(|at| at.symlink_metadata().is_ok_and(|meta| meta.is_dir()))
+}
+
 /// Every routine of the user's: the global ones in `dir`, each listed repository's (`repos`,
 /// paths) in `dir/<repo_folder>`, then each one's own `IN_REPO`: the user's files first, so a
 /// name a repository brings never takes one of theirs. See `read_in`.
 pub fn read(dir: &Path, repos: &[String], now: u64) -> (Vec<Routine>, Vec<Broken>) {
     let (mut listed, mut broken) = read_in(dir, None, false, now);
-    // A folder itself, not a link: what is read as a repository's is in that folder.
-    let plain = |path: &Path| std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir());
     for repo in repos {
         let folder = dir.join(repo_folder(repo));
         // Two listed repositories of one dashed name (`/a/my.app`, `/a/my-app`): read for neither.
         let shared: Vec<&String> = repos.iter().filter(|other| repo_folder(other) == repo_folder(repo)).collect();
-        if shared.len() > 1 && plain(&folder) {
+        if shared.len() > 1 && itself(&folder, 1) {
             let names: Vec<&str> = shared.iter().map(|r| r.as_str()).collect();
             let why = format!("its folder is named for each of {}: rename one", names.join(", "));
             broken.push(Broken { file: folder.to_string_lossy().into_owned(), why, repo: Some(repo.clone()) });
-        } else if plain(&folder) {
+        } else if itself(&folder, 1) {
             let (more, bad) = read_in(&folder, Some(repo), false, now);
             (listed.extend(more), broken.extend(bad));
         }
@@ -85,7 +91,7 @@ pub fn read(dir: &Path, repos: &[String], now: u64) -> (Vec<Routine>, Vec<Broken
     for repo in repos {
         // Its own folder only as itself: `.ottospace` and `routines` no links.
         let own = Path::new(repo).join(IN_REPO);
-        if plain(&own) && own.parent().is_some_and(plain) {
+        if itself(&own, 2) {
             let (more, bad) = read_in(&own, Some(repo), true, now);
             (listed.extend(more), broken.extend(bad));
         }
@@ -237,10 +243,22 @@ fn walk(dir: &Path, depth: usize, global: bool, files: &mut Vec<std::path::PathB
     }
 }
 
-/// A file's text, if it is small and UTF-8. Opened once, never through a link nor blocking on a
-/// pipe (as the shell's `collect::read_plain`), and checked and capped as opened.
+/// A file's text, if it is small and UTF-8 (`opened`), checked and capped as opened.
 pub(crate) fn plain(path: &Path) -> Result<String, String> {
     use std::io::Read;
+    let (opened, len) = opened(path)?;
+    let big = || format!("larger than {} KB", MAX_FILE_BYTES / 1024);
+    if len > MAX_FILE_BYTES {
+        return Err(big());
+    }
+    let mut text = String::new();
+    opened.take(MAX_FILE_BYTES + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
+    if text.len() as u64 > MAX_FILE_BYTES { Err(big()) } else { Ok(text) }
+}
+
+/// A plain file and its length. Opened once, never through a link nor blocking on a pipe (as the
+/// shell's `collect::read_plain`).
+pub(crate) fn opened(path: &Path) -> Result<(std::fs::File, u64), String> {
     #[cfg(unix)]
     use std::os::unix::fs::OpenOptionsExt;
     #[cfg(windows)]
@@ -251,17 +269,9 @@ pub(crate) fn plain(path: &Path) -> Result<String, String> {
     // A pipe is never at a path there.
     #[cfg(windows)]
     let flags = 0x0020_0000;
-    let mut open = std::fs::OpenOptions::new();
-    let opened = open.read(true).custom_flags(flags).open(path);
-    let opened = opened.map_err(|e| e.to_string())?;
+    let opened = std::fs::OpenOptions::new().read(true).custom_flags(flags).open(path).map_err(|e| e.to_string())?;
     let meta = opened.metadata().map_err(|e| e.to_string())?;
-    let big = || format!("larger than {} KB", MAX_FILE_BYTES / 1024);
-    if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
-        return Err(if meta.is_file() { big() } else { "not a plain file".into() });
-    }
-    let mut text = String::new();
-    opened.take(MAX_FILE_BYTES + 1).read_to_string(&mut text).map_err(|e| e.to_string())?;
-    if text.len() as u64 > MAX_FILE_BYTES { Err(big()) } else { Ok(text) }
+    if meta.is_file() { Ok((opened, meta.len())) } else { Err("not a plain file".into()) }
 }
 
 #[cfg(test)]

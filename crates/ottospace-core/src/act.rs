@@ -1,4 +1,4 @@
-//! The ghost cursor (`ghost_cursor` flag; docs/ai/ghost-cursor.md): a replay of an agent's act on a
+//! The ghost cursor (docs/ai/ghost-cursor.md): a replay of an agent's act on a
 //! pane. The shell sends `ActStarted` and `ActEnded` once the act is over (a script's as it starts and ends); the model keeps one act a pane, a newer one replacing it. Where the cursor is and what it
 //! marks at a moment is `ghost`, pure: the shell passes the time and where it drew the robot and
 //! the header's address, in the pane's points (the page's top left at 0, 0).
@@ -9,7 +9,7 @@ use crate::seal::ease_out;
 use crate::tasks::TaskId;
 
 /// Who may say an act started or ended.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace shows an agent's act";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex shows an agent's act";
 
 /// The glide from where the cursor was to the target, the mark's stay once the act ended, how
 /// long the cursor then waits there for the task's next use of the pane, and its fade, in ms.

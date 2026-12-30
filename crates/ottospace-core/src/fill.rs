@@ -54,6 +54,11 @@ impl Model {
         effects.push(Effect::FillDisplay { on: self.fill_display });
     }
 
+    /// Whether the next start fills: not a fill zen made (`zen`).
+    pub(crate) fn layout_fill(&self) -> bool {
+        self.fill_display && !self.zen.as_ref().is_some_and(|zen| zen.filled)
+    }
+
     /// The window's mode is over, if it was on.
     pub(crate) fn fill_ended(&mut self, effects: &mut Vec<Effect>) {
         if std::mem::take(&mut self.fill_display) {

@@ -7,7 +7,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# The archive cef 158.1.0 builds against, as `export-cef-dir` lays it out: Release's files at the top.
+# The archive cef 158.1.1 builds against, as `export-cef-dir` lays it out: Release's files at the top.
 name="cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_minimal"
 sha1="065a3f6ef3b792f634a000043e66904435a40b9f"
 # Another CEF builds, then aborts at launch ("unsupported CEF API version"): its CEF_VERSION must be the archive's.
@@ -83,11 +83,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
 main_keys() {
   cat <<'KEYS'
   <key>CFBundleIconFile</key><string>ottospace</string>
-  <key>NSAppleEventsUsageDescription</key><string>A program in an ottospace terminal wants to control another app.</string>
-  <key>NSDesktopFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Desktop folder.</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Documents folder.</string>
-  <key>NSMicrophoneUsageDescription</key><string>Dictation hears you while you hold Right Option or press the mic, and a transcript you start hears your voice, on this Mac only. Programs in ottospace terminals ask through it too.</string>
-  <key>NSDownloadsFolderUsageDescription</key><string>A program in an ottospace terminal wants to use the Downloads folder.</string>
+  <key>NSAppleEventsUsageDescription</key><string>A program in a Taloplex terminal wants to control another app.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>A program in a Taloplex terminal wants to use the Desktop folder.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>A program in a Taloplex terminal wants to use the Documents folder.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Dictation hears you while you hold Right Option or press the mic, and a transcript you start hears your voice, on this Mac only. Programs in Taloplex terminals ask through it too.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>A program in a Taloplex terminal wants to use the Downloads folder.</string>
 KEYS
 }
 
@@ -102,7 +102,7 @@ plist() {
 <plist version="1.0"><dict>
   <key>CFBundleExecutable</key><string>$1</string>
   <key>CFBundleIdentifier</key><string>com.bryan-uipath.ottospace</string>
-  <key>CFBundleName</key><string>ottospace</string>
+  <key>CFBundleName</key><string>Taloplex</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>

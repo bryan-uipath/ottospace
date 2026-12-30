@@ -1,0 +1,1 @@
+{"repos": ["{ROOT}/repos/lighthouse", "{ROOT}/repos/quay"], "restore_layout": false, "features": {"workers": true}, "workers": {"interfaces": ["en0"]}}

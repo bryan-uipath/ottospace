@@ -1,27 +1,31 @@
 //! Ask's card as the conversation page's slip (the web build): the page's document in
 //! its slip mode (`drawSlip`), drawn in Ask's float panel over any app, or in the window in a test
-//! run. It draws the core's `Model::ask_slip`; its Send, Drop and × are the user's clicks, checked
-//! again by the core (`AskBarAnswer`, `AskBarClose`). The keys stay Ask's (`ask_panel.rs`): the page
+//! run. It draws the core's `Model::ask_slip`; its Send, Drop, offers and × are the user's clicks, checked
+//! again by the core (`AskBarAnswer`, `AskBarOffer`, `AskBarClose`). The keys stay Ask's (`ask_panel.rs`): the page
 //! never has them. Kept warm while Chromium runs; until it painted the card since Ask opened, the native
 //! card draws it.
 
 use ottospace_core::chat_page::SlipAct;
+use ottospace_core::model::ask_bar::Step;
 
 use super::*;
 use crate::{Mark, Marks, mark};
 
 /// The slip page's key: each message it sends names it.
 const KEY: &str = "ask";
-/// The page's size: the card's width, and taller than its tallest. The panel shows the slip's box
+/// The room round the card in its box, for its glow and confetti (`.slip-wrap`'s padding).
+pub(crate) const ROOM: f32 = 20.;
+/// The page's size: the card's width and its room, and taller than its tallest. The panel shows the slip's box
 /// alone (`ask-slip`), so a step's new height never resizes the page.
-const PAGE_WIDTH: f32 = 520.;
+const PAGE_WIDTH: f32 = 560.;
 const PAGE_HEIGHT: f32 = 640.;
 
 impl Workspace {
     /// The page warm, painting while Ask is open; told what changed.
     pub(crate) fn ask_page_sync(&mut self) {
         let size = Some((PAGE_WIDTH as i32, PAGE_HEIGHT as i32));
-        self.web.chat_sync(ChatHost::Ask, self.chat_page_on(), self.model.ask_bar().is_some(), size);
+        let open = self.chat_page_on() && !super::page_held();
+        self.web.chat_sync(ChatHost::Ask, open, self.model.ask_bar().is_some(), size);
         self.ask_page_push();
     }
 
@@ -37,7 +41,7 @@ impl Workspace {
         let lit = meter.as_ref().map(|(_, level)| (level.clamp(0., 1.) * 5.).ceil() as u8);
         let loading = self.model.dictation.as_ref().filter(|_| listening).and_then(|on| self.dictate_loading(on));
         let body = json!({
-            "slip": slip, "keys": self.ask_hint(), "meter": lit, "clock": meter.map(|(t, _)| t), "loading": loading,
+            "slip": slip, "keys": self.ask_keys_now(), "meter": lit, "clock": meter.map(|(t, _)| t), "loading": loading,
         });
         let text = body.to_string();
         let mut sent = self.ask.page.borrow_mut();
@@ -107,7 +111,7 @@ impl Workspace {
         let body = self.page_pointer(div().id("ask-page"), ChatHost::Ask, cx).size_full().child(page);
         let card = div().relative().w(px(w)).h(px(h)).overflow_hidden().child(body);
         // The page's clicks are its own, as in the float panel (a window of its own): in a test run's
-        // window none reaches the workspace under it (the pill's × would fold the drawer too).
+        // window none reaches the workspace under it (its × would fold the drawer too).
         let card = card.occlude();
         Some(card.child(mark(marks, Mark::AskPanel)).into_any_element())
     }
@@ -157,18 +161,36 @@ impl Workspace {
                 }
                 Ok(Ask::Moving(on)) => self.web.chat_moving(ChatHost::Ask, on),
                 // The user's click, on the card painted, checked again by the core: a click on an old
-                // step's picture (the pill's ×, as ⌘⌘ listens again) is for a card gone.
+                // step's picture (an old ×, as ⌘⌘ listens again) is for a card gone. A line opened as the
+                // answer came is that ask's still: the page keeps it open.
                 Ok(Ask::Slip { ask, act })
                     if self.ask_page_shown()
-                        && self
-                            .model
-                            .ask_slip()
-                            .is_some_and(|s| s.id == ask && Some(s.step) == self.ask.step_drawn) =>
+                        && self.model.ask_slip().is_some_and(|s| {
+                            s.id == ask && (act == SlipAct::Read || Some(s.step) == self.ask.step_drawn)
+                        }) =>
                 {
+                    // Shown in ottospace: it comes forward, as the user asked from wherever they are.
+                    if act == SlipAct::Offer(ottospace_core::model::ask_bar::Offer::Open)
+                        && !crate::ask_panel::test_run()
+                    {
+                        cx.activate(true);
+                    }
+                    if act == SlipAct::Reply {
+                        self.dictate_say(crate::now_ms(), window, cx);
+                        continue;
+                    }
                     let action = match act {
                         SlipAct::Send => Action::AskBarAnswer { ask, send: true },
                         SlipAct::Drop => Action::AskBarAnswer { ask, send: false },
+                        SlipAct::Read => Action::AskBarRead { ask },
                         SlipAct::Close => Action::AskBarClose,
+                        // Listening, Esc goes back to what it was said over; else it closes the card.
+                        SlipAct::Esc if self.model.ask_step() == Some(Step::Listening) => {
+                            Action::AskBarKey { enter: false, chord: true }
+                        }
+                        SlipAct::Esc => Action::AskBarClose,
+                        SlipAct::Offer(offer) => Action::AskBarOffer { ask, offer },
+                        SlipAct::Reply => continue,
                     };
                     self.dispatch(action, Origin::User, window, cx);
                 }
@@ -198,10 +220,13 @@ impl Workspace {
     }
 
     /// Test runs only: whether the page draws the card, its step, and where its box (`box`), lines and
-    /// controls are, by name (`heard`, `will`, `held`, `send`, `drop`, `close`, `seal`), in window
+    /// controls are, by name (`heard`, `line:0`, `send`, `drop`, `close`), in window
     /// points. Never words.
     pub(crate) fn ask_page_rects(&self) -> Value {
-        let shown = self.ask_page_shown();
+        // Not while the window's last frame still has the native card there, narrower: its place is not the slip's.
+        let drawn = self.marks.borrow().get(&Mark::AskPanel).map(|b| f32::from(b.size.width));
+        let fits = self.ask_page_box().zip(drawn).is_some_and(|([_, _, w, _], drawn)| (w - drawn).abs() < 1.);
+        let shown = self.ask_page_shown() && fits;
         let mut out = serde_json::Map::new();
         out.insert("shown".into(), json!(shown));
         out.insert("step".into(), json!(self.ask.step_drawn.filter(|_| shown)));

@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>The code view on one display</title>
+<style>
+:root{color-scheme:dark;--bg:#09090b;--raised:#18181b;--line:#27272a;--line2:#3f3f46;--text:#fafafa;--muted:#a1a1aa;--dim:#71717a;--cyan:#00b8db;--green:#00d492;--red:#ff6467;--amber:#ffb900;--blue:#51a2ff}
+*{box-sizing:border-box}
+body{margin:0;background:#050506;color:var(--text);font:14px/1.45 -apple-system,system-ui,sans-serif;padding:18px 24px 30px}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+button:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+.wrap{max-width:1512px;margin:0 auto}
+header{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+h1{font-size:17px;font-weight:600;margin:0}
+.seg{display:flex;gap:3px;background:var(--raised);border:1px solid var(--line);border-radius:9px;padding:3px}
+.seg button{padding:5px 13px;border-radius:6px;color:var(--muted)}
+.seg button[aria-pressed=true]{background:#33333a;color:var(--text)}
+.seg.s{padding:2px}.seg.s button{padding:1px 9px}
+#note{color:var(--muted);margin:10px 0;max-width:125ch;min-height:62px}#note b{color:var(--text)}
+kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line2);border-radius:4px;padding:1px 5px;color:#d4d4d8}
+#fit{position:relative;overflow:hidden;border:1px solid var(--line2);border-radius:12px}
+#mac{width:1512px;height:900px;transform-origin:0 0;background:var(--bg);font-size:13px;display:grid;grid-template:38px 1fr 24px/56px 1fr}
+#top{grid-column:1/3;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line);background:#0d0d10}
+.li{width:12px;height:12px;border-radius:9px;background:#3f3f46}
+.sp{padding:3px 11px;border-radius:7px;color:var(--muted)}.sp.on{background:var(--line);color:var(--text)}
+.g{flex:1}
+.tb{width:28px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--muted)}
+.tb svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5}
+#code{width:auto;display:flex;align-items:center;gap:6px;padding:0 9px;border:1px solid var(--line2);color:var(--text)}
+#code.on{color:var(--cyan);border-color:var(--cyan)}
+#nav{border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 0;background:#0d0d10}
+#nav button{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;color:var(--muted);font-size:10px}
+#nav button.on{background:var(--line);color:var(--text)}
+#main{position:relative;overflow:hidden;min-width:0}
+#stat{grid-column:1/3;border-top:1px solid var(--line);display:flex;gap:16px;align-items:center;padding:0 12px;color:var(--dim);font-size:11px;background:#0d0d10}
+.lay{position:absolute;inset:0;display:flex;transition:transform .18s ease-out,opacity .18s}
+.pane{flex:1;min-width:0;display:flex;flex-direction:column;border-left:1px solid var(--line);background:var(--bg)}
+.pane:first-child{border-left:0}
+.hd{flex:none;height:34px;padding:0 12px;display:flex;align-items:center;gap:9px;border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden}
+.hd small{color:var(--dim)}
+.tx{padding:12px 14px;font:12px/19px ui-monospace,Menlo,monospace;color:#d4d4d8;white-space:pre-wrap;overflow:hidden}
+.ch{padding:14px;display:flex;flex-direction:column;gap:12px;color:#d4d4d8;flex:1;overflow:hidden}
+.me{align-self:flex-end;background:var(--line);border-radius:10px;padding:7px 11px;max-width:85%}
+.box{margin:12px;border:1px solid var(--line2);border-radius:10px;padding:10px 12px;color:var(--dim)}
+.col{flex:none;width:360px;display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--raised)}
+.map{position:relative;overflow:hidden;background:#07070d}.map canvas{width:100%;height:100%;display:block;cursor:pointer}
+.fold{flex:none;height:230px;border-bottom:1px solid var(--line)}
+.list{padding:6px;overflow:auto;flex:1}
+.row{display:flex;gap:8px;align-items:center;width:100%;padding:5px 8px;border-radius:6px}
+.row:hover{background:var(--line)}.row.on{background:#0b2a31}.row .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row.done .n{color:var(--dim)}.tk{width:14px;height:14px;border:1px solid #52525b;border-radius:4px}.done .tk{background:var(--green);border-color:var(--green)}
+.p{color:var(--green)}.m{color:var(--red)}
+.ln{display:grid;grid-template-columns:44px 1fr;font:12px/19px ui-monospace,Menlo,monospace;white-space:pre}
+.ln i{font-style:normal;color:#52525b;text-align:right;padding-right:12px}
+.ln.a{background:#00d49217}.ln.d{background:#ff64671a}
+.btn{border:1px solid var(--line2);border-radius:6px;padding:1px 9px;color:#d4d4d8;font-size:12px}.btn:hover{background:var(--line)}
+.x{position:absolute;right:8px;top:8px}
+@media(prefers-reduced-motion:reduce){.lay{transition:none}}
+</style></head><body><div class="wrap">
+<header><h1>The code view on one display</h1><div class="seg" id="opts"></div></header>
+<p id="note"></p>
+<div id="fit"><div id="mac">
+<div id="top"><i class="li"></i><i class="li"></i><i class="li"></i><span style="width:8px"></span><span class="sp on">Notes: trim empty ones</span><span class="sp">Fix login</span><span class="sp">scratch</span><span class="g"></span>
+<button id="code" class="tb" title="The code of this workspace"></button>
+<span class="tb"><svg viewBox="0 0 16 16"><path d="M2 3h12v8H7l-3 3v-3H2z"/></svg></span><span class="tb"><svg viewBox="0 0 16 16"><path d="M2 3h12v10H2zM8 3v10"/></svg></span><span class="tb"><svg viewBox="0 0 16 16"><path d="M9 2h5v5M7 14H2V9M14 2L9 7M2 14l5-5"/></svg></span></div>
+<div id="nav"><button>Tasks</button><button>Repos</button><button>Files</button><span class="g"></span><button id="chg">Chg 6</button></div>
+<div id="main"></div>
+<div id="stat"><span>NORMAL</span><span>~/code/notes › trim-empty</span><span class="g"></span><span style="color:var(--amber)">1 needs you ⌘J</span></div>
+</div></div>
+<p style="color:var(--dim)">Try: the <b>Code</b> button or <kbd>c</kbd> · a file, or a lit building · a file's box · <b>Chg</b> at the rail's foot (today's ⌘⇧G) · <kbd>1</kbd>–<kbd>4</kbd> options. Made-up content; the city is a sketch.</p>
+</div>
+<script>
+const F=[["src/store.rs",18,4],["src/store_test.rs",24,0],["src/lib.rs",3,1],["src/index.rs",41,12],["docs/notes.md",2,1],["README.md",5,0]];
+const O=[
+["1 Flip","<b>The whole workspace turns over.</b> Code flips to the second display's view, as it is there; again, or Esc, flips back to your panes exactly as they were. The rail, top row and needs-you stay. Terminals and agents run on behind. <b>Best:</b> full width for the diff, one thing to learn, nothing rearranged. <b>Cost:</b> you cannot see the chat while you read."],
+["2 Flip, chat stays","<b>Only the work side turns over;</b> the conversation keeps its place at the right. <b>Best:</b> read, ask, watch the answer. <b>Cost:</b> at 1512 pt the diff has about 700 pt, some 90 columns: long lines wrap. Folding the chat gives option 1."],
+["3 A tab","<b>Code is a tab in the workspace,</b> which you can split, move and leave open. <b>Best:</b> ordinary tab keys, survives a restart. <b>Cost:</b> one more thing to open, place and close in every workspace, and the second display's view does not become it when you unplug."],
+["4 Changes grows","<b>No new view.</b> Changes (⌘⇧G) gets the city as a map over its list; a file's diff opens in a pane beside, as today. The Code button opens it. <b>Best:</b> smallest step, and it shows uncommitted work. <b>Cost:</b> each diff still takes a pane from your layout, and the city is only ever small."]];
+let opt=0,on=false,file=-1,chg=false,done=new Set();
+const $=s=>document.querySelector(s);
+const rows=()=>F.map((f,i)=>`<button class="row ${file==i?'on':''} ${done.has(i)?'done':''}" data-f="${i}"><span class="tk" data-t="${i}"></span><span class="n">${f[0]}</span><span class="p">+${f[1]}</span><span class="m">−${f[2]}</span></button>`).join('');
+const src=[["","    pub fn add(&mut self, text: &str) -> u32 {","d"],["","    pub fn add(&mut self, text: &str) -> Option&lt;u32> {","a"],["","        let text = text.trim();","a"],["","        if text.is_empty() {","a"],["","            return None;","a"],["","        }","a"],["","        let id = self.next;",""],["","        self.notes.insert(id, text.to_string());",""],["","        self.next += 1;",""],["","        id","d"],["","        Some(id)","a"],["","    }",""],["","",""],["","    pub fn remove(&mut self, id: u32) -> bool {",""],["","        self.notes.remove(&id).is_some()",""],["","    }",""]];
+const diff=x=>`<div class="pane"><div class="hd"><b>${F[file][0].split('/').pop()}</b><small>${F[file][0]}</small><span class="g"></span><span class="p">+${F[file][1]}</span><span class="m">−${F[file][2]}</span>${x||''}</div><div style="padding-top:8px">${src.map((l,i)=>`<div class="ln ${l[2]}"><i>${i+14}</i><span>${l[1]}</span></div>`).join('')}</div></div>`;
+const term=`<div class="pane"><div class="hd">zsh <small>trim-empty</small></div><div class="tx">$ cargo test
+   Compiling notes v0.1.0
+running 12 tests
+test store::an_empty_note_is_none ... ok
+test result: ok. 12 passed; 0 failed
+
+$ ▍</div></div>`;
+const chat=`<div class="pane" style="flex:0 0 400px"><div class="hd"><b>Claude</b><small>Working · cargo test</small></div><div class="ch"><div class="me">An empty note should not be stored.</div><div>Done: <code>add</code> trims the text and returns <code>None</code> for an empty one. 6 files changed, tests pass.</div></div><div class="box">Message…</div></div>`;
+const head=`<div class="hd"><b>notes</b><small>trim-empty ▾</small><span class="g"></span><small>${'${n}'} read</small></div>`;
+const hd=()=>head.replace('${n}',done.size+' of '+F.length);
+const map=c=>`<div class="map ${c}" ${c?'':'style="flex:1"'}><canvas></canvas>${c&&opt<3?'<button class="btn x" data-big>Whole city</button>':''}</div>`;
+const code=()=>file<0?`<div class="col">${hd()}<div class="list">${rows()}</div></div>${map('')}`:`<div class="col">${map('fold')}${hd()}<div class="list">${rows()}</div></div>${diff()}`;
+const side=m=>`<div class="col" style="width:320px">${m?map('fold'):''}<div class="hd"><b>Changes</b><small>vs main ▾</small></div><div class="list">${rows()}</div></div>`;
+function draw(){
+ $('#opts').innerHTML=O.map((o,i)=>`<button data-o="${i}" aria-pressed="${i==opt}">${o[0]}</button>`).join('');
+ $('#note').innerHTML=O[opt][1];
+ $('#code').innerHTML='<svg viewBox="0 0 16 16"><path d="M2 14V7h4v7M6 14V2h4v12M10 14V9h4v5M1 14h14"/></svg><span>Code</span><span class="p">+93</span><span class="m">−18</span>';
+ const lit=opt==3?chg:on;$('#code').className='tb'+(lit?' on':'');$('#chg').className=chg?'on':'';
+ const list=chg?side(opt==3):'',beside=chg&&file>=0?diff():'';
+ const work=list+term+beside+chat;
+ let h=work;
+ if(on&&opt==0)h=code();
+ if(on&&opt==1)h=code()+chat;
+ if(opt==2){const t=(l,a,k)=>`<button class="sp ${a?'on':''}" data-tab="${k}">${l}</button>`;
+  h=on===false&&!window.tab?work:`<div style="display:flex;flex-direction:column;flex:1;min-width:0"><div class="hd">${t('zsh',!on,0)}${t('Code',on,1)}<button data-close class="btn">Close Code</button></div><div style="display:flex;flex:1;min-height:0">${on?code()+chat:work}</div></div>`}
+ $('#main').innerHTML=`<div class="lay">${h}</div>`;
+ document.querySelectorAll('canvas').forEach(city);
+}
+function city(c){const w=c.clientWidth,h=c.clientHeight,x=c.getContext('2d');c.width=w*2;c.height=h*2;x.scale(2,2);
+ const N=9,s=Math.min(w/19,h/11.5),r=(i,j)=>{const v=Math.sin(i*12.9+j*78.2)*43758.5;return v-Math.floor(v)};
+ const at=[[2,3],[6,2],[4,6],[7,5],[1,7],[8,8]];c.hits=[];
+ for(let i=0;i<N;i++)for(let j=0;j<N;j++){const k=at.findIndex(a=>a[0]==i&&a[1]==j),X=w/2+(i-j)*s,Y=h*.3+(i+j)*s*.5,H=s*(.3+r(i,j)*1.7)+(k>=0?s*.7:0),a=s*.78;
+  const col=k<0?['#1b1b33','#141428','#262647']:done.has(k)?['#00778f','#005468','#00b8db']:k==1?['#008f63','#006a4a','#00d492']:['#2b63b5','#1f4886','#51a2ff'];
+  const q=(p,f)=>{x.beginPath();p.forEach((v,n)=>n?x.lineTo(...v):x.moveTo(...v));x.closePath();x.fillStyle=f;x.fill()};
+  q([[X-a,Y],[X,Y+a/2],[X,Y+a/2-H],[X-a,Y-H]],col[0]);q([[X+a,Y],[X,Y+a/2],[X,Y+a/2-H],[X+a,Y-H]],col[1]);q([[X,Y-a/2-H],[X+a,Y-H],[X,Y+a/2-H],[X-a,Y-H]],col[2]);
+  if(k>=0){c.hits.push([k,X,Y-H,a]);if(k==file||w>600){x.strokeStyle=col[2];x.beginPath();x.moveTo(X,Y-H);x.lineTo(X,Y-H-s*1.3);x.stroke();x.fillStyle='#fafafa';x.font='12px system-ui';x.textAlign='center';x.fillText((done.has(k)?'✓ ':'')+F[k][0].split('/').pop(),X,Y-H-s*1.3-5)}}}
+}
+const press=()=>{if(opt==3){chg=!chg;if(!chg)file=-1}else{on=!on;chg=false;window.tab=opt==2;if(opt==2)on=true}draw()};
+document.addEventListener('click',e=>{const t=e.target,b=k=>t.closest(`[data-${k}]`);let q;
+ if(q=b('o')){opt=+q.dataset.o;on=false;chg=false;file=-1;window.tab=false;draw()}
+ else if(t.closest('#code'))press();
+ else if(t.closest('#chg')){on=false;chg=!chg;file=-1;draw()}
+ else if(q=b('t')){const i=+q.dataset.t;done.has(i)?done.delete(i):done.add(i);draw()}
+ else if(q=b('f')){file=+q.dataset.f;draw()}
+ else if(b('big')){file=-1;draw()}
+ else if(b('close')){on=false;window.tab=false;draw()}
+ else if(q=b('tab')){on=q.dataset.tab=='1';draw()}
+ else if(t.tagName=='CANVAS'){const r=t.getBoundingClientRect(),z=t.clientWidth/r.width,X=(e.clientX-r.left)*z,Y=(e.clientY-r.top)*z;
+  const n=t.hits.map(v=>[Math.hypot(v[1]-X,v[2]-Y),v[0]]).sort((a,b)=>a[0]-b[0])[0];if(n[0]<45){file=n[1];draw()}}
+});
+document.addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey)return;if(e.key=='c')press();if(e.key=='Escape'){if(file>=0)file=-1;else{on=false;chg=false}draw()}if('1234'.includes(e.key)){opt=e.key-1;on=chg=false;file=-1;window.tab=false;draw()}});
+const fit=()=>{const k=$('#fit').clientWidth/1512;$('#mac').style.transform=`scale(${k})`;$('#fit').style.height=900*k+'px'};
+addEventListener('resize',fit);fit();draw();
+</script></body></html>

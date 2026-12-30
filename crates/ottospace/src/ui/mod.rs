@@ -68,7 +68,7 @@ fn still(mut d: Stateful<Div>, look: StyleRefinement) -> Stateful<Div> {
 }
 
 /// The keys' ring, `inset` points in from the edge: list mode's colour, apart from "open".
-fn ring(inset: f32, radius: f32) -> Div {
+pub(crate) fn ring(inset: f32, radius: f32) -> Div {
     div().absolute().inset(px(inset)).rounded(px(radius)).border_2().border_color(rgb(theme::LIST))
 }
 
@@ -143,10 +143,11 @@ pub(crate) fn button(id: impl Into<ElementId>, kind: Button, state: State) -> St
 }
 
 /// A pill's kind: a key cap, lit while held (`small`: beside text of its size), or the status
-/// bar's mode in the mode's accent.
+/// bar's mode in the mode's accent (`ModeAway`: outlined, its pane without the keyboard).
 pub(crate) enum Pill {
     Key { lit: bool, small: bool },
     Mode(theme::Token),
+    ModeAway(theme::Token),
 }
 
 pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
@@ -181,6 +182,17 @@ pub(crate) fn pill(text: impl Into<SharedString>, kind: Pill) -> Div {
             .bg(rgb(accent))
             .text_color(rgb(theme::ON_ACCENT))
             .child(text.into()),
+        // The outline lies over the pill, so both kinds are one size; filled, as text may run under it.
+        Pill::ModeAway(accent) => div()
+            .relative()
+            .flex_none()
+            .text_size(px(theme::TEXT_XS))
+            .px(px(theme::SPACE_2))
+            .rounded(px(theme::RADIUS_SM))
+            .bg(rgb(theme::BACKGROUND))
+            .text_color(rgb(accent))
+            .child(text.into())
+            .child(div().absolute().inset_0().rounded(px(theme::RADIUS_SM)).border_1().border_color(rgb(accent))),
     }
 }
 
@@ -342,14 +354,33 @@ pub(crate) fn fold_mark(open: bool) -> Svg {
     svg().path(if open { "icons/fold-open.svg" } else { "icons/fold-closed.svg" }).flex_none().size(px(8.))
 }
 
-/// A group's heading in a list: a chevron (`open`: ▾), its name and how many it holds, a `mark`
+/// How far each level of a nested list is set in: about a chevron and its gap.
+pub(crate) const NEST: f32 = 14.;
+
+/// A tree row's left padding `depth` levels down.
+pub(crate) fn indent(depth: usize) -> f32 {
+    theme::SPACE_2 + NEST * depth as f32
+}
+
+/// A row `depth` levels down in a nested list (0: not set in). Its fill still spans the list. A leaf takes its
+/// heading's depth: its mark is under the chevron. e.g. a machine's Repos (1), `app` (2), a worktree of it (2).
+pub(crate) fn nested(row: Stateful<Div>, depth: usize) -> Stateful<Div> {
+    row.pl(px(indent(depth)))
+}
+
+/// A row's chevron in its column, so names line up.
+pub(crate) fn fold_cell(open: bool) -> Div {
+    div().flex_none().w(px(10.)).child(fold_mark(open).text_color(rgb(theme::MUTED)))
+}
+
+/// A group's heading in a list: a chevron (`open`: ▾), its name and how many it holds (none: not known), a `mark`
 /// after it if any (a folded repository's dot), then room for its actions. A dim row's hover and
 /// selection, a row's height; a click anywhere folds it.
 pub(crate) fn section_heading(
     id: impl Into<ElementId>,
     open: bool,
     name: impl Into<SharedString>,
-    count: usize,
+    count: impl Into<Option<usize>>,
     mark: Option<Div>,
     state: State,
 ) -> Stateful<Div> {
@@ -361,9 +392,9 @@ pub(crate) fn section_heading(
         .flex()
         .items_center()
         .gap(px(theme::SPACE_1_5))
-        .child(div().flex_none().w(px(10.)).child(fold_mark(open).text_color(rgb(theme::MUTED))))
+        .child(fold_cell(open))
         .child(cut_text(name).flex_shrink().text_size(px(theme::TEXT_XS)))
-        .child(muted(div()).child(format!("· {count}")))
+        .children(count.into().map(|count| muted(div()).child(format!("· {count}"))))
         .children(mark)
         .child(div().flex_1())
 }

@@ -1,20 +1,21 @@
 //! Changes to ottospace's own window that GPUI does not expose.
 
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, Ordering};
 
 use objc2::ffi::{class_addMethod, class_getInstanceMethod, method_getImplementation};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
-use objc2::{AnyThread, MainThreadMarker, msg_send, sel};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceNameAqua,     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSEvent, NSEventModifierFlags,
+    NSAppearance, NSAppearanceNameAqua,     NSApplication, NSApplicationActivationPolicy, NSApplicationPresentationOptions, NSAutoresizingMaskOptions, NSEvent, NSEventModifierFlags,
     NSEventType, NSFloatingWindowLevel, NSImage, NSNormalWindowLevel, NSScreen, NSScreenSaverWindowLevel, NSView,
     NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
 };
 use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType, CGMouseButton, CGScrollEventUnit};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSUserDefaults, ns_string};
+use objc2_foundation::{NSPoint, NSRect, NSRectFromString, NSString, NSUserDefaults, ns_string};
 use ottospace_core::ax::Frame;
 
 /// One pointer event for `send_mouse`. `x`, `y`: points from the top-left of the view.
@@ -410,42 +411,84 @@ pub fn take_zoom() -> Option<isize> {
     Some(ZOOMED.swap(0, Ordering::SeqCst)).filter(|n| *n != 0)
 }
 
-/// The part of the title bar the shell's own drags take (`x, y, w, h`, points from the view's
-/// top-left): a press there never moves the window.
-static HELD_TITLEBAR: std::sync::Mutex<[f64; 4]> = std::sync::Mutex::new([0.; 4]);
-/// The main window's view, the one `HELD_TITLEBAR` is of.
-static HELD_VIEW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+define_class!(
+    // Holds a part of the title bar: AppKit drags a transparent title bar's window by every part
+    // no view claims (the private `_opaqueRectForWindowMoveWhenInTitlebar`: one rect a view). It
+    // draws nothing, and the press goes to the view under it.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "OttospaceTitlebarHold"]
+    struct Hold;
 
-/// `_opaqueRectForWindowMoveWhenInTitlebar`: `HELD_TITLEBAR`, in AppKit's bottom-left points.
-extern "C-unwind" fn held_titlebar(this: &AnyObject, _: Sel) -> NSRect {
-    let main = std::ptr::eq(this as *const AnyObject as *const c_void, HELD_VIEW.load(Ordering::SeqCst));
-    let [x, y, w, h] = HELD_TITLEBAR.lock().ok().filter(|_| main).map_or([0.; 4], |held| *held);
-    let view = unsafe { &*(this as *const AnyObject as *const NSView) };
-    NSRect::new(NSPoint::new(x, view.bounds().size.height - y - h), NSSize::new(w, h))
+    impl Hold {
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, _: NSPoint) -> Option<Retained<NSView>> {
+            None
+        }
+
+        #[unsafe(method(_opaqueRectForWindowMoveWhenInTitlebar))]
+        fn held(&self) -> NSRect {
+            self.bounds()
+        }
+    }
+);
+
+thread_local! {
+    /// The holds in the main window's view, and the rects they were last given.
+    static HOLDS: RefCell<(Vec<Retained<Hold>>, Vec<[f64; 4]>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// Makes a press in `set_held_titlebar`'s rect the view's, never a move of the window: AppKit
-/// drags a transparent title bar's window unless the view under the press claims that part of it
-/// (the private `_opaqueRectForWindowMoveWhenInTitlebar`, as Zed's GPUI does). False: the class
-/// has its own, left alone.
+/// Makes a press in any of `rects` the view's, never a move of the window: `[x, y, w, h]`, points
+/// from the view's top-left. For one window, the main one.
 ///
 /// # Safety
-/// `ns_view` must point to a live `NSView`, and this must run on the main thread.
-pub unsafe fn titlebar_holds(ns_view: *mut c_void) -> bool {
+/// `ns_view` must point to a live `NSView`, on the main thread.
+pub unsafe fn hold_titlebar(ns_view: *mut c_void, rects: &[[f64; 4]]) {
     let view = unsafe { &*(ns_view as *const NSView) };
-    HELD_VIEW.store(ns_view, Ordering::SeqCst);
-    let class = AnyObject::class(view) as *const AnyClass as *mut AnyClass;
-    // SAFETY: `held_titlebar` takes the receiver and the selector, and returns an NSRect.
-    let imp: Imp = unsafe { std::mem::transmute(held_titlebar as extern "C-unwind" fn(_, _) -> NSRect) };
-    let types = c"{CGRect={CGPoint=dd}{CGSize=dd}}@:";
-    unsafe { class_addMethod(class, sel!(_opaqueRectForWindowMoveWhenInTitlebar), imp, types.as_ptr()) }.as_bool()
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    HOLDS.with_borrow_mut(|(holds, given)| {
+        if given == rects {
+            return;
+        }
+        *given = rects.to_vec();
+        while holds.len() < rects.len() {
+            let hold: Retained<Hold> = unsafe { msg_send![Hold::alloc(mtm), init] };
+            // Kept at the top as the window's height changes: `rects`, from the top, stay equal.
+            hold.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinYMargin);
+            view.addSubview(&hold);
+            holds.push(hold);
+        }
+        for (n, hold) in holds.iter().enumerate() {
+            // AppKit asks again only when a view hides or shows, not when it moves.
+            hold.setHidden(true);
+            if let Some(rect) = rects.get(n) {
+                hold.setFrame(frame_in(view, *rect));
+                hold.setHidden(false);
+            }
+        }
+    });
 }
 
-/// Where the title bar's own controls are now: `[x, y, w, h]`, points from the view's top-left.
-pub fn set_held_titlebar(rect: [f64; 4]) {
-    if let Ok(mut held) = HELD_TITLEBAR.lock() {
-        *held = rect;
+/// The parts of the title bar AppKit moves the window by, as last given to the window server:
+/// `[x, y, w, h]`, points from the view's top-left. For tests. None: this macOS does not say.
+///
+/// # Safety
+/// `ns_view` must point to a live `NSView`, on the main thread.
+pub unsafe fn drag_region(ns_view: *mut c_void) -> Option<Vec<[f64; 4]>> {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    let window = view.window()?;
+    let says: bool = unsafe { msg_send![&*window, respondsToSelector: sel!(_lastDragRegionDataDescription)] };
+    if !says {
+        return None;
     }
+    // A line a rect: `{{0, 268}, {80, 9}}`, from the bottom-left.
+    let said: Option<Retained<NSString>> = unsafe { msg_send![&*window, _lastDragRegionDataDescription] };
+    let height = view.bounds().size.height;
+    let rect = |line: &str| {
+        let NSRect { origin, size } = NSRectFromString(&NSString::from_str(line.trim()));
+        [origin.x, height - origin.y - size.height, size.width, size.height]
+    };
+    Some(said?.to_string().lines().filter(|line| line.trim().starts_with("{{")).map(rect).collect())
 }
 
 /// Presses the window's zoom as its green button does (`performZoom:`). True if `zoom_asks`
@@ -503,6 +546,19 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
     }
 }
 
+/// A `float_panel` with nothing of macOS's round it: no shadow (it outlines the room round Ask's card), no
+/// fade as it goes out and back (`give_keys`).
+///
+/// # Safety
+/// As `float_panel`.
+pub unsafe fn bare_panel(ns_view: *mut c_void) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setHasShadow(false);
+        window.setAnimationBehavior(objc2_app_kit::NSWindowAnimationBehavior::None);
+    }
+}
+
 /// Makes the view's window the side rail's: over other apps, on every Space of its display, a full
 /// screen app's too. Click-through until `click_through` says otherwise.
 ///
@@ -511,6 +567,9 @@ pub unsafe fn float_panel(ns_view: *mut c_void) {
 pub unsafe fn rail_panel(ns_view: *mut c_void) {
     let view = unsafe { &*(ns_view as *const NSView) };
     let Some(window) = view.window() else { return };
+    // No title bar: macOS rounds the corners of a window with one. A new mask drops the first responder.
+    window.setStyleMask(window.styleMask() & !objc2_app_kit::NSWindowStyleMask::Titled);
+    window.makeFirstResponder(Some(view));
     window.setLevel(NSFloatingWindowLevel);
     window.setHidesOnDeactivate(false);
     window.setHasShadow(false);
@@ -540,19 +599,23 @@ pub unsafe fn backdrop_panel(ns_view: *mut c_void) {
     );
 }
 
-/// The backdrop over the apps on its display, a full screen one too, until one comes to the front; or under
-/// them all again.
+/// The backdrop over the apps on its display (`front`), a full screen one too, until one comes to the front. Then
+/// left where it is `among` their windows, or under them all again.
 ///
 /// # Safety
 /// As `rail_panel`.
-pub unsafe fn backdrop_front(ns_view: *mut c_void, on: bool) {
+pub unsafe fn backdrop_front(ns_view: *mut c_void, front: bool, among: bool) {
     let view = unsafe { &*(ns_view as *const NSView) };
     let Some(window) = view.window() else { return };
-    window.setLevel(if on { NSNormalWindowLevel } else { NSNormalWindowLevel - 1 });
+    // Only a change: setting its level may move it over its peers.
+    let level = if among { NSNormalWindowLevel } else { NSNormalWindowLevel - 1 };
+    if window.level() != level {
+        window.setLevel(level);
+    }
     let full_screen = NSWindowCollectionBehavior::FullScreenAuxiliary;
     let behavior = window.collectionBehavior() & !full_screen;
-    window.setCollectionBehavior(if on { behavior | full_screen } else { behavior });
-    if on {
+    window.setCollectionBehavior(if front { behavior | full_screen } else { behavior });
+    if front {
         window.orderFrontRegardless();
     }
 }
@@ -839,8 +902,16 @@ pub unsafe fn set_frame(ns_view: *mut c_void, frame: Frame) {
     let view = unsafe { &*(ns_view as *const NSView) };
     if let Some(window) = view.window() {
         // AppKit measures from the main screen's bottom left.
-        let height = NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height);
+        let screens = NSScreen::screens(mtm);
+        let height = screens.firstObject().map_or(0.0, |s| s.frame().size.height);
         let origin = NSPoint::new(frame.x, height - frame.y - frame.h);
+        // Off every screen, a window has none, and GPUI aborts on that: it stays where it is.
+        // e.g. the dragged rail's chip, the pointer at the last display's right edge.
+        let to = Frame { y: origin.y, ..frame };
+        let on = |s: objc2_foundation::NSRect| Frame::new(s.origin.x, s.origin.y, s.size.width, s.size.height);
+        if !screens.iter().any(|screen| on(screen.frame()).intersects(&to)) {
+            return;
+        }
         window.setFrame_display(
             objc2_foundation::NSRect::new(origin, objc2_foundation::NSSize::new(frame.w, frame.h)),
             true,

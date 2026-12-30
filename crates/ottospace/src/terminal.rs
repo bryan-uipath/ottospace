@@ -81,7 +81,7 @@ pub fn cell_size(window: &Window) -> Size<Pixels> {
 }
 
 /// `v` on the nearest whole device pixel at `scale`: 12.6 → 13 at 1x, 12.6 → 12.5 at 2x.
-fn on_pixel(v: Pixels, scale: f32) -> Pixels {
+pub(crate) fn on_pixel(v: Pixels, scale: f32) -> Pixels {
     px((f32::from(v) * scale).round() / scale)
 }
 
@@ -299,7 +299,9 @@ pub struct Screen {
 
 pub struct Terminal {
     /// Started as the user's shell (`spawn`): not an agent, an editor or a throwaway `cat`.
-    pub(crate) is_shell: bool,
+    is_shell: bool,
+    /// On a machine, over SSH (`elsewhere`): its folders are none of this Mac's.
+    there: bool,
     term: Arc<FairMutex<Term<Listener>>>,
     shared: Arc<Shared>,
     input: EventLoopSender,
@@ -452,6 +454,7 @@ impl Terminal {
         let (touched, kept) = (Default::default(), Default::default());
         Ok(Self {
             is_shell: false,
+            there: false,
             term,
             shared,
             input,
@@ -517,22 +520,47 @@ impl Terminal {
         if self.shared.exited.load(Relaxed) {
             return None;
         }
+        running(&self.processes())
+    }
+
+    fn processes(&self) -> Processes {
         let proc = |pid| Proc { pid, name: process::name(pid) };
         let foreground = self.pty.as_ref().and_then(|pty| process::foreground(pty.as_fd()));
-        running(&Processes {
+        Processes {
             child: proc(self.child as i32),
             foreground,
             leader: foreground.and_then(process::name),
             leader_parent: foreground.and_then(process::parent),
             children: foreground.map(process::children).unwrap_or_default().into_iter().map(proc).collect(),
-        })
+        }
+    }
+
+    /// Started as a shell, and that shell in front, also behind `login` (`front_pid` says the shell
+    /// itself there), not a program it became.
+    pub(crate) fn at_shell(&self) -> bool {
+        self.is_shell
+            && ottospace_core::terminal::at_shell(&self.processes(), &std::env::var("SHELL").unwrap_or_default())
     }
 
     /// The directory the shell is in now: that of the process in front (at a prompt, the shell
     /// itself). `None`: it could not be read, e.g. the shell is gone.
+    /// None for one on a machine: `ssh`'s own is not where the user is.
     pub fn cwd(&self) -> Option<String> {
+        if self.there {
+            return None;
+        }
         let foreground = self.pty.as_ref().and_then(|pty| process::foreground(pty.as_fd()));
         foreground.and_then(process::cwd).or_else(|| process::cwd(self.child as i32))
+    }
+
+    /// It is on a machine: no folder or path in it is this Mac's.
+    pub fn elsewhere(mut self) -> Self {
+        self.there = true;
+        self
+    }
+
+    pub fn is_elsewhere(&self) -> bool {
+        self.there
     }
 
     /// The process started in the PTY: the root of everything run in it.
@@ -548,6 +576,9 @@ impl Terminal {
 
     /// The shell's own directory, whatever program is in front of it.
     pub fn shell_cwd(&self) -> Option<String> {
+        if self.there {
+            return None;
+        }
         let child = self.child as i32;
         // macOS login may wait for its shell. A foreground build can have its own cwd.
         if process::name(child).as_deref() == Some("login") {
