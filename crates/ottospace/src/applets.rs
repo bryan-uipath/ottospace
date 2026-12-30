@@ -34,8 +34,7 @@ struct Of {
     repo: Option<(PathBuf, String)>,
 }
 
-/// Where an app is: its folder, its data's, one for all of a repository's checkouts, and the one whose `.git` has
-/// its versions: itself, but a repository's.
+/// Where an app is: its folder, its data's, and the one whose `.git` has its versions: itself, but a repository's.
 #[derive(Clone)]
 pub(crate) struct Place {
     dir: PathBuf,
@@ -44,6 +43,8 @@ pub(crate) struct Place {
     /// What all of a repository's checkouts keep, and what this one keeps alone (`apart`). One for the user's own.
     shared: PathBuf,
     alone: PathBuf,
+    /// The repository it is of, by name.
+    repo: Option<String>,
 }
 
 impl Place {
@@ -51,18 +52,19 @@ impl Place {
     fn own(id: &str) -> Option<Self> {
         let dir = config::applets_dir()?.join(id);
         let data = config::applet_data(id)?;
-        Some(Self { versions: dir.clone(), dir, shared: data.clone(), alone: data.clone(), data })
+        Some(Self { versions: dir.clone(), dir, shared: data.clone(), alone: data.clone(), data, repo: None })
     }
 
-    /// App `id` in `dir`, a folder of a checkout of the repository at `main`.
-    fn in_repo(id: &str, dir: PathBuf, main: &Path) -> Option<Self> {
+    /// App `id` in `dir`, a folder of a checkout of repository `name`, at `main`.
+    fn in_repo(id: &str, dir: PathBuf, main: &Path, name: &str) -> Option<Self> {
         let data = config::applet_data(&ottospace_routines::applets::id_in(main, dir.file_name()?.to_str()?))?;
-        let (versions, alone) = (config::applet_history(id)?, config::applet_data(id)?);
-        Some(Self { dir, shared: data.clone(), alone, data, versions })
+        // A name no app has: in the main checkout, its id is the shared one.
+        let (versions, alone) = (config::applet_history(id)?, config::applet_data(&format!("{id}.alone"))?);
+        Some(Self { dir, shared: data.clone(), alone, data, versions, repo: Some(name.into()) })
     }
 
     fn in_a_repo(&self) -> bool {
-        self.versions != self.dir
+        self.repo.is_some()
     }
 
     /// A repository's app that lists anything in `uses` (`asks`) keeps its data by checkout: a branch the user
@@ -97,6 +99,8 @@ struct Bound {
     data: PathBuf,
     /// It is all checkouts': no network for this document.
     shared: bool,
+    /// One before it in its pane had all checkouts' data, and may have handed it on (`sessionStorage`).
+    after_shared: bool,
 }
 
 impl Bound {
@@ -108,14 +112,15 @@ impl Bound {
         place: &Place,
         draft: Option<&Path>,
     ) -> &'a Self {
-        let bound = all.entry(pane).or_insert_with(|| Self { doc: String::new(), data: PathBuf::new(), shared: true });
-        if bound.doc != doc || bound.data.as_os_str().is_empty() {
+        let before = all.remove(&pane);
+        let after_shared = before.as_ref().is_some_and(|before| before.shared || before.after_shared);
+        let bound = before.filter(|bound| bound.doc == doc).unwrap_or_else(|| {
             // One that can't be read may ask for anything.
             let asks = ottospace_routines::applets::uses(draft.unwrap_or(&place.dir)) != Ok(Vec::new());
             let data = place.apart(asks).to_path_buf();
-            *bound = Self { doc: doc.into(), shared: place.in_a_repo() && !asks, data };
-        }
-        bound
+            Self { doc: doc.into(), shared: place.in_a_repo() && !asks, data, after_shared }
+        });
+        all.entry(pane).or_insert(bound)
     }
 }
 
@@ -162,7 +167,9 @@ impl Reader {
                     let main = checkout.canonicalize().ok().and_then(|dir| crate::repos::repository_of(&dir));
                     let main = main.unwrap_or_else(|| checkout.clone());
                     let theirs = ottospace_routines::applets::read_repo(checkout, name).into_iter();
-                    read.extend(theirs.filter_map(|(dir, app)| Some((Place::in_repo(&app.id, dir, &main)?, app))));
+                    read.extend(
+                        theirs.filter_map(|(dir, app)| Some((Place::in_repo(&app.id, dir, &main, name)?, app))),
+                    );
                 }
                 let read = read.into_iter().map(|(place, app)| about(place, app)).collect();
                 if done.send((of, read)).is_err() {
@@ -460,7 +467,6 @@ impl Workspace {
 
     /// What apps' pages asked since the last look, to the thread that answers, and its answers back.
     pub(crate) fn applets_heard(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
-        self.design_heard(window, cx);
         let app = |this: &Self, pane| match this.model.pane(pane).map(|p| &p.kind) {
             Some(Kind::Page { page: Page::App { id } }) => Some(id.clone()),
             _ => None,
@@ -498,6 +504,8 @@ impl Workspace {
                 let _ = self.applets.calls.send(Work::Ask(pane, place, draft, ask));
             }
         }
+        // After what the page there said: a save of its is no other version's to lose.
+        self.design_heard(window, cx);
         while let Ok(looked) = self.applets.looked.try_recv() {
             self.applet_looked(looked, window, cx);
         }
@@ -682,6 +690,7 @@ mod tests {
             versions: at("history"),
             shared: shared.clone(),
             alone: alone.clone(),
+            repo: Some("wheel".into()),
         };
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("index.html"), "a").unwrap();
@@ -704,17 +713,39 @@ mod tests {
         std::fs::create_dir_all(&shared).unwrap();
         std::fs::write(shared.join(STORE), r#"{"a":1}"#).unwrap();
         let found = |shared: bool| {
-            let bound = Bound { doc: "d".into(), data: alone.clone(), shared };
-            network::tests::looked(&repo, Some(b"a"), &bound)
+            let bound = Bound { doc: "d".into(), data: alone.clone(), shared, after_shared: false };
+            network::tests::looked(&repo, None, Some(b"a"), &bound)
         };
         assert_eq!((found(true), found(false)), (None, Some(true)));
-        assert_eq!(
-            network::tests::looked(&repo, Some(b"other"), &Bound { doc: "d".into(), data: alone, shared: false }),
-            None
-        );
-        let own = Place { versions: dir.clone(), alone: shared.clone(), ..repo.clone() };
+        // Emptied meanwhile, what the page before it read may be in this one's hands.
+        std::fs::remove_file(shared.join(STORE)).unwrap();
+        assert_eq!(found(false), Some(false));
+        let after = Bound::of(&mut all, 1, "four", &repo, None);
+        assert_eq!(network::tests::looked(&repo, None, Some(b"a"), after), Some(true));
+        // Another page than the user saw, by a pull, has no part in what is allowed: nor by a draft's card.
+        for draft in [None, Some(dir.as_path())] {
+            assert_eq!(network::tests::looked(&repo, draft, Some(b"other"), after), None, "{draft:?}");
+        }
+        let own = Place { versions: dir.clone(), alone: shared.clone(), repo: None, ..repo.clone() };
         assert_eq!(Bound::of(&mut HashMap::new(), 1, "one", &own, None).data, shared);
         assert!(!Bound::of(&mut HashMap::new(), 1, "one", &own, None).shared, "the user's own has one");
+    }
+
+    /// The main checkout's too, whose id is the one all share by.
+    #[test]
+    fn what_an_app_that_lists_a_host_keeps_is_no_other_checkouts() {
+        use ottospace_routines::applets::id_in;
+        let main = Path::new("/code/app");
+        let at = |checkout: &str| {
+            let checkout = Path::new(checkout);
+            let dir = checkout.join(applets::IN_REPO).join("dash");
+            Place::in_repo(&id_in(checkout, "dash"), dir, main, "app").unwrap()
+        };
+        let (one, other) = (at("/code/app"), at("/code/app-2"));
+        assert_eq!(one.apart(false), other.apart(false));
+        assert_ne!(one.apart(true), one.apart(false));
+        assert_ne!(one.apart(true), other.apart(true));
+        assert_ne!(other.apart(true), other.apart(false));
     }
 
     #[test]

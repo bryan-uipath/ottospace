@@ -6,7 +6,7 @@
   // This document's own: an answer to the one before a reload is not for it.
   const token = [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
   const asked = new Map(), waiting = [], heard = new Set();
-  // Which load of it in Design this is; none: the app as it is kept.
+  // Whether it is loaded in Design, and which document this is.
   const load = window.__ottoLoad, doc = window.__ottoDoc, view = "__ottoView";
   let last = 0;
   // Its words are the first name's: an app of then may match them.

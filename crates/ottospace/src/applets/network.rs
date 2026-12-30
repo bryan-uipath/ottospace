@@ -37,6 +37,8 @@ pub(super) struct Looked {
     call: Call,
     /// Its page was a draft in Design.
     draft: bool,
+    /// The repository it is of.
+    repo: Option<String>,
     /// Its lines, stamp and whether it keeps something. None: its files are not what its page is of.
     found: Option<(Vec<Line>, String, bool)>,
 }
@@ -75,7 +77,8 @@ impl Call {
     }
 
     /// App `id`'s files now, on the thread that answers pages. `draft`: Design's folder, whose app is the page;
-    /// `served`: the page in the pane, which a repository's file must still be; `bound`: where it keeps its data.
+    /// `served`: the page the user saw (a draft's: the one Design was opened on), which a repository's file must still
+    /// be; `bound`: where it keeps its data.
     pub(super) fn look(
         self,
         app: String,
@@ -96,7 +99,7 @@ impl Call {
             let stamp = if place.in_a_repo() {
                 // The page shown may be of the files before a pull: it has no part in what is allowed now.
                 let same = || crate::collect::read_plain(&place.page(), web::MAX_PAGE).as_deref() == served.as_deref();
-                if draft.is_none() && !same() {
+                if !same() {
                     return None;
                 }
                 ottospace_routines::applets::contents(&place.dir)?
@@ -105,9 +108,10 @@ impl Call {
             };
             // All it may have read: the checkouts' too, by a page of it before it listed anything.
             let kept = |dir: &PathBuf| dir.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
-            Some((uses, stamp, [&bound.data, &place.shared, &place.alone].into_iter().any(kept)))
+            let keeps = bound.after_shared || [&bound.data, &place.shared, &place.alone].into_iter().any(kept);
+            Some((uses, stamp, keeps))
         })();
-        Looked { app, call: self, draft: draft.is_some(), found }
+        Looked { app, call: self, draft: draft.is_some(), repo: place.repo.clone(), found }
     }
 }
 
@@ -186,13 +190,13 @@ impl Workspace {
         let pane = call.pane;
         let Some(place) = self.applet_place(app) else { return };
         let draft = self.applet_draft_in(pane).then(|| config::applet_draft(app)).flatten();
-        let served = self.web.served(pane);
+        let served = if draft.is_some() { self.applet_seen() } else { self.web.served(pane) };
         let _ = self.applets.calls.send(Work::Look(app.to_string(), Box::new(call), place, draft, served));
     }
 
     /// An app's files were read: its call goes to the core, which says whether it may (`applet_may`).
     pub(super) fn applet_looked(&mut self, looked: Looked, window: &Window, cx: &mut Context<Self>) {
-        let Looked { app, call, draft, found } = looked;
+        let Looked { app, call, draft, repo, found } = looked;
         // Its page is another meanwhile, or in Design or out of it: what was read is not of what it is now.
         let same = self.web.applet_doc(call.pane, &call.ask.doc).is_some() && self.applet_draft_in(call.pane) == draft;
         let Some((uses, stamp, keeps)) = found.filter(|_| same) else {
@@ -203,7 +207,7 @@ impl Workspace {
         let (n, pane) = (network.last, call.pane);
         let (host, writes) = (call.host.clone(), !call.request.method.reads());
         network.waiting.insert(n, (app.clone(), call));
-        let asks = Use { n, pane, app, host, writes, uses, stamp, draft, keeps };
+        let asks = Use { n, pane, app, host, writes, uses, stamp, draft, keeps, repo };
         self.dispatch(Action::AppletUse(asks), Origin::System, window, cx);
         cx.notify();
     }
@@ -215,6 +219,7 @@ impl Workspace {
     /// `Effect::AppletMay`: the request is made, or its page told why not.
     pub(crate) fn applet_may(&mut self, n: u64, may: Result<(), Refused>) {
         let Some((app, call)) = self.applets.network.waiting.remove(&n) else { return };
+        self.applet_calls_gone();
         let running = &mut self.applets.network.running;
         let full = running.values().filter(|one| one.app == app).count() >= fetch::AT_ONCE;
         if let Err(why) = may.and(if full { Err(Refused::Busy) } else { Ok(()) }) {
@@ -230,8 +235,16 @@ impl Workspace {
         });
     }
 
+    /// The requests of a document no longer there end: they are nobody's, and none of the next one's four.
+    fn applet_calls_gone(&mut self) {
+        let web = &self.web;
+        let gone = |_: &u64, one: &mut Running| web.applet_doc(one.call.pane, &one.call.ask.doc).is_none();
+        self.applets.network.running.extract_if(gone).for_each(|(_, one)| one.stop.store(true, SeqCst));
+    }
+
     /// The requests that are over, to their pages.
     pub(super) fn applets_fetched(&mut self) {
+        self.applet_calls_gone();
         while let Ok((n, answer)) = self.applets.fetched.1.try_recv() {
             if let Some(Running { call, .. }) = self.applets.network.running.remove(&n) {
                 self.web.applet_run(call.pane, &script(&call.ask, answer));
@@ -280,10 +293,8 @@ impl Workspace {
         };
         let (no, yes) = (ui::Button::Secondary("Don't allow".into()), ui::Button::Primary("Allow".into()));
         let actions = ui::dialog::actions(None, None, vec![button("deny", no), button("allow", yes)]);
-        let listed = self.model.applets.listed.iter().find(|app| app.id == card.app);
-        let repo = listed.and_then(|app| app.about.repo.as_deref());
         let title = card.title(self.model.applets.name(&card.app));
-        let words = card.consequence(repo);
+        let words = card.consequence();
         let card = ui::dialog::frame(ui::dialog::QUESTION, title, Some(words.into()), div(), None, actions);
         let place = div().absolute().top_0().left_0().w_full().p(px(theme::SPACE_2)).flex();
         Some(place.child(card.max_w_full().occlude()))
@@ -304,12 +315,14 @@ pub(super) mod tests {
     use super::*;
 
     /// Whether an app at `place`, its page `served`, may go on to be asked for: then whether it already keeps something.
-    pub(crate) fn looked(place: &Place, served: Option<&[u8]>, bound: &Bound) -> Option<bool> {
+    pub(crate) fn looked(place: &Place, draft: Option<&Path>, served: Option<&[u8]>, bound: &Bound) -> Option<bool> {
         let ask = r#"{"token":"0123456789abcdef","id":1,"op":"fetch","value":"{\"url\":\"https://a.example.com/\",\"method\":\"GET\",\"headers\":[]}"}"#;
         let ask = applets::ask(ask).unwrap();
         let Ok(applets::Call::Fetch(request)) = ask.call.clone() else { panic!("{ask:?}") };
         let call = Call::new(1, ask, request).unwrap();
-        call.look("a".into(), place, None, served.map(Arc::from), bound).found.map(|(_, _, keeps)| keeps)
+        call.look("a".into(), place, draft.map(Path::to_path_buf), served.map(Arc::from), bound)
+            .found
+            .map(|(_, _, keeps)| keeps)
     }
 
     #[test]

@@ -40645,7 +40645,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
             proto: Object.getPrototypeOf(await taloplex.store.get("none") ?? {}) === Object.prototype,
             ground: getComputedStyle(document.body).backgroundColor,
             kind: [taloplex.theme.kind, getComputedStyle(document.documentElement).colorScheme],
-            origin: location.origin,
+            origin: location.origin.replace(/[0-9a-f]{16}\./, ""),
         };
         await taloplex.store.set("large", null);
         await taloplex.store.set("half", null);
@@ -40871,10 +40871,13 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
             token: await tried(at, { headers: { Authorization: "Bearer made-up" } }),
             odd: await tried(at, { method: "POST", body: 1 }),
         };
+        got.before = localStorage.getItem("mine");
+        localStorage.setItem("mine", "read");
         got.listed = await tried(at + "a", { headers: { Accept: "text/plain" } });
         got.moved = await tried(at + "moved");
         await taloplex.store.set("got", got);
-        await taloplex.store.set("slow", await tried(at + "slow"));
+        const slow = [1, 2, 3, 4].map(() => tried(at + "slow"));
+        await taloplex.store.set("slow", await slow[0]);
     </script>"##;
     std::fs::write(dir.join("index.html"), page).unwrap();
     let env = [
@@ -40926,7 +40929,7 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
     let refused = "not_approved";
     let want = json!({
         "unlisted": refused, "beside": refused, "plain": "bad_input", "here": "bad_input", "port": "bad_input",
-        "write": refused, "token": "bad_input", "odd": "bad_input",
+        "write": refused, "token": "bad_input", "odd": "bad_input", "before": null,
         "listed": [200, "made up"], "moved": [302, ""],
     });
     assert_eq!(kept()["got"], want);
@@ -40958,11 +40961,21 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
     drop(otto);
 
     // After a restart it is not asked again.
+    std::fs::remove_file(temp.join("asked")).unwrap();
     std::fs::remove_file(home.join("app-data/made-up-net/store.json")).unwrap();
     let otto = Otto::launch_with("app-network-again", &env);
     otto.user_click(row(&otto));
     otto.wait_for("the app's answers, unasked", |_| (kept()["got"]["listed"][0] == 200).then_some(()));
     assert_eq!(state(&otto)["apps_bar"]["cards"], json!([]));
+
+    // Opened anew with four on their way: they go with their page, which leaves the next one nothing in Chromium.
+    otto.wait_for("all four on their way", |_| (asked().matches("/slow").count() == 4).then_some(()));
+    std::fs::remove_file(home.join("app-data/made-up-net/store.json")).unwrap();
+    let pane = state(&otto)["state"]["focused"].clone();
+    otto.call(json!({"cmd": "close", "pane": pane}));
+    otto.user_click(row(&otto));
+    otto.wait_for("the next one's answers", |_| kept()["got"].is_object().then_some(()));
+    assert_eq!(kept()["got"], want);
 }
 
 /// A repository's app (`apps` flag): any of its files changed, the page that shows reaches nothing and the next is asked
@@ -41094,6 +41107,13 @@ done
     });
     otto.call(json!({"cmd": "comment_input", "input": {"click": "left"}}));
     settled("Design open", 0);
+    // A pull under Design: what the user sees is not what they would allow.
+    let seen = std::fs::read_to_string(dir.join("index.html")).unwrap();
+    std::fs::write(dir.join("index.html"), format!("{page}<!-- pulled under Design -->")).unwrap();
+    otto.user_click(body);
+    got(json!([2, "unavailable"]));
+    std::fs::write(dir.join("index.html"), seen).unwrap();
+    otto.user_click(at(rect(&design(&otto)["rects"]["line"]), 0.5, 0.5));
     otto.user_key("m o r e");
     otto.user_key("enter");
     otto.wait_for("the draft's card", |o| {

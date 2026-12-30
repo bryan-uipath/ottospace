@@ -143,6 +143,21 @@ fn page_url(page: &OurPage, path: &std::path::Path) -> String {
     }
 }
 
+/// `page_url`'s as it is opened: an app's host is new each time, so what one document left in Chromium's own stores
+/// (`localStorage`) no other reads, whatever it may ask of the network. `n`: 16 hex digits.
+fn opened_url(page: &OurPage, path: &std::path::Path, n: &str) -> String {
+    let url = page_url(page, path);
+    url.strip_prefix(APP).map(|rest| format!("{APP}{n}.{rest}")).unwrap_or(url)
+}
+
+/// Whether `opened` (`opened_url`) is a page of `url` (`page_url`).
+fn opened_as(opened: &str, url: &str) -> bool {
+    match (opened.strip_prefix(APP), url.strip_prefix(APP)) {
+        (Some(opened), Some(url)) => opened.get(17..) == Some(url),
+        _ => opened == url,
+    }
+}
+
 /// How an app's address starts (`page_url`).
 const APP: &str = "ottospace://app-";
 
@@ -891,7 +906,7 @@ mod cef_pages {
         }
     }
 
-    /// The bytes of each page of ours open, by its URL (`super::page_url`), read once as it opens:
+    /// The bytes of each page of ours open, by its URL (`super::opened_url`), read once as it opens:
     /// a file changed or swapped after is not seen, nor is one gone missed.
     static SERVED: std::sync::Mutex<Option<HashMap<String, Bytes>>> = std::sync::Mutex::new(None);
 
@@ -2435,7 +2450,8 @@ mod cef_pages {
                 let kept = match &page.local {
                     Some(url) => {
                         local.iter().any(|(id, of, .., page)| {
-                            id == pane && of.as_deref().map(|path| super::page_url(page, path)).as_ref() == Some(url)
+                            id == pane
+                                && of.as_deref().is_some_and(|path| super::opened_as(url, &super::page_url(page, path)))
                         }) || desks.iter().any(|(id, of, _)| id == pane && of == url)
                     }
                     None => panes.iter().any(|(id, _, profile, ..)| id == pane && *profile == page.profile.as_deref()),
@@ -4223,7 +4239,7 @@ mod cef_pages {
     fn open_local(path: &std::path::Path, page: &super::OurPage) -> Option<Page> {
         let context = local_context()?;
         let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
-        let url = super::page_url(page, path);
+        let url = super::opened_url(page, path, &crate::collect::random_hex(8).ok()?);
         let images = matches!(page, super::OurPage::File { .. });
         // A routine's report in its stylesheet: clear, over its pane's ground, as the conversation.
         // Its background cleared by a sheet before its own (in its head: after `</html>` it would be
@@ -4489,6 +4505,13 @@ mod tests {
         let own = local_url(path);
         assert_eq!(own, "ottospace://local/Users/me/My%20Notes/runs/3-1/r%C3%A9port.html");
         assert!(local_allows(&own, &own));
+        let app = |id: &str| OurPage::App { id: id.into() };
+        let file = std::path::Path::new("/a/index.html");
+        let opened = opened_url(&app("wheel"), file, "0123456789abcdef");
+        assert_eq!(opened, "ottospace://app-0123456789abcdef.wheel/index.html");
+        assert!(is_app(&opened) && opened_as(&opened, &page_url(&app("wheel"), file)));
+        assert!(!opened_as(&opened, &page_url(&app("heel"), file)));
+        assert!(!opened_as(&own, &page_url(&app("wheel"), file)) && opened_as(&own, &own));
         assert!(local_allows(&own, &format!("{own}#section")));
         assert!(local_allows(&own, "data:image/png;base64,AAAA"));
         for refused in ["https://example.com/x.png", "file:///etc/passwd", &format!("{own}?x=1"), "javascript:1"] {
