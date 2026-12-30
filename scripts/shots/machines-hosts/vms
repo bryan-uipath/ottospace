@@ -1,6 +1,6 @@
 #!/bin/sh
 # A stand-in for a provider's CLI: made-up machines, no SSH.
-# Claude signed in from the second list on; Codex and its gh never.
+# Claude signed in from the second list on; Codex once `codex-in` is written; its gh never.
 if [ "$1" = list ]; then
   [ -e "{ROOT}/listed" ] && touch "{ROOT}/again"
   touch "{ROOT}/listed"
@@ -8,8 +8,9 @@ if [ "$1" = list ]; then
 fi
 case "$*" in *signed-in*)
   [ -e "{ROOT}/again" ] && in=yes || in=no
+  [ -e "{ROOT}/codex-in" ] && codex=yes || codex=no
   # Its first line as an older Taloplex reads it: for a before picture.
-  printf 'signed-in:%s\nclaude:signed-in:%s\ncodex:signed-in:no\n' $in $in
+  printf 'signed-in:%s\nclaude:signed-in:%s\ncodex:signed-in:%s\n' $in $in $codex
   echo "github:out"
   exit ;;
 esac

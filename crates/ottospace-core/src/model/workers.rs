@@ -248,15 +248,22 @@ impl Model {
                 // Not asked, or asked again since (its commands changed: none kept): an old answer. None said:
                 // what is known stays.
                 let Some(last) = self.hosts.signed.get_mut(&host).filter(|last| last.ask == ask) else { return };
-                let was = last.clone();
-                last.runners.extend(&runners);
-                last.github = github.or(was.github);
+                let (was, had) = (last.github, last.runners.clone());
+                for (runner, said) in &runners {
+                    match said {
+                        Some(yes) => last.runners.insert(*runner, *yes),
+                        None => last.runners.remove(runner),
+                    };
+                }
+                last.github = github.or(was);
                 // Its terminal is gone: the user hears that it worked.
                 let mut told = |text: &str| effects.push(Effect::Told { text: text.into() });
-                for (runner, _) in runners.into_iter().filter(|(r, yes)| *yes && was.runners.get(r) == Some(&false)) {
+                for (runner, _) in
+                    runners.into_iter().filter(|(r, yes)| *yes == Some(true) && had.get(r) == Some(&false))
+                {
                     told(&format!("{} is signed in there: tasks can run", Login::Runner(runner).name()));
                 }
-                if (was.github, github) == (Some(Gh::Out), Some(Gh::In)) {
+                if (was, github) == (Some(Gh::Out), Some(Gh::In)) {
                     told("GitHub is signed in there: your private repositories clone too");
                 }
             }
@@ -467,15 +474,19 @@ impl Model {
         if let Some(why) = workers::unfit(w, &ask) {
             return Err(format!("{} {why}", w.name));
         }
-        // Started, it would only end. A lent sign-in may be renewed there unseen: that one is let try.
-        let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
+        self.signed_out(w, ask.runner).map_or(Ok(()), Err)
+    }
+
+    /// Why a task for `runner` would only end on `w`: signed out there, as last asked. A lent sign-in may be
+    /// renewed there unseen: that one is let try.
+    fn signed_out(&self, w: &Worker, runner: Option<RunnerId>) -> Option<String> {
+        let runner = runner.unwrap_or(RunnerId::DEFAULT);
+        let signed = self.hosts.signed.get(w.host.as_ref()?)?;
         let own = runner.spec().confined.is_some_and(|c| c.sign_in.lent.is_none());
-        let signed = w.host.as_ref().and_then(|host| self.hosts.signed.get(host));
-        if own && signed.is_some_and(|s| s.runners.get(&runner) == Some(&false)) {
-            let login = Login::Runner(runner);
-            return Err(format!("{} is not signed in to {}: {}… in Machines", w.name, login.name(), login.title()));
-        }
-        Ok(())
+        let login = Login::Runner(runner);
+        (own && signed.runners.get(&runner) == Some(&false)).then(|| {
+            format!("{} is not signed in to {}: {}… in Machines, or Refresh", w.name, login.name(), login.title())
+        })
     }
 
     /// Whether *Run here* is offered for a worker's task not done, in a folder this Mac has: its
@@ -811,7 +822,13 @@ impl Model {
     /// The sign-ins `host`'s row offers: each runner's, Claude's first; GitHub's once Claude is in.
     pub fn host_logins(&self, host: &HostId) -> Vec<Login> {
         let Some(signed) = self.hosts.signed.get(host).filter(|_| self.host_signs_in(host)) else { return Vec::new() };
-        let out = signed.runners.iter().filter(|(_, yes)| !**yes).map(|(runner, _)| Login::Runner(*runner));
+        // One installed since its worker started is not run yet: Set up again… first.
+        let runs = |r: &RunnerId| self.host_worker(host).is_some_and(|w| w.runners.is_empty() || w.runners.contains(r));
+        let out = signed
+            .runners
+            .iter()
+            .filter(|(runner, yes)| !**yes && runs(runner))
+            .map(|(runner, _)| Login::Runner(*runner));
         let github = signed.runners.get(&RunnerId::DEFAULT) == Some(&true) && signed.github == Some(Gh::Out);
         out.chain(github.then_some(Login::GitHub)).collect()
     }
@@ -1048,11 +1065,10 @@ impl Model {
 
     /// Its terminal closed, by the sign-in's end or the user: the machine is asked how it went.
     pub(super) fn settle_sign_in(&mut self, effects: &mut Vec<Effect>) {
-        let open = |pane| self.panes.iter().any(|p| p.id == pane);
-        let (kept, closed) = std::mem::take(&mut self.hosts.shells).into_iter().partition(|(pane, _)| open(*pane));
-        self.hosts.shells = kept;
+        let panes = &self.panes;
+        let closed: Vec<_> = self.hosts.shells.extract_if(.., |(at, _)| !panes.iter().any(|p| p.id == *at)).collect();
         // The user may have signed in there by hand.
-        closed.into_iter().for_each(|(_, host): (_, HostId)| self.ask_signed(host, effects));
+        closed.into_iter().for_each(|(_, host)| self.ask_signed(host, effects));
         if let Some(s) = self.hosts.signing.take_if(|s| !self.panes.iter().any(|p| p.id == s.pane)) {
             self.ask_signed(s.host, effects);
         }
@@ -1388,7 +1404,7 @@ impl Model {
         if let Some(named) = named.as_ref().filter(|_| self.gives_home(worker, draft.agent.as_deref())) {
             return Some(format!("{name} has no {named}: name a folder shared there, or none for its home"));
         }
-        let why = workers::unfit(worker, &ask)?;
+        let Some(why) = workers::unfit(worker, &ask) else { return self.signed_out(worker, ask.runner) };
         // Its folder is there: what is missing is the agent.
         if alias.is_some_and(|alias| worker.shares(alias)) {
             return Some(format!("{name} {why}: pick another agent or machine"));
@@ -2601,7 +2617,7 @@ pub(super) mod tests {
         let said = Action::HostsSaid { provider: "lab".into(), by, result: Ok(vec![host]) };
         let sign = Action::HostSignIn { host: id.clone(), login: Login::Runner(RunnerId::Claude) };
         let check = |ask| [Effect::HostSignCheck { host: id.clone(), ask }];
-        let claude = |yes: Option<bool>| yes.into_iter().map(|yes| (RunnerId::Claude, yes)).collect();
+        let claude = |yes: Option<bool>| yes.into_iter().map(|yes| (RunnerId::Claude, Some(yes))).collect();
         let answer =
             |ask, yes| Action::HostSigned { host: id.clone(), ask, runners: claude(yes), github: Some(Gh::Out) };
         user(&mut m, read.clone());
@@ -2684,7 +2700,7 @@ pub(super) mod tests {
         assert!(matches!(shell(&mut m, github(Some(Gh::In)))[..], [Effect::Told { .. }]));
         assert_eq!(m.host_logins(&id), []);
         // A worker too old to say of Claude.
-        m.hosts.signed.insert(id.clone(), SignedIn { ask: 3, runners: claude(None), github: Some(Gh::Out) });
+        m.hosts.signed.insert(id.clone(), SignedIn { ask: 3, runners: Default::default(), github: Some(Gh::Out) });
         assert_eq!(m.host_logins(&id), [], "Claude's first");
         m.update(Action::SettingsRead { text: ssh.replace("\"ssh\", \"{o", "\"other\", \"{o"), written: false });
         shell(&mut m, answer(3, Some(false)));
@@ -2774,24 +2790,31 @@ pub(super) mod tests {
         let answer = |m: &mut Model, claude, codex| {
             let ask = m.hosts.sign_asks;
             m.hosts.signed.entry(id.clone()).or_default().ask = ask;
-            let runners = [(RunnerId::Claude, claude), (RunnerId::Codex, codex)].into();
+            let runners = [(RunnerId::Claude, Some(claude)), (RunnerId::Codex, codex)].into();
             let said = Action::HostSigned { host: id.clone(), ask, runners, github: Some(Gh::Out) };
             m.update(said.sent_by(Origin::System))
         };
         let takes = |m: &Model, agent| m.worker_takes(&m.workers[0], Some("app"), Some(agent));
         assert_eq!(takes(&m, "codex"), Ok(()), "not asked yet: let try");
-        answer(&mut m, false, false);
+        answer(&mut m, false, Some(false));
         assert_eq!(m.host_logins(&id), [Login::Runner(RunnerId::Claude), codex]);
         assert_eq!(takes(&m, "claude"), Ok(()), "its lent sign-in may be back unseen");
-        answer(&mut m, true, false);
+        answer(&mut m, true, Some(false));
         assert_eq!(m.host_logins(&id), [codex, Login::GitHub]);
-        let why = "atlas is not signed in to Codex: Sign in to Codex… in Machines";
+        let why = "atlas is not signed in to Codex: Sign in to Codex… in Machines, or Refresh";
         assert_eq!(takes(&m, "codex"), Err(why.into()));
+        let line = "fix it >app %atlas @codex";
+        m.known.names.agents = vec!["codex".into()];
+        m.update(Action::OpenCompose { text: line.into() }.sent_by(Origin::User));
+        m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::User));
+        let said = (m.tasks.list.len(), m.compose_note(), m.compose_line().map(|l| l.to_string()));
+        assert_eq!(said, (0, Some(why), Some(line.into())), "the box's own line too");
+        m.update(Action::CloseCompose.sent_by(Origin::User));
         let opened = m.update(Action::HostSignIn { host: id.clone(), login: codex }.sent_by(Origin::User));
         let pane = m.hosts.signing.clone().unwrap().pane;
         assert!(opened.contains(&Effect::HostSignIn { pane, host: id.clone(), login: codex }), "{opened:?}");
         m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::System));
-        let told = answer(&mut m, true, true);
+        let told = answer(&mut m, true, Some(true));
         assert_eq!(told, [Effect::Told { text: "Codex is signed in there: tasks can run".into() }]);
         assert_eq!((m.host_logins(&id), takes(&m, "codex")), (vec![Login::GitHub], Ok(())));
         // Signed in or out by hand, in a terminal there: asked as it closes.
@@ -2799,6 +2822,13 @@ pub(super) mod tests {
         let shell = m.hosts.shells[0].0;
         let closed = m.update(Action::Close { pane: Some(shell) }.sent_by(Origin::User));
         assert!(closed.iter().any(|e| matches!(e, Effect::HostSignCheck { .. })), "{closed:?}");
+        // Uninstalled there: nothing to sign in to. Installed, but not by its worker's last word: not run yet.
+        answer(&mut m, true, Some(false));
+        answer(&mut m, true, None);
+        assert_eq!(m.host_logins(&id), [Login::GitHub]);
+        answer(&mut m, true, Some(false));
+        m.workers[0].runners.pop();
+        assert_eq!(m.host_logins(&id), [Login::GitHub]);
     }
 
     /// Set up, a machine is one row with all it offers, its provider's never listed; one whose listing says it
@@ -2832,7 +2862,7 @@ pub(super) mod tests {
         let signed = Action::HostSigned {
             host: id("up"),
             ask: 1,
-            runners: [(RunnerId::Claude, true)].into(),
+            runners: [(RunnerId::Claude, Some(true))].into(),
             github: Some(Gh::Out),
         };
         m.update(signed.sent_by(Origin::System));

@@ -58,7 +58,10 @@
 {"shot": "delete"}
 {"click": "host-cancel:1"}
 {"settle": 300}
-{"click": "host-sign-in-too:0"}
+{"write": "codex-in", "text": ""}
+{"click": "host-list:0"}
+{"settle": 1500}
+{"click": "host-sign-in:0"}
 {"until": "machines.hosts.signing", "is": true}
 {"section": "machines"}
 {"settle": 600}

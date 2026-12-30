@@ -1882,11 +1882,11 @@ pub enum Action {
     HostOffers {
         remotes: Vec<crate::clone::Remote>,
     },
-    /// Whether each runner, and its `gh`, are signed in there; not in it, or `None`: not said. The shell's alone.
+    /// Whether each runner, and its `gh`, are signed in there; a runner `None`: not installed; not in it, or no `gh`: not said. The shell's alone.
     HostSigned {
         host: crate::hosts::HostId,
         ask: u64,
-        runners: std::collections::BTreeMap<RunnerId, bool>,
+        runners: std::collections::BTreeMap<RunnerId, Option<bool>>,
         github: Option<crate::hosts::Gh>,
     },
     /// Machine `host`'s variables opened, or changed. The user's alone.
@@ -6373,7 +6373,7 @@ pub enum Effect {
     HostConnect {
         host: crate::hosts::Host,
     },
-    /// The user's Sign in to Claude… or GitHub…: `pane`'s terminal runs the worker's `login claude`, or
+    /// The user's Sign in to Claude…, Codex… or GitHub…: `pane`'s terminal runs the worker's `login`, or
     /// `gh auth login`, there, not a shell. In one step with the pane's `Opened`, as `EditFile`.
     HostSignIn {
         pane: PaneId,

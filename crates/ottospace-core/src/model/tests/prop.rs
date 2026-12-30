@@ -2386,7 +2386,7 @@ const MAKERS: &[Make] = &[
         ask: g.m.hosts.sign_asks,
         runners: RunnerId::ALL
             .into_iter()
-            .filter_map(|r| g.rng.pick(&[None, Some((r, false)), Some((r, true))]))
+            .filter_map(|r| g.rng.pick(&[None, Some((r, None)), Some((r, Some(false))), Some((r, Some(true)))]))
             .collect(),
         github: g.rng.pick(&[
             None,

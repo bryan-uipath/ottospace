@@ -55,10 +55,8 @@ pub(crate) fn config(
     let own = dir(home, program)?;
     let Some(lent) = c.sign_in.lent else {
         shed(&own, c.sign_in.file).map_err(|e| format!("{}: {e}", own.display()))?;
-        let no = format!(
-            "no {} sign-in here: Sign in to {0}…, on its row in Machines, or `ottospace-worker login {program}` on this machine",
-            r.spec().display
-        );
+        let no =
+            format!("no {} sign-in here: run `ottospace-worker login {program}` on this machine", r.spec().display);
         return if signed_in(r, c.config_env, &own) { Ok((c.config_env, own)) } else { Err(no) };
     };
     let user = dir(home, &format!("{program}-user"))?;

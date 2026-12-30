@@ -62,11 +62,12 @@ const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login o
 /// Its `gh`: `github:in`, `out` or `none`. That asks GitHub nothing, and never renews a token (cut off, it would be lost): a `gh`
 /// that does not know `--no-refresh` renews none.
 const SIGNED_GITHUB: &str = r#"t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
-/// Whether a task there finds each runner installed signed in (`claude:signed-in:yes` or `no`), then its `gh`.
+/// Whether a task there finds each runner installed signed in (`claude:signed-in:yes` or `no`; `claude:none`: not installed), then its `gh`.
 /// A worker from before a runner says nothing of it.
 fn signed_script() -> String {
     let programs = RunnerId::ALL.iter().filter(|r| r.spec().confined.is_some()).map(|r| r.spec().terminal.program);
-    let ask = |p| format!(r#"if command -v {p} >/dev/null; then echo "{p}:$("$b" signed-in {p} 2>/dev/null)"; fi; "#);
+    let ask =
+        |p| format!(r#"if command -v {p} >/dev/null; then echo "{p}:$("$b" signed-in {p})"; else echo {p}:none; fi; "#);
     programs.map(ask).chain([SIGNED_GITHUB.to_string()]).collect()
 }
 /// By a code typed on GitHub's page, no key pressed here: it says the code and waits. `git` there then
@@ -92,7 +93,7 @@ pub(crate) enum News {
     /// A line its worker printed as it clones that repository.
     CloneSaid(HostId, Remote, String),
     /// Whether each runner, then its `gh`, are signed in there, if it said.
-    Signed(HostId, u64, BTreeMap<RunnerId, bool>, Option<Gh>),
+    Signed(HostId, u64, BTreeMap<RunnerId, Option<bool>>, Option<Gh>),
     /// The names of a machine's variables now, for that ask.
     Vars(u64, Result<Vec<String>, String>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
@@ -262,9 +263,10 @@ impl Machines {
             let said = unattended(&provider, &host, &[], &signed_script()).and_then(|asked| run(asked, &[], TIMEOUT));
             let said = said.unwrap_or_default();
             let answer = |mark: &str| said.lines().find_map(|l| l.trim().strip_prefix(mark));
-            let runner = |r: RunnerId| match answer(&format!("{}:signed-in:", r.spec().terminal.program))? {
-                "yes" => Some((r, true)),
-                "no" => Some((r, false)),
+            let runner = |r: RunnerId| match answer(&format!("{}:", r.spec().terminal.program))? {
+                "signed-in:yes" => Some((r, Some(true))),
+                "signed-in:no" => Some((r, Some(false))),
+                "none" => Some((r, None)),
                 _ => None,
             };
             let runners = RunnerId::ALL.into_iter().filter_map(runner).collect();
