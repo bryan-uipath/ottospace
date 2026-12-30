@@ -41,6 +41,10 @@
 {"until":"rail_review.stack.update","is":"failed"}
 {"settle":800}
 {"shot":"failed"}
+{"click":"side-rail:stack:update:why"}
+{"until":"rail_review.stack.update_why","is":true}
+{"settle":800}
+{"shot":"failed-open"}
 {"write":"stage","text":"up"}
 {"click":"side-rail:refresh"}
 {"until":"rail_review.refreshing","is":false}

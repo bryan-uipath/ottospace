@@ -44453,6 +44453,17 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
     otto.click(middle("side-rail:stack:update"), 1);
     says("still behind", json!("offered"));
     assert!(!notes.join("docs/new.md").exists());
+    // Origin gone: it says so there, git's own words a click away.
+    std::fs::write(root.join("stage"), "down").unwrap();
+    press("side-rail:refresh");
+    otto.wait_for("asked", |o| (o.drawn()["rail_review"]["refreshing"] == false).then_some(()));
+    press("side-rail:stack:update");
+    assert_eq!(says("failed", json!("failed"))["update_why"], false);
+    press("side-rail:stack:update:why");
+    otto.wait_for("open", |o| (o.drawn()["rail_review"]["stack"]["update_why"] == true).then_some(()));
+    std::fs::write(root.join("stage"), "up").unwrap();
+    press("side-rail:refresh");
+    otto.wait_for("asked", |o| (o.drawn()["rail_review"]["refreshing"] == false).then_some(()));
     press("side-rail:stack:update");
     says("updated", Value::Null);
     assert!(notes.join("docs/take.md").exists() && notes.join("docs/new.md").exists());
@@ -44462,7 +44473,7 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
     std::fs::write(root.join("stage"), "both").unwrap();
     press("side-rail:refresh");
     let stack = says("in the way", json!("uncommitted"));
-    assert_eq!((&stack["update_button"], &stack["missing"]), (&Value::Null, &json!(1)));
+    assert_eq!((&stack["update_button"], &stack["missing"]), (&Value::Null, &json!(2)));
     assert!(!notes.join("docs/save.md").exists());
 }
 

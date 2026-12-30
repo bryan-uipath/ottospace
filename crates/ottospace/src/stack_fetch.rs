@@ -49,6 +49,8 @@ enum Came {
     Updated {
         root: String,
         came: Result<u32, Why>,
+        /// What git said where it failed.
+        words: String,
     },
 }
 
@@ -104,8 +106,9 @@ impl Fetcher {
     pub fn update(&self, root: String, branch: String, oid: String, head: String, roots: Vec<String>) {
         self.run(move || {
             let top = crate::explorer_pane::listed_top(&root, &roots);
-            let came = top.ok_or(Why::Unlisted).and_then(|top| forward(&top, &branch, &oid, &head));
-            Came::Updated { root, came }
+            let mut words = String::new();
+            let came = top.ok_or(Why::Unlisted).and_then(|top| forward(&top, &branch, &oid, &head, &mut words));
+            Came::Updated { root, came, words }
         })
     }
 }
@@ -226,8 +229,9 @@ fn writer(top: &Path, hooks: &[String]) -> Command {
     git
 }
 
-/// Fetches each of `specs` (what of origin's, the ref of ours it goes into), and writes nothing else.
-fn bring(top: &Path, hooks: &[String], specs: &[(String, &str)]) -> Result<(), Why> {
+/// Fetches each of `specs` (what of origin's, the ref of ours it goes into), and writes nothing else. `words`: what git
+/// said where it failed.
+fn bring(top: &Path, hooks: &[String], specs: &[(String, &str)], words: &mut String) -> Result<(), Why> {
     // Git would write through one that stands for another ref, there or not (`for-each-ref` does not list those).
     let symbolic = |name: &&str| {
         let mut ask = read(top);
@@ -246,7 +250,12 @@ fn bring(top: &Path, hooks: &[String], specs: &[(String, &str)]) -> Result<(), W
     git.args(["--no-recurse-submodules", "--no-auto-maintenance", "--upload-pack=git-upload-pack", "--refmap="]);
     git.arg("origin").args(specs.iter().map(|(from, name)| format!("{from}:{name}")));
     let said = crate::child::run(git, FETCH_TIME, MOST).map_err(|_| Why::Slow)?;
-    if said.ok { Ok(()) } else { Err(why(&said.err)) }
+    if said.ok {
+        return Ok(());
+    }
+    let why = why(&said.err);
+    *words = said.err;
+    Err(why)
 }
 
 /// Whether commit `oid` is in `top`; none: git could not say.
@@ -335,13 +344,13 @@ fn own_programs(top: &Path) -> Option<bool> {
 
 /// Moves `branch`, checked out at `top`, forward to `oid`, the commit of origin's `head`: how many commits came. Never
 /// a merge, never over a change or a file of the user's: git moves it all, or nothing.
-fn forward(top: &Path, branch: &str, oid: &str, head: &str) -> Result<u32, Why> {
+fn forward(top: &Path, branch: &str, oid: &str, head: &str, words: &mut String) -> Result<u32, Why> {
     if own_programs(top).ok_or(Why::Git)? {
         return Err(Why::Programs);
     }
     let hooks = crate::child::config_hooks(top, READ_TIME).map_err(|_| Why::Git)?;
     if !here(top, oid).ok_or(Why::Git)? {
-        bring(top, &hooks, &[(format!("+{oid}"), &ours_pr(oid, head))])?;
+        bring(top, &hooks, &[(format!("+{oid}"), &ours_pr(oid, head))], words)?;
     }
     let on = format!("refs/heads/{branch}");
     let away = || checked_out(top).as_ref() != Some(&on);
@@ -372,6 +381,9 @@ fn forward(top: &Path, branch: &str, oid: &str, head: &str) -> Result<u32, Why> 
     if !(moved && said.as_ref().is_ok_and(|said| said.ok)) {
         // LFS that could not download, a ref locked: git writes files before it moves the branch. They were clean, so
         // what is changed now is its.
+        if let Ok(said) = &said {
+            words.clone_from(&said.err);
+        }
         return Err(match said {
             _ if dirty(top) != Some(false) => Why::Half,
             Ok(_) => Why::Merge,
@@ -394,7 +406,7 @@ fn fetch(top: &Path, stack: &Stack, keep: Option<&[String]>) -> Result<(), Why> 
     let prs: Vec<(&String, String)> = stack.prs.iter().map(|(oid, branch)| (oid, ours_pr(oid, branch))).collect();
     let mut specs: Vec<(String, &str)> = prs.iter().map(|(oid, name)| (format!("+{oid}"), name.as_str())).collect();
     specs.push((format!("+refs/heads/{}", stack.root), &root));
-    bring(top, &hooks, &specs)?;
+    bring(top, &hooks, &specs, &mut String::new())?;
     let refs = refs_in(top, OURS).ok_or(Why::Git)?;
     let is_root = |name: &str| name.strip_prefix(OURS).is_some_and(|name| name.starts_with("root/"));
     let roots: Vec<&Ref> = refs.iter().filter(|r| is_root(&r.name)).collect();
@@ -477,13 +489,13 @@ impl Workspace {
                     fetcher.owns.retain(|asked| (&asked.0, &asked.1) != (&root, &oid));
                     Action::OwnSeen { root, oid, how }
                 }
-                Came::Updated { root, came } => {
+                Came::Updated { root, came, words } => {
                     fetcher.round += 1;
                     fetcher.asked.clear();
                     fetcher.owns.clear();
                     // Looked at again at once: parted, say, now that it is here.
                     fetcher.all = Instant::now().checked_sub(EVERY).unwrap_or(fetcher.all);
-                    Action::StackUpdated { root, came }
+                    Action::StackUpdated { root, came, words }
                 }
             };
             self.dispatch(action, Origin::System, window, cx);
@@ -535,7 +547,9 @@ mod tests {
 
         // In the way: a change not committed, another branch, a file git does not track, or one it ignores.
         let stays = |why| {
-            assert_eq!(forward(&near, "a/b", &new, "a/b"), Err(why));
+            let mut words = String::new();
+            assert_eq!(forward(&near, "a/b", &new, "a/b", &mut words), Err(why));
+            assert_eq!(words.is_empty(), !matches!(why, Why::Merge | Why::Half), "{why:?}: git's own words");
             assert_eq!(git(&near, &["rev-parse", "a/b"]), old);
         };
         std::fs::write(near.join("a"), "mine").unwrap();
@@ -577,14 +591,14 @@ mod tests {
         git(&near, &["reset", "-q", "--hard"]);
 
         git(&near, &["config", "branch.a/b.mergeOptions", "--squash"]);
-        assert_eq!(forward(&near, "a/b", &new, "a/b"), Ok(2));
+        assert_eq!(forward(&near, "a/b", &new, "a/b", &mut String::new()), Ok(2));
         assert_eq!(std::fs::read_to_string(near.join("b")).unwrap(), "2");
         assert_eq!(
             [git(&near, &["rev-parse", "a/b"]), git(&near, &["rev-parse", "origin/a/b"])],
             [new.clone(), new.clone()]
         );
         assert!(git(&near, &["status", "--porcelain"]).is_empty() && !ran.exists());
-        assert_eq!(forward(&near, "a/b", &old, "a/b"), Ok(0), "not back");
+        assert_eq!(forward(&near, "a/b", &old, "a/b", &mut String::new()), Ok(0), "not back");
 
         // Dropped or amended here since it was pushed: nothing new there. Pushed to there as well: parted.
         git(&near, &["reset", "-q", "--hard", "HEAD~1"]);
@@ -595,7 +609,7 @@ mod tests {
         let more = commit(&far, "d", "1");
         assert_eq!(how(&more), Some(Own::Newer), "not here: not known yet");
         let mine = git(&near, &["rev-parse", "HEAD"]);
-        assert_eq!(forward(&near, "a/b", &more, "a/b"), Err(Why::Parted));
+        assert_eq!(forward(&near, "a/b", &more, "a/b", &mut String::new()), Err(Why::Parted));
         let parted = Some(Own::Parted { here: 1, there: 2 });
         assert_eq!(how(&more), parted);
         // Only looked at, on no branch: still parted.

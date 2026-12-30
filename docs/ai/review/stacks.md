@@ -127,6 +127,8 @@ its files; Fetch stack alone would bring the commits while the diff still shows 
 - `origin/<branch>` moves forward with it: the user's branch has those commits, so their `--force-with-lease` stays
   honest, and `git status` does not call it ahead.
 - Rebased, amended or dropped here since it was pushed (the branch's reflog has GitHub's commit): nothing new there, so no line.
+- Two lines: what is so, and under it, muted, what it means or what to do. Failed, the second opens git's own words in
+  place. They may hold a path: drawn alone, never in the state.
 - It never rebases or merges a pull request on another.
 
 ## Pull requests, each shippable

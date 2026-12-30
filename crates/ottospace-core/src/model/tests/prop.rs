@@ -3294,8 +3294,10 @@ const MAKERS: &[Make] = &[
     },
     |g| Action::StackUpdated {
         root: g.name(DIRS),
-        came: if g.rng.coin() { Ok(2) } else { Err(crate::model::stack_fetch::Why::Parted) },
+        came: if g.rng.coin() { Ok(2) } else { Err(crate::model::stack_fetch::Why::Git) },
+        words: "fatal: made up".into(),
     },
+    |g| Action::StackUpdateWhy { root: g.name(DIRS) },
     |g| Action::PrsRefresh { root: g.name(DIRS) },
     |g| Action::PrsRefreshed { repo: g.repo_path(), why: g.rng.coin().then_some("gh did not answer") },
     |g| {

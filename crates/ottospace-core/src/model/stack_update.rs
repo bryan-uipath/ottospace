@@ -41,6 +41,19 @@ pub enum Update {
     },
 }
 
+/// Why the last press at a checkout moved nothing, kept for the commit it was for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Failure {
+    oid: String,
+    why: Why,
+    /// Git's own words. They may hold a path: drawn alone, never in the state.
+    words: String,
+    open: bool,
+}
+
+/// The most of git's words that are kept.
+const WORDS: usize = 2000;
+
 /// A checkout's own pull request, as GitHub has it.
 pub(super) struct OwnHead {
     number: u32,
@@ -69,7 +82,7 @@ impl Model {
 
     pub(super) fn own_seen(&mut self, root: String, oid: String, how: Own) {
         if self.own_head(&root).is_some_and(|own| own.oid == oid) {
-            if how != Own::Uncommitted && self.owns_failed.get(&root).is_some_and(|(_, why)| *why == Why::Half) {
+            if how != Own::Uncommitted && self.owns_failed.get(&root).is_some_and(|failed| failed.why == Why::Half) {
                 self.owns_failed.remove(&root);
             }
             self.owns.insert(root, (oid, how));
@@ -83,7 +96,7 @@ impl Model {
         }
         let own = self.own_head(root)?;
         let (_, how) = self.owns.get(root).filter(|(oid, _)| *oid == own.oid)?;
-        let failed = self.owns_failed.get(root).filter(|(oid, _)| *oid == own.oid).map(|(_, why)| *why);
+        let failed = self.owns_failed.get(root).filter(|failed| failed.oid == own.oid).map(|failed| failed.why);
         let update = match *how {
             Own::Has => return None,
             Own::Parted { here, there } => Update::Parted { here, there },
@@ -91,9 +104,22 @@ impl Model {
             Own::Uncommitted => Update::Uncommitted,
             Own::Programs => Update::Programs,
             Own::Newer if self.agent_in(root) => Update::Working,
-            Own::Newer => failed.map_or(Update::Offered, |why| Update::Failed(why.said())),
+            Own::Newer => failed.map_or(Update::Offered, |why| Update::Failed(why.brief())),
         };
         Some((own.number, update))
+    }
+
+    /// What git said where the last press at `root` failed, and whether it is open; none: nothing to say.
+    pub fn own_words(&self, root: &str) -> Option<(&str, bool)> {
+        let (_, Update::Failed(_) | Update::Half) = self.own_update(root)? else { return None };
+        self.owns_failed.get(root).filter(|failed| !failed.words.is_empty()).map(|f| (f.words.as_str(), f.open))
+    }
+
+    /// Git's words at `root` open, or fold again.
+    pub(super) fn own_words_fold(&mut self, root: &str) {
+        if let Some(failed) = self.owns_failed.get_mut(root) {
+            failed.open = !failed.open;
+        }
     }
 
     /// Update brings the commit `root`'s own pull request is at: Fetch stack leaves it out.
@@ -112,7 +138,7 @@ impl Model {
     }
 
     /// It ended: what came is read, or why nothing moved.
-    pub(super) fn stack_updated(&mut self, root: &str, came: Result<u32, Why>, effects: &mut Vec<Effect>) {
+    pub(super) fn stack_updated(&mut self, root: &str, came: Result<u32, Why>, words: &str, effects: &mut Vec<Effect>) {
         let Some(number) = self.owns_updating.remove(root) else { return };
         // Fetched, it may be here though the branch did not move.
         self.stacks_again(root);
@@ -121,7 +147,9 @@ impl Model {
             Err(Why::Parted | Why::Uncommitted | Why::Away | Why::Programs) => return,
             Err(why) => {
                 let oid = self.own_head(root).map(|own| own.oid).unwrap_or_default();
-                self.owns_failed.insert(root.to_string(), (oid, why));
+                let plain = words.trim().chars().filter(|c| !c.is_control() || *c == '\n');
+                let words = plain.take(WORDS).collect();
+                self.owns_failed.insert(root.to_string(), Failure { oid, why, words, open: false });
                 return;
             }
             Ok(0) => "it was up to date".to_string(),
@@ -172,12 +200,17 @@ mod tests {
         assert_eq!(Some(head), m.checkout_pr(ROOT).and_then(|pr| pr.head_ref_name.as_ref()));
         assert_eq!(m.own_update(ROOT), Some((685, Update::Updating)));
         assert_eq!(press(&mut m, Origin::User), [], "one at a time");
-        let ended = |came| Action::StackUpdated { root: ROOT.into(), came }.sent_by(Origin::System);
+        let words = "fatal: made up\u{1b}\n".to_string();
+        let ended =
+            |came| Action::StackUpdated { root: ROOT.into(), came, words: words.clone() }.sent_by(Origin::System);
         assert_eq!(m.update(ended(Err(Why::Unreachable))), []);
         assert_eq!(m.own_update(ROOT), Some((685, Update::Failed("origin did not answer"))), "said there, and again");
+        assert_eq!(m.own_words(ROOT), Some(("fatal: made up", false)));
+        m.update(Action::StackUpdateWhy { root: ROOT.into() });
+        assert_eq!(m.own_words(ROOT), Some(("fatal: made up", true)));
         press(&mut m, Origin::User);
         assert!(m.update(ended(Ok(2))).contains(&Effect::Told { text: "Updated #685: 2 new commits".into() }));
-        assert_eq!(m.own_update(ROOT), None);
+        assert_eq!((m.own_update(ROOT), m.own_words(ROOT)), (None, None));
         assert!(m.changes[ROOT].listing == crate::review::Listing::Reading, "its change is read again");
     }
 
@@ -209,7 +242,10 @@ mod tests {
         let ended = |m: &mut Model, why| {
             seen(m, Own::Newer);
             press(m, Origin::User);
-            m.update(Action::StackUpdated { root: ROOT.into(), came: Err(why) }.sent_by(Origin::System));
+            m.update(
+                Action::StackUpdated { root: ROOT.into(), came: Err(why), words: String::new() }
+                    .sent_by(Origin::System),
+            );
         };
         for why in [Why::Uncommitted, Why::Away, Why::Parted, Why::Programs] {
             ended(&mut m, why);

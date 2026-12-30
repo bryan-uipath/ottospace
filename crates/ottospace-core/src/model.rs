@@ -2902,6 +2902,12 @@ pub enum Action {
     StackUpdated {
         root: String,
         came: Result<u32, stack_fetch::Why>,
+        /// What git said where it failed; else empty.
+        words: String,
+    },
+    /// Git's words under a failed Update at `root` open, or fold.
+    StackUpdateWhy {
+        root: String,
     },
     /// ↻ in the Code view: the open pull requests of the checkout at `root`'s repository, read again now. Only the user's.
     PrsRefresh {
@@ -5420,6 +5426,7 @@ impl Action {
             | Action::StackUpdate { .. }
             | Action::OwnSeen { .. }
             | Action::StackUpdated { .. }
+            | Action::StackUpdateWhy { .. }
             | Action::PrsRefresh { .. }
             | Action::PrsRefreshed { .. }
             | Action::DiffCommentQuote { .. }
@@ -5758,6 +5765,7 @@ impl Action {
             | Action::StackUpdate { .. }
             | Action::OwnSeen { .. }
             | Action::StackUpdated { .. }
+            | Action::StackUpdateWhy { .. }
             | Action::PrsRefresh { .. }
             | Action::PrsRefreshed { .. }
             | Action::ProjectOpen { .. }
@@ -8567,7 +8575,7 @@ pub struct Model {
     pub(crate) owns_updating: std::collections::BTreeMap<String, u32>,
     /// Those whose last Update moved nothing: to which commit, and why.
     #[serde(skip)]
-    pub(crate) owns_failed: std::collections::BTreeMap<String, (String, stack_fetch::Why)>,
+    pub(crate) owns_failed: std::collections::BTreeMap<String, stack_update::Failure>,
     /// The repositories the user's ↻ is reading again.
     #[serde(skip)]
     pub(crate) prs_refreshing: std::collections::BTreeSet<String>,
@@ -13633,7 +13641,8 @@ impl Model {
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
             Action::StackUpdate { root } => self.stack_update(root, effects),
             Action::OwnSeen { root, oid, how } => self.own_seen(root, oid, how),
-            Action::StackUpdated { root, came } => self.stack_updated(&root, came, effects),
+            Action::StackUpdated { root, came, words } => self.stack_updated(&root, came, &words, effects),
+            Action::StackUpdateWhy { root } => self.own_words_fold(&root),
             Action::PrsRefresh { root } => self.prs_refresh(&root, effects),
             Action::PrsRefreshed { repo, why } => self.prs_refreshed(&repo, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
@@ -20596,6 +20605,7 @@ mod tests {
         Action::StackUpdate { .. },
         Action::OwnSeen { .. },
         Action::StackUpdated { .. },
+        Action::StackUpdateWhy { .. },
         Action::PrsRefresh { .. },
         Action::PrsRefreshed { .. },
         Action::DiffCommentQuote { .. },
@@ -21425,7 +21435,8 @@ mod tests {
             Action::StackFetched { root: text(), why: None },
             Action::StackUpdate { root: text() },
             Action::OwnSeen { root: text(), oid: text(), how: stack_update::Own::Has },
-            Action::StackUpdated { root: text(), came: Ok(1) },
+            Action::StackUpdated { root: text(), came: Ok(1), words: text() },
+            Action::StackUpdateWhy { root: text() },
             Action::PrsRefresh { root: text() },
             Action::PrsRefreshed { repo: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },

@@ -69,6 +69,16 @@ impl Why {
             Why::Half => "git stopped with some files written",
         }
     }
+
+    /// The same on one line, where git's own words open under it.
+    pub(super) fn brief(self) -> &'static str {
+        match self {
+            Why::Moved => "origin no longer has that commit. Try again soon",
+            Why::Git => "git refused",
+            Why::Merge => "git left your branch where it was",
+            _ => self.said(),
+        }
+    }
 }
 
 /// The strip's button and its words.
