@@ -154,16 +154,16 @@ impl Model {
             return;
         }
         let picks = matches!(step, crate::factory_city::Step::Pick(Some(_)));
+        let opens = step == crate::factory_city::Step::Text;
         if let Some(canvas) = self.factory_canvas_mut(pane) {
             canvas.step(step);
         }
-        if self.by_user && picks {
-            self.station_text(pane, effects);
+        if !self.by_user {
+            return;
         }
-        // The user's press there gives it the keyboard, on a name or a button too.
-        if self.by_user {
-            self.focus(pane, effects);
-        }
+        let text = if picks || opens { self.station_text(pane, effects) } else { None };
+        // The user's press there gives it the keyboard, on a name or a button too; one that opens the text, the text.
+        self.focus(text.filter(|_| opens).unwrap_or(pane), effects);
     }
 
     /// The viewer whose keys move it: the focused one, while ottospace has the keyboard.
@@ -295,14 +295,14 @@ impl Model {
 
     /// The picked station's lines in the file's text at the city's right: a pane of its tab that has the text
     /// already, brought forward, else a new one. The city keeps the keyboard (`factory_step`). In zen its card alone.
-    fn station_text(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
+    fn station_text(&mut self, pane: PaneId, effects: &mut Vec<Effect>) -> Option<PaneId> {
         let picked = self.factory_canvas(pane).picked;
         let found = self.factory_at(pane).and_then(|factory| {
             let station = factory.stations.iter().find(|station| Some(&station.id) == picked.as_ref())?;
             let at = station.lines.and_then(|[first, last]| Lines::new(first, last));
             Some((factory.file.clone(), at))
         });
-        let Some((path, at)) = found.filter(|_| self.zen.is_none()) else { return };
+        let (path, at) = found.filter(|_| self.zen.is_none())?;
         // Not another city of the file, nor a tab behind this one: it would cover the city.
         let shows = |id: &PaneId| {
             *id != pane
@@ -321,12 +321,14 @@ impl Model {
                     Some(at) => self.mark_lines(text, at, effects),
                     None => self.viewers.get_mut(&text).into_iter().for_each(|view| view.marked = None),
                 }
+                Some(text)
             }
             None => {
                 let text = self.open(Kind::File { path: path.clone() }, Axis::Right, Some(pane), effects);
                 self.viewers.insert(text, Viewer::at(&path, at, None));
                 self.factory_text(text);
                 effects.push(Effect::ViewFile { pane: text });
+                Some(text)
             }
         }
     }
@@ -1892,8 +1894,14 @@ mod tests {
             m.update(Action::FactoryStep { pane: id, step });
         }
         assert_eq!((m.panes.len(), m.focused), (panes, Some(id)), "one text");
+        // The card's arrow gives that text the keyboard; what is unfolded folds again with the next card.
+        m.update(Action::FactoryStep { pane: id, step: Step::Told(true) });
+        assert!(m.factory_canvas(id).told);
+        m.update(Action::FactoryStep { pane: id, step: Step::Text });
+        assert_eq!((m.panes.len(), m.focused), (panes, Some(text)));
         m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
         assert_eq!((m.panes.len(), m.factory_canvas(id).picked), (panes, None), "picked again: put down");
+        assert!(!m.factory_canvas(id).told);
         m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
         keys(&mut m, &["escape"]);
         assert_eq!(m.factory_canvas(id).picked, None);

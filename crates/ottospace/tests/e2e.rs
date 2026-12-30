@@ -41273,6 +41273,19 @@ fn a_factorys_file_is_its_city() {
     // The click on its name gave the pane the keyboard.
     otto.user_key("escape");
     city("its card closed", &|c| c["picked"] == false);
+    // The agent's instructions, folded under the prompt.
+    otto.user_click(at(otto.control("factory-station:2:fix"), 0.5, 0.5));
+    let state = city("its card again", &|c| c["picked"] == true);
+    assert_eq!(state["viewers"]["2"]["factory"]["told"], false);
+    otto.user_click(at(otto.control("factory-told-fold:2"), 0.5, 0.5));
+    city("its agent's instructions", &|c| c["told"] == true);
+    // → at the prompt: its lines get the keyboard.
+    otto.user_click(at(otto.control("factory-prompt-open:2"), 0.5, 0.5));
+    otto.wait_for("the keyboard in the file's text", |o| {
+        (o.call(json!({"cmd": "state"}))["focus"]["pane"] == 3).then_some(())
+    });
+    otto.user_click(at(b, 0.2, 0.85));
+    city("the ground closed it", &|c| c["picked"] == false);
     otto.user_drag(at(b, 0.2, 0.85), at(b, 0.4, 0.85));
     city("turned", &|c| c["moved"] == true);
     otto.user_click(at(otto.control("factory-2d:2"), 0.5, 0.5));
