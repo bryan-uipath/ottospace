@@ -567,20 +567,21 @@ full path is not watched for changes.
 Each command is a row of ⌘⇧P, first in the list, under `config.ts`: only you run it, once at a time. The file runs again at each press, so
 keep nothing in a variable between two. A command has 60 seconds, and what it started ends with it (an app opened with `open` stays); a `shell.cmd` it did not `await` is waited for.
 Done, it says nothing; failed, a card says why. `shell.cmd(line, { ok, timeout, cwd })` runs a line of `sh` in your home folder and gives
-`out`, `err` and `code`; it throws on an exit code not in `ok` (`[0]`) or after `timeout` seconds (10). The Dock, shown and hidden:
+`out`, `err` and `code`; it throws on an exit code not in `ok` (`[0]`) or after `timeout` seconds (10). For example:
 
 ```ts
 import { command, shell } from "taloplex";
 
-command("Toggle Dock", async () => {
-  const read = await shell.cmd("defaults read com.apple.dock autohide", { ok: [0, 1] });
-  await shell.cmd(read.out.trim() === "1"
-    ? "defaults delete com.apple.dock autohide; defaults delete com.apple.dock autohide-delay; killall Dock"
-    : "defaults write com.apple.dock autohide -bool true; defaults write com.apple.dock autohide-delay -float 1000; killall Dock");
+command("Open Today's Note", async () => {
+  await shell.cmd("mkdir -p ~/notes && touch ~/notes/$(date +%F).md && open ~/notes/$(date +%F).md");
 });
 ```
 
-Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
+Commands that come with Taloplex, in its own `config.builtins.ts`, need no turning on, only the flag: they are rows of the App group. A command of yours with
+the same title is run in its place. Toggle Dock hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
+`hide_dock` is on.
+
+Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
 See [config-ts/plan.md](ai/config-ts/plan.md).
 
 About Taloplex (App, also Taloplex ▸ About Taloplex) shows the version and build in the Mac's

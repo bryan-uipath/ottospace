@@ -3869,7 +3869,8 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::config_ts::Step;
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(7) {
+        Action::ConfigTs(match g.rng.below(8) {
+            7 => Step::BuiltIn { said: Ok(vec![g.text()]) },
             0 | 1 => Step::Toggle,
             2 => Step::Ran { hash: hash(g), said: Err(g.text()) },
             3 => Step::Ran { hash: hash(g), said: Ok(vec![g.text()]) },
@@ -11138,8 +11139,10 @@ impl Run {
                 // The user's own choice alone, of a command of the text they turned on.
                 Effect::ConfigTsCall { hash, title } => ensure!(
                     user && matches!(action, Action::PaletteChoose { .. })
-                        && m.config_ts.on.as_ref() == Some(hash)
-                        && m.config_ts_commands().contains(title),
+                        && match hash {
+                            Some(_) => m.config_ts.on == *hash && m.config_ts_commands().contains(title),
+                            None => m.config_ts_built_in().contains(title),
+                        },
                     "{origin:?}'s {action:?} runs {title:?} of config.ts"
                 ),
                 Effect::ConfigTsFailed { .. } => {

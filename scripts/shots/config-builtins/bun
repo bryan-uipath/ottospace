@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands for bun: what config.builtins.ts registers. It runs nothing.
+echo '{"commands":["Toggle Dock"]}' > said.json

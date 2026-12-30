@@ -143,12 +143,13 @@ Design note: `docs/ai/comment-anywhere.md`.
 > environment themselves.
 
 - Before a feature goes in Rust, try what is there: a command in `config.ts` (behind `config_ts`), an app, a
-  routine, a skill, a saved agent. e.g. Toggle Dock is a command in `config.ts`, not a `Command`.
+  routine, a skill, a saved agent. e.g. Toggle Dock is a command in
+  `config.builtins.ts`, not a `Command`.
 - If one almost can, add the piece it lacks, once two uses want it (a call, an event, a place to show), then
   build the feature on it.
 - Rust is for what these cannot do or must not: trust, drawing and typing speed, system APIs. A pull request
   that builds a feature in says why.
-- What everyone should have lands in the repository: the missing piece, or an example in the docs. The person's
+- What everyone should have lands in the repository: the missing piece, or a command in `config.builtins.ts`. The person's
   own `~/.ottospace` files change only when they ask.
 - A new way to customise is a plain file an agent can write, told of in the guide, with a command that checks
   it (today `config.ts` alone: `ottospace config check`, which runs its top level).

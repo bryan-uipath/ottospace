@@ -23,6 +23,8 @@ use crate::{Workspace, child, config};
 const FILE: &str = "config.ts";
 const HOST: &str = include_str!("../assets/config-ts/host.ts");
 const TALOPLEX: &str = include_str!("../assets/config-ts/taloplex.ts");
+/// The commands that come with Taloplex: its own code, so nobody turns it on.
+pub(crate) const BUILT_INS: &str = include_str!("../assets/config-ts/config.builtins.ts");
 /// The most read of what a run prints.
 const MAX_SAID: u64 = 1 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -36,6 +38,8 @@ pub(crate) struct ConfigTs {
     /// The file and the text turned on at the last look, and as last read into the core.
     looked: Stamps,
     pub(crate) read: Option<Stamps>,
+    /// `BUILT_INS` was given to run: once.
+    built_in: bool,
     ran: (Sender<Step>, Receiver<Step>),
     /// The runs that go on, to end with ottospace.
     runs: Vec<JoinHandle<()>>,
@@ -49,6 +53,7 @@ impl Default for ConfigTs {
         Self {
             looked: Default::default(),
             read: None,
+            built_in: false,
             ran: channel(),
             runs: Vec::new(),
             quits: Default::default(),
@@ -93,17 +98,20 @@ fn turn_off(home: &Path) -> Result<(), String> {
         .map_err(|err| format!("config.ts could not be turned off: {err}"))
 }
 
-/// Puts `taloplex.ts` where an editor looks for what `config.ts` imports. Nothing runs it.
+/// Puts `taloplex.ts` where an editor looks for what `config.ts` imports, and the built-in commands beside it, to read
+/// and copy from. Nothing runs either.
 fn put_types(home: &Path) {
     let dir = home.join("node_modules/taloplex");
-    if std::fs::read_to_string(dir.join("index.ts")).ok().as_deref() != Some(TALOPLEX) {
-        let _ = config::write_private(&dir, "index.ts", TALOPLEX.as_bytes());
+    for (name, text) in [("index.ts", TALOPLEX), ("config.builtins.ts", BUILT_INS)] {
+        if std::fs::read_to_string(dir.join(name)).ok().as_deref() != Some(text) {
+            let _ = config::write_private(&dir, name, text.as_bytes());
+        }
     }
 }
 
 /// The app's own bun (`scripts/web-bundle`); a bare cargo build, which has none, uses the user's. A test run:
 /// `OTTOSPACE_BUN`, else the app's, never the user's.
-fn bun() -> Result<PathBuf, String> {
+pub(crate) fn bun() -> Result<PathBuf, String> {
     let test = std::env::var_os("OTTOSPACE_E2E").is_some();
     if let Some(bun) = std::env::var_os("OTTOSPACE_BUN").filter(|_| test) {
         return Some(PathBuf::from(bun)).filter(|bun| bun.is_absolute() && bun.is_file()).ok_or(NO_BUN.into());
@@ -148,7 +156,12 @@ enum Said {
 /// Runs `text`, then its command `title` if one is named, for the titles it registers. `Err`: why not, e.g.
 /// "line 3: x is not defined". `quits`: the app's,
 /// which ends it with all it started; none by hand, where ⌃C must reach it.
-fn run(bun: &Path, text: &str, title: Option<&str>, quits: Option<&AtomicBool>) -> Result<Vec<String>, String> {
+pub(crate) fn run(
+    bun: &Path,
+    text: &str,
+    title: Option<&str>,
+    quits: Option<&AtomicBool>,
+) -> Result<Vec<String>, String> {
     let dir = RunDir::new(text).map_err(|err| format!("it could not be written to run: {err}"))?;
     let mut command = Command::new(bun);
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
@@ -216,6 +229,11 @@ impl Workspace {
             return;
         }
         let Some(home) = config::settings_dir() else { return };
+        // Not in a test run with the app's bun: one of these sets the Mac's Dock.
+        let stands_in = std::env::var_os("OTTOSPACE_E2E").is_none() || std::env::var_os("OTTOSPACE_BUN").is_some();
+        if stands_in && !std::mem::replace(&mut self.config_ts.built_in, true) {
+            self.run_config_ts(home.clone(), None, None);
+        }
         let now = (config::stamp(&home.join(FILE)), config::stamp(&on_dir(&home).join(FILE)));
         // A file an editor is still writing is not read: it must hold for one look, as `settings.json`.
         let held = std::mem::replace(&mut self.config_ts.looked, now) == now;
@@ -234,7 +252,7 @@ impl Workspace {
         let done = match effect {
             Effect::ConfigTsOn { hash } => turn_on(&home, hash),
             Effect::ConfigTsOff => turn_off(&home),
-            Effect::ConfigTsRun { hash } => return self.run_config_ts(home, hash.clone(), None),
+            Effect::ConfigTsRun { hash } => return self.run_config_ts(home, Some(hash.clone()), None),
             Effect::ConfigTsCall { hash, title } => return self.run_config_ts(home, hash.clone(), Some(title.clone())),
             Effect::ConfigTsFailed { title, text } => return self.config_ts.failed.push((title.clone(), text.clone())),
             _ => return,
@@ -246,19 +264,23 @@ impl Workspace {
         }
     }
 
-    /// Runs the text turned on, off the main thread, if it still is that of `asked`: for what it registers, or for
-    /// its command `title`. A failure it said before is over.
-    fn run_config_ts(&mut self, home: PathBuf, asked: String, title: Option<String>) {
+    /// Runs the text turned on, off the main thread, if it still is that of `asked` (none: `BUILT_INS`): for what it
+    /// registers, or for its command `title`. A failure it said before is over.
+    fn run_config_ts(&mut self, home: PathBuf, asked: Option<String>, title: Option<String>) {
         self.config_ts.failed.retain(|(of, _)| *of != title);
         let (tx, quits) = (self.config_ts.ran.0.clone(), self.config_ts.quits.clone());
         self.config_ts.runs.retain(|run| !run.is_finished());
         self.config_ts.runs.push(std::thread::spawn(move || {
-            let kept = text(&on_dir(&home)).filter(|text| hash(text) == asked);
+            let kept = match &asked {
+                Some(asked) => text(&on_dir(&home)).filter(|text| hash(text) == *asked),
+                None => Some(BUILT_INS.into()),
+            };
             let kept = kept.ok_or_else(|| "its text is gone".to_string());
             let said = kept.and_then(|text| run(&bun()?, &text, title.as_deref(), Some(&quits)));
-            let _ = tx.send(match title {
-                Some(title) => Step::Called { title, said: said.map(drop) },
-                None => Step::Ran { hash: asked, said },
+            let _ = tx.send(match (title, asked) {
+                (Some(title), _) => Step::Called { title, said: said.map(drop) },
+                (None, Some(hash)) => Step::Ran { hash, said },
+                (None, None) => Step::BuiltIn { said },
             });
             ottospace_mac::wake::post();
         }));

@@ -239,6 +239,54 @@ mod tests {
         assert_eq!((dock.0.get(), recorded(home.as_ref())), (USERS, Ok(None)));
     }
 
+    /// `config.builtins.ts`'s Toggle Dock, with stand-ins for `defaults` and `killall`: never this Mac's Dock.
+    /// Nothing where there is no bun.
+    #[test]
+    fn toggle_dock_gives_back_the_users_settings_and_so_does_the_next_start() {
+        let Ok(bun) = crate::config_ts::bun() else { return eprintln!("skipped: no bun") };
+        let home = home("toggle");
+        let bin = home.join("bin");
+        fs::create_dir(&bin).unwrap();
+        // `defaults read|write|delete com.apple.dock <key> [<kind> <value>]`, each key a file.
+        let defaults = "#!/bin/sh\nf=\"${0%/*}/$3\"\ncase $1 in\nread) cat \"$f\" ;;\ndelete) rm \"$f\" ;;\nwrite) \
+                        [ \"$5\" = true ] && echo 1 >\"$f\" || { [ \"$5\" = false ] && echo 0 || echo \"$5\"; } >\"$f\" ;;\nesac\n";
+        for (name, script) in [("defaults", defaults), ("killall", "#!/bin/sh\n")] {
+            fs::write(bin.join(name), script).unwrap();
+            fs::set_permissions(bin.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        let text = format!(
+            "process.env.PATH = '{}:/bin:/usr/bin';\nprocess.env.OTTOSPACE_HOME = '{}';\n{}",
+            bin.display(),
+            home.display(),
+            crate::config_ts::BUILT_INS
+        );
+        let toggle = || {
+            crate::config_ts::run(&bun, &text, Some("Toggle Dock"), None).unwrap();
+            let key = |key: &str| fs::read_to_string(bin.join(key)).ok().map(|value| value.trim().to_string());
+            (key("autohide"), key("autohide-delay"))
+        };
+        let hidden = (Some("1".to_string()), Some("1000".to_string()));
+        for (autohide, delay) in [(None, None), (Some("0"), None), (Some("1"), None), (Some("1"), Some("0.5"))] {
+            for (key, value) in [("autohide", autohide), ("autohide-delay", delay)] {
+                let _ = fs::remove_file(bin.join(key));
+                value.map(|value| fs::write(bin.join(key), value).unwrap());
+            }
+            let theirs = (autohide.map(String::from), delay.map(String::from));
+            assert_eq!((toggle(), toggle()), (hidden.clone(), theirs));
+            assert_eq!(recorded(home.as_ref()), Ok(None));
+        }
+        // Left hidden: the next start puts them back.
+        assert_eq!(toggle(), hidden);
+        let dock = dock(HIDDEN);
+        assert_eq!(start_with(&dock, home.as_ref(), false, me(), alive), Ok(()));
+        assert_eq!(dock.0.get(), Prefs { autohide: Some(true), delay: Some(0.5) });
+        // `hide_dock` hid it: its record stays, for its quit.
+        start_with(&dock, home.as_ref(), true, me(), alive).unwrap();
+        assert_eq!((toggle(), toggle()), ((Some("1".into()), Some("0.5".into())), hidden));
+        assert_eq!(quit_with(&dock, home.as_ref(), me()), Ok(()));
+        assert_eq!(dock.0.get(), Prefs { autohide: Some(true), delay: Some(0.5) });
+    }
+
     #[test]
     fn after_a_crash_the_next_start_keeps_the_users_settings_not_its_own() {
         let home = home("crash");

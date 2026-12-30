@@ -1,0 +1,7 @@
+# A command that comes with Taloplex (`config_ts` flag, `config.builtins.ts`): its row, found by its name.
+{"env":{"OTTOSPACE_BUN":"{ROOT}/bun"}}
+{"cmd":"split","kind":"empty"}
+{"sleep_ms":1200}
+{"cmd":"key","keys":"cmd-shift-p d o c k","as":"user"}
+{"settle":300}
+{"shot":"row"}

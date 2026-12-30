@@ -540,7 +540,10 @@ mod tests {
             let mut m = terminal();
             m.update(set(Features::default()));
             // Its name finds it first in the palette. No client opens it.
-            assert_eq!(crate::commands::rank("features", &[])[0], crate::commands::Row::Command(Command::Features));
+            assert_eq!(
+                crate::commands::rank("features", &[], &[])[0],
+                crate::commands::Row::Command(Command::Features)
+            );
             assert!(m.update(Action::PaletteFeatures.sent_by(Origin::Socket)).is_empty());
             assert!(m.palette.is_none());
             m.update(Action::PaletteFeatures);
