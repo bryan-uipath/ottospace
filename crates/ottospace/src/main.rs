@@ -7066,6 +7066,7 @@ impl Workspace {
                     "compose-tags",
                     "compose-start",
                     "compose-there",
+                    "compose-now",
                     "compose-call",
                     "picker:=",
                     "picker:#",

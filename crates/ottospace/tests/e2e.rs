@@ -13205,7 +13205,7 @@ fn a_task_filed_for_later_starts_in_the_new_worktree_its_box_chose() {
     });
 }
 
-/// `max_running_tasks`: the user's ⌘↵ over it files the task to wait for room, its row saying its place; it starts
+/// `max_running_tasks`: the user's ↵ over it files the task to wait for room, its row saying its place; it starts
 /// by itself once one ends, and Start now in its menu starts one over the limit.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
@@ -13225,7 +13225,7 @@ fn a_task_over_the_most_that_run_waits_for_room_and_starts_by_itself() {
     };
     for name in ["o n e", "t w o", "t h r e e"] {
         otto.user_key("cmd-n");
-        otto.user_key(&format!("{name} cmd-enter"));
+        otto.user_key(&format!("{name} enter"));
         otto.wait_for("one at work", |o| runs(o, 1));
     }
     for id in [2, 3] {
@@ -43186,6 +43186,21 @@ fn a_new_task_with_no_room_here_starts_on_the_machine_its_box_offers() {
     settings["workers"]["max_running_tasks"] = json!({"atlas": 3});
     std::fs::write(&file, settings.to_string()).unwrap();
     otto.wait_for("it started there", |_| (rig.tasks()[4]["state"] == "running").then_some(()));
+    // ⌘↵, or a click on Start now, starts it here over the limit; the one in line stays there.
+    for (n, click) in [(5, false), (6, true)] {
+        otto.user_key("cmd-n");
+        // In its checkout, as the first.
+        otto.user_key("a t space o n c e space > a p p space cmd-alt-n");
+        otto.wait_for("no room", |o| says(o).contains("⌘↵ start now").then_some(()));
+        if click {
+            otto.user_click(at(otto.box_control("compose-now"), 0.5, 0.5));
+        } else {
+            otto.user_key("cmd-enter");
+        }
+        let now = otto.wait_for("it started here", |_| rig.tasks().get(n).filter(|t| t["state"] == "running").cloned());
+        assert!(now["later"].is_null() && now["machine"].is_null(), "{now}");
+        assert_eq!(rig.tasks()[2]["later"]["when"], "room");
+    }
 }
 
 /// A worker's conversation says its own account's usage limits in the status bar, the machine's name

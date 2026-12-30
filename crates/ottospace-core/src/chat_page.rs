@@ -1823,7 +1823,7 @@ pub struct TaskBox {
     pub tags: Vec<(usize, usize, char)>,
     /// The call its line makes (`calls` flag): its steps under the field, its cost under the row.
     pub call: Option<crate::model::call_box::BoxCall>,
-    /// No room here: ↵ puts it in line, ⌃↵ starts it on the machine named.
+    /// No room here: ↵ puts it in line, ⌃↵ starts it on the machine named, ⌘↵ here at once.
     pub waits: Option<crate::model::box_waits::Waits>,
 }
 
@@ -2694,6 +2694,8 @@ pub enum Ask {
     Switch,
     /// Its *Start on* a machine, while it would wait here.
     There,
+    /// Start now: the line's task starts over the limit (`Action::ComposeSubmit`).
+    Now,
     /// A chip's ×, by its id.
     Chip(String),
     /// File `file`'s path in call `id`'s diff: revealed, as its click.
@@ -2850,6 +2852,7 @@ impl Ask {
             | Ask::Tag(_)
             | Ask::Switch
             | Ask::There
+            | Ask::Now
             | Ask::Chip(_) => Reach::Act,
         }
     }
@@ -3061,7 +3064,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             let shown = view.foot.as_ref().is_some_and(|foot| foot.picks.iter().any(|chip| chip.id == kind));
             if shown { Ok(Ask::StartPick(pick)) } else { Err(format!("no {kind} on show")) }
         }
-        Some(kind @ ("open" | "more" | "over" | "sheet" | "tag" | "switch" | "there" | "chip")) => {
+        Some(kind @ ("open" | "more" | "over" | "sheet" | "tag" | "switch" | "there" | "now" | "chip")) => {
             let foot = view.foot.as_ref().ok_or("no new-task box")?;
             box_ask(kind, &value, foot, foot.task.as_ref().ok_or("no new-task box")?)
         }
@@ -3438,6 +3441,7 @@ fn box_ask(kind: &str, value: &Value, foot: &Foot, task: &TaskBox) -> Result<Ask
         {
             Ok(Ask::There)
         }
+        "now" if task.waits.is_some() => Ok(Ask::Now),
         "chip" => {
             let id = value["id"].as_str().ok_or("no chip")?;
             let on = task.chips.iter().any(|chip| chip.id == id);
@@ -3469,6 +3473,7 @@ fn box_control(foot: &Foot, task: &TaskBox, name: &str) -> bool {
         "compose-attach" | "compose-sheet" | "compose-tags" => !task.idle,
         "compose-comment" => foot.comment,
         "compose-switch" => task.goes.is_some(),
+        "compose-now" => task.waits.is_some(),
         "compose-there" => task.waits.as_ref().is_some_and(|waits| waits.on.is_some()),
         _ => task.chips.iter().any(|chip| chip.id == name),
     }
@@ -4270,6 +4275,7 @@ mod tests {
         assert!(asked(json!({"t": "tag", "mark": "p1"})).is_err(), "typed, not a mark");
         assert!(asked(json!({"t": "switch"})).is_err(), "it goes to the workspace on show");
         assert!(asked(json!({"t": "there"})).is_err(), "there is room here");
+        assert!(asked(json!({"t": "now"})).is_err(), "there is room here");
         for on in [None, Some("atlas".to_string())] {
             let mut view = view.clone();
             let offers = on.is_some();
@@ -4278,6 +4284,7 @@ mod tests {
             let there =
                 |name: &str| ask(&json!({"t": "there", "on": name, "key": "box"}).to_string(), &view, "box").ok();
             assert_eq!((there("atlas"), there("birch")), (offers.then_some(Ask::There), None));
+            assert_eq!(ask(&json!({"t": "now", "key": "box"}).to_string(), &view, "box"), Ok(Ask::Now));
         }
         let chip = asked(json!({"t": "chip", "id": "compose-folder-clear"}));
         assert_eq!(chip, Ok(Ask::Chip("compose-folder-clear".into())));
@@ -4305,6 +4312,7 @@ mod tests {
             "compose-pen",
             "compose-switch",
             "compose-there",
+            "compose-now",
             "place-box",
             "talk-done",
             "talk-image:1",

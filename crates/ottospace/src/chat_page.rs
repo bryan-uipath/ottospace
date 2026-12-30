@@ -2544,6 +2544,7 @@ impl Workspace {
             | Ask::Tag(_)
             | Ask::Switch
             | Ask::There
+            | Ask::Now
             | Ask::Chip(_) => {}
             Ask::Pr { browser } => {
                 if let Some(path) = self.chat_checkout(subject) {
