@@ -41508,7 +41508,11 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     otto.wait_for("the key's card", |o| {
         let cards = o.call(json!({"cmd": "state"}))["toast"]["cards"].clone();
         let mut cards = cards.as_array()?.iter().filter(|card| card["kind"] == "keys");
-        cards.any(|card| card["text"].as_str().is_some_and(|text| text.starts_with("⌘⌃T is Taloplex's "))).then_some(())
+        cards
+            .any(|card| {
+                card["text"].as_str().is_some_and(|text| text.starts_with("A command has no key: ⌘⌃T is Taloplex's "))
+            })
+            .then_some(())
     });
     // Their rows come first; a client chooses none.
     let first = &otto.user_key("cmd-shift-p")["palette_rows"][0];

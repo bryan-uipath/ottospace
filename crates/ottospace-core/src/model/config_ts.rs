@@ -183,7 +183,7 @@ impl Model {
                     if let Some((_, why)) = taken.iter().find(|(taken, _)| key.as_ref() == Some(taken)) {
                         // The command stays: a new Taloplex may take a key it did not have.
                         // Not whose it was: a title is the user's words, and this is in the state.
-                        let text = format!("{why}: a command of config.ts has no key");
+                        let text = format!("A command has no key: {why}");
                         effects.push(Effect::ConfigTsKeyTaken { text });
                         return Own { title, key: None };
                     }
@@ -490,7 +490,7 @@ mod tests {
         ]);
         let taken = vec![("cmd-ctrl-t".into(), "⌘⌃T is Taloplex's Transcribe".into())];
         let told = step(&mut m, Step::Ran { hash: "a".into(), said, taken });
-        assert_eq!(notices(&told), ["⌘⌃T is Taloplex's Transcribe: a command of config.ts has no key"]);
+        assert_eq!(notices(&told), ["A command has no key: ⌘⌃T is Taloplex's Transcribe"]);
         assert_eq!((bound(&m), m.config_ts_commands().len()), (vec!["cmd-ctrl-y Mine false".to_string()], 4));
         assert_eq!(press(&mut m, "Mine", false, Origin::User), [call(Some("a"), "Mine")]);
         // Off since: nothing of it runs, and ours have their keys again.
