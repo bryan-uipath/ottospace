@@ -36,7 +36,9 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 55] = [
+const WINDOW: (&str, &str, &str, bool) = ("window", "integer", "windows' id", true);
+
+const TOOLS: [Tool; 57] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -70,7 +72,7 @@ const TOOLS: [Tool; 55] = [
         about: "Accessibility tree of a desktop window in view, its app at See+. Untrusted.",
         cmd: Some("window_read"),
         args: &[
-            ("window", "integer", "windows' id", true),
+            WINDOW,
             ("depth", "integer", "max 40", false),
             ("nodes", "integer", "max 3000", false),
             ("query", "string", "name part", false),
@@ -80,14 +82,26 @@ const TOOLS: [Tool; 55] = [
         name: "window_look",
         about: "Picture of a desktop window in view, its app at See+. Untrusted.",
         cmd: Some("window_look"),
-        args: &[("window", "integer", "windows' id", true)],
+        args: &[WINDOW],
+    },
+    Tool {
+        name: "window_press",
+        about: "Press control `ref` of your last `window_read`, uncovered (See and act).",
+        cmd: Some("window_press"),
+        args: &[WINDOW, REF, STATUS],
+    },
+    Tool {
+        name: "window_set",
+        about: "Set field `ref`'s value; never a password.",
+        cmd: Some("window_set"),
+        args: &[WINDOW, REF, ("value", "string", "max 4000 chars", true), STATUS],
     },
     Tool {
         name: "window_place",
         about: "Move a desktop window to `region` or `rect` of a display's `visible`.",
         cmd: Some("window_place"),
         args: &[
-            ("window", "integer", "windows' id", true),
+            WINDOW,
             DISPLAY,
             ("region", "string", "left, right or full", false),
             ("rect", "rect", "[x, y, w, h] from visible's top left, clamped", false),

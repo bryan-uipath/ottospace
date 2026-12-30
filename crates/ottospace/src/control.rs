@@ -683,6 +683,29 @@ pub enum Request {
     WindowLook {
         window: u32,
     },
+    /// At See and act, on a desktop window in no pane (`desktop_apps` and `desktop_act` flags), for a task's
+    /// pass: `AXPress` on the control `ref` of that task's last `window_read` of it, found again and
+    /// checked first. Only while the control shows uncovered, the user is not in the window, and no other
+    /// task acts there. It raises nothing and takes no focus. The reply is `{"ok":true,"id":41,"task":2,"done":"press"}`.
+    WindowPress {
+        window: u32,
+        #[serde(rename = "ref")]
+        node: u64,
+        /// What the agent is doing, on its ghost cursor: one short line.
+        #[serde(default)]
+        status: Option<String>,
+    },
+    /// As `window_press`, the text field `ref`'s value set to `value` (at most 4000 characters): no
+    /// focus, no key. Never a password field.
+    WindowSet {
+        window: u32,
+        #[serde(rename = "ref")]
+        node: u64,
+        value: String,
+        /// What the agent is doing, on its ghost cursor: one short line.
+        #[serde(default)]
+        status: Option<String>,
+    },
     /// The displays: each one's `index`, `frame`, `visible` (below the menu
     /// bar, beside the Dock: where windows go) and whether it is `main` (it shows ottospace's
     /// window), and `ottospace`, that window's `display` and `frame`. The reply is
@@ -996,7 +1019,11 @@ pub enum Request {
     /// which has no window to act on), aimed at `target` (`[x, y, w, h]`), as `app_press` or
     /// (with `text`) `app_set` tells its ghost cursor. Nothing is pressed.
     ActFixture {
+        #[serde(default)]
         pane: PaneId,
+        /// Instead of a pane: a `desktop_fixture` window, as `window_press` or `window_set`.
+        #[serde(default)]
+        window: Option<u32>,
         target: [f32; 4],
         /// What `app_set` set.
         #[serde(default)]
@@ -1485,6 +1512,8 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::Displays
         | Request::WindowRead { .. }
         | Request::WindowLook { .. }
+        | Request::WindowPress { .. }
+        | Request::WindowSet { .. }
         | Request::WindowPlace { .. }
         | Request::WindowTile { .. }
         | Request::AppOpen { .. }

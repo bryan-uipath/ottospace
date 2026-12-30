@@ -16,7 +16,7 @@ use crate::tasks::{Caller, TaskId};
 pub const SHELLS_ALONE: &str = "only Taloplex reads the desktop's windows";
 /// Why anyone but the user may not grant an app.
 pub const USERS_ALONE: &str = "only the user grants an app";
-/// After See and act in an app's menu: no tool acts on the desktop's apps yet.
+/// After See and act in an app's menu while `desktop_act` is off.
 pub(crate) const ACT_LATER: &str = " (only sees, for now)";
 /// Why an agent may not arrange: `desktop_arrange` is off.
 pub const ARRANGE_OFF: &str = "arranging windows is off in settings (desktop_arrange)";
@@ -37,11 +37,15 @@ pub const NO_WINDOWS: &str = "name one window or more";
 /// Why `app_open` is refused: an app's name or bundle id is no path or flag.
 pub const BAD_APP: &str = "give an app's name or bundle id: not empty, no `/`, no leading `-`";
 
-/// Why `window_read` and `window_look` are refused: the user cannot see the window (`in_view`).
+/// Why a window is not read or acted on: the user cannot see the window (`in_view`).
 pub const NOT_IN_VIEW: &str = "that window is not in view: it is covered, minimized, on another Space, or the screen is locked. Ask the user to bring it up";
-/// Why either with no task's pass is refused.
+/// Why no window is read or acted on with no task's pass.
 pub const NO_PASS: &str =
-    "only a task's agent reads a window: run it from the agent Taloplex started for the task (its pass)";
+    "only a task's agent reads or acts on a window: run it from the agent Taloplex started for the task (its pass)";
+/// Why `window_press` and `window_set` are refused: the user is in the window (`users`).
+pub const USER_IN: &str = "the user is in that window, or in one of its app's over it: only they act there. Wait, or ask them to leave it to you";
+/// Why they are refused: something is over the control.
+pub const COVERED: &str = "that control is covered or off screen: ask the user to bring it into view";
 /// How much of a window must show for the user to have it in view: half.
 const IN_VIEW: f64 = 0.5;
 
@@ -139,6 +143,9 @@ pub struct Desktop {
     pub(crate) listed: Vec<(String, String)>,
     /// When each window was last read and looked at for a task (`window_read`, `window_look`).
     pub(crate) read: BTreeMap<(u32, AppUse), u64>,
+    /// The task that last acted on each window, and when its turn there ends. Not the cursor's: another task's
+    /// read takes that.
+    pub(crate) acted: BTreeMap<u32, (TaskId, u64)>,
 }
 
 /// Where a window is now, as the window server lists it: its frame, and those of the windows in
@@ -157,34 +164,107 @@ pub enum UseStep {
     Served,
     /// As it started or as it ended: why.
     Refused(String),
+    /// An act that reached the app: where it was aimed in the window, what it set, what its agent says it
+    /// is doing, and why it failed, if it did.
+    Acted {
+        target: Option<crate::Rect>,
+        typed: Option<String>,
+        status: Option<String>,
+        failed: Option<String>,
+    },
 }
 
 /// Whether half or more of a window shows on `displays`, under the windows over it.
 fn in_view(seen: &Seen, displays: &[Frame]) -> bool {
-    let whole = seen.frame;
-    if whole.w <= 0. || whole.h <= 0. {
-        return false;
+    share_shown(seen.frame, seen, displays) >= IN_VIEW
+}
+
+/// Whether an agent may act at `at` in the window by what is on screen: the window in view, and the control
+/// whole, in the window and under nothing. `displays`: each one's frame, and its area clear of the Dock and
+/// menu bar, which counts but for a full-screen window.
+pub fn act_shows(seen: &Seen, at: Frame, displays: &[(Frame, Frame)]) -> bool {
+    let frames: Vec<Frame> = displays.iter().map(|(frame, _)| *frame).collect();
+    let clear: Vec<Frame> =
+        (displays.iter()).map(|(frame, usable)| if seen.frame.holds(frame) { *frame } else { *usable }).collect();
+    let control = Frame::new(seen.frame.x + at.x, seen.frame.y + at.y, at.w, at.h);
+    let within = control.clip(&seen.frame);
+    // An app's frames are off by up to a point; the cells' sum is rounded.
+    let whole = within.w >= control.w - 1. && within.h >= control.h - 1.;
+    whole && in_view(seen, &frames) && share_shown(within, seen, &clear) >= 0.999
+}
+
+/// Whether the user is in window `of` when `front` is the front one, each its id, process and frame: that
+/// window, or one of its app's over it (a sheet is a window of its own).
+pub fn users(front: (u32, i32, Frame), of: (u32, i32, Frame)) -> bool {
+    front.0 == of.0 || front.1 == of.1 && front.2.intersects(&of.2)
+}
+
+/// Where a cursor is drawn over the window, so never over another: the largest part with nothing over it that
+/// holds `target` (in the window's points), if any.
+fn clear_part(seen: &Seen, target: Option<Frame>, displays: &[Frame]) -> Option<Frame> {
+    let target = target.map(|t| {
+        let t = Frame::new(seen.frame.x + t.x, seen.frame.y + t.y, t.w, t.h).clip(&seen.frame);
+        // Less a point a side: an app's frames are rounded.
+        Frame::new(t.x + 1., t.y + 1., (t.w - 2.).max(0.), (t.h - 2.).max(0.))
+    });
+    let (xs, ys, shown) = cells(seen.frame, seen, displays);
+    let mut best: Option<Frame> = None;
+    for top in 0..shown.len() {
+        // The columns clear from `top` down to `bottom`: each run of them is a clear part.
+        let mut clear = vec![true; xs.len() - 1];
+        for (bottom, row) in shown.iter().enumerate().skip(top) {
+            clear.iter_mut().zip(row).for_each(|(clear, shown)| *clear &= shown);
+            let mut left = 0;
+            for col in 0..=clear.len() {
+                if clear.get(col) == Some(&true) {
+                    continue;
+                }
+                let part = Frame::new(xs[left], ys[top], xs[col] - xs[left], ys[bottom + 1] - ys[top]);
+                let larger = best.is_none_or(|best| part.w * part.h > best.w * best.h);
+                if col > left && larger && target.is_none_or(|target| part.holds(&target)) {
+                    best = Some(part);
+                }
+                left = col + 1;
+            }
+        }
     }
-    // The window cut in cells by every edge over it: each cell is wholly covered or not.
+    best
+}
+
+/// How much of `whole` (a part of the window `seen`) shows on `displays`, 0 to 1.
+fn share_shown(whole: Frame, seen: &Seen, displays: &[Frame]) -> f64 {
+    if !(whole.w > 0. && whole.h > 0.) {
+        return 0.;
+    }
+    let (xs, ys, shown) = cells(whole, seen, displays);
+    let mut area = 0.;
+    for (y, row) in ys.windows(2).zip(&shown) {
+        for (x, _) in xs.windows(2).zip(row).filter(|(_, shown)| **shown) {
+            area += (x[1] - x[0]) * (y[1] - y[0]);
+        }
+    }
+    area / (whole.w * whole.h)
+}
+
+/// `whole` cut in cells by every edge over it, each wholly covered or not: the cuts across and down, and
+/// whether each cell shows, by row.
+fn cells(whole: Frame, seen: &Seen, displays: &[Frame]) -> (Vec<f64>, Vec<f64>, Vec<Vec<bool>>) {
     let cuts = |from: f64, to: f64, edges: fn(&Frame) -> [f64; 2]| {
         let mut cuts: Vec<f64> = seen.over.iter().chain(displays).flat_map(edges).chain([from, to]).collect();
         cuts.retain(|at| (from..=to).contains(at));
         cuts.sort_by(f64::total_cmp);
+        cuts.dedup();
         cuts
     };
     let xs = cuts(whole.x, whole.x + whole.w, |f| [f.x, f.x + f.w]);
     let ys = cuts(whole.y, whole.y + whole.h, |f| [f.y, f.y + f.h]);
-    let mut shown = 0.;
-    for x in xs.windows(2) {
-        for y in ys.windows(2) {
-            let (cx, cy) = ((x[0] + x[1]) / 2., (y[0] + y[1]) / 2.);
-            let on = |f: &Frame| cx > f.x && cx < f.x + f.w && cy > f.y && cy < f.y + f.h;
-            if displays.iter().any(on) && !seen.over.iter().any(on) {
-                shown += (x[1] - x[0]) * (y[1] - y[0]);
-            }
-        }
-    }
-    shown >= whole.w * whole.h * IN_VIEW
+    let shows = |x: &[f64], y: &[f64]| {
+        let (cx, cy) = ((x[0] + x[1]) / 2., (y[0] + y[1]) / 2.);
+        let on = |f: &Frame| cx > f.x && cx < f.x + f.w && cy > f.y && cy < f.y + f.h;
+        displays.iter().any(on) && !seen.over.iter().any(on)
+    };
+    let shown = ys.windows(2).map(|y| xs.windows(2).map(|x| shows(x, y)).collect()).collect();
+    (xs, ys, shown)
 }
 
 /// An arrangement's windows as they were, and whether the user made it.
@@ -254,6 +334,7 @@ impl Default for Desktop {
             pending: Vec::new(),
             listed: Vec::new(),
             read: BTreeMap::new(),
+            acted: BTreeMap::new(),
         }
     }
 }
@@ -454,7 +535,75 @@ impl Model {
         Ok(task)
     }
 
-    /// A task's read of, or look at, a desktop window: its start is stamped, its end a row in the conversation.
+    /// Where on screen `act`'s cursor is drawn over its window, seen as `seen`: a part of it under nothing, with
+    /// the act's control. None: hidden.
+    pub fn window_part(&self, seen: &Seen, act: &crate::act::Act) -> Option<Frame> {
+        let target = act.target.map(|r| Frame::new(r.x.into(), r.y.into(), r.w.into(), r.h.into()));
+        self.window_shows(seen).then(|| clear_part(seen, target, &self.display_frames())).flatten()
+    }
+
+    /// Whether the user sees a desktop window where `seen` says: never under the Curtain.
+    fn window_shows(&self, seen: &Seen) -> bool {
+        self.curtain.is_none() && in_view(seen, &self.display_frames())
+    }
+
+    fn display_frames(&self) -> Vec<Frame> {
+        self.displays.iter().map(|d| d.frame).collect()
+    }
+
+    /// The displays as `act_shows` takes them.
+    pub fn display_areas(&self) -> Vec<(Frame, Frame)> {
+        self.displays.iter().map(|d| (d.frame, d.usable())).collect()
+    }
+
+    /// Why nothing acts on desktop window `id` now, wherever in it: a flag off, its app below See and act, or
+    /// the user in it.
+    pub fn window_barred(&self, id: u32) -> Option<String> {
+        let Some(window) = self.desktop.windows.iter().find(|w| w.id == id) else { return Some(NO_WINDOW.into()) };
+        // A read may go behind the Curtain; an act not yet.
+        if self.curtain.is_some() {
+            return Some(NOT_IN_VIEW.into());
+        }
+        if let Some(off) = [Feature::DesktopApps, Feature::DesktopAct].into_iter().find(|f| !self.features.on(*f)) {
+            return Some(off.off().into());
+        }
+        if self.desktop_level(&window.app) < Level::Act {
+            let name = crate::capture::plain(&window.name, 60);
+            return Some(format!(
+                "{name} only lets agents see: ask the user to choose See and act for it (the robot in the status bar)"
+            ));
+        }
+        if self.holds(id) {
+            return Some(NO_WINDOW.into());
+        }
+        let place = |w: &Window| (w.id, w.pid, w.frame);
+        let front = self.desktop.windows.iter().find(|w| w.front);
+        front.is_some_and(|front| users(place(front), place(window))).then(|| USER_IN.into())
+    }
+
+    /// The task that may act at `at` (in the window's points) on desktop window `id` at `now`, else why not:
+    /// `window_may`, its app at See and act, the user not in it, the control uncovered, and no other
+    /// task's turn there: one task a window.
+    pub fn window_act_may(
+        &self,
+        caller: Caller,
+        id: u32,
+        seen: Option<&Seen>,
+        at: Frame,
+        now: u64,
+    ) -> Result<TaskId, String> {
+        let task = self.window_may(caller, id, seen)?;
+        if let Some(why) = self.window_barred(id) {
+            return Err(why);
+        }
+        if self.desktop.acted.get(&id).is_some_and(|(by, until)| *by != task && now < *until) {
+            return Err("another task is acting in that window: try again in a few seconds".into());
+        }
+        let shows = seen.is_some_and(|seen| act_shows(seen, at, &self.display_areas()));
+        if shows { Ok(task) } else { Err(COVERED.into()) }
+    }
+
+    /// A task's use of a desktop window: its start is stamped, its end a row in the conversation.
     fn window_used(&mut self, task: TaskId, window: u32, what: AppUse, step: UseStep, at: u64) {
         let refused = match step {
             UseStep::Started => {
@@ -462,8 +611,19 @@ impl Model {
                 self.desktop.read.insert((window, what), at);
                 return;
             }
-            UseStep::Served => None,
+            UseStep::Served => {
+                self.window_acted(window, task, what, (None, None, None), true, at);
+                None
+            }
             UseStep::Refused(why) => Some(why),
+            UseStep::Acted { target, typed, status, failed } => {
+                self.window_acted(window, task, what, (target, typed, status), failed.is_none(), at);
+                // Its turn lasts as long as its cursor would.
+                let until = self.window_acts.get(&window).and_then(|act| act.leaves()).unwrap_or(at);
+                self.desktop.acted.retain(|_, (_, until)| *until > at);
+                self.desktop.acted.insert(window, (task, until));
+                failed
+            }
         };
         let name = self.desktop.windows.iter().find(|w| w.id == window).map(|w| crate::capture::plain(&w.name, 60));
         let app = name.filter(|name| !name.is_empty()).unwrap_or_else(|| agent_mode::NO_NAME.into());
@@ -1009,6 +1169,132 @@ mod tests {
         assert!(!idle.keeps_behind(), "no agent at work");
     }
 
+    /// At See and act, only on an uncovered control, never where the user is, one task a window.
+    #[test]
+    fn a_task_acts_on_an_uncovered_control_of_an_app_at_act() {
+        let mut m = model();
+        let whole = Frame::new(0., 100., 600., 400.);
+        let button = Frame::new(500., 20., 60., 20.);
+        let may = |m: &Model, task, over: &[Frame], now| {
+            let seen = Seen { frame: whole, over: over.to_vec() };
+            m.window_act_may(Caller::Task(task), 1, Some(&seen), button, now)
+        };
+        let grant = |level| Action::DesktopGrant { app: "com.example.slack".into(), level }.sent_by(Origin::User);
+        m.update(grant(Level::See));
+        assert!(may(&m, 1, &[], 0).is_err_and(|why| why.contains("Slack only lets agents see")));
+        m.update(grant(Level::Act));
+        assert_eq!(may(&m, 1, &[], 0), Ok(1));
+        // Its flag off: an app at Act only sees, and its menu says so.
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopAct, false) });
+        assert_eq!(may(&m, 1, &[], 0), Err(Feature::DesktopAct.off().into()));
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopAct, true) });
+        // Mostly in view, a corner of the button covered; a control past the window's edge shows none.
+        assert_eq!(may(&m, 1, &[Frame::new(550., 0., 300., 900.)], 0), Err(COVERED.into()));
+        assert_eq!(may(&m, 1, &[Frame::new(0., 0., 200., 900.)], 0), Ok(1));
+        let seen = Seen { frame: whole, over: Vec::new() };
+        for out in [Frame::new(700., 20., 60., 20.), Frame::new(560., 20., 60., 20.)] {
+            assert_eq!(m.window_act_may(Caller::Task(1), 1, Some(&seen), out, 0), Err(COVERED.into()));
+        }
+        // Task 1 acted: task 2 waits until its cursor has gone.
+        let target = Some(crate::Rect { x: 500., y: 20., w: 60., h: 20. });
+        let step = UseStep::Acted { target, typed: None, status: Some("Sending it".into()), failed: None };
+        m.update(
+            Action::WindowUsed { task: 1, window: 1, what: AppUse::Press, step, at: 1_000 }.sent_by(Origin::System),
+        );
+        assert_eq!(m.window_acts.get(&1).map(|act| (act.task, act.target)), Some((1, target)));
+        assert_eq!(may(&m, 1, &[], 1_100), Ok(1));
+        assert!(may(&m, 2, &[], 1_100).is_err_and(|why| why.contains("another task")));
+        // Its read for a ref takes the cursor, not the turn.
+        m.update(
+            Action::WindowUsed { task: 2, window: 1, what: AppUse::Read, step: UseStep::Served, at: 1_050 }
+                .sent_by(Origin::System),
+        );
+        assert_eq!(m.window_acts.get(&1).map(|act| act.task), Some(2));
+        assert!(may(&m, 2, &[], 1_100).is_err_and(|why| why.contains("another task")));
+        assert_eq!(may(&m, 2, &[], 60_000), Ok(2));
+        // The user goes into it.
+        let mut windows = m.desktop.windows.clone();
+        windows.iter_mut().for_each(|w| w.front = w.id == 1);
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert_eq!(may(&m, 1, &[], 1_100), Err(USER_IN.into()));
+        // Then into its sheet, a window of its own; one of its app's elsewhere is not in it.
+        let sheet = |x| {
+            let mut windows = m.desktop.windows.clone();
+            windows.iter_mut().for_each(|w| w.front = false);
+            windows.push(Window { pid: 10, ..window(5, "Slack", x, true) });
+            Action::DesktopWindows { windows }.sent_by(Origin::System)
+        };
+        let (over, apart) = (sheet(100.), sheet(700.));
+        m.update(over);
+        assert_eq!(may(&m, 1, &[], 1_100), Err(USER_IN.into()));
+        m.update(apart);
+        assert_eq!(may(&m, 1, &[], 1_100), Ok(1));
+        // Reading off as the control is found: the act goes no further.
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopApps, false) });
+        assert_eq!(m.window_barred(1), Some(Feature::DesktopApps.off().into()));
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopApps, true) });
+        // Off: its cursor goes too.
+        m.update(grant(Level::Off));
+        assert!(m.window_acts.is_empty());
+    }
+
+    /// By what is on screen: under the Dock a control is hidden, but not in a full-screen window; the rest of the
+    /// window mostly covered, nothing acts.
+    #[test]
+    fn a_control_shows_whole_or_nothing_acts_on_it() {
+        let display = Frame::new(0., 0., 1000., 800.);
+        let displays = [(display, Frame::new(0., 25., 1000., 700.))];
+        let shows = |frame, over: &[Frame], at| act_shows(&Seen { frame, over: over.to_vec() }, at, &displays);
+        let window = Frame::new(0., 100., 600., 700.);
+        let (button, low) = (Frame::new(10., 10., 60., 20.), Frame::new(10., 640., 60., 20.));
+        assert!(shows(window, &[], button) && !shows(window, &[], low));
+        assert!(shows(display, &[], Frame::new(10., 770., 60., 20.)));
+        assert!(!shows(window, &[Frame::new(0., 200., 600., 600.)], button));
+    }
+
+    /// A cursor is drawn in a part of its window under nothing, with its control in it, else nowhere.
+    #[test]
+    fn a_cursor_is_never_drawn_over_what_covers_its_window() {
+        let window = Frame::new(100., 100., 600., 400.);
+        let display = [Frame::new(0., 0., 1600., 1000.)];
+        let part = |over: &[Frame], target| clear_part(&Seen { frame: window, over: over.to_vec() }, target, &display);
+        let button = Some(Frame::new(500., 20., 60., 20.));
+        assert_eq!(part(&[], None), Some(window));
+        assert_eq!(part(&[], button), Some(window));
+        // Its right third covered: the rest, and no cursor on the button there.
+        let right = Frame::new(500., 0., 400., 900.);
+        assert_eq!(part(&[right], None), Some(Frame::new(100., 100., 400., 400.)));
+        assert_eq!(part(&[right], button), None);
+        // Its middle: the side its button is on, though the other is larger.
+        let middle = Frame::new(400., 100., 100., 400.);
+        assert_eq!(part(&[middle], None), Some(Frame::new(100., 100., 300., 400.)));
+        assert_eq!(part(&[middle], button), Some(Frame::new(500., 100., 200., 400.)));
+        assert_eq!(part(&[window], None), None);
+    }
+
+    /// A read outlines the window, after an act only once that act's mark went.
+    #[test]
+    fn a_window_read_shows_the_tasks_cursor_there() {
+        let mut m = model();
+        let app = "com.example.slack".to_string();
+        m.update(Action::DesktopGrant { app, level: Level::Act }.sent_by(Origin::User));
+        let used = |what, step, at| Action::WindowUsed { task: 1, window: 1, what, step, at }.sent_by(Origin::System);
+        let kind = |m: &Model| m.window_acts.get(&1).map(|act| act.kind);
+        m.update(used(AppUse::Read, UseStep::Started, 900));
+        assert_eq!(kind(&m), None);
+        m.update(used(AppUse::Read, UseStep::Served, 1_000));
+        assert_eq!(kind(&m), Some(AppUse::Read));
+        let failed = Some("the control moved".to_string());
+        let step = UseStep::Acted { target: None, typed: Some("secret".into()), status: None, failed };
+        m.update(used(AppUse::Set, step, 3_000));
+        let act = m.window_acts[&1].clone();
+        assert_eq!((act.doing("window").as_str(), act.typed), ("filling in failed", None));
+        m.update(used(AppUse::Read, UseStep::Served, 3_100));
+        assert_eq!(kind(&m), Some(AppUse::Set), "its mark still shows");
+        m.update(used(AppUse::Read, UseStep::Served, 9_000));
+        assert_eq!(m.window_acts[&1].doing("window"), "read this window");
+    }
+
     /// Each read is a row in the task's conversation, as it ended, and one a second a window; one refused at its start counts for none.
     #[test]
     fn a_window_read_is_told_in_the_conversation_and_paced() {
@@ -1095,7 +1381,7 @@ mod tests {
         // Slack: its levels, then See.
         m.update(Action::RowMenuChoose { index: Some(0) }.sent_by(Origin::User));
         assert_eq!(m.row_menu_of(), Some(&MenuOf::DesktopApp("com.example.slack".into())));
-        assert_eq!(labels(&m), ["✓ Off", "See", "See and act (only sees, for now)"]);
+        assert_eq!(labels(&m), ["✓ Off", "See", "See and act"]);
         assert_eq!(m.refusal(&Action::RowMenuChoose { index: Some(2) }, Origin::Socket), Some(USERS_ALONE));
         let effects = m.update(Action::RowMenuChoose { index: Some(1) }.sent_by(Origin::User));
         assert!(effects.contains(&Effect::SaveDesktopGrant { app: "com.example.slack".into(), level: Level::See }));

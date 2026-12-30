@@ -3,10 +3,10 @@
 A design. 2026-12-14. Built so far: stage 1's core, its `windows` and `displays` (2026-12-20), and agents'
 `window_place` (a region or a rect, clamped to the display's visible area), `window_tile`,
 `layout_undo` and `app_open` (2026-12-21), and the grants' UI: the status bar's robot, kept in
-`desktop_grants` (2026-12-21). Not yet: `displays`' free regions, the ring on a window read or
-pressed (stage 2), app panes on these levels (the robot in a pane stays its own grant).
+`desktop_grants` (2026-12-21). Not yet: `displays`' free regions, app panes on these levels (the robot in a pane stays its own grant).
 
-`window_read` (stage 2's first half) and `window_look` are behind the `desktop_apps` flag (2026-12-29).
+`window_read` (stage 2's first half) and `window_look` are behind the `desktop_apps` flag, `window_press` and
+`window_set` (stage 3's) behind `desktop_act` too (2026-12-29).
 
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on
@@ -434,9 +434,12 @@ come first.
 
 2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
-3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J. The control uncovered, the user not
-   in that window, one task a window; a border and a label (`T551 is running Studio · Stop`) on the window
-   while it acts. An app at See and act from before is asked about once before its first act.
+3. **Act**: `window_press`, `window_set` (built, 2026-12-29). The control whole and uncovered (the Dock, a
+   menu and a notification cover it too), the user not in that window or in one of its app's over it (a sheet is a
+   window of its own), one task a window (its turn outlasts another's read), checked again right before the press; the task's ghost cursor over the window
+   ([ghost-cursor.md](ghost-cursor.md#over-a-desktop-window)). Clicking into the window takes it back. A flag of its
+   own, `desktop_act`: an app set to See and act while that only saw does not start being acted on
+   because reading was turned on. **Still to come**: a Stop on the window, risky presses to ⌘J.
    **Shown on the second display**: the window itself placed there, in the code city's place.
    **Later, the keyboard on loan** (owner, 2026-12-29): presses and fields take no shortcuts or typing. A task
    asks for the keyboard for under 30 s, with why and its steps; it types into that window alone, and any key

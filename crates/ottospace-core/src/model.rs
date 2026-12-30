@@ -3618,7 +3618,7 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
-    /// The shell's: how far a task's read of desktop window `window` is.
+    /// The shell's: how far a task's use of desktop window `window` is.
     WindowUsed {
         task: TaskId,
         window: u32,
@@ -8271,6 +8271,9 @@ pub struct Model {
     /// Each pane's last act, replayed by the ghost cursor.
     #[serde(skip)]
     pub acts: std::collections::BTreeMap<PaneId, crate::act::Act>,
+    /// Each desktop window's, in no pane, by its id.
+    #[serde(skip)]
+    pub window_acts: std::collections::BTreeMap<u32, crate::act::Act>,
     /// Each open pane's tasks whose cursor has been there: it says hello once.
     #[serde(skip)]
     pub(crate) acts_met: std::collections::BTreeSet<(PaneId, TaskId)>,
@@ -8930,6 +8933,7 @@ impl Default for Model {
             workers_read: false,
             runs_here: Vec::new(),
             acts: std::collections::BTreeMap::new(),
+            window_acts: std::collections::BTreeMap::new(),
             acts_met: std::collections::BTreeSet::new(),
             cookie_import_asks: 0,
             cloning: None,

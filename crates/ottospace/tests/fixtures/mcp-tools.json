@@ -125,6 +125,67 @@
       }
     },
     {
+      "name": "window_press",
+      "description": "Press control `ref` of your last `window_read`, uncovered (See and act).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "integer",
+            "description": "windows' id"
+          },
+          "ref": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
+          }
+        },
+        "required": [
+          "window",
+          "ref"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "window_set",
+      "description": "Set field `ref`'s value; never a password.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "integer",
+            "description": "windows' id"
+          },
+          "ref": {
+            "type": "integer"
+          },
+          "value": {
+            "type": "string",
+            "description": "max 4000 chars"
+          },
+          "status": {
+            "type": "string",
+            "description": "what you're doing, on your cursor if shown, max 60 chars"
+          }
+        },
+        "required": [
+          "window",
+          "ref",
+          "value"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "window_place",
       "description": "Move a desktop window to `region` or `rect` of a display's `visible`.",
       "inputSchema": {

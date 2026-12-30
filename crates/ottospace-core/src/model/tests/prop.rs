@@ -3951,11 +3951,23 @@ const MAKERS: &[Make] = &[
     |g| Action::WindowUsed {
         task: g.task(),
         window: g.window_id(),
-        what: g.rng.pick(&[AppUse::Read, AppUse::Look]),
+        what: g.rng.pick(&[AppUse::Read, AppUse::Look, AppUse::Press, AppUse::Set]),
         step: g.rng.pick(&[
             crate::model::desktop::UseStep::Started,
             crate::model::desktop::UseStep::Served,
             crate::model::desktop::UseStep::Refused("covered".into()),
+            crate::model::desktop::UseStep::Acted {
+                target: Some(Rect { x: 4., y: 8., w: 30., h: 12. }),
+                typed: Some("Lisbon".into()),
+                status: Some("Filling the form".into()),
+                failed: None,
+            },
+            crate::model::desktop::UseStep::Acted {
+                target: Some(Rect { x: f32::NAN, y: 0., w: 1., h: 1. }),
+                typed: None,
+                status: None,
+                failed: Some("gone".into()),
+            },
         ]),
         at: g.time(),
     },
@@ -5435,9 +5447,15 @@ fn check_acts(m: &Model) -> Result<(), String> {
         header: crate::act::Point { x: 40., y: -12. },
         corner: crate::act::Point { x: 280., y: 20. },
     };
-    for (pane, act) in &m.acts {
+    for pane in m.acts.keys() {
         let at = m.agent.panes.get(pane).map(|grant| grant.level);
         ensure!(at == Some(Level::Act), "an act on pane {pane} at {at:?}");
+    }
+    for id in m.window_acts.keys() {
+        let app = m.desktop.windows.iter().find(|w| w.id == *id).map(|w| w.app.as_str());
+        ensure!(app.is_some_and(|app| m.desktop_level(app) >= Level::See), "a cursor on window {id} of {app:?}");
+    }
+    for (pane, act) in m.acts.iter().chain(&m.window_acts) {
         ensure!(act.kind.acts() || act.kind.whole(), "a {:?} replayed on pane {pane}", act.kind);
         ensure!(crate::act::aimable(act.target) == act.target, "pane {pane}'s act aims at {:?}", act.target);
         let times = [0, act.at, act.at.saturating_add(150), act.at.saturating_add(crate::act::GLIDE_MS), u64::MAX];

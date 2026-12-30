@@ -56,10 +56,23 @@ out (220 ms), the last act's going as the cursor leaves; the tag's width and sid
 Its reactions, moments of delight (`small-wins/plan.md`): 👋 floats up as a task's cursor first comes to a pane, 🥂 as
 its turn ends well while the cursor is still there. Once each, never per act; no sound, none under Reduce Motion.
 
+## Over a desktop window
+
+A window in no pane (`window_read`, `window_press`, `window_set`): the same `act` (`Model::window_acts`, by window
+id), drawn by the same `Workspace::cursor` in a click-through `float_panel` over the part of the window under nothing
+(`Model::window_part`: the largest that holds the act's control), so never over another window.
+
+- It comes in from the window's top right, there being no robot, and rests on its title bar with no target.
+- A read outlines the window; an act rings or washes its control. The tag says `window` for `pane`.
+- While a cursor shows, the window is looked for ten times a second (`WINDOW_TICK`): moved, the panel follows;
+  its control or most of it covered, on another Space or under the Curtain, the cursor hides. None shows: no timer, no frames.
+- The panel is one level over what counts as covering a window (`block::TOP_LAYER`), so an agent's own
+  cursor never makes its window "covered".
+- A test run opens no panel: it is drawn in ottospace's window where the made-up window would be.
+
 ## Not done
 
 - A live app window (the user is in it) covers ottospace's drawing. No loss today: an act is refused then.
-- Desktop windows, once agents reach them without a pane (`remove-app-pane.md`): the same `act`, drawn in a
-  click-through `float_panel`. `act_fixture` and `ghost_app` go with the app pane.
+- `act_fixture` and `ghost_app` go with the app pane.
 - The icon in the conversation and on the task's row.
 - One cursor a pane: two tasks on one page take turns.
