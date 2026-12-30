@@ -608,7 +608,7 @@ mod tests {
         let mut m = crate::model::chat::tests::two_live();
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] });
-        m.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        m.open_review_list(ROOT);
         let list = m.focused.unwrap_or_default();
         assert!(matches!(m.pane(list).map(|p| &p.kind), Some(Kind::Review { .. })));
         let file = |path: &str| File {

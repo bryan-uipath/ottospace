@@ -14,6 +14,9 @@ use crate::marks::MarkInput;
 /// Why a client's step that would take the keyboard to a hidden app waits.
 pub const IN_CODE: &str = "the user is reading the code view";
 
+/// Why another's Review Changes is refused where it opens the code view.
+pub const USERS_ALONE: &str = "only the user opens the code view";
+
 /// The top row's Code button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CodeButton {
@@ -63,6 +66,25 @@ impl Model {
         let files = change.map_or(&[][..], |change| &change.lit);
         let lines = (files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());
         Some(CodeButton { on: self.code_open(), lines: Some(lines).filter(|lines| *lines != (0, 0)) })
+    }
+
+    /// Review Changes opens the code view, not a review list.
+    pub fn reviews_in_code(&self) -> bool {
+        self.features.on(Feature::SideRail)
+    }
+
+    /// The code view, on the checkout at `root`, its files with the keyboard: opened, never closed. The user's alone.
+    pub(super) fn code_show(&mut self, root: String, effects: &mut Vec<Effect>) {
+        if !self.by_user {
+            return;
+        }
+        if !self.side_rail_code_seen() && !self.code_here() {
+            self.side_rail_act(Act::Code, effects);
+        }
+        if self.code_open() {
+            self.rail_show(root);
+            self.rail_rows_start();
+        }
     }
 
     /// Turns the workspace on show over to its code, or back.
@@ -443,5 +465,40 @@ mod tests {
         let off = m.features.clone().with(Feature::SideRail, false);
         m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
         assert_eq!(m.code_button(), None);
+    }
+
+    /// Review Changes, of the workspace's checkout and another: the code view, never closed by it, no review list.
+    #[test]
+    fn review_changes_opens_the_code_view() {
+        use crate::repos::{Repo, Worktree};
+        let review = |root: Option<&str>| Action::ReviewOpen { root: root.map(String::from) };
+        let mut m = Model::default();
+        let tree = Worktree { name: "b".into(), path: "/w/b".into(), branch: Some("fix/b".into()), locked: false };
+        let app = Repo { name: "app".into(), path: "/w/a".into(), branch: Some("main".into()), worktrees: vec![tree] };
+        m.update(Action::SetRepos { repos: vec![app] }.sent_by(Origin::System));
+        m.update(Action::RepoClick { path: "/w/a".into(), axis: crate::Axis::Right });
+        let panes = m.panes.len();
+        assert!(m.refusal(&review(None), Origin::Socket).is_some());
+        for origin in [Origin::Socket, Origin::System] {
+            m.update(review(None).sent_by(origin));
+            assert!(!m.code_open(), "the user's alone");
+        }
+        for (root, shows) in
+            [(None, "/w/a"), (None, "/w/a"), (Some("/w/b"), "/w/b"), (None, "/w/b"), (Some("/w/a"), "/w/a")]
+        {
+            m.update(review(root).sent_by(Origin::User));
+            assert_eq!(
+                (m.code_here(), m.empty_folder(At::Rail), m.panes.len()),
+                (true, Some(shows), panes),
+                "{root:?}"
+            );
+        }
+        assert!(m.rail_rows_came(), "its files have the keyboard");
+        // Off: the list, as before.
+        m.update(Action::SideRail(Act::Code).sent_by(Origin::User));
+        let off = m.features.clone().with(Feature::SideRail, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        m.update(review(None).sent_by(Origin::User));
+        assert!(m.panes.iter().any(|pane| pane.kind == Kind::Review { root: "/w/a".into() }));
     }
 }

@@ -33504,6 +33504,62 @@ fn the_code_view_takes_the_agents_tour() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Review Changes with the code view on (`side_rail`), from the palette and a Repos row: it opens there, its files with
+/// the keyboard, and stays open; no review list.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn review_changes_opens_the_code_view() {
+    let dir = support::temp(&format!("ottospace-e2e-review-code-{}", std::process::id()));
+    let app = dir.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let git_as = |args: &[&str]| git(&app, &[&["-c", "user.name=t", "-c", "user.email=t@t"], args].concat());
+    git_as(&["init", "-q", "-b", "main"]);
+    git_as(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    git_as(&["checkout", "-q", "-b", "feature"]);
+    std::fs::write(app.join("a.rs"), "one\n").unwrap();
+    git_as(&["add", "-A"]);
+    git_as(&["commit", "-q", "-m", "second"]);
+    let env = [("OTTOSPACE_FEATURES".into(), "side_rail".into()), ("OTTOSPACE_REDUCE_MOTION".into(), "1".into())];
+    let otto = launch_env("review-code", &env);
+    let display = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "built-in"}));
+    otto.call(json!({"cmd": "repo_add", "path": app}));
+    otto.wait_for("the repository", |o| o.drawn()["repos_bar"][0]["rows"][0]["row"].is_array().then_some(()));
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    let reads = |what: &str| {
+        let s = otto.wait_for(what, |o| {
+            Some(o.call(json!({"cmd": "state"}))).filter(|s| s["rail_review"]["lines"].as_u64() >= Some(1))
+        });
+        let panes = s["state"]["panes"].as_array().unwrap();
+        assert!(panes.iter().all(|pane| pane["kind"]["type"] != "review"), "no review list: {panes:?}");
+    };
+    for what in ["the code view", "chosen again, it stays"] {
+        otto.user_key("cmd-shift-p r e v i e w space c h a n g e s enter");
+        reads(what);
+    }
+    // Its files have the keyboard: j and ↵ open the one.
+    otto.user_key("j enter");
+    otto.wait_for("its diff", |o| (o.call(json!({"cmd": "state"}))["rail_review"]["open"] == "a.rs").then_some(()));
+    otto.user_key("cmd-ctrl-c");
+    otto.wait_for("closed", |o| {
+        let r = o.call(json!({"cmd": "state"}))["rail_review"].clone();
+        (r.is_null() || r["lines"].is_null()).then_some(())
+    });
+    // From the row's menu.
+    otto.call(json!({"cmd": "section", "section": "repos", "as": "user"}));
+    let s = otto.wait_for("the row", |o| Some(o.drawn()).filter(|s| s["repos_bar"][0]["rows"][0]["row"].is_array()));
+    let p = at(rect(&s["repos_bar"][0]["rows"][0]["row"]), 0.5, 0.5);
+    for action in ["down", "up"] {
+        otto.call(json!({"cmd": "mouse", "action": action, "button": "right", "x": p[0], "y": p[1], "as": "user"}));
+    }
+    let menu = otto.drawn()["row_menu"].clone();
+    let review = menu["items"].as_array().and_then(|items| items.iter().find(|i| i["item"] == "review"));
+    otto.user_click(at(rect(&review.unwrap_or_else(|| panic!("{menu}"))["rect"]), 0.5, 0.5));
+    reads("from the row");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A comment's thread (`editor.vim`): answered by a click on its box and by `r`, its audience by a
 /// click and by ⇥, folded to a chip and open again, closed and brought back; no words in the state.
 #[test]

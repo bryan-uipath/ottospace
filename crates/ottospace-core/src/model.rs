@@ -2803,7 +2803,7 @@ pub enum Action {
         lines: Vec<(String, u32, u32)>,
     },
     /// The palette or a Repos row's menu (`review`): the change of `root` (default: the
-    /// checkout on show) from its base, in a list beside the focused pane.
+    /// checkout on show) from its base, in the code view, else in a list beside the focused pane.
     ReviewOpen {
         root: Option<String>,
     },
@@ -10159,6 +10159,7 @@ impl Model {
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
+            Action::ReviewOpen { .. } if self.reviews_in_code() => Some(code_flip::USERS_ALONE),
             Action::Language(step) => Self::language_refusal(step, origin),
             Action::ConfigTs(step) => Self::config_ts_refusal(step, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it,
@@ -22825,6 +22826,7 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
                     Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
@@ -34570,6 +34572,7 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
                     Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {

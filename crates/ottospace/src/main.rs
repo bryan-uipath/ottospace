@@ -13642,7 +13642,9 @@ impl Workspace {
                 this.dispatch(Action::ExplorerOpen { root: None, axis: Axis::Down }, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ReviewChanges, window, cx| {
-                this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
+                this.review_changes(window, cx, |this, cx| {
+                    this.dispatch(Action::ReviewOpen { root: None }, this.input, window, cx);
+                });
             }))
             .on_action(cx.listener(|this, _: &crate::commands::ShowChanges, window, cx| {
                 // Where the code view is on, it lists them.
