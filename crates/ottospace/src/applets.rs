@@ -10,7 +10,7 @@ use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window,
 use ottospace_core::applets::{self, About, App, Ask, Call, MAX_STORE, Make, Refused, Start, Store};
 use ottospace_core::calendar::fetch::size;
 use ottospace_core::features::Feature;
-use ottospace_core::list::ListRow;
+use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::web::Page;
 use ottospace_core::row_menu::MenuOf;
@@ -469,12 +469,13 @@ impl Workspace {
         Some(place.page()).filter(|file| file.is_file())
     }
 
-    /// The Apps section: the workspace's repository's under its name, then Global, a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
+    /// The Apps section: the workspace's repository's under its name, then Global, each a heading that folds over a row each in a well, its hover its file and state (a broken one's, why), Discuss in its ⋯.
     pub(crate) fn render_applets_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let apps = &self.model.applets.listed;
         let empty = apps.is_empty().then(|| self.empty_add(Section::Apps, "New app", "applets-empty:add", cx));
-        let row = |at: usize| {
-            self.virtual_row(Some(at), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
+        // `at`: its place among the apps (controls, marks); `listed`: among the list's rows.
+        let row = |at: usize, listed: usize, cx: &mut Context<Self>| {
+            self.virtual_row(Some(listed), Some(Mark::Applet(at)), crate::ROW, cx, move |this, cx| {
                 let app = &this.model.applets.listed[at];
                 let name = cut_text(app.name.clone()).flex_1();
                 let (app_of, file) = (app.clone(), this.applet_file(&app.id));
@@ -490,7 +491,7 @@ impl Workspace {
                     .px_1()
                     .child(dots);
                 let page = Page::App { id: app.id.clone() };
-                sidebar_row(("applet", at), this.model.list == Some(at))
+                sidebar_row(("applet", at), this.model.list == Some(listed))
                     .group("applet-row")
                     .child(if app.why.is_some() { name.text_color(rgb(theme::ERROR)) } else { name })
                     .children(app.why.as_ref().map(|_| row_meta("can't open")))
@@ -504,20 +505,33 @@ impl Workspace {
                     }))
             })
         };
-        // No headings with no repository's: they are all the user's.
-        let theirs = apps.iter().filter(|app| app.about.repo.is_some()).count();
-        let name = apps.first().and_then(|app| app.about.repo.as_deref());
-        let group = |name: Option<&str>, rows: std::ops::Range<usize>| {
-            let heading = name.filter(|_| !rows.is_empty());
-            let heading = heading.map(|name| crate::skills::sub_heading(name, rows.len()).into_any_element());
-            well(heading.into_iter().chain(rows.map(row)).collect(), 0.)
-        };
-        let groups = [group(name, 0..theirs), group(name.map(|_| "Global"), theirs..apps.len())];
+        // Each group's heading, then its rows in a well unless it is folded.
+        let (mut groups, mut from, mut listed) = (Vec::new(), 0, 0);
+        for of in apps.chunk_by(|a, b| a.about.repo == b.about.repo) {
+            let repo = of[0].about.repo.clone();
+            let name = repo.clone().unwrap_or_else(|| "Global".into());
+            let tip = if repo.is_some() { format!("{name}/{}", applets::IN_REPO) } else { "~/.ottospace/apps".into() };
+            let group = self.model.apps_group(repo.as_deref());
+            let control = match &group {
+                ListGroup::Apps(Some(folder)) => format!("applet-group:{folder}"),
+                _ => "applet-group:".into(),
+            };
+            let open = !self.model.is_folded(&group);
+            let fold = Action::GroupFold { group };
+            let heading = self.group_heading(control, (open, listed), (name, of.len()), Some(tip), fold, cx);
+            groups.push(heading.into_any_element());
+            listed += 1;
+            if open {
+                groups.extend(well((0..of.len()).map(|n| row(from + n, listed + n, cx)).collect(), 0.));
+                listed += of.len();
+            }
+            from += of.len();
+        }
         let list = div().id("applets").flex_1().flex().flex_col().p_2().overflow_y_scroll();
         let list = list
             .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgb(theme::SELECTED)))
             .on_drop(cx.listener(|this, dropped, window, cx| this.applet_dropped(dropped, window, cx)));
-        let list = list.track_scroll(&self.list_scroll).children(empty).children(groups.into_iter().flatten());
+        let list = list.track_scroll(&self.list_scroll).children(empty).children(groups);
         self.bars.tracked("applets", list, &self.list_scroll, theme::RAISED)
     }
 

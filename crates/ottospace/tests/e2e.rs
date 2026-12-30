@@ -8716,6 +8716,12 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     assert_eq!(folded["task_rows"], json!([]));
     otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
     otto.wait_for("bob open", |o| (bob(o)["task_rows"].as_array()?.len() == 1).then_some(()));
+    // His group's heading folds him away, and back.
+    let heading = at(otto.control("agent-group:global"), 0.5, 0.5);
+    otto.user_click(heading);
+    otto.wait_for("Global folded", |o| bob(o)["row"].is_null().then_some(()));
+    otto.user_click(heading);
+    otto.wait_for("Global unfolded", |o| (!bob(o)["row"].is_null()).then_some(()));
     // Each its own colour; Bob's ⋯ on hover picks teal, written to the settings.
     let colours: Vec<&Value> = rows.iter().map(|r| &r["colour"]).collect();
     assert_eq!(colours, [&json!(0), &json!(1), &json!(2), &json!(3)]);
@@ -26417,6 +26423,8 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
             == (&json!("map"), &json!("src/a.rs"), &json!("diff"), &json!(true))
     });
     assert!(city["on"] == "rail" && panes(&otto) == before, "the map is drawn, no pane is taken");
+    let drawn = |id: &str| otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id));
+    drawn("side-rail:piece-0");
     // The click gave it the keyboard: vim's keys move its caret, V picks lines and gm comments on them.
     let diff = |s: &Value| {
         let views = s["state"]["viewers"].as_object().unwrap().clone();
@@ -26424,6 +26432,15 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     };
     let first = review("the keyboard there", &|r| r["keys"] == true);
     assert!(first["on"] == "rail");
+    // Longer than the view: seen once each part of it was on show at rest.
+    otto.wait_for("its change seen", |o| {
+        for keys in ["g g", "ctrl-d", "ctrl-d", "shift-g"] {
+            o.user_key(keys);
+            std::thread::sleep(Duration::from_millis(800));
+        }
+        let seen = o.call(json!({"cmd": "state"}))["rail_review"]["seen"].clone();
+        seen.as_array().is_some_and(|seen| !seen.is_empty() && seen.iter().all(|seen| *seen == true)).then_some(())
+    });
     let reply = otto.user_key("g g 2 j shift-v 3 j");
     let picked = diff(&reply)["select"].clone();
     assert_eq!(picked[1].as_u64().unwrap() - picked[0].as_u64().unwrap(), 3, "{picked}");
@@ -40856,13 +40873,20 @@ fn factories_section_lists_made_up_factories_and_what_is_wrong() {
 }
 
 /// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once
-/// it changes. A stand-in for bun says the file registers two commands.
+/// it changes; its commands are rows of the palette, run by the user alone. A stand-in for bun says the file
+/// registers two commands, notes the one it is asked to run, and fails the second.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn config_ts_runs_only_the_text_the_user_turned_on() {
     let home = user_folder("config-ts", r#"{"restore_layout": false}"#);
     let bun = home.join("bun");
-    std::fs::write(&bun, "#!/bin/sh\necho '{\"commands\":[\"One\",\"Two\"]}'\n").unwrap();
+    let ran = home.join("ran");
+    let script = format!(
+        "#!/bin/sh\n[ -n \"$3\" ] && echo \"$3\" >> '{}'\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
+         echo '{{\"commands\":[\"One\",\"Two\"]}}' > said.json\n",
+        ran.display()
+    );
+    std::fs::write(&bun, script).unwrap();
     std::fs::set_permissions(&bun, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     std::fs::write(home.join("config.ts"), "// made up\n").unwrap();
     let env = [
@@ -40888,6 +40912,25 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("off", 0);
     otto.user_key("cmd-enter");
     is("on", 2);
+    // Their rows come first; a client chooses none.
+    let first = &otto.user_key("cmd-shift-p")["palette_rows"][0];
+    assert_eq!((&first["group"], &first["name"], &first["command"]), (&json!("config.ts"), &Value::Null, &Value::Null));
+    assert_eq!(otto.raw(r#"{"cmd":"key","keys":"enter"}"#)["ok"], false, "a client's");
+    assert!(!ran.exists());
+    otto.user_key("enter");
+    let calls = |want: &str| {
+        otto.wait_for("the command", |_| (std::fs::read_to_string(&ran).ok()? == want).then_some(()));
+    };
+    calls("One\n");
+    // A failure is a card, without the file's words in the state.
+    otto.user_key("cmd-shift-p t w o enter");
+    calls("One\nTwo\n");
+    otto.wait_for("the failure's card", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        assert!(!state.to_string().contains("made up"));
+        let mut cards = state["toast"]["cards"].as_array()?.iter();
+        cards.any(|card| card["kind"] == "config_ts" && card["text"] == "config.ts failed").then_some(())
+    });
     std::fs::write(home.join("config.ts"), "// another\n").unwrap();
     is("changed", 0);
     // The person is told, though no step of theirs found it.
@@ -41207,7 +41250,7 @@ done
     // Delete app…: asked; a client's ↵ and the user's ↵ alone answer nothing; ⌘↵ removes all of it.
     otto.user_key("escape");
     otto.call(json!({"cmd": "section", "section": "apps"}));
-    let delete = |otto: &Otto| {
+    let delete = |otto: &Otto, label: bool| {
         let dots = otto.wait_for("the last row's ⋯, at rest", |o| {
             let drawn = o.drawn();
             drawn["overlays"]["sidebar"].as_array()?;
@@ -41217,17 +41260,23 @@ done
             o.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
             o.control_opt("applet-menu:1")
         });
-        otto.user_click(at(dots, 0.5, 0.5));
+        if label {
+            // Its label opens this app's menu, the heading over it counted as no app.
+            let (_, labels) = sneak(otto);
+            otto.user_key(&letters(&labels["applet-menu:1"]));
+        } else {
+            otto.user_click(at(dots, 0.5, 0.5));
+        }
         otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
         assert_eq!(look()["state"]["confirm"]["applet"], true, "its name is not said");
     };
-    delete(&otto);
+    delete(&otto, false);
     otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
     otto.user_key("enter");
     assert_eq!(look()["state"]["confirm"]["applet"], true);
     otto.user_key("escape");
     assert!(home.join("apps/wheel").is_dir(), "Esc keeps it");
-    delete(&otto);
+    delete(&otto, true);
     otto.user_key("cmd-enter");
     otto.wait_for("its row gone", |o| (o.drawn()["apps_bar"]["rows"].as_array()?.len() == 1).then_some(()));
     let left = ["apps/wheel", "app-data/wheel", "app-drafts/wheel"].map(|dir| home.join(dir).exists());

@@ -71,7 +71,8 @@ name. Speaking each CLI's protocol is `ottospace-agents`' job, one `Wire` per ru
   pane's DevTools, and behind their flags the remote-device listener (`remote`) and the paired
   workers' listener (`workers`), each on loopback and the interfaces the user named.
 - **`config.ts`** (`config_ts` flag): the user's own code, run by their `bun` as them, with their files and
-  network. Only the text the person turned on runs (by SHA-256, from a private copy); no client or agent turns it on.
+  network. Only the text the person turned on runs (by SHA-256, from a private copy); no client or agent turns it on,
+  or runs a command of it.
 
 ## How it is tested
 

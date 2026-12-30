@@ -9,6 +9,8 @@ use crate::model::Origin;
 pub const USERS_ALONE: &str = "only the user dismisses a notice";
 /// A meeting's notice in the state: its title is other people's text, and every reply carries the state.
 pub const MEETING: &str = "Meeting started";
+/// A failure of the user's `config.ts` in the state: its title and error are the file's words.
+pub const CONFIG_TS: &str = "config.ts failed";
 
 /// How pressing a notice is, least first: the bar's colour, and what may replace what. A
 /// meeting that started is time-critical: over a warning, under an error.
@@ -39,6 +41,7 @@ pub enum Level {
 /// | `keys` | warning | the app | yes |
 /// | `editor` | info | the app | yes |
 /// | `undo` | info | the sender: a workspace deleted or updated (a tab saved again, added or removed), offered back (`Workbooks::notice`) | no |
+/// | `config_ts` | error | the app: the user's `config.ts`, or a command of it, failed | yes |
 /// | `meeting` | meeting | the app: a meeting started and no call is on (`Calendar::banner`) | yes |
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,6 +68,8 @@ pub enum Kind {
     Editor,
     /// A meeting started and no call is on. Its title is drawn, never in the state (`MEETING`).
     Meeting,
+    /// The user's `config.ts` failed, or a command of it. Why is drawn, never in the state (`CONFIG_TS`).
+    ConfigTs,
     /// The user's change that may be taken back for a few seconds: a workspace deleted or updated.
     Undo,
 }
@@ -72,7 +77,9 @@ pub enum Kind {
 impl Kind {
     pub fn level(self) -> Level {
         match self {
-            Kind::Failed | Kind::Unsaved | Kind::Unstarted | Kind::SettingsProblem | Kind::Start => Level::Error,
+            Kind::Failed | Kind::Unsaved | Kind::Unstarted | Kind::SettingsProblem | Kind::Start | Kind::ConfigTs => {
+                Level::Error
+            }
             Kind::Refused | Kind::Keys => Level::Warning,
             Kind::Told | Kind::SettingsRestart | Kind::Editor | Kind::Undo => Level::Info,
             Kind::Meeting => Level::Meeting,
@@ -185,6 +192,7 @@ impl Notice {
     pub fn public_text(&self) -> &str {
         match self.kind {
             Kind::Meeting => MEETING,
+            Kind::ConfigTs => CONFIG_TS,
             _ => &self.text,
         }
     }
@@ -443,6 +451,7 @@ mod tests {
             (Editor, Level::Info, None, true),
             (Meeting, Level::Meeting, Some(Offer::Join), true),
             (Undo, Level::Info, Some(Offer::Undo), true),
+            (ConfigTs, Level::Error, None, true),
         ];
         for (kind, level, offer, held) in table {
             assert_eq!((kind.level(), kind.offer(), kind.held()), (level, offer, held), "{kind:?}");
@@ -461,7 +470,7 @@ mod tests {
         use Kind::*;
         use Origin::*;
         let all = [Failed, Refused, Unsaved, Told, SettingsProblem, SettingsRestart, Start, Keys];
-        for kind in all.into_iter().chain([Editor, Meeting, Undo]) {
+        for kind in all.into_iter().chain([Editor, Meeting, Undo, ConfigTs]) {
             let answer = matches!(kind, Refused | Told | Undo);
             assert_eq!(kind.about() == About::Sender, answer, "{kind:?}");
             // The user's own always shows; anyone else's only when it is about the app.
@@ -556,7 +565,7 @@ mod tests {
         for kind in [Refused, Keys] {
             assert_eq!(kind.lasts(), Some(WARNING_MS), "{kind:?}");
         }
-        for kind in [Failed, Unsaved, Unstarted, SettingsProblem, Start, Meeting, Undo] {
+        for kind in [Failed, Unsaved, Unstarted, SettingsProblem, Start, Meeting, Undo, ConfigTs] {
             assert_eq!(kind.lasts(), None, "{kind:?}");
         }
         assert_eq!(
