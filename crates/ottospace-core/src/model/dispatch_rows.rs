@@ -592,6 +592,7 @@ mod tests {
             now: 1,
             calm: true,
             still: true,
+            activity: true,
             win: None,
         };
         let mut rows = crate::chat_page::rows(t, &look);

@@ -12,7 +12,7 @@ Needs Node, Python 3, the `wasm32-unknown-unknown` target and wasm-bindgen 0.2.1
 | `src/demos.js` | The five windows and the call; loaded when the first is near, each built as it nears |
 | `src/chat.css` | The only changes to the app's conversation page |
 | `city.js` | Shows a still, then swaps in `city-wasm.js`; goes back to the still if WebGL is lost |
-| `city-wasm/` | The app's renderer for WebGL2: `build.rs` copies `city_gpu.rs` and `city_text.rs` and stops if a line it swaps has changed (CI checks that it compiles: `site-city.yml`); `data.py` writes this repository's paths, line counts and commit times and types (no subject or author) |
+| `city-wasm/` | The app's renderer for WebGL2: `build.rs` copies `boxes_gpu.rs`, `city_gpu.rs` and `city_text.rs` and stops if a line it swaps has changed (CI checks that it compiles: `site-city.yml`); `data.py` writes this repository's paths, line counts and commit times and types (no subject or author) |
 | `check/` | `shot.mjs` (pictures, errors, overflow), `poke.mjs` (clicks every button), `type.mjs` (types in each demo; the call's tabs), `scroll.mjs` (the city's largest step), `readme.mjs` (takes README's pictures) |
 | `../site/city-*.jpg`, `share.jpg` | The still under the city, and the link preview: pictures of the live city, by `check/stills.mjs`. Newer history moves the buildings: after a rebuild take them again, set `ROOFS` in `city.js` to what it prints, and build again |
 

@@ -191,14 +191,18 @@ pub struct Listed {
 /// Force Quit). Its overlay sits one above; the Dock, menus and notifications are higher.
 pub const TOP_LAYER: i64 = 8;
 
+/// Whether `w` hides what is under it: an ordinary window, or a raised one up to `TOP_LAYER`, but one that
+/// fills one of `displays` (their usable areas) is an app's clear overlay (a recorder's).
+pub fn solid(w: &Listed, displays: &[Frame]) -> bool {
+    w.layer == 0 || (1..=TOP_LAYER).contains(&w.layer) && !displays.iter().any(|d| w.frame.holds(d))
+}
+
 /// The frontmost window up to `TOP_LAYER` holding `point`: of process `own`'s (ottospace), only one of
 /// `picked` (its main one, the second display's; their trees the shell's), the code backdrop too, under layer 0; no window behind one is picked unseen.
-/// A raised window that fills one of `displays` (their usable areas) is an app's clear overlay (a
-/// recorder's): looked through. `None`: the desktop, or another of ottospace's (a toast's card).
+/// A clear overlay is looked through (`solid`). `None`: the desktop, or another of ottospace's (a toast's card).
 pub fn front_at(windows: &[Listed], point: [f64; 2], own: i32, picked: &[u32], displays: &[Frame]) -> Option<Listed> {
-    let raised = |w: &Listed| (1..=TOP_LAYER).contains(&w.layer) && !displays.iter().any(|d| w.frame.holds(d));
     let own_picked = |w: &Listed| picked.contains(&w.id);
-    let seen = |w: &&Listed| w.layer == 0 || raised(w) || own_picked(w);
+    let seen = |w: &&Listed| solid(w, displays) || own_picked(w);
     let front = windows.iter().filter(seen).find(|w| w.frame.contains(point[0], point[1]));
     front.filter(|w| w.pid != own || own_picked(w)).copied()
 }

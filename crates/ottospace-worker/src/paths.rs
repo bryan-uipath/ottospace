@@ -6,6 +6,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use ottospace_agents::codex::ELSEWHERE;
 use ottospace_core::escape::unescaped;
 use ottospace_moves::disk::real;
 
@@ -252,6 +253,9 @@ pub(crate) enum Files {
 /// The file tools the worker knows every path argument of.
 const KNOWN: [&str; 9] = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead", "Glob", "Grep", "LS"];
 
+/// Codex's file tool.
+const PATCH: &str = "apply_patch";
+
 /// Those that only read. Any other tool is taken to write: the stricter.
 const READS: [&str; 5] = ["Read", "Glob", "Grep", "LS", "NotebookRead"];
 
@@ -281,6 +285,11 @@ pub(crate) fn files(tool: &str, payload: &str, in_files: bool) -> Files {
         let Some(value) = unescaped(value) else { return Files::Unchecked };
         match label {
             "blocked path" => found.push(value),
+            // Codex's patch (`codex::file_payload`): a line a file, `update: a -> b` for one moved.
+            "add" | "delete" | "update" | "change" if tool == PATCH => {
+                let paths = value.split(" -> ").map(|p| p.strip_suffix(ELSEWHERE).unwrap_or(p));
+                found.extend(paths.map(String::from));
+            }
             "input" => match serde_json::from_str::<serde_json::Value>(&value) {
                 Ok(v) => input = Some(v),
                 Err(_) => return Files::Unchecked,
@@ -547,6 +556,11 @@ mod tests {
 
     #[test]
     fn a_requests_files_come_from_its_payload() {
+        // Codex's patch: each file, a moved one's both, one outside said as it is.
+        let patch = "update: /w/a.rs -> /etc/b.rs [outside the working directory]\nadd: /w/c.rs\ndiff: add: /x";
+        let named = ["/w/a.rs", "/etc/b.rs", "/w/c.rs"].map(String::from).to_vec();
+        assert_eq!(files("apply_patch", patch, true), Files::Paths(named, true));
+        assert_eq!(files("apply_patch", "diff: x", true), Files::Unchecked);
         let edit = r#"input: {"file_path":"/w/a.rs","old_string":"x"}"#;
         assert_eq!(files("Edit", edit, true), Files::Paths(vec!["/w/a.rs".to_string()], true));
         let read = "input: {\"file_path\":\"/etc/hosts\"}\nblocked path: /etc/hosts";

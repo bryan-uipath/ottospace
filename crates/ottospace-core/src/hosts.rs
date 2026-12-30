@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::capture::plain;
+use crate::runner::RunnerId;
 use crate::settings::Provider;
-use crate::workers::{Os, State, Worker};
+use crate::workers::{Access, Os, State, Worker};
 
 /// The most machines listed, and the longest name or status kept of one.
 const MOST: usize = 64;
@@ -45,8 +46,10 @@ pub enum Ask {
     Create(String),
     /// The machine goes for good, and its worker here.
     Delete(HostId),
-    /// Agents there may do anything its account can, unasked; `false`: they ask again.
-    Access(HostId, bool),
+    /// Which level a runner there has: asked with a button for each, its yes an `Access`.
+    Levels(HostId, RunnerId),
+    /// What a runner there may do unasked from now on.
+    Access(HostId, RunnerId, Access),
     /// The user's editor opened on it: nothing to confirm, so never asked.
     Editor(HostId),
     /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
@@ -257,7 +260,7 @@ pub struct CloneSaid {
 impl Hosts {
     /// Whether machine `id`'s row shows a question: Connect, Delete or its access.
     pub(crate) fn asks_of(&self, id: &HostId) -> bool {
-        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Access(of, _)) if of == id)
+        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Levels(of, _)) if of == id)
     }
 
     /// Every machine listed, provider by provider.
@@ -274,7 +277,9 @@ impl Hosts {
         let same = |key: &String| now.contains_key(key) && was.get(key) == now.get(key);
         self.of.retain(|key, _| same(key));
         self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) | Ask::Editor(id) => same(&id.provider),
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Levels(id, _) | Ask::Access(id, ..) | Ask::Editor(id) => {
+                same(&id.provider)
+            }
             Ask::Create(provider) => same(provider),
             // Its worker is the model's to look for (`remove_worker`).
             Ask::Remove(_) | Ask::Tree(..) => true,

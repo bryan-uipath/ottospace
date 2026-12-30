@@ -1,5 +1,5 @@
 //! The file viewer pane (`Kind::File`): which pane a file opens in, the view's line, keys with a
-//! count, ⌃G's editor beside it. The shell reads and watches the file, draws it, and says what it
+//! count, ⌃G's editor (drawn markdown's in its place). The shell reads and watches the file, draws it, and says what it
 //! read (`ViewerRead`) and drew (`ViewerScrolled`); never its text. See `docs/ai/file-viewer.md`.
 
 use super::{Effect, Kind, Mode, Model, PaneId};
@@ -36,10 +36,21 @@ impl Model {
     }
 
     /// True if viewer `pane` draws its Edit. A file typed into in place (or being read to be) has
-    /// none; a diff (its after) and drawn markdown (its source) open beside, to type into, and a
-    /// file the viewer cannot take (too large, not text) in the user's editor.
+    /// none; drawn markdown turns to its source, a diff's after opens beside, to type into, and a
+    /// file the viewer cannot take (too large, not text) opens in the user's editor.
     pub fn viewer_edit_shown(&self, pane: PaneId) -> bool {
         self.viewer_editable(pane) && !self.viewer(pane).is_some_and(super::caret::typed_in_place)
+    }
+
+    /// True if viewer `pane` draws its Preview: a markdown file's source. None while a comment is typed
+    /// there, or a program waits for the file.
+    pub fn viewer_preview_shown(&self, pane: PaneId) -> bool {
+        let markdown = |path: &str| viewer::shows(path) == Shows::Markdown;
+        self.viewer_editable(pane)
+            && matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { path }) if markdown(path))
+            && self.viewer(pane).is_some_and(super::caret::typed_in_place)
+            && self.typed_comment(pane).is_none()
+            && self.program_edit(pane).is_none()
     }
 
     /// The viewer whose keys move it: the focused one, while ottospace has the keyboard.
@@ -79,6 +90,8 @@ impl Model {
         }
         view.is_some_and(|view| {
             key == "ctrl-g"
+                // What was typed, unsaved under its Preview.
+                || (key == "cmd-s" && view.drawn() && view.dirty)
                 || (key == "tab" && view.routine.is_some())
                 || view.pending.takes(key)
                 || Self::caret_takes(view, key)
@@ -99,13 +112,15 @@ impl Model {
         })
     }
 
-    /// Whether `key` in the focused viewer says its file is read (`review_read`): Space, in a diff a
-    /// review list opened.
+    /// Whether `key` in the focused viewer says its file is read: Space, in a diff a
+    /// review list opened, or the code view's.
     pub fn viewer_reads(&self, key: &str) -> bool {
         // Not a search's or `f`'s own space.
         let waits = |id| self.viewer(id).is_some_and(Viewer::vim_waits);
         matches!(key, "space" | " ")
-            && self.keyboard_viewer().is_some_and(|id| self.review_page(id).is_some() && !waits(id))
+            && self
+                .keyboard_viewer()
+                .is_some_and(|id| (id == super::rail_review::RAIL || self.review_page(id).is_some()) && !waits(id))
     }
 
     /// What is typed of a move in the focused viewer (`10`, `g`), for the status bar.
@@ -149,15 +164,17 @@ impl Model {
 
     /// Viewer `id` of `path` marks `at` and goes to it. Drawn markdown shows its source instead,
     /// read again.
-    fn mark_lines(&mut self, id: PaneId, path: &str, at: Lines, effects: &mut Vec<Effect>) {
+    fn mark_lines(&mut self, id: PaneId, at: Lines, effects: &mut Vec<Effect>) {
+        let drawn = self.viewers.get(&id).is_some_and(Viewer::drawn);
+        if drawn {
+            self.viewer_turn(id, Shows::Code, effects);
+        }
         let Some(view) = self.viewers.get_mut(&id) else { return };
-        if view.shows == Shows::Markdown {
-            let routine = view.routine.take();
-            *view = Viewer::at(path, Some(at), view.opener);
-            view.routine = routine;
-            effects.push(Effect::ViewFile { pane: id });
-        } else {
-            view.mark(Some(at));
+        if drawn {
+            view.turned = None;
+        }
+        view.mark(Some(at));
+        if !drawn {
             effects.push(Effect::ViewerScroll { pane: id, top: view.top });
         }
     }
@@ -203,7 +220,7 @@ impl Model {
         let at = at.and_then(|at| Lines::new(at.first, at.last));
         // At lines, a viewer of the file first: the opener's viewer is not made a second one.
         if let Some((id, at)) = at.and_then(|at| Some((self.viewer_of(&path, from?)?, at))) {
-            self.mark_lines(id, &path, at, effects);
+            self.mark_lines(id, at, effects);
             if !reuse {
                 self.focus(id, effects);
             }
@@ -270,10 +287,19 @@ impl Model {
             None => return,
             // Its place's pane is its conversation unless named: a tab joins a named pane or a file's.
             Some(super::spaces::Place::Shown(from)) => {
-                return match tab.then(|| self.tab_target(self.active, beside.and(from))).flatten() {
+                let (focused, keys) = (self.focused, self.talk.as_ref().is_some_and(|talk| talk.keys));
+                match tab.then(|| self.tab_target(self.active, beside.and(from))).flatten() {
                     Some(to) => self.open_file(path, axis, Some(to), false, at, true, effects),
                     None => self.open_file(path, axis, from, false, at, false, effects),
-                };
+                }
+                // The keyboard stays, while its pane is in view: what the user types never lands in the file.
+                if let Some(was) = focused.filter(|was| self.shown_panes().contains(was)) {
+                    self.focused = Some(was);
+                    if let Some(talk) = self.talk.as_mut() {
+                        talk.keys = keys;
+                    }
+                }
+                return;
             }
             Some(super::spaces::Place::Behind(place, from)) => (place, from),
         };
@@ -284,7 +310,7 @@ impl Model {
         // A viewer of the file in that tab moves to the lines: found from its focused pane if none is named.
         let anchor = from.or(self.tabs[place].focused);
         if let Some((id, at)) = at.and_then(|at| Some((self.viewer_of(&path, anchor?)?, at))) {
-            return self.mark_lines(id, &path, at, effects);
+            return self.mark_lines(id, at, effects);
         }
         let kind = Kind::File { path: path.clone() };
         let id = match tab.then(|| self.tab_target(place, beside.and(from))).flatten() {
@@ -327,10 +353,13 @@ impl Model {
             return self.focus(id, effects);
         }
         let path = tabs.path().to_string();
+        // Drawn: Memory is read only, and Tab goes between the two.
+        let shows = viewer::shows(&path);
         self.open_file(path.clone(), Axis::Right, None, false, None, false, effects);
         let opened = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path }));
         if let Some(view) = opened.and_then(|id| self.viewers.get_mut(&id)) {
             view.routine = Some(tabs);
+            view.shows = shows;
             if memory {
                 self.notes_seen(&[name.to_string()], effects);
             }
@@ -342,24 +371,25 @@ impl Model {
     pub(super) fn viewer_tab(&mut self, pane: Option<PaneId>, memory: Option<bool>, effects: &mut Vec<Effect>) {
         let Some(id) = pane.or(self.focused) else { return };
         let Some(mut tabs) = self.viewers.get(&id).and_then(|view| view.routine.clone()) else { return };
-        if self.viewer_unsaved(id) {
-            return effects.push(Effect::Notice { text: super::editing::KEEP_FIRST.into() });
-        }
         tabs.memory = memory.unwrap_or(!tabs.memory);
         self.routine_show(id, tabs, effects);
     }
 
-    /// Routine viewer `id` shows `tabs`: read anew when its path changed. Its notes shown are seen.
+    /// Routine viewer `id` shows `tabs`: read anew when its path changed, never over unsaved text. Its
+    /// notes shown are seen.
     fn routine_show(&mut self, id: PaneId, tabs: RoutineTabs, effects: &mut Vec<Effect>) {
-        let Some(view) = self.viewers.get_mut(&id) else { return };
         let path = tabs.path().to_string();
         let (name, memory) = (tabs.name.clone(), tabs.memory);
-        if self.panes.iter().any(|pane| pane.id == id && pane.kind == Kind::File { path: path.clone() }) {
+        let same = self.pane(id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() });
+        if !same && self.viewer_unsaved(id) {
+            return effects.push(Effect::Notice { text: super::editing::KEEP_FIRST.into() });
+        }
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        if same {
             view.routine = Some(tabs);
         } else {
-            let mut next = Viewer::at(&path, None, view.opener);
-            next.routine = Some(tabs);
-            *view = next;
+            // Drawn, as `routine_view` opens it.
+            *view = Viewer { shows: viewer::shows(&path), routine: Some(tabs), ..Viewer::new(&path, 0, view.opener) };
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                 pane.kind = Kind::File { path };
             }
@@ -418,7 +448,7 @@ impl Model {
     pub(super) fn open_brief(&mut self, list: PaneId, base: Base, effects: &mut Vec<Effect>) {
         let path = format!("{}/{}", base.root.trim_end_matches('/'), crate::review::BRIEF_NAME);
         let id = self.viewer_beside(&path, Some(list), effects);
-        self.viewers.insert(id, Viewer::brief(list, base));
+        self.viewers.insert(id, Viewer::brief(Some(list), base));
         effects.push(Effect::ViewFile { pane: id });
         self.focus(id, effects);
     }
@@ -501,6 +531,9 @@ impl Model {
         if self.wrap_turns(id, key) {
             return self.wrap_turn(id);
         }
+        if key == "cmd-s" && self.by_user && self.viewers.get(&id).is_some_and(|view| view.drawn() && view.dirty) {
+            return self.save(id, false, effects);
+        }
         if let Some(step) = self.language_key(key) {
             return self.language_step(step, effects);
         }
@@ -509,9 +542,9 @@ impl Model {
         if !matches!(key, "]" | "[" | "c") {
             view.past = None;
         }
-        // A routine's viewer: Tab, its other tab (after `f`, the character it goes to).
+        // A routine's viewer: Tab, its other tab, where it types nothing (after `f`, the character it goes to).
         let waits = view.vim.as_ref().is_some_and(|vim| vim.pending().is_some());
-        if key == "tab" && view.routine.is_some() && !waits {
+        if key == "tab" && view.routine.is_some() && !view.types() && !waits {
             return self.viewer_tab(Some(id), None, effects);
         }
         if self.thread_key(id, key, effects) {
@@ -525,7 +558,10 @@ impl Model {
         }
         if self.viewer_reads(key) {
             self.viewers.entry(id).and_modify(Viewer::drop_typed);
-            return self.review_read(id, effects);
+            return match id {
+                super::rail_review::RAIL => self.rail_reads_on(),
+                _ => self.review_read(id, effects),
+            };
         }
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // `d` waits for `c` alone: any other key drops it.
@@ -903,6 +939,18 @@ impl Model {
             view.past = None;
         }
         (view.top, view.most, view.page) = (top.min(most), Some(most), page);
+        // Turned by Edit or Preview: as far down as it was, the caret on the first line on show.
+        if let Some((part, put)) = view.turned.take()
+            && view.caret.as_ref().is_none_or(|caret| caret.head == put && caret.anchor == put)
+        {
+            view.top = ((part * most as f32).round() as u32).min(most);
+            let line = view.insets.row(view.top) as usize;
+            let doc = view.file.as_ref().and_then(|file| self.buffers.get(file));
+            if let (Some(caret), Some(doc)) = (view.caret.as_mut(), doc) {
+                *caret = crate::caret::Caret::at(doc.buffer.line_start(line.min(doc.buffer.lines() - 1)));
+            }
+            effects.push(Effect::ViewerScroll { pane, top: view.top });
+        }
         // A comment just kept, its inset laid out: its words on show, the view moving as little as
         // it can; one taller than the view, from its line, the caret on show; typed in, its field.
         let reveal = view.reveal;
@@ -963,6 +1011,7 @@ impl Model {
         }
         if view.top != was {
             effects.push(Effect::ViewerScroll { pane, top: view.top });
+            self.hover_follows(pane);
         }
     }
 
@@ -1273,15 +1322,26 @@ impl Model {
         }
     }
 
-    /// ⌃G or Edit: a diff's after, or drawn markdown's source, beside it, to type into. A file no
-    /// viewer takes: the user's editor on it, in a terminal beside. One typed into in place: nothing.
+    /// ⌃G or Edit: drawn markdown turns to its source, in its place, and back (Preview; the user's
+    /// alone). A diff's after opens beside it, to type into. A file no viewer takes: the user's editor
+    /// on it, in a terminal beside. Another typed into in place: nothing.
     /// Open to type into already in its tab, or unsaved anywhere: that viewer has the keyboard.
     pub(super) fn viewer_edit(&mut self, pane: Option<PaneId>, effects: &mut Vec<Effect>) {
-        let Some(id) = pane.or(self.focused).filter(|&id| self.viewer_edit_shown(id)) else { return };
+        let Some(id) = pane.or(self.focused) else { return };
+        if self.by_user && self.viewer_preview_shown(id) {
+            self.viewer_turn(id, Shows::Markdown, effects);
+            return self.focus(id, effects);
+        }
+        if !self.viewer_edit_shown(id) {
+            return;
+        }
+        let text = |view: &Viewer| matches!(view.read, Read::Reading | Read::Shown { .. });
+        if self.viewers.get(&id).is_some_and(|view| view.drawn() && text(view)) {
+            self.viewer_turn(id, Shows::Code, effects);
+            return self.focus(id, effects);
+        }
         let Some(Kind::File { path }) = self.pane(id).map(|pane| pane.kind.clone()) else { return };
-        let beside = self.viewers.get(&id).is_some_and(|view| {
-            view.diff || (view.shows == Shows::Markdown && matches!(view.read, Read::Reading | Read::Shown { .. }))
-        });
+        let beside = self.viewers.get(&id).is_some_and(|view| view.diff);
         let tab = self.tab_of(id);
         let there = self.viewers.iter().filter(|(on, view)| **on != id && super::caret::typed_in_place(view));
         let there = there.map(|(on, _)| *on).filter(|&on| {
@@ -1294,17 +1354,34 @@ impl Model {
         if beside {
             self.show_tab_of(id, effects);
             let after = self.open(Kind::File { path: path.clone() }, Axis::Right, Some(id), effects);
-            // Its source: drawn markdown takes no typing.
-            let mut view = Viewer::at(&path, None, None);
-            if view.shows == Shows::Markdown {
-                view.shows = Shows::Code;
-            }
-            self.viewers.insert(after, view);
+            self.viewers.insert(after, Viewer::at(&path, None, None));
             return effects.push(Effect::ViewFile { pane: after });
         }
         self.show_tab_of(id, effects);
         let terminal = self.open(Kind::Terminal, Axis::Right, Some(id), effects);
         effects.push(Effect::EditFile { pane: terminal, path });
+    }
+
+    /// Viewer `id` of a markdown file shows it as `shows`, read again as far down as it was. The
+    /// text typed and its undo stay.
+    pub(super) fn viewer_turn(&mut self, id: PaneId, shows: Shows, effects: &mut Vec<Effect>) {
+        let Some(Kind::File { path }) = self.pane(id).map(|pane| pane.kind.clone()) else { return };
+        let Some(view) = self.viewers.get_mut(&id) else { return };
+        let down = view.most.filter(|most| *most > 0).map(|most| view.top as f32 / most as f32);
+        let page = view.page as usize;
+        let mut next = Viewer { shows, ..Viewer::new(&path, 0, view.opener) };
+        (next.routine, next.file) = (view.routine.take(), view.file.take());
+        // Its text is here: typed in at once.
+        if let Some(doc) = next.file.as_ref().and_then(|file| self.buffers.get(file)) {
+            next.read = Read::Shown { lines: super::editing::counted(&doc.buffer) };
+            // About where it will be laid out: a key before then types there.
+            let line = down.unwrap_or(0.) * doc.buffer.lines().saturating_sub(page) as f32;
+            let at = doc.buffer.line_start((line as usize).min(doc.buffer.lines() - 1));
+            next.caret = (shows == Shows::Code).then(|| crate::caret::Caret::at(at));
+        }
+        next.turned = down.map(|down| (down, next.caret.as_ref().map_or(0, |caret| caret.head)));
+        *view = next;
+        effects.push(Effect::ViewFile { pane: id });
     }
 
     /// After every step: one view for each viewer pane, read when it is new (a restored or
@@ -1356,8 +1433,8 @@ impl Model {
         if let Some(open) = self.panes.iter_mut().find(|open| open.id == pane) {
             open.kind = Kind::File { path: path.to_string() };
             let mut view = Viewer::new(path, top, None);
-            if source && view.shows == Shows::Markdown {
-                view.shows = Shows::Code;
+            if !source {
+                view.shows = viewer::shows(path);
             }
             self.viewers.insert(pane, view);
             effects.push(Effect::Opened(pane));
@@ -1411,7 +1488,7 @@ mod tests {
         let id = m.focused.unwrap_or_default();
         assert_eq!((file(&m, id).as_deref(), m.panes.len()), (Some(DOC), 2));
         assert!(effects.contains(&Effect::Opened(id)) && effects.contains(&Effect::ViewFile { pane: id }));
-        assert_eq!(m.viewer(id).map(|v| (v.shows, v.top, v.read.clone())), Some((Shows::Markdown, 0, Read::Reading)));
+        assert_eq!(m.viewer(id).map(|v| (v.shows, v.top, v.read.clone())), Some((Shows::Code, 0, Read::Reading)));
         open(&mut m, "/w/app/shot.png", None, false);
         assert_eq!(m.focused.and_then(|id| m.viewer(id)).map(|v| v.shows), Some(Shows::Image));
         // Only an absolute path, and only beside a pane that is there.
@@ -1552,6 +1629,8 @@ mod tests {
         // Drawn markdown at a line: its source, read again.
         open(&mut m, DOC, Some(terminal), true);
         let doc = m.panes.last().map(|pane| pane.id).unwrap_or_default();
+        m.update(Action::ViewerEdit { pane: Some(doc) });
+        m.update(Action::Focus { pane: terminal });
         read(&mut m, doc, DOC, 30);
         let effects = open_at(&mut m, DOC, Some(terminal), true, (12, 12));
         assert_eq!(effects, vec![Effect::ViewFile { pane: doc }]);
@@ -1614,6 +1693,8 @@ mod tests {
         let mut m = Model::default();
         open(&mut m, DOC, None, false);
         let id = m.focused.unwrap_or_default();
+        // Its Preview: back as that.
+        m.update(Action::ViewerEdit { pane: Some(id) });
         m.update(Action::ViewerScrolled { pane: id, top: 42, most: 100, page: 20 }.sent_by(Origin::System));
         let layout = m.layout_file(&[], &[], 0);
         let kept = &layout.tabs[0].tab.panes[0].kind;
@@ -1626,17 +1707,22 @@ mod tests {
                 .sent_by(Origin::System),
         );
         let pane = r.panes.first().map(|pane| pane.id).unwrap_or_default();
-        assert_eq!((file(&r, pane).as_deref(), r.viewer(pane).map(|v| v.top)), (Some(DOC), Some(42)));
+        let shown = r.viewer(pane).map(|v| (v.shows, v.top));
+        assert_eq!((file(&r, pane).as_deref(), shown), (Some(DOC), Some((Shows::Markdown, 42))));
         assert!(effects.contains(&Effect::ViewFile { pane }), "{effects:?}");
-        // Its source beside it, to type into: back as its source.
+        // Turned to its source, to type into: back as its source.
         m.update(Action::ViewerEdit { pane: Some(id) });
         let text = crate::layout_file::write(&m.layout_file(&[], &[], 0));
         let mut r = Model::default();
         let layout = Box::new(crate::layout_file::parse(&text).expect("it reads back"));
         r.update(Action::RestoreLayout { layout, gone: vec![], home: None, launch: false }.sent_by(Origin::System));
-        let mut shows: Vec<_> = r.panes.iter().filter_map(|pane| Some(r.viewer(pane.id)?.shows)).collect();
-        shows.sort_by_key(|shows| *shows == Shows::Code);
-        assert_eq!(shows, [Shows::Markdown, Shows::Code]);
+        let shows: Vec<_> = r.panes.iter().filter_map(|pane| Some(r.viewer(pane.id)?.shows)).collect();
+        assert_eq!(shows, [Shows::Code]);
+        // A diff of one: back as its file's source, no Preview asked for.
+        let mut m = Model::default();
+        m.update(Action::OpenDiff { path: DOC.into(), beside: None });
+        let kept = m.layout_file(&[], &[], 0).tabs[0].tab.panes[0].kind.clone();
+        assert_eq!(kept, crate::marks::RecordKind::File { path: DOC.into(), top: 0, source: true });
     }
 
     #[test]
@@ -1694,6 +1780,7 @@ mod tests {
         let code = m.focused.unwrap_or_default();
         open(&mut m, DOC, Some(from), false);
         let doc = m.focused.unwrap_or_default();
+        m.update(Action::ViewerEdit { pane: Some(doc) });
         m.update(Action::OpenDiff { path: SRC.into(), beside: Some(from) });
         let diff = m.focused.unwrap_or_default();
         // Code being read or read is typed into in place, no Edit; drawn markdown and a diff
@@ -1719,21 +1806,112 @@ mod tests {
         m.update(Action::ViewerEdit { pane: Some(md) });
         let source = m.focused.unwrap_or_default();
         assert_eq!(m.viewer(source).map(|v| (v.diff, v.shows)), Some((false, Shows::Code)));
-        // Drawn markdown's Edit: its source beside it; there already, it has the keyboard, no second one.
-        let panes = m.panes.len();
-        m.update(Action::ViewerEdit { pane: Some(doc) });
-        assert_eq!((m.focused, m.panes.len()), (Some(source), panes));
-        m.update(Action::Close { pane: Some(source) });
-        m.update(Action::ViewerEdit { pane: Some(doc) });
-        let source = m.focused.unwrap_or_default();
-        assert_eq!((file(&m, source).as_deref(), m.viewer(source).map(|v| v.shows)), (Some(DOC), Some(Shows::Code)));
-        assert_eq!((m.viewer(doc).map(|v| v.shows), m.panes.len()), (Some(Shows::Markdown), panes));
         // Drawn markdown no viewer takes: the user's editor.
         m.update(Action::Close { pane: Some(source) });
         let gone = Action::ViewerRead { pane: doc, path: DOC.into(), read: Read::TooLarge { bytes: 9 << 20 } };
         m.update(gone.sent_by(Origin::System));
         let effects = m.update(Action::ViewerEdit { pane: Some(doc) });
         assert!(effects.iter().any(|e| matches!(e, Effect::EditFile { path, .. } if path == DOC)), "{effects:?}");
+    }
+
+    /// Drawn markdown's Edit turns it to its source in its own pane, Preview back: as far down as it
+    /// was, the text typed and its undo kept, and asked about before its pane closes.
+    #[test]
+    fn edit_turns_drawn_markdown_to_its_source_in_its_pane_and_preview_back() {
+        let mut m = Model::default();
+        open(&mut m, DOC, None, false);
+        let id = m.focused.unwrap_or_default();
+        // It opens to type into, its Preview offered: the user's alone.
+        assert_eq!([m.viewer_edit_shown(id), m.viewer_preview_shown(id)], [false, true]);
+        m.update(Action::ViewerEdit { pane: Some(id) }.sent_by(Origin::Socket));
+        assert_eq!(m.viewer(id).map(|v| v.shows), Some(Shows::Code));
+        m.update(Action::ViewerEdit { pane: Some(id) });
+        let shell = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::System));
+        let disk = |m: &mut Model| {
+            read(m, id, DOC, 40);
+            let text = "line\n".repeat(40).into();
+            shell(m, Action::ViewerText { pane: id, path: DOC.into(), file: DOC.into(), text, stamp: None });
+        };
+        let laid = |m: &mut Model, top, most| {
+            shell(m, Action::ViewerScrolled { pane: id, top, most, page: 10 });
+            m.viewer(id).map(|v| v.top)
+        };
+        let text = |m: &Model| m.viewer_buffer(id).map(|b| b.text().to_string()).unwrap_or_default();
+        let line = |m: &Model| Some(m.viewer_buffer(id)?.line_of(m.viewer(id)?.caret.as_ref()?.head));
+        read(&mut m, id, DOC, 40);
+        laid(&mut m, 30, 60);
+        let panes = m.panes.len();
+        assert_eq!([m.viewer_edit_shown(id), m.viewer_preview_shown(id)], [true, false]);
+        assert_eq!(m.update(Action::ViewerEdit { pane: Some(id) }), vec![Effect::ViewFile { pane: id }]);
+        assert_eq!((m.viewer(id).map(|v| v.shows), m.focused, m.panes.len()), (Some(Shows::Code), Some(id), panes));
+        assert_eq!([m.viewer_edit_shown(id), m.viewer_preview_shown(id)], [false, true]);
+        disk(&mut m);
+        assert_eq!((laid(&mut m, 0, 30), line(&m)), (Some(15), Some(15)), "half way down still");
+        m.update(Action::ViewerInput { input: crate::caret::Input::Paste { text: "typed ".into() }, at: 0 });
+        assert!(text(&m).contains("typed line"));
+        // A client's ⌃G does not take the text from under the user's hands.
+        m.update(Action::ViewerEdit { pane: Some(id) }.sent_by(Origin::Socket));
+        assert_eq!(m.viewer(id).map(|v| v.shows), Some(Shows::Code));
+        // Preview: the same pane, its unsaved text kept, never a caret; closing it loses text.
+        assert_eq!(keys(&mut m, &["ctrl-g"]), vec![Effect::ViewFile { pane: id }]);
+        let view = m.viewer(id).unwrap();
+        assert_eq!((view.shows, view.dirty, view.caret.is_none()), (Shows::Markdown, true, true));
+        assert!(text(&m).contains("typed line") && m.viewer_unsaved(id));
+        // Typing at the top line had moved the view a line up, to 14 of 30.
+        assert_eq!(laid(&mut m, 0, 60), Some(28));
+        // ⌘S saves it from there.
+        assert!(m.viewer_takes("cmd-s"));
+        assert!(matches!(keys(&mut m, &["cmd-s"])[..], [Effect::SaveFile { .. }]));
+        // Changed on disk under it: theirs is there to take, no caret made.
+        shell(
+            &mut m,
+            Action::ViewerText { pane: id, path: DOC.into(), file: DOC.into(), text: "x\n".into(), stamp: None },
+        );
+        assert!(m.viewer_theirs(id) && m.viewer(id).is_some_and(|v| v.caret.is_none() && v.dirty));
+        // A crash now: it comes back as its source, which takes its unsaved text back.
+        let kept = m.layout_file(&[], &[], 0).tabs[0].tab.panes[0].kind.clone();
+        assert!(matches!(kept, crate::marks::RecordKind::File { source: true, .. }), "{kept:?}");
+        // The file gone under it: still kept, and asked about.
+        shell(&mut m, Action::ViewerRead { pane: id, path: DOC.into(), read: Read::Missing });
+        assert!(m.viewer(id).is_some_and(|v| v.conflict.is_some()) && m.viewer_unsaved(id));
+        // Edit again: typed in at once, and undo is still there.
+        keys(&mut m, &["ctrl-g"]);
+        assert!(m.viewer(id).is_some_and(|v| v.types()) && text(&m).contains("typed line"));
+        keys(&mut m, &["cmd-z"]);
+        assert!(!text(&m).contains("typed"));
+        // Another markdown file opened at a line in a Preview's pane keeps the typed text too.
+        keys(&mut m, &["cmd-shift-z", "ctrl-g"]);
+        open_at(&mut m, DOC, Some(id), false, (3, 3));
+        assert_eq!((marked(&m, id), m.viewer(id).map(|v| v.shows)), (Some((3, 3)), Some(Shows::Code)));
+        assert!(text(&m).contains("typed line"));
+        // Code has no Preview.
+        open(&mut m, "/w/app/src/main.rs", None, false);
+        assert!(!m.viewer_preview_shown(m.focused.unwrap_or_default()));
+    }
+
+    /// A routine's file turned to its source: Tab types there, and its other tab waits for unsaved text.
+    #[test]
+    fn a_routines_source_takes_tab_and_its_notes_never_replace_unsaved_text() {
+        let mut m = Model::default();
+        open(&mut m, DOC, None, false);
+        let id = m.focused.unwrap_or_default();
+        let tabs = |memory| RoutineTabs { name: "r".into(), file: DOC.into(), notes: "/n/r.md".into(), memory };
+        m.viewers.get_mut(&id).unwrap().routine = Some(tabs(false));
+        read(&mut m, id, DOC, 1);
+        let text = Action::ViewerText { pane: id, path: DOC.into(), file: DOC.into(), text: "a\n".into(), stamp: None };
+        m.update(text.sent_by(Origin::System));
+        keys(&mut m, &["tab"]);
+        assert!(m.viewer_dirty(id) && file(&m, id).as_deref() == Some(DOC));
+        // By its tab, or by notes on its row.
+        for preview in [false, true] {
+            if preview {
+                keys(&mut m, &["ctrl-g"]);
+            }
+            let mut effects = Vec::new();
+            m.routine_show(id, tabs(true), &mut effects);
+            assert_eq!(effects, [Effect::Notice { text: crate::model::editing::KEEP_FIRST.into() }]);
+            assert!(m.viewer_dirty(id) && file(&m, id).as_deref() == Some(DOC));
+        }
     }
 
     /// `gb` turns a diff's page over, nothing moving; a removed file opens on what it was.

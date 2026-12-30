@@ -194,6 +194,23 @@ impl Workspace {
                 .children(open.map(|open| div().child(open)));
             let says = "It moves to the Trash, with all it holds: put it back from there to restore it.";
             (format!("Delete {name}?"), says, Some(body))
+        } else if let Some(id) = &confirm.applet {
+            // "Delete <app>?": its file, and that a draft goes with it.
+            let draft = self.model.applets.listed.iter().any(|app| app.id == *id && app.about.draft);
+            let body = muted()
+                .child(div().font_family(crate::terminal::font_family()).child(self.applet_file(id)))
+                .children(draft.then(|| div().child("It has a draft you have not kept")));
+            let says = "It moves to the Trash, with its versions and what it keeps. Its panes close.";
+            (format!("Delete {}?", self.model.applets.name(id)), says, Some(body))
+        } else if confirm.config_ts.is_some() {
+            // "Turn on config.ts?": its file, and that it changed since it was on.
+            let changed = self.model.config_ts_status() == ottospace_core::model::config_ts::Status::Changed;
+            let body = muted()
+                .child(div().font_family(crate::terminal::font_family()).child("~/.ottospace/config.ts"))
+                .children(changed.then(|| div().child("It changed since you turned it on")));
+            let says =
+                "It runs as you, with your files and network. If it changes, it is off until you turn it on again.";
+            (confirm.title(), says, Some(body))
         } else if !confirm.review.is_empty() {
             // "Submit review to PR #7?": each comment's place and first line, those of several pull requests
             // under each one's number.

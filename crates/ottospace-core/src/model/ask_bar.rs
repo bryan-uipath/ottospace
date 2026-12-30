@@ -215,8 +215,7 @@ impl AskBar {
     /// Its proposal outlives the card, in a task: a message, new work, an idea or a to-do. "Open Slack" is
     /// stale by then.
     fn keeps(&self) -> bool {
-        use Decision::{Idea, Message, NewTask, Todo};
-        matches!(self.proposal, Some(Message { .. } | NewTask { .. } | Idea { .. } | Todo { .. }))
+        self.proposal.as_ref().is_some_and(lasts)
     }
 
     /// How long it shows: a proposal, or a receipt of something done. None: until the user closes it.
@@ -267,7 +266,8 @@ pub enum Step<'a> {
 }
 
 /// An ask kept in a task of its own as its card went (`Model::ask_bar_keep`): what that task's
-/// conversation shows first (`Model::ask_preamble`). Kept while the app runs.
+/// conversation shows first (`Model::ask_preamble`). Kept while the app runs; one that waits for Send, over a
+/// restart too (`Task::waits`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dispatch {
     pub(crate) task: TaskId,
@@ -345,6 +345,12 @@ impl Trust {
             Decision::Reply { .. } | Decision::Ask { .. } | Decision::Nothing { .. } => None,
         }
     }
+}
+
+/// It is not stale once left a while, or over a restart: a message, new work, an idea or a to-do.
+pub(super) fn lasts(proposal: &Decision) -> bool {
+    use Decision::{Idea, Message, NewTask, Todo};
+    matches!(proposal, Message { .. } | NewTask { .. } | Idea { .. } | Todo { .. })
 }
 
 /// The proposal is a message: its words may be a new task instead.
@@ -559,6 +565,63 @@ impl Model {
         if let Some(bar) = self.ask_bar.as_mut().filter(|_| over) {
             bar.over = true;
         }
+    }
+
+    /// After each action: a proposal that waits in a task is kept with it, for a restart; one answered no more.
+    pub(super) fn ask_store(&mut self) {
+        for d in &self.dispatches {
+            let waits = d.proposal.as_ref().filter(|p| lasts(p)).zip(d.ask.as_ref());
+            let changed =
+                |task: &&mut crate::tasks::Task| task.waits.as_ref().map(|kept| (&kept.proposal, &kept.ask)) != waits;
+            let Some(task) = self.tasks.get_mut(d.task).filter(changed) else { continue };
+            task.waits = waits.map(|(proposal, ask)| {
+                let (words, context, proposal, ask) =
+                    (d.words.clone(), d.context.clone(), proposal.clone(), ask.clone());
+                let (since, answered, offered) = (d.since, d.answered, d.offered);
+                Box::new(dispatch::Waits { words, context, since, answered, offered, proposal, ask })
+            });
+        }
+    }
+
+    /// The tasks were read at start: what waited in one waits again, unless it was done since.
+    pub(super) fn ask_restore(&mut self) {
+        self.dispatches.clear();
+        let mut waiting = Vec::new();
+        for task in &mut self.tasks.list {
+            let open = task.dispatched && task.undone();
+            let Some(waits) = task.waits.take().filter(|waits| open && lasts(&waits.proposal)) else { continue };
+            waiting.push((task.id, *waits));
+        }
+        for (task, waits) in waiting {
+            let dispatch::Waits { words, context, since, answered, offered, proposal, mut ask } = waits;
+            // As Send sends it: the file has its credentials hidden there.
+            ask.did = self.held(&proposal);
+            self.ask_bar_asks += 1;
+            self.dispatches.push(Dispatch {
+                answered,
+                to: proposal.task(),
+                whole: context.whole(&words),
+                context,
+                proposal: Some(proposal),
+                offered,
+                ask: Some(ask),
+                ..Dispatch::new(task, words, self.ask_bar_asks, since)
+            });
+        }
+    }
+
+    /// ottospace quits: a proposal on the card waits in its task for the next start.
+    pub(super) fn ask_quit(&mut self, effects: &mut Vec<Effect>) {
+        // Under the words being added to it, too.
+        if let Some(back) = self.ask_bar.as_mut().and_then(|bar| bar.back.take()) {
+            self.ask_bar = Some(*back);
+        }
+        if self.ask_bar.as_ref().is_some_and(AskBar::keeps) {
+            // Its toast, which quotes it, has nobody to read it.
+            self.ask_bar_keep(&mut Vec::new());
+            self.ask_bar = None;
+        }
+        effects.push(Effect::Quit);
     }
 
     fn ask_bar_acts(&mut self, action: Action, effects: &mut Vec<Effect>) {
@@ -1518,8 +1581,9 @@ impl Model {
         match send {
             true => {
                 let words = self.dispatches.iter().find(|d| d.task == task).map(|d| d.words.clone());
-                let note = matches!(decision, Decision::Idea { .. } | Decision::Todo { .. });
-                let again = note.then(|| (decision.clone(), ask.clone()));
+                // A new task's machine may be away.
+                let own = matches!(decision, Decision::Idea { .. } | Decision::Todo { .. } | Decision::NewTask { .. });
+                let again = own.then(|| (decision.clone(), ask.clone()));
                 let decision = self.ask_sent(decision, &words.unwrap_or_default(), offered);
                 let refused = matches!(decision, Decision::Nothing { .. });
                 self.ask_task_carry(task, decision, ask, effects);
@@ -2081,6 +2145,7 @@ mod tests {
             frame: Frame::new(100., 100., 500., 400.),
             title: String::new(),
             front,
+            floats: false,
         };
         let windows = vec![window(1, "Slack", false), window(2, "Zoom", true)];
         m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
@@ -3308,6 +3373,114 @@ mod tests {
         assert_eq!(with_task().ask_waits(&wide), told);
     }
 
+    /// The tasks as the next start reads them, each from its file and its private one.
+    fn restarted(m: &Model) -> Model {
+        let read = |task: &crate::tasks::Task| {
+            let mut read = serde_json::from_value(task.file_json()).unwrap();
+            dispatch::put_back(&mut read, &dispatch::written(task, None));
+            read
+        };
+        let mut next = model();
+        next.projects.on = true;
+        let tasks = m.tasks.list.iter().map(read).collect();
+        next.update(Action::RestoreTasks { tasks, floor: 0 }.sent_by(Origin::System));
+        tick(&mut next, 900_000);
+        next
+    }
+
+    #[test]
+    fn a_proposal_that_waits_in_its_task_waits_there_after_a_restart() {
+        let message = r#"{"do":"message","task":1,"text":"hurry up"}"#;
+        let task = r#"{"do":"new_task","title":"Fix the login","text":"fix the login"}"#;
+        let token = format!("ghp_{}", "a1B2".repeat(9));
+        let todo = Decision::Todo { text: format!("rotate {token}") };
+        let kept = |words: &str, answer: &str, proposal: Option<Decision>| {
+            let mut m = with_task();
+            m.projects.on = true;
+            submit(&mut m, words);
+            routed(&mut m, 1, answer);
+            let bar = m.ask_bar.as_mut().unwrap();
+            bar.proposal = proposal.or(bar.proposal.take());
+            tick(&mut m, 100_000);
+            tick(&mut m, 100_000 + PROPOSAL_MS);
+            assert!(m.tasks.get(2).unwrap().waits.is_some());
+            m
+        };
+        let new = serde_json::from_str(task).unwrap();
+        let asks = [
+            kept("tell the rebase to hurry", message, None),
+            kept("something about the login", message, Some(new)),
+            kept("put that on my list", message, Some(todo)),
+        ];
+        for m in asks {
+            let mut next = restarted(&restarted(&m));
+            assert_eq!(state(&next, 2), Some((State::NeedsYou, true)));
+            assert_eq!(next.ask_preamble(2), m.ask_preamble(2));
+            // A new ask's answer is never taken for its own.
+            // Shown as it is sent, its credential too.
+            let held = m.held(m.dispatches[0].proposal.as_ref().unwrap());
+            assert_eq!(next.dispatches[0].ask.as_ref().unwrap().did, held);
+            submit(&mut next, "what is next?");
+            assert!(next.ask_bar.as_ref().unwrap().asked.as_ref().unwrap().id > next.dispatches[0].id);
+            let send = Action::AskTaskAnswer { task: 2, send: true };
+            let sent = next.update(send.clone().sent_by(Origin::User));
+            // A credential in it goes as it was said.
+            let whole = |e: &Effect| match e {
+                Effect::AskTodo { change: Change::Add { words }, .. } => words.contains(&token),
+                Effect::AskFile { line, .. } => line.contains("login"),
+                Effect::Told { text } => text == "Sent to Rebase it",
+                _ => false,
+            };
+            assert!(sent.iter().any(whole), "{sent:?}");
+            // Answered, it is asked no more.
+            assert!(next.tasks.get(2).unwrap().waits.is_none());
+            let mut last = restarted(&next);
+            assert!(last.dispatches.is_empty() && state(&last, 2) == Some((State::Done, true)));
+            assert_eq!(last.update(send.sent_by(Origin::User)), []);
+        }
+        // Its machine gone: a new task's words wait on.
+        let gone = r#"{"do":"new_task","title":"Fix it","text":"fix it","machine":"atlas"}"#;
+        let mut m = restarted(&kept("something about the login", message, serde_json::from_str(gone).ok()));
+        let waits = m.ask_preamble(2).unwrap().proposal;
+        m.update(Action::AskTaskAnswer { task: 2, send: true }.sent_by(Origin::User));
+        assert_eq!((state(&m, 2), m.ask_preamble(2).unwrap().proposal), (Some((State::NeedsYou, true)), waits));
+        // Dropped too; and done by hand while it waited.
+        for by_hand in [false, true] {
+            let mut m = kept("tell the rebase to hurry", message, None);
+            match by_hand {
+                false => drop(m.update(Action::AskTaskAnswer { task: 2, send: false }.sent_by(Origin::User))),
+                true => m.tasks.set_state(2, State::Done),
+            }
+            assert!(restarted(&m).dispatches.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_proposal_on_the_card_as_ottospace_quits_waits_after_the_restart() {
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        assert_eq!(m.update(Action::Quit.sent_by(Origin::User)).last(), Some(&Effect::Quit));
+        let next = restarted(&m);
+        assert_eq!(state(&next, 2), Some((State::NeedsYou, true)));
+        assert_eq!(next.ask_preamble(2).unwrap().proposal.as_deref(), Some("Send to Rebase it: “hurry up”"));
+        // Quit as more is said to it, too; its words in no notice.
+        let mut m = with_task();
+        submit(&mut m, "tell the rebase to hurry");
+        routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
+        m.update(Action::SayToggle { id: "d1".into(), at: 0 }.sent_by(Origin::User));
+        assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.back.is_some()));
+        let quit = m.update(Action::Quit.sent_by(Origin::User));
+        assert!(!quit.iter().any(|e| matches!(e, Effect::Told { .. })), "{quit:?}");
+        assert_eq!(state(&restarted(&m), 2), Some((State::NeedsYou, true)));
+        // A setting's is stale by then.
+        let mut m = with_task();
+        submit(&mut m, "hide it please, the dock");
+        routed(&mut m, 1, r#"{"do":"setting","key":"hide_dock","value":true}"#);
+        assert_eq!(m.update(Action::Quit.sent_by(Origin::User)), [Effect::Quit]);
+        assert_eq!(m.tasks.list.len(), 1);
+    }
+
     /// A window, a setting or a command is stale once left: dropped and said, no task of it.
     #[test]
     fn a_change_of_ottospace_unanswered_is_dropped_and_said() {
@@ -4295,7 +4468,7 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_asks_task_is_no_target_and_a_restart_ends_its_proposal() {
+    fn a_kept_asks_task_is_no_target_and_without_its_record_it_is_an_open_task() {
         let mut m = with_task();
         submit(&mut m, "tell the rebase to hurry");
         routed(&mut m, 1, r#"{"do":"message","task":1,"text":"hurry up"}"#);
@@ -4305,7 +4478,7 @@ mod tests {
         assert!(!m.remote_say_input("x", &m.ask_context(), USER, &|s: &str| s.to_string()).contains(r#""id":2"#));
         routed(&mut m, 2, r#"{"do":"message","task":2,"text":"hurry"}"#);
         assert!(m.ask_bar.as_ref().is_some_and(|bar| bar.proposal.is_none()));
-        // After a restart a proposal's task, its record gone, is an open one: never done unasked.
+        // Its record gone (its private file, after a restart), a proposal's task is an open one: never done unasked.
         assert_eq!(state(&m, 2), Some((State::NeedsYou, true)));
         m.dispatches.clear();
         let now = m.now + 5_000;

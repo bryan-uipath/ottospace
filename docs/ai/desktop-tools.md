@@ -6,6 +6,8 @@ A design. 2026-12-14. Built so far: stage 1's core, its `windows` and `displays`
 `desktop_grants` (2026-12-21). Not yet: `displays`' free regions, the ring on a window read or
 pressed (stage 2), app panes on these levels (the robot in a pane stays its own grant).
 
+`window_read` (stage 2's first half) is behind the `desktop_apps` flag (2026-12-29).
+
 The owner, after OpenAI's Skydive (2026-12-14): "i'm actually thinking of deprecating our 'app
 windows' and just having ottospace have tools to manage windows, like (can you please tile zoom on
 my open screen, can you open slack, etc)?" And: "i don't really like the way we embed app tiles in
@@ -365,7 +367,9 @@ come first.
    (`pass::hide`), credential-shaped parts as they are written (`secrets`), and none is in the state,
    so no agent, device or client reads it there. The file goes when the task is dismissed, or 30 days
    after it was last written once its task's file is gone (at a start). Without it (gone, or another machine) the lines stay and say
-   their text is not kept here. The dispatcher's standing instructions are not kept, and the line says so.
+   their text is not kept here. A proposal that waits in its task for Send (`Task::waits`) is in that file too, its
+   words whole, as Send sends them: it waits again after a restart, one on the card as ottospace quits too. A
+   window, a setting, a command or a snooze is not kept: stale by then. The dispatcher's standing instructions are not kept, and the line says so.
 
    **On Codex.** A `dispatcher.md` with `runner: codex` answers Ask (`agents::dispatcher`, `thread.rs`): one
    `codex app-server` kept warm, a new ephemeral thread an ask, opened ahead, so no ask hears an earlier one.
@@ -402,9 +406,28 @@ come first.
    (`AskBarKey`, #1250): the page never has them. Send, Drop, Reply, Make it a task, its choices and × are the user's clicks only,
    checked again by the core (`Action::AskBarAnswer`: the proposal on show, by id, Send once armed;
    `AskBarOffer`, `AskBarClose`). The lite build, and a run with no browser, keep the native card.
-2. **Point**: `window_read` and `window_point` at See, drawn with comment-anywhere's overlay
+   **In view (owner, 2026-12-29).** An agent reads, and later acts on, a window only while the user can see
+   it: on screen and uncovered, its app at the level. Not the frontmost app alone: that is the one the user
+   types in. "Uncovered" to read is half or more of the window (`desktop::in_view`), checked as the read
+   starts and as it ends; to act it will be the control itself. No tool brings a window forward, activates
+   an app or takes the focus: one out of view is refused, and the agent asks the user. Under the
+   Curtain, the screen saver or a locked screen no window is in view; another app's floating window covers one too.
+
+   **Tried on UiPath Studio (Avalonia, 2026-12-29), read only.** The app's own reader gave 652 nodes, 152 of
+   them controls, in 1.6 s, the window covered and in the background. Its panels, tabs, tool buttons and
+   trees are there by name. The designer of a case plan is not (an empty tab), so no canvas is read. Its
+   first answer after a long time in the background took over a second: a first read may find no window.
+2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).
-3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J.
+3. **Act**: `window_press`, `window_set`, the stop, risky presses to ⌘J. The control uncovered, the user not
+   in that window, one task a window; a border and a label (`T551 is running Studio · Stop`) on the window
+   while it acts. An app at See and act from before is asked about once before its first act.
+   **Shown on the second display**: the window itself placed there, in the code city's place.
+   **Later, the keyboard on loan** (owner, 2026-12-29): presses and fields take no shortcuts or typing. A task
+   asks for the keyboard for under 30 s, with why and its steps; it types into that window alone, and any key
+   or pointer move of the user's ends it. With the user away (idle, the screen not locked) only for an app
+   allowed ahead. Never a password field, a terminal or System Settings. First: do keys posted to a visible
+   app land without it coming forward? They did not for a parked one (#101).
 4. **Look without parking**: check that ScreenCaptureKit pictures a covered, unhosted window
    (neither consult tested it). Yes: `window_look` replaces the parked picture. No: hosting keeps
    that job, and stage 5 waits.

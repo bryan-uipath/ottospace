@@ -564,8 +564,15 @@ pub const DRAFT_USERS_ALONE: &str = "only the user drafts an agent";
 
 /// What a draft's agent is told of writing saved agent `name`'s file (`""`: a new one) in `dir`:
 /// `file` the name of the file it has, if any; else `now` what it runs as built in (the worker, the
-/// briefer). `taken`: the saved agents' names.
-pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&str>, taken: &[&str]) -> String {
+/// briefer). `named`: what the user called a new one. `taken`: the saved agents' names.
+pub(crate) fn authoring(
+    dir: &str,
+    name: &str,
+    named: Option<&str>,
+    file: Option<&str>,
+    now: Option<&str>,
+    taken: &[&str],
+) -> String {
     let format = "Its frontmatter, YAML between --- lines: `runner: claude` or `runner: codex`; `model:` only \
                   if the user named one (Claude: an alias such as opus, sonnet or haiku, or an id such as \
                   claude-opus-5-5; Codex: an id such as gpt-6-astra); else leave it out for the runner's \
@@ -588,12 +595,13 @@ pub(crate) fn authoring(dir: &str, name: &str, file: Option<&str>, now: Option<&
     match (name, file) {
         ("", _) => {
             let taken = if taken.is_empty() { "none yet".to_string() } else { taken.join(", ") };
+            let named = named.map(|named| crate::routines::named(dir, named)).unwrap_or_default();
             format!(
                 "Your task is to write a new Taloplex saved agent from the user's request: a Markdown file \
                  {dir}/<name>.md, <name> lowercase letters, digits and hyphens, a letter first, not one of: \
                  {taken}, nor claude, codex, worker, dispatcher, briefer or secretary (the briefer's old name), nor starting claude- or codex- (a tag reads those as a \
                  model). Check that no file has that path first: never \
-                 overwrite one. {format} When it is written, tell the user they can tag a task @<name>."
+                 overwrite one.{named} {format} When it is written, tell the user they can tag a task @<name>."
             )
         }
         (_, Some(file)) => format!(
@@ -1040,9 +1048,10 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `session_send` (a card, sent by the user alone), `task_evidence` (a file kept for its own task's review)
 /// `comment_reply` (an answer in the user's own comment), `review_tour` (kept until the user starts it) and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 35] = [
+pub const MCP_TOOLS: [&str; 36] = [
     "workspace",
     "windows",
+    "window_read",
     "displays",
     "open_file",
     "task_new",

@@ -112,8 +112,8 @@ pub(crate) struct HeldDiff {
 enum Loaded {
     Text(String),
     /// Markdown parsed, or text split into lines, off the main thread: a large file does not
-    /// stall the window.
-    Markdown(Vec<Block>),
+    /// stall the window. With `Lines`' last part, for a Preview that keeps typed text.
+    Markdown(Vec<Block>, Option<(Arc<str>, String)>),
     /// And the text whole and the file's real path, for the editor's caret.
     Lines(Vec<String>, Vec<Vec<Mark>>, Option<Colours>, Option<(Arc<str>, String)>),
     Picture(Picture),
@@ -191,6 +191,8 @@ pub struct FileView {
     column: bool,
     /// Its text as read, and its colours once edited.
     text: Option<Arc<str>>,
+    /// The unsaved text drawn as markdown, and its version; `None`: the file's.
+    unsaved: Option<(u64, Arc<str>)>,
     live: Option<Live>,
     /// A test run's: the runs on show, by byte, never their text (`viewers[n].styled`).
     styled: RefCell<Vec<serde_json::Value>>,
@@ -461,8 +463,9 @@ impl FileView {
         keep: bool,
         spaceless: bool,
         brief: Option<Arc<str>>,
+        unsaved: Option<(u64, Arc<str>)>,
     ) -> Self {
-        let mut view = FileView { brief, diff, base, roots, spaceless, keep, ..FileView::empty(path) };
+        let mut view = FileView { brief, unsaved, diff, base, roots, spaceless, keep, ..FileView::empty(path) };
         view.read(shows);
         view
     }
@@ -507,6 +510,7 @@ impl FileView {
             pressed: false,
             column: false,
             text: None,
+            unsaved: None,
             live: None,
             styled: RefCell::default(),
             numbers: RefCell::default(),
@@ -539,7 +543,7 @@ impl FileView {
             let Some(brief) = self.brief.clone() else { return };
             let _ = send.send((
                 Read::Shown { lines: line_count(&brief) },
-                Some(Loaded::Markdown(markdown::parse_with(&brief, None, markdown::BRIEF))),
+                Some(Loaded::Markdown(markdown::parse_with(&brief, None, markdown::BRIEF), None)),
                 None,
             ));
             self.reading = Some(read);
@@ -568,14 +572,22 @@ impl FileView {
             self.reading = Some(read);
             return;
         }
-        let keep = self.keep;
+        let (keep, unsaved) = (self.keep, self.unsaved.clone());
         std::thread::spawn(move || {
             // Before the read: a write during it changes the stamp, and the next look reads again.
             let at = stamp(&path);
             let (read, loaded) = match read_file(Path::new(&path), shows) {
-                (read, Some(Loaded::Text(text))) if shows == Shows::Markdown => {
+                // A Preview draws what was typed, also over a file now gone.
+                (read, loaded) if shows == Shows::Markdown && (unsaved.is_some() || loaded.is_some()) => {
                     let dir = name_and_dir(&path).1;
-                    (read, Some(Loaded::Markdown(markdown::parse_with(&text, Some(&dir), markdown::FILE))))
+                    let text = match loaded {
+                        Some(Loaded::Text(text)) => Some(text),
+                        _ => None,
+                    };
+                    let drawn = unsaved.as_ref().map(|(_, typed)| &**typed).or(text.as_deref()).unwrap_or_default();
+                    let blocks = markdown::parse_with(drawn, Some(&dir), markdown::FILE);
+                    let kept = text.filter(|_| keep).map(|text| (Arc::from(text), real_path(&path)));
+                    (read, Some(Loaded::Markdown(blocks, kept)))
                 }
                 (read, Some(Loaded::Text(text))) => (read, Some(lines_of(&path, shows, text, keep))),
                 read => read,
@@ -631,13 +643,16 @@ impl FileView {
     }
 }
 
+/// Its real path, links followed: panes on one file share its text. Gone: its own.
+fn real_path(path: &str) -> String {
+    fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into())
+}
+
 /// A code file coloured by its grammar (`rs`, `Makefile`), else as a fence of its extension would
 /// be (`jsonl`): the lexer, also for a parse too large or slow. `keep`: the text too, whole.
 fn lines_of(path: &str, shows: Shows, text: String, keep: bool) -> Loaded {
     let lines = text.lines().map(str::to_string).collect();
-    // Its real path, links followed: panes on one file share its text. Gone: its own.
-    let real = |path: &str| fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into());
-    let kept = keep.then(|| (Arc::from(text.as_str()), real(path)));
+    let kept = keep.then(|| (Arc::from(text.as_str()), real_path(path)));
     let lang = ottospace_core::viewer::lang_of(path).filter(|_| shows == Shows::Code);
     let tree = lang.and_then(|lang| Some((lang, syntax::parse(lang, &text, syntax::deadline(syntax::BUDGET))?)));
     match tree {
@@ -1386,10 +1401,10 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12.
+/// ⌘Y, F12, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12") && !event.is_held).then_some(name)
+    (matches!(name.as_str(), "cmd-y" | "f12" | "alt-escape") && !event.is_held).then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -1560,10 +1575,13 @@ impl Workspace {
             let kept = files
                 .get(id)
                 .is_some_and(|(path, _, diff, base)| *path == view.path && *diff == view.diff && *base == view.base);
+            // A description left and come back to before this look: drawn already, the core waits for it again.
+            let told = view.brief.is_some() && view.reading.is_none();
+            let kept = kept && !(told && self.model.viewer(*id).is_some_and(|core| core.read == Read::Reading));
             if !kept {
                 retired.extend(view.frames());
             }
-            kept || *id == DRAFT || *id == RAIL && self.model.viewer(RAIL).is_some()
+            kept || *id == DRAFT || *id == RAIL && self.model.viewer(RAIL).is_some_and(|view| !view.is_brief())
         });
         if self.viewers.get_mut(&DRAFT).and_then(|view| view.live.as_mut()).is_some_and(Live::take) {
             cx.notify();
@@ -1575,16 +1593,30 @@ impl Workspace {
         // Their top line put back by an action below: laid out once it is taken.
         let mut held = HashSet::new();
         for (id, (path, shows, diff, base)) in &files {
-            // The rail reads its own (`rail_diff_tick`).
-            if *id == RAIL {
+            // The rail reads its own diffs (`rail_diff_tick`), not its brief.
+            if *id == RAIL && !self.model.rail_brief_shown() {
                 continue;
             }
-            // Code and text, not a diff: its text for the editor's caret.
-            let keep = !*diff && matches!(shows, Shows::Code | Shows::Text);
+            // Code and text, not a diff: its text for the editor's caret. A Preview's too, of text it keeps.
+            let buffer = self.model.viewer_buffer(*id);
+            let keep = !*diff && (matches!(shows, Shows::Code | Shows::Text) || buffer.is_some());
+            let unsaved = buffer.filter(|buffer| *shows == Shows::Markdown && buffer.dirty());
+            let version = unsaved.map(Buffer::version);
+            let unsaved = || unsaved.map(|buffer| (buffer.version(), Arc::from(buffer.text())));
             let view = (self.viewers.entry(*id)).or_insert_with(|| {
                 let brief = base.as_ref().filter(|base| base.is_brief());
                 let brief = brief.and_then(|base| self.model.review_brief(&base.root)).map(|read| read.brief.clone());
-                FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone(), keep, spaceless, brief)
+                FileView::new(
+                    path.clone(),
+                    *shows,
+                    *diff,
+                    base.clone(),
+                    roots.clone(),
+                    keep,
+                    spaceless,
+                    brief,
+                    unsaved(),
+                )
             });
             view.keep = keep;
             if *diff {
@@ -1632,7 +1664,13 @@ impl Workspace {
                 retired.extend(view.frames());
                 let mut text = None;
                 // Unsaved text over a file gone or no longer text: drawn as it was (`viewer_lost`).
-                let kept = self.model.viewer_dirty(*id) && !matches!(loaded, Some(Loaded::Lines(..)));
+                let drawn = matches!(loaded, Some(Loaded::Lines(..) | Loaded::Markdown(..)));
+                let mut kept = self.model.viewer_dirty(*id) && !drawn;
+                // Edit over a file gone: the typed text's lines.
+                if kept && matches!(view.body, Body::None) {
+                    let typed = self.model.viewer_buffer(*id).map(|buffer| buffer.text().to_string());
+                    (kept, loaded) = (false, typed.map(|typed| lines_of(path, *shows, typed, false)));
+                }
                 // A diff with folded lines read again: the line at its top is there still.
                 let core = self.model.viewer(*id).filter(|core| core.folds_any());
                 let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
@@ -1646,7 +1684,10 @@ impl Workspace {
                 });
                 view.body = match loaded {
                     _ if kept => std::mem::replace(&mut view.body, Body::None),
-                    Some(Loaded::Markdown(blocks)) => Body::Markdown(Rc::new(blocks)),
+                    Some(Loaded::Markdown(blocks, kept)) => {
+                        text = kept;
+                        Body::Markdown(Rc::new(blocks))
+                    }
                     Some(Loaded::Lines(lines, marks, colours, kept)) => {
                         text = kept;
                         Body::Lines(Rc::new(lines), Rc::new(marks), colours.map(Rc::new))
@@ -1689,6 +1730,11 @@ impl Workspace {
             }
             if view.live.as_mut().is_some_and(Live::take) {
                 cx.notify();
+            }
+            // A Preview of text typed in another pane, saved or undone since: drawn again.
+            if view.reading.is_none() && version != view.unsaved.as_ref().map(|(version, _)| *version) {
+                view.unsaved = unsaved();
+                view.read(*shows);
             }
             let outline = view.outline();
             // By value too: an empty one is new each time, and sent each tick would never let the app rest.
@@ -1747,7 +1793,7 @@ impl Workspace {
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let mut drawn = self.model.drawn_panes();
         drawn.extend(self.model.editor_drawn().then_some(DRAFT));
-        drawn.extend(self.rail_diff_drawn().then_some(RAIL));
+        drawn.extend((self.rail_diff_drawn() || self.model.rail_brief_shown()).then_some(RAIL));
         // Out of sight, no view is still: its moment starts when it is on show again.
         for (id, view) in &mut self.viewers {
             if view.still.is_some() && (!seen || !drawn.contains(id)) {
@@ -2179,6 +2225,8 @@ impl Workspace {
         let searches = caret.is_some_and(|id| self.model.viewer_search(id).is_some());
         let named = searches.then(|| crate::editing::edit_name(event).or_else(|| alt_typed(event))).flatten();
         let named = named.or_else(|| caret.and_then(|_| arrow_name(event)));
+        // ⌘S on a Preview's unsaved text.
+        let named = named.or_else(|| crate::editing::edit_name(event).filter(|key| key == "cmd-s"));
         let Some(key) = named.or_else(|| wrap_key(event, false)).or_else(|| key_name(event)) else { return false };
         // Not the viewer's (a shortcut such as ⌃Tab): it goes on to its binding, and drops a count.
         let takes = self.model.viewer_takes(&key);
@@ -3762,6 +3810,13 @@ fn lit_row(
             let (selected, broken) = on(sel);
             Visual { selected, broken, lines: *lines }
         }),
+    }
+}
+
+impl FileView {
+    /// How wide `text` is drawn here.
+    pub(crate) fn width_of(&self, text: &str, cx: &gpui::App) -> f32 {
+        caret_x(text, text.len(), self.motion.shaper.borrow().as_ref(), cx)
     }
 }
 

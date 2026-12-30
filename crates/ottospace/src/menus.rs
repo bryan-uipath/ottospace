@@ -30,6 +30,7 @@ pub fn app_menus() -> Vec<Menu> {
                 item("About Taloplex", About),
                 MenuItem::separator(),
                 item("Open Settings", commands::EditSettings),
+                item("Turn config.ts On or Off", commands::ConfigTs),
                 MenuItem::separator(),
                 MenuItem::os_submenu("Services", SystemMenuType::Services),
                 MenuItem::separator(),
@@ -97,6 +98,7 @@ pub fn app_menus() -> Vec<Menu> {
             .chain(transcribe)
             .chain([item("Pause or Resume Routines", commands::PauseRoutines)])
             .chain([item("Show Changes", commands::ShowChanges), item("Show Code", commands::ShowCode)])
+            .chain([item("Move Pane to Display Two", commands::MovePane)])
             .chain([item("Past Notices", commands::ShowNotices)])
             .chain(agent)
             .chain([

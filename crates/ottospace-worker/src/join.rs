@@ -3,14 +3,15 @@
 //! worker's key; `carry` says where that main listens for as long as its SSH session lasts. Each
 //! reads one JSON line on its stdin, never an argument.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, Read};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use ottospace_core::workers::HOME_ALIAS;
+use ottospace_core::workers::{Access, HOME_ALIAS};
 use ottospace_link::Key;
 use ottospace_link::pairing::{Pin, PinState};
-use ottospace_worker_core::policy::{Folder, Policy, alias_for};
+use ottospace_worker_core::policy::{Folder, Policy, alias_for, hex};
 use serde::Deserialize;
 
 use crate::control;
@@ -53,6 +54,10 @@ pub(crate) fn join(home: &Home) -> Result<(), String> {
         return Err("a task runs there: set it up again once it is done".into());
     }
     share(home)?;
+    // This user's own SSH: this main may start a task with more than its runner has here. Said not to: still not.
+    raise(home, |raises| {
+        raises.entry(hex(&ask.main)).or_insert(true);
+    })?;
     let mut pairing = ask.pairing;
     home.edit_mains(|mains| {
         // Paired already: that pairing stays, as a running worker may dial with it at any time and the
@@ -113,20 +118,51 @@ pub(crate) fn whole() -> Result<Folder, String> {
     Ok(Folder { alias: HOME_ALIAS.into(), path, write: true, bypass: false })
 }
 
-/// `full`: agents here do what this user can, unasked. `ask`: as before it.
-pub(crate) fn access(home: &Home, to: &str) -> Result<(), String> {
-    let full = match to {
-        "full" => Some(whole()?),
-        "ask" => None,
-        _ => return Err("access is full or ask".into()),
-    };
+/// What the runner `name` does here unasked: `ask` (nothing), `auto` (what it judges safe) or `full` (what this
+/// user can).
+pub(crate) fn access(home: &Home, to: &str, name: &str) -> Result<(), String> {
+    let level = Access::named(to).ok_or("access is ask, auto or full")?;
+    let runner = crate::run::runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
+    if level == Access::Auto && runner.spec().confined.is_none_or(|c| !c.has_auto()) {
+        return Err(format!("{name} has no auto mode here"));
+    }
     let mut policy = control::current(home)?;
-    if policy.full.is_some() == full.is_some() {
+    if policy.level(name) == level {
         return Ok(());
     }
     let rev = policy.rev;
-    policy.full = full;
+    policy.set_level(name, level, whole()?);
     control::replace(home, policy, Some(rev)).map(drop)
+}
+
+/// `access tasks on|off`: whether the mains paired here may give a job more than its runner's level.
+pub(crate) fn tasks(home: &Home, on: bool) -> Result<(), String> {
+    let mains: Vec<Key> = home.mains()?.iter().map(|m| m.pin.peer).collect();
+    if mains.is_empty() {
+        return Err("no Mac is paired here".into());
+    }
+    raise(home, |raises| raises.extend(mains.iter().map(|main| (hex(main), on))))
+}
+
+/// `Policy::raises` changed.
+pub(crate) fn raise(home: &Home, edit: impl FnOnce(&mut BTreeMap<String, bool>)) -> Result<(), String> {
+    let mut policy = control::current(home)?;
+    // The file's: an older worker still running does not say them, a main said not to among them.
+    let (rev, was, saved) = (policy.rev, std::mem::take(&mut policy.raises), home.policy()?.raises);
+    let mut raises = saved.clone();
+    edit(&mut raises);
+    if raises == was && raises == saved {
+        return Ok(());
+    }
+    policy.raises = raises.clone();
+    control::replace(home, policy, Some(rev))?;
+    // An older worker, running until it is started again next, saves what it knows alone.
+    let mut kept = home.policy()?;
+    if kept.raises != raises {
+        kept.raises = raises;
+        home.save_policy(&kept)?;
+    }
+    Ok(())
 }
 
 /// This user's repositories added to the policy.

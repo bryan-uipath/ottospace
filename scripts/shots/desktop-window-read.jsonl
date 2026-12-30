@@ -1,0 +1,25 @@
+{"env":{"OTTOSPACE_E2E_WEB":"1","FAKE_SAY_PASS":"1","OTTOSPACE_FEATURES":"desktop_apps"}}
+# A task's reads of a desktop window in no pane (`window_read`), as its conversation tells them (the web bundle:
+# --bin its binary): refused while its app is Off, or another window covers it; served at See, in view.
+# A test run reads no real window: the uses are recorded, what is read is empty.
+{"cmd":"displays_set","displays":[{"uid":"a","frame":[0,0,1600,1000],"scale":2}],"main":"a"}
+{"cmd":"task_new","line":"check the release notes"}
+{"section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"keep_file":"agent-record/pass","as":"PASS"}
+{"cmd":"desktop_fixture","windows":[{"id":2,"pid":20,"app":"com.example.mail","name":"Mail","frame":{"x":0,"y":100,"w":600,"h":400},"title":"","front":false},{"id":1,"pid":10,"app":"com.example.notes","name":"Notes","frame":{"x":0,"y":100,"w":600,"h":400},"title":"","front":false}]}
+{"ask":{"cmd":"window_read","window":1,"pass":"{PASS}"}}
+{"settle":1100}
+{"click":"status:apps"}
+{"until":"row_menu.items","len":2}
+{"click":"row-menu:1"}
+{"until":"row_menu.items","len":3}
+{"click":"row-menu:1"}
+{"until":"status_bar.apps.granted","is":1}
+{"ask":{"cmd":"window_read","window":1,"pass":"{PASS}"}}
+{"settle":1100}
+{"cmd":"desktop_fixture","windows":[{"id":1,"pid":10,"app":"com.example.notes","name":"Notes","frame":{"x":0,"y":100,"w":600,"h":400},"title":"","front":false},{"id":2,"pid":20,"app":"com.example.mail","name":"Mail","frame":{"x":600,"y":100,"w":600,"h":400},"title":"","front":false}]}
+{"ask":{"cmd":"window_read","window":1,"pass":"{PASS}"}}
+{"settle":1500}
+{"shot":"reads"}

@@ -84,9 +84,10 @@ impl Model {
         }
     }
 
-    /// Whether `worker`'s Repos are open, or with `repo`, that one in them.
+    /// Whether `worker`'s Repos are open under its open row, or with `repo`, that one in them.
     pub fn repos_open(&self, worker: WorkerId, repo: Option<&str>) -> bool {
-        self.machine_repos_open.iter().any(|(of, open)| *of == worker && open.as_deref() == repo)
+        self.machines_open.contains(&worker)
+            && self.machine_repos_open.iter().any(|(of, open)| *of == worker && open.as_deref() == repo)
     }
 
     /// The repositories `worker` shares, by name, and any else a worktree on it is of.
@@ -255,6 +256,7 @@ mod tests {
         let mut m = crate::model::workers::tests::paired();
         m.workers[0].link = Link::Up;
         m.update(Action::ToggleSection { section: Section::Machines });
+        assert!(m.update(Action::MachineOpen { worker: ATLAS }).is_empty(), "its Repos closed");
         assert_eq!(m.update(fold(None)), [Effect::TreesRead { worker: ATLAS, gone: None }]);
         assert!(m.update(fold(Some("app"))).is_empty());
         m
@@ -299,6 +301,10 @@ mod tests {
         assert!(m.tree_asked(ATLAS).is_some());
         m.update(fold(Some("app")));
         assert_eq!((m.tree_asked(ATLAS), m.tree_may_go(ATLAS, "app", "one")), (None, false));
+        // Its row closed, they are not on show; open again, they are read again.
+        let row = Action::MachineOpen { worker: ATLAS };
+        assert!(m.update(row.clone()).is_empty() && !m.repos_open(ATLAS, None));
+        assert_eq!(m.update(row), [Effect::TreesRead { worker: ATLAS, gone: None }]);
         // Open again after a restart, once its worker is back.
         m.update(fold(Some("web")));
         let restore = |layout| Action::RestoreLayout { layout, gone: Vec::new(), home: None, launch: false };
@@ -364,7 +370,9 @@ mod tests {
             moves: true,
             gives: true,
             limits: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
         };
         let back = m.update(Action::WorkerSaid { worker: ATLAS, said: hello }.sent_by(Origin::Worker(ATLAS)));
         assert!(back.contains(&Effect::TreesRead { worker: ATLAS, gone: None }), "{back:?}");
