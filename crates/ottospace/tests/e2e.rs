@@ -41112,22 +41112,25 @@ fn a_factorys_file_is_its_city() {
 fn the_apps_own_bun_reads_config_ts() {
     let home = user_folder("config-ts-bun", "{}");
     let file = home.join("config.ts");
-    let check = |line: &str| {
-        std::fs::write(&file, format!("import {{ command }} from \"taloplex\";\n{line}\n")).unwrap();
+    let check = |text: &str| {
+        std::fs::write(&file, text).unwrap();
         let mut check = Command::new(support::app());
         check.args(["config", "check"]).arg(&file).env("OTTOSPACE_E2E", "1").env("OTTOSPACE_HOME", &*home);
         let said = check.env_remove("OTTOSPACE_BUN").output().unwrap();
         String::from_utf8([said.stdout, said.stderr].concat()).unwrap()
     };
-    let said = check("command(process.execPath.split(\"/Contents/\")[1], () => {});");
+    let said =
+        check("import { command } from \"taloplex\";\ncommand(process.execPath.split(\"/Contents/\")[1], () => {});");
     assert!(said.ends_with("1 command\n  Helpers/bun\n"), "{said}");
-    let said = check("nothing();");
+    let said = check("\nnothing();");
     assert!(said.contains("line 2: "), "{said}");
+    let said = check(include_str!("../assets/config-ts/config.builtins.ts"));
+    assert!(said.ends_with("1 command\n  Toggle Dock\n"), "{said}");
 }
 
 /// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once
 /// it changes; its commands are rows of the palette, run by the user alone. A stand-in for bun says the file
-/// registers two commands, notes the one it is asked to run, and fails the second.
+/// registers two commands, notes the one it is asked to run, and fails the second; Taloplex's own file has its own.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn config_ts_runs_only_the_text_the_user_turned_on() {
@@ -41135,7 +41138,8 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     let bun = home.join("bun");
     let ran = home.join("ran");
     let script = format!(
-        "#!/bin/sh\n[ -n \"$3\" ] && echo \"$3\" >> '{}'\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
+        "#!/bin/sh\n[ -n \"$3\" ] && echo \"$3\" >> '{}'\n\
+         grep -q 'Toggle Dock' config.ts && echo '{{\"commands\":[\"Toggle Dock\"]}}' > said.json && exit\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
          echo '{{\"commands\":[\"One\",\"Two\"]}}' > said.json\n",
         ran.display()
     );
@@ -41201,6 +41205,11 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("on", 2);
     otto.user_key("cmd-shift-p c o n f i g . t s enter");
     is("off", 0);
+    // One that comes with Taloplex needs no yes: its row stays, and runs.
+    let row = &otto.user_key("cmd-shift-p t o g g l e d o c k")["palette_rows"][0];
+    assert_eq!((&row["group"], &row["name"]), (&json!("App"), &json!("Toggle Dock")));
+    otto.user_key("enter");
+    calls("One\nTwo\nToggle Dock\n");
 }
 
 /// The Apps section (`apps` flag): a made-up app opens in its pane by the user's click alone, keeps

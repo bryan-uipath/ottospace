@@ -5507,8 +5507,8 @@ impl Action {
             Action::FactoryStep { .. } => Some(Feature::Factories),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
-            // One's end is heard with the flag off too.
-            Action::ConfigTs(config_ts::Step::Called { .. }) => None,
+            // One's end is heard with the flag off too, and what the app's own file has, read once.
+            Action::ConfigTs(config_ts::Step::Called { .. } | config_ts::Step::BuiltIn { .. }) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
@@ -6572,9 +6572,9 @@ pub enum Effect {
     ConfigTsRun {
         hash: String,
     },
-    /// Run its command `title`, as the user chose it (`config_ts::Step::Called`).
+    /// Run its command `title`, as the user chose it (`config_ts::Step::Called`). No `hash`: one of `config.builtins.ts`.
     ConfigTsCall {
-        hash: String,
+        hash: Option<String>,
         title: String,
     },
     /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
@@ -7702,6 +7702,9 @@ pub struct Model {
     /// Never in the state: they are the user's words.
     #[serde(skip)]
     config_ts_calls: Vec<String>,
+    /// What `config.builtins.ts` registered. Ask `config_ts_built_in()`.
+    #[serde(skip)]
+    config_ts_built_in: Vec<String>,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -8721,6 +8724,7 @@ impl Default for Model {
             language: language::Language::default(),
             config_ts: Default::default(),
             config_ts_calls: Vec::new(),
+            config_ts_built_in: Vec::new(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -12935,9 +12939,10 @@ impl Model {
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
                 let own = self.config_ts_commands().to_vec();
+                let built_in = self.config_ts_built_in().iter().filter(|title| !own.contains(title)).cloned().collect();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own });
+                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own, built_in });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -13018,7 +13023,11 @@ impl Model {
                     }
                     Some(commands::Row::Own(title)) => {
                         self.palette_closed(effects);
-                        self.config_ts_call(title, effects)
+                        self.config_ts_call(title, false, effects)
+                    }
+                    Some(commands::Row::BuiltIn(title)) => {
+                        self.palette_closed(effects);
+                        self.config_ts_call(title, true, effects)
                     }
                     // Nothing there: it stays open, so the query can be fixed.
                     None => self.palette = Some(palette),

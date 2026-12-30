@@ -24,6 +24,8 @@ pub enum Step {
     Read { file: Option<String>, on: Option<String> },
     /// What the text of `hash` registered, by title, or why it failed.
     Ran { hash: String, said: Result<Vec<String>, String> },
+    /// What `config.builtins.ts`, the app's own, registered: read once a run.
+    BuiltIn { said: Result<Vec<String>, String> },
     /// The command `title` the user ran ended: why it failed.
     Called { title: String, said: Result<(), String> },
 }
@@ -57,7 +59,7 @@ impl Model {
     pub(super) fn config_ts_refusal(step: &Step, origin: Origin) -> Option<&'static str> {
         match step {
             Step::Toggle => (origin != Origin::User).then_some(USERS_ALONE),
-            Step::Read { .. } | Step::Ran { .. } | Step::Called { .. } => {
+            Step::Read { .. } | Step::Ran { .. } | Step::BuiltIn { .. } | Step::Called { .. } => {
                 (origin != Origin::System).then_some(SHELLS_ALONE)
             }
         }
@@ -79,6 +81,11 @@ impl Model {
             Some(Ok(commands)) if self.config_ts_status() == Status::On => commands,
             _ => &[],
         }
+    }
+
+    /// The commands that come with Taloplex, by title: on with the flag alone, as they are its own code.
+    pub fn config_ts_built_in(&self) -> &[String] {
+        if self.features.on(crate::features::Feature::ConfigTs) { &self.config_ts_built_in } else { &[] }
     }
 
     pub(super) fn config_ts_step(&mut self, step: Step, effects: &mut Vec<Effect>) {
@@ -138,6 +145,11 @@ impl Model {
                 }
                 self.config_ts.ran = Some(said);
             }
+            Step::BuiltIn { said: Ok(titles) } => self.config_ts_built_in = titles,
+            Step::BuiltIn { said: Err(why) } => {
+                let text = format!("config.builtins.ts failed: {}", truncate(&one_line(&why), ERROR));
+                effects.push(Effect::ConfigTsFailed { title: Some("config.builtins.ts".into()), text });
+            }
             Step::Called { title, said } => {
                 self.config_ts_calls.retain(|call| *call != title);
                 // Done is said by what it did.
@@ -149,13 +161,14 @@ impl Model {
         }
     }
 
-    /// The user chose their command `title` in the palette: it runs, once at a time.
-    pub(super) fn config_ts_call(&mut self, title: String, effects: &mut Vec<Effect>) {
-        // The file changed since the palette opened.
-        let there = self.config_ts_commands().contains(&title);
-        let Some(hash) = self.config_ts.on.clone().filter(|_| there) else {
+    /// The user chose the command `title` in the palette, theirs or one `built_in`: it runs, once at a time.
+    pub(super) fn config_ts_call(&mut self, title: String, built_in: bool, effects: &mut Vec<Effect>) {
+        // The file, or the flag, changed since the palette opened.
+        let from = if built_in { self.config_ts_built_in() } else { self.config_ts_commands() };
+        let hash = if built_in { None } else { self.config_ts.on.clone() };
+        if !from.contains(&title) {
             return effects.push(Effect::Notice { text: "config.ts no longer has it".into() });
-        };
+        }
         if self.config_ts_calls.contains(&title) {
             return effects.push(Effect::Notice { text: "It still runs: wait until it ends".into() });
         }
@@ -186,6 +199,7 @@ pub fn counted(commands: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::Row;
     use crate::model::Action;
 
     fn notices(effects: &[Effect]) -> Vec<&str> {
@@ -290,7 +304,7 @@ mod tests {
             m.update(Action::PaletteOpen.sent_by(Origin::User));
             m.update(Action::PaletteChoose { index: Some(0) }.sent_by(origin))
         };
-        let call = Effect::ConfigTsCall { hash: "a".into(), title: "Toggle Dock".into() };
+        let call = Effect::ConfigTsCall { hash: Some("a".into()), title: "Toggle Dock".into() };
         assert!(!choose(&mut m, Origin::Socket).contains(&call), "a client's");
         m.update(Action::PaletteOpen.sent_by(Origin::User));
         let state = |m: &Model| serde_json::to_string(m).unwrap();
@@ -317,10 +331,43 @@ mod tests {
         assert_eq!(rows(&m), before);
         m.update(Action::ClosePalette.sent_by(Origin::User));
         m.update(Action::PaletteOpen.sent_by(Origin::User));
-        assert_eq!(rows(&m)[0], crate::commands::Row::Own("Mine".into()));
+        assert_eq!(rows(&m)[0], Row::Own("Mine".into()));
         read(&mut m, Some("b"), Some("a"));
         let chosen = m.update(Action::PaletteChoose { index: Some(0) }.sent_by(Origin::User));
         assert!(!chosen.iter().any(|e| matches!(e, Effect::ConfigTsCall { .. })) && notices(&chosen).len() == 1);
+    }
+
+    #[test]
+    fn a_command_that_comes_with_taloplex_needs_no_yes_and_the_users_of_its_title_wins() {
+        let mut m = Model::default();
+        let built_in = Step::BuiltIn { said: Ok(vec!["Toggle Dock".into()]) };
+        assert!(m.update(Action::ConfigTs(built_in.clone()).sent_by(Origin::Socket)).is_empty());
+        assert!(m.config_ts_built_in().is_empty(), "a client's");
+        step(&mut m, built_in);
+        // The first row found by its name, chosen: what it runs.
+        let chosen = |m: &mut Model, origin| {
+            m.update(Action::PaletteOpen.sent_by(Origin::User));
+            let rows = m.palette.as_ref().unwrap().matches();
+            let named = |row: &Row| matches!(row, Row::Own(title) | Row::BuiltIn(title) if title == "Toggle Dock");
+            let at: Vec<usize> = (0..rows.len()).filter(|&at| named(&rows[at])).collect();
+            assert!(at.len() < 2, "{at:?}");
+            let effects = m.update(Action::PaletteChoose { index: at.first().copied() }.sent_by(origin));
+            m.update(Action::ClosePalette.sent_by(Origin::User));
+            step(m, Step::Called { title: "Toggle Dock".into(), said: Ok(()) });
+            effects.into_iter().find(|e| matches!(e, Effect::ConfigTsCall { .. }))
+        };
+        let call =
+            |hash: Option<&str>| Some(Effect::ConfigTsCall { hash: hash.map(Into::into), title: "Toggle Dock".into() });
+        assert_eq!((chosen(&mut m, Origin::Socket), chosen(&mut m, Origin::User)), (None, call(None)));
+        read(&mut m, Some("a"), Some("a"));
+        ran(&mut m, "a", Ok(&["Toggle Dock"]));
+        assert_eq!(chosen(&mut m, Origin::User), call(Some("a")));
+        // Theirs off, or failed: ours again.
+        ran(&mut m, "a", Err("no"));
+        assert_eq!(chosen(&mut m, Origin::User), call(None));
+        let features = m.features.with(crate::features::Feature::ConfigTs, false);
+        m.update(Action::SetFeatures { features }.sent_by(Origin::System));
+        assert!(m.config_ts_built_in().is_empty());
     }
 
     #[test]

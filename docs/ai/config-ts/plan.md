@@ -129,7 +129,8 @@ runner and the trust with the least.
    the app. It needs no entitlement under our signing (no hardened runtime): its JIT runs. 1.4.5, not 1.5.0: 89 MB against 139, starts in
    20 ms against 40 to 70, and no published advisory is open on it. Notarizing would need the hardened runtime: check its entitlements then. Built.
 4. **Commands that ship: `config.builtins.ts`**, in the app, Toggle Dock the first. Reviewed as the rest of the app, so nobody turns it on.
-   Read apart from the user's file, so neither's error stops the other. A command of the user's with the same title wins.
+   Read apart from the user's file, so neither's error stops the other. A command of the user's with the same title wins. Toggle Dock
+   keeps the user's Dock settings in `hide_dock`'s own record (`dock.rs`), so either puts back what the other hid. Built.
 5. **Keys** for your commands, and the diff since it was turned on.
 6. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
 7. **`when()`**: tiles and palette rows that come and go, then the action deck.
