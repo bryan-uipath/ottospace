@@ -34286,11 +34286,11 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     until("its diff", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["drawn"] == true);
     otto.user_key("g g g h");
     says("const sail");
-    // The branch's own commit: its last line is in the file still, at the same place.
+    // The branch's own commit, once the file says its lines again.
     otto.user_key("] k");
     until("the commit's", &|s| !s["rail_review"]["commit"].is_null() && s["rail_review"]["drawn"] == true);
     std::fs::write(repo.join("tides.ts"), "tide;\nboat;\ntide;\n").unwrap();
-    otto.user_key("j g h");
+    otto.user_key("g g j g h");
     says("const boat");
 }
 
