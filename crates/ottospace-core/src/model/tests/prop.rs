@@ -11042,7 +11042,7 @@ impl Run {
                             || asked
                             || signs_in(&action, origin)
                             // The user's config.ts is on, or off as it changed.
-                            || (origin == Origin::System && matches!(action, Action::ConfigTs(_)))
+                            || (origin != Origin::Socket && matches!(action, Action::ConfigTs(_)))
                             // Or the app the user made waits in its section.
                             || matches!(action, Action::ModelsRead { .. } | Action::AppletMade { .. }),
                         "{origin:?} is told {text:?}"
