@@ -27258,6 +27258,50 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     });
 }
 
+/// Behind the Curtain, or ottospace filling the display, a granted app's window is read, and ottospace's window is
+/// a hair clear while the agent works, so macOS does not stop what it covers; else at 1.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_reads_behind_the_curtain_and_what_is_there_keeps_drawing() {
+    // Its turn never ends: at work throughout.
+    let turn = r#"{"type":"assistant","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","message":{"content":[{"type":"text","text":"Reading."}]}}"#;
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps,curtain")];
+    let (root, record, env) = native_setup("read-behind", &[("turn1.jsonl", turn.into())], &extra);
+    let settings = root.join("home/settings.json");
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    kept["desktop_grants"] = json!({"com.example.notes": "see"});
+    std::fs::write(&settings, kept.to_string()).unwrap();
+    let otto = launch_env("read-behind", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        let text = std::fs::read_to_string(record.join("pass")).ok()?;
+        text.ends_with('\n').then(|| text.trim().to_string())
+    });
+    let display = json!({"uid": "a", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "a"}));
+    let notes = json!({"id": 1, "pid": 10, "app": "com.example.notes", "name": "Notes", "title": "", "front": false,
+        "frame": {"x": 0.0, "y": 100.0, "w": 600.0, "h": 400.0}});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [notes]}));
+    let alpha = |o: &Otto| o.call(json!({"cmd": "state"}))["window_alpha"].as_f64();
+    let clear = |o: &Otto| alpha(o).filter(|a| (0.99..1.).contains(a));
+    let whole = |o: &Otto| alpha(o).filter(|a| *a == 1.);
+    otto.wait_for("opaque at rest", whole);
+    otto.user_key("cmd-ctrl-f");
+    otto.wait_for("a hair clear, filling the display", clear);
+    otto.user_key("cmd-ctrl-f");
+    otto.wait_for("opaque again", whole);
+    let up = otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    assert!(up["state"]["curtain"].is_object(), "{}", up["state"]["curtain"]);
+    otto.wait_for("a hair clear under the Curtain", clear);
+    let tree: Value = otto.raw(&json!({"cmd": "window_read", "window": 1, "pass": pass}).to_string());
+    assert_eq!((&tree["ok"], &tree["id"]), (&json!(true), &json!(1)), "{tree}");
+    // No window of an app it may see: nothing is kept awake.
+    otto.call(json!({"cmd": "desktop_fixture", "windows": []}));
+    otto.wait_for("opaque with nothing to see", whole);
+}
+
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
 /// `rect` clamped to it; `layout_undo` puts it back; the window the user is in is refused.
 /// `displays` says where ottospace's own window is.
