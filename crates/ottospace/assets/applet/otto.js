@@ -44,15 +44,16 @@
     heard.forEach(fn => fn());
   });
   // Every error, for Taloplex's log (its kind and place) and the app's own file of them (its words). One is on its way at
-  // a time: a page in a loop holds the rest back, counted.
+  // a time: a page in a loop holds the rest back, the same ones counted, past 20 others the last.
   const above = window.__ottoAbove;
-  let telling = false, held;
+  const held = new Map();
+  let telling = false;
   const send = () => {
-    telling = !!held;
-    if (!held) return;
-    const value = JSON.stringify(held);
-    held = undefined;
-    ask("error", undefined, value).catch(() => {}).finally(send);
+    const [first] = held;
+    telling = !!first;
+    if (!first) return;
+    held.delete(first[0]);
+    ask("error", undefined, JSON.stringify(first[1])).catch(() => {}).finally(send);
   };
   const tell = (kind, of, at = 0, col = 0) => {
     // What a page throws may be anything, one that throws as it is read too.
@@ -66,7 +67,9 @@
       });
       const word = of => typeof of === "string" ? of.slice(0, 40).toWellFormed() : undefined;
       const text = (stack || String(of?.message ?? of)).slice(0, 4000).toWellFormed();
-      held = { kind, name: word(of?.name), code: word(of?.code), line, col: line && col, text, times: (held?.times ?? 0) + 1 };
+      const said = { kind, name: word(of?.name), code: word(of?.code), line, col: line && col };
+      const key = JSON.stringify(said), had = held.get(key) ?? (held.size < 20 ? null : [...held.values()].at(-1));
+      had ? had.times++ : held.set(key, { ...said, text, times: 1 });
       if (!telling) send();
     } catch {}
   };
