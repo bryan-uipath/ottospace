@@ -9531,9 +9531,7 @@ impl Workspace {
             .when(listed > 0, |d| d.mt_1())
             .mb_1()
             .child(self.controls.mark(control))
-            .when_some(tip, |d, tip| {
-                d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into()))))
-            })
+            .when_some(tip, |d, tip| d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into())))))
             .on_click(cx.listener(move |this, _, window, cx| drop(this.dispatch(fold.clone(), this.input, window, cx))))
     }
 
