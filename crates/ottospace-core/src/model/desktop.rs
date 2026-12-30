@@ -416,11 +416,26 @@ impl Model {
             ));
         }
         let displays: Vec<Frame> = self.displays.iter().map(|d| d.frame).collect();
-        // Under the Curtain the user sees no window.
-        if self.curtain.is_some() || !seen.is_some_and(|seen| in_view(seen, &displays)) {
+        // Under the Curtain too: what counts is the desktop behind it (`looks_behind`).
+        if !seen.is_some_and(|seen| in_view(seen, &displays)) {
             return Err(NOT_IN_VIEW.into());
         }
         Ok(task)
+    }
+
+    /// Whether a read looks past Taloplex's own windows: the Curtain is up, or the main one fills its
+    /// display. Another app's window still covers.
+    pub fn looks_behind(&self) -> bool {
+        self.curtain.is_some() || self.fill_display
+    }
+
+    /// Whether those windows let what is behind them draw (macOS pauses a page under an opaque one): only
+    /// while a task's agent works and an app it may see has a window, so nothing else is kept awake.
+    pub fn keeps_behind(&self) -> bool {
+        self.looks_behind()
+            && self.features.on(Feature::DesktopApps)
+            && self.desktop.windows.iter().any(|w| self.desktop_level(&w.app) >= Level::See)
+            && self.running_here() > 0
     }
 
     /// As `window_may`, for a new read at `now`: one a second a window.
@@ -944,11 +959,13 @@ mod tests {
         // Mostly off every display.
         let off = Seen { frame: Frame::new(-400., 100., 600., 400.), over: Vec::new() };
         assert_eq!(m.window_may(task, 1, Some(&off)), hidden);
-        // Under the Curtain: none.
+        // Behind the Curtain: as without it, so one another app covers is still refused.
         m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
-        assert!(m.curtain.is_some());
-        assert_eq!(may(&m, task, &[]), hidden);
+        assert!(m.curtain.is_some() && m.looks_behind());
+        assert_eq!(may(&m, task, &[]), Ok(1));
+        assert_eq!(may(&m, task, &[whole]), hidden);
         m.curtain = None;
+        assert!(!m.looks_behind());
         // Its flag off: no window at all.
         m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopApps, false) });
         assert_eq!(may(&m, task, &[]), Err(Feature::DesktopApps.off().into()));
@@ -957,6 +974,28 @@ mod tests {
         let kind = Kind::App { window: 1, title: String::new(), bundle: None, name: "Slack".into() };
         m.update(Action::Open { kind, axis: crate::layout::Axis::Right, beside: None });
         assert!(may(&m, task, &[]).is_err_and(|why| why.contains("app_read")));
+    }
+
+    /// What is behind Taloplex draws on only for an agent at work, and an app it may see.
+    #[test]
+    fn what_is_behind_keeps_drawing_only_for_a_working_agent_and_a_granted_app() {
+        let mut m = model();
+        m.update(Action::OpenCompose { text: "check slack".into() });
+        m.update(Action::ComposeEnter);
+        assert!(m.running_here() > 0, "its agent starts");
+        m.update(Action::DesktopGrant { app: "com.example.slack".into(), level: Level::See }.sent_by(Origin::User));
+        assert!(!m.keeps_behind(), "nothing of ours over the desktop");
+        m.fill_display = true;
+        assert!(m.keeps_behind());
+        m.fill_display = false;
+        m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
+        assert!(m.keeps_behind());
+        m.update(Action::DesktopGrant { app: "com.example.slack".into(), level: Level::Off }.sent_by(Origin::User));
+        assert!(!m.keeps_behind(), "no app granted");
+        let mut idle = model();
+        idle.fill_display = true;
+        idle.update(Action::DesktopGrant { app: "com.example.slack".into(), level: Level::See }.sent_by(Origin::User));
+        assert!(!idle.keeps_behind(), "no agent at work");
     }
 
     /// Each read is a row in the task's conversation, as it ended, and one a second a window; one refused at its start counts for none.

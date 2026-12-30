@@ -70,6 +70,8 @@ pub(crate) struct Shows {
     drift: (f32, f32),
     /// A city, in place of the face.
     city: bool,
+    /// What is behind it draws on, for an agent (`Model::keeps_behind`).
+    behind: bool,
 }
 
 /// The system's answers, from LocalAuthentication's thread to the loop.
@@ -374,7 +376,8 @@ impl Workspace {
         };
         // Fading in as drawn: the whole window, its blur too.
         let veil = face::veil(curtain.since, now_ms(), crate::dial::calm());
-        cover_alpha(window, veil, false);
+        let most = if self.model.keeps_behind() { ottospace_mac::window::LETS_BEHIND_DRAW as f32 } else { 1. };
+        cover_alpha(window, veil.min(most), false);
         let moved =
             cx.listener(move |ws, e: &gpui::MouseMoveEvent, window, cx| ws.curtain_moved(Some(at), e, window, cx));
         let base = div().size_full().on_any_mouse_down(cx.listener(stirred)).on_mouse_move(moved);
@@ -434,7 +437,7 @@ impl Workspace {
         }
         let covers = std::mem::take(&mut self.curtain.wanted);
         let drift = rules::drift(curtain.since, now_ms(), false);
-        let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift, city: false });
+        let shows = self.curtain.shown.unwrap_or(Shows { note: false, low: false, drift, city: false, behind: false });
         self.curtain.lifting =
             Some(Lifting { at: Instant::now(), shows, covers, city: city.map(|dir| (curtain, dir)) });
         // Clicks pass through its windows at once, not from their next paint.
@@ -556,7 +559,13 @@ impl Workspace {
     /// What it draws now besides the counts and prompt: its note, the low battery's line, its drift.
     pub(crate) fn curtain_shows(&self, curtain: &Curtain) -> Shows {
         let drift = rules::drift(curtain.since, now_ms(), crate::dial::calm());
-        Shows { note: curtain.note, low: self.model.curtain_low_battery(), drift, city: curtain.city }
+        Shows {
+            note: curtain.note,
+            low: self.model.curtain_low_battery(),
+            drift,
+            city: curtain.city,
+            behind: self.model.keeps_behind(),
+        }
     }
 
     /// What a test run's curtain draws besides the counts and prompt; null while it is down.

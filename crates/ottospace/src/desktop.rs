@@ -39,6 +39,8 @@ pub(crate) struct Reads {
     /// Moves waiting their turn: one batch at a time, in the order sent (a place, then its undo).
     queue: VecDeque<(Vec<desktop::Move>, bool)>,
     moving: bool,
+    /// The main window lets what is behind it draw (`sync_behind`).
+    behind: bool,
 }
 
 /// The process whose windows a test run may read and move: none, but an app-window run's canary.
@@ -94,6 +96,20 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The main window lets what it covers draw on while an agent works there (`Model::keeps_behind`); the
+    /// Curtain's windows do so as they draw.
+    pub(crate) fn sync_behind(&mut self, window: &Window) {
+        let want = self.model.keeps_behind();
+        if want == self.desktop.behind {
+            return;
+        }
+        if let Some(view) = crate::ns_view(window) {
+            self.desktop.behind = want;
+            // SAFETY: GPUI's own view, on the main thread.
+            unsafe { ottospace_mac::window::let_behind_draw(view, want) };
+        }
     }
 
     /// The windows a read passes over (ottospace's hosted ones are its panes', not the desktop's),
@@ -249,7 +265,9 @@ impl Workspace {
             // Not the menu bar, the Dock, or an overlay that lets clicks through: they cover none.
             Some(_) => {
                 let displays: Vec<Frame> = self.model.displays().iter().map(|d| d.usable()).collect();
-                let windows = ottospace_mac::on_screen::windows().into_iter();
+                // Behind the Curtain or the filled display, ottospace's own cover none either.
+                let own = self.model.looks_behind().then(|| std::process::id() as i32);
+                let windows = ottospace_mac::on_screen::windows().into_iter().filter(|w| Some(w.pid) != own);
                 windows.filter(|w| block::solid(w, &displays)).map(|w| (w.id, w.frame)).collect()
             }
             None => self.model.desktop().windows().iter().map(|w| (w.id, w.frame)).collect(),
