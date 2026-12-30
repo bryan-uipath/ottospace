@@ -38,7 +38,8 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
 7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
    the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
    task is never re-routed.
-8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
+8. **Frames stay on the worker; evidence is sent.** Screenshots and image blocks are stripped before
+   sending. A file goes only when the job's agent attaches it by name, from its own worktree (§12).
 9. **Only a runner the worker can confine** (`RunnerSpec::confined`): Claude Code by its flags, Codex by its thread's
    own fields (refused until probed, 2026-12-29: §5).
 
@@ -404,6 +405,27 @@ name is taken out and the conversation says so. Not built: removing one once its
   Not followed: a file an unchanged `CLAUDE.md` imports (`@notes.md`), text its agent reads as any other there.
 - **An older worker** (`Hello.version` under 5): not offered.
 
+## 12. Evidence from a machine
+
+Not built. A job's agent attaches a file there; it is a piece on the task's shelf here, as `task_evidence`'s are.
+
+- **The agent's act, a file at a time:** a `task_evidence` tool of the worker's own, over the pipes it holds to the
+  CLI (as `lookups.rs`; Codex: a dynamic tool), with the same fields. Nothing is sent unasked: no folder is
+  watched, no path in a reply is followed.
+- **There:** a regular file inside the job's worktree, by no link out of it, git-ignored or not; at most
+  `evidence::MAX_BYTES`; the kinds and extensions of `evidence.rs`, but no `html`: a page runs in a view of ours.
+  Not from a job in the home folder: all of it would be in reach.
+- **The link:** what it is (kind, summary, name, size), then parts, each after the last is taken, as a moved
+  task's pack; one file a job at a time. Lost with the connection: sent again from the start.
+- **Versions:** the worker sends it only to a main that said, on this connection, that it takes evidence: an unknown
+  message ends the session. The tool is not offered to a job whose main has not.
+- **Here:** untrusted. Counted against the size it said, its name never a path, its extension checked again; written
+  whole into the task's evidence folder or not at all, only for a task whose job that is. The agent is told once kept.
+- **Its status** is unknown: its tree is there, not here.
+
+Slices: the tool and the worker's checks; the link and the shelf; then a picture named in a reply drawn in the
+conversation, once attached.
+
 ## Tests
 
 - **Link:** every pairing path, replay, malformed and oversized frames, `IK` pinned and unknown.
@@ -455,6 +477,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    before 4b ships; sign if required, at the latest for the install (slice 6).
 9. **Unknown messages.** A peer meeting an unknown `msg` tag ends the session. Recommended: the
    main refuses an older `Hello.version` at `Welcome` with a reason (slice 5).
+10. **A switch for evidence in the worker's policy** (§12). Recommended: none. A job's agent can already say
+    what a file in its folder holds.
 
 ## Later
 
