@@ -40695,6 +40695,16 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("on", 2);
     std::fs::write(home.join("config.ts"), "// another\n").unwrap();
     is("changed", 0);
+    // The person is told, though no step of theirs found it.
+    otto.wait_for("the change's card", |o| {
+        let cards = o.call(json!({"cmd": "state"}))["toast"]["cards"].clone();
+        let mut texts = cards.as_array()?.iter().filter_map(|card| card["text"].as_str());
+        texts.any(|text| text.starts_with("config.ts changed")).then_some(())
+    });
+    // The old text put back is not a yes to it.
+    std::fs::write(home.join("config.ts"), "// made up\n").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
+    is("changed", 0);
     asks();
     otto.user_key("cmd-enter");
     is("on", 2);
