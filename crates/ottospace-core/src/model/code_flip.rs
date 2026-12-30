@@ -22,7 +22,7 @@ pub const USERS_ALONE: &str = "only the user opens the code view";
 pub struct CodeButton {
     /// The code view is open: here, or on the rail's display.
     pub on: bool,
-    /// The lines of the workspace's change, once read.
+    /// The lines of the workspace's change, once read; none for a task on a machine: its change is there.
     pub lines: Option<(u32, u32)>,
 }
 
@@ -62,7 +62,9 @@ impl Model {
         if !self.features.on(Feature::SideRail) {
             return None;
         }
-        let change = self.own_folder(At::Rail).and_then(|root| self.changes.get(root));
+        // A task on a machine, the `workers` flag on or off: the checkout here is not what its agent changes.
+        let there = self.space().task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some());
+        let change = self.own_folder(At::Rail).filter(|_| !there).and_then(|root| self.changes.get(root));
         let files = change.map_or(&[][..], |change| &change.lit);
         let lines = (files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());
         Some(CodeButton { on: self.code_open(), lines: Some(lines).filter(|lines| *lines != (0, 0)) })
@@ -322,6 +324,21 @@ mod tests {
         flip(&mut m);
         assert_eq!((m.code_here(), m.drawn_panes(), m.focused), (false, vec![pane], Some(pane)));
         assert_eq!((m.mode(), &m.layout), (Mode::Normal, &layout));
+    }
+
+    /// Its repository's checkout here has a change of its own, never counted as the task's.
+    #[test]
+    fn a_task_on_a_machine_counts_no_lines_of_this_macs_checkout() {
+        let (mut m, _) = laptop();
+        let id = m.file("fix it".into(), 3, crate::tasks::State::Captured);
+        m.tasks.get_mut(id).unwrap().repo = Some(APP.into());
+        m.tabs[m.active].space = Owner::Task { id };
+        assert_eq!(m.code_button().unwrap().lines, Some((6, 2)), "a task here");
+        m.tasks.set_machine(id, Some(crate::workers::WorkerId(9)));
+        assert_eq!(m.code_button(), Some(CodeButton { on: false, lines: None }));
+        let off = m.features.clone().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(m.code_button(), Some(CodeButton { on: false, lines: None }), "the flag off");
     }
 
     fn code_has_keys(m: &mut Model, on: bool) {

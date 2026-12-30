@@ -1111,6 +1111,10 @@ impl Workspace {
             controls.push(control("talk-hide", "Hide", None, "Until it asks again".into(), ControlLook::Plain));
         }
         let buttons = self.model.finish(place).filter(|_| subject.task().is_some());
+        if let Some(task) = buttons.and(place.task()).and_then(|id| self.model.tasks.get(id)) {
+            let (label, tip) = (crate::finish::priority_label(task.priority), crate::finish::PRIORITY_TIP.into());
+            controls.push(control("talk-priority", &label, None, tip, ControlLook::Plain));
+        }
         if buttons.is_some_and(|b| b.snooze) {
             let tip = crate::finish::SNOOZE_TIP.into();
             controls.push(control("talk-snooze", crate::finish::SNOOZE, None, tip, ControlLook::Plain));

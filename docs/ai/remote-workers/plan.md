@@ -38,7 +38,9 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
 7. **Nothing moves by itself.** A task runs on this Mac unless the user picks a worker, or sends
    the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
    task is never re-routed.
-8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
+8. **Frames stay on the worker; evidence is sent.** Screenshots and image blocks are stripped before sending.
+   Apart from a task's work brought back (§11) and a routine's `Artifacts` (§7: text), a file goes only when the
+   job's agent attaches it by name, from its own worktree (§12).
 9. **Only a runner the worker can confine** (`RunnerSpec::confined`): Claude Code by its flags, Codex by its thread's
    own fields (refused until probed, 2026-12-29: §5).
 
@@ -404,6 +406,39 @@ name is taken out and the conversation says so. Not built: removing one once its
   Not followed: a file an unchanged `CLAUDE.md` imports (`@notes.md`), text its agent reads as any other there.
 - **An older worker** (`Hello.version` under 5): not offered.
 
+## 12. Evidence from a machine
+
+Not built. A job's agent attaches a file there; it is a piece on the task's shelf here, as `task_evidence`'s are.
+
+- **The agent's act, a file at a time:** a `task_evidence` tool of the worker's own, over the pipes it holds to
+  the CLI (as `lookups.rs`; Codex: a dynamic tool): `path`, `kind`, `summary`, `subject`, `role`. It attaches
+  files alone: no snippet (its reply says those lines), no list.
+- **There:** only a job with a worktree of its own (`Job.dir`): not one in the shared folder or the home folder,
+  where the user's own files and other jobs' worktrees are. A regular file inside it, by no link out of it,
+  git-ignored or not, at most `evidence::MAX_BYTES`. Opened once, checked and read by that handle; one with a
+  second name (a hard link) is refused: it may be another job's.
+- **The link:** the tool's fields, the file's name and its size, then parts, each after the last is taken, as a
+  moved task's pack; one file a job at a time.
+- **The call answers once the piece is kept here,** or why not, within a bound. No main connected that takes
+  evidence, or the link lost on the way: it fails at once and the agent may attach again. Nothing waits for the
+  Mac (a job held open would be killed at `offline_limit`) and nothing is sent again by itself. Attached again
+  though the first was kept, its answer lost: the same piece, by its bytes, name, kind, subject and role, never
+  a second.
+- **Versions:** the main says it takes evidence on each connection, only to a worker whose `Hello.version` knows
+  that message; the worker sends a file only to a main that said so. An unknown message ends the session.
+- **Here:** untrusted, so all of it is checked again: `evidence::refusal` on the fields, a size over `MAX_BYTES`
+  refused before a byte is written, no more bytes than it said, its name never a path. Written whole into the
+  task's evidence folder or not at all, only for the task whose job that is. No tree: its status is unknown.
+- **An `html` page is opened sealed:** its `Proof` says it came from a machine, and such a page is never
+  `file://`, nor in the browser. It is a page of ours (`ottospace://local/…`, as a routine's report) but in a
+  mode of its own, stricter than a report's, which loads public images and opens a clicked link in the browser:
+  `web::local_allows` alone (itself and `data:`), no network, no other file, no logins, and a link opens
+  nothing. Its scripts run. So it must be self-contained, as `Kind::Html` asks already. By whatever way it is
+  opened: the shelf, an agent's `open_file`, a path in a chat. No Chromium: its source.
+
+Slices: the tool and the worker's checks, the link and the shelf, for pictures, video and test logs; then `html`,
+sealed; then a picture named in a reply drawn in the conversation, once attached.
+
 ## Tests
 
 - **Link:** every pairing path, replay, malformed and oversized frames, `IK` pinned and unknown.
@@ -455,6 +490,8 @@ Linux `check` runs clippy for `x86_64-pc-windows-msvc` too; main's run has a Win
    before 4b ships; sign if required, at the latest for the install (slice 6).
 9. **Unknown messages.** A peer meeting an unknown `msg` tag ends the session. Recommended: the
    main refuses an older `Hello.version` at `Welcome` with a reason (slice 5).
+10. ~~A switch for evidence in the worker's policy~~ (§12)? None: a job's agent can already say what a file in its
+    folder holds (2026-12-30).
 
 ## Later
 

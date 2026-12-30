@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::factories::{Factory, Kind, MAX_STATIONS, Role};
+use crate::factory_log::PacketId;
 use crate::factory_work::{Moving, Work};
 use crate::space::{Camera, Fit, Solid, View, WIDE};
 
@@ -357,6 +358,15 @@ pub enum Step {
     Reset,
     /// Made-up work played, or stopped.
     Demo(bool),
+    /// The user writes a work packet for this queue (`factory_log`).
+    Write(String),
+    Urgent {
+        packet: PacketId,
+        on: bool,
+    },
+    Reject {
+        packet: PacketId,
+    },
 }
 
 impl Canvas {
@@ -371,6 +381,8 @@ impl Canvas {
             Step::Zoom { factor, about } => self.view = self.view.zoomed(factor, about),
             Step::Reset => self.view = View::default(),
             Step::Demo(on) => self.demo = on,
+            // The log's, not the view's.
+            Step::Write(_) | Step::Urgent { .. } | Step::Reject { .. } => {}
         }
     }
 }

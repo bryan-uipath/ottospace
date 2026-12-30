@@ -32,6 +32,13 @@
 {"until":"language.hover.offers","exists":true}
 {"settle":300}
 {"shot":"completion"}
+# As a word is begun: no key asks for it.
+{"cmd":"key","keys":"escape escape u O","as":"user"}
+{"settle":300}
+{"cmd":"key","keys":"f","as":"user"}
+{"until":"language.hover.offers","exists":true}
+{"settle":300}
+{"shot":"as-you-type"}
 # In a review (`gh`), the code view's diff: of the file as it is now, then on a line that is not in it any more.
 {"cmd":"key","keys":"escape escape u","as":"user"}
 {"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2}],"main":"built-in"}

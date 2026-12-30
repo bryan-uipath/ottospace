@@ -18,6 +18,7 @@ use ottospace_core::city_layers::Rest;
 use ottospace_core::factories::{Factory, Kind, Role, Station};
 use ottospace_core::factory_city::{Belt, Canvas, FLAT, Plan, Site, Step};
 use ottospace_core::factory_work::{Demo, Held, Tone, Work};
+use ottospace_core::marks::MarkInput;
 use ottospace_core::motion::Anim;
 use ottospace_core::palette::dim;
 use ottospace_core::space::{Camera, Solid, View, WIDE};
@@ -543,7 +544,7 @@ impl Workspace {
     }
 
     /// Pane `id`'s factory as its city: the picture, each station's name, and the card of the one picked.
-    pub(crate) fn factory_floor(&self, id: PaneId, factory: &Factory, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn factory_floor(&self, id: PaneId, factory: &Factory, cx: &mut Context<Self>) -> AnyElement {
         let (this, view) = (cx.entity(), cx.entity());
         let picture = canvas(
             move |bounds, window, cx| {
@@ -594,6 +595,7 @@ impl Workspace {
                 }
             })
         };
+        let (left, middle) = (press(MouseButton::Left), press(MouseButton::Middle));
         let flat = picked.flat;
         let step = move |step: Step| Action::FactoryStep { pane: id, step };
         let way = |word: &'static str, to: bool| {
@@ -638,7 +640,7 @@ impl Workspace {
         let tools = tools.child(ways).child(demo).children(reset).children(made_up);
         let open = factory.stations.iter().find(|station| picked.picked.as_deref() == Some(&station.id));
         let card = match open {
-            Some(station) => Some(self.station_card(id, factory, station)),
+            Some(station) => Some(self.station_card(id, factory, station, cx)),
             None => (!factory.problems.is_empty()).then(|| wrong(factory)),
         };
         div()
@@ -646,8 +648,8 @@ impl Workspace {
             .relative()
             .size_full()
             .overflow_hidden()
-            .on_mouse_down(MouseButton::Left, press(MouseButton::Left))
-            .on_mouse_down(MouseButton::Middle, press(MouseButton::Middle))
+            .on_mouse_down(MouseButton::Left, left)
+            .on_mouse_down(MouseButton::Middle, middle)
             .on_scroll_wheel(
                 cx.listener(move |this, e: &ScrollWheelEvent, window, cx| this.floor_wheel(id, e, window, cx)),
             )
@@ -747,7 +749,7 @@ impl Workspace {
     }
 
     /// What the picked station is: who works there and what they are told, where its work goes, what is wrong.
-    fn station_card(&self, id: PaneId, factory: &Factory, station: &Station) -> AnyElement {
+    fn station_card(&self, id: PaneId, factory: &Factory, station: &Station, cx: &mut Context<Self>) -> AnyElement {
         let row = |what: &'static str, said: String| {
             let what = div().w(px(56.)).flex_none().text_color(rgb(theme::MUTED)).child(what);
             div().flex().gap_2().child(what).child(div().flex_1().min_w(px(0.)).child(said))
@@ -785,8 +787,70 @@ impl Workspace {
             .child(div().text_color(rgb(theme::MUTED)).child(does(station)))
             .children(wrong)
             .children(rows)
+            .children(matches!(station.kind, Kind::Queue { .. }).then(|| self.queue_rows(id, factory, station, cx)))
             .children(told)
             .into_any_element()
+    }
+
+    /// The packets that wait in queue `station`, the next to go first, and the line a new one is written in.
+    fn queue_rows(&self, id: PaneId, factory: &Factory, station: &Station, cx: &mut Context<Self>) -> AnyElement {
+        let log = match self.model.factories.logs.get(&factory.file) {
+            Some(Ok(log)) => log,
+            Some(Err(why)) => {
+                return div().text_color(rgb(theme::ERROR)).child(format!("Its work can't be read: {why}")).into_any();
+            }
+            None => return div().into_any(),
+        };
+        let act = |mark: String, face: ui::Face, tip: &'static str, step: Step, cx: &mut Context<Self>| {
+            ui::button(ElementId::Name(mark.clone().into()), ui::Button::Ghost(face), ui::State::Rest)
+                .child(self.controls.mark(mark))
+                .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.into()))))
+                .on_click(cx.listener(move |this, _, window, cx| this.floor_step(id, step.clone(), window, cx)))
+        };
+        let rows = log.queued(factory, &station.id).into_iter().map(|packet| {
+            let (n, on) = (packet.id, !packet.urgent);
+            let title = packet.title.clone();
+            let title = crate::cut_text(title.clone())
+                .id(("factory-packet", n as usize))
+                .flex_1()
+                .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(title.clone().into()))));
+            let urgent = ui::Face::Label(if packet.urgent { "Urgent" } else { "Next" }.into());
+            let tip = if packet.urgent { "Back in its turn" } else { "Before the others" };
+            let urgent = act(format!("factory-urgent:{id}:{n}"), urgent, tip, Step::Urgent { packet: n, on }, cx);
+            let reject = ui::Face::Icon("icons/dismiss.svg");
+            let reject = act(format!("factory-reject:{id}:{n}"), reject, "Don't do it", Step::Reject { packet: n }, cx);
+            let urgent = urgent.text_color(rgb(if packet.urgent { theme::NEEDS_YOU } else { theme::MUTED }));
+            div().flex().items_center().gap_1().child(title).child(urgent).child(reject)
+        });
+        let rows: Vec<_> = rows.collect();
+        let list = div()
+            .id(ElementId::Name(format!("factory-queue:{id}").into()))
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .children(rows);
+        let typed = matches!(&self.model.mark_input, Some(MarkInput::Packet { pane, .. }) if *pane == id);
+        let write = match typed {
+            true => {
+                let line =
+                    div().px_2().py_0p5().rounded(px(theme::RADIUS_SM)).border_1().border_color(rgb(theme::MARK));
+                line.child(self.render_field("What needs doing?", cx)).into_any_element()
+            }
+            false => {
+                let mark = format!("factory-write:{id}");
+                let step = Step::Write(station.id.clone());
+                let add = ui::button(
+                    ElementId::Name(mark.clone().into()),
+                    ui::Button::Secondary("Add work".into()),
+                    ui::State::Rest,
+                );
+                let add = add.child(self.controls.mark(mark));
+                let add = add.on_click(cx.listener(move |this, _, window, cx| {
+                    this.floor_step(id, step.clone(), window, cx);
+                }));
+                div().flex().child(add).into_any_element()
+            }
+        };
+        div().pt_1().flex().flex_col().gap_1().child(list).child(write).into_any_element()
     }
 
     /// `id`'s city as last drawn: its camera, where it is, its plan and how it was seen.

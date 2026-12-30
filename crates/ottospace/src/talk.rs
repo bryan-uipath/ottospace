@@ -750,6 +750,10 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
+            ("talk", "talk-priority", _) if let Some(id) = place => {
+                self.open_row_menu(MenuOf::HeadPriority(id), false, window, cx);
+                return true;
+            }
             ("talk", "talk-more", _) if let Some(id) = place => {
                 self.open_row_menu(MenuOf::Task(id), false, window, cx);
                 return true;
@@ -1348,7 +1352,7 @@ impl Workspace {
             }
             _ => None,
         };
-        // Snooze, the turn's Stop while one runs, then Done.
+        // Its priority, Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(place, cx);
         let done = finish.pop_if(|_| self.model.finish(place).is_some_and(|b| b.done));
         // One line, the rest on hover with the facts.
@@ -1398,10 +1402,12 @@ impl Workspace {
                 .text_color(rgb(theme::MUTED))
                 .child(line)
         });
-        // Chat · Terminal at the left, the actions at the right.
+        // Chat · Terminal at the left, the actions at the right; narrow, they wrap: Done is never cut.
         let controls = div()
-            .h(px(32.))
+            .min_h(px(32.))
             .flex()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap_2()
             .children(self.view_switch(subject, cx))

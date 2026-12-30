@@ -364,6 +364,8 @@ pub struct Factories {
     pub listed: Vec<Factory>,
     /// How each pane shows its factory's file, once the user moved or turned it.
     pub canvases: BTreeMap<PaneId, Canvas>,
+    /// What each file's log replays to, or why it cannot be used. None: not read yet.
+    pub logs: BTreeMap<String, Result<crate::factory_log::State, String>>,
 }
 
 impl Factories {

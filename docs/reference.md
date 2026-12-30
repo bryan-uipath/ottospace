@@ -346,7 +346,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    so. It stays once the agent ended. Under the header of a native conversation, its
    [dial](#the-agents-lights). Drag its left edge to make it wider or narrower. Opening a conversation, or a click on a tab, while a new
    task is half written puts the line aside: the box gets it back when it opens again.
-5. **Snooze, Done.** At the header's right: **Snooze** (while the agent runs), then a green
+5. **Priority, Snooze, Done.** At the header's right: **P3 ▾**, the task's priority (its menu sets P1 to P5; folded, it is in ⋯), **Snooze** (while the agent runs), then a green
    **✓ Done**. Two choices: keep working and come back to me, or I'm completely done. Snooze
    takes the task off the rail and leaves its agent working, mid-turn or idle (one waiting on
    work of its own, such as a background review); it is back on the rail, needing you, at the
@@ -567,7 +567,7 @@ full path is not watched for changes.
 Each command is a row of ⌘⇧P, first in the list, under `config.ts`: only you run it, once at a time. The file runs again at each press, so
 keep nothing in a variable between two. A command has 60 seconds, and what it started ends with it (an app opened with `open` stays); a `shell.cmd` it did not `await` is waited for.
 Done, it says nothing; failed, a card says why. `shell.cmd(line, { ok, timeout, cwd })` runs a line of `sh` in your home folder and gives
-`out`, `err` and `code`; it throws on an exit code not in `ok` (`[0]`) or after `timeout` seconds (10). For example:
+`out`, `err` and `code`; it throws on an exit code not in `ok` (`[0]`) or after `timeout` seconds (10), an error whose own `code` is `failed` or `timeout`. For example:
 
 ```ts
 import { command, shell } from "taloplex";
@@ -1539,8 +1539,10 @@ else the first pane there showing a file or page. An agent's several summaries s
 - **A word's other uses** (the same flag and server) in its file are tinted once the caret has rested on it a moment, until
   it or the text is elsewhere: this name's alone, not another's of the same letters. In a diff too, on the lines a hover reads.
   It asks only a server that already runs.
-- **A word finished** (the same flag and server): ⌃Space while you type lists what may finish it (⌥Esc too: macOS may keep
-  ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
+- **A word finished** (the same flag and server): what may finish a word is listed as you begin it, or type a `.`, once the
+  server is ready (`editor.suggest_as_you_type`: `false`, at ⌃Space alone). A list that came so offers only what begins with your first letter, leaves ↵ a line break until you
+  typed part of what it would finish, says nothing with nothing to offer, and goes with vim's Esc. ⌃Space lists it anywhere
+  (⌥Esc too: macOS may keep ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
   Insert only, and with one cursor. What would add an import is not listed yet.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
   `crontab -e`, or ⌃G in an agent's CLI, run in one of Taloplex's terminals. A terminal opened with the flag on
@@ -1669,7 +1671,7 @@ says so.
   row: `main › … › #1723 › #1724 › … › #1730`, `8/14`, a `…`'s menu the rest), and so
   have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
   `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that
-  one changes it too, else shows its first file not done. **One | Whole** over the files, or `ga` in the list or a diff, turns the whole stack into one change, from the branch under it to its top, and back to the pull request you came from, the file kept (in Changes: The whole stack in the `▾` menu). There each changed line has its pull request's number beside it: the last one that changed it. `#685 is behind #684` says a pull request lacks the last commit of the one it is on; a line with no number is in none of them, as one you have not pushed is. With `pr_post` a comment there may be for the pull request of its line (none while one is behind). `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of Taloplex's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. A pick is the checkout's, in every view
+  one changes it too, else shows its first file not done. **One | Whole** over the files, or `ga` in the list or a diff, turns the whole stack into one change, from the branch under it to its top, and back to the pull request you came from, the file kept (in Changes: The whole stack in the `▾` menu). There each changed line has its pull request's number beside it: the last one that changed it. `#685 is behind #684` says a pull request lacks the last commit of the one it is on; a line with no number is in none of them, as one you have not pushed is. With `pr_post` a comment there may be for the pull request of its line (none while one is behind). `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of Taloplex's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. `#685 has newer commits on GitHub` says the branch checked out there is behind its own pull request: **Update** (your press only) gets them through your `git` and moves your branch forward, as `git pull --ff-only` does, no hook run. With changes not committed, an agent at work there, a program named by the repository's own git config, or commits on both sides it says so instead, and nothing moves. A pick is the checkout's, in every view
   of it, until another branch is checked out; it is not kept over a restart. With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
   as a page of its own, ticked as a file is (one edited since is no longer done). `gt` (or Tour in the header)
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
@@ -2026,6 +2028,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `editor.relative_numbers` | Lines in the file editor are numbered from the caret's, which keeps its own number: `5j` lands on the line numbered 5. Diffs keep their numbers | `false` |
 | `editor.language_servers` | The language servers ⌘Y, F12 and ⌃Space ask (flag `language`), each by its program's path: `{"typescript": "~/ts7/tsc"}`. TypeScript 7's `tsc` is its own server, for JavaScript too: in npm's `@typescript/typescript-darwin-arm64`, `lib/tsc` | none |
 | `editor.wrap` | Long lines in the file editor and in diffs go on in the next row, under the line's own indent: `true`, at the pane's edge; a number, at that column (20 or more), or the edge if nearer; `false`, not at all, the view scrolling sideways. ⌥Z turns it for all, until turned again; a message's lines always wrap, the side rail's diff's never | `true` |
+| `editor.suggest_as_you_type` | What may finish a word is listed as you type it (flag `language`), not at ⌃Space alone | `true` |
 | `editor.ignore_whitespace` | Diffs start without changes of white space only; `gw` in one turns it for all | `false` |
 | `repos` | The repositories the Repos section lists, in its order: each a path, or `{"path": …, "pinned": true}`. Opt-in: the section's + (the folder you pick, or one inside a repository), a folder dropped on the section, and Add Folder to Repos (⌘⇧P: the focused terminal's folder, else the tab's task's) add one at the end, by its full path; a folder that is no repository is refused. The trash on a name takes it off; nothing on disk is touched. An entry that is a folder of repositories (older settings named folders to look in) lists them as one group, folded until you unfold it, removed whole; one of them added by itself leaves the group. `OTTOSPACE_REPOS` (`:` between directories) wins over it, and lists what they hold flat. At most 64 | none (before: `~/code`, `~/notes`) |
 | `tasks` | Where tasks are kept, one JSON file each. A relative path is inside `~/.ottospace` | `tasks` |
@@ -2148,7 +2151,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed (design: docs/ai/full-speed.md) |
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is, in a diff too (vim's `gh` or `K`), where it is defined (F12, `gd`, ⌘-click) what may finish it (⌃Space) and its other uses in the file, from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
-| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. They only show: nothing runs yet (design: docs/ai/factories.md) |
+| `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. You may add work to a queue; nothing runs yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered (the Curtain does not count, nor Taloplex's window while it fills the display). It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
 | `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
 
@@ -2447,7 +2450,7 @@ file. Nothing in it is written. The state's `routines_bar` gives each row's kind
 ### Factories
 
 Factories (the `factories` flag) lists files that say how work goes from one agent to the next: each `.yml` of
-`~/.ottospace/factories`, then of each listed repository's `.ottospace/factories`, under its name. They only show: nothing
+`~/.ottospace/factories`, then of each listed repository's `.ottospace/factories`, under its name. Nothing
 runs yet. A row says how many stations it has; its hover each station and where an item goes next. A file with
 something wrong is red and says how many problems; its hover says them all. A click or ↵ opens it.
 
@@ -2459,9 +2462,13 @@ the right; Esc closes the card. 3D or 2D, top left. A drag turns it (in 2D, move
 or ⌘ with a scroll zooms, a scroll moves it, ⌥ with a scroll turns it. Comment (💬) takes a station or a belt with its
 lines of the file. Edit in its header, or ⌃G, shows the file's text, and Preview the city again.
 
+A queue's card lists the work packets that wait there, the next to go first. **Add work** writes one (↵ keeps it and
+starts the next, Esc ends); Next puts one before the others; × drops it. Each step is written to the factory's log in
+`~/.ottospace/factory-runs` before it shows, so the work is there after a restart. Only you change it, never an agent.
+
 Where work waits, a station grows a floor for each item (twelve at most; its name has the count): amber waits for you, cyan is
 being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. The
-rest is only in **Play demo** for now, about a minute of made-up work, as nothing else runs yet: items ride the belts (white
+movement is only in **Play demo** for now, about a minute of made-up work, as nothing else runs yet: items ride the belts (white
 onward, red sent back, green landing). It never changes a file or starts anything; under Reduce Motion it is one still.
 
 Read while the section or a factory's file is open (on opening, as that file changes, then every 10 s): no link is followed, at most 50 files a folder, 30 stations and
