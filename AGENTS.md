@@ -380,7 +380,8 @@ Design note: `docs/ai/attention/plan.md`.
   the command's output, before and after where there is a before. No evidence, no merge.
 - **New or changed UX names what it was compared with**: a `Compared with:` line in the body, the nearest
   existing UI, each deliberate difference with why, and a picture of both side by side. A change to nothing a person
-  sees or does (look, word, key, click, order) says `Compared with: none, <why>`. Its xreview applies the check in `docs/ai/ui.md`, "Reviewing UX".
+  sees or does (look, word, key, click, order) says `Compared with: none, <why>`. When the diff changes any of these,
+  whatever the line says, its xreview runs one more reviewer, `.claude/skills/ux-review` (`docs/ai/ui.md`, "Reviewing UX").
 - **To let the user try a pull request, build it here** and give the command that runs it beside their own app, with a
   home and socket of its own: `OTTOSPACE_HOME=<dir> OTTOSPACE_SOCKET=<dir>/sock
   <app>/Contents/MacOS/ottospace`, `<app>` as `scripts/web-bundle` prints it. Not `osi install pr <n>`: it takes a
