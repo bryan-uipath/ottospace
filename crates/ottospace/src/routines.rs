@@ -393,14 +393,14 @@ impl Workspace {
                                 }
                             }))
                     });
-                    // Notes left for its next run: how many at rest, the user's word waiting in the warning's
-                    // colour; `board` on hover opens them.
+                    // Notes left for its next run: how many at rest (said on hover), the user's word waiting in
+                    // the warning's colour; `board` on hover opens them.
                     let count = |stage| self.model.routines.board_count(&routine.name, stage);
                     let (asked, queued) = (count(Stage::Asked), count(Stage::Queued));
                     let left = (asked + queued > 0).then(|| {
-                        let said = format!("{} note{}", asked + queued, if asked + queued == 1 { "" } else { "s" });
                         let color = if asked > 0 { theme::WARNING } else { theme::PRIMARY };
-                        when(said, color).group_hover("routine-row", |s| s.invisible())
+                        let count = div().flex_none().text_xs().text_color(rgb(color));
+                        count.child((asked + queued).to_string()).group_hover("routine-row", |s| s.invisible())
                     });
                     let board = (asked + queued > 0).then(|| {
                         let name = routine.name.clone();
@@ -471,7 +471,12 @@ impl Workspace {
                         this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
                     }));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
-                    (row, tip(routine, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
+                    let said = tip(routine, &self.model.routine_runner(routine), armed, paused, last, &home);
+                    (
+                        row,
+                        [board_said(asked, queued), Some(said)].into_iter().flatten().collect::<Vec<_>>().join("\n"),
+                        runs,
+                    )
                 }
             };
             // No tooltip while its menu is open: it would cover the menu.
@@ -875,6 +880,13 @@ fn tip(
         .flatten()
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// A routine's open notes in words, its hover's: `2 notes for its next run, 1 waiting for you`.
+fn board_said(asked: usize, queued: usize) -> Option<String> {
+    let all = asked + queued;
+    let waits = if asked > 0 { format!(", {asked} waiting for you") } else { String::new() };
+    (all > 0).then(|| format!("{all} note{} for its next run{waits}", if all == 1 { "" } else { "s" }))
 }
 
 /// A run in words, its hover's: at work or needing you said first, then its verdict, if it has one
