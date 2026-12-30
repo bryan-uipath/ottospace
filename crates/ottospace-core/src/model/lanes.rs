@@ -106,6 +106,11 @@ impl Model {
         let to = self.addressed(&Subject::Task(host));
         let held = self.carded.is_some_and(|(_, id)| to == Subject::Task(id));
         self.carded = to.task().filter(|_| self.cards_wait(&to) || (held && self.typing_to(&to))).map(|id| (host, id));
+        // The composer is another's now: one that ended takes no keys.
+        let takes = self.talk_writable(&Subject::Task(host));
+        if let Some(talk) = self.talk.as_mut() {
+            talk.keys &= takes;
+        }
     }
 
     /// The open drawer's conversation: its picked tab's.
@@ -159,10 +164,6 @@ impl Model {
         crate::chat_page::css(self.agent_token(name))
     }
 
-    fn mediator(&self, host: TaskId) -> String {
-        self.tasks.get(host).and_then(|task| task.who()).unwrap_or(self.default_agent()).to_string()
-    }
-
     /// The tabs over the conversation at `subject`'s place; none with no call.
     pub fn lanes(&self, subject: &Subject) -> Vec<Lane> {
         let Some((host, call)) = self.call_of(subject) else { return Vec::new() };
@@ -172,7 +173,7 @@ impl Model {
             Lane { task, colour: self.agent_token(&name), name, line, state, on, tip }
         };
         let own = self.host_line(host, call);
-        let mediator = lane(host, self.mediator(host), own);
+        let mediator = lane(host, self.agent_of(host), own);
         let members = call.members.iter().filter_map(|m| {
             let id = m.task?;
             Some(lane(id, m.name.clone(), self.member_line(call, m, id)))
@@ -222,7 +223,7 @@ impl Model {
     /// The call of task `host` as its board; none before it begins.
     pub fn call_board(&self, host: TaskId) -> Option<Board> {
         let (_, call) = self.call_of(&Subject::Task(host)).filter(|(id, _)| *id == host)?;
-        let mediator = self.mediator(host);
+        let mediator = self.agent_of(host);
         let names: Vec<(String, String)> =
             call.members.iter().map(|m| (m.name.clone(), self.agent_css(&m.name))).collect();
         let mut what = vec![("Call with ".to_string(), None)];
@@ -255,13 +256,14 @@ impl Model {
             }
             false => format!("{said} {}", if said == 1 { "post" } else { "posts" }),
         };
-        let step = |name: String, state| Step { name, state };
         Some(Board {
             what,
             meta,
             time,
-            steps: vec![step("Apart".into(), apart), step(format!("{mediator} answers"), answer)],
+            steps: vec![Step::new("Apart", apart), Step::new(format!("{mediator} answers"), answer)],
             posts: self.call_posts(call, &mediator),
+            lines: Vec::new(),
+            held: None,
             note: self.call_note(call, &mediator),
         })
     }
@@ -286,7 +288,7 @@ impl Model {
                         [] => "everyone".to_string(),
                         some => super::rounds::and(&some.iter().map(|id| member(*id)).collect::<Vec<_>>()),
                     }),
-                    colour: post.by.map_or(self.muted(), |id| self.agent_css(member(id))),
+                    colour: post.by.map_or(crate::theme::identity(None), |id| self.agent_token(member(id))),
                     status,
                     text: post.text.clone(),
                 }
@@ -312,16 +314,12 @@ impl Model {
                 n: None,
                 who: member.name.clone(),
                 to: None,
-                colour: self.agent_css(&member.name),
+                colour: self.agent_token(&member.name),
                 status: status.into(),
                 text,
             });
         }
         posts
-    }
-
-    fn muted(&self) -> String {
-        crate::chat_page::css(crate::theme::identity(None))
     }
 
     fn call_note(&self, call: &Call, mediator: &str) -> Option<String> {
@@ -331,7 +329,7 @@ impl Model {
             Phase::Apart if call.members.len() == 1 => Some(format!("{mediator} takes it from there.{builds}")),
             Phase::Apart => Some(format!("None sees another's answer. {mediator} reads them once {both} in.{builds}")),
             Phase::Closing => Some(format!("{mediator} starts now.")),
-            Phase::Paused => Some(format!("Paused as ottospace quit. Start: {mediator} goes on with what is here.")),
+            Phase::Paused => Some(format!("Paused as Taloplex quit. Start: {mediator} goes on with what is here.")),
             Phase::Over if !call.answered => Some(format!("Stopped before {mediator} answered.")),
             _ => None,
         }
@@ -530,6 +528,7 @@ mod tests {
             now: 2_000,
             calm: false,
             still: true,
+            activity: true,
         }
     }
 
@@ -719,7 +718,7 @@ mod tests {
         let (mut m, _) = working();
         let given = |to| crate::drafts::Given { to, text: "cache it".into(), why: "it is slow".into() };
         for to in [ALICE, HOST] {
-            assert_eq!(m.draft_refusal(2, &given(to), None).as_deref(), Some(super::super::drafts::APART));
+            assert_eq!(m.draft_refusal(2, &given(to)).as_deref(), Some(super::super::drafts::APART));
         }
         for of in [BOB, ALICE] {
             says(&mut m, of.clone(), "done");
@@ -727,7 +726,7 @@ mod tests {
         }
         system(&mut m, Action::Tick { now: 60_000 });
         up(&mut m, HOST);
-        assert_ne!(m.draft_refusal(2, &given(ALICE), None).as_deref(), Some(super::super::drafts::APART));
+        assert_ne!(m.draft_refusal(2, &given(ALICE)).as_deref(), Some(super::super::drafts::APART));
     }
 
     #[test]
@@ -873,7 +872,7 @@ mod tests {
         let bob = &board.posts[0];
         assert_eq!((bob.n, bob.who.as_str(), bob.status.as_str()), (Some(1), "bob", "hidden from alice"));
         assert_eq!((board.posts[1].who.as_str(), board.posts[1].status.as_str()), ("alice", "no answer yet"));
-        assert_ne!(bob.colour, "", "in its own colour");
+        assert_ne!(bob.colour, crate::theme::identity(None), "in its own colour");
         assert_eq!(board.steps.iter().map(|s| s.state).collect::<Vec<_>>(), [StepState::On, StepState::Todo]);
         says(&mut m, ALICE, "bcrypt cost 14");
         gone(&mut m, BOB);
@@ -956,7 +955,7 @@ mod tests {
         let half = vec![Event::TurnStarted, Event::Text { text: crate::transcript::Text::new("Looking.") }];
         system(&mut m, Action::AgentEvents { task: HOST, events: half, at: 1_500 });
         gone(&mut m, HOST);
-        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "ottospace quit", 1_000);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "Taloplex quit", 1_000);
         m.agents.push(HOST);
         m.chat_mut(&HOST).unwrap().transcript.started(true);
         system(&mut m, Action::Tick { now: 61_000 });
@@ -975,7 +974,7 @@ mod tests {
         }
         system(&mut m, Action::Tick { now: 60_000 });
         up(&mut m, HOST);
-        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "ottospace quit", 1_000);
+        m.tasks.get_mut(1).unwrap().board.as_mut().unwrap().end(Phase::Paused, "Taloplex quit", 1_000);
         system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_500 });
         assert_eq!(m.call_phase(1), Some(Phase::Answer));
         says(&mut m, HOST, "Fixed.");

@@ -54,7 +54,7 @@ acts (`agent-mode.md`, "Web panes: See").
 | `web_console` | See and act | The page's errors and warnings since it loaded (`Runtime.consoleAPICalled`, `Log.entryAdded`, `Runtime.exceptionThrown`), at most 100, each address in them without sign-in, query or fragment. ottospace keeps none: Chromium keeps what a page logged, and a read enables `Runtime` and `Log` (which send it again before answering), then disables them. Refused while the user's DevTools inspect the page: one DevTools session, theirs. |
 | `web_wait` | See | Until a node shows (`query`: its name's part; `root`: a `ref`), or with `gone` none does; the page's tree read every 500 ms, as `app_read`'s; at most 60 s. Its reply is `app_read`'s of that node. With `quiet` (See and act, as `web_network`): until no request (`requests`: an address part) has been in flight for `quiet_ms` (500), as Playwright's `networkidle`; a WebSocket, EventSource or request in flight 5 s after the wait first saw it (a long poll) never counts; WebRTC is unseen (4c). |
 | `web_steps` | each step's own | A list of 1 to 20 steps run in order in one call, below. |
-| `web_open` | profile not `off` | A web pane in the task's own workspace: on show, a split beside its conversation, as `open_file`'s (the owner's call), the keyboard where it was; else, or if it would take the keyboard (no one's keys anywhere), in a tab behind, its page loaded unseen. The address as `web_go` allows; `profile` default `default`, one there and not `off` (refused alike otherwise); at most 5 a task. |
+| `web_open` | profile not `off` | A web pane in the task's own workspace: a tab over its last page, unless the user is in that; else on show, a split beside its conversation, as `open_file`'s (the owner's call), the keyboard where it was; else, or if it would take the keyboard (no one's keys anywhere), in a tab behind, its page loaded unseen. The address as `web_go` allows; `profile` default `default`, one there and not `off` (refused alike otherwise); at most 5 a task. |
 | `web_network` | See and act | Requests by URL pattern: method, status, type, timing, size; URLs without query or fragment (as `captured.url`) below Develop. `Authorization`, `Cookie`, `Set-Cookie` always dropped. Request bodies (`body`, 8 KB each, 64 KB a reply, 256 KB a page; `body_cut`) only for a request made while its document was under Develop, never a navigation's form, dropped as another document commits (`Page.frameNavigated`: an error page and Back too) or the grant changes. No response bodies. |
 | `web_eval` | Develop | An expression in the page's main world, `returnByValue`, about 32 KB at most; in the execution context checked, never another document's; its result dropped if the grant or Develop changed meanwhile. One shot: a recorder is run again after each load. |
 
@@ -122,8 +122,11 @@ sends requests as the signed-in user. So it is never implied by act.
   marks as its gesture (not in a page a task ran script in, below), after the task's last act, and its redirects; a frame's step never is. A
   metadata address is stopped even then, but where the user typed it. A name not checked in the
   last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
-  loaded again, the page or that frame, once it passes (a GET); a form sent to one is stopped. Of
-  `file:`, only the file the pane shows reloads.
+  loaded again once it passes (a GET); a form sent to one is stopped. Of
+  `file:`, only the file the pane shows reloads. A frame's step is never loaded again: its request, a
+  form or a redirect too, is held on Chromium's IO thread until its name is looked up (`Framed`; at most
+  32 at once), then sent or refused. Left: one a service
+  worker answers is not looked up, and what that worker fetches is not checked.
 - A task's script (`web_eval`) is its act too, as it is sent and as it answers: a navigation after it is
   checked, even just after the user's ↻. From then on a click in that pane is no longer
   the user's word (the script may have changed what it does, there or in a page Back brings

@@ -65,6 +65,12 @@ impl Codex {
     pub fn new(home: PathBuf) -> Self {
         Self { home, max_files: 1000, heads: Cache::default(), names: Cache::default(), models: Cache::default() }
     }
+
+    fn name(&self, id: &str) -> Option<String> {
+        let index = Some(self.home.join("session_index.jsonl")).filter(|_| self.home.is_absolute())?;
+        let (names, ..) = self.names.get(&index, || Some(Arc::new(thread_names(&index))))?;
+        names.get(id).cloned()
+    }
 }
 
 impl SessionReader for Codex {
@@ -118,9 +124,18 @@ impl SessionReader for Codex {
     /// The thread's name in `<codex home>/session_index.jsonl`, for the sessions that have one.
     /// A rollout itself records no title.
     fn title(&self, session: &SessionRef) -> Option<String> {
-        let index = Some(self.home.join("session_index.jsonl")).filter(|_| self.home.is_absolute())?;
-        let (names, ..) = self.names.get(&index, || Some(Arc::new(thread_names(&index))))?;
-        names.get(&session.id).cloned()
+        self.name(&session.id)
+    }
+
+    /// `rollout-<time>-<id>.jsonl`, of any day: not the newest `max_files` alone.
+    fn titled(&self, id: &str) -> Option<Option<String>> {
+        let mut rollouts = Vec::new();
+        if self.home.is_absolute() {
+            newest_first(&self.home.join("sessions"), 3, usize::MAX, &mut rollouts);
+        }
+        let ends = format!("-{id}.jsonl");
+        let named = |path: &&PathBuf| path.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.ends_with(&ends));
+        rollouts.iter().filter(named).any(|path| head(path).is_some_and(|head| head.id == id)).then(|| self.name(id))
     }
 
     /// The rollouts whose `parent_thread_id` is this session's: its sub-agents. Among the

@@ -17,8 +17,8 @@ impl Model {
 
     /// ↑ or ↓: the row the keys are on. It wraps.
     pub(super) fn clone_move(&mut self, delta: i32) {
+        let count = self.clone_rows().len() as i64;
         let Some(dialog) = &mut self.clone else { return };
-        let count = dialog.rows().len() as i64;
         if count > 0 {
             dialog.selected = (dialog.selected as i64 + i64::from(delta)).rem_euclid(count) as usize;
         }
@@ -34,14 +34,14 @@ impl Model {
     /// ↵: the row cloned into `<clone_dir>/<name>`. One clone at a time; none with no folder
     /// to clone into; a line that names no repository stays to be fixed.
     pub(super) fn clone_choose(&mut self, index: Option<usize>, effects: &mut Vec<Effect>) {
+        let rows = self.clone_rows();
         let Some(dialog) = &mut self.clone else { return };
-        let rows = dialog.rows();
-        let Some(remote) = rows.get(index.unwrap_or(dialog.selected)).cloned() else {
+        let Some((remote, standing)) = rows.get(index.unwrap_or(dialog.selected)).cloned() else {
             dialog.said = Some(clone::NOT_A_REPO.into());
             return;
         };
         if let Some(host) = dialog.on.clone() {
-            return self.host_clone(host, remote, effects);
+            return self.host_clone(host, remote, standing, effects);
         }
         if self.cloning.is_some() {
             dialog.said = Some(clone::ONE_AT_A_TIME.into());

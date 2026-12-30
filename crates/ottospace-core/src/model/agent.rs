@@ -48,6 +48,8 @@ impl Model {
         let terminals = std::mem::take(&mut self.agent.terminals);
         self.agent.terminals = terminals.into_iter().filter(|(pane, _)| self.is_terminal(*pane)).collect();
         self.agent.landed.retain(|pane, _| apps.contains(pane));
+        let made = std::mem::take(&mut self.agent.made);
+        self.agent.made = made.into_iter().filter(|(pane, _)| self.pane(*pane).is_some()).collect();
         // Never above its profile's `agents` (a web pane's): the user's cap on what its logins do.
         let level = |pane: &PaneId| {
             if self.is_terminal(*pane) {
@@ -118,9 +120,9 @@ impl Model {
         effects.push(Effect::WebPaints { pane });
     }
 
-    /// Whether web pane `pane` is on show, or recorded as if it were.
+    /// Whether web pane `pane` is drawn, or recorded as if it were.
     pub fn web_drawn(&self, pane: PaneId) -> bool {
-        self.shown_panes().contains(&pane) || self.recordings.contains_key(&pane)
+        self.seen(pane) || self.recordings.contains_key(&pane)
     }
 
     /// Whether web pane `pane`'s page is live (Chromium paints it, it takes input): drawn, or in use
@@ -131,8 +133,7 @@ impl Model {
 
     /// The pages tasks use off show, for the status bar: each pane and its tasks, the last used first.
     pub fn pages_behind(&self) -> Vec<(PaneId, Vec<TaskId>)> {
-        let shown = self.shown_panes();
-        let mut uses: Vec<_> = self.agent.using.iter().filter(|((pane, _), _)| !shown.contains(pane)).collect();
+        let mut uses: Vec<_> = self.agent.using.iter().filter(|((pane, _), _)| !self.on_show(*pane)).collect();
         uses.sort_by_key(|(_, last)| std::cmp::Reverse(last.at));
         let mut behind: Vec<(PaneId, Vec<TaskId>)> = Vec::new();
         for ((pane, task), _) in uses {
@@ -398,6 +399,7 @@ impl Model {
         let Some(grant) = self.agent.panes.get(&pane).filter(|_| !self.is_terminal(pane)) else {
             return Err(format!("pane {pane} is not an app or web pane"));
         };
+        self.apart(pane, caller)?;
         if grant.level < Level::See {
             return Err(off_at(pane));
         }
@@ -443,10 +445,12 @@ impl Model {
     }
 
     /// What `caller` may do in terminal `pane`: the user's pick, for every client. With none, a task's
-    /// agent at See, or at See and act in one it opened; a client with no pass anything, as ever.
+    /// agent at See, or at See and act in one it opened; a client with no pass anything, as ever. One on a
+    /// machine: nothing, as its desktop.
     pub fn terminal_level(&self, pane: PaneId, caller: Caller) -> Level {
         match (self.agent.chosen.get(&pane), caller) {
             (Some(level), _) => *level,
+            (None, _) if self.shell_host(pane).is_some() => Level::Off,
             (None, Caller::Anyone) => Level::Act,
             (None, Caller::Task(task)) if self.agent.terminals.get(&pane) == Some(&task) => Level::Act,
             (None, _) => Level::See,
@@ -454,9 +458,13 @@ impl Model {
     }
 
     /// Whether `caller` may read `pane`'s text (`capture`, `wait`, a picture, a recording, the state):
-    /// `pane_access`, and a terminal at See or more.
+    /// `pane_access`, and a terminal at See or more, never the user's sign-in on a machine.
     pub fn pane_reads(&self, pane: PaneId, caller: Caller) -> Result<(), String> {
         self.pane_access(pane, caller)?;
+        // What it says is a code the user then approves on GitHub: no client reads it, or puts one there.
+        if self.hosts.signing.as_ref().is_some_and(|s| s.pane == pane) {
+            return Err(format!("pane {pane} is a sign-in: the user's alone"));
+        }
         let off = self.is_terminal(pane) && self.terminal_level(pane, caller) < Level::See;
         if off { Err(off_at(pane)) } else { Ok(()) }
     }
@@ -501,6 +509,7 @@ impl Model {
             Caller::Task(task) => {
                 let space = self.tab_of(pane).and_then(|id| self.tabs.iter().find(|tab| tab.id == id));
                 let own = space.is_some_and(|tab| tab.space == self.task_space(task));
+                self.apart(pane, caller)?;
                 own.then_some(()).ok_or_else(|| {
                     format!("pane {pane} is not in task {task}'s workspace: a task's agent reaches only its own panes")
                 })
@@ -517,12 +526,16 @@ impl Model {
         }
     }
 
-    /// Whether task `task`'s agent may open one more terminal (`terminal_open`): not as the first pane of
-    /// its workspace while the user is there and nothing else has their keys, which it would take.
+    /// Whether task `task`'s agent may open a pane (`open_app`, `terminal_open`): not the first of its
+    /// workspace while the user is there and nothing else has their keys, which it would take.
+    pub fn pane_open_check(&self, task: TaskId) -> Result<(), String> {
+        let takes = self.focused.is_none() && self.keys_to_pane() && *self.space() == self.task_space(task);
+        (!takes).then_some(()).ok_or_else(|| agent_mode::TAKES_KEYS.into())
+    }
+
+    /// Whether task `task`'s agent may open one more terminal (`terminal_open`), by `pane_open_check` too.
     pub fn terminal_open_check(&self, task: TaskId) -> Result<(), String> {
-        if self.focused.is_none() && self.keys_to_pane() && *self.space() == self.task_space(task) {
-            return Err(agent_mode::TAKES_KEYS.into());
-        }
+        self.pane_open_check(task)?;
         let most = agent_mode::TERMINALS_MOST;
         let open = self.agent.terminals.values().filter(|by| **by == task).count();
         (open < most).then_some(()).ok_or_else(|| {
@@ -537,7 +550,7 @@ impl Model {
         // The user splits with their own keys: this is an agent's.
         if !self.by_user
             && self.terminal_open_check(task).is_ok()
-            && let Some(id) = self.open_beside_talk(task, Kind::Terminal, effects)
+            && let Some(id) = self.open_beside_talk(task, Kind::Terminal, crate::layout::Axis::Right, effects)
         {
             self.agent.terminals.insert(id, task);
             // Where the task works, not its workspace's default: another task's may be that.
@@ -546,6 +559,14 @@ impl Model {
             if let Some(pane) = self.panes.iter_mut().find(|pane| pane.id == id) {
                 pane.cwd = dir;
             }
+        }
+    }
+
+    /// `AppHost`: an app's window in the task's workspace, as `web_open`'s page: the keyboard stays.
+    pub(crate) fn app_open(&mut self, task: TaskId, kind: Kind, axis: crate::layout::Axis, effects: &mut Vec<Effect>) {
+        // The user opens apps with their own keys and clicks: this is an agent's.
+        if !self.by_user && matches!(kind, Kind::App { .. }) && self.pane_open_check(task).is_ok() {
+            self.open_beside_talk(task, kind, axis, effects);
         }
     }
 
@@ -584,6 +605,7 @@ impl Model {
     /// it reaches, whatever has the keys (⌘W closes that pane from a list or a box too). In no pane, no
     /// task's agent: the key would be ottospace's.
     pub fn key_access(&self, caller: Caller) -> Result<(), String> {
+        self.apart_hands(caller)?;
         match (self.focused, caller) {
             (Some(pane), _) => self.pane_access(pane, caller),
             (None, Caller::Anyone) => Ok(()),
@@ -620,7 +642,7 @@ impl Model {
             }
         };
         let view = |id: PaneId| {
-            let pane = self.pane(id)?;
+            let pane = self.pane(id).filter(|_| self.apart(id, caller).is_ok())?;
             // A terminal's is the caller's own: See in one another task's agent opened.
             let grant = match self.is_terminal(id) {
                 true => Some(Grant { level: self.terminal_level(id, caller) }),
@@ -649,7 +671,7 @@ impl Model {
     /// The user sees the real destination, never a label supplied by the requesting agent.
     pub(super) fn pane_choice(&self, task: TaskId, id: PaneId) -> Option<crate::ask::Choice> {
         use crate::transcript::{Text, clean};
-        let pane = self.pane(id)?;
+        let pane = self.pane(id).filter(|_| self.apart(id, Caller::Task(task)).is_ok())?;
         let granted = self.agent.panes.get(&id).is_some_and(|g| g.level >= Level::See);
         let own = self.pane_access(id, Caller::Task(task)).is_ok();
         let label = match &pane.kind {
@@ -773,15 +795,22 @@ impl Model {
             Some(Kind::Web { .. }) => agent_mode::WEB_PAGE.to_string(),
             _ => agent_mode::NO_NAME.to_string(),
         };
-        let failed = refused.is_some();
-        let label = format!("{} {app}", what.verb());
+        self.use_told(task, (app, pane), what, refused, at);
+    }
+
+    /// A row in the task's conversation: what it did in `app`, in `pane` (`NO_PANE`: a desktop window).
+    pub(super) fn use_told(
+        &mut self,
+        task: TaskId,
+        (app, pane): (String, PaneId),
+        what: AppUse,
+        refused: Option<String>,
+        at: u64,
+    ) {
+        let (label, failed) = (format!("{} {app}", what.verb()), refused.is_some());
         if let Some(chat) = self.chat_mut(&crate::talk::Subject::Task(task)) {
-            chat.transcript.app_used(
-                Notice::AppUsed { what, app, pane, refused, at, picture: None },
-                &label,
-                failed,
-                at,
-            );
+            let used = Notice::AppUsed { what, app, pane, refused, at, picture: None };
+            chat.transcript.app_used(used, &label, failed, at);
         }
     }
 

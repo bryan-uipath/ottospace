@@ -4,11 +4,12 @@
 
 use super::worktrees::Making;
 use super::{Action, Effect, Model};
+use crate::agents::Permission;
 use crate::call::{self, Call, Member, Phase, Seat};
 use crate::capture::plain;
 use crate::summary::fence;
 use crate::talk::Subject;
-use crate::tasks::{Assign, State, TaskId};
+use crate::tasks::{Assign, State, Task, TaskId};
 use crate::transcript::{Entry, Notice, Transcript, View};
 
 /// The most untracked files a member is told by name.
@@ -17,7 +18,7 @@ const MOST_LEFT: usize = 20;
 const MOST_TICK_MS: u64 = 60_000;
 
 /// Why a client's report of the disk or a member's worktree is refused.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what git and the disk say";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what git and the disk say";
 
 /// Why a line that tags more is not sent.
 pub(crate) const TOO_MANY: &str = "at most 4 agents in a call";
@@ -27,18 +28,26 @@ const STOPPED: &str = "stopped";
 impl Model {
     /// Task `id`'s start calls these agents (each a tag and its effort), its own agent the mediator:
     /// each once; more than `call::MOST`, none, and why. The new-task box's ↵ on a line of two tags or more.
-    pub fn call_file(&mut self, id: TaskId, agents: Vec<(String, Option<String>)>) -> Result<(), &'static str> {
+    pub fn call_file(
+        &mut self,
+        id: TaskId,
+        agents: Vec<(String, Option<String>)>,
+        shared: bool,
+        mode: Option<Permission>,
+    ) -> Result<(), &'static str> {
         let mut members: Vec<Member> = Vec::new();
         for (name, effort) in agents {
             if !members.iter().any(|m| m.name.eq_ignore_ascii_case(&name)) {
-                members.push(Member::new(name, effort));
+                // Settled here, as the box said it: a saved agent moved to another runner since gains no mode.
+                let mode = mode.filter(|_| self.takes_mode(&name));
+                members.push(Member { mode, ..Member::new(name, effort) });
             }
         }
         if members.len() > call::MOST {
             return Err(TOO_MANY);
         }
         if let Some(task) = self.tasks.list.iter_mut().find(|task| task.id == id).filter(|_| !members.is_empty()) {
-            task.board = Some(Call::new(members));
+            task.board = Some(Call { shared, mode, ..Call::new(members) });
         }
         Ok(())
     }
@@ -76,7 +85,15 @@ impl Model {
         }
     }
 
-    fn member_settled(&self, host: TaskId, id: TaskId) -> bool {
+    /// The mode picked for `task`, a call's not started yet, whose agent moved to a runner with none since: it
+    /// never starts without it.
+    pub(super) fn lost_mode(&self, task: &Task) -> Option<Permission> {
+        let waits = task.session.is_none() && (task.member_of.is_some() || task.board.is_some());
+        let name = task.agent.as_deref().or(task.persona.as_deref()).unwrap_or(self.default_agent());
+        task.permission.filter(|_| waits && !self.takes_mode(name))
+    }
+
+    pub(super) fn member_settled(&self, host: TaskId, id: TaskId) -> bool {
         let board = self.tasks.get(host).and_then(|task| task.board.as_ref());
         board.and_then(|call| call.member(id)).is_none_or(Member::settled)
     }
@@ -105,6 +122,7 @@ impl Model {
         let (now, no_builds) = (self.now, self.low_disk);
         let Some(host) = self.tasks.get(id).cloned() else { return };
         let Some(mut call) = host.board.clone() else { return };
+        let fired = self.later.fired.iter().find(|fired| fired.task == id).cloned();
         self.later_drop(id, effects);
         (call.phase, call.began, call.no_builds) = (Phase::Apart, now, no_builds);
         let checkout = self.task_worktree(id).map(String::from);
@@ -119,10 +137,15 @@ impl Model {
             let effort = member.effort.clone();
             let (paths, resolved, skills) = (host.paths.clone(), host.resolved.clone(), host.skills.clone());
             self.assign(task, Assign { agent: Some(member.name.clone()), effort, paths, resolved, skills });
+            self.tasks.set_permission(task, member.mode);
             // Drawn from its events, whatever `conversation_view` says: a terminal's turn end is not seen.
             self.views.push((Subject::Task(task), View::Native));
             member.task = Some(task);
             member.memory = self.memory_now(task);
+            if let Some(mode) = self.tasks.get(task).and_then(|task| self.lost_mode(task)) {
+                member.seat = Seat::Out(format!("its runner has no {} mode now", mode.label()));
+                continue;
+            }
             let Some(((repo, from), root)) = place.clone() else {
                 member.seat = Seat::Out("no repository to give it a worktree of".into());
                 continue;
@@ -132,6 +155,7 @@ impl Model {
             let making = Making { from: Some(from), tail, ..Making::new(task, repo, root, branch, seed) };
             self.make_worktree(making, effects);
         }
+        self.later_called(fired, &call.members.iter().filter_map(|member| member.task).collect::<Vec<_>>());
         self.views.retain(|(of, _)| *of != Subject::Task(id));
         self.views.push((Subject::Task(id), View::Native));
         if let Some(task) = self.tasks.get_mut(id) {
@@ -176,7 +200,7 @@ impl Model {
         self.members_stop(id, effects);
     }
 
-    fn call_tasks(&self, id: TaskId) -> Vec<TaskId> {
+    pub(super) fn call_tasks(&self, id: TaskId) -> Vec<TaskId> {
         let board = self.tasks.get(id).and_then(|task| task.board.as_ref());
         board.into_iter().flat_map(|call| &call.members).filter_map(|member| member.task).collect()
     }
@@ -212,6 +236,11 @@ impl Model {
         for task in std::mem::take(&mut self.finish.leaving) {
             if self.agent_runs(&Subject::Task(task)) {
                 self.finish.leaving.push(task);
+                continue;
+            }
+            // Done taken back meanwhile: it stays. Cleaned is done with too.
+            let host = self.tasks.get(self.tasks.host(task));
+            if !host.is_some_and(|host| matches!(host.state, State::Done | State::Cleaned)) {
                 continue;
             }
             let Some(why) = self.remove_worktree(task, effects) else { continue };
@@ -412,6 +441,9 @@ impl Model {
             return;
         }
         self.finish.cleaned.retain(|of| *of != id);
+        if !self.later_holds(id, effects) {
+            return;
+        }
         if let Some(call) = self.board(id) {
             call.phase = Phase::Answer;
         }
@@ -441,7 +473,11 @@ impl Model {
         let mut said = format!("You are {}, one of {} agents called on this.", me.name, call.members.len());
         if !others.is_empty() {
             let work = if others.len() == 1 { "works" } else { "work" };
-            said.push_str(&format!(" {} {work} on it apart; none of you sees another's work.", and(&others)));
+            let panes = match call.shared {
+                true => "the user lets each of you see the others' terminals and pages",
+                false => "none of you sees another's work, and another's panes are refused",
+            };
+            said.push_str(&format!(" {} {work} on it apart; {panes}.", and(&others)));
         }
         said.push_str(&format!(
             " {mediator} mediates: it reads your last message and makes the final change.\n\nThis folder is your own \
@@ -574,6 +610,7 @@ pub(super) mod tests {
     use super::*;
     use crate::agents::{Launch, Saved, Start};
     use crate::model::Origin;
+    use crate::model::chat::tests::typed;
     use crate::repos::{Repo, RepoDirs, Worktree};
     use crate::transcript::{Event, Outcome, Text};
 
@@ -597,7 +634,7 @@ pub(super) mod tests {
         let title = "why is login slow? fix it".to_string();
         m.update(Action::TaskAdd { title, priority: 3, state: State::Captured, tab: None, assign });
         m.tasks.get_mut(1).unwrap().repo = Some("/code/app".into());
-        m.call_file(1, vec![("bob".into(), None), ("alice".into(), None), ("Bob".into(), None)]).unwrap();
+        m.call_file(1, vec![("bob".into(), None), ("alice".into(), None), ("Bob".into(), None)], false, None).unwrap();
         m
     }
 
@@ -621,7 +658,7 @@ pub(super) mod tests {
         made.collect()
     }
 
-    fn starts(effects: &[Effect]) -> Vec<(Subject, Launch, Option<String>)> {
+    pub(in crate::model) fn starts(effects: &[Effect]) -> Vec<(Subject, Launch, Option<String>)> {
         let new = effects.iter().filter_map(|effect| match effect {
             Effect::StartAgent { task, start: Start::New(launch), cwd, .. } => {
                 Some((task.clone(), launch.clone(), cwd.clone()))
@@ -779,6 +816,227 @@ pub(super) mod tests {
         let started = starts(&m.update(Action::TalkStart));
         assert_eq!((started.len(), started[0].0.clone(), call(&m).phase), (1, HOST, Phase::Answer));
         assert!(started[0].1.body.as_ref().unwrap().contains("none answered"));
+    }
+
+    const S1: &str = "0b0e7a52-6a0e-4a57-9d1b-3f4f0c7f5a11";
+
+    /// Both answered and gone, and the mediator at work in session `S1`: what it was told.
+    fn mediating() -> (Model, Option<String>) {
+        let (mut m, paths) = working();
+        // The user's words to all, as they work.
+        typed(&mut m, "keep the API");
+        m.update(Action::TalkSend);
+        // Each ends its turn, then answers those words, which waited for it.
+        for (task, text) in [(BOB, "N+1 query"), (ALICE, "bcrypt cost 14")] {
+            says(&mut m, task.clone(), "Looking.");
+            says(&mut m, task, text);
+        }
+        gone(&mut m, BOB);
+        gone(&mut m, ALICE);
+        removed(&mut m, 2, &paths[0], None);
+        let started = starts(&removed(&mut m, 3, &paths[1], None));
+        let session = Some(S1.to_string());
+        system(&mut m, Action::AgentStarted { task: HOST, session, at: 1_000 });
+        (m, started[0].1.body.clone())
+    }
+
+    /// The mediator's process.
+    fn crashes(m: &mut Model, missing: bool) -> Vec<Effect> {
+        let events = vec![Event::Exited { code: None, signal: Some(11), details: false }];
+        system(m, Action::AgentEvents { task: HOST, events, at: 1_600 });
+        // Its session's file never written: the shell says so.
+        if missing {
+            system(m, Action::SessionMissing { task: 1, id: S1.into() });
+        }
+        gone(m, HOST)
+    }
+
+    /// The mediator's process is up, in session `S1`; what it is sent beside its first message.
+    fn up_again(m: &mut Model) -> Vec<String> {
+        sends(&system(m, Action::AgentStarted { task: HOST, session: Some(S1.into()), at: 1_700 }))
+    }
+
+    fn sends(effects: &[Effect]) -> Vec<String> {
+        let sent = effects.iter().filter_map(|effect| match effect {
+            Effect::AgentSend { task, text } if *task == HOST => Some(text.clone()),
+            _ => None,
+        });
+        sent.collect()
+    }
+
+    fn waits(m: &Model) -> Vec<&str> {
+        m.queue_of(&HOST).iter().map(|queued| queued.text.as_str()).collect()
+    }
+
+    /// Dead before a word, its session's file written or not: the user's next start, or message, gives
+    /// it both answers and the user's words again, and no member runs again.
+    #[test]
+    fn a_mediator_that_died_at_its_start_is_told_all_again() {
+        for (missing, message) in [(true, false), (true, true), (false, false), (false, true)] {
+            let (mut m, told) = mediating();
+            for said in ["N+1 query", "bcrypt cost 14", "to all: keep the API"] {
+                assert!(told.as_ref().unwrap().contains(said), "{said}: {told:?}");
+            }
+            assert_eq!(starts(&crashes(&mut m, missing)), [], "nothing starts by itself");
+            let shown = m.tasks.get(1).map(|task| task.shown());
+            assert_eq!((call(&m).phase, shown), (Phase::Over, Some(State::NeedsYou)));
+            let effects = if message {
+                typed(&mut m, "and add a test");
+                m.update(Action::TalkSend)
+            } else {
+                m.update(Action::TalkStart)
+            };
+            told_all(&m, &effects, &told);
+            assert_eq!(up_again(&mut m).len(), usize::from(message));
+            // The second start may die too: what the user wrote to it goes to the third, once.
+            crashes(&mut m, missing);
+            gone(&mut m, HOST);
+            assert_eq!(waits(&m), if message { vec!["and add a test"] } else { vec![] });
+            let effects = m.update(Action::TalkStart);
+            told_all(&m, &effects, &told);
+            assert_eq!(up_again(&mut m), [] as [String; 0], "after its first turn");
+            let sent = sends(&says(&mut m, HOST, "Fixed."));
+            assert_eq!((sent.len(), waits(&m).len()), (usize::from(message), 0), "{sent:?}");
+            if message {
+                says(&mut m, HOST, "Tested.");
+            }
+            assert_eq!((call(&m).phase, call(&m).answered), (Phase::Over, true));
+            assert_eq!(seats(&m), vec![Seat::Through, Seat::Through]);
+        }
+    }
+
+    /// `effects` start the mediator alone, in a new session, with what it was first `told`.
+    fn told_all(m: &Model, effects: &[Effect], told: &Option<String>) {
+        let started = starts(effects);
+        assert_eq!((started.len(), &started[0].0), (1, &HOST), "{effects:?}");
+        assert_eq!((&started[0].1.body, &started[0].1.title[..]), (told, "why is login slow? fix it"));
+        assert_eq!((call(m).members.len(), asked(effects)), (2, vec![]));
+    }
+
+    /// `text` with ⌘↵: into its first turn.
+    fn now(m: &mut Model, text: &str) -> Vec<Effect> {
+        typed(m, text);
+        m.update(Action::TalkSendNow)
+    }
+
+    /// Into its first turn: they wait for the next, in order and whole, a word ottospace sends too among
+    /// them; what ottospace itself sent does not.
+    #[test]
+    fn what_a_silent_mediator_was_sent_waits_in_order() {
+        let (mut m, _) = mediating();
+        let picture = crate::tasks::Pasted::new("00000000000000ab", "png").unwrap();
+        system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_050 });
+        m.chat_mut(&HOST).unwrap().images = vec![picture.clone()];
+        assert!(!now(&mut m, "first").is_empty());
+        m.chat_mut(&HOST).unwrap().transcript.send_with("continue", Vec::new(), 1_200);
+        now(&mut m, "continue");
+        crashes(&mut m, false);
+        assert_eq!(waits(&m), ["first", "continue"]);
+        assert_eq!(m.queue_of(&HOST)[0].images, [picture]);
+    }
+
+    /// A write that failed is back in the queue at once: its agent's end adds no second one.
+    #[test]
+    fn a_message_not_written_waits_once() {
+        let (mut m, _) = mediating();
+        now(&mut m, "first");
+        now(&mut m, "second");
+        let failed = Action::AgentSendFailed { task: HOST, text: "second".into(), images: Vec::new() };
+        system(&mut m, failed);
+        crashes(&mut m, false);
+        assert_eq!(waits(&m), ["first", "second"]);
+    }
+
+    /// Without `control` a device's message stays marked, also once the user sent it now: a next agent
+    /// that asks nothing waits for the user's ↵.
+    #[test]
+    fn a_devices_message_to_a_silent_mediator_stays_its_own() {
+        let (mut m, _) = mediating();
+        system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted], at: 1_050 });
+        typed(&mut m, "push it");
+        m.update(Action::TalkSend);
+        m.queue_mut(&HOST).unwrap()[0].device = true;
+        m.update(Action::TalkSendNow);
+        assert!(waits(&m).is_empty(), "sent");
+        crashes(&mut m, false);
+        assert_eq!((waits(&m), m.queue_of(&HOST)[0].device), (vec!["push it"], true));
+    }
+
+    /// The same sent at once, the mediator idle after a turn that failed with no word; its write failed or not.
+    #[test]
+    fn a_devices_message_to_an_idle_silent_mediator_stays_its_own() {
+        for written in [true, false] {
+            let (mut m, _) = mediating();
+            let failed = Event::TurnFinished { outcome: Outcome::Failed { kind: "server_error".into() } };
+            system(&mut m, Action::AgentEvents { task: HOST, events: vec![Event::TurnStarted, failed], at: 1_500 });
+            let grants = crate::model::remote::Grants { read: true, answer: true, start: true, control: false };
+            let push = Action::RemoteMessage { task: 1, text: "push it".into() };
+            assert_eq!(sends(&m.update(push.sent_by(Origin::Remote(grants)))), ["push it"]);
+            if !written {
+                system(&mut m, Action::AgentSendFailed { task: HOST, text: "push it".into(), images: Vec::new() });
+            }
+            crashes(&mut m, false);
+            assert_eq!((waits(&m), m.queue_of(&HOST)[0].device), (vec!["push it"], true));
+        }
+    }
+
+    /// Stopped for another effort before a word: started anew at once, told all again, as the user asked.
+    #[test]
+    fn a_silent_mediator_restarted_by_the_user_starts_anew() {
+        let (mut m, told) = mediating();
+        m.ending.push(HOST);
+        m.switching.push(HOST);
+        let effects = gone(&mut m, HOST);
+        told_all(&m, &effects, &told);
+    }
+
+    /// What an earlier process said is no word of this one's, nor is an earlier one's silence a terminal's.
+    #[test]
+    fn a_mediators_word_is_its_own_processs() {
+        let (mut m, told) = mediating();
+        let half = vec![Event::TurnStarted, Event::Text { text: Text::new("Looking.") }];
+        system(&mut m, Action::AgentEvents { task: HOST, events: half, at: 1_500 });
+        crashes(&mut m, true);
+        let effects = m.update(Action::TalkStart);
+        told_all(&m, &effects, &told);
+        up_again(&mut m);
+        now(&mut m, "and add a test");
+        crashes(&mut m, false);
+        assert_eq!(waits(&m), ["and add a test"]);
+        m.update(Action::TalkView { shows: View::Terminal });
+        m.update(Action::TalkStart);
+        up_again(&mut m);
+        gone(&mut m, HOST);
+        assert_eq!((waits(&m).len(), m.tasks.get(1).unwrap().session.is_some()), (1, true));
+    }
+
+    /// A turn begun, or failed, is no word: its next start is told all again, not its old session's.
+    #[test]
+    fn a_mediator_whose_turn_failed_with_no_word_is_told_all_again() {
+        let failed = Event::TurnFinished { outcome: Outcome::Failed { kind: "server_error".into() } };
+        for events in [vec![Event::TurnStarted], vec![Event::TurnStarted, failed]] {
+            let (mut m, told) = mediating();
+            system(&mut m, Action::AgentEvents { task: HOST, events, at: 1_500 });
+            crashes(&mut m, false);
+            assert!(!call(&m).answered);
+            let effects = m.update(Action::TalkStart);
+            told_all(&m, &effects, &told);
+        }
+    }
+
+    /// It said something first: its session has the posts, and is gone on with (read first), also
+    /// after a resume that died at once.
+    #[test]
+    fn a_mediator_that_died_at_work_goes_on_in_its_session() {
+        let (mut m, _) = mediating();
+        says(&mut m, HOST, "Reading both.");
+        for _ in 0..2 {
+            crashes(&mut m, false);
+            let effects = m.update(Action::TalkStart);
+            let reads = |e: &Effect| matches!(e, Effect::ReadSession { id, .. } if id == S1);
+            assert!(effects.iter().any(reads) && starts(&effects).is_empty(), "{effects:?}");
+            system(&mut m, Action::AgentStarted { task: HOST, session: None, at: 1_700 });
+        }
     }
 
     #[test]
@@ -964,9 +1222,9 @@ pub(super) mod tests {
         let mut m = filed();
         m.tasks.get_mut(1).unwrap().board = None;
         let five = ["a", "b", "c", "d", "e"].map(|name| (name.to_string(), None));
-        assert_eq!(m.call_file(1, five.to_vec()), Err(TOO_MANY));
+        assert_eq!(m.call_file(1, five.to_vec(), false, None), Err(TOO_MANY));
         assert_eq!(m.tasks.get(1).unwrap().board, None);
-        assert_eq!(m.call_file(1, five[..4].to_vec()), Ok(()));
+        assert_eq!(m.call_file(1, five[..4].to_vec(), false, None), Ok(()));
         assert_eq!(call(&m).members.len(), 4);
     }
 
@@ -975,7 +1233,7 @@ pub(super) mod tests {
     fn a_members_note_is_not_told_to_another() {
         let mut m = filed();
         m.tasks.get_mut(1).unwrap().board = None;
-        m.call_file(1, vec![("claude".into(), None), ("codex".into(), None)]).unwrap();
+        m.call_file(1, vec![("claude".into(), None), ("codex".into(), None)], false, None).unwrap();
         let paths = begun(&mut m);
         let all: Vec<&str> = paths.iter().map(String::as_str).collect();
         made(&mut m, &paths[0], &all);

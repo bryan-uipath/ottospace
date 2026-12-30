@@ -155,7 +155,7 @@ impl Live {
             mic.inspect_err(lost).ok()
         });
         let heard = said(Speaker::Them, taken.clone(), counts.clone(), Arc::default());
-        let recogniser = Recogniser::new(ear, rate, heard, log)?;
+        let recogniser = Recogniser::new(ear, rate, false, heard, log)?;
         let recogniser = Arc::new(recogniser);
         let (into, fed) = (taken.clone(), recogniser.clone());
         let counted = counts.clone();
@@ -270,18 +270,21 @@ fn hear_mic(
         Ok(Fed::Waiting(kept)) => kept.extend_from_slice(samples),
         Err(_) => {}
     };
-    // Another input (a headset plugged in): it hears no more; the app's lines go on.
+    let again =
+        |rate: f64, ms: u64| event_log::event("listen_mic_again", serde_json::json!({ "rate": rate as u64, "ms": ms }));
+    // Its input changed and none opened: it hears no more; the app's lines go on.
     let into = taken.clone();
     let gone = move || lose_mic(&into, MicLost::Changed);
-    let mic = Mic::open(samples, gone).map_err(|why| match why {
+    let mic = Mic::open(samples, again, gone).map_err(|why| match why {
         NotOpened::Denied => MicLost::Denied,
         NotOpened::NoInput => MicLost::NoInput,
         NotOpened::TestRun | NotOpened::Failed => MicLost::Failed,
     })?;
-    let recogniser = Recogniser::new(ear, mic.rate, said(Speaker::Me, taken, counts, shift), |_| {}).map_err(|_| {
-        event_log::event("listen_mic_failed", serde_json::json!({}));
-        MicLost::Failed
-    })?;
+    let recogniser =
+        Recogniser::new(ear, mic.rate, false, said(Speaker::Me, taken, counts, shift), |_| {}).map_err(|_| {
+            event_log::event("listen_mic_failed", serde_json::json!({}));
+            MicLost::Failed
+        })?;
     let recogniser = Arc::new(recogniser);
     if let Ok(mut waiting) = waiting.lock() {
         if let Fed::Waiting(kept) = &*waiting {

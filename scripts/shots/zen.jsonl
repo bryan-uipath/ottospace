@@ -1,0 +1,18 @@
+# Zen (⌘⇧↵): three panes with the sidebar pinned, then the focused one alone, and back. A test run fills no display.
+{"cmd":"split"}
+{"cmd":"split","axis":"down"}
+{"cmd":"type","text":"printf 'the pane you are in\\n'\r"}
+{"section":"tasks"}
+{"click":"bar:pin"}
+{"click":"pane:2"}
+{"settle":500}
+{"shot":"panes"}
+{"cmd":"key","keys":"cmd-shift-enter","as":"user"}
+{"settle":500}
+{"shot":"zen"}
+{"hover":"zen:leave"}
+{"settle":700}
+{"shot":"leave"}
+{"click":"zen:leave"}
+{"settle":500}
+{"shot":"back"}

@@ -1,0 +1,50 @@
+# What Ask made, on its card (the web bundle: `--bin target/web/ottospace.app/Contents/MacOS/ottospace`): a
+# task started in a new worktree (`started`), an idea kept (`idea`), a to-do added (`todo`), a question with its choices (`choices`),
+# nothing to do, still a task on a click (`nothing`), a to-do in the dispatcher's words left unanswered (`left`,
+# then `kept`), and its task (`task`); an ask that waits (`asking`), made a task by a click (`made`).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin","OTTOSPACE_E2E_WEB":"1","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+{"commit":"repos/app"}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"fix the made-up login redirect >app"}
+{"cmd":"task_new","line":"made-up login page copy >app"}
+{"cmd":"ask_bar","text":"speed up the made-up search"}
+{"until":"ask_bar.said","is":"Started Speed up the made-up search"}
+{"settle":1400}
+{"shot":"started"}
+{"cmd":"ask_bar","text":"the city could have made-up weather"}
+{"until":"ask_bar.said","is":"Idea kept"}
+{"settle":1400}
+{"shot":"idea"}
+{"cmd":"ask_bar","text":"remind me to water the made-up plants on Friday"}
+{"until":"ask_bar.said","is":"To-do added"}
+{"settle":1400}
+{"shot":"todo"}
+{"cmd":"ask_bar","text":"tell it to hurry"}
+{"until":"ask_bar.said","is":"Which one should hurry?"}
+{"settle":600}
+{"shot":"choices"}
+{"cmd":"ask_bar","text":"hm"}
+{"until":"ask_bar.said","is":"I heard nothing to do."}
+{"settle":600}
+{"shot":"nothing"}
+{"cmd":"ask_bar","text":"tidy the made-up settings page"}
+{"until":"ask_rects.slip.step","is":"asking"}
+{"settle":1400}
+{"shot":"asking"}
+{"click":{"rect":"ask_rects.slip.task"}}
+{"until":"ask_bar.said","is":"Started tidy the made-up settings page"}
+{"settle":1400}
+{"shot":"made"}
+{"cmd":"ask_bar","text":"the plants look thirsty, put that on my list"}
+{"until":"ask_bar.keys.send","is":true}
+{"settle":600}
+{"shot":"left"}
+{"settle":30500}
+{"shot":"kept"}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"settle":600}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"settle":600}
+{"cmd":"key","keys":"cmd-j","as":"user"}
+{"settle":1400}
+{"shot":"task"}

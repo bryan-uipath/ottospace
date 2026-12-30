@@ -1,4 +1,4 @@
-//! A new worktree's Cargo `target/`, cloned from its repository's checkout (`warm_target` flag):
+//! A new worktree's Cargo `target/`, cloned from its repository's checkout (`warm_target`):
 //! an APFS copy-on-write clone, so dependencies are neither built nor stored twice, and each
 //! worktree still has a `target/` (and Cargo lock) of its own. See `docs/ai/warm-target.md`.
 //! Cargo may replace this: a shared `build-dir`, once `-Z fine-grain-locking` is stable.

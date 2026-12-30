@@ -14,6 +14,7 @@ use gpui::{
 use ottospace_core::agents::{self, Command, Start};
 use ottospace_core::model::call_rows::Go;
 use ottospace_core::model::chat::CardId;
+use ottospace_core::model::dispatch_rows::run_of;
 use ottospace_core::model::pickers::{ADD_MENU, MORE_MENU};
 use ottospace_core::model::repo_dots::Activity;
 use ottospace_core::model::start_picks::StartPick;
@@ -287,13 +288,19 @@ impl Workspace {
                 .find(|dir| task.folder.as_deref().map(std::path::Path::new) == Some(dir)),
             None => None,
         };
+        // A talk about an app (`AppletDiscuss`), filed in the app's folder.
+        let app = || {
+            let folder = std::fs::canonicalize(task?.folder.as_deref()?).ok()?;
+            let apps = std::fs::canonicalize(crate::config::applets_dir()?).ok()?;
+            (folder.parent() == Some(&apps)).then_some(folder)
+        };
         // A project's with no repository: the folder of the notes it started in.
         let notes = || {
             let folder = std::fs::canonicalize(task?.notes.as_deref()?).ok()?;
             let (notes, _) = crate::config::notes_dir()?;
             folder.starts_with(std::fs::canonicalize(notes).ok()?).then_some(folder)
         };
-        let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(notes);
+        let home = home.and_then(|home| std::fs::canonicalize(home).ok()).or_else(app).or_else(notes);
         match (home, std::fs::canonicalize(dir).ok()) {
             (Some(home), Some(real)) if real == home => Ok(()),
             // One of a notes folder the settings no longer name: said with no path.
@@ -341,10 +348,14 @@ impl Workspace {
         if crate::config::session_dirs().is_none() {
             return Some(Action::SessionRead { runner, id, found: None, past: Vec::new() });
         }
+        // Looked for in its task's own folder only where a resume may go on: else found, then refused.
+        let own = self.model.session_folder(&runner, &id);
+        let own = own.filter(|(task, dir)| self.resumes_in(Some(*task), dir).is_ok());
+        let own = own.map(|(_, dir)| std::path::PathBuf::from(dir));
         let (send, read) = std::sync::mpsc::channel();
         self.drawer.session_reads.push((runner.clone(), id.clone(), read));
         std::thread::spawn(move || {
-            let (found, past) = crate::sessions::read_one(&runner, &id, crate::now_ms(), past);
+            let (found, past) = crate::sessions::read_one(&runner, &id, own.as_deref(), crate::now_ms(), past);
             let _ = send.send(Action::SessionRead { runner, id, found, past });
             ottospace_mac::wake::post();
         });
@@ -362,7 +373,7 @@ impl Workspace {
                 _ => None,
             };
             let _ = send.send(of.map(|(runner, id)| {
-                let found = crate::sessions::read_one(&runner, &id, crate::now_ms(), false).0.map(Box::new);
+                let found = crate::sessions::read_one(&runner, &id, None, crate::now_ms(), false).0.map(Box::new);
                 Go::Session { runner, id, found }
             }));
             ottospace_mac::wake::post();
@@ -516,8 +527,8 @@ impl Workspace {
             }
             return true;
         }
-        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`.
-        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move") {
+        // A waiting row's button, as its click: `chat-draft:<key>:<draft>:send`, `chat-setting:…:set`, `chat-move:…:stay`, `chat-todo:…:add`.
+        if matches!(kind, "chat-draft" | "chat-setting" | "chat-move" | "chat-todo") {
             let mut parts = name.rsplitn(3, ':');
             let (act, id) = (parts.next(), parts.next().and_then(|id| id.parse().ok()));
             if let Some((act, id)) = act.and_then(ottospace_core::chat_page::RowAct::named).zip(id) {
@@ -526,7 +537,7 @@ impl Workspace {
             return true;
         }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
+        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-activity" | "chat-file") {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
@@ -534,7 +545,7 @@ impl Workspace {
                 match kind {
                     // A call's row that leads somewhere, as its click.
                     "chat-row" if self.call_go(subject, id, window, cx) => {}
-                    "chat-row" => self.toggle_row(subject, id, cx),
+                    "chat-row" | "chat-activity" => self.toggle_row(subject, id, cx),
                     "chat-file" => self.open_call_file(subject, id, window, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {
@@ -542,9 +553,19 @@ impl Workspace {
                             self.dispatch(Action::EvidenceOpen { task: row.task, n: row.n }, self.input, window, cx);
                         }
                     }
-                    _ => self.toggle_group(subject, id, cx),
+                    _ => match (run_of(id), task) {
+                        (Some(run), Some(task)) => {
+                            self.dispatch(Action::RunFold { task, run }, self.input, window, cx);
+                        }
+                        _ => self.toggle_group(subject, id, cx),
+                    },
                 }
             }
+            return true;
+        }
+        // A line of a block opens in the page alone, as its click.
+        if kind == "chat-line" {
+            self.web.chat_run(crate::web::ChatHost::Talk, &format!("window.chatLine({})", serde_json::json!(name)));
             return true;
         }
         if kind == "chat-picture" {
@@ -729,6 +750,11 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
+            ("talk", "talk-more", _) if let Some(id) = place => {
+                self.open_row_menu(MenuOf::Task(id), false, window, cx);
+                return true;
+            }
+            ("talk", "talk-cancel", _) if let Some(id) = place => Action::RowDismiss { id },
             ("talk", "talk-snooze", _) if let Some(id) = place => {
                 self.snooze(id, window, cx);
                 return true;
@@ -793,11 +819,11 @@ impl Workspace {
             }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             // As its click: an open picker's list closes first, its row not taken.
-            ("compose-start", _, _) => {
+            ("compose-start" | "compose-there", _, _) => {
                 if self.model.picker_menu().is_some() {
                     self.dispatch(Action::ComposePicker { mark: None }, self.input, window, cx);
                 }
-                Action::ComposeEnter
+                if kind == "compose-there" { Action::ComposeThere } else { Action::ComposeEnter }
             }
             _ => return false,
         };
@@ -1305,7 +1331,7 @@ impl Workspace {
         let turn = self.model.turn_stops(subject);
         let stop = match () {
             _ if turn => {
-                Some(self.talk_action("chat-stop", "Stop", "Stop this turn; the session goes on (esc)").on_click(
+                Some(self.talk_action("chat-stop", "Stop", "Stop this turn; the session goes on · esc").on_click(
                     cx.listener(|this, _, window, cx| {
                         drop(this.dispatch(Action::TalkInterrupt, this.input, window, cx))
                     }),
@@ -1452,7 +1478,7 @@ impl Workspace {
         let transcript = self.model.chat(subject).map(|chat| &chat.transcript);
         let parent = face.parent.as_deref().and_then(|of| transcript?.face(of)).map(|parent| parent.kind.clone());
         let back = self
-            .talk_action("talk-back", &format!("‹ {}", parent.as_deref().unwrap_or(title)), "Back up one level (esc)")
+            .talk_action("talk-back", &format!("‹ {}", parent.as_deref().unwrap_or(title)), "Back up one level · esc")
             .max_w(px(200.))
             .overflow_hidden()
             .on_click(Self::in_drawer(Action::TalkBack, cx));
@@ -1495,9 +1521,8 @@ impl Workspace {
     /// (`docs/ai/task-conversation.md`): later stages draw the session natively here.
     /// A task whose start failed, never run: its line, else its title, to read and file again.
     fn refile_line(&self, subject: &Subject) -> Option<String> {
-        let task = subject.task().and_then(|id| self.model.tasks.get(id))?;
-        (self.drawer.failed.contains(subject) && self.model.talk_resumes() == Some(false))
-            .then(|| task.line.clone().unwrap_or_else(|| task.title.clone()))
+        let failed = self.drawer.failed.contains(subject) && self.model.talk_resumes() == Some(false);
+        self.model.refiled(subject.task().filter(|_| failed)?)
     }
 
     fn talk_body(&self, subject: &Subject, cx: &mut Context<Self>) -> AnyElement {
@@ -1508,7 +1533,7 @@ impl Workspace {
         let docked =
             |body: Div| div().flex_1().min_h_0().flex().flex_col().child(body).children(dock).into_any_element();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
-        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
+        // An ask kept in this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
         if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
             if let Some(view) = self.ask_preamble_view(preamble, cx) {
                 return docked(div().relative().flex_1().min_h_0().child(record).child(view));

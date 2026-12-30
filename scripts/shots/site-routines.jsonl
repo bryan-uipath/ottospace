@@ -1,0 +1,17 @@
+# The site's routines demo, from the real app: nightly-ci run now, its page report open beside its runs (`report`).
+# Rows go by the next to fire: the other two fire on January 1 alone, so nightly-ci is first.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_E2E_WINDOW":"1232x720","FAKE_VERDICT":"{ROOT}/fixtures/verdict.json","FAKE_REPORT":"{ROOT}/fixtures/report.html"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":3}
+{"settle":300}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.report","is":"html"}
+{"settle":500}
+{"cmd":"section","section":"routines"}
+{"settle":500}
+{"click":"routine-report:0"}
+{"settle":2500}
+{"cmd":"section","section":"routines"}
+{"settle":500}
+{"shot":"report"}

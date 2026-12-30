@@ -13,7 +13,7 @@ use crate::tasks::TaskId;
 /// Why a level, or the menu, set by anyone but the user is refused.
 pub const USERS_ALONE: &str = "only the user lets a task see an app";
 /// Why a client's record of an app's use is refused.
-pub const SHELLS_ALONE: &str = "only ottospace records what a task did in an app";
+pub const SHELLS_ALONE: &str = "only Taloplex records what a task did in an app";
 /// ⌘⌃V, the palette or a level with focus on no app pane.
 pub const FOCUS_APP: &str = "focus an app, web or terminal pane to set what tasks may do there";
 /// What See and act grants on an app's window.
@@ -28,10 +28,10 @@ pub const ACT_OPENER_MENU: &str = "Now only for the agent that opened it; choose
 pub const TERMINAL_SEE_ONLY: &str = "type into a terminal you opened (terminal_open), or ask the user to run it there";
 /// A request with no pass: no task asked.
 pub const NO_PASS: &str =
-    "only a task's agent reads an app pane: run it from the agent ottospace started for the task (its pass)";
+    "only a task's agent reads an app pane: run it from the agent Taloplex started for the task (its pass)";
 /// A `workspace` request with no task's pass and no pane in a workspace: nothing to answer for.
 pub const NO_WORKSPACE: &str =
-    "no workspace: ask from the agent ottospace started for a task (its pass), or name a pane (`$OTTOSPACE_PANE`)";
+    "no workspace: ask from the agent Taloplex started for a task (its pass), or name a pane (`$OTTOSPACE_PANE`)";
 /// The least time between two reads (or two looks) of one pane.
 pub const EVERY_MS: u64 = 1_000;
 /// Most reads (or looks) of one pane that wait their turn, a second each: one more is refused.
@@ -187,6 +187,8 @@ impl AppUse {
 
 /// A web page's name in a task's record of its uses: its address may carry a token.
 pub const WEB_PAGE: &str = "a web page";
+/// The pane of a use of a window in none (`window_read`): no pane has this id.
+pub const NO_PANE: crate::model::PaneId = 0;
 /// An app's with no name.
 pub const NO_NAME: &str = "an app";
 
@@ -263,9 +265,12 @@ pub const NO_PASS_TERMINAL: &str = "only a task's agent has terminals of its own
 /// Why a `TerminalOpen` is refused from the system: it is a task's agent's request, on the socket.
 pub const AGENTS_TERMINAL: &str = "terminal_open is a task's agent's request";
 
-/// Why `terminal_open` waits: the user's next key would go to the new shell.
+/// Why an `AppHost` is refused from the system: it is a task's agent's request, on the socket.
+pub const AGENTS_APP: &str = "open_app in a task's workspace is its agent's request";
+
+/// Why `terminal_open` and `open_app` wait: the user's next key would go to the new pane.
 pub const TAKES_KEYS: &str =
-    "the user is in your workspace with no pane open: a terminal would take their keyboard. Try again later";
+    "the user is in your workspace with no pane open: a new pane would take their keyboard. Try again later";
 
 /// The most terminals a task's agent keeps open by `terminal_open`: one more is refused.
 pub const TERMINALS_MOST: usize = 5;
@@ -424,6 +429,13 @@ pub struct AgentMode {
     /// unless the user picked a level.
     #[serde(skip)]
     pub terminals: BTreeMap<PaneId, TaskId>,
+    /// Every pane a task's agent opened, by the task: a call's members reach none of another's
+    /// while they work apart (`Model::apart`).
+    #[serde(skip)]
+    pub made: BTreeMap<PaneId, TaskId>,
+    /// The task whose agent's request the step runs.
+    #[serde(skip)]
+    pub asker: Option<TaskId>,
     /// Each web pane's first load: the address asked, and where it landed (a redirect's end), so
     /// the row of the call that asked still knows its pane (`Model::opened_pane`).
     #[serde(skip)]
@@ -452,6 +464,8 @@ impl Default for AgentMode {
             public_only: false,
             opened: BTreeMap::new(),
             terminals: BTreeMap::new(),
+            made: BTreeMap::new(),
+            asker: None,
             landed: BTreeMap::new(),
             using: BTreeMap::new(),
             stops: BTreeMap::new(),

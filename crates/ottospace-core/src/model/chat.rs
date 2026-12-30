@@ -3,6 +3,7 @@
 //! the user sends, answers, interrupts or switches, and only in the conversation shown.
 //! Design: `docs/ai/agent-runners.md`.
 
+use super::call_box::freely;
 use super::personas::{Kind, Persona, WORKER};
 use super::{Action, Effect, Model};
 use crate::activity::Pulse;
@@ -18,7 +19,7 @@ use crate::transcript::{Event, Transcript, View};
 /// Why a client's send, answer, interrupt or switch is refused.
 pub const USERS_ALONE: &str = "only the user sends to, answers or interrupts a conversation's agent";
 /// Why a client's report of an agent's events is refused: only ottospace's own runner reports.
-pub const RUNNERS_ALONE: &str = "only ottospace's own runner reports an agent's events";
+pub const RUNNERS_ALONE: &str = "only Taloplex's own runner reports an agent's events";
 /// Why a client's collapse of a dial is refused: it is how the user keeps their drawer.
 pub const DIAL_USERS: &str = "only the user collapses or opens a conversation's dial";
 pub const DRILL_USERS: &str = "only the user opens a sub-agent's view or goes back";
@@ -115,6 +116,8 @@ pub struct Chat {
     /// stopped the turn, or the queue was read back after a restart. The queue is the task's
     /// (`Task::queued`, `Model::queue_of`).
     pub held: bool,
+    /// The user's ↵ found no room: its queue waits in line (`room::replies`), its next sent once there is.
+    pub lined: bool,
     /// The sub-agent whose own calls the drawer shows (its call's id), drilled into by the user.
     pub drilled: Option<String>,
     /// The list of the shown level's sub-agents is open ("+n").
@@ -128,6 +131,12 @@ pub struct Chat {
     pub run: u64,
     /// Its process was started asking nothing (`Launch::bypass`).
     pub unasked: bool,
+    /// A call's mediator, started anew, that has said and done nothing yet: what others than ottospace sent
+    /// it since its first message (their ids 0), for the next one if it ends so (`requeue_unheard`).
+    pub unheard: Option<Vec<Queued>>,
+    /// The last message of a device without `control` its process was sent (`Queued::device`): queued again
+    /// as such if its write fails (`AgentSendFailed`, in the same step as the send).
+    pub device: Option<String>,
     /// Comments taken for its draft whose picture the shell is still keeping: ↵ waits for them.
     pub commenting: u32,
     /// The user's Resume after a limit: at this time (ms since 1970) its agent is sent `continue`.
@@ -135,6 +144,16 @@ pub struct Chat {
 }
 
 impl Chat {
+    /// Its agent is sent `text`, not ottospace's own: kept while the agent has said nothing (`unheard`).
+    fn sending(&mut self, text: &str, images: &[Pasted], device: bool, draft: Option<u64>) {
+        if device {
+            self.device = Some(text.into());
+        }
+        if let Some(sent) = &mut self.unheard {
+            sent.push(Queued { id: 0, text: text.into(), images: images.to_vec(), device, draft });
+        }
+    }
+
     /// The sub-agent shown, while its call is still kept (one evicted shows the agent again).
     pub fn drilled(&self) -> Option<&crate::transcript::Face> {
         self.transcript.face(self.drilled.as_deref()?)
@@ -172,6 +191,11 @@ impl Chat {
     pub fn card_shown(&self) -> Option<CardId> {
         let ticket = self.transcript.cards.front()?.ticket;
         Some(CardId { of: self.subject.clone(), run: self.run, ticket })
+    }
+
+    /// The card shown, and whether a cut request was opened whole (`TalkExpand`): another picture.
+    pub fn card_look(&self) -> Option<(CardId, bool)> {
+        self.card_shown().zip(self.transcript.cards.front().map(|card| card.cut && card.expanded))
     }
 
     /// True if `ticket` is the card shown: an answer or Show all is for what the user saw.
@@ -251,6 +275,7 @@ impl Chat {
             added,
             asked,
             held,
+            lined: false,
             images,
             drilled: None,
             switcher: false,
@@ -258,6 +283,8 @@ impl Chat {
             mode_asked: None,
             run: 0,
             unasked: false,
+            unheard: None,
+            device: None,
             commenting: 0,
             resume_at: None,
         }
@@ -457,6 +484,8 @@ impl Model {
     pub fn field_hidden(&self) -> bool {
         match self.field() {
             Some(("btw" | "card", _)) => true,
+            // A task's brief is an agent's words.
+            Some(("compose", _)) => self.compose_brief.is_some(),
             // A repository's name may be a private one's: drawn, never in the state.
             Some(("clone", _)) => true,
             // The cookie import's filter names the user's sites: drawn, never in the state.
@@ -465,8 +494,12 @@ impl Model {
             Some(("slot", _)) => true,
             // A web address may carry a token: drawn, never in the state.
             Some(("address", _)) => true,
+            // A project's name, as its title: drawn, never in the state.
+            Some(("project", _)) => true,
             // A comment's words are the user's review: drawn, never in the state.
             Some(("comment", _)) => true,
+            // Nor what the user asks of an app in Design, or calls a new thing.
+            Some(("design" | "name", _)) => true,
             // Go to finds by address and prompt, pasted ones too: drawn, never in the state.
             Some(("palette", _)) => self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()),
             // Its draft's chat: also an ended one the composer goes on with.
@@ -622,6 +655,8 @@ impl Model {
             && !handing.armed
         {
             (handing.armed, handing.from) = (true, last);
+            // The handover goes now, room or not.
+            self.unline(subject);
         }
     }
 
@@ -751,19 +786,32 @@ impl Model {
     }
 
     /// Task `id` is `tag`'s from its next start.
-    pub(super) fn retag(&mut self, id: crate::tasks::TaskId, tag: String) {
+    pub(super) fn retag(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
         self.tasks.set_persona(id, None);
         self.tasks.set_agent(id, tag.clone());
         // A level picked for the outgoing agent is not the next one's.
         self.tasks.set_effort(id, None);
-        self.tasks.set_permission(id, None);
+        // Nor a permission mode; a call's is every agent's of it, its new mediator's too.
+        let mode = self.tasks.get(id).and_then(|task| task.board.as_ref()?.mode);
+        let takes = mode.filter(|_| self.takes_mode(&tag));
+        self.tasks.set_permission(id, takes);
+        let said = match (mode, takes) {
+            (Some(_), None) => Some(format!("{tag} has no permission modes: it keeps its own rules")),
+            (_, Some(mode)) if !freely(mode).is_empty() => {
+                Some(format!("{tag} starts in {}{}", mode.label(), freely(mode)))
+            }
+            _ => None,
+        };
+        effects.extend(said.map(|text| Effect::Notice { text }));
         self.file_persona(id, tag);
     }
 
     /// Task `id` goes on with `tag` from its handoff: its running agent ends first, one writer at
     /// a time; then `tag` starts, told the checkpoint.
-    fn continue_with(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
-        self.retag(id, tag);
+    pub(super) fn continue_with(&mut self, id: crate::tasks::TaskId, tag: String, effects: &mut Vec<Effect>) {
+        let from = self.agent_of(id);
+        self.retag(id, tag, effects);
+        self.handover_keep(id, from);
         self.continuing.retain(|task| *task != id);
         self.continuing.push(id);
         let subject = Subject::Task(id);
@@ -791,6 +839,7 @@ impl Model {
         if let Some(start) = self.agent_start(&subject) {
             let brief = self.tasks.get(id).and_then(|task| task.materials_dir().map(str::to_string));
             self.launch(subject, start, brief, effects);
+            self.handover_started(id);
         }
         self.continuing.retain(|task| *task != id);
     }
@@ -857,7 +906,7 @@ impl Model {
         }
     }
 
-    fn keep_permission(&mut self, subject: &Subject, mode: agents::Permission) {
+    pub(super) fn keep_permission(&mut self, subject: &Subject, mode: agents::Permission) {
         match subject {
             Subject::Task(id) => self.tasks.set_permission(*id, Some(mode)),
             Subject::Session { .. } => {
@@ -892,12 +941,25 @@ impl Model {
         (task.effort.clone(), self.effort_at(task, None).1)
     }
 
+    /// The level `subject`'s agent here was started at (`Some(None)`: the CLI's own). None: none runs.
+    fn effort_run(&self, subject: &Subject) -> Option<Option<&str>> {
+        self.efforts_run.iter().find(|(of, _)| of == subject).map(|(_, level)| level.as_deref())
+    }
+
     /// The effort chip beside the model's: the level task `subject`'s agent runs at (`effort`: the
-    /// CLI's own). None: it takes none.
+    /// CLI's own), and another its next start takes: `low → high`. None: it takes none.
     pub fn effort_chip(&self, subject: &Subject) -> Option<String> {
         let task =
             subject.task().and_then(|id| self.tasks.get(id)).filter(|_| !self.talk_efforts(subject).is_empty())?;
-        Some(self.task_effort(task).1.unwrap_or_else(|| "effort".into()))
+        // On the model waiting for the turn's end, if any: it may not take the level picked.
+        let model = self.chat(subject).and_then(|chat| chat.model_next.as_deref()).zip(self.runner_of(subject));
+        let ahead =
+            model.map(|(model, runner)| crate::tasks::Task { agent: Some(agents::tag(runner, model)), ..task.clone() });
+        let next = self.task_effort(ahead.as_ref().unwrap_or(task)).1;
+        match self.effort_run(subject).filter(|on| *on != next.as_deref()) {
+            Some(on) => Some(format!("{} → {}", on.unwrap_or("default"), next.as_deref().unwrap_or("default"))),
+            None => Some(next.unwrap_or_else(|| "effort".into())),
+        }
     }
 
     /// Whether an effort picked now takes effect at once (`TalkEffort`): its agent idle here, on
@@ -1101,6 +1163,7 @@ impl Model {
             // In a terminal now: a message that waited is not typed into its TUI; it goes back.
             if let Some(chat) = self.chat_mut(subject) {
                 unqueue(chat);
+                chat.unheard = None;
             }
             return;
         }
@@ -1127,18 +1190,20 @@ impl Model {
         let now = self.now;
         self.runs += 1;
         let run = self.runs;
+        let called = subject.task().is_some_and(|id| self.call_phase(id).is_some());
         if let Some(chat) = self.chat_mut(subject) {
             (chat.run, chat.unasked) = (run, added.as_ref().is_some_and(|added| added.bypass));
             chat.transcript.started(resumed);
-            chat.mode_asked = None;
+            (chat.mode_asked, chat.unheard, chat.device) = (None, None, None);
             (chat.deny, chat.btw) = (false, None);
             if let Some(line) = line.filter(|_| !resumed) {
                 chat.transcript.send_with(&line, pictures, now);
                 chat.asked = chat.transcript.items().last().map(|item| item.id).zip(parts);
-                chat.added = added;
+                (chat.added, chat.unheard) = (added, called.then(Vec::new));
             }
             if let Some(text) = chat.queued.take() {
                 let images = std::mem::take(&mut chat.images);
+                chat.sending(&text, &images, false, None);
                 chat.transcript.send_with(&text, images.clone(), now);
                 effects.push(sent(subject, text, images));
             }
@@ -1241,13 +1306,14 @@ impl Model {
     }
 
     /// The next queued message, if the conversation is idle: live, no turn, no card, not stopping,
-    /// and not held by the user's stop. Each is a turn of its own; the next waits for its end.
+    /// not in line for room, and not held by the user's stop. Each is a turn of its own; the next waits for its end.
     pub(super) fn send_queued(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
         let (now, ending, waiting) = (self.now, self.is_ending(subject), !self.queue_of(subject).is_empty());
         // A move needs no message to go on.
         let moving = subject.task().and_then(|id| self.handing(id)).is_some_and(|h| h.armed && h.moves());
         let Some(chat) = self.chat_mut(subject) else { return };
-        if ending || chat.held || !chat.transcript.live || chat.transcript.busy() || !(waiting || moving) {
+        if ending || chat.held || chat.lined || !chat.transcript.live || chat.transcript.busy() || !(waiting || moving)
+        {
             return;
         }
         // A handover waiting: its agent saves a handoff first; the messages wait for the next one.
@@ -1270,6 +1336,7 @@ impl Model {
         let Some(next) = self.queue_mut(subject).map(|queue| queue.remove(0)) else { return };
         if let Some(chat) = self.chat_mut(subject) {
             chat.transcript.send_with(&next.text, next.images.clone(), now);
+            chat.sending(&next.text, &next.images, next.device, next.draft);
         }
         // Before the write: one that fails says so after it (`AgentSendFailed`).
         self.draft_set(next.draft, DraftStatus::Delivered, effects);
@@ -1277,9 +1344,9 @@ impl Model {
         self.chat_state(subject);
     }
 
-    /// `chat` may give way to another: no agent, nor words waiting for a worktree being made.
+    /// `chat` may give way to another: no agent, nor words waiting for a worktree being made, or for room.
     fn spare(&self, chat: &Chat) -> bool {
-        !chat.transcript.live && !chat.subject.task().is_some_and(|id| self.worktree_making(id))
+        !chat.transcript.live && !chat.lined && !chat.subject.task().is_some_and(|id| self.worktree_making(id))
     }
 
     /// A chat for `subject`, made if it has none: the oldest with no agent gives way past `KEPT`.
@@ -1367,8 +1434,11 @@ impl Model {
     }
 
     /// `text` to `subject`'s agent as the user's message, as ↵ in its composer sends it: now if it
-    /// is idle, else queued. False: not sent (the queue is full).
+    /// is idle, else queued, in line with no room. False: not sent (the queue is full).
     pub(super) fn send_message(&mut self, subject: &Subject, text: String, effects: &mut Vec<Effect>) -> bool {
+        if self.by_user && !self.stopped(subject) && self.reply_waits(subject) {
+            return self.line_up(subject, text, Vec::new(), effects);
+        }
         let now = self.now;
         let waits = !self.queue_of(subject).is_empty() || subject.task().is_some_and(|id| self.handing(id).is_some());
         let Some(chat) = self.chat_mut(subject) else { return false };
@@ -1380,6 +1450,7 @@ impl Model {
             self.send_queued(subject, effects);
             return queued;
         }
+        chat.sending(&text, &[], false, None);
         chat.transcript.send(&text, now);
         effects.push(sent(subject, text, Vec::new()));
         self.end_snooze(subject);
@@ -1415,6 +1486,29 @@ impl Model {
             chat.held = false;
         }
         self.send_queued(subject, effects);
+    }
+
+    /// Messages wait that the user's stop held: only their empty ↵ lets them go.
+    fn stopped(&self, subject: &Subject) -> bool {
+        self.chat(subject).is_some_and(|chat| chat.held) && !self.queue_of(subject).is_empty()
+    }
+
+    /// The user's reply with no room for its agent's turn: queued, in line by its task's priority. False: not
+    /// taken (the queue is full).
+    fn line_up(&mut self, subject: &Subject, text: String, images: Vec<Pasted>, effects: &mut Vec<Effect>) -> bool {
+        self.keep_chat(subject);
+        let queued = self.enqueue(subject, text, images, effects);
+        if queued {
+            self.in_line(subject, effects);
+        }
+        queued
+    }
+
+    /// `line_up`, of what its composer holds.
+    fn line_up_draft(&mut self, subject: &Subject, text: String, effects: &mut Vec<Effect>) {
+        if self.line_up(subject, text, self.draft_images(subject), effects) {
+            self.clear_draft(subject);
+        }
     }
 
     /// Queues `text` in `subject`'s conversation, last. False: no task to keep it, or no room
@@ -1474,6 +1568,14 @@ impl Model {
         if told.is_some_and(|chat| !chat.draft.text().trim().is_empty()) {
             return true;
         }
+        // Room or not: it opening as the user presses must not turn a send into Done.
+        let waits = |chat: &Chat| {
+            let words = !chat.draft.text().trim().is_empty() && self.limited(&chat.subject);
+            words || (chat.lined && !self.queue_of(&chat.subject).is_empty())
+        };
+        if self.shown_draft_chat().is_some_and(|chat| chat.transcript.cards.is_empty() && !chat.deny && waits(chat)) {
+            return true;
+        }
         self.shown_chat().filter(|chat| !chat.deny).is_some_and(|chat| {
             let written = !chat.draft.text().trim().is_empty();
             let handing = chat.subject.task().is_some_and(|id| self.handing(id).is_some());
@@ -1510,8 +1612,12 @@ impl Model {
         let sent: Vec<Queued> = queue.drain(..taken).collect();
         let text = sent.iter().map(|queued| queued.text.as_str()).collect::<Vec<_>>().join("\n\n");
         let draft = sent.first().and_then(|queued| queued.draft);
+        let devices = sent.iter().any(|queued| queued.device);
         let images = sent.into_iter().flat_map(|queued| queued.images).collect();
-        self.send_now(subject.clone(), text, images, (device, draft), effects);
+        self.send_now(subject.clone(), text.clone(), images, (device, draft), effects);
+        if devices {
+            self.device_sent(subject, &text);
+        }
     }
 
     /// `text` now, in `subject`'s conversation: into its turn where its runner takes
@@ -1530,11 +1636,12 @@ impl Model {
         self.end_snooze(&subject);
         let (now, stops, ending) = (self.now, self.send_now_stops(&subject), self.is_ending(&subject));
         let Some(chat) = self.chat_mut(&subject) else { return };
-        chat.held = false;
+        (chat.held, chat.lined) = (false, false);
         let carded = !chat.transcript.cards.is_empty();
         let (running, owned) = (chat.transcript.turn.is_some(), subject.task().is_some());
         if !carded && !ending && ((running && !stops) || !owned) {
             chat.transcript.send_with(&text, images.clone(), now);
+            chat.sending(&text, &images, device, draft);
             self.draft_set(draft, DraftStatus::Delivered, effects);
             effects.push(sent(&subject, text, images));
         } else if !owned {
@@ -1552,6 +1659,35 @@ impl Model {
         }
         self.send_queued(&subject, effects);
         self.chat_state(&subject);
+    }
+
+    /// `subject`'s agent ended with no word: what it was sent after its first message is first in the
+    /// queue again, in order, for the next one. Not what ottospace itself sent.
+    pub(super) fn requeue_unheard(&mut self, subject: &Subject, effects: &mut Vec<Effect>) {
+        let Some(chat) = self.chat_mut(subject) else { return };
+        let mut lost = chat.unheard.take().unwrap_or_default();
+        // Written as it stopped: after those.
+        if let Some(text) = chat.queued.take() {
+            let images = std::mem::take(&mut chat.images);
+            lost.push(Queued { id: 0, text, images, device: false, draft: None });
+        }
+        for (at, Queued { text, images, device, draft, .. }) in lost.into_iter().enumerate() {
+            self.draft_set(draft, DraftStatus::Failed, effects);
+            let queued = Queued { device, draft, ..self.queued(text, images) };
+            if let Some(queue) = self.queue_mut(subject) {
+                queue.insert(at, queued);
+            }
+        }
+    }
+
+    /// `text`, just sent to `subject`'s agent, holds words of a device without `control`: so do they queued again.
+    pub(super) fn device_sent(&mut self, subject: &Subject, text: &str) {
+        let Some(chat) = self.chat_mut(subject) else { return };
+        chat.device = Some(text.into());
+        let sent = chat.unheard.iter_mut().flatten().rfind(|sent| sent.text == text);
+        if let Some(sent) = sent {
+            sent.device = true;
+        }
     }
 
     /// Its agent is gone: its transcript stops being live. Returns whether the user switched it
@@ -1600,9 +1736,18 @@ impl Model {
         if let Some(id) = subject.task().filter(|id| self.continuing.contains(id)) {
             return self.continue_start(id, effects);
         }
-        if let Some((start @ agents::Start::Resume { .. }, cwd)) = self.agent_start(&subject) {
-            self.starting.push((subject.clone(), None));
-            effects.push(self.start_effect(subject, start, cwd, None));
+        match self.agent_start(&subject) {
+            Some((start @ agents::Start::Resume { .. }, cwd)) => {
+                self.starting.push((subject.clone(), None));
+                effects.push(self.start_effect(subject, start, cwd, None));
+            }
+            // A call's mediator with no word yet has no session to go on with: told all again.
+            Some(start) if subject.task().is_some_and(|id| self.call_phase(id).is_some()) => {
+                let task = subject.task().and_then(|id| self.tasks.get(id));
+                let brief = task.and_then(|task| task.materials_dir().map(str::to_string));
+                self.launch(subject, start, brief, effects);
+            }
+            _ => {}
         }
     }
 
@@ -1696,7 +1841,9 @@ impl Model {
         let unread = self.chat(&subject).is_none_or(|chat| chat.transcript.past);
         let native = self.talk_view(&subject) == View::Native && !self.talk_live(&subject);
         let (start, cwd) = self.agent_start(&subject).filter(|_| subject.task().is_some() && unread && native)?;
-        matches!(start, agents::Start::Resume { .. }).then_some((subject, runner, id, cwd?))
+        // No folder of its own: it started in the home folder.
+        let cwd = cwd.or_else(|| self.home.clone())?;
+        matches!(start, agents::Start::Resume { .. }).then_some((subject, runner, id, cwd))
     }
 
     /// The folder a session no task has started in, as read (`Found::cwd`).
@@ -2017,6 +2164,14 @@ impl Model {
                 }
                 // A turn's end switches a model picked mid-turn, also with the next turn's start in the batch.
                 let ended = events.iter().any(|event| matches!(event, Event::TurnFinished { .. }));
+                let word = |event: &Event| match event {
+                    Event::Text { text } | Event::TextDelta { text } => !text.text().trim().is_empty(),
+                    Event::ToolStart { .. } | Event::AutoDenied { .. } => true,
+                    _ => false,
+                };
+                if events.iter().any(word) {
+                    chat.unheard = None;
+                }
                 let mut answered = false;
                 let well = |event: &Event| {
                     matches!(event, Event::TurnFinished { outcome: crate::transcript::Outcome::Completed })
@@ -2117,10 +2272,24 @@ impl Model {
                 }
             }
             // ↵ in an ended conversation: its agent goes on (or starts), then gets the message.
-            Action::TalkSend if self.shown_chat().is_none() => {
+            Action::TalkSend | Action::TalkSendNow if self.shown_chat().is_none() => {
                 let Some(chat) = self.shown_draft_chat_mut() else { return };
                 let text = chat.draft.text().to_string();
                 let subject = chat.subject.clone();
+                let blank = text.trim().is_empty();
+                if matches!(action, Action::TalkSendNow) {
+                    // ⌘↵: past the line, with those in it.
+                    if !self.limited(&subject) || (blank && !self.chat(&subject).is_some_and(|chat| chat.lined)) {
+                        return;
+                    }
+                    if blank {
+                        self.unline(&subject);
+                        return self.talk_to(subject, true, effects);
+                    }
+                } else if !blank && self.reply_waits(&subject) {
+                    return self.line_up_draft(&subject, text, effects);
+                }
+                let Some(chat) = self.chat_mut(&subject) else { return };
                 // An empty ↵ in a task not started: Start.
                 if text.trim().is_empty() && chat.transcript.preview && chat.queued.is_none() {
                     return self.talk_to(subject, true, effects);
@@ -2136,8 +2305,9 @@ impl Model {
                     }
                     self.handover_arm(&subject);
                     self.clear_draft(&subject);
+                    // Out of the line only now: a full queue keeps its place.
                     if let Some(chat) = self.chat_mut(&subject) {
-                        chat.held = false;
+                        (chat.lined, chat.held) = (false, false);
                     }
                 } else if let Some(chat) = self.chat_mut(&subject) {
                     (chat.queued, chat.draft) = (Some(text), Field::lines(MAX_DRAFT));
@@ -2155,6 +2325,9 @@ impl Model {
                     let released = std::mem::take(&mut chat.held);
                     if released && !self.queue_of(&subject).is_empty() {
                         self.end_snooze(&subject);
+                        if self.reply_waits(&subject) {
+                            return self.in_line(&subject, effects);
+                        }
                     }
                     return self.send_queued(&subject, effects);
                 }
@@ -2166,6 +2339,9 @@ impl Model {
                     return self.chat_act(Action::TalkSendNow, effects);
                 }
                 let handing = subject.task().is_some_and(|id| self.handing(id).is_some() || self.move_holds(id));
+                if !busy && !handing && !self.stopped(&subject) && self.reply_waits(&subject) {
+                    return self.line_up_draft(&subject, text, effects);
+                }
                 if busy || handing || !self.queue_of(&subject).is_empty() {
                     if self.enqueue(&subject, text, self.draft_images(&subject), effects) {
                         self.handover_arm(&subject);
@@ -2175,6 +2351,7 @@ impl Model {
                 }
                 let Some(chat) = self.chat_mut(&subject) else { return };
                 let images = std::mem::take(&mut chat.images);
+                chat.sending(&text, &images, false, None);
                 chat.transcript.send_with(&text, images.clone(), now);
                 chat.draft = Field::lines(MAX_DRAFT);
                 let subject = chat.subject.clone();
@@ -2234,7 +2411,7 @@ impl Model {
                 self.queue_send_all(&subject, false, effects);
             }
             act @ (Action::QueueRemove { id } | Action::QueueEdit { id }) => {
-                let Some(subject) = self.shown_chat().map(|chat| chat.subject.clone()) else { return };
+                let Some(subject) = self.shown_draft_chat().map(|chat| chat.subject.clone()) else { return };
                 let Some(index) = self.queue_of(&subject).iter().position(|queued| queued.id == id) else { return };
                 let Queued { text, images, draft, .. } = self.queue_of(&subject)[index].clone();
                 match act {
@@ -2269,8 +2446,15 @@ impl Model {
             Action::AgentSendFailed { .. } if self.by_user => {}
             Action::AgentSendFailed { task: subject, text, images } => {
                 let draft = self.draft_failed(&subject, &text, effects);
+                // Back in the queue here, so not again as its agent ends (`requeue_unheard`).
+                if let Some(sent) = self.chat_mut(&subject).and_then(|chat| chat.unheard.as_mut())
+                    && let Some(at) = sent.iter().rposition(|sent| sent.text == text)
+                {
+                    sent.remove(at);
+                }
                 if subject.task().is_some() {
-                    let queued = Queued { draft, ..self.queued(text, images) };
+                    let device = self.chat(&subject).is_some_and(|chat| chat.device.as_ref() == Some(&text));
+                    let queued = Queued { draft, device, ..self.queued(text, images) };
                     if let Some(queue) = self.queue_mut(&subject) {
                         queue.insert(0, queued);
                     }
@@ -2402,14 +2586,19 @@ impl Model {
                 let Some(subject) = self.talk_lane().filter(|subject| subject.task().is_some()) else { return };
                 let levels = self.talk_efforts(&subject);
                 let Some(task) = subject.task().and_then(|id| self.tasks.get(id)) else { return };
+                // Held against the level it runs at: one picked mid-turn, picked again, is not in effect yet.
+                let next = self.effort_at(task, effort.as_deref()).1;
+                let runs = self.effort_run(&subject).is_none_or(|on| on == next.as_deref());
                 if levels.is_empty()
                     || effort.as_ref().is_some_and(|level| !levels.contains(level))
-                    || task.effort == effort
+                    || (runs && task.effort == effort)
                 {
                     return;
                 }
-                let (id, now) = (task.id, self.effort_now(&subject));
+                let (id, now) = (task.id, self.effort_now(&subject) && !runs);
+                let was = self.later_was(id, effects);
                 self.tasks.set_effort(id, effort);
+                self.later_rearm(id, was, effects);
                 // Idle, on its session: it goes on at the new level now, as `TalkRestart` does; a
                 // message written meanwhile goes to the new process.
                 if now && !self.switching.contains(&subject) {
@@ -2638,6 +2827,9 @@ impl Model {
     /// The new-task box's agent, as its line has it now, takes images: it is drawn natively and
     /// its runner takes them. Asked at the paste, and again when the box files.
     pub(super) fn box_takes_images(&self) -> bool {
+        if self.compose_applet {
+            return false;
+        }
         let agent = self.compose_plan().map(|plan| plan.agent).unwrap_or_default();
         self.agent(&agent).runner.is_some_and(|runner| {
             let structured = &runner.spec().structured;
@@ -2664,7 +2856,7 @@ impl Model {
         let held: std::collections::BTreeSet<Pasted> = self
             .compose_images
             .iter()
-            .chain(self.compose_kept.iter().flat_map(|kept| kept.images.iter()))
+            .chain(self.kept_lines().flat_map(|kept| kept.images.iter()))
             .chain(self.chats.iter().flat_map(|chat| chat.images.iter().chain(chat.transcript.images())))
             .chain(tasks.flat_map(|task| task.images.iter()))
             .chain(queued)
@@ -3511,6 +3703,7 @@ pub(in crate::model) mod tests {
                 ignored: false,
                 family: crate::ax_mode::Family::AppKit,
                 live: false,
+                own: false,
             };
             m.update(Action::CommentPoint { at: [150., 120.], window: Some(window) });
             let text = Node {
@@ -4164,6 +4357,17 @@ pub(in crate::model) mod tests {
         );
         // Its agent runs: it ends first, one writer at a time; then the next runner starts.
         assert_eq!(m.update(Action::HandoffContinue { id, agent: None }), [Effect::StopAgent { task: two.clone() }]);
+        // Its block: one agent to the next, which has not started.
+        let block = |m: &Model| {
+            let mut rows = Vec::new();
+            m.dispatch_rows(&Subject::Task(id), &Default::default(), &mut rows);
+            let [crate::chat_page::Row::Board { board, .. }] = &rows[..] else { panic!("{rows:?}") };
+            let lines: Vec<String> = board.lines.iter().map(|line| line.text.clone()).collect();
+            (board.what[0].0.clone(), lines, board.lines[0].body.clone())
+        };
+        let (what, lines, body) = block(&m);
+        assert_eq!((what.as_str(), lines), ("claude → codex", vec!["tests pass".to_string()]));
+        assert_eq!(body.as_deref(), Some("Summary: tests pass\nOpen:\n- docs"));
         let effects = m.update(Action::AgentExited { task: two.clone() }.sent_by(Origin::System));
         let new = effects.iter().find_map(|effect| match effect {
             Effect::StartAgent { start: agents::Start::New(launch), .. } => Some(launch),
@@ -4171,6 +4375,7 @@ pub(in crate::model) mod tests {
         });
         let launch = new.unwrap_or_else(|| panic!("{effects:?}"));
         assert_eq!(launch.runner, RunnerId::Codex);
+        assert_eq!(block(&m).1, ["tests pass", "codex started with it"]);
         let body = launch.body.as_deref().unwrap();
         let fenced = "<handoff>\nSummary: tests pass\nOpen:\n- docs\n</handoff>";
         assert!(body.contains(fenced) && body.contains(crate::handoff::WARNING), "{body}");
@@ -4959,7 +5164,7 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::RowMenuChoose { index: Some(2) }), []);
         assert_eq!(
             (m.tasks.get(id).and_then(|t| t.effort.clone()), m.effort_chip(&one)),
-            (Some("medium".into()), Some("medium".into()))
+            (Some("medium".into()), Some("default → medium".into()))
         );
         // A client's, or a level its model does not take: nothing.
         let high = Action::TalkEffort { effort: Some("high".into()) };
@@ -4975,10 +5180,7 @@ pub(in crate::model) mod tests {
         live(&mut m, true);
         assert_eq!(m.update(high), [Effect::StopAgent { task: one.clone() }]);
         let resumed = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
-        let effort = |start: &crate::agents::Start| match start {
-            crate::agents::Start::Resume { effort, .. } => effort.clone(),
-            crate::agents::Start::New(launch) => launch.effort.clone(),
-        };
+        let effort = |start: &crate::agents::Start| start.effort().map(String::from);
         let started: Vec<_> = resumed
             .iter()
             .filter_map(|e| match e {
@@ -4997,6 +5199,59 @@ pub(in crate::model) mod tests {
         });
         m.update(Action::TalkEffort { effort: None });
         assert_eq!(m.agent_start(&one).map(|(start, _)| effort(&start)), Some(Some("max".into())));
+    }
+
+    /// #1340: a level picked mid-turn, picked again once idle, is gone on at; one that already runs
+    /// restarts nothing. The chip says the level that runs, then the one its next start takes.
+    #[test]
+    fn an_effort_pick_is_held_against_the_level_the_agent_runs_at() {
+        let mut m = two_live();
+        let one = first(&m);
+        let id = m.tasks.list[0].id;
+        let session = "8f14e45f-ceea-467f-a8d3-0242ac130003".to_string();
+        m.tasks.link(id, crate::sessions::Link { runner: "claude".into(), id: session, state: None });
+        let pick = |level: Option<&str>| Action::TalkEffort { effort: level.map(String::from) };
+        let turn = |m: &mut Model, on: bool| {
+            let over = Event::TurnFinished { outcome: Outcome::Completed };
+            events(m, &one, vec![if on { Event::TurnStarted } else { over }]);
+        };
+        let chip = |m: &Model| m.effort_chip(&one).unwrap_or_default();
+        let stop = [Effect::StopAgent { task: one.clone() }];
+        assert_eq!(chip(&m), "effort");
+        turn(&mut m, true);
+        assert_eq!((m.update(pick(Some("high"))), chip(&m)), (vec![], "default → high".into()));
+        // The same level again, now idle: it goes on at it.
+        turn(&mut m, false);
+        assert_eq!(m.update(pick(Some("high"))), stop);
+        m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        m.update(Action::AgentStarted { task: one.clone(), session: None, at: 2 }.sent_by(Origin::System));
+        assert_eq!(chip(&m), "high");
+        assert_eq!(m.update(pick(Some("high"))), [], "it runs at it");
+        // Another mid-turn, then the one that runs: taken back, nothing stopped.
+        turn(&mut m, true);
+        m.update(pick(None));
+        assert_eq!(chip(&m), "high → default");
+        turn(&mut m, false);
+        assert_eq!((m.update(pick(Some("high"))), chip(&m)), (vec![], "high".into()));
+        // A model waiting for the turn's end that does not take the level picked: the chip says what
+        // its next start is given.
+        turn(&mut m, true);
+        m.update(pick(Some("max")));
+        let found = |id: &str, efforts: &[&str]| crate::agents::Found {
+            id: id.into(),
+            efforts: efforts.iter().map(|level| level.to_string()).collect(),
+        };
+        let claude =
+            vec![found("claude-opus-5-6", &["low", "high", "max"]), found("claude-sonnet-5-6", &["low", "high"])];
+        let read =
+            Action::ModelsRead { asked: m.models_asked, models: vec![(crate::runner::RunnerId::Claude, claude)] };
+        m.update(read.sent_by(Origin::System));
+        assert_eq!(chip(&m), "high → max");
+        m.update(Action::TalkModel { model: "claude-sonnet-5-6".into() });
+        assert_eq!(chip(&m), "high → default");
+        let exited = m.update(Action::AgentExited { task: one.clone() }.sent_by(Origin::System));
+        assert_eq!(exited, []);
+        assert_eq!(m.agent_start(&one).and_then(|(start, _)| start.effort().map(String::from)), None);
     }
 
     /// A model picked for a saved agent's task rewrites its tag; its persona keeps its row and
@@ -5111,6 +5366,25 @@ pub(in crate::model) mod tests {
         assert!(m.talk.as_ref().is_some_and(|talk| !talk.keys), "idle: Esc leaves to the workspace");
     }
 
+    /// A held key goes on through a question's rows and tabs, and answers nothing.
+    #[test]
+    fn only_a_questions_cursor_and_tabs_repeat() {
+        let card = super::CardId { of: Subject::Task(1), run: 0, ticket: 1 };
+        let repeats = |key: &str| {
+            let held = |what| matches!(what, Key::Act(action) if action.repeats());
+            (
+                held(super::ask_key(key, Default::default(), &card, false)),
+                held(super::key(key, Default::default(), Some(&card))),
+            )
+        };
+        for go in ["up", "down", "j", "k", "tab"] {
+            assert_eq!(repeats(go), (true, false), "{go}");
+        }
+        for once in ["enter", "space", "1", "escape", "a", "d", "s", "m"] {
+            assert_eq!(repeats(once), (false, false), "{once}");
+        }
+    }
+
     /// A card blocks its own conversation's composer only; answers go to the one shown; a cut
     /// card is not allowed until opened; a Deny may carry the user's words.
     #[test]
@@ -5137,13 +5411,18 @@ pub(in crate::model) mod tests {
         assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }.sent_by(Origin::Socket)), []);
         // Show all and Allow for another card than the one shown do nothing.
         assert_eq!(m.update(Action::TalkExpand { card: m.card_id(&one, 2) }), []);
-        assert!(m.chat(&one).is_some_and(|chat| !chat.transcript.cards[0].expanded));
+        // Opened whole, a key waits for its paint; one never cut is drawn whole already (below).
+        let look = |m: &Model| m.chat(&one).and_then(super::Chat::card_look);
+        assert_eq!(look(&m), Some((m.card_id(&one, 1), false)));
         m.update(Action::TalkExpand { card: m.card_id(&one, 1) });
+        assert_eq!(look(&m), Some((m.card_id(&one, 1), true)));
         let allowed = Effect::AgentAnswer { task: one.clone(), ticket: 1, allow: true, message: None };
         assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }), [allowed]);
         assert_eq!(m.update(Action::TalkAnswer { card: m.card_id(&one, 1), allow: true }), [], "answered once");
         typed(&mut m, "half a thought");
         events(&mut m, &one, vec![card(2, false)]);
+        m.update(Action::TalkExpand { card: m.card_id(&one, 2) });
+        assert_eq!(m.chat(&one).and_then(super::Chat::card_look), Some((m.card_id(&one, 2), false)));
         m.update(Action::TalkDenyNote { card: m.card_id(&one, 2) });
         assert!(m.talk_typing());
         typed(&mut m, "use git diff");
@@ -5203,12 +5482,12 @@ pub(in crate::model) mod tests {
             _ => None,
         });
         assert_eq!(asked.as_deref(), Some("plan my week ~/notes folder"), "the user's own words");
-        let added = m.chat(&Subject::Task(task)).and_then(|chat| chat.added.clone()).expect("what ottospace added");
+        let added = m.chat(&Subject::Task(task)).and_then(|chat| chat.added.clone()).expect("what Taloplex added");
         assert_eq!(
             (added.via, added.tools.len(), added.briefed),
             (crate::agents::Via::Server, crate::agents::MCP_TOOLS.len(), false)
         );
-        assert!(added.guidance.is_some_and(|text| text.starts_with("You run inside ottospace")));
+        assert!(added.guidance.is_some_and(|text| text.starts_with("You run inside Taloplex")));
     }
 
     /// The bug of 0.1.0: each click on an ended task started it again, its prompt and "ended"
@@ -5402,8 +5681,6 @@ pub(in crate::model) mod tests {
         // A new process, perhaps another account.
         m.chat_started(&one, false, &mut Vec::new());
         assert_eq!(figures(&m, 1), ["–", "–"]);
-        m.update(Action::SetFeatures { features: crate::features::Features::default() }.sent_by(Origin::System));
-        assert_eq!((m.limits_shown(1), m.limits_wanted(u64::MAX)), (None, false), "the flag off");
     }
 
     /// A worker's conversation says its machine; it is asked only with its link up, by one new enough.
@@ -5427,7 +5704,9 @@ pub(in crate::model) mod tests {
         let ask = |m: &mut Model| m.update(Action::LimitsAsk { now: u64::MAX }.sent_by(Origin::System)).len();
         assert_eq!(ask(&mut m), 0);
         let hello = crate::workers::Said::Hello {
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             moves: false,
             gives: true,
             os: atlas.os,

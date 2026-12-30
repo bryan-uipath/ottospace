@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 # Parses the settings file's text. The shell reads the file.
-serde_json = "1"
+# raw_value: what an app keeps, as it wrote it (`applets`).
+serde_json = { version = "1", features = ["raw_value"] }
 # Text fields move by grapheme and word (UAX #29). Tables only: no I/O.
 unicode-segmentation = "1"

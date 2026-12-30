@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tea timer</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 1.5rem; text-align: center; background: var(--otto-ground); color: var(--otto-text); font: 15px system-ui; }
+  output { font-size: 6rem; font-variant-numeric: tabular-nums; }
+  button { margin: 0 .25rem; padding: .6rem 1.2rem; border: 1px solid var(--otto-border-strong); border-radius: 8px; background: var(--otto-raised); color: inherit; font: inherit; }
+  button:first-child { background: var(--otto-accent); color: var(--otto-ground); }
+</style>
+<output>3:00</output>
+<div><button>Green, 3 min</button><button>Black, 4 min</button><button>Herbal, 6 min</button></div>
+<script type="module">otto.ready();</script>

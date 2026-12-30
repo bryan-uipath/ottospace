@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::PaneId;
 
 /// Why a client's step that only the shell may take is refused.
-pub const SHELLS_ALONE: &str = "only ottospace says what an app is and what its accessibility tree did";
+pub const SHELLS_ALONE: &str = "only Taloplex says what an app is and what its accessibility tree did";
 /// Why turning the mode off is refused to anyone but the user.
 pub const USERS_ALONE: &str = "only the user turns an app's accessibility mode off";
 
@@ -214,7 +214,7 @@ impl AxMode {
 /// The pane-header icon's tooltip for an app's mode.
 pub fn tooltip(app: &App) -> String {
     match app.by {
-        By::Already => format!("Accessibility already on for {}: not ottospace's", app.app),
+        By::Already => format!("Accessibility already on for {}: not Taloplex's", app.app),
         By::Checking | By::Ottospace => {
             let mode = if app.reasons.contains(&Reason::Sneak) { "sneak" } else { "comment" };
             format!("Accessibility on for {}: you are in {mode} mode, until it ends. Click to turn it off", app.app)

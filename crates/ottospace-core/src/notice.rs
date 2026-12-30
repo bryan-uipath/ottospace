@@ -32,6 +32,7 @@ pub enum Level {
 /// | `failed` | error | the app: a step of the user's or a timer's that failed; of a client's, a shell or agent not started, a file not written, a window of the user's it moved | yes, never over the user's (`replaces`) |
 /// | `refused` | warning | the sender: why its step did nothing | no |
 /// | `unsaved` | error | the app | yes |
+/// | `unstarted` | error | the app: timed starts refused, all not dismissed yet | yes |
 /// | `told` | info | the sender: what its step did | no |
 /// | `settings_problem`, `settings_restart` | error, info | the app | yes |
 /// | `start` | error | the app | yes |
@@ -48,6 +49,8 @@ pub enum Kind {
     Refused,
     /// A task, mark, workbook or layout that could not be saved.
     Unsaved,
+    /// Starts their time did not make, and why (`Model::unstarted_notice`): one for all, so none is lost.
+    Unstarted,
     /// What the user's own step did (`Effect::Told`).
     Told,
     /// `settings.json` has a problem: the last good settings stay.
@@ -69,7 +72,7 @@ pub enum Kind {
 impl Kind {
     pub fn level(self) -> Level {
         match self {
-            Kind::Failed | Kind::Unsaved | Kind::SettingsProblem | Kind::Start => Level::Error,
+            Kind::Failed | Kind::Unsaved | Kind::Unstarted | Kind::SettingsProblem | Kind::Start => Level::Error,
             Kind::Refused | Kind::Keys => Level::Warning,
             Kind::Told | Kind::SettingsRestart | Kind::Editor | Kind::Undo => Level::Info,
             Kind::Meeting => Level::Meeting,
@@ -105,6 +108,17 @@ impl Kind {
             (_, Level::Warning) => Some(WARNING_MS),
             (_, Level::Meeting | Level::Error) => None,
         }
+    }
+
+    /// Zen holds its card back until it ends: news of the app or the calendar, not an answer to the
+    /// user's step, a failure or unsaved work.
+    pub fn waits_in_zen(self) -> bool {
+        matches!(self, Kind::Meeting | Kind::SettingsProblem | Kind::SettingsRestart | Kind::Start | Kind::Keys)
+    }
+
+    /// How long its card's bar takes from whole to nothing, in ms. None: it has none.
+    pub fn bar_ms(self) -> Option<u64> {
+        if self == Kind::Undo { Some(crate::tasks::NOTICE_MS) } else { self.lasts() }
     }
 
     /// It is held in a slot, emptied on a dismissal: said again, it shows again. The others (the
@@ -179,10 +193,10 @@ impl Notice {
 /// How long information and a warning show (`Kind::lasts`).
 pub const INFO_MS: u64 = 15_000;
 pub const WARNING_MS: u64 = 30_000;
-/// How often a card's bar is drawn again while its time runs: steps, not every frame.
+/// How often a card's time is looked at while it runs. Its bar moves between two looks (only at one under Reduce Motion).
 pub const BAR_MS: u64 = 250;
 /// The most time one look takes off a card: a loop that slept or stalled ends none unseen.
-const LOOK_MS: u64 = 1_000;
+pub const LOOK_MS: u64 = 1_000;
 
 /// A live notice, and which saying of it this is: the same words said again are a new one.
 pub type Said = (Notice, u64);
@@ -198,7 +212,7 @@ const LOG_LINE: usize = 90;
 /// Why a client may not read the log: it holds paths and meetings' titles.
 pub const LOG_USERS: &str = "the notices said before are the user's to read";
 /// Why only the shell adds to it.
-pub const LOG_SHELLS: &str = "only ottospace says what its toast showed";
+pub const LOG_SHELLS: &str = "only Taloplex says what its toast showed";
 
 /// A notice the toast had, and when (ms since 1970). `n`: its own number, never used again.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,10 +297,11 @@ impl Clocks {
         self.at = now;
         self.left.retain(|(said, ..)| live.contains(said));
         for (said, left, ran) in &mut self.left {
-            // Only between two looks that both found it running: the time away is not taken off at the return.
+            // What ran since the last look, also if it stops here: the bar has shown it gone. The time
+            // away is not taken off at the return. One that stops here is not over: it was just pointed at.
             let run = runs(&said.0);
-            if std::mem::replace(ran, run) && run {
-                *left = left.saturating_sub(passed);
+            if std::mem::replace(ran, run) {
+                *left = left.saturating_sub(passed).max(u64::from(!run));
             }
         }
         for said in live {
@@ -419,6 +434,7 @@ mod tests {
             (Failed, Level::Error, None, true),
             (Refused, Level::Warning, None, true),
             (Unsaved, Level::Error, None, true),
+            (Unstarted, Level::Error, None, true),
             (Told, Level::Info, None, true),
             (SettingsProblem, Level::Error, Some(Offer::OpenSettings), false),
             (SettingsRestart, Level::Info, None, false),
@@ -540,9 +556,13 @@ mod tests {
         for kind in [Refused, Keys] {
             assert_eq!(kind.lasts(), Some(WARNING_MS), "{kind:?}");
         }
-        for kind in [Failed, Unsaved, SettingsProblem, Start, Meeting, Undo] {
+        for kind in [Failed, Unsaved, Unstarted, SettingsProblem, Start, Meeting, Undo] {
             assert_eq!(kind.lasts(), None, "{kind:?}");
         }
+        assert_eq!(
+            (Undo.bar_ms(), Told.bar_ms(), Failed.bar_ms()),
+            (Some(crate::tasks::NOTICE_MS), Some(INFO_MS), None)
+        );
     }
 
     #[test]
@@ -553,25 +573,39 @@ mod tests {
         let mut clocks = Clocks::default();
         assert!(clocks.look(&live, |_| true, 50_000).is_empty());
         assert_eq!((clocks.left(&told.0), clocks.left(&failed.0)), (Some(1.), None));
-        // Paused (pointed at, or another app in front): nothing goes, however long.
-        for s in 1..=60 {
-            assert!(clocks.look(&live, |_| false, 50_000 + s * 1_000).is_empty());
+        // Paused (pointed at, or another app in front) 150 ms on: those are gone, as its bar showed,
+        // then nothing more, however long.
+        for s in 0..60 {
+            assert!(clocks.look(&live, |_| false, 50_150 + s * 1_000).is_empty());
         }
-        assert_eq!(clocks.left(&told.0), Some(1.));
+        let paused = Some(14_850. / 15_000.);
+        assert_eq!(clocks.left(&told.0), paused);
         // Back just before a look: the time away is not taken off.
         assert!(clocks.look(&live, |_| true, 110_000).is_empty());
-        assert_eq!(clocks.left(&told.0), Some(1.));
+        assert_eq!(clocks.left(&told.0), paused);
         // Running: down to nothing in its time, then it is up. The error stays.
         for s in 1..15 {
             assert!(clocks.look(&live, |_| true, 110_000 + s * 1_000).is_empty(), "{s}");
         }
-        assert!((clocks.left(&told.0).unwrap() - 1. / 15.).abs() < 0.001);
+        assert!((clocks.left(&told.0).unwrap() - 0.85 / 15.).abs() < 0.001);
         assert_eq!(clocks.look(&live, |_| true, 125_000), [told.0.clone()]);
         // Gone, then the same words again: a whole time anew.
         assert!(clocks.look(std::slice::from_ref(&failed), |_| true, 125_100).is_empty());
         let again = said(Kind::Told, "Made app-fix", 2);
         assert!(clocks.look(std::slice::from_ref(&again), |_| true, 125_200).is_empty());
         assert_eq!(clocks.left(&again.0), Some(1.));
+    }
+
+    #[test]
+    fn a_card_pointed_at_as_its_time_ends_stays_until_the_pointer_goes() {
+        let live = [(Notice { kind: Kind::Refused, text: "No repository in /tmp".into() }, 1)];
+        let mut clocks = Clocks::default();
+        for at in 0..30 {
+            assert!(clocks.look(&live, |_| true, at * 1_000).is_empty());
+        }
+        assert!(clocks.look(&live, |_| false, 30_000).is_empty());
+        assert!(clocks.look(&live, |_| true, 31_000).is_empty());
+        assert_eq!(clocks.look(&live, |_| true, 31_016), [live[0].0.clone()]);
     }
 
     #[test]

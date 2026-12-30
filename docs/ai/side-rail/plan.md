@@ -17,7 +17,7 @@ each slice here must earn the next.
 |---|---|
 | Sliver | 5 pt, on a display ottospace's window is not on. Lets clicks through. The pointer resting 150 ms at the edge slides the rail out; 400 ms after it leaves, back |
 | Rail | Code, pinned apps, app grid, Comment, New task; pin at the foot |
-| Code backdrop | City, files, changes of the front workspace, the whole display, under every app; its button brings it over them. Hold stops following |
+| Code backdrop | City, files, changes of the front workspace, the whole display (behind the menu bar and Dock too), under every app; its button brings it over them. Hold stops following |
 | Apps | Click: open if needed, front, to its place. Right click: choose the place |
 | Layout | Several windows of an app, each with a place. Zoom's is built in |
 
@@ -72,8 +72,8 @@ existing app panes / slots work). we could potentially have a button or shortcut
   button of its own: the app's icon is it. Key: `snap_key`, ⌃⌥S proposed.
 - **Unsnap**: the same key while the windows are still in place returns each to its frame before the
   snap. Once the user has moved one, the key snaps again.
-- **What a layout is, seeing and changing it**: ranked windows, `layouts.md`. No split tree, pane, header, parking or slot. A
-  window with no role is left alone; other apps are never moved. Unsnap is `LayoutUndo`, as built.
+- **What a layout is, seeing and changing it**: learned from what the user saves, `layouts.md`. No split tree, pane, header,
+  parking or slot. Other apps are never moved. Unsnap is `LayoutUndo`, as built.
 - **A window that refuses its size** keeps what it took, and may overlap.
 - **Mixed apps** (Slack ⅓, Outlook ⅔): a snapshot of the display, under a name, with its own icon.
 
@@ -115,11 +115,10 @@ window, correct drift without fighting, and coexist with other window managers. 
 Each a pull request of its own.
 
 1. **The rail.** Sliver, slide, pin, far edge, drag and swap; Comment and New task.
-2. **Apps.** Up to four pinned icons, then the grid. A click opens the app, brings it to the front and fills
+2. **Apps.** Pinned icons, as many as the user pins, then the grid. A click opens the app, brings it to the front and fills
    the display's usable area.
-3. **Layouts.** Snap, unsnap, the map, for any app: ranked windows, see `layouts.md`. Not yet: the key, changing a filter, mixed
-   apps.
-4. **Zoom.** Its built-in arrangements, and hiding while its display is shared. First measured by hand in a
+3. **Layouts.** Snap, unsnap, the map, for any app: see `layouts.md`. Not yet: the key, mixed apps.
+4. **Zoom.** Hiding while its display is shared. First measured by hand in a
    real meeting: minimum sizes, the shared-display signal.
 5. **City** that follows the front workspace, with Hold. A new task then opens no city pane of its own
    (below). Built: the Code button, a backdrop: the city fills the display under every app (Bryan, 2026-12-23: "i
@@ -178,7 +177,7 @@ diff beside them, in one column as ottospace's own diffs.
 | PR | What | State |
 |---|---|---|
 | 1. Reading | A changed file or lit building opens its diff there. The map has ✕ (hide) and Expand; hidden, a City button beside Tree and List brings it back. Tree first. Both remembered | Building |
-| 2. Keys and the beam | `j`/`k`, Space (read, next), `t`, Esc; "changed since you read it"; held when the workspace changes, with Switch or Stay; the beam from the building to its diff | Next |
+| 2. Keys and the beam | `j`/`k`, Space (read, next) and Esc: built. `t`; "changed since you read it"; held when the workspace changes, with Switch or Stay; the beam from the building to its diff | Next |
 | 3. Comments and threads | A line's comment to its agent or the pull request; replies; resolve | |
 | 4. Sign off | Submit from there: Comment, Approve or Request changes, with a note on the whole change | |
 
@@ -187,7 +186,20 @@ diff beside them, in one column as ottospace's own diffs.
   turn of the city wins until the next file.
 - **The diff is the rail's own** (`model/rail_review.rs`), no pane's: ottospace's window is as it was. It reads,
   folds and draws as a pane's does. White space is always shown (`gw` is for panes).
-- **The rail's change is the branch's committed one**, from its base: uncommitted work is not in it yet.
+- **The rail's change is the branch's committed one**, from its base, and above it **what is not committed**: one row
+  a file, the commit to the working tree, staged or not, a new file whole. A file in both is listed in both, each with
+  its own diff and tick; its building is lit once, and a click there opens what is not committed. Headings show only
+  while something is uncommitted. Read every 3 s while the code view is open, else every 10 s for its button's count
+  (`side_rail/local.rs`), by no filter the repository names; another commit checked out, the branch's change is read
+  again.
+- **Its commits** are under the files (`model/rail_commits.rs`): All changes, then each from the base that shows, merges
+  left out, the newest first, 200 at most. One picked, the files, diffs, ticks and lit buildings are what it alone changed
+  (its parent to it); the button still counts the whole. Another pull request picked has its own, all of them; one amended
+  away, the whole change shows. `]k` `[k` go up and down their list, `‹ ›` too. One `git log` reads them all, once
+  each time the change is read, only while the code view is open. The whole stack's are
+  under their pull requests' headings, the top one first: a commit is of the lowest that has it (`review::commit_prs`, by
+  a `git rev-list --parents` to each one's commit), and over them those of none. A heading folds; `]k` into it opens it.
+  One of the stack not on this Mac: no headings.
 - **Sign off needs new core rules**: `pr_post` submits as `COMMENT` alone, with no words of its own. A verdict
   and a note join `Submission`; the question before it says both. On the user's own pull request only Comment
   (GitHub refuses the rest). New commits since it was read: refused, as today. Never an agent's act.
@@ -210,6 +222,78 @@ The map is the progress: how much is read is how much of it is lit, so there is 
 
 ## Decided
 
-1. Up to four pinned icons, then the grid.
+1. Pinned icons, then the grid. Four at most until 2026-12-27 (Bryan: "maybe no limit for pinned apps? but have an overflow
+   experience and a way to drag/reorder priority"): now no limit. More than the rail has room for scroll between the Code
+   button and the grid's, fading at the edge; an icon dragged up or down takes that place, so the top ones always show.
 2. On a swap, apps the rail placed stay.
 3. A city pane can still be opened by hand.
+
+### After trying the first slice (Bryan, 2026-12-24)
+
+"the overall ia for the diff though is great, i love the experience for when i have a worktree and want to look at results".
+
+Built with it: the city rises as the backdrop opens and glides into the map and back (its picture never stretched); a clicked
+file's old diff fades while the new one is read, code rains if that takes over 280 ms, and the next file and the one under the
+pointer are read ahead; the mountain line behind the city; square edges and a deeper shadow beside the rail.
+
+Then (Bryan, 2026-12-25: "make the diff tree/list full height", "it should just fully fill up the screen", "i don't see the
+layers UI", "the reset vs expand icon is confusing"): the files are a full-height column with the city beside it, never
+under it; the backdrop reaches the display's edges, its page clear of the menu bar and Dock; the city there has its Layers
+button; Reset view is a turning arrow, not a frame. "Still improve the transition from the main to mini mode": one picture, the whole
+city's, both ways, then a fade into the map's own; the list makes room under it.
+
+A workspace with no checkout (Home, a routine's report) keeps the last one's city there, its open file too, and says so by its
+name; a repository's routine shows that repository.
+
+The name opens a list of worktrees and repositories (`rail_places`), by itself where there is nothing to keep: those an agent
+works in or needs you in, those with changes (+/− from their base), the other repositories, then worktrees with nothing
+committed. Its order is set as it opens; one listed later goes last. A pick changes the second display alone; it gives way to the next workspace
+with a checkout of its own, unless pinned.
+
+The diff there is the native viewer (Bryan, 2026-12-27: "we can reuse our native editor"): its caret, vim's keys, and its
+comments, to an agent, as a note or on the pull request. It is a view with no pane (`rail_review::RAIL`), so every rule of a
+diff in a pane holds there. A click gives its window the keyboard; Esc gives it back to the app it came from. ⌃⌘C gives it
+to the files (`rail_rows`): ↵ takes it on to the diff, Esc back a step at a time.
+
+With one display (Bryan, 2026-12-27: "in the title bar we could have a button for the diff city view, so we could flip between
+it"; [options](one-display.html), the flip chosen): the top row's Code button turns the workspace's panes over to the same view
+and back. The split tree is untouched, as under zen. With a second display it is the rail's own Code button. A long task title
+is cut before the button is; with little room the button is its icon alone. Next there: "Open in Code" from
+Changes; Review folded in.
+
+## A pane on the rail's display
+
+Bryan, 2026-12: "a general mechanism to extract a pane out to the second screen". ⌃⌘O moves the focused terminal, conversation or
+web page there, in the city's place, and back ([mock](watch.html)). `model/stage.rs`:
+
+- The pane keeps its place in its workspace's split tree; the main window draws the tree without it. So back is exact.
+- One at a time. The city comes back when it goes home, if it was open.
+- It goes home when its display goes, when another tab shows in its place, when any pane is in zen, and to be drawn on (a capture).
+- Going to it (a click, ⌘J, the line's name) brings its workspace forward. Switching workspaces leaves it there.
+- A web page there is seen (`Model::seen`: drawn in either window), so it paints, has the keys and shows an agent's cursor.
+- An app that comes over it covers it alone: it stays over the windows behind (Bryan, 2026-12-28: under them all, as
+  the city goes, it "just kind of disappeared").
+
+Next: files, diffs and the explorer; then app panes, with an eye button on the rail that moves the app an agent is using.
+Not built: dragging a header there.
+
+Next for the code view, each a pull request, in this order:
+
+1. **Faster and steadier.** Built: the rail's city draws straight to a live layer under its window, as the main window's; for its
+   glide it is an image. The mountain line stays where it is in the picture as the city turns, also about a point panned to.
+2. **Another base** (stacked pull requests): the Changes section's `vs … ▾` menu in the files' head: this one alone, with each
+   parent, the whole stack, the last commit. The diffs, ticks and lit buildings follow it.
+3. **What the change touches** ([mock](roads.html)). Built for one function, the one the diff's caret is in (Bryan, 2026-12-27:
+   "i'd rather have it be automatic, when i navigate to a function"): named over the files, a click lists them; it
+   shows who calls it (gold) and what it uses (violet), listed in the files' place and as beams over the city, a
+   folder's files sharing one from the lit folder. By name, off each file's tree (`uses.rs`; no compiler): a name several
+   functions have and nothing tells apart is counted as "perhaps", with no beam. Only in languages
+   whose calls it reads (`uses::reads`: not Go, C or C++). Of 400 functions here, 96.9% of the sure
+   ones were rustc's too. Next: a click on one opens it, every function a file changes at once, tests and perhaps listed.
+4. **Colours that tell files apart.** Hot spots mark a file from 10 commits on, a fixed count: in a busy repository most of the
+   big ones. Mark the top tenth of the repository's files instead.
+
+Everything at once, on main, is built: every worktree's agents (#1592) and the open pull requests (#1604) on a repository's own
+city.
+
+Two cities, one in each window, stay: nothing better to show in the empty tab was found.

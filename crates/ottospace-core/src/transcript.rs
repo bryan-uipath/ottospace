@@ -245,11 +245,15 @@ pub enum Event {
         details: bool,
     },
     /// A line the runner sent that no rule reads, and not one known to be quiet: its kind, a
-    /// label. Counted, never silent.
+    /// label. A row says so, never silent.
     Unknown {
         kind: String,
     },
-    /// One of the user's hooks ran (`system.hook_started`): the dial's Hooks station.
+    /// The runner did or noticed something that is no row of its own (`Did`): `Git state changed`.
+    Did {
+        what: String,
+    },
+    /// One of the user's hooks ran (`system.hook_started`): the dial's Hooks station, and a `Did`.
     Hook,
     /// A watched session's file says a message was sent there: its words stay in the file.
     MessageElsewhere,
@@ -608,6 +612,20 @@ pub enum NoteKind {
     Notification,
     /// "You answered 2 of 3 · <the answers>": a question card, sent.
     Answered { answered: usize, of: usize },
+    /// "(unknown output) <kind>": a line no rule reads, `times` of its kind since the user's last message.
+    Unknown { times: usize },
+}
+
+/// What the runner did since a message of the user's (`Event::Did`), each with how many times: the
+/// chat's one Runner activity row, after all else the message led to. Not an `Item`: it would
+/// split a run of calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Did {
+    /// As an item's: `Item::id` (so after its message's, before the next one's), `rev`, `born`.
+    pub id: u64,
+    pub rev: u64,
+    pub born: u64,
+    pub kinds: Vec<(String, usize)>,
 }
 
 /// How an agent ended, kept on the divider of the resume that followed: for its hover.
@@ -1137,8 +1155,10 @@ pub struct Transcript {
     pub caught_up: bool,
     /// Something came back from its process since it started: a turn, text, a call, a request.
     pub replied: bool,
-    /// Lines not understood, by kind, in the order first seen: at most `MAX_KINDS` kinds.
-    pub unread: Vec<(String, usize)>,
+    /// How many lines were not understood.
+    pub unread: usize,
+    /// What its runner did, by the user's message, oldest first.
+    did: Vec<Did>,
     /// The user asked its process to stop: its end is theirs, not an error.
     pub stopping: bool,
     /// What its dial draws (`dial`).
@@ -1182,6 +1202,8 @@ pub struct Open {
     id: String,
     pub label: String,
     pub since: u64,
+    /// A shell's: it works on alone, no agent in it.
+    command: bool,
 }
 
 /// A wake its agent set: when, and why (its words, one line, may be empty; to the page alone,
@@ -1262,9 +1284,6 @@ pub enum Work {
 /// The most running shell calls whose lines are kept.
 const MOST_SHELLS: usize = 8;
 
-/// The most kinds of line not understood kept apart; past it they count under the last.
-pub const MAX_KINDS: usize = 8;
-
 impl Transcript {
     /// A task not started: its first message as it will be sent (`text`, `images`), then Paused.
     /// `after`: the revision of the one it replaces, so its rows never pass for the old ones.
@@ -1319,6 +1338,31 @@ impl Transcript {
             if let Some(gone) = self.items.pop_front() {
                 self.bytes = self.bytes.saturating_sub(gone.entry.bytes());
                 self.dropped += 1;
+                // All that came before this message is gone: so is what the runner did then.
+                if matches!(gone.entry, Entry::User { .. }) {
+                    self.did.retain(|did| did.id > gone.id);
+                }
+            }
+        }
+    }
+
+    pub fn did(&self) -> &[Did] {
+        &self.did
+    }
+
+    /// Counts `what` on the row of the user's last message, made at the first.
+    fn note_did(&mut self, what: String) {
+        let rev = self.stamp();
+        let asked = self.items.iter().rev().find(|item| matches!(item.entry, Entry::User { .. })).map(|item| item.id);
+        if self.did.last().is_none_or(|did| asked > Some(did.id)) {
+            self.did.push(Did { id: self.next, rev, born: rev, kinds: Vec::new() });
+            self.next += 1;
+        }
+        if let Some(did) = self.did.last_mut() {
+            did.rev = rev;
+            match did.kinds.iter_mut().find(|(of, _)| *of == what) {
+                Some((_, times)) => *times += 1,
+                None => did.kinds.push((what, 1)),
             }
         }
     }
@@ -1526,6 +1570,11 @@ impl Transcript {
     /// A subtask it started still runs.
     pub fn waits_on_subtasks(&self) -> bool {
         !self.open.is_empty()
+    }
+
+    /// Its turn over, only background commands run (a build, a CI watch): no sub-agent or workflow, which works on.
+    pub fn waits_on_commands(&self) -> bool {
+        self.waiting().is_some() && self.open.iter().all(|open| open.command)
     }
 
     /// It goes on by itself once its turn is over: a subtask runs, or it wakes later.
@@ -1864,11 +1913,6 @@ impl Transcript {
         Some((card.ticket, chosen))
     }
 
-    /// How many lines were not understood.
-    pub fn unread_lines(&self) -> usize {
-        self.unread.iter().map(|(_, n)| n).sum()
-    }
-
     /// Folds one event in, at `at` (ms since 1970).
     pub fn fold(&mut self, event: Event, at: u64) {
         if matches!(
@@ -2041,7 +2085,8 @@ impl Transcript {
                 if let Some(id) = id.clone().filter(|id| !self.open.iter().any(|open| open.id == *id)) {
                     let label = crate::working::waits_on(Some(description.text())).unwrap_or_default();
                     let label = label.chars().take(MAX_WAIT_LABEL).collect();
-                    self.open.push(Open { id, label, since: self.time(at).unwrap_or(at) });
+                    let command = self.shells.iter().any(|(of, _)| *of == id);
+                    self.open.push(Open { id, label, since: self.time(at).unwrap_or(at), command });
                     let over = self.open.len().saturating_sub(MAX_SUBS);
                     self.open.drain(..over);
                 }
@@ -2171,10 +2216,22 @@ impl Transcript {
                 self.push(Entry::Notice(Notice::Ended { code, signal, replied: self.replied, details, by_user }));
             }
             Event::Unknown { kind } => {
-                let seen = self.unread.iter().position(|(of, _)| *of == kind);
-                match seen.or((self.unread.len() >= MAX_KINDS).then_some(MAX_KINDS - 1)) {
-                    Some(at) => self.unread[at].1 += 1,
-                    None => self.unread.push((kind, 1)),
+                self.unread += 1;
+                // One row a kind since the user's last message: a chatty one must not push out the chat.
+                let rev = self.revision + 1;
+                let since = self.items.iter_mut().rev().take_while(|i| !matches!(i.entry, Entry::User { .. }));
+                let mut row = since.filter_map(|item| match &mut item.entry {
+                    Entry::Note { note: NoteKind::Unknown { times }, text } if text.text() == kind => {
+                        Some((&mut item.rev, times))
+                    }
+                    _ => None,
+                });
+                match row.next() {
+                    Some((at, times)) => {
+                        *times += 1;
+                        (*at, self.revision) = (rev, rev);
+                    }
+                    None => self.aside(Entry::Note { note: NoteKind::Unknown { times: 1 }, text: Text::new(&kind) }),
                 }
             }
             // Only a watched transcript is rebuilt; a live one is the stream's.
@@ -2189,7 +2246,11 @@ impl Transcript {
                 self.glances.clear();
                 self.activity.clear_holds();
             }
-            Event::Hook => self.activity.hook(at),
+            Event::Did { what } => self.note_did(what),
+            Event::Hook => {
+                self.activity.hook(at);
+                self.note_did("Hook ran".into());
+            }
             Event::Recorded { at } => {
                 self.recorded = Some(at);
                 // Any record with a time, a reply's too, is as far as a file's open calls count.
@@ -2319,7 +2380,7 @@ impl Transcript {
             window: self.window,
             live: self.live,
             watched: self.watched,
-            not_understood: self.unread_lines(),
+            not_understood: self.unread,
         }
     }
 }
@@ -3133,7 +3194,7 @@ mod tests {
     }
 
     /// An end says whether anything came back since the process started; lines not understood
-    /// are counted by kind, and the summary has their count alone.
+    /// are counted.
     #[test]
     fn an_end_says_if_it_replied_and_unread_lines_are_counted() {
         let mut t = Transcript::default();
@@ -3145,7 +3206,6 @@ mod tests {
         t.fold(Event::Exited { code: Some(0), signal: None, details: true }, 3);
         let ended = Notice::Ended { code: Some(0), signal: None, replied: false, details: true, by_user: false };
         assert_eq!(texts(&t).last(), Some(&format!("{ended:?}")));
-        assert_eq!(t.unread, [("made_up".to_string(), 2), ("system.other".to_string(), 1)]);
         assert_eq!(t.summary().not_understood, 3);
         // Started again, it replies: the next end says so.
         t.started(true);
@@ -3153,10 +3213,51 @@ mod tests {
         t.fold(Event::Exited { code: None, signal: Some(9), details: false }, 5);
         let ended = Notice::Ended { code: None, signal: Some(9), replied: true, details: false, by_user: false };
         assert_eq!(texts(&t).last(), Some(&format!("{ended:?}")));
-        for n in 0..MAX_KINDS + 3 {
-            t.fold(Event::Unknown { kind: format!("k{n}") }, 6);
+    }
+
+    /// A line no rule reads is a row where it first came; its kind again counts on that row until
+    /// the user's next message, and a reply that streams goes on under it.
+    #[test]
+    fn unknown_output_is_a_row_and_repeats_count_on_it() {
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        t.fold(Event::TextDelta { text: text("he") }, 1);
+        for kind in ["beat", "beat", "other", "beat"] {
+            let before = t.revision;
+            t.fold(Event::Unknown { kind: kind.into() }, 2);
+            assert!(t.revision > before, "drawn again");
         }
-        assert_eq!((t.unread.len(), t.unread_lines()), (MAX_KINDS, 3 + MAX_KINDS + 3));
+        t.fold(Event::TextDelta { text: text("y") }, 3);
+        let row = |times, kind: &str| format!("note:{:?}:{kind}", NoteKind::Unknown { times });
+        assert_eq!(texts(&t)[1..], [row(3, "beat"), row(1, "other"), "live:hey".into()]);
+        assert_eq!(t.summary().not_understood, 4);
+        t.send("again", 4);
+        t.fold(Event::Unknown { kind: "beat".into() }, 5);
+        assert!(texts(&t).contains(&row(1, "beat")), "a new message, a new row");
+    }
+
+    /// What the runner did is counted by the user's message, apart from the items, and goes with them.
+    #[test]
+    fn what_the_runner_did_is_counted_by_message() {
+        let did = |what: &str| Event::Did { what: what.into() };
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        for event in [did("Git state changed"), Event::Hook, did("Git state changed")] {
+            let before = t.revision;
+            t.fold(event, 1);
+            assert!(t.revision > before, "drawn again");
+        }
+        assert_eq!(t.items().len(), 1, "no item");
+        t.send("again", 2);
+        t.fold(did("Thought"), 3);
+        let kinds = |t: &Transcript| t.did().iter().map(|did| did.kinds.clone()).collect::<Vec<_>>();
+        let first = vec![("Git state changed".to_string(), 2), ("Hook ran".to_string(), 1)];
+        assert_eq!(kinds(&t), [first, vec![("Thought".to_string(), 1)]]);
+        // The second message is dropped too: the first's row went, its own stays.
+        for _ in 0..MAX_ITEMS {
+            t.fold(Event::Unknown { kind: format!("k{}", t.next) }, 4);
+        }
+        assert_eq!(kinds(&t), [vec![("Thought".to_string(), 1)]]);
     }
 
     /// A cut request is not allowed until opened in full; each is answered once; a second

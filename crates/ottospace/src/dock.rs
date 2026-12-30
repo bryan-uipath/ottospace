@@ -135,7 +135,7 @@ fn recorded(home: &Path) -> Result<Option<Record>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("{RECORD} could not be read: {e}")),
     };
-    serde_json::from_slice(&bytes).map(Some).map_err(|_| format!("{RECORD} is not one ottospace wrote, left as it is"))
+    serde_json::from_slice(&bytes).map(Some).map_err(|_| format!("{RECORD} is not one Taloplex wrote, left as it is"))
 }
 
 fn write(home: &Path, record: &Record) -> Result<(), String> {

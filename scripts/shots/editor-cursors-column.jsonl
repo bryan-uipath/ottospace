@@ -1,0 +1,15 @@
+# Columns: vim's ⌃V over a struct's fields, typed before each; then `V` and `A` at each line's end. Made-up code.
+{"write": "home/settings.json", "text": "{\"editor\":{\"vim\":true},\"restore_layout\":false}", "first": true}
+{"write": "code/tides.rs", "text": "//! Made-up tide tables.\n\npub struct Tide {\n    at: u32,\n    metres: f32,\n    harbour: u16,\n    spring: bool,\n}\n\nconst HARBOURS: [&str; 4] = [\n    \"North Quay\"\n    \"Gull Point\"\n\n    \"Old Pier\"\n];\n", "first": true}
+{"cmd": "open_file", "path": "{ROOT}/code/tides.rs"}
+{"until": "viewers.1.lines_rect", "exists": true}
+{"settle": 600}
+{"cmd": "key", "keys": "4 G ctrl-v j j j l", "as": "user"}
+{"settle": 800}
+{"shot": "block"}
+{"cmd": "key", "keys": "I p u b space", "as": "user"}
+{"settle": 2500}
+{"shot": "typed"}
+{"cmd": "key", "keys": "escape escape 1 1 G V 3 j A ,", "as": "user"}
+{"settle": 2500}
+{"shot": "lines"}

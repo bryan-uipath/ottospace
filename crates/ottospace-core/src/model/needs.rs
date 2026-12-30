@@ -123,6 +123,7 @@ impl Model {
         let mut asks: Vec<TaskId> = self.drafts_pending().iter().map(|d| d.from).collect();
         asks.extend(self.setting_asks.pending.iter().map(|p| p.task));
         asks.extend(self.move_asks.pending.iter().map(|ask| ask.task));
+        asks.extend(self.todo_asks.pending.iter().map(|ask| ask.task));
         asks.retain(|task| self.foot_asks(*task));
         for task in self.tasks.all_mut() {
             task.asks = asks.contains(&task.id);
@@ -224,6 +225,21 @@ mod tests {
         }
         events(&mut m, member, vec![Event::TurnStarted]);
         assert_eq!(state(&m, host), Some(State::Done));
+    }
+
+    /// Review: with only a member's agent up, a task's Stop agent stopped nothing.
+    #[test]
+    fn a_tasks_menu_stops_a_members_agent_alone() {
+        let (mut m, host, member) = call();
+        m.update(Action::AgentExited { task: Subject::Task(host) }.sent_by(Origin::System));
+        assert!(m.can_stop(host));
+        m.update(Action::ToggleSection { section: crate::model::Section::Tasks });
+        m.update(Action::RowMenu { row: crate::model::ListRow::Task(host).into(), dots: None, keys: false });
+        let at = m.row_menu().and_then(|(_, items)| items.iter().position(|i| *i == crate::row_menu::Item::StopAgent));
+        assert!(at.is_some());
+        let effects = m.update(Action::RowMenuChoose { index: at });
+        assert_eq!(effects, [Effect::StopAgent { task: Subject::Task(member) }]);
+        assert!(!m.can_stop(host));
     }
 
     #[test]

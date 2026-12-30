@@ -2,12 +2,12 @@
 
 If `osi install` output looks different from this page, run `osi self-update` once.
 
-Short version: [README](../README.md#install).
+Short version: [README](../README.md#get-started).
 
 Apple Silicon, macOS 15 or later (`osi` refuses to install on an older macOS):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/bryan-uipath/ottospace/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/bryan-uipath/taloplex/main/install.sh | sh
 ```
 
 This installs, with no `sudo`:
@@ -74,7 +74,7 @@ Gatekeeper refuses to open the app; `osi` uses `curl`, which sets no such flag. 
 replace an `ottospace.app` it did not install (one you built, say) without
 `--force`.
 
-By hand: download [the DMG](https://github.com/bryan-uipath/ottospace/releases/download/main-latest/ottospace-aarch64-apple-darwin-web.dmg) (`main-latest`), open it and drag
+By hand: download [the DMG](https://github.com/bryan-uipath/taloplex/releases/download/main-latest/ottospace-aarch64-apple-darwin-web.dmg) (`main-latest`), open it and drag
 ottospace to Applications. Its window says the rest: macOS blocks the first open; choose
 System Settings › Privacy & Security › Open Anyway.
 

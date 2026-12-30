@@ -1,11 +1,13 @@
 //! The user's folder: `~/.ottospace`, or `$OTTOSPACE_HOME`. It holds `settings.json` and the
 //! tasks kept between runs. Read at start; a few settings apply again when the file changes (`live`).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::{fs, io};
 
 use ottospace_core::repos::{RepoDir, RepoDirs};
+use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::{Settings, expand_home, repos_of, with_repos};
 use ottospace_core::tasks::Task;
 use ottospace_sessions::ConfigDirs;
@@ -75,7 +77,12 @@ pub type Stamp = (std::time::SystemTime, u64);
 /// `settings.json` as it is now, through a link. `None`: there is no folder in this run, no
 /// file, or not a small plain file (a pipe would hang the read).
 pub fn settings_stamp() -> Option<Stamp> {
-    let meta = fs::metadata(get().home.as_ref()?.join("settings.json")).ok()?;
+    stamp(&get().home.as_ref()?.join("settings.json"))
+}
+
+/// `settings_stamp` of `file`.
+pub fn stamp(file: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(file).ok()?;
     (meta.is_file() && meta.len() <= 1_048_576).then(|| meta.modified().ok().map(|at| (at, meta.len()))).flatten()
 }
 
@@ -100,7 +107,7 @@ pub fn settings_path() -> Option<PathBuf> {
 /// that named no folder, or the file could not be made.
 pub fn settings_file() -> Result<PathBuf, String> {
     let (Some(home), Some(file)) = (settings_dir(), settings_path()) else {
-        return Err("no ottospace folder in this run".into());
+        return Err("no Taloplex folder in this run".into());
     };
     // A link, even to nowhere, is the user's: the editor follows it.
     if fs::symlink_metadata(&file).is_err() {
@@ -189,12 +196,52 @@ pub fn notes_dir() -> Option<(PathBuf, bool)> {
     Some((std::path::absolute(dir).ok()?, named.is_none()))
 }
 
+/// The to-do note on `day` (days since 1970), from the notes folder: `todo_note`, else `todo.md`.
+pub fn todo_note(day: i64) -> Result<String, &'static str> {
+    let named = live().todo_note.clone().filter(|note| !note.trim().is_empty());
+    ottospace_core::todo::note_on(named.as_deref().unwrap_or(ottospace_core::todo::DEFAULT), day)
+}
+
+/// Agents may read the user's to-dos and suggest one (`agents_todos`).
+pub fn agents_todos() -> bool {
+    live().agents_todos == Some(true)
+}
+
 /// The routines folder: `routines` in the ottospace folder, as an absolute path (a run works there).
 /// None in a test run with no folder of its own: nothing is read. None too in an instance that
 /// does not hold `routines.lock`: one instance on a home runs routines and keeps `routines.json`.
 pub fn routines_dir() -> Option<PathBuf> {
-    let home = get().home.as_ref()?;
-    routines_locked(home).then(|| std::path::absolute(home.join("routines")).ok()).flatten()
+    routines_locked(get().home.as_ref()?).then(routine_files).flatten()
+}
+
+/// The same folder in any instance: only to read what is in it.
+pub fn routine_files() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("routines")).ok()
+}
+
+/// The user's factory files: `<home>/factories`. None with no home.
+pub fn factories_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("factories")).ok()
+}
+
+/// The user's apps, a folder each: `<home>/apps`. None with no home.
+pub fn applets_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("apps")).ok()
+}
+
+/// What app `id` keeps: `<home>/app-data/<id>`, apart from its folder, so no version of it is one of its data.
+pub fn applet_data(id: &str) -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("app-data").join(id)).ok()
+}
+
+/// App `id`'s draft while it is changed in Design: `<home>/app-drafts/<id>`, its builder's folder.
+pub fn applet_draft(id: &str) -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("app-drafts").join(id)).ok()
+}
+
+/// The versions Design keeps of app `id` of a repository: `<home>/app-history/<id>`, so its checkout gains no commit.
+pub fn applet_history(id: &str) -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("app-history").join(id)).ok()
 }
 
 /// A routine run's folder, `<home>/runs/<routines::run_folder>`, as an absolute path: its agent
@@ -352,6 +399,58 @@ pub fn save_evidence(task: u32, kept: &[ottospace_core::evidence::Proof], gone: 
     Ok(())
 }
 
+/// Where the exact words of what sent a task its messages are kept (`dispatch::written`): `runs` in
+/// the user's folder, private, one `<task>.json` each. Not in the tasks folder, which may be shared:
+/// they quote other tasks. `None`: none is kept.
+fn runs_dir() -> Option<PathBuf> {
+    Some(get().home.as_ref()?.join("runs"))
+}
+
+/// How long a private file outlives its task's file: a tasks folder on another branch, or another
+/// folder tried in the settings, is not a deleted task.
+const RUNS_DAYS: u64 = 30;
+
+/// Puts back into `tasks` the words kept in `dir`. A file no task of `numbers` (each task file's, read
+/// or not) has had for `RUNS_DAYS` is a deleted task's: removed.
+fn load_runs(dir: &Path, tasks: &mut [Task], numbers: &BTreeSet<u32>, now: std::time::SystemTime) {
+    let files = fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path());
+    for path in files.filter(|path| path.extension().is_some_and(|ext| ext == "json")) {
+        let number = path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<u32>().ok());
+        let Some(id) = number else { continue };
+        if let Some(task) = tasks.iter_mut().find(|task| task.id == id) {
+            let bytes = crate::collect::read_plain(&path, 2 << 20).unwrap_or_default();
+            ottospace_core::dispatch::put_back(task, &bytes);
+        } else if !numbers.contains(&id) {
+            let written = fs::symlink_metadata(&path).and_then(|meta| meta.modified()).unwrap_or(now);
+            if stale(written, written, now, std::time::Duration::from_secs(RUNS_DAYS * 24 * 60 * 60)) {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// Writes a task's private words and what waits in it, if its file has others; a dismissed task keeps none.
+fn save_runs(dir: &Path, task: &Task) -> io::Result<()> {
+    let name = format!("{}.json", task.id);
+    if task.dismissed {
+        return removed(fs::remove_file(dir.join(name)));
+    }
+    let kept = crate::collect::read_plain(&dir.join(&name), 2 << 20);
+    // None has words here: nothing to put in place of a file not read, but what waited is answered.
+    let text = if task.waits.is_none() && task.runs.iter().all(ottospace_core::dispatch::Run::bare) {
+        let Some(rest) = kept.as_deref().and_then(|kept| ottospace_core::dispatch::answered(task, kept)) else {
+            return Ok(());
+        };
+        rest
+    } else {
+        ottospace_core::dispatch::written(task, kept.as_deref())
+    };
+    if kept.is_some_and(|kept| kept == text) {
+        return Ok(());
+    }
+    write_mode(dir, &name, &text, Some(0o600))
+}
+
 /// Where pasted images wait for their message: `images` in the user's folder, private, each
 /// `<id>.<kind>` (`tasks::Pasted`), removed once nothing holds it. `None`: no image is kept, so none
 /// is pasted (a test run that named no folder).
@@ -437,14 +536,19 @@ pub fn load_tasks() -> Kept {
         (meta.is_file() && meta.len() < 2 << 20).then(|| fs::read_to_string(path).ok()).flatten()
     };
     let mut kept = Kept::default();
+    let mut numbers = BTreeSet::new();
     for path in files {
         let number = path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<u32>().ok());
         kept.highest = kept.highest.max(number.unwrap_or(0));
+        numbers.extend(number);
         let task = read(&path).and_then(|text| serde_json::from_str::<Task>(&text).ok());
         match task.filter(|task| Some(task.id) == number) {
             Some(task) => kept.tasks.push(task),
             None => kept.unread += 1,
         }
+    }
+    if let Some(dir) = runs_dir() {
+        load_runs(&dir, &mut kept.tasks, &numbers, std::time::SystemTime::now());
     }
     kept
 }
@@ -505,13 +609,16 @@ pub fn remove_stale_drafts() {
     }
 }
 
-/// Writes one task to `<id>.json` in the tasks folder.
+/// Writes one task to `<id>.json` in the tasks folder, and its runs' words to their private file (`save_runs`).
 pub fn save_task(task: &Task) -> io::Result<()> {
     let Some(dir) = tasks_dir() else { return Ok(()) };
+    // Its private words failing keeps none of the task's file back: said after it.
+    let words = runs_dir().map_or(Ok(()), |dir| save_runs(&dir, task));
     // Less of a reference than the session knows: the folder may be shared.
     // Its queued messages' words too: only here (`Task::file_json`).
     let text = serde_json::to_string_pretty(&task.file_json()).map_err(io::Error::other)? + "\n";
-    write_whole(&dir, &format!("{}.json", task.id), &text)
+    write_whole(&dir, &format!("{}.json", task.id), &text)?;
+    words
 }
 
 /// Writes the Repos list's entries, in order, as `repos` in `settings.json`, as the file is now:
@@ -533,19 +640,25 @@ pub fn save_theme(theme: &ottospace_core::model::themes::Choice, light: bool) ->
     save_settings(|text| ottospace_core::settings::with_theme(text, theme, light))
 }
 
-/// Sets `dictation.translate` in `settings.json` as the file is now: a model set by hand since stays.
-pub fn save_dictation_translate(on: bool) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_dictation_translate(text, on))
+/// Sets `dictation.translate`, a `yes` to that runner or a no, in `settings.json` as the file is now: a model set by
+/// hand since stays.
+pub fn save_dictation_translate(yes: Option<RunnerId>) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_dictation_translate(text, yes))
 }
 
 /// Sets `window_layouts.<app>` in `settings.json` as the file is now: other apps' stay.
-pub fn save_window_layout(app: &str, layout: Option<&ottospace_core::window_layout::Layout>) -> Result<(), String> {
-    save_settings(|text| ottospace_core::settings::with_window_layout(text, app, layout))
+pub fn save_window_layouts(app: &str, layouts: &[ottospace_core::window_layout::Layout]) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_window_layouts(text, app, layouts))
 }
 
 /// Sets `desktop_grants.<app>` in `settings.json` as the file is now: other apps' stay.
 pub fn save_desktop_grant(app: &str, level: ottospace_core::agent_mode::Level) -> Result<(), String> {
     save_settings(|text| ottospace_core::settings::with_desktop_grant(text, app, level))
+}
+
+/// Adds `repo` to `language_repos` in `settings.json` as the file is now.
+pub fn save_language_repo(repo: &str) -> Result<(), String> {
+    save_settings(|text| ottospace_core::settings::with_language_repo(text, repo))
 }
 
 /// Sets `workers.interfaces` in `settings.json` as the file is now: a port set by hand stays.
@@ -786,5 +899,55 @@ mod tests {
         fs::create_dir_all(real.join("a")).unwrap();
         std::os::unix::fs::symlink(real.join("a"), real.join("l")).unwrap();
         assert_eq!(resolved(&scratch.join("l/new/x")), real.join("a/new/x"));
+    }
+
+    /// A task's words are the user's alone, come back at the next start, and go with it.
+    #[test]
+    fn a_tasks_runs_are_kept_apart_from_its_file_and_go_with_it() {
+        use ottospace_core::dispatch::{self, Handover, Run, What};
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = Scratch::dir(&format!("ottospace-config-runs-{}", std::process::id()));
+        let dir = scratch.join("runs");
+        let mut task: Task =
+            serde_json::from_value(serde_json::json!({ "id": 5, "title": "a", "state": "captured" })).unwrap();
+        save_runs(&dir, &task).unwrap();
+        assert!(!dir.exists(), "none to keep");
+        let said = Some(dispatch::Exact::new("look at login", 100));
+        let handover = Handover { from: "claude".into(), summary: "half done".into(), said, started: None };
+        let what = What::Handover(handover);
+        let run = Run { n: 0, at: 1, to: "codex".into(), before: None, what, fresh: false, fold: None };
+        dispatch::keep(&mut task.runs, run);
+        save_runs(&dir, &task).unwrap();
+        let file = dir.join("5.json");
+        assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        // As its own file has it, then with its words again.
+        let mut read = [task.for_file()];
+        assert!(read[0].runs[0].bare());
+        let now = std::time::SystemTime::now();
+        load_runs(&dir, &mut read, &BTreeSet::from([5]), now);
+        assert_eq!(read[0].runs, task.runs);
+        // One read without its words writes nothing over them.
+        save_runs(&dir, &task.for_file()).unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains("login"));
+        // Dismissed, none; taken back, they are written again.
+        let mut gone = task.clone();
+        gone.dismissed = true;
+        save_runs(&dir, &gone).unwrap();
+        save_runs(&dir, &gone).unwrap();
+        assert!(!file.exists());
+        save_runs(&dir, &task).unwrap();
+        // What waited is answered: it goes, though the task has no other words.
+        let entry = serde_json::json!([{ "filed": null, "waits": { "words": "secret" } }]);
+        fs::write(&file, entry.to_string()).unwrap();
+        save_runs(&dir, &task.for_file()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[]");
+        save_runs(&dir, &task).unwrap();
+        // Its file cannot be read, or is only just gone (another folder tried): kept. Long gone: removed.
+        let later = now + std::time::Duration::from_secs(31 * 24 * 60 * 60);
+        load_runs(&dir, &mut [], &BTreeSet::from([5]), later);
+        load_runs(&dir, &mut [], &BTreeSet::from([6]), now);
+        assert!(file.exists());
+        load_runs(&dir, &mut [], &BTreeSet::new(), later);
+        assert!(!file.exists());
     }
 }

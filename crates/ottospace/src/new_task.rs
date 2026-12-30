@@ -8,7 +8,7 @@ use gpui::{
     Window, div, prelude::*, px,
 };
 use ottospace_core::complete::{self, Dropdown, Row};
-use ottospace_core::model::pickers::{ATTACHED_MENU, Attached};
+use ottospace_core::model::pickers::{self, ATTACHED_MENU, Attached, PlaceTab};
 use ottospace_core::model::{Pointed, TerminalInfo};
 use ottospace_core::{Action, Origin, theme};
 
@@ -26,7 +26,7 @@ pub fn tag_color(mark: char) -> theme::Token {
     match mark {
         '#' => theme::COMPOSE,
         '>' => theme::PRIMARY,
-        '@' => theme::VISUAL,
+        '@' | '+' => theme::VISUAL,
         '%' => theme::APP,
         '$' => theme::SNEAK,
         '^' => theme::PICK,
@@ -36,9 +36,11 @@ pub fn tag_color(mark: char) -> theme::Token {
 
 /// Over a new routine's line (the Routines section's +).
 const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires until you arm it.";
+/// Over a new app's line (the Apps section's +).
+const APP_SAYS: &str = "New app: an agent makes its first version. Or an HTML file: drop it here, or its path.";
 impl Workspace {
     /// The box's keys. ↵ takes the dropdown's highlighted row, else adds the task and starts
-    /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌥⌘N switches between this checkout
+    /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌃↵, while it would wait here, starts it on the machine offered; ⌥⌘N switches between this checkout
     /// and a new worktree, where offered; Tab takes a row; ↑ ↓ (⌃P ⌃N) move over a list's rows while one shows, else a
     /// row of the text; ⌃G edits the line in the user's editor; Esc closes the dropdown,
     /// then the box. The rest edit the line. ⌘ shortcuts the line does not use
@@ -61,6 +63,8 @@ impl Workspace {
                 let edit = ottospace_core::edit::Edit::Replace { range: None, text: "\n".into() };
                 Action::FieldEdit { edit }
             }
+            // No room here: on the machine the box offers. Else as ↵.
+            "enter" if m.control => Action::ComposeThere,
             "enter" => Action::ComposeEnter,
             // Held down, Esc is one press: its repeat must not answer the draft's "Discard?".
             "escape" if event.is_held => return cx.stop_propagation(),
@@ -162,7 +166,7 @@ impl Workspace {
             let bounds = self.controls.bounds(&format!("tab:{}", tab.id))?;
             bounds.contains(&position).then_some((Pointed::Tab(tab.id), bounds))
         });
-        let shown = self.model.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
+        let shown = self.model.drawn_panes();
         let pane = shown.into_iter().find_map(|id| {
             let bounds = self.frames.get(&id)?.get();
             bounds.contains(&position).then_some((Pointed::Pane(id), bounds))
@@ -219,7 +223,11 @@ impl Workspace {
     ) -> impl IntoElement + use<> {
         // Who: named and coloured as Agents lists it (`worker` for the default runner).
         let agent = menu.mark == '@' && self.model.picker_menu().is_some();
-        let said = if agent { self.model.agent_label(&row.name) } else { row.name.clone() };
+        let said = match row.kind {
+            _ if agent => self.model.agent_label(&row.name),
+            pickers::BACK => format!("‹ {}", row.name),
+            _ => row.name.clone(),
+        };
         // `worker` is its name there: beside it, what it runs.
         let detail = match row.detail.strip_prefix("worker") {
             Some(rest) if said == "worker" => format!("{}{rest}", row.name),
@@ -326,6 +334,7 @@ impl Workspace {
         // projects stays in the window, and ↑ ↓ bring the rest into view.
         let most = complete::MAX_ROWS;
         let from = menu.selected.unwrap_or(0).saturating_sub(most - 1).min(menu.rows.len().saturating_sub(most));
+        let tabs = self.place_tabs(menu, cx);
         let shown = menu.rows.iter().enumerate().skip(from).take(most);
         let rows = shown.flat_map(|(i, row)| {
             let heading = self.model.picker_heading(menu, i).map(|said| {
@@ -361,8 +370,45 @@ impl Workspace {
                     .absolute()
                     .size_full(),
             )
+            .children(tabs)
             .children(rows)
             .children(note)
+    }
+
+    /// Over where's list: New branch or Existing branch, the box's choice; a click changes it, the list still open.
+    fn place_tabs(&self, menu: &Dropdown, cx: &mut Context<Self>) -> Option<Div> {
+        let on = self.model.where_tab().filter(|_| menu.mark == '>' && self.model.picker_menu().is_some())?;
+        let tabs = [(true, "icons/branch-new.svg", "New branch"), (false, "icons/repos.svg", "Existing branch")];
+        let tab = |(new, icon, said): (bool, &'static str, &'static str)| {
+            let lit = new == (on == PlaceTab::New);
+            let colour = rgb(if lit { theme::TEXT } else { theme::MUTED });
+            div()
+                .id(said)
+                .relative()
+                .h(px(ROW))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .rounded_sm()
+                .cursor_pointer()
+                .text_color(colour)
+                .when(lit, |d| d.bg(rgb(theme::SELECTED)))
+                .hover(|s| s.bg(rgb(theme::SELECTED)))
+                .child(gpui::svg().path(icon).size(px(14.)).flex_none().text_color(colour))
+                .child(said)
+                .child(self.controls.mark(if new { "place-tab:new" } else { "place-tab:existing" }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        this.dispatch(Action::ComposeWorktree { new: Some(new) }, this.input, window, cx);
+                        cx.stop_propagation();
+                    }),
+                )
+        };
+        let key = div().ml_auto().pr_1().text_color(rgb(theme::MUTED)).opacity(0.7).child("⌥⌘N");
+        let row = div().flex().items_center().gap_1().px_1().pb_1().mb_1().text_xs();
+        Some(row.border_b_1().border_color(rgb(theme::BORDER)).children(tabs.map(tab)).child(key))
     }
 
     fn pill_text(&self, pill: &ottospace_core::model::quick::Pill, at: u64) -> String {
@@ -408,7 +454,11 @@ impl Workspace {
     /// agent's, at the edge's right) opens leftward. Over the centred box, low in the window, it
     /// opens upward: below there may be no room.
     pub(crate) fn picker_list(&self, menu: &Dropdown, right: bool, cx: &mut Context<Self>) -> gpui::Deferred {
-        let list = self.menu_list(menu, cx).w(px(PICKER_WIDTH));
+        self.over_box(self.menu_list(menu, cx).w(px(PICKER_WIDTH)), right)
+    }
+
+    /// `picker_list`'s place, for what a picker opens.
+    pub(crate) fn over_box<T: Styled + IntoElement>(&self, list: T, right: bool) -> gpui::Deferred {
         let list = if self.model.compose_centred() { list.bottom_full().mb_1() } else { list.top_full().mt_1() };
         gpui::deferred(if right { list.right_0() } else { list.left_0() })
     }
@@ -417,6 +467,7 @@ impl Workspace {
     pub(crate) fn compose_placeholder(&self, quick: bool) -> &'static str {
         match (quick, self.model.compose_routine, self.model.compose_agent.as_deref()) {
             (true, ..) => "Jot it down",
+            _ if self.model.compose_applet => "What should it do? e.g. a tea timer",
             (_, true, _) => "When, and what? e.g. weekdays 9am: check CI on main",
             (_, _, Some("")) => "Who, and on what? e.g. reviews pull requests in depth, on sonnet",
             (_, _, Some(_)) => "What should change? e.g. terser replies, on sonnet",
@@ -427,6 +478,7 @@ impl Workspace {
     /// The line over an open box that is not a task's: who writes the routine's or agent's file.
     pub(crate) fn box_says(&self) -> Option<String> {
         match self.model.compose_agent.as_deref() {
+            _ if self.model.compose_applet => Some(APP_SAYS.into()),
             _ if self.model.compose_routine => Some(ROUTINE_SAYS.into()),
             Some("") => Some("New agent: an agent writes its file.".into()),
             Some(name) => Some(format!("Customize {name}: an agent changes its file.")),
@@ -461,7 +513,13 @@ fn snapshot_text(material: &ottospace_core::capture::Material) -> String {
     format!("{} · {marks} mark{}", material.source.label(), if marks == 1 { "" } else { "s" })
 }
 
-/// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).
-pub(crate) fn start_label(when: Option<&str>) -> &'static str {
-    if when.is_some_and(|when| when != "now") { "Later ↵" } else { "Start ↵" }
+/// The new-task box's button: Start, or what it makes (`does`, e.g. `Create routine`), or Later once the clock has a
+/// time (`when`, its words).
+pub(crate) fn start_label(when: Option<&str>, call: bool, does: Option<&str>) -> String {
+    let label = match when.is_some_and(|when| when != "now") {
+        true => "Later",
+        false if call => "Start call",
+        false => does.unwrap_or("Start"),
+    };
+    format!("{label} ↵")
 }

@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_theme_is_read_with_its_includes_from_its_own_folder_alone() {
-        let scratch = Scratch::dir("themes");
+        let scratch = Scratch::dir(&format!("themes-{}", std::process::id()));
         let root = scratch.as_ref();
         std::fs::create_dir_all(root.join("mine/base")).unwrap();
         for (file, text) in [("mine/a.json", "a"), ("mine/base/b.json", "b"), ("mine/c.json", "c"), ("out.json", "out")]
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn installed_extensions_are_those_listed_and_a_theme_stays_in_its_own() {
-        let scratch = Scratch::dir("extensions");
+        let scratch = Scratch::dir(&format!("extensions-{}", std::process::id()));
         let root = scratch.as_ref().canonicalize().unwrap();
         for folder in ["up.a-1.0.0/themes", "up.a-0.9.0", "up.b-1.0.0"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();

@@ -24,7 +24,7 @@ pub(crate) fn frame(title: String, color: theme::Token, state: String) -> Div {
 }
 
 /// `frame` with a muted line right under its title: a named task's prompt.
-fn frame_with(title: String, under: Option<String>, color: theme::Token, state: String) -> Div {
+pub(crate) fn frame_with(title: String, under: Option<String>, color: theme::Token, state: String) -> Div {
     let under = under.map(|text| div().text_xs().text_color(rgb(theme::MUTED)).child(text));
     div()
         .w(px(330.))
@@ -142,6 +142,7 @@ impl Render for CardView {
             .child(fact("Started", card.started.clone().map_or("not yet".into(), ottospace_core::tasks::ago)))
             .child(fact("Agent time", card.agent_time.clone()))
             .child(fact("Workspace", card.workspace.clone()))
+            .children(card.machine.clone().map(|name| fact("Runs on", name)))
             .when(!card.tokens.is_empty(), |d| {
                 let head = muted()
                     .flex()

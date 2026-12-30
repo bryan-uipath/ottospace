@@ -3,7 +3,6 @@
 
 use super::Model;
 use crate::edit::{Edit, Field};
-use crate::list::ListRow;
 use crate::marks::{self, MAX_NAME, MarkInput};
 use crate::tasks::TaskId;
 
@@ -30,7 +29,7 @@ impl Model {
     /// closed): the typing ends, never typed into a field nobody sees.
     pub(crate) fn settle_task_name(&mut self) {
         if let Some(MarkInput::Task { task, .. }) = &self.mark_input
-            && !self.list_rows().contains(&ListRow::Task(*task))
+            && !self.task_listed(*task)
         {
             self.mark_input = None;
         }
@@ -172,6 +171,28 @@ mod tests {
         // Dismissed meanwhile, by a client: its row goes, and so does the typing.
         m.update(Action::TaskDismiss { id: 1 }.sent_by(Origin::Socket));
         assert!(m.mark_input.is_none());
+    }
+
+    /// Review: New project did the same from a conversation. Esc gives the keys back; the note made takes them.
+    #[test]
+    fn a_new_projects_name_takes_the_keys_from_the_conversation() {
+        use crate::projects::{Add, Project};
+        let mut m = super::super::chat::tests::two_live();
+        let set = Action::SetProjects { on: true, listed: vec![], areas: vec![], ideas: None };
+        m.update(set.sent_by(Origin::System));
+        m.update(Action::TalkKeys { on: true });
+        m.update(Action::ProjectAdd { add: Add::Project });
+        assert_eq!(m.field().map(|(of, _)| of), Some("project"));
+        m.update(Action::MarkCancel);
+        assert_eq!(m.mode(), Mode::Talk);
+        m.update(Action::ProjectAdd { add: Add::Project });
+        m.update(Action::FieldEdit { edit: Edit::Insert("Atlas".into()) });
+        m.update(Action::MarkSubmit);
+        let (path, note) = ("/n/projects/atlas".to_string(), Some("/n/projects/atlas/README.md".to_string()));
+        let project = Project { path, title: "Atlas".into(), note, modified: 1, front: Default::default() };
+        m.update(Action::ProjectMade { area: false, project, stamp: Some([1, 0, 1]) });
+        assert!(m.focused.is_some_and(|id| m.viewers.contains_key(&id)));
+        assert_eq!(m.mode(), Mode::Normal);
     }
 
     /// Task 649: with the keyboard in a conversation, as after a click on its row, Rename did nothing.

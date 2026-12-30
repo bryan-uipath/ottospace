@@ -130,7 +130,7 @@ impl Model {
     /// rail's backdrop, a window of its own, nor a place too small for a city (`city_small`).
     pub(super) fn city_asks(&self, at: At, task: TaskId) -> bool {
         let stands = |city: super::city::City| city.agents.iter().any(|a| a.who == Who::Task(task) && a.needs);
-        at != At::Rail
+        !matches!(at, At::Rail | At::Curtain)
             && !matches!(at, At::Pane(id) if self.city_small.contains(&id))
             && self.zoom.is_none()
             && self.chat(&Subject::Task(task)).is_some_and(asks)

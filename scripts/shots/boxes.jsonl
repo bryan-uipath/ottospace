@@ -1,0 +1,26 @@
+# The new-task box as each section's + opens it, one pattern: a routine's, an agent's and an app's (`apps` flag):
+# its name, where it goes, who makes it, and what ↵ makes.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps","OTTOSPACE_REPOS":"{ROOT}/canvas"}}
+{"write":"canvas/.git/HEAD","text":"ref: refs/heads/main\n","first":true}
+{"write":"home/agents/bob.md","text":"---\nrunner: codex\n---\n\nMade up.\n","first":true}
+{"cmd":"split","kind":"empty"}
+{"section":"apps"}
+{"settle":800}
+{"click":"bar:add"}
+{"until":"compose_rects","exists":true}
+{"settle":500}
+{"shot":"app"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"section":"routines"}
+{"settle":800}
+{"click":"bar:add"}
+{"until":"compose_rects","exists":true}
+{"settle":500}
+{"shot":"routine"}
+{"cmd":"key","keys":"escape","as":"user"}
+{"section":"agents"}
+{"settle":800}
+{"click":"bar:add"}
+{"until":"compose_rects","exists":true}
+{"settle":500}
+{"shot":"agent"}

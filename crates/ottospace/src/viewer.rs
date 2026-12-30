@@ -24,17 +24,21 @@ use ottospace_core::caret::{Caret, Pointer};
 use ottospace_core::diff::Sign;
 use ottospace_core::glide::{self, Glide, Ride};
 use ottospace_core::insets::{Inset, Insets, Shown};
+use ottospace_core::layers::{Layer, Off};
 use ottospace_core::model::diff_comments::DiffComment;
 use ottospace_core::model::editor::DRAFT;
+use ottospace_core::model::pr_comments::{Of, Placed};
+use ottospace_core::model::pr_post::On;
 use ottospace_core::model::pr_post::counted;
+use ottospace_core::model::rail_review::{RAIL, Reads};
 use ottospace_core::model::threads::{Audience, ThreadAct, Typed};
 use ottospace_core::moves;
-use ottospace_core::pr_threads::Side;
+use ottospace_core::pr_threads::{Side, Thread};
 use ottospace_core::review;
 use ottospace_core::terminal::CellPoint;
 use ottospace_core::viewer::{self, MAX_BYTES, MAX_IMAGE_BYTES, Read, Shows, Viewer};
 use ottospace_core::vim_edit::Mode;
-use ottospace_core::wraps::Wrap;
+use ottospace_core::wraps::{Wrap, Wraps};
 use ottospace_core::{Action, Axis, Effect, Origin, PaneId, theme};
 
 use crate::Workspace;
@@ -95,12 +99,21 @@ enum Body {
     Diff(Rc<review::Patch>, Rc<Vec<Vec<Mark>>>),
 }
 
+/// A diff being read again (`diff_again`), as it was.
+pub(crate) struct HeldDiff {
+    path: String,
+    /// Its top line and what that said (`top_text`).
+    line: Option<(u32, String)>,
+    /// None: no line was changed, the file itself was drawn.
+    diff: Option<(Rc<review::Patch>, Rc<Vec<Vec<Mark>>>)>,
+}
+
 /// What a read thread hands back: the outcome, and the bytes a picture is drawn from or the text.
 enum Loaded {
     Text(String),
     /// Markdown parsed, or text split into lines, off the main thread: a large file does not
-    /// stall the window.
-    Markdown(Vec<Block>),
+    /// stall the window. With `Lines`' last part, for a Preview that keeps typed text.
+    Markdown(Vec<Block>, Option<(Arc<str>, String)>),
     /// And the text whole and the file's real path, for the editor's caret.
     Lines(Vec<String>, Vec<Vec<Mark>>, Option<Colours>, Option<(Arc<str>, String)>),
     Picture(Picture),
@@ -174,8 +187,12 @@ pub struct FileView {
     keep: bool,
     /// The pointer was pressed on its lines and not yet let go: its moves drag the selection.
     pressed: bool,
+    /// Pressed with ⌥: its moves make a column.
+    column: bool,
     /// Its text as read, and its colours once edited.
     text: Option<Arc<str>>,
+    /// The unsaved text drawn as markdown, and its version; `None`: the file's.
+    unsaved: Option<(u64, Arc<str>)>,
     live: Option<Live>,
     /// A test run's: the runs on show, by byte, never their text (`viewers[n].styled`).
     styled: RefCell<Vec<serde_json::Value>>,
@@ -344,16 +361,6 @@ impl Motion {
         top || opens || self.left.get().moving(now) || self.ride.get().moving(now) || self.shape.get().moving(now)
     }
 
-    /// The caret's box with its top-left at `[x, y]`'s bar: as its shape `s` makes it, a bar
-    /// centred on `x`, a block from it, or a line under it.
-    fn caret_box(&self, origin: Point<Pixels>, [x, y]: [f32; 2], s: f32) -> Bounds<Pixels> {
-        let low = (LINE - UNDER_H) * (s - 1.).clamp(0., 1.);
-        let s = s.clamp(0., if low > 0. { 1. } else { 1.2 });
-        let width = CARET_W + (self.block.get().max(CARET_W) - CARET_W) * s;
-        let left = x - CARET_W / 2. * (1. - s.min(1.));
-        Bounds::new(origin + point(px(left), px(y + low)), gpui::size(px(width), px(LINE - low)))
-    }
-
     /// The caret drawn this frame, from the text area's top-left corner.
     fn head(&self) -> [f32; 2] {
         self.ride.get().head(self.now.get(), self.area.get(), [CARET_W, LINE])
@@ -412,7 +419,8 @@ impl FileView {
     /// where it shows, on a spring, turning mid-way from where it is; the others at once.
     fn ease_folds(&mut self, was: &Insets, now: &Insets, held: u32) {
         let (handle, m, at) = (self.handle(), &self.motion, crate::loop_ms());
-        let by = now.shown(held) as f32 - was.shown(held) as f32;
+        let row = m.top_row(&handle);
+        let by = was.holding(now, held, row) as f32 - row as f32;
         let (top, height) = ((m.top_to(&handle) + by * LINE).max(0.), f32::from(handle.bounds().size.height));
         m.jump(&handle, top);
         self.told = None;
@@ -432,7 +440,7 @@ impl FileView {
             let half = before.iter().find(|half| half.last == last);
             let from = half.map_or(if folds { first.max(held) } else { first }, |half| half.from);
             let y = now.shown(first) as f32 * LINE - top;
-            let full = ((last - from) as f32 * LINE).min(height);
+            let full = (now.within([from, last]) as f32 * LINE).min(height);
             let shown = half.map_or(if folds { full } else { 0. }, |half| half.tall.at(at));
             let mut tall = Glide::default();
             tall.snap(shown);
@@ -455,10 +463,20 @@ impl FileView {
         keep: bool,
         spaceless: bool,
         brief: Option<Arc<str>>,
+        unsaved: Option<(u64, Arc<str>)>,
     ) -> Self {
-        let mut view = FileView { brief, diff, base, roots, spaceless, keep, ..FileView::empty(path) };
+        let mut view = FileView { brief, unsaved, diff, base, roots, spaceless, keep, ..FileView::empty(path) };
         view.read(shows);
         view
+    }
+
+    /// The diff on show, `held` back in place while the next is read. False: none.
+    fn old_diff(&mut self, held: Option<&HeldDiff>) -> bool {
+        let held = held.filter(|held| held.path == self.path).and_then(|held| held.diff.clone());
+        if let (Body::None, Some((patch, marks))) = (&self.body, held) {
+            self.body = Body::Diff(patch, marks);
+        }
+        matches!(self.body, Body::Diff(..))
     }
 
     /// A view with nothing read yet.
@@ -490,7 +508,9 @@ impl FileView {
             asked: Instant::now(),
             keep: false,
             pressed: false,
+            column: false,
             text: None,
+            unsaved: None,
             live: None,
             styled: RefCell::default(),
             numbers: RefCell::default(),
@@ -523,7 +543,7 @@ impl FileView {
             let Some(brief) = self.brief.clone() else { return };
             let _ = send.send((
                 Read::Shown { lines: line_count(&brief) },
-                Some(Loaded::Markdown(markdown::parse_with(&brief, None, markdown::BRIEF))),
+                Some(Loaded::Markdown(markdown::parse_with(&brief, None, markdown::BRIEF), None)),
                 None,
             ));
             self.reading = Some(read);
@@ -552,14 +572,22 @@ impl FileView {
             self.reading = Some(read);
             return;
         }
-        let keep = self.keep;
+        let (keep, unsaved) = (self.keep, self.unsaved.clone());
         std::thread::spawn(move || {
             // Before the read: a write during it changes the stamp, and the next look reads again.
             let at = stamp(&path);
             let (read, loaded) = match read_file(Path::new(&path), shows) {
-                (read, Some(Loaded::Text(text))) if shows == Shows::Markdown => {
+                // A Preview draws what was typed, also over a file now gone.
+                (read, loaded) if shows == Shows::Markdown && (unsaved.is_some() || loaded.is_some()) => {
                     let dir = name_and_dir(&path).1;
-                    (read, Some(Loaded::Markdown(markdown::parse_with(&text, Some(&dir), markdown::FILE))))
+                    let text = match loaded {
+                        Some(Loaded::Text(text)) => Some(text),
+                        _ => None,
+                    };
+                    let drawn = unsaved.as_ref().map(|(_, typed)| &**typed).or(text.as_deref()).unwrap_or_default();
+                    let blocks = markdown::parse_with(drawn, Some(&dir), markdown::FILE);
+                    let kept = text.filter(|_| keep).map(|text| (Arc::from(text), real_path(&path)));
+                    (read, Some(Loaded::Markdown(blocks, kept)))
                 }
                 (read, Some(Loaded::Text(text))) => (read, Some(lines_of(&path, shows, text, keep))),
                 read => read,
@@ -607,7 +635,7 @@ impl FileView {
     }
 
     /// The scroll handle of what is drawn: a list keeps its offset in a plain one, shared.
-    fn handle(&self) -> ScrollHandle {
+    pub(crate) fn handle(&self) -> ScrollHandle {
         match self.body {
             Body::Lines(..) | Body::Diff(..) => self.lines.0.borrow().base_handle.clone(),
             _ => self.scroll.clone(),
@@ -615,13 +643,16 @@ impl FileView {
     }
 }
 
+/// Its real path, links followed: panes on one file share its text. Gone: its own.
+fn real_path(path: &str) -> String {
+    fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into())
+}
+
 /// A code file coloured by its grammar (`rs`, `Makefile`), else as a fence of its extension would
 /// be (`jsonl`): the lexer, also for a parse too large or slow. `keep`: the text too, whole.
 fn lines_of(path: &str, shows: Shows, text: String, keep: bool) -> Loaded {
     let lines = text.lines().map(str::to_string).collect();
-    // Its real path, links followed: panes on one file share its text. Gone: its own.
-    let real = |path: &str| fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into());
-    let kept = keep.then(|| (Arc::from(text.as_str()), real(path)));
+    let kept = keep.then(|| (Arc::from(text.as_str()), real_path(path)));
     let lang = ottospace_core::viewer::lang_of(path).filter(|_| shows == Shows::Code);
     let tree = lang.and_then(|lang| Some((lang, syntax::parse(lang, &text, syntax::deadline(syntax::BUDGET))?)));
     match tree {
@@ -722,7 +753,7 @@ fn read_diff(path: &str, roots: &[String], space: bool) -> (Read, Option<Loaded>
     let Some(rel) = real.strip_prefix(&top).ok().map(|rel| rel.to_string_lossy().into_owned()) else {
         return (Read::Unreadable, None);
     };
-    match git_diff(&top, &["HEAD"], &[&rel], path, Show { space, whole: true }) {
+    match git_diff(&top, &["HEAD"], &[&rel], path, Show { space, whole: true, filters: true }, &Whole::default()) {
         (Read::NoChange, None) if gone => (Read::Missing, None),
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
@@ -740,7 +771,7 @@ fn worktree_lines(path: &str) -> Option<Loaded> {
 /// No line changed: the file on the diff's right side (the working tree, the index, the reviewed
 /// commit), as code. None: no file there, empty or not text.
 fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<Loaded> {
-    if matches!(base.base.as_str(), review::UNSTAGED | review::CONFLICTED) {
+    if matches!(base.base.as_str(), review::UNSTAGED | review::CONFLICTED | review::UNCOMMITTED) {
         return worktree_lines(path);
     }
     Some(lines_of(path, Shows::Code, revision_text(top, base, rel)?, false))
@@ -748,7 +779,7 @@ fn right_side(top: &str, base: &review::Base, rel: &str, path: &str) -> Option<L
 
 pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option<String> {
     let rev = match base.base.as_str() {
-        review::UNSTAGED | review::CONFLICTED => return None,
+        review::UNSTAGED | review::CONFLICTED | review::UNCOMMITTED => return None,
         review::STAGED => String::new(),
         _ => base.head.clone().unwrap_or_else(|| "HEAD".into()),
     };
@@ -764,21 +795,45 @@ pub(super) fn revision_text(top: &str, base: &review::Base, rel: &str) -> Option
 /// The change to the file at `path` from the merge base of a review list's base to `HEAD` (`git
 /// diff --merge-base`): by its path in the list's checkout, so a removed file has one too.
 fn read_base_diff(path: &str, base: &review::Base, roots: &[String], space: bool) -> (Read, Option<Loaded>) {
-    read_base(path, base, roots, Show { space, whole: true })
+    read_base(path, base, roots, Show { space, whole: true, filters: true }, &Whole::default())
 }
 
 /// A diff's rows, and each one's coloured runs.
 pub(crate) type Drawn = (Rc<review::Patch>, Rc<Vec<Vec<Mark>>>);
 
-/// `path`'s diff from `base` for the side rail, its white space shown: read off the main thread.
-pub(crate) fn read_rail(path: &str, base: &review::Base, roots: &[String]) -> (Read, Option<RailRead>) {
-    let (read, loaded) = read_base_diff(path, base, roots, true);
+/// The side rail's diff: read off the main thread. `whole`: the change's, shared by its files.
+pub(crate) fn read_rail(of: &Reads, roots: &[String], whole: &Whole) -> (Read, Option<RailRead>) {
+    let (read, loaded) =
+        read_base(&of.path, &of.base, roots, Show { space: !of.spaceless, whole: true, filters: true }, whole);
     let read_as = |loaded| if let Loaded::Diff(patch, marks) = loaded { Some((patch, marks)) } else { None };
     (read, loaded.and_then(read_as))
 }
 pub(crate) type RailRead = (review::Patch, Vec<Vec<Mark>>);
 
-fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (Read, Option<Loaded>) {
+/// Whole changes and the code that moved in each, kept for every file of them: read by the first, the others
+/// wait for that one read, never for another change's.
+#[derive(Clone, Default)]
+pub(crate) struct Whole(Arc<std::sync::Mutex<HashMap<WholeOf, Kept>>>);
+/// The checkout, the revisions, its white space shown.
+type WholeOf = (String, Vec<String>, bool);
+type Kept = Arc<std::sync::Mutex<Option<Moves>>>;
+/// None: too large.
+type Moves = Option<Arc<(Vec<(String, review::Patch)>, Vec<moves::Move>)>>;
+
+impl Whole {
+    fn moves(&self, top: &str, revs: &[&str], space: bool) -> Moves {
+        let of = (top.to_string(), revs.iter().map(|rev| rev.to_string()).collect(), space);
+        let kept = self.0.lock().unwrap_or_else(|held| held.into_inner()).entry(of).or_default().clone();
+        let mut kept = kept.lock().unwrap_or_else(|held| held.into_inner());
+        if kept.is_none() {
+            // git failed, or took too long: the next file asks again.
+            *kept = moves_of(top, revs, space);
+        }
+        kept.clone().flatten()
+    }
+}
+
+fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show, whole: &Whole) -> (Read, Option<Loaded>) {
     let top = crate::explorer_pane::listed_top(&base.root, roots).and_then(|top| top.to_str().map(str::to_string));
     let Some(top) = top else { return (Read::Unreadable, None) };
     let rel = path.strip_prefix(base.root.trim_end_matches('/')).and_then(|rel| rel.strip_prefix('/'));
@@ -789,8 +844,10 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (
     let revs: Option<&[&str]> = match base.base.as_str() {
         review::STAGED => Some(&["-M", "--cached", "HEAD"]),
         review::UNSTAGED => Some(&["-M"]),
-        review::CONFLICTED => Some(&["-M", "HEAD"]),
-        name if review::ref_name(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
+        // Nothing committed yet: from nothing.
+        review::UNCOMMITTED if head_commit(&top).is_none() => Some(&["-M", EMPTY_TREE]),
+        review::CONFLICTED | review::UNCOMMITTED => Some(&["-M", "HEAD"]),
+        name if review::base_ref(name) || name == review::LAST_COMMIT => Some(&["-M", "--merge-base", name, "HEAD"]),
         _ => None,
     };
     // `HEAD` as the commit it is now: what the rows are of (`Patch::head`), whatever is committed meanwhile.
@@ -812,10 +869,27 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (
     match (rel.filter(plain), moved.as_deref().or(revs)) {
         (Some(rel), Some(revs)) => {
             let rels: Vec<&str> = from.into_iter().chain([rel]).collect();
-            match git_diff(&top, revs, &rels, path, show) {
+            // Read ahead of any click: by no filter the repository names.
+            let local = base.base == review::UNCOMMITTED;
+            let show = Show { filters: !local, ..show };
+            let mut found = git_diff(&top, revs, &rels, path, show, whole);
+            // A new file: all of it.
+            if local && matches!(found, (Read::NoChange, None)) && untracked(Path::new(&top), rel) {
+                found = git_diff(&top, &[NO_INDEX], &["/dev/null", rel], path, show, &Whole::default());
+            }
+            match found {
                 (Read::NoChange, None) => (Read::NoChange, right_side(&top, base, rel, path)),
                 (read, Some(Loaded::Diff(patch, marks))) => {
-                    (read, Some(Loaded::Diff(review::Patch { head, ..patch }, marks)))
+                    let (owners, layers) = head
+                        .as_deref()
+                        .filter(|_| !base.layers.is_empty())
+                        .map(|head| {
+                            // Git could not say: a step of no one's, so no line is taken for a pull request's.
+                            let of = crate::stack_owners::of(&top, base, head, rel, &patch);
+                            of.unwrap_or_else(|| (Vec::new(), vec![Layer::default()]))
+                        })
+                        .unwrap_or_default();
+                    (read, Some(Loaded::Diff(review::Patch { head, owners, layers, ..patch }, marks)))
                 }
                 read => read,
             }
@@ -823,6 +897,16 @@ fn read_base(path: &str, base: &review::Base, roots: &[String], show: Show) -> (
         _ => (Read::Unreadable, None),
     }
 }
+
+/// Whether git does not track `rel` in the checkout at `top`.
+pub(super) fn untracked(top: &Path, rel: &str) -> bool {
+    let mut git = crate::child::git_read(top);
+    git.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "--others", "-z", "--", rel]);
+    crate::child::run(git, DIFF_TIME, 64 * 1024).is_ok_and(|said| said.ok && !said.out.is_empty())
+}
+
+/// Git's own name for a tree with nothing in it, in every SHA-1 repository.
+pub(super) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 /// `git diff` of two files, in no repository.
 const NO_INDEX: &str = "--no-index";
@@ -841,7 +925,14 @@ fn read_armed_diff(
         Some((dir.to_str()?.to_string(), copy.to_str()?.to_string()))
     });
     let Some((dir, copy)) = copy else { return (Read::Missing, None) };
-    match git_diff(&dir, &[NO_INDEX], &[&copy, path], path, Show { space, whole: true }) {
+    match git_diff(
+        &dir,
+        &[NO_INDEX],
+        &[&copy, path],
+        path,
+        Show { space, whole: true, filters: true },
+        &Whole::default(),
+    ) {
         (Read::NoChange, None) => (Read::NoChange, worktree_lines(path)),
         read => read,
     }
@@ -858,7 +949,7 @@ fn head_commit(top: &str) -> Option<String> {
 /// One file's patch from a review base, for a remote device: `None` binary or no line changed;
 /// `Err` what kept it unread (`TooLarge`, `Unreadable`).
 pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> Result<Option<review::Patch>, Read> {
-    match read_base(path, base, roots, Show { space: true, whole: false }) {
+    match read_base(path, base, roots, Show { space: true, whole: false, filters: true }, &Whole::default()) {
         (_, Some(Loaded::Diff(patch, _))) => Ok(Some(patch)),
         (Read::Binary | Read::NoChange, _) => Ok(None),
         (read, _) => Err(read),
@@ -871,11 +962,17 @@ pub(crate) fn base_patch(path: &str, base: &review::Base, roots: &[String]) -> R
 pub(super) struct Show {
     pub(super) space: bool,
     pub(super) whole: bool,
+    /// The clean filters the repository's own config names run, as git's own diff does.
+    pub(super) filters: bool,
 }
 
 /// `git diff` of `rels` between `revs`.
 fn git_patch(top: &str, revs: &[&str], rels: &[&str], show: Show) -> Result<review::Patch, Read> {
-    patch_by(crate::child::git_read(Path::new(top)), revs, rels, show)
+    let git = match show.filters {
+        true => crate::child::git_read(Path::new(top)),
+        false => crate::child::git_unfiltered(Path::new(top)).ok_or(Read::Unreadable)?,
+    };
+    patch_by(git, revs, rels, show)
 }
 
 /// `git_patch` by `diff`, a `git_read` or a `git_unfiltered` of the checkout.
@@ -885,9 +982,15 @@ pub(super) fn patch_by(
     rels: &[&str],
     show: Show,
 ) -> Result<review::Patch, Read> {
+    if !show.filters {
+        // Into no submodule either: its own config names programs too.
+        // Nor is the index written: an agent's `git add` may be at it.
+        diff.args(["-c", "diff.submodule=short", "-c", "diff.autoRefreshIndex=false"]);
+    }
     // A fixed argv; the paths literal pathspecs, never patterns.
     diff.env("GIT_LITERAL_PATHSPECS", "1").env("GIT_NO_LAZY_FETCH", "1");
     diff.args(["diff", "--no-color", "--no-ext-diff", "--no-textconv"]);
+    diff.args((!show.filters).then_some("--ignore-submodules=dirty"));
     // More lines than any file read has.
     diff.arg(if show.whole { "-U1000000" } else { "-U3" });
     diff.args((!show.space).then_some("-w")).args(revs).arg("--").args(rels);
@@ -911,7 +1014,7 @@ pub(super) fn patch_by(
 
 /// `git diff` of `rels` in checkout `top` between `revs`, hardened (`child::git_read`), local
 /// objects only, parsed, its lines coloured as `path`'s kind.
-fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> (Read, Option<Loaded>) {
+fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show, whole: &Whole) -> (Read, Option<Loaded>) {
     let patch = match git_patch(top, revs, rels, show) {
         // Too long to show whole: around its changes.
         Err(Read::TooLarge { .. }) if show.whole => git_patch(top, revs, rels, Show { whole: false, ..show }),
@@ -920,18 +1023,12 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
         read => read,
     };
     let patch = match (patch, rels.last()) {
-        (Ok(patch), Some(rel)) if show.whole => with_moves(top, revs, path, rel, patch, show.space),
+        (Ok(patch), Some(rel)) if show.whole => with_moves(top, path, rel, patch, whole.moves(top, revs, show.space)),
         (Ok(patch), _) => patch,
         (Err(read), _) => return (read, None),
     };
     // One line a row (a hunk's start an empty one), coloured as the file's kind.
-    let text: Vec<&str> = (patch.rows.iter())
-        .map(|row| match row {
-            review::Row::Line { text, .. } => text.as_str(),
-            review::Row::Hunk { .. } => "",
-        })
-        .collect();
-    let text = text.join("\n");
+    let text = patch.text();
     let marks = highlight::by_line(&text, &highlight::marks(extension(path), &text));
     let mut patch = review::Patch { outline: Arc::new(crate::outline::of_patch(path, &patch)), ..patch };
     name_moves(&mut patch.moved, &patch.outline);
@@ -949,26 +1046,40 @@ fn git_diff(top: &str, revs: &[&str], rels: &[&str], path: &str, show: Show) -> 
     (read, Some(Loaded::Diff(patch, marks)))
 }
 
-/// `patch`, the diff of `path` between `revs`, with the code in it that only moved, found over their
-/// whole change, its white space hidden too unless `space`; renames only where `revs` ask for them, as the
+/// The whole change between `revs` and the code that only moved in it, its white space hidden too unless `space`; renames only where `revs` ask for them, as the
 /// pane's own read. `-U1`: with none git trims the files' shared end first, and may place a block otherwise. A change too large, or git too slow: as it is. It reads files
 /// nobody opened: by no filter the repository names (`git_unfiltered`), and into no submodule.
-fn with_moves(top: &str, revs: &[&str], path: &str, rel: &str, patch: review::Patch, space: bool) -> review::Patch {
-    let Some(mut diff) = crate::child::git_unfiltered(Path::new(top)) else { return patch };
+fn moves_of(top: &str, revs: &[&str], space: bool) -> Option<Moves> {
+    let mut diff = crate::child::git_unfiltered(Path::new(top))?;
     // Paths as they are, whatever the user's git says of them.
-    diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff"]);
+    diff.env("GIT_NO_LAZY_FETCH", "1").args(["-c", "core.quotePath=false"]);
+    diff.args(["-c", "diff.autoRefreshIndex=false", "diff", "--no-color", "--no-ext-diff"]);
     diff.args(["--no-textconv", "--ignore-submodules=all"]);
     diff.args(["--src-prefix=a/", "--dst-prefix=b/", "--no-renames", "-U1"])
         .args((!space).then_some("-w"))
         .args(revs)
         .arg("--");
     let said = crate::child::run(diff, DIFF_TIME, DIFF_BYTES);
-    let Some(said) = said.ok().filter(|said| said.ok && (said.out.len() as u64) < DIFF_BYTES) else { return patch };
+    let said = said.ok()?;
+    // Past the cap git is stopped: too large, and so for its every file.
+    if said.out.len() as u64 >= DIFF_BYTES {
+        return Some(None);
+    }
+    if !said.ok {
+        return None;
+    }
     let files = review::parse_all(&said.out);
+    let found = moves::find(&files);
+    Some(Some(Arc::new((files, found))))
+}
+
+/// `patch`, the diff of `path`, with its change's moved code on its rows.
+fn with_moves(top: &str, path: &str, rel: &str, patch: review::Patch, moves: Moves) -> review::Patch {
+    let Some((files, found)) = moves.as_deref() else { return patch };
     let Some(file) = files.iter().position(|(path, _)| path == rel) else { return patch };
     // The other files as this pane's path names them: a list's folder, or git's own.
     let root = path.strip_suffix(rel).map_or(top, |root| root.trim_end_matches('/'));
-    moves::mark(patch, file, &files, &moves::find(&files), root)
+    moves::mark(patch, file, files, found, root)
 }
 
 /// The function or type that starts in each moved block, the outermost first in it.
@@ -1033,7 +1144,9 @@ fn comment_at(c: &DiffComment, texts: &[String], patch: Option<&review::Patch>) 
     let rows = kept.iter().map(|at| patch.rows[*at].clone()).collect();
     let fewer: Vec<String> = kept.iter().filter_map(|at| texts.get(*at).cloned()).collect();
     let was = c.rows.map(|row| kept.partition_point(|at| *at < row as usize) as u32);
-    let at = comment_on(c, was, &fewer, Some(&review::Patch { rows, head: patch.head.clone(), ..Default::default() }));
+    let (head, layers) = (patch.head.clone(), patch.layers.clone());
+    let few = review::Patch { rows, head, layers, ..Default::default() };
+    let at = comment_on(c, was, &fewer, Some(&few));
     // One on such a line alone.
     at.map(|at| at.map(|n| kept[n as usize] as u32)).or_else(|| comment_on(c, c.rows, texts, Some(patch)))
 }
@@ -1051,9 +1164,16 @@ fn comment_on(c: &DiffComment, was: [u32; 2], texts: &[String], patch: Option<&r
         let same = patch.zip(c.lines).and_then(|(patch, lines)| quoted_at(&c.quote, lines, patch, texts));
         return same.or_else(|| anchor(&c.quote, texts, was));
     }
-    let there = c.spot.as_ref().zip(patch).filter(|(spot, patch)| patch.head.as_ref() == Some(&spot.of.head));
-    match there.and_then(|(spot, patch)| Some((spot.lines?, patch))) {
-        Some((lines, patch)) => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
+    // Its lines are its own pull request's: a whole stack's are other ones.
+    let there = c.spot.as_ref().zip(patch).and_then(|(spot, patch)| {
+        let lines = spot.lines?;
+        Some(match layer_of(&spot.of, &spot.path, patch)? {
+            Some(at) => ottospace_core::layers::rows_of(&patch.rows, &patch.layers, at, lines),
+            None => ottospace_core::pr_threads::rows_of(lines, &patch.rows),
+        })
+    });
+    match there {
+        Some(at) => at,
         // Alone among the lines of its hunks: the whole file has many a `}`.
         None => {
             let held = |(at, text): (usize, &String)| match patch {
@@ -1083,6 +1203,31 @@ fn comment_within(c: &DiffComment, whole: &review::Patch, rows: [u32; 2], few: &
     (said && c.quote.iter().zip(kept).all(changed)).then_some(to)
 }
 
+/// The layer of `patch`, a whole stack's diff, that is pull request `of`'s change of its file `path`; `Some(None)`: it
+/// is that one's own diff. None: a commit not pushed, or of others: its lines are not those GitHub numbered.
+fn layer_of(of: &Of, path: &str, patch: &review::Patch) -> Option<Option<usize>> {
+    let head = Some(&of.head);
+    if patch.layers.is_empty() {
+        return (patch.head.as_ref() == head).then_some(None);
+    }
+    let its = |layer: &Layer| (layer.number, layer.head.as_ref()) == (Some(of.number), head) && layer.path == path;
+    patch.layers.iter().position(its).map(Some)
+}
+
+/// Where each thread of viewer `pane`'s pull requests is on `patch`, its diff, and why beside its line.
+fn threads_at<'a>(
+    threads: &'a [(Of, Vec<&'a Thread>)],
+    patch: &'a review::Patch,
+) -> impl Iterator<Item = (&'a Thread, [u32; 2], Option<Off>)> {
+    threads.iter().flat_map(|(of, all)| all.iter().map(move |thread| (of, *thread))).filter_map(|(of, thread)| {
+        let (rows, off) = match layer_of(of, &thread.path, patch)? {
+            Some(at) => ottospace_core::layers::place(thread, &patch.rows, &patch.layers, at)?,
+            None => (ottospace_core::pr_threads::place(thread, &patch.rows)?, None),
+        };
+        Some((thread, rows, off))
+    })
+}
+
 /// Whether a comment or a pull request's thread of viewer `pane` is on a line of `whole` that `few`, the
 /// same diff without its changes of white space, leaves out.
 fn commented_space(
@@ -1099,9 +1244,6 @@ fn commented_space(
     if model.viewer_comments(pane).iter().any(|c| c.github.is_none() && lost(c)) {
         return true;
     }
-    let at_head = model.viewer_pr_threads(pane).filter(|(of, _)| whole.head.as_ref() == Some(&of.head));
-    let Some((_, threads)) = at_head else { return false };
-    let place = |thread| ottospace_core::pr_threads::place(thread, &whole.rows);
     // As many changed lines there as here: one of white space alone reads as unchanged.
     let count = |all: &review::Patch, [first, last]: [u32; 2]| {
         all.rows[first as usize..=last as usize].iter().filter(|row| row.changed()).count()
@@ -1111,7 +1253,7 @@ fn commented_space(
             review::within(&whole.rows, rows, &few.rows).is_none_or(|to| count(whole, rows) != count(few, to))
         })
     };
-    threads.into_iter().filter_map(place).any(left_out)
+    threads_at(&model.viewer_pr_threads(pane), whole).any(|(_, rows, _)| left_out(rows))
 }
 
 /// The line row `row` is of the file as its page has it (`before`: as it was): none for the other
@@ -1131,6 +1273,33 @@ fn page_line(body: &Body, row: u32, before: bool) -> Option<u32> {
 fn top_line(core: &ottospace_core::viewer::Viewer, body: &Body) -> Option<u32> {
     let row = core.insets.row(core.top);
     (row..=row.saturating_add(core.page.max(1))).find_map(|row| page_line(body, row, core.before))
+}
+
+/// What a diff says at line `line` of its page's side.
+fn line_text(body: &Body, line: u32, before: bool) -> Option<&str> {
+    let Body::Diff(patch, _) = body else { return None };
+    let row = row_of_line(body, line, before)?;
+    match patch.rows.get(row as usize)? {
+        review::Row::Line { text, .. } => Some(text),
+        review::Row::Hunk { .. } => None,
+    }
+}
+
+/// `top_line` and what it says.
+fn top_text(core: &ottospace_core::viewer::Viewer, body: &Body) -> Option<(u32, String)> {
+    let line = top_line(core, body)?;
+    Some((line, line_text(body, line, core.before).unwrap_or_default().to_string()))
+}
+
+/// The line that says `text`, the nearest to `line`: another pull request's has it elsewhere. Else `line`.
+fn line_like(body: &Body, line: u32, text: &str, before: bool) -> u32 {
+    let Body::Diff(patch, _) = body else { return line };
+    let says = |(at, row): (usize, &review::Row)| match row {
+        review::Row::Line { text: said, .. } if said == text => page_line(body, at as u32, before),
+        _ => None,
+    };
+    let near = patch.rows.iter().enumerate().filter_map(says).min_by_key(|at| at.abs_diff(line));
+    near.filter(|_| !text.trim().is_empty()).unwrap_or(line)
 }
 
 /// Viewer `pane` with line `line` of its file at the top.
@@ -1224,6 +1393,20 @@ pub(crate) fn key_name(event: &KeyDownEvent) -> Option<String> {
     }
 }
 
+/// ⌥Z, wrapping turned (`alt-z`). While text is typed not where it types a letter of the layout's (Polish
+/// ż): the US one's Ω alone gives way.
+fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
+    let name = with_mods(&event.keystroke);
+    let letter = types && event.keystroke.key_char.as_deref().is_some_and(|typed| typed != "Ω");
+    (name == "alt-z" && !letter && !event.is_held).then_some(name)
+}
+
+/// ⌘Y, F12, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
+fn language_key(event: &KeyDownEvent) -> Option<String> {
+    let name = with_mods(&event.keystroke);
+    (matches!(name.as_str(), "cmd-y" | "f12" | "alt-escape") && !event.is_held).then_some(name)
+}
+
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
 fn alt_typed(event: &KeyDownEvent) -> Option<String> {
     let m = event.keystroke.modifiers;
@@ -1239,7 +1422,8 @@ impl Workspace {
             (view.reading.is_none() && view.looking.is_none()).then(|| view.looked + every)
         };
         // A message in the editor is on no disk.
-        let disk = self.viewers.iter().filter(|(id, _)| **id != DRAFT).filter_map(|(_, view)| due(view)).min();
+        let disk =
+            self.viewers.iter().filter(|(id, _)| ![DRAFT, RAIL].contains(id)).filter_map(|(_, view)| due(view)).min();
         // An animation on show: its next frame.
         let frames = self.animated_panes().into_iter().filter_map(|id| {
             let (view, core) = (self.viewers.get(&id)?, self.model.viewer(id)?);
@@ -1263,11 +1447,15 @@ impl Workspace {
     }
 
     /// How far viewer `id` scrolls, in points: said by its text, which may be newer than what was last laid
-    /// out. `None`: no text of lines.
+    /// out. `None`: no text of lines, nor a diff.
     fn lines_max(&self, id: PaneId) -> Option<f32> {
-        let (view, core, buffer) = (self.viewers.get(&id)?, self.model.viewer(id)?, self.model.viewer_buffer(id)?);
-        let Body::Lines(..) = view.body else { return None };
-        let rows = buffer.lines() + spare_rows(&self.model, id) + core.insets.rows() as usize;
+        let (view, core) = (self.viewers.get(&id)?, self.model.viewer(id)?);
+        let (lines, folded) = match &view.body {
+            Body::Lines(..) => (self.model.viewer_buffer(id)?.lines(), 0),
+            Body::Diff(patch, _) => (patch_rows(patch), core.insets.less() as usize),
+            _ => return None,
+        };
+        let rows = lines + spare_rows(&self.model, id) + core.insets.rows() as usize - folded;
         Some((rows as f32 * LINE - f32::from(view.handle().bounds().size.height)).max(0.))
     }
 
@@ -1283,26 +1471,65 @@ impl Workspace {
         self.viewers.values_mut().for_each(|view| view.wrapped = None);
     }
 
+    /// A diff's rows read again are broken anew, those that say what they did as they were.
+    pub(crate) fn diff_reread(&mut self, pane: PaneId) {
+        let diff = self.viewers.get_mut(&pane).filter(|view| matches!(view.body, Body::Diff(..)));
+        if let Some(was) = diff.and_then(|view| view.wrapped.as_mut()) {
+            was.version = u64::MAX;
+        }
+    }
+
+    /// The rail's diff of file `path`, read: `rows` as its viewer has them. The actions tell the core.
+    pub(crate) fn rail_viewer(&mut self, path: &str, rows: Option<Drawn>) -> Vec<Action> {
+        if self.viewers.get(&RAIL).is_none_or(|view| view.path != path) {
+            self.viewers.insert(RAIL, FileView { diff: true, ..FileView::empty(path.into()) });
+        }
+        let Some(view) = self.viewers.get_mut(&RAIL) else { return Vec::new() };
+        // Lines folded: the one at its top is there still, as in `sync_viewers`.
+        let core = self.model.viewer(RAIL).filter(|core| core.folds_any());
+        let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
+        self.lines_held.extend(core.and_then(|core| top_line(core, &view.body)).map(|line| (RAIL, line)));
+        view.body = rows.map_or(Body::None, |(patch, marks)| Body::Diff(patch, marks));
+        view.place = true;
+        let outline = Action::ViewerOutline { pane: RAIL, of: view.outline() };
+        let told = diff_rows_text(RAIL, path, &view.body).into_iter().chain([outline]).collect();
+        self.diff_reread(RAIL);
+        told
+    }
+
+    /// Where the rail's diff is scrolled.
+    pub(crate) fn rail_list(&self) -> UniformListScrollHandle {
+        self.viewers.get(&RAIL).map(|view| view.lines.clone()).unwrap_or_default()
+    }
+
     fn wraps_of(&mut self, id: PaneId, window: &Window, cx: &gpui::App) -> Option<Action> {
-        let (view, buffer) = (self.viewers.get_mut(&id)?, self.model.viewer_buffer(id)?);
+        let (view, buffer) = (self.viewers.get_mut(&id)?, self.model.viewer_buffer(id));
+        let version = match &view.body {
+            Body::Diff(..) => 0,
+            _ => buffer?.version(),
+        };
         let gutter = gutter(&self.model, id, &view.body)?;
         let size = view.handle().bounds().size;
         // A message's rows on show are said with them.
         let height = if id == DRAFT { f32::from(size.height) } else { 0. };
         let columns = self.model.viewer_columns(id);
-        let now = Wrapped {
-            width: f32::from(size.width) - 2. * SIDE - gutter.text - BLOCK_W,
-            height,
-            version: buffer.version(),
-            columns,
-        };
+        let now =
+            Wrapped { width: f32::from(size.width) - 2. * SIDE - gutter.text - BLOCK_W, height, version, columns };
         if size.width <= px(0.) || size.height <= px(0.) || view.wrapped == Some(now) {
             return None;
         }
         let kept = view.wrapped.is_some_and(|was| (was.width, was.columns) == (now.width, now.columns));
         let known = Some(std::mem::take(&mut view.breaks)).filter(|_| kept).unwrap_or_default();
-        let (wraps, breaks) =
-            columns.map_or_else(Default::default, |at| broken(buffer, now.width, at, known, window, cx));
+        let (wraps, breaks) = match (columns, &view.body, buffer) {
+            (Some(at), Body::Diff(patch, _), _) => {
+                broken(diff_lines(patch, cell(cx)), now.width, at, known, window, cx)
+            }
+            (Some(at), _, Some(buffer)) => {
+                let lines = (0..buffer.lines()).map(|line| (line as u32, buffer.line(line), 0.));
+                broken(lines, now.width, at, known, window, cx)
+            }
+            _ => Default::default(),
+        };
         let none = wraps.is_empty() && self.model.viewer(id)?.wraps.is_empty();
         let size = (id == DRAFT).then(|| {
             let next: usize = wraps.iter().map(|wrap| wrap.starts.len()).sum();
@@ -1314,6 +1541,8 @@ impl Workspace {
         if none && id != DRAFT {
             return None;
         }
+        // Lines on their way into a fold were so many rows: there at once.
+        view.motion.folding.replace(Vec::new());
         view.unlaid.set(true);
         Some(Action::ViewerWraps { pane: id, wraps, size, edited })
     }
@@ -1346,10 +1575,13 @@ impl Workspace {
             let kept = files
                 .get(id)
                 .is_some_and(|(path, _, diff, base)| *path == view.path && *diff == view.diff && *base == view.base);
+            // A description left and come back to before this look: drawn already, the core waits for it again.
+            let told = view.brief.is_some() && view.reading.is_none();
+            let kept = kept && !(told && self.model.viewer(*id).is_some_and(|core| core.read == Read::Reading));
             if !kept {
                 retired.extend(view.frames());
             }
-            kept || *id == DRAFT
+            kept || *id == DRAFT || *id == RAIL && self.model.viewer(RAIL).is_some_and(|view| !view.is_brief())
         });
         if self.viewers.get_mut(&DRAFT).and_then(|view| view.live.as_mut()).is_some_and(Live::take) {
             cx.notify();
@@ -1361,18 +1593,38 @@ impl Workspace {
         // Their top line put back by an action below: laid out once it is taken.
         let mut held = HashSet::new();
         for (id, (path, shows, diff, base)) in &files {
-            // Code and text, not a diff: its text for the editor's caret.
-            let keep = !*diff && matches!(shows, Shows::Code | Shows::Text);
+            // The rail reads its own diffs (`rail_diff_tick`), not its brief.
+            if *id == RAIL && !self.model.rail_brief_shown() {
+                continue;
+            }
+            // Code and text, not a diff: its text for the editor's caret. A Preview's too, of text it keeps.
+            let buffer = self.model.viewer_buffer(*id);
+            let keep = !*diff && (matches!(shows, Shows::Code | Shows::Text) || buffer.is_some());
+            let unsaved = buffer.filter(|buffer| *shows == Shows::Markdown && buffer.dirty());
+            let version = unsaved.map(Buffer::version);
+            let unsaved = || unsaved.map(|buffer| (buffer.version(), Arc::from(buffer.text())));
             let view = (self.viewers.entry(*id)).or_insert_with(|| {
                 let brief = base.as_ref().filter(|base| base.is_brief());
                 let brief = brief.and_then(|base| self.model.review_brief(&base.root)).map(|read| read.brief.clone());
-                FileView::new(path.clone(), *shows, *diff, base.clone(), roots.clone(), keep, spaceless, brief)
+                FileView::new(
+                    path.clone(),
+                    *shows,
+                    *diff,
+                    base.clone(),
+                    roots.clone(),
+                    keep,
+                    spaceless,
+                    brief,
+                    unsaved(),
+                )
             });
             view.keep = keep;
             if *diff {
                 view.roots.clone_from(&roots);
             }
-            if let Some(Ok((mut read, mut loaded, at))) = view.reading.as_ref().map(Receiver::try_recv) {
+            // A comment typed there is on the rows it was begun on: what is read waits for its end.
+            let waits = self.model.typed_comment(*id).is_some() && view.old_diff(self.diffs_held.get(id));
+            if !waits && let Some(Ok((mut read, mut loaded, at))) = view.reading.as_ref().map(Receiver::try_recv) {
                 view.reading = None;
                 view.space = None;
                 match loaded {
@@ -1412,14 +1664,30 @@ impl Workspace {
                 retired.extend(view.frames());
                 let mut text = None;
                 // Unsaved text over a file gone or no longer text: drawn as it was (`viewer_lost`).
-                let kept = self.model.viewer_dirty(*id) && !matches!(loaded, Some(Loaded::Lines(..)));
+                let drawn = matches!(loaded, Some(Loaded::Lines(..) | Loaded::Markdown(..)));
+                let mut kept = self.model.viewer_dirty(*id) && !drawn;
+                // Edit over a file gone: the typed text's lines.
+                if kept && matches!(view.body, Body::None) {
+                    let typed = self.model.viewer_buffer(*id).map(|buffer| buffer.text().to_string());
+                    (kept, loaded) = (false, typed.map(|typed| lines_of(path, *shows, typed, false)));
+                }
                 // A diff with folded lines read again: the line at its top is there still.
                 let core = self.model.viewer(*id).filter(|core| core.folds_any());
                 let core = core.filter(|core| core.start_hunk.is_none() && !core.start_last);
                 let line = core.and_then(|core| top_line(core, &view.body));
+                // Read again by `gw`: the line that was at the top is there still; at the top now, if it was scrolled
+                // under a comment meanwhile.
+                let held_line = self.diffs_held.remove(id).filter(|held| held.path == *path);
+                let held_line = held_line.and_then(|held| match &view.body {
+                    Body::Diff(..) => top_text(self.model.viewer(*id)?, &view.body),
+                    _ => held.line,
+                });
                 view.body = match loaded {
                     _ if kept => std::mem::replace(&mut view.body, Body::None),
-                    Some(Loaded::Markdown(blocks)) => Body::Markdown(Rc::new(blocks)),
+                    Some(Loaded::Markdown(blocks, kept)) => {
+                        text = kept;
+                        Body::Markdown(Rc::new(blocks))
+                    }
                     Some(Loaded::Lines(lines, marks, colours, kept)) => {
                         text = kept;
                         Body::Lines(Rc::new(lines), Rc::new(marks), colours.map(Rc::new))
@@ -1445,9 +1713,10 @@ impl Workspace {
                 }
                 view.place = true;
                 actions.push(Action::ViewerRead { pane: *id, path: path.clone(), read });
-                // Read again by `gw`: the line that was at the top is there still.
-                let held_line = self.diffs_held.remove(id).filter(|(of, _)| of == path);
-                self.lines_held.extend(held_line.map(|(_, line)| line).or(line).map(|line| (*id, line)));
+                actions.extend(diff_rows_text(*id, path, &view.body));
+                let before = self.model.viewer(*id).is_some_and(|core| core.before);
+                let held_line = held_line.map(|(line, text)| line_like(&view.body, line, &text, before));
+                self.lines_held.extend(held_line.or(line).map(|line| (*id, line)));
                 if let Some((text, file)) = text {
                     let stamp = core_stamp(view.stamp);
                     // A text read anew may be a new buffer, its versions counted from 0 again.
@@ -1461,6 +1730,11 @@ impl Workspace {
             }
             if view.live.as_mut().is_some_and(Live::take) {
                 cx.notify();
+            }
+            // A Preview of text typed in another pane, saved or undone since: drawn again.
+            if view.reading.is_none() && version != view.unsaved.as_ref().map(|(version, _)| *version) {
+                view.unsaved = unsaved();
+                view.read(*shows);
             }
             let outline = view.outline();
             // By value too: an empty one is new each time, and sent each tick would never let the app rest.
@@ -1507,7 +1781,8 @@ impl Workspace {
         }
         // Turned while a comment was typed there: read again now that none is.
         let turned = |(id, view): (&PaneId, &FileView)| {
-            (view.diff && view.spaceless != spaceless && self.model.typed_comment(*id).is_none()).then_some(*id)
+            (*id != RAIL && view.diff && view.spaceless != spaceless && self.model.typed_comment(*id).is_none())
+                .then_some(*id)
         };
         for id in self.viewers.iter().filter_map(turned).collect::<Vec<_>>() {
             self.diff_again(id);
@@ -1516,8 +1791,9 @@ impl Workspace {
         // SAFETY: GPUI's own view, on the main thread.
         let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
-        let mut drawn = self.model.shown_panes();
+        let mut drawn = self.model.drawn_panes();
         drawn.extend(self.model.editor_drawn().then_some(DRAFT));
+        drawn.extend((self.rail_diff_drawn() || self.model.rail_brief_shown()).then_some(RAIL));
         // Out of sight, no view is still: its moment starts when it is on show again.
         for (id, view) in &mut self.viewers {
             if view.still.is_some() && (!seen || !drawn.contains(id)) {
@@ -1536,7 +1812,7 @@ impl Workspace {
             let (Some(view), Some(core)) = (self.viewers.get_mut(&id), self.model.viewer(id)) else { continue };
             // The pending read sets the requested hunk. Place it once its rows have layout.
             if core.start_hunk.is_some()
-                || view.reading.is_some()
+                || (view.reading.is_some() && self.model.typed_comment(id).is_none())
                 || matches!(view.body, Body::None)
                 || held.contains(&id)
                 || (view.unlaid.get() && id != DRAFT)
@@ -1668,7 +1944,8 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(terminal) = self.terminals.get(&id) else { return false };
+        // A path a machine printed is not this Mac's file.
+        let Some(terminal) = self.terminals.get(&id).filter(|t| !t.is_elsewhere()) else { return false };
         let Some((typed, lines)) = terminal.lines().get(at.row).and_then(|line| viewer::path_at(line, at.col)) else {
             return false;
         };
@@ -1923,9 +2200,14 @@ impl Workspace {
             let m = event.keystroke.modifiers;
             let scrolls = m.control || matches!(event.keystroke.key.as_str(), "escape" | "pageup" | "pagedown");
             // Vim's Normal and Visual modes (`editor.vim`): every key is named, letters are commands.
-            let commands = self.model.keyboard_viewer().and_then(|id| self.model.viewer_mode(id)).is_some();
+            let mode = self.model.keyboard_viewer().and_then(|id| self.model.viewer_mode(id));
+            let commands = mode.is_some();
+            // Text, or the character a command waits for.
+            let types = mode.is_none_or(|mode| mode.types()) || self.model.viewer_pending().is_some();
             let named = crate::editing::edit_name(event)
                 .or_else(|| arrow_name(event))
+                .or_else(|| wrap_key(event, types).filter(|key| self.model.viewer_takes(key)))
+                .or_else(|| language_key(event))
                 .or_else(|| (scrolls || commands).then(|| key_name(event)).flatten())
                 .or_else(|| commands.then(|| alt_typed(event)).flatten());
             let Some(key) = named.filter(|key| self.model.viewer_takes(key)) else { return false };
@@ -1938,7 +2220,14 @@ impl Workspace {
             cx.notify();
             return true;
         }
-        let Some(key) = key_name(event) else { return false };
+        // A diff's caret: ⇧ arrows, and what a search takes (⌫, a letter of ⌥).
+        let caret = self.model.keyboard_viewer().filter(|id| self.model.viewer_mode(*id).is_some());
+        let searches = caret.is_some_and(|id| self.model.viewer_search(id).is_some());
+        let named = searches.then(|| crate::editing::edit_name(event).or_else(|| alt_typed(event))).flatten();
+        let named = named.or_else(|| caret.and_then(|_| arrow_name(event)));
+        // ⌘S on a Preview's unsaved text.
+        let named = named.or_else(|| crate::editing::edit_name(event).filter(|key| key == "cmd-s"));
+        let Some(key) = named.or_else(|| wrap_key(event, false)).or_else(|| key_name(event)) else { return false };
         // Not the viewer's (a shortcut such as ⌃Tab): it goes on to its binding, and drops a count.
         let takes = self.model.viewer_takes(&key);
         // Held, it would resolve a thread and reopen it, over and over, for all to see; Space, read a
@@ -1950,6 +2239,10 @@ impl Workspace {
             return false;
         }
         self.dispatch(Action::ViewerKey { key }, self.input, window, cx);
+        // As a file's caret: followed into sight again.
+        if let Some(view) = caret.and_then(|id| self.viewers.get(&id)) {
+            view.motion.keyed.set(true);
+        }
         cx.notify();
         takes
     }
@@ -1961,20 +2254,27 @@ impl Workspace {
         id: PaneId,
         line: usize,
         column: u32,
-        pointer: Pointer,
+        mut pointer: Pointer,
         window: &Window,
         cx: &mut Context<Self>,
     ) {
         let Some(view) = self.viewers.get_mut(&id) else { return };
         // A drag's moves snap, up to the aim after it is let go.
         if pointer != Pointer::Up {
-            view.motion.dragging.set(pointer == Pointer::Drag);
+            view.motion.dragging.set(matches!(pointer, Pointer::Drag | Pointer::Column));
         }
         match pointer {
             Pointer::Down { .. } => view.pressed = true,
+            Pointer::Another => view.column = true,
+            Pointer::Drag if view.column => pointer = Pointer::Column,
+            Pointer::Up if view.column => {
+                view.column = false;
+                view.motion.dragging.set(false);
+                return;
+            }
             _ if !view.pressed => return,
             Pointer::Up => view.pressed = false,
-            Pointer::Drag => {}
+            Pointer::Drag | Pointer::Column => {}
         }
         let line = line.min(u32::MAX as usize) as u32;
         self.dispatch(Action::ViewerPoint { pane: id, line, column, pointer }, self.input, window, cx);
@@ -1987,6 +2287,18 @@ impl Workspace {
             view.motion.dragging.set(false);
         }
         cx.notify();
+    }
+
+    /// ⌘-click in viewer `id`: to where that word is defined, if a server may be asked.
+    fn definition_click(&mut self, id: PaneId, line: usize, column: u32, window: &Window, cx: &mut Context<Self>) {
+        if self.model.language_reads(id) {
+            // The pane's own click focuses it after this one's: too late to ask there.
+            self.dispatch(Action::Focus { pane: id }, self.input, window, cx);
+            self.viewer_point(id, line, column, Pointer::Down { clicks: 1, shift: false }, window, cx);
+            self.viewer_point(id, line, column, Pointer::Up, window, cx);
+            let step = ottospace_core::model::language::Step::Definition;
+            self.dispatch(Action::Language(step), self.input, window, cx);
+        }
     }
 
     /// The gutter's slot left of viewer `id`'s line `at`: a speech bubble on the caret's line, whose click
@@ -2207,6 +2519,7 @@ impl Workspace {
                 let notes = self.row_notes(id);
                 let spare = spare_rows(&self.model, id);
                 let focused = self.model.keyboard_viewer() == Some(id);
+                let vim = self.model.viewer_mode(id).is_some();
                 let insets = self.insets_drawn(id);
                 // Its width not known yet: no line shown unwrapped for a frame.
                 let wraps = self.model.viewer_buffer(id).is_some() && self.model.viewer_columns(id).is_some();
@@ -2229,6 +2542,7 @@ impl Workspace {
                             styled.borrow_mut().clear();
                         }
                         let all = rows + spare + insets.rows();
+                        let others = this.model.viewer_others(id);
                         with_more(range, all, [insets.spare(), insets.more()], |shown| {
                             let (at, part) = match insets.insets.at(shown as u32) {
                                 // Only a diff folds.
@@ -2282,12 +2596,24 @@ impl Workspace {
                                 let lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
                                 (lit, Rc::<str>::from(line.as_str()))
                             });
+                            // The other cursors on it.
+                            let others: Vec<Lit> = (this.model.viewer_buffer(id).into_iter())
+                                .flat_map(|b| others.iter().map(move |(c, v)| (b, c, v)))
+                                // A block's thousands: only those that reach it are looked at closely.
+                                .filter(|(_, c, v)| {
+                                    let at = v.as_ref().map_or_else(|| c.selection(), |(v, _)| v.clone());
+                                    at.start <= row.end && at.end >= row.start
+                                })
+                                .map(|(b, c, visual)| lit_row(b, c, row.clone(), goes_on, visual.as_ref()))
+                                .filter(Lit::shows)
+                                .collect();
                             // A press past the end of a row that goes on: before its last character.
                             let most = match goes_on {
                                 true => line.char_indices().next_back().map_or(0, |(at, _)| at),
                                 false => line.len(),
                             };
                             let in_line = move |column: u32| (from_line + (column as usize).min(most)) as u32;
+                            let drawn = line.len();
                             let text = source_line(line, runs);
                             let layout = text.layout().clone();
                             let painted = (lit.as_ref()).map(|(lit, _)| {
@@ -2300,6 +2626,11 @@ impl Workspace {
                                     scrolled.clone(),
                                 )
                             });
+                            let beside = (!others.is_empty())
+                                .then(|| others_canvas(others, layout.clone(), focused, vim, motion.clone()));
+                            // Where ⌃N can go.
+                            let nexts = this.model.viewer_nexts(id, row.start..row.start + drawn);
+                            let under = (!nexts.is_empty()).then(|| under_canvas(nexts, row.start, layout.clone()));
                             let on = marked.as_ref().is_some_and(|marked| marked.contains(&at));
                             let row = div()
                                 .h(px(LINE))
@@ -2325,11 +2656,20 @@ impl Workspace {
                                         gpui::MouseButton::Left,
                                         cx.listener(move |this, e: &gpui::MouseDownEvent, window, cx| {
                                             if e.modifiers.platform {
-                                                return;
+                                                // On the character under the pointer, not the nearest gap.
+                                                let column = in_line(column_at(&press, &down, e.position, false));
+                                                return this.definition_click(id, at, column, window, cx);
                                             }
                                             let clicks = e.click_count.clamp(1, 3) as u8;
-                                            let column = in_line(column_at(&press, &down, e.position, clicks == 1));
-                                            let pointer = Pointer::Down { clicks, shift: e.modifiers.shift };
+                                            let mut column = in_line(column_at(&press, &down, e.position, clicks == 1));
+                                            // A column may start over the blank past the line's end.
+                                            if e.modifiers.alt && !goes_on {
+                                                column += columns_past(&press, e.position, cell(cx));
+                                            }
+                                            let pointer = match e.modifiers.alt {
+                                                true => Pointer::Another,
+                                                false => Pointer::Down { clicks, shift: e.modifiers.shift },
+                                            };
                                             this.viewer_point(id, at, column, pointer, window, cx);
                                         }),
                                     )
@@ -2340,7 +2680,11 @@ impl Workspace {
                                                 Some(gpui::MouseButton::Left) => Pointer::Drag,
                                                 _ => Pointer::Up,
                                             };
-                                            let column = in_line(column_at(&layout, &line, e.position, true));
+                                            let mut column = in_line(column_at(&layout, &line, e.position, true));
+                                            // Past the line's end, a column's drag goes on over the blank.
+                                            if this.viewers.get(&id).is_some_and(|view| view.column) && !goes_on {
+                                                column += columns_past(&layout, e.position, cell(cx));
+                                            }
                                             this.viewer_point(id, at, column, pointer, window, cx);
                                         }
                                     }))
@@ -2379,6 +2723,8 @@ impl Workspace {
                                         .relative()
                                         .overflow_hidden()
                                         .children(painted)
+                                        .children(beside)
+                                        .children(under)
                                         .child(
                                             div()
                                                 .relative()
@@ -2409,7 +2755,14 @@ impl Workspace {
                 list.into_any_element()
             }
             Some(Body::Diff(patch, marks)) => {
-                let spare = if self.model.comment_foot_shows(id) { FOOT_ROWS } else { 0 };
+                let spare = spare_rows(&self.model, id);
+                // As a file's: its caret, and no line shown unwrapped for a frame.
+                let plus = self.model.viewer(id).is_some_and(|view| view.caret.is_some());
+                if std::env::var_os("OTTOSPACE_E2E").is_some() {
+                    self.marks.borrow_mut().remove(&crate::Mark::ViewerCaret(id));
+                }
+                let wraps = self.model.viewer_columns(id).is_some();
+                let unwrapped = wraps && view.is_some_and(|view| view.wrapped.is_none());
                 let list = {
                     let core = self.model.viewer(id);
                     let change = core.and_then(|view| view.change);
@@ -2434,17 +2787,32 @@ impl Workspace {
                         marks.clone(),
                         self.row_notes(id),
                         self.insets_drawn(id),
+                        core.map(|view| view.wraps.clone()).unwrap_or_default(),
                         spare,
                         change,
                         folds,
                         core.is_some_and(|view| view.before),
+                        plus.then(|| DiffCaret {
+                            workspace: cx.weak_entity(),
+                            motion: view.map(|view| view.motion.clone()).unwrap_or_default(),
+                            list: view.map(FileView::handle).unwrap_or_default(),
+                        }),
                     )
                 }
                 .with_decoration(self.threads_over(id, cx))
                 .track_scroll(view.map(|view| view.lines.clone()).unwrap_or_default())
                 .size_full()
                 .font_family(crate::terminal::font_family())
-                .text_xs();
+                .text_xs()
+                .when(unwrapped, |list| list.opacity(0.))
+                .when(plus, |list| {
+                    let mut list =
+                        list.on_scroll_wheel(cx.listener(move |this, e: &gpui::ScrollWheelEvent, window, cx| {
+                            this.viewer_wheel_across(id, e, window, cx)
+                        }));
+                    list.style().restrict_scroll_to_axis = Some(true);
+                    list
+                });
                 list.into_any_element()
             }
             _ => return self.viewer_loading(id, view, cx),
@@ -2455,11 +2823,19 @@ impl Workspace {
         let pane = div().absolute().size_full().when(opacity == 1., |d| d.bg(rgb(theme::BACKGROUND)));
         let ime = self.viewer_ime_canvas(id, cx);
         // A conflict asks over the comment foot.
-        let foot = self.conflict_foot(id, cx).or_else(|| self.comment_foot(id, cx));
+        let foot =
+            self.conflict_foot(id, cx).or_else(|| self.program_foot(id, cx)).or_else(|| self.comment_foot(id, cx));
         let motion = view.map(|view| self.motion_canvas(id, view));
         let front = self.front_bar(id, cx);
         let mode = self.vim_foot(id, foot.is_some());
-        pane.children(ime).child(body).children(motion).children(front).children(mode).children(foot).into_any_element()
+        // Dictating into it: the chip over its foot, in place of what is there.
+        let chip = self.dictate_chip(id, cx);
+        let (mode, foot) = if chip.is_some() { (None, None) } else { (mode, foot) };
+        let pane = pane.children(ime).child(body).children(motion).children(front).children(mode).children(foot);
+        pane.children(self.dictate_ring(crate::dictate::Spot::Pane(id)))
+            .children(chip)
+            .children(self.language_card(id, cx))
+            .into_any_element()
     }
 
     /// Over viewer `id`'s rows, after them: its caret where it is drawn and its trail, clipped to
@@ -2469,17 +2845,44 @@ impl Workspace {
         let (m, caret_at, frames) = (view.motion.clone(), view.caret_at.clone(), self.editor_frames.clone());
         let caret =
             self.model.keyboard_viewer() == Some(id) && self.model.viewer(id).is_some_and(|v| v.caret.is_some());
+        // Vim's caret stays without the keyboard: its block, outlined.
+        let away = !caret && self.model.viewer_mode(id).is_some();
         let noted = std::env::var_os("OTTOSPACE_E2E").map(|_| self.marks.clone());
+        // The main one of several is told apart: the others have its colour.
+        let several = self.model.viewer(id).is_some_and(|v| !v.cursors.is_empty());
+        let main = if several { theme::TEXT } else { theme::PRIMARY };
+        let ticks = if several { self.model.cursor_ticks(id) } else { Vec::new() };
+        let hovers = self.model.language_hover().is_some_and(|hover| hover.pane == id);
         let shift = self.insets_drawn(id).shift(view.motion.line.get());
         let list = view.handle();
         let foot = if self.model.viewer_foot(id) { FOOT_TOP } else { 0. };
         let paint = move |_: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
             let now = m.now.get();
+            let mut moved = false;
+            // A tick at the right edge for each of several cursors, by its place in the text; the main one's over them.
+            let area = list.bounds();
+            for (n, at) in ticks.iter().enumerate() {
+                let y = (f32::from(area.size.height) - foot - 2.).max(0.) * at;
+                let tick = Bounds::new(point(area.right() - px(7.), area.top() + px(y)), gpui::size(px(5.), px(2.)));
+                window.paint_quad(gpui::fill(tick, rgb(if n + 1 == ticks.len() { main } else { theme::PRIMARY })));
+            }
             if let Some(noted) = &noted {
                 let mut noted = noted.borrow_mut();
                 noted.remove(&crate::Mark::ViewerDrawn(id));
                 noted.remove(&crate::Mark::ViewerTrail(id));
                 noted.remove(&crate::Mark::ViewerGlow(id));
+            }
+            if let (true, Some(origin)) = (away, m.origin.get()) {
+                let [width, height] = m.area.get();
+                let clip = Bounds::new(origin, gpui::size(px(width), px(height)));
+                let [x, y] = m.head();
+                let drawn = caret_box(origin, [x, y + shift], 1., m.block.get());
+                window.with_content_mask(Some(gpui::ContentMask { bounds: clip }), |window| {
+                    window.paint_quad(gpui::outline(drawn, rgb(main), gpui::BorderStyle::Solid));
+                });
+                if let Some(noted) = &noted {
+                    noted.borrow_mut().insert(crate::Mark::ViewerDrawn(id), drawn);
+                }
             }
             if let (true, Some(origin)) = (caret, m.origin.get()) {
                 let [width, height] = m.area.get();
@@ -2488,12 +2891,11 @@ impl Workspace {
                     Bounds::new(origin + point(px(x - CARET_W / 2.), px(y)), gpui::size(px(CARET_W), px(LINE)))
                 };
                 // It rides with its line while an inset over it opens or closes.
-                let along = |[x, y]: [f32; 2], s: f32| m.caret_box(origin, [x, y + shift], s);
+                let along = |[x, y]: [f32; 2], s: f32| caret_box(origin, [x, y + shift], s, m.block.get());
                 // A block lets its character show through.
                 let s = m.shape.get().at(now);
                 let drawn = along(m.head(), s);
-                let ink =
-                    gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(1. - 0.45 * (1. - (s - 1.).abs()).clamp(0., 1.));
+                let ink = gpui::Hsla::from(rgb(main)).opacity(1. - 0.45 * (1. - (s - 1.).abs()).clamp(0., 1.));
                 // The trail: a streak from its tail, thin and faint, to the caret, as thick as it.
                 let trail = m.ride.get().trail(now, m.area.get(), [CARET_W, LINE]);
                 let strength = crate::config::live().developer.springs().trail;
@@ -2507,7 +2909,7 @@ impl Workspace {
                         );
                         window.paint_quad(gpui::fill(
                             step,
-                            gpui::Hsla::from(rgb(theme::PRIMARY))
+                            gpui::Hsla::from(rgb(main))
                                 .opacity(strength * (glide::TRAIL_FAINT + (1. - glide::TRAIL_FAINT) * t)),
                         ));
                     }
@@ -2525,7 +2927,7 @@ impl Workspace {
                     let at = point(left + px(x.clamp(0., width.max(0.)) - GLOW_W / 2.), area.top() + px(edge));
                     let glow = Bounds::new(at, gpui::size(px(GLOW_W), px(2.)));
                     let shade = |opacity: f32, blur: f32, spread: f32| gpui::BoxShadow {
-                        color: gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(opacity * away.abs()),
+                        color: gpui::Hsla::from(rgb(main)).opacity(opacity * away.abs()),
                         offset: point(px(0.), px(0.)),
                         blur_radius: px(blur),
                         spread_radius: px(spread),
@@ -2540,9 +2942,10 @@ impl Workspace {
                     }
                 }
                 // Where it lands: its ride's end, over the view as it will rest, in its shape; once its row shows.
-                let landed = m.caret_box(origin, m.ride.get().to(), m.shape.get().to());
+                let landed = caret_box(origin, m.ride.get().to(), m.shape.get().to(), m.block.get());
                 if m.head.get() {
-                    caret_at.set(Some(landed));
+                    // The hover beside it is placed by where it was: once more.
+                    moved = caret_at.replace(Some(landed)) != Some(landed) && hovers;
                 }
                 if let Some(noted) = &noted {
                     let mut noted = noted.borrow_mut();
@@ -2558,7 +2961,7 @@ impl Workspace {
             if m.moving(now) {
                 frames.set(frames.get() + 1);
                 window.request_animation_frame();
-            } else if m.remeasure.get() {
+            } else if m.remeasure.get() || moved {
                 window.request_animation_frame();
             }
         };
@@ -2566,20 +2969,39 @@ impl Workspace {
     }
 
     /// Viewer `id`'s vim mode at its bottom right (`editor.vim`), and the search being typed;
-    /// `over` a foot (a conflict's, the comments'), above it.
+    /// `over` a foot (a conflict's, the comments'), above it. Outlined without the keyboard, as its caret.
     fn vim_foot(&self, id: PaneId, over: bool) -> Option<gpui::Div> {
-        let mode = self.model.viewer_mode(id)?;
-        let colour = match mode {
+        let mode = self.model.viewer_mode(id);
+        let colour = |mode| match mode {
             Mode::Normal => theme::MUTED,
             Mode::Insert | Mode::Replace => theme::PRIMARY,
-            Mode::Visual | Mode::VisualLine => theme::VISUAL,
+            Mode::Visual | Mode::VisualLine | Mode::VisualBlock => theme::VISUAL,
         };
+        // How many cursors, and the key that leaves one.
+        let count = self.model.viewer(id).map_or(0, |view| view.cursors.others.len()) + 1;
+        let several = (count > 1).then(|| {
+            let esc = if mode.is_none_or(|mode| mode == Mode::Normal) { "  esc one cursor" } else { "" };
+            div().text_color(rgb(theme::MUTED)).child(format!("{count} cursors{esc}"))
+        });
+        let nexts = self.model.viewer_goes_next(id);
+        let nexts = nexts.then(|| div().text_color(rgb(theme::MUTED)).child("⌃N next  ⌃X skip"));
+        if mode.is_none() && several.is_none() && nexts.is_none() {
+            return None;
+        }
         let search = self.model.viewer_search(id).map(|typed| {
             div().px_2().rounded_md().bg(rgb(theme::RAISED)).text_color(rgb(theme::TEXT)).child(format!("{typed}▏"))
         });
         let foot =
             div().absolute().bottom(px(if over { 44. } else { 4. })).right_3().flex().items_center().gap_2().text_xs();
-        Some(foot.children(search).child(crate::ui::pill(mode.word(), crate::ui::Pill::Mode(colour))))
+        let kind = match self.model.keyboard_viewer() == Some(id) {
+            true => crate::ui::Pill::Mode,
+            false => crate::ui::Pill::ModeAway,
+        };
+        // A diff is always in Normal: said once it is not.
+        let diff = self.model.viewer(id).is_some_and(|view| view.diff);
+        let mode = mode.filter(|mode| !diff || *mode != Mode::Normal);
+        let pill = mode.map(|mode| crate::ui::pill(mode.word(), kind(colour(mode))));
+        Some(foot.children(search).children(several).children(nexts).children(pill))
     }
 
     /// A sideways wheel or swipe over viewer `id`'s text: it follows at once, no further
@@ -2602,8 +3024,28 @@ impl Workspace {
         cx.notify();
     }
 
+    /// ⌘↵: the comment being typed alone, else all not sent. Held, once: the rest would follow the one.
+    pub(crate) fn comments_go(&mut self, by: Origin, window: &Window, cx: &mut Context<Self>) -> bool {
+        let Some(action) = self.model.comments_go() else { return false };
+        if !ottospace_mac::window::key_repeating() {
+            self.tray_go(action, by, window, cx);
+        }
+        true
+    }
+
+    /// Comments on their way. From the second display's diff, what asks more first (the new-task box, "Submit
+    /// review?") is in ottospace's window: it comes forward.
+    pub(crate) fn tray_go(&mut self, action: Action, by: Origin, window: &Window, cx: &mut Context<Self>) {
+        let (review, composing) = (action == Action::ReviewSubmit, self.model.compose.is_some());
+        self.dispatch(action, by, window, cx);
+        let asks = if review { self.model.confirm.is_some() } else { !composing && self.model.compose.is_some() };
+        if asks {
+            self.side_rail_asked(window, cx);
+        }
+    }
+
     /// The tray: the workspace's comments, by file, and the way they go (⌘↵) or ×.
-    fn comment_tray(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn comment_tray(&self, id: PaneId, cx: &mut Context<Self>) -> gpui::Div {
         let comments = self.model.space_comments();
         let n = comments.len();
         let mut files: Vec<&str> = Vec::new();
@@ -2615,9 +3057,11 @@ impl Workspace {
         }
         let said = format!("{} · {}", counted(n), files.join(" · "));
         let go = if self.model.comments_reach_agent() { "Send to agent ⌘↵" } else { "New task with them ⌘↵" };
-        let send = tray_button(go, true, &self.marks, crate::Mark::CommentTray(0)).on_click(
-            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsSend, this.input, window, cx))),
-        );
+        let send = tray_button(go, true, &self.marks, crate::Mark::CommentTray(0))
+            .child(self.controls.mark(format!("tray:send:{id}")))
+            .on_click(
+                cx.listener(|this, _, window, cx| this.tray_go(Action::DiffCommentsSend, this.input, window, cx)),
+            );
         let discard = tray_button("×", false, &self.marks, crate::Mark::CommentTray(1)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::DiffCommentsDiscard, this.input, window, cx))),
         );
@@ -2643,16 +3087,24 @@ impl Workspace {
 
     /// The tray's part for a pull request (`pr_post`): how many wait for it and Submit review, or
     /// that they are on their way.
-    fn review_tray(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+    fn review_tray(&self, id: PaneId, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let row = || div().flex().flex_none().items_center().gap_2().text_color(rgb(theme::TEXT));
-        if let Some(going) = &self.model.posting {
-            return Some(row().child(format!("Posting {} to PR #{}…", going.counted(), going.of.number)));
+        if let [going, rest @ ..] = &self.model.posting[..] {
+            let then = rest.iter().map(|next| format!("#{}", next.of.number)).collect::<Vec<_>>().join(", ");
+            let then = if then.is_empty() { then } else { format!(" then {then}") };
+            return Some(row().child(format!("Posting {} to PR #{}…{then}", going.counted(), going.of.number)));
         }
-        let drafts = self.model.review_drafts()?;
-        let said = format!("{} for PR #{}", drafts.count(), drafts.of.number);
-        let submit = tray_button("Submit review…", true, &self.marks, crate::Mark::CommentTray(3)).on_click(
-            cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ReviewSubmit, this.input, window, cx))),
-        );
+        let (said, submit) = match &self.model.review_drafts_in(Some(id))[..] {
+            [] => return None,
+            [one] => (format!("{} for PR #{}", one.count(), one.of.number), "Submit review…"),
+            all => {
+                let n: usize = all.iter().map(|one| one.count()).sum();
+                (format!("{n} for {} PRs", all.len()), "Submit reviews…")
+            }
+        };
+        let submit = tray_button(submit, true, &self.marks, crate::Mark::CommentTray(3))
+            .child(self.controls.mark(format!("tray:submit:{id}")))
+            .on_click(cx.listener(|this, _, window, cx| this.tray_go(Action::ReviewSubmit, this.input, window, cx)));
         let discard = tray_button("Discard", false, &self.marks, crate::Mark::CommentTray(4)).on_click(
             cx.listener(|this, _, window, cx| drop(this.dispatch(Action::ReviewDiscard, this.input, window, cx))),
         );
@@ -2680,7 +3132,7 @@ impl Workspace {
         // Lines opening past the view's end are drawn as far as the view was: scrolled, they are open.
         let scrolled = (m.folding_at.get() + f32::from(view.handle().offset().y)).abs() > 1.;
         m.folding.borrow_mut().retain(|fold| {
-            let cut = !fold.folds && fold.tall.to() < (fold.last - fold.from) as f32 * LINE;
+            let cut = !fold.folds && fold.tall.to() < insets.within([fold.from, fold.last]) as f32 * LINE;
             fold.tall.moving(now) && !(cut && scrolled)
         });
         let drawn =
@@ -2782,16 +3234,32 @@ impl Workspace {
             let resolve = on.filter(|c| self.model.resolves(c)).and_then(|c| c.github.as_ref());
             let resolve = resolve.map(|on| if on.resolved { "Reopen" } else { "Resolve" });
             let write = on.is_some_and(|c| self.model.written_up(id, c).is_some());
+            // Who it is for, until it is sent: a click on it, as ⇥, is the next.
+            let to = on.filter(|c| !c.shared() && self.model.seen_by(id, c.id).len() > 1).map(|c| {
+                let pr = c.spot.as_ref().map(|spot| spot.of.number);
+                let next = self.model.seen_next(id, c.id, c.to, pr);
+                let word = div().flex().flex_none().gap(px(5.)).text_color(rgb(colour(c.to)));
+                let word = word.child(format!("→ {}", named(c.to, pr)));
+                button(TO, word.when(keys && room >= KEYS_ROOM, |d| d.child(key("⇥")))).on_click(act(next))
+            });
             let row = || div().flex().items_center().gap(gap).whitespace_nowrap();
             let reply = button(0, reply).on_click(act(ThreadAct::Reply));
+            // Little room: beside the box, or the last action is cut off.
+            let (beside, first) = if narrow { (to, None) } else { (None, to) };
             let actions = row()
+                .children(first)
                 .child(button(1, hint("Collapse", "za")).on_click(act(ThreadAct::Fold)))
                 .children(close.map(|word| button(2, hint(word, "x")).on_click(act(ThreadAct::Close))))
                 .children(write.then(|| button(7, hint("Write up", "gp")).on_click(act(ThreadAct::WriteUp))))
                 .children(resolve.map(|word| button(6, hint(word, "R")).on_click(act(ThreadAct::Resolve))))
                 .children(more.map(|more| div().text_color(rgb(theme::MUTED)).child(more)));
             return match narrow {
-                true => div().flex().flex_col().gap(px(2.)).child(reply.flex_none()).child(actions.overflow_hidden()),
+                true => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(row().flex_none().child(reply).children(beside))
+                    .child(actions.overflow_hidden()),
                 false => row().child(reply).child(actions.flex_none()),
             };
         };
@@ -2800,20 +3268,24 @@ impl Workspace {
         } else {
             "Comment"
         };
-        let all = if typed.shared { vec![typed.to] } else { self.model.audiences(id, thread) };
-        let pr = self.model.viewer_posts_to(id);
-        let each = all.into_iter().map(|to| {
-            let on = to == typed.to;
-            let word = div().text_color(rgb(if on { colour(to) } else { theme::MUTED })).child(named(to, pr));
-            button(3 + to as u8, word.when(on, |d| d.font_weight(gpui::FontWeight::SEMIBOLD)))
-                .on_click(act(ThreadAct::To(to)))
+        let now = ThreadAct::shows(typed.to, typed.pr);
+        let all = if typed.shared { vec![now] } else { self.model.seen_by(id, thread) };
+        let each = all.into_iter().enumerate().map(|(at, on)| {
+            let (to, pr) = on.shown().unwrap_or_default();
+            let lit = on == now;
+            let word = div().text_color(rgb(if lit { colour(to) } else { theme::MUTED })).child(named(to, pr));
+            let word = word.when(lit, |d| d.font_weight(gpui::FontWeight::SEMIBOLD));
+            // The first pull request is the third: 5; the others after every other button.
+            button(if at < 3 { 3 + at as u8 } else { 7 + at as u8 }, word).on_click(act(on))
         });
+        let editor = self.model.edits_comment();
         let seen = match typed.to {
-            Audience::Agent => "⌘↵ sends it once kept",
+            Audience::Agent if editor => "⌘↵ then sends it",
+            Audience::Agent if self.model.typed_reaches_agent(id) => "⌘↵ sends it now",
+            Audience::Agent => "⌘↵ starts a task with it",
             Audience::Me => "only you see it",
             Audience::Pr => "Submit review posts it",
         };
-        let editor = self.model.edits_comment();
         let says = match (editor, typed.tall) {
             (true, _) => "⌃G back, then ↵ keeps",
             (false, true) => "↵ keeps · ⌃G smaller",
@@ -2923,7 +3395,22 @@ impl Workspace {
     }
 
     /// `Effect::CommentQuote`: viewer `pane`'s `rows` as drawn, for the comment written on them.
-    pub(crate) fn comment_quote(&self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
+    pub(crate) fn comment_quote(&mut self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
+        // Begun while the diff is read again: on the one still in the model, before a tick made its view too.
+        let held = self.diffs_held.get(&pane);
+        let viewed = self.viewers.contains_key(&pane);
+        if let Some(path) = held.map(|held| held.path.clone()) {
+            self.viewers.entry(pane).or_insert_with(|| FileView::empty(path)).old_diff(held);
+        }
+        let said = self.rows_quote(pane, rows);
+        if !viewed {
+            self.viewers.remove(&pane);
+        }
+        said
+    }
+
+    /// Viewer `pane`'s `rows` as drawn.
+    fn rows_quote(&self, pane: PaneId, rows: [u32; 2]) -> Option<Action> {
         let mut quote = self.row_texts(pane, Some(rows))?;
         // Not what an edited moved line was: no line of this file.
         if let Some(Body::Diff(patch, _)) = self.viewers.get(&pane).map(|view| &view.body) {
@@ -2937,51 +3424,64 @@ impl Workspace {
         Some(Action::DiffCommentQuote { pane, rows, quote, lines, on })
     }
 
-    /// `rows` as lines of the pull request viewer `pane`'s diff is, where it ends at its commit.
-    fn rows_on(&self, pane: PaneId, rows: [u32; 2]) -> Option<ottospace_core::pr_threads::Lines> {
-        let of = self.model.viewer_pr(pane)?;
+    /// `rows` as lines of the pull request viewer `pane`'s diff is, where it ends at its commit; on a whole stack,
+    /// of each that has them.
+    fn rows_on(&self, pane: PaneId, rows: [u32; 2]) -> Option<On> {
         let Body::Diff(patch, _) = &self.viewers.get(&pane)?.body else { return None };
-        (patch.head.as_ref() == Some(&of.head)).then(|| ottospace_core::pr_threads::spot(&patch.rows, rows))?
+        if !patch.layers.is_empty() {
+            return Some(On::Stack(ottospace_core::layers::places(&patch.rows, rows, &patch.layers)));
+        }
+        self.model.viewer_pr(pane).filter(|of| patch.head.as_ref() == Some(&of.head))?;
+        ottospace_core::pr_threads::spot(&patch.rows, rows).map(On::Pr)
     }
 
     /// `Effect::CommentsAnchor`: where viewer `pane`'s comments, and its pull request's threads, are
     /// in what it read.
     pub(crate) fn comments_anchor(&mut self, pane: PaneId) -> Vec<Action> {
-        if let Some(shown) = self.space_shown(pane) {
-            return vec![shown];
+        let shown = self.space_shown(pane);
+        if !shown.is_empty() {
+            return shown;
         }
         self.own_anchor(pane).into_iter().chain(self.threads_place(pane)).collect()
     }
 
     /// A comment or thread come since is on a line viewer `pane` hides as white space: its diff whole,
     /// its top line held. Once no lines are selected: they are other lines then.
-    fn space_shown(&mut self, pane: PaneId) -> Option<Action> {
-        let (view, core) = (self.viewers.get_mut(&pane)?, self.model.viewer(pane)?);
-        let Some(Space::Hidden(hidden)) = &mut view.space else { return None };
+    fn space_shown(&mut self, pane: PaneId) -> Vec<Action> {
+        let (Some(view), Some(core)) = (self.viewers.get_mut(&pane), self.model.viewer(pane)) else {
+            return Vec::new();
+        };
+        let Some(Space::Hidden(hidden)) = &mut view.space else { return Vec::new() };
         let few = match &view.body {
             Body::Diff(few, _) => Some(&**few),
             _ => None,
         };
         hidden.owed = commented_space(&self.model, pane, few, &hidden.whole);
         if !hidden.owed || core.select.is_some() {
-            return None;
+            return Vec::new();
         }
         let (read, body) = (hidden.read.clone(), Body::Diff(hidden.whole.clone(), hidden.marks.clone()));
         self.lines_held.extend(top_line(core, &view.body).map(|line| (pane, line)));
         (view.body, view.space, view.place) = (body, Some(Space::Shown(FOR_A_COMMENT)), true);
-        Some(Action::ViewerRead { pane, path: view.path.clone(), read })
+        let read = Action::ViewerRead { pane, path: view.path.clone(), read };
+        // Its rows are others: their text again, for the caret.
+        [read].into_iter().chain(diff_rows_text(pane, &view.path, &view.body)).collect()
     }
 
-    /// Where a pull request's threads are on viewer `pane`'s diff, by its line numbers.
+    /// Where the threads of viewer `pane`'s pull request, or of each of its stack's, are on its diff.
     fn threads_place(&self, pane: PaneId) -> Option<Action> {
-        let (of, threads) = self.model.viewer_pr_threads(pane)?;
+        let threads = Some(self.model.viewer_pr_threads(pane)).filter(|all| !all.is_empty())?;
         let Body::Diff(patch, _) = &self.viewers.get(&pane)?.body else { return None };
-        // A commit not pushed: its lines are not those GitHub numbered, none is drawn.
-        let threads = if patch.head.as_ref() == Some(&of.head) { threads } else { Vec::new() };
-        let placed = threads.into_iter().filter_map(|thread| {
-            let rows = ottospace_core::pr_threads::place(thread, &patch.rows)?;
-            let lines = self.rows_lines(pane, rows);
-            Some(ottospace_core::model::pr_comments::Placed { thread: thread.id.clone(), rows, lines })
+        // The diff before, held under a comment: its threads are other ones.
+        let whole = self.model.viewer(pane)?.base.as_ref().is_some_and(|base| !base.layers.is_empty());
+        if whole == patch.layers.is_empty() {
+            return None;
+        }
+        let placed = threads_at(&threads, patch).map(|(thread, rows, off)| Placed {
+            thread: thread.id.clone(),
+            rows,
+            lines: self.rows_lines(pane, rows),
+            off,
         });
         Some(Action::PrThreadsPlaced { pane, placed: placed.collect() })
     }
@@ -3018,9 +3518,9 @@ impl Workspace {
             .filter(|to| {
                 let was = self.model.diff_comments.iter().find(|c| c.id == to.id);
                 was.is_some_and(|c| {
-                    let spot = self.model.comment_spot(pane, to.on);
+                    let spots = self.model.comment_spots(pane, to.on.as_ref());
                     let moved = to.rows != Some(c.rows) || c.outdated || to.lines != c.lines;
-                    moved || (c.spot != spot && (!c.for_pr() || to.on.is_some()))
+                    moved || c.found_at(spots) != (c.spot.clone(), c.spots.clone())
                 })
             })
             .collect();
@@ -3041,13 +3541,13 @@ impl Workspace {
             div().text_color(rgb(theme::MUTED)).child(keys).into_any_element()
         } else if picked.is_some() {
             div().text_color(rgb(theme::MUTED)).child("c comments on the selection · esc ends it").into_any_element()
-        } else if let Some(review) = self.review_tray(cx) {
-            let agents = (!self.model.space_comments().is_empty()).then(|| self.comment_tray(cx));
+        } else if let Some(review) = self.review_tray(id, cx) {
+            let agents = (!self.model.space_comments().is_empty()).then(|| self.comment_tray(id, cx));
             let gap = agents.is_none().then(|| div().flex_1());
             let row = div().flex().flex_1().min_w_0().gap_2().children(agents).child(review);
             row.children(self.comments_back(cx)).children(gap).into_any_element()
         } else if !self.model.space_comments().is_empty() {
-            self.comment_tray(cx).children(self.comments_back(cx)).into_any_element()
+            self.comment_tray(id, cx).children(self.comments_back(cx)).into_any_element()
         } else if let Some(gone) = self.model.space_discarded() {
             let said = format!("{} closed", counted(gone.count));
             div()
@@ -3090,8 +3590,9 @@ impl Workspace {
     /// The viewers for the state: what is drawn of each, never its text. A picture's size, a
     /// markdown file's blocks by kind.
     pub(crate) fn viewers_snapshot(&self) -> serde_json::Value {
-        let mut drawn_panes = self.model.shown_panes();
+        let mut drawn_panes = self.model.drawn_panes();
         drawn_panes.extend(self.model.editor_drawn().then_some(DRAFT));
+        drawn_panes.extend(self.rail_diff_drawn().then_some(RAIL));
         let marked = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
             // A viewer off show draws no row: what it last drew is not where it is.
@@ -3131,6 +3632,11 @@ impl Workspace {
                     shape["lines_rect"] = serde_json::json!(crate::rect(view.handle().bounds()));
                     // The gutter's +, and the conflict foot's Keep mine, Take theirs, Show diff.
                     shape["plus_rect"] = serde_json::json!(at(crate::Mark::ViewerPlus(id)));
+                    shape["program_rects"] = serde_json::json!(
+                        self.model
+                            .program_edit(id)
+                            .map(|_| { [at(crate::Mark::ProgramEdit(id, 0)), at(crate::Mark::ProgramEdit(id, 1))] })
+                    );
                     let conflict = self.model.viewer(id).is_some_and(|v| v.conflict.is_some());
                     shape["conflict_rects"] = match conflict {
                         true => serde_json::json!({
@@ -3154,6 +3660,11 @@ impl Workspace {
                 })),
                 "added": patch.added,
                 "removed": patch.removed,
+                // The whole stack's: each pull request said, by its row and its place from the bottom; never a number.
+                "owners": self.viewers.get(&id).and_then(|view| view.base.as_ref()).filter(|b| !b.layers.is_empty()).map(|base| {
+                    let place = |number| base.layers.iter().position(|(n, _)| *n == number);
+                    (0..patch.rows.len()).filter_map(|at| Some([at, place(owner_said(patch, at)?)?])).collect::<Vec<_>>()
+                }),
                 // Its moved blocks: rows and counts, never a name or the other file.
                 "moved": patch.moved.iter().map(|half| {
                     serde_json::json!({
@@ -3165,6 +3676,9 @@ impl Workspace {
                     Some(Space::Hidden(hidden)) => hidden.lines,
                     _ => Some(0),
                 },
+                // A test run's, as a file's.
+                "caret_rect": (std::env::var_os("OTTOSPACE_E2E").is_some() && drawn_panes.contains(&id))
+                    .then(|| self.marks.borrow().get(&crate::Mark::ViewerCaret(id)).copied().map(crate::rect)),
             }),
             // `frame`: the frame on show (an animation's), never its pixels.
             Body::Picture(picture) => serde_json::json!({
@@ -3174,10 +3688,11 @@ impl Workspace {
                 "streams": picture.stream.is_some(),
             }),
         };
+        let focused = if self.model.rail_keys() { Some(RAIL) } else { self.model.focused };
         // A test run's: where the comment tray's Send, × and Undo are drawn, on the focused viewer.
         let tray = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
-            (self.model.focused == Some(id) && self.model.comment_foot_shows(id)).then_some(())?;
+            (focused == Some(id) && self.model.comment_foot_shows(id)).then_some(())?;
             let marks = self.marks.borrow();
             let at = |n: u8| marks.get(&crate::Mark::CommentTray(n)).copied().map(crate::rect);
             Some(
@@ -3187,7 +3702,7 @@ impl Workspace {
         // And its thread's in focus: its foot's controls; each folded one's chip, by its id.
         let threads = |id: PaneId| {
             std::env::var_os("OTTOSPACE_E2E")?;
-            (self.model.focused == Some(id)).then_some(())?;
+            (focused == Some(id)).then_some(())?;
             let marks = self.marks.borrow();
             let at = |mark: crate::Mark| marks.get(&mark).copied().map(crate::rect);
             let foot = |n: u8| at(crate::Mark::ThreadFoot(n));
@@ -3196,14 +3711,14 @@ impl Workspace {
                 .filter_map(|id| Some((id.to_string(), serde_json::json!(at(crate::Mark::ThreadChip(id))?))))
                 .collect();
             Some(serde_json::json!({
-                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "write_up": foot(7), "agent": foot(3), "note": foot(4), "pr": foot(5), "chips": chips,
+                "reply": foot(0), "collapse": foot(1), "close": foot(2), "resolve": foot(6), "write_up": foot(7), "agent": foot(3), "note": foot(4), "pr": foot(5), "pr_next": foot(10), "to": foot(TO), "chips": chips,
             }))
         };
         let all: serde_json::Map<String, serde_json::Value> = self
             .viewers
             .iter()
-            // A message's: a test run's alone.
-            .filter(|(id, _)| **id != DRAFT || std::env::var_os("OTTOSPACE_E2E").is_some())
+            // A message's, and the rail's diff's: a test run's alone.
+            .filter(|(id, _)| ![DRAFT, RAIL].contains(id) || std::env::var_os("OTTOSPACE_E2E").is_some())
             .map(|(id, view)| {
                 let mut shape = drawn(*id, view);
                 shape["tray"] = serde_json::json!(tray(*id));
@@ -3213,6 +3728,16 @@ impl Workspace {
             .collect();
         serde_json::Value::Object(all)
     }
+}
+
+/// A caret's box with its top-left at `[x, y]`'s bar: as its shape `s` makes it, a bar centred on `x`,
+/// a block from it as wide as `block`, or a line under it.
+fn caret_box(origin: Point<Pixels>, [x, y]: [f32; 2], s: f32, block: f32) -> Bounds<Pixels> {
+    let low = (LINE - UNDER_H) * (s - 1.).clamp(0., 1.);
+    let s = s.clamp(0., if low > 0. { 1. } else { 1.2 });
+    let width = CARET_W + (block.max(CARET_W) - CARET_W) * s;
+    let left = x - CARET_W / 2. * (1. - s.min(1.));
+    Bounds::new(origin + point(px(left), px(y + low)), gpui::size(px(width), px(LINE - low)))
 }
 
 fn snapped(at: f32) -> Glide {
@@ -3236,6 +3761,14 @@ struct Lit {
     block_end: Option<usize>,
     /// Vim's Visual selection on the row (`editor.vim`), drawn in place of the caret's.
     visual: Option<Visual>,
+}
+
+impl Lit {
+    /// Something of it is on its row.
+    fn shows(&self) -> bool {
+        let visual = self.visual.as_ref().is_some_and(|visual| visual.selected.is_some() || visual.broken);
+        self.caret.is_some() || self.selected.is_some() || self.broken || visual
+    }
 }
 
 /// Visual mode's selection on a row: its bytes, its line break, of whole lines.
@@ -3277,6 +3810,13 @@ fn lit_row(
             let (selected, broken) = on(sel);
             Visual { selected, broken, lines: *lines }
         }),
+    }
+}
+
+impl FileView {
+    /// How wide `text` is drawn here.
+    pub(crate) fn width_of(&self, text: &str, cx: &gpui::App) -> f32 {
+        caret_x(text, text.len(), self.motion.shaper.borrow().as_ref(), cx)
     }
 }
 
@@ -3348,20 +3888,9 @@ fn lit_canvas(
                 m.remeasure.set(true);
             }
         }
-        // Visual mode's selection (`editor.vim`): strong, still while the caret glides; of lines,
-        // the row across.
+        // Visual mode's selection (`editor.vim`): still while the caret glides.
         if let Some(visual) = &lit.visual {
-            let colour = gpui::Hsla::from(rgb(theme::VISUAL)).opacity(if focused { 0.34 } else { 0.18 });
-            let span = match (visual.lines, &visual.selected) {
-                (true, _) if visual.selected.is_some() || visual.broken => Some((row.left(), row.right())),
-                (false, Some(range)) => x(range.start).zip(x(range.end)),
-                _ => None,
-            };
-            let nub = x(len).filter(|_| visual.broken && !visual.lines).map(|end| (end, end + px(6.)));
-            for (from, to) in span.into_iter().chain(nub) {
-                let lit = Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
-                window.paint_quad(gpui::fill(lit, colour));
-            }
+            paint_visual(visual, row, &layout, focused, window);
         }
         let colour = rgb(if focused { theme::SELECTION } else { theme::SELECTED });
         // Up to the caret as drawn: across on its row, and no row past it.
@@ -3402,6 +3931,76 @@ fn lit_canvas(
     canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()
 }
 
+/// Visual mode's selection on `row`, strong; of lines, the row across.
+fn paint_visual(visual: &Visual, row: Bounds<Pixels>, layout: &gpui::TextLayout, focused: bool, window: &mut Window) {
+    let len = layout.len();
+    let x = |at: usize| layout.position_for_index(at.min(len)).map(|p| p.x);
+    let colour = gpui::Hsla::from(rgb(theme::VISUAL)).opacity(if focused { 0.34 } else { 0.18 });
+    let span = match (visual.lines, &visual.selected) {
+        (true, _) if visual.selected.is_some() || visual.broken => Some((row.left(), row.right())),
+        (false, Some(range)) => x(range.start).zip(x(range.end)),
+        _ => None,
+    };
+    let nub = x(len).filter(|_| visual.broken && !visual.lines).map(|end| (end, end + px(6.)));
+    for (from, to) in span.into_iter().chain(nub) {
+        let lit = Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
+        window.paint_quad(gpui::fill(lit, colour));
+    }
+}
+
+/// The cursors beside the main one on a row, with what they select: in the main one's shape, still.
+/// Without the keyboard, `vim`'s are outlined blocks and others are not drawn.
+fn others_canvas(
+    others: Vec<Lit>,
+    layout: gpui::TextLayout,
+    focused: bool,
+    vim: bool,
+    m: Rc<Motion>,
+) -> impl IntoElement {
+    let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        let len = layout.len();
+        let x = |at: usize| layout.position_for_index(at.min(len)).map(|p| p.x);
+        for lit in &others {
+            if let Some(visual) = &lit.visual {
+                paint_visual(visual, row, &layout, focused, window);
+            }
+            let nub = x(len).filter(|_| lit.broken).map(|end| (end, end + px(6.)));
+            let selected = lit.selected.as_ref().and_then(|range| x(range.start).zip(x(range.end)));
+            for (from, to) in selected.into_iter().chain(nub) {
+                let lit = Bounds::from_corners(point(from, row.top()), point(to, row.bottom()));
+                window.paint_quad(gpui::fill(lit, rgb(if focused { theme::SELECTION } else { theme::SELECTED })));
+            }
+            let Some((head, left)) = lit.caret.and_then(|head| Some((head, x(head)?))).filter(|_| focused || vim)
+            else {
+                continue;
+            };
+            let block = lit.block_end.filter(|end| *end > head).and_then(x);
+            let shape = if focused { m.shape.get().to() } else { 1. };
+            let at = [f32::from(left - row.left()), 0.];
+            let drawn = caret_box(row.origin, at, shape, block.map_or(BLOCK_W, |to| f32::from(to - left)));
+            if !focused {
+                window.paint_quad(gpui::outline(drawn, rgb(theme::PRIMARY), gpui::BorderStyle::Solid));
+                continue;
+            }
+            let ink = gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(if shape == 1. { 0.55 } else { 1. });
+            window.paint_quad(gpui::fill(drawn, ink));
+        }
+    };
+    canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()
+}
+
+/// Over a row's text, from byte `start`: a line under each of `nexts`, where ⌃N can put a cursor.
+fn under_canvas(nexts: Vec<std::ops::Range<usize>>, start: usize, layout: gpui::TextLayout) -> impl IntoElement {
+    let paint = move |row: Bounds<Pixels>, _: (), window: &mut Window, _: &mut gpui::App| {
+        let x = |at: usize| layout.position_for_index(at - start).map(|p| p.x);
+        for (from, to) in nexts.iter().filter_map(|at| x(at.start).zip(x(at.end))) {
+            let line = Bounds::from_corners(point(from, row.bottom() - px(3.)), point(to, row.bottom() - px(1.5)));
+            window.paint_quad(gpui::fill(line, gpui::Hsla::from(rgb(theme::PRIMARY)).opacity(0.7)));
+        }
+    };
+    canvas(|_, _, _| {}, paint).absolute().top_0().left_0().size_full()
+}
+
 /// The byte of `line` nearest `at` as its row's text was laid out: past a glyph's middle, the
 /// boundary after it; not `nearest` (a word's click), the glyph under it. Left of the text, 0;
 /// right of it, its end.
@@ -3418,6 +4017,12 @@ fn column_at(layout: &gpui::TextLayout, line: &str, at: Point<Pixels>, nearest: 
         _ => found,
     };
     column as u32
+}
+
+/// How many columns, each `cell` wide, `at` is past the end of a row's text.
+fn columns_past(layout: &gpui::TextLayout, at: Point<Pixels>, cell: f32) -> u32 {
+    let end = layout.position_for_index(layout.len()).map_or(at.x, |end| end.x);
+    (f32::from(at.x - end) / cell).round().max(0.) as u32
 }
 
 /// An arrow with its ⌘, ⌥ and ⇧, as the editor's caret takes it (`cmd-shift-left`). `None`: not
@@ -3537,7 +4142,7 @@ fn gutter(model: &ottospace_core::Model, id: PaneId, body: &Body) -> Option<Gutt
             Some(Gutter { edge: end + 2., text: end + NUMBERS_GAP })
         }
         Body::Diff(patch, _) => {
-            let end = diff_numbers(patch);
+            let end = diff_owners(patch) + diff_numbers(patch);
             Some(Gutter { edge: end + 1., text: end + 24. })
         }
         _ => None,
@@ -3708,10 +4313,22 @@ fn cell(cx: &gpui::App) -> f32 {
 /// The longest line that wraps, in bytes. A longer one (a minified file's) is one row, cut at `MAX_DRAWN`.
 const MAX_WRAPPED: usize = 20_000;
 
-/// Where `buffer`'s lines too long for `width`, or for `columns`, break: at a word, each next row drawn in
-/// by the line's own indent. `known`: those broken before at that width.
-fn broken(
-    buffer: &Buffer,
+/// A diff's lines, each with the room a moved block's label takes beside it.
+fn diff_lines(patch: &review::Patch, cell: f32) -> impl Iterator<Item = (u32, &str, f32)> {
+    // Its margin, its padding and the row's gap.
+    let label = move |half: &moves::Moved| (half.at, moved_label(half).chars().count() as f32 * cell + 32.);
+    let labels: HashMap<u32, f32> = patch.moved.iter().map(label).collect();
+    (0..).zip(&patch.rows).filter_map(move |(at, row)| match row {
+        review::Row::Line { text, .. } => Some((at, text.as_str(), labels.get(&at).copied().unwrap_or(0.))),
+        review::Row::Hunk { .. } => None,
+    })
+}
+
+/// Where `lines` (each its number, its text, and the room something beside its first row takes) too long for `width`,
+/// or for `columns`, break: at a word, each next row drawn in by the line's own indent. `known`: those
+/// broken before at that width.
+fn broken<'a>(
+    lines: impl Iterator<Item = (u32, &'a str, f32)>,
     width: f32,
     columns: u32,
     mut known: Breaks,
@@ -3719,45 +4336,53 @@ fn broken(
     cx: &gpui::App,
 ) -> (Vec<Wrap>, Breaks) {
     let cell = cell(cx);
-    let width = width.min(columns as f32 * cell).max(4. * cell);
+    let least = 4. * cell;
+    let most = width.min(columns as f32 * cell).max(least);
     // Its text's size: `text_xs`.
     let mut wrapper = cx.text_system().line_wrapper(gpui::font(crate::terminal::font_family()), px(12.));
     let shaper: Shaper = (window.text_system().clone(), gpui::font(crate::terminal::font_family()), px(12.));
     // At its widest: from one stop to the next.
     let tab = caret_x("\t", 1, Some(&shaper), cx);
     let (mut wraps, mut breaks) = (Vec::new(), Breaks::default());
-    for line in 0..buffer.lines() {
-        let text = buffer.line(line);
-        let fits = text.len() as f32 * cell <= width && text.is_ascii() && !text.contains('\t');
+    for (line, text, beside) in lines {
+        // What its first row lacks of the others' room.
+        let short = most - (width - beside).max(least).min(most);
+        let fits = text.len() as f32 * cell <= most - short && text.is_ascii() && !text.contains('\t');
         if fits || text.len() > MAX_WRAPPED {
             continue;
         }
-        // Said twice, it breaks alike.
-        let measured = breaks.entry(text.to_string()).or_insert_with_key(|text| {
-            known.remove(text).unwrap_or_else(|| {
-                let blanks = ottospace_core::vim_edit::blanks(text);
-                // As drawn: a tab goes to its stop.
-                let drawn = match text[..blanks].contains('\t') {
-                    true => (caret_x(&text[..blanks], blanks, Some(&shaper), cx) / cell).round(),
-                    false => blanks as f32,
-                };
-                // An indent of most of the room: no row is drawn in, and the wrapper sees none.
-                let deep = drawn * cell > width * 0.6;
-                let (from, indent) = if deep { (0, 0) } else { (blanks, drawn as u32) };
-                let filled = deep.then(|| ".".repeat(blanks) + &text[blanks..]);
-                let shown = filled.as_deref().unwrap_or(&text[from..]).split_inclusive('\t').flat_map(|part| {
-                    let words = part.strip_suffix('\t');
-                    let tab = words.map(|_| gpui::LineFragment::element(px(tab), 1));
-                    [Some(gpui::LineFragment::text(words.unwrap_or(part))), tab]
-                });
-                let shown: Vec<_> = shown.flatten().collect();
-                let breaks = wrapper.wrap_line(&shown, px(width - indent as f32 * cell));
-                (ottospace_core::wraps::whole(text, breaks.map(|at| from + at.ix)), indent)
-            })
-        });
-        let (starts, indent) = measured.clone();
+        let mut measure = |text: &str| {
+            let blanks = ottospace_core::vim_edit::blanks(text);
+            // As drawn: a tab goes to its stop.
+            let drawn = match text[..blanks].contains('\t') {
+                true => (caret_x(&text[..blanks], blanks, Some(&shaper), cx) / cell).round(),
+                false => blanks as f32,
+            };
+            // An indent of most of the room: no row is drawn in, and the wrapper sees none.
+            let deep = drawn * cell > most * 0.6;
+            let (from, indent) = if deep { (0, 0) } else { (blanks, drawn as u32) };
+            let filled = deep.then(|| ".".repeat(blanks) + &text[blanks..]);
+            let shown = filled.as_deref().unwrap_or(&text[from..]).split_inclusive('\t').flat_map(|part| {
+                let words = part.strip_suffix('\t');
+                let tab = words.map(|_| gpui::LineFragment::element(px(tab), 1));
+                [Some(gpui::LineFragment::text(words.unwrap_or(part))), tab]
+            });
+            // As a first character that wide.
+            let first = (short > 0.).then(|| gpui::LineFragment::element(px(short), 1));
+            let ahead = usize::from(first.is_some());
+            let shown: Vec<_> = first.into_iter().chain(shown.flatten()).collect();
+            let breaks = wrapper.wrap_line(&shown, px(most - indent as f32 * cell));
+            (ottospace_core::wraps::whole(text, breaks.map(|at| (from + at.ix).saturating_sub(ahead))), indent)
+        };
+        // Said twice, it breaks alike, in the same room.
+        let (starts, indent) = match short > 0. {
+            true => measure(text),
+            false => (breaks.entry(text.to_string()))
+                .or_insert_with_key(|text| known.remove(text).unwrap_or_else(|| measure(text)))
+                .clone(),
+        };
         if !starts.is_empty() {
-            wraps.push(Wrap { line: line as u32, starts, indent });
+            wraps.push(Wrap { line, starts, indent });
         }
     }
     (wraps, breaks)
@@ -3770,7 +4395,8 @@ fn draft_rows(model: &ottospace_core::model::Model, next: u32) -> usize {
 
 /// The least and most rows of the comment's field being typed in: ⌃G's is the bigger.
 pub(crate) fn comment_rows(model: &ottospace_core::model::Model) -> [usize; 2] {
-    let tall = model.panes.iter().any(|pane| model.typed_comment(pane.id).is_some_and(|typed| typed.tall));
+    let mut panes = model.panes.iter().map(|pane| pane.id).chain([RAIL]);
+    let tall = panes.any(|pane| model.typed_comment(pane).is_some_and(|typed| typed.tall));
     if tall { [10, 16] } else { [REPLY_ROWS, crate::field::ROWS] }
 }
 
@@ -3788,6 +4414,15 @@ fn colour(to: Audience) -> theme::Token {
 struct Label {
     to: SharedString,
     state: SharedString,
+}
+
+/// Why a thread is beside its line.
+fn beside(off: Off) -> String {
+    match off {
+        Off::Changed(Some(by)) => format!("changed since in #{by}"),
+        Off::Changed(None) => "changed since".into(),
+        Off::Hidden => "line not shown".into(),
+    }
 }
 
 impl Label {
@@ -3818,7 +4453,18 @@ impl Label {
         };
         let pr = c.github.as_ref().map(|on| on.of.number).or(c.spot.as_ref().map(|spot| spot.of.number));
         let to = named(c.to, pr);
-        Label { to, state: state.into() }
+        // Which of the user's it is, over every file: `]n` goes through them.
+        let state: SharedString = match model.comment_place_of(c) {
+            Some((at, of)) => format!("{state} {at}/{of}").trim_start().to_string().into(),
+            None => state.into(),
+        };
+        let off = c.github.as_ref().and_then(|on| on.off).map(beside);
+        let state = match off {
+            Some(off) if state.is_empty() => off.into(),
+            Some(off) => format!("{off} · {state}").into(),
+            None => state,
+        };
+        Label { to, state }
     }
 
     /// Its width, each word's by `of`.
@@ -3836,6 +4482,9 @@ impl Label {
             .when(!self.state.is_empty(), |d| d.child(div().text_color(rgb(theme::MUTED)).child(self.state.clone())))
     }
 }
+
+/// The button of who a comment not sent is for.
+const TO: u8 = 32;
 
 /// The agent, as a thread names it.
 const AGENT: &str = "Agent";
@@ -3929,7 +4578,8 @@ impl InsetsDrawn {
     /// As `shift`, by what folds or opens above `row`.
     fn shift_folds(&self, row: u32) -> f32 {
         let above = self.folding.iter().filter(|fold| fold.last < row);
-        above.map(|fold| if fold.folds { fold.tall } else { fold.tall - (fold.last - fold.from) as f32 * LINE }).sum()
+        let open = |fold: &Folding<f32>| self.insets.within([fold.from, fold.last]) as f32 * LINE;
+        above.map(|fold| if fold.folds { fold.tall } else { fold.tall - open(fold) }).sum()
     }
 
     /// What shows from the top of row `at` of the list to its end while lines fold or open: each, how
@@ -3950,8 +4600,9 @@ impl InsetsDrawn {
             let end = y + (head - next) as f32 * LINE;
             put(y, end, &|n| self.insets.at(next + n));
             // Its lines, as much of them as shows.
-            put(end, end + fold.tall, &|n| Shown::Line(fold.from + 1 + n));
-            (next, y) = (head + if fold.folds { 0 } else { fold.last - fold.from }, end + fold.tall);
+            put(end, end + fold.tall, &|n| self.insets.within_at(fold.from, n));
+            let open = self.insets.within([fold.from, fold.last]);
+            (next, y) = (head + if fold.folds { 0 } else { open }, end + fold.tall);
         }
         put(y, f32::INFINITY, &|n| self.insets.at(next + n));
         out
@@ -4198,6 +4849,19 @@ fn diff_numbers(patch: &review::Patch) -> f32 {
     numbers.max().unwrap_or(1).to_string().len() as f32 * 7. + 8.
 }
 
+/// How wide the whole stack's column of pull requests is, before the numbers; none for one alone.
+fn diff_owners(patch: &review::Patch) -> f32 {
+    let longest = patch.owners.iter().flatten().max().map(|number| number.to_string().len());
+    longest.map_or(0., |digits| (digits + 1) as f32 * 7. + 8.)
+}
+
+/// The pull request said beside row `at`: at the first of its rows in each change.
+fn owner_said(patch: &review::Patch, at: usize) -> Option<u32> {
+    let owner = (*patch.owners.get(at)?)?;
+    let over = at.checked_sub(1).and_then(|over| patch.owners.get(over).copied().flatten());
+    (over != Some(owner)).then_some(owner)
+}
+
 /// A diff's unchanged stretches and moved blocks: the first row of each open one, a click's turn of
 /// one, and a click on a moved block's label.
 struct Folds {
@@ -4227,22 +4891,105 @@ fn moved_row(half: &moves::Moved) -> String {
     format!("▸ {} lines{name}{edited}", half.lines)
 }
 
-/// The side rail's diff, drawn as a pane's: no comments, no caret. `turn` and `go`: a click on a fold, and on
-/// a moved block's label, by row.
-pub(crate) fn rail_rows(
-    view: &viewer::Viewer,
-    (patch, marks): Drawn,
-    turn: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)>,
-    go: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)>,
-    controls: crate::sneak::Controls,
-) -> gpui::UniformList {
-    let folds = Folds { open: open_folds(view), turn, go, controls };
+/// The side rail's diff of the file before, on its way out: its rows alone, no click taken.
+pub(crate) fn rail_rows(view: &viewer::Viewer, (patch, marks): Drawn) -> gpui::UniformList {
+    let nothing: Rc<dyn Fn(u32, &mut Window, &mut gpui::App)> = Rc::new(|_, _, _| ());
+    let folds = Folds { open: open_folds(view), turn: nothing.clone(), go: nothing, controls: Default::default() };
     let notes = RowNotes { picked: None, noted: Rc::default(), edge: 0. };
     let insets = Rc::new(InsetsDrawn { insets: view.insets.clone(), ..InsetsDrawn::default() });
     // No pane has this id.
-    let rows =
-        diff_rows(0, patch, marks, notes, insets, 0, None, folds, matches!(view.read, Read::Diff { gone: true, .. }));
+    let rows = diff_rows(
+        0,
+        patch,
+        marks,
+        notes,
+        insets,
+        Wraps::default(),
+        0,
+        None,
+        folds,
+        matches!(view.read, Read::Diff { gone: true, .. }),
+        None,
+    );
     rows.size_full().font_family(crate::terminal::font_family()).text_xs()
+}
+
+/// What draws a diff's caret and takes the pointer to it.
+struct DiffCaret {
+    workspace: gpui::WeakEntity<Workspace>,
+    motion: Rc<Motion>,
+    list: ScrollHandle,
+}
+
+impl DiffCaret {
+    /// What the caret of diff `id` lights on row `part` of line `at`, drawn under its text.
+    fn lit(
+        &self,
+        id: PaneId,
+        (at, part): (usize, u32),
+        insets: &InsetsDrawn,
+        layout: &gpui::TextLayout,
+        cx: &gpui::App,
+    ) -> Option<impl IntoElement + use<>> {
+        let this = self.workspace.upgrade()?;
+        let model = &this.read(cx).model;
+        let (view, buffer) = model.viewer(id).zip(model.viewer_buffer(id))?;
+        let caret = view.caret.as_ref().filter(|_| at < buffer.lines())?;
+        let row = view.wraps.span(buffer, at, part);
+        let goes_on = row.end < buffer.line_start(at) + buffer.line(at).len();
+        // Lines picked are lit by `RowNotes`, whole.
+        let visual = model.viewer_visual(id).map(|(picked, lines)| (if lines { 0..0 } else { picked }, lines));
+        let lit = lit_row(buffer, caret, row, goes_on, visual.as_ref());
+        let y = (insets.insets.shown(at as u32) + part) as f32 * LINE + insets.shift(at as u32);
+        let rides = insets.shift(self.motion.line.get());
+        let focused = model.keyboard_viewer() == Some(id);
+        Some(lit_canvas(lit, layout.clone(), focused, [y, rides], self.motion.clone(), self.list.clone()))
+    }
+
+    /// `row` of line `at` takes a press and its drag, as a file's row. `from`: where it starts in its
+    /// line; `goes_on`: its line wraps on.
+    fn points(
+        &self,
+        row: gpui::Div,
+        id: PaneId,
+        [at, from]: [usize; 2],
+        goes_on: bool,
+        (layout, line): (gpui::TextLayout, Rc<str>),
+    ) -> gpui::Div {
+        let most = if goes_on { line.char_indices().next_back().map_or(0, |(at, _)| at) } else { line.len() };
+        let column = Rc::new(move |at: Point<Pixels>, near: bool| {
+            (from + (column_at(&layout, &line, at, near) as usize).min(most)) as u32
+        });
+        let send = {
+            let workspace = self.workspace.clone();
+            Rc::new(move |column: u32, pointer: Pointer, window: &mut Window, cx: &mut gpui::App| {
+                let _ = workspace.update(cx, |this, cx| this.viewer_point(id, at, column, pointer, window, cx));
+            })
+        };
+        let left = gpui::MouseButton::Left;
+        let (press, drag, up, out) = (send.clone(), send.clone(), send.clone(), send);
+        let along = column.clone();
+        row.on_mouse_down(left, move |e, window, cx| {
+            if !e.modifiers.platform && !e.modifiers.alt {
+                let clicks = e.click_count.clamp(1, 3) as u8;
+                press(column(e.position, clicks == 1), Pointer::Down { clicks, shift: e.modifiers.shift }, window, cx);
+            }
+        })
+        .on_mouse_move(move |e, window, cx| {
+            let pointer = if e.pressed_button == Some(left) { Pointer::Drag } else { Pointer::Up };
+            drag(along(e.position, true), pointer, window, cx);
+        })
+        .on_mouse_up(left, move |_, window, cx| up(0, Pointer::Up, window, cx))
+        // Let go off the rows: a later press there drags nothing.
+        .on_mouse_up_out(left, move |_, window, cx| out(0, Pointer::Up, window, cx))
+    }
+}
+
+/// Diff `pane`'s rows as the text its caret is in, a line each: one that says what git left out is empty.
+fn diff_rows_text(pane: PaneId, path: &str, body: &Body) -> Option<Action> {
+    let Body::Diff(patch, _) = body else { return None };
+    let text = patch.text().into();
+    Some(Action::ViewerText { pane, path: path.into(), file: path.into(), text, stamp: None })
 }
 
 /// The first row of each unchanged stretch and moved block open in `view`.
@@ -4250,6 +4997,11 @@ fn open_folds(view: &viewer::Viewer) -> Vec<u32> {
     let open = view.stretches().iter().enumerate().filter(|(n, _)| !view.folded.contains(n));
     let moved = view.moved().iter().enumerate().filter(|(n, _)| !view.moved_folded.contains(n));
     open.map(|(_, [first, _])| *first).chain(moved.map(|(_, half)| half.rows[0])).collect()
+}
+
+/// A diff's rows in all: a cut patch ends with one that says so.
+fn patch_rows(patch: &review::Patch) -> usize {
+    patch.rows.len() + usize::from(patch.cut)
 }
 
 /// A diff's rows (`review`): a hunk's start says the unchanged lines git left out before it; a line
@@ -4260,20 +5012,23 @@ fn diff_rows(
     marks: Rc<Vec<Vec<Mark>>>,
     notes: RowNotes,
     insets: Rc<InsetsDrawn>,
+    wraps: Wraps,
     spare: usize,
     change: Option<u32>,
     folds: Folds,
     before: bool,
+    caret: Option<DiffCaret>,
 ) -> gpui::UniformList {
     let width = px(diff_numbers(&patch));
+    let owners = Some(diff_owners(&patch)).filter(|wide| *wide > 0.).map(px);
     // The change `]c` went to: a bar beside its rows.
     let current = change.map_or(0..0, |at| {
         let (at, rows) = (at as usize, patch.rows.iter().skip(at as usize));
         at..at + rows.take_while(|row| row.changed()).count()
     });
-    // A cut patch ends with a row that says so.
-    let count = patch.rows.len() + usize::from(patch.cut) + spare + insets.rows() - insets.insets.less() as usize;
-    uniform_list(ElementId::Name(format!("viewer-diff:{id}").into()), count, move |range, _, _| {
+    let count = patch_rows(&patch) + spare + insets.rows() - insets.insets.less() as usize;
+    uniform_list(ElementId::Name(format!("viewer-diff:{id}").into()), count, move |range, _, cx| {
+        let cell = cell(cx);
         let turns = |row: gpui::Div, at: u32| {
             let turn = folds.turn.clone();
             row.cursor_pointer().on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| turn(at, window, cx))
@@ -4305,8 +5060,10 @@ fn diff_rows(
                 })
         };
         let one = |shown: Shown| {
-            let at = match shown {
-                Shown::Line(row) | Shown::Wrap { line: row, .. } => row as usize,
+            // The line, and which of its rows.
+            let (at, part) = match shown {
+                Shown::Line(row) => (row as usize, 0),
+                Shown::Wrap { line, slice } => (line as usize, slice + 1),
                 // Drawn over the rows it takes (`ThreadsOver`).
                 Shown::Inset { .. } => return div().h(px(LINE)),
                 Shown::Fold { first, last } => {
@@ -4322,6 +5079,7 @@ fn diff_rows(
                     return if insets.folding.is_empty() { insets.line(first, true, row) } else { row };
                 }
             };
+            let last = part == wraps.more(at);
             let row = notes.on(
                 match patch.rows.get(at) {
                     None if at > patch.rows.len() || !patch.cut => div().h(px(LINE)),
@@ -4349,8 +5107,11 @@ fn diff_rows(
                                 .child(SharedString::from(said))
                         }
                         review::Row::Line { sign, old, new, text } => {
-                            let line: String = text.chars().take(MAX_DRAWN).collect();
-                            let runs = marks.get(at).map_or(Vec::new(), |marks| highlight::within(marks, &line));
+                            let shown = wraps.part(text, at, part);
+                            let from = shown.start;
+                            let line: String = text[shown].chars().take(MAX_DRAWN).collect();
+                            let runs = marks.get(at).cloned().unwrap_or_default();
+                            let runs = highlight::within(&highlight::from(runs, from), &line);
                             let styles: Vec<_> = runs
                                 .into_iter()
                                 .map(|(range, token)| {
@@ -4373,7 +5134,8 @@ fn diff_rows(
                                 (_, true) => moves::words(said(at - 1), text)[1].clone(),
                                 _ => 0..0,
                             };
-                            let changed = changed.start.min(line.len())..changed.end.min(line.len());
+                            let within = |at: usize| at.saturating_sub(from).min(line.len());
+                            let changed = within(changed.start)..within(changed.end);
                             let lit = (!changed.is_empty()).then(|| {
                                 let colour = gpui::Hsla::from(rgb(if was { theme::REMOVED } else { theme::ADDED }))
                                     .opacity(0.32);
@@ -4383,7 +5145,7 @@ fn diff_rows(
                             // The drawer's diff cards' marks and colours. Only moved: quiet, no colour.
                             let quiet = half.is_some() && !was && !now;
                             // Its label stays on show: a long line is cut before it.
-                            let label = half.filter(|half| half.at == at as u32).map(&label);
+                            let label = half.filter(|half| part == 0 && half.at == at as u32).map(&label);
                             let (mark, tint) = match sign {
                                 _ if quiet => ("┊", None),
                                 Sign::Added => ("+", Some(theme::ADDED)),
@@ -4391,9 +5153,18 @@ fn diff_rows(
                                 _ => (" ", None),
                             };
                             let number = page_number(*old, *new, before).map(|n| n.to_string()).unwrap_or_default();
+                            let goes_on = part < wraps.more(at);
+                            let drawn: Rc<str> = Rc::from(line.as_str());
+                            let said = StyledText::new(SharedString::from(line)).with_highlights(styles);
+                            let layout = said.layout().clone();
+                            let lit = caret.as_ref().and_then(|c| c.lit(id, (at, part), &insets, &layout, cx));
+                            let left = caret.as_ref().map_or(0., |c| c.motion.shown_left.get());
                             div()
                                 .h(px(LINE))
                                 .min_w(gpui::relative(1.))
+                                .when_some(caret.as_ref(), |row, caret| {
+                                    caret.points(row.w_full(), id, [at, from], goes_on, (layout, drawn))
+                                })
                                 .when(label.is_some(), |row| row.w_full())
                                 .flex()
                                 .gap_2()
@@ -4401,41 +5172,63 @@ fn diff_rows(
                                 .when_some(tint.filter(|_| !under(at)), |row, tint| {
                                     row.bg(gpui::Hsla::from(rgb(tint)).opacity(0.12))
                                 })
+                                // In the numbers' own gap: the gutter's width is told by both (`gutter`).
+                                .when_some(owners, |row, wide| {
+                                    // Bright where its lines start, then faint: known wherever the view is.
+                                    let starts = owner_said(&patch, at).is_some();
+                                    let owner = patch.owners.get(at).copied().flatten().filter(|_| part == 0);
+                                    let cell = div().flex_none().w(wide).mr(px(-8.)).text_color(rgb(theme::INSPECT));
+                                    let cell = cell.when(!starts, |cell| cell.opacity(0.35));
+                                    row.child(cell.children(owner.map(|n| SharedString::from(format!("#{n}")))))
+                                })
                                 .child(
                                     div()
                                         .flex_none()
                                         .w(width)
                                         .text_right()
                                         .text_color(rgb(theme::MUTED))
-                                        .child(SharedString::from(number)),
+                                        .when(part == 0, |cell| cell.child(SharedString::from(number))),
                                 )
                                 .child(
                                     div()
                                         .flex_none()
                                         .w(px(8.))
                                         .text_color(rgb(tint.unwrap_or(theme::MUTED)))
-                                        .child(mark),
+                                        // A sign once; a move's bar goes on.
+                                        .when(part == 0 || quiet, |cell| cell.child(mark)),
                                 )
                                 .child(
                                     div()
-                                        .text_color(rgb(theme::TEXT))
-                                        .when(under(at), |text| text.opacity(0.8))
-                                        .when(quiet, |text| text.opacity(0.62))
-                                        .when(label.is_some(), |text| text.min_w_0().overflow_hidden())
-                                        .child(StyledText::new(SharedString::from(line)).with_highlights(styles)),
+                                        .relative()
+                                        .h_full()
+                                        .flex()
+                                        .when(caret.is_some(), |area| area.flex_1().overflow_hidden())
+                                        .when(caret.is_some() || label.is_some(), |area| area.min_w_0())
+                                        .children(lit)
+                                        .child(
+                                            div()
+                                                .relative()
+                                                .left(px(-left))
+                                                .ml(px(wraps.indent(at, part) as f32 * cell))
+                                                .text_color(rgb(theme::TEXT))
+                                                .when(under(at), |text| text.opacity(0.8))
+                                                .when(quiet, |text| text.opacity(0.62))
+                                                .when(label.is_some(), |text| text.min_w_0().overflow_hidden())
+                                                .child(said),
+                                        )
+                                        .children(label),
                                 )
-                                .children(label)
                         }
                     },
                 },
                 at,
-                true,
+                part == 0,
             );
             let bar = current
                 .contains(&at)
                 .then(|| div().absolute().left_0().top_0().w(px(2.)).h(px(LINE)).bg(rgb(theme::PRIMARY)));
             // The first of a stretch that folds: a click there folds it.
-            let open = folds.open.contains(&(at as u32)).then(|| {
+            let open = (part == 0 && folds.open.contains(&(at as u32))).then(|| {
                 let mark = div().absolute().left_0().top_0().w(px(SIDE + 10.)).h(px(LINE)).pl(px(3.));
                 turns(mark.text_color(rgb(theme::MUTED)).hover(|mark| mark.text_color(rgb(theme::TEXT))), at as u32)
                     .child("▾")
@@ -4444,10 +5237,10 @@ fn diff_rows(
             // The page opens onto the floor under it for them, its edges' shadows on the first and the last.
             let row = row.when(under(at), |row| {
                 let row = row.bg(inset_floor());
-                let row = row.when(at == 0 || !under(at - 1), |row| row.children(shade_top()));
-                row.when(!under(at + 1), |row| row.child(shade_foot()))
+                let row = row.when(part == 0 && (at == 0 || !under(at - 1)), |row| row.children(shade_top()));
+                row.when(last && !under(at + 1), |row| row.child(shade_foot()))
             });
-            if insets.folding.is_empty() { insets.line(at as u32, true, row) } else { row }
+            if insets.folding.is_empty() { insets.line(at as u32, last, row) } else { row }
         };
         if insets.folding.is_empty() {
             return with_more(range, count, [insets.spare(), insets.more()], |at| one(insets.insets.at(at as u32)));
@@ -4473,19 +5266,23 @@ fn playing(core: &Viewer) -> bool {
 impl Workspace {
     /// The viewers whose animation may move on: on show, and not under the zoomed-out canvas.
     fn animated_panes(&self) -> Vec<PaneId> {
-        if self.model.zoom.is_some() { Vec::new() } else { self.model.shown_panes() }
+        if self.model.zoom.is_some() { Vec::new() } else { self.model.drawn_panes() }
     }
 
     /// `Effect::DiffAgain`: diff `id` read again, the line at its top held.
     pub(crate) fn diff_again(&mut self, id: PaneId) {
-        let line = self
-            .viewers
-            .get(&id)
-            .zip(self.model.viewer(id))
-            .and_then(|(view, core)| Some((view.path.clone(), top_line(core, &view.body)?)));
+        let shown =
+            self.viewers.get(&id).zip(self.model.viewer(id)).filter(|(view, _)| !matches!(view.body, Body::None));
+        let held = shown.map(|(view, core)| {
+            let diff = match &view.body {
+                Body::Diff(patch, marks) => Some((patch.clone(), marks.clone())),
+                _ => None,
+            };
+            HeldDiff { path: view.path.clone(), line: top_text(core, &view.body), diff }
+        });
         self.forget_viewer(id);
         // Still being read since the last one: what that held stays.
-        self.diffs_held.extend(line.map(|line| (id, line)));
+        self.diffs_held.extend(held.map(|held| (id, held)));
     }
 
     /// A viewer pane closed or reused: its view goes, its picture's frames with the next tick.
@@ -4671,8 +5468,7 @@ impl Workspace {
 
     /// The viewer whose picture is under `at`, in the main window (the one pinches are read in).
     pub(crate) fn picture_at(&self, at: Point<Pixels>) -> Option<PaneId> {
-        let main = self.model.layout.as_ref();
-        let shown = main.map(|tree| tree.leaves()).unwrap_or_default();
+        let shown = self.model.drawn_panes();
         self.viewers.iter().find_map(|(id, view)| {
             let over = matches!(view.body, Body::Picture(_)) && view.area.get().contains(&at);
             (over && shown.contains(id)).then_some(*id)
@@ -4725,6 +5521,57 @@ mod tests {
             let laid = drawn.insets.shown(20) as f32 * LINE;
             assert_eq!(laid + drawn.shift(20), 13.5 * LINE);
         }
+    }
+
+    /// As above, line 5 over two rows and line 7 over three: all of them are on their way.
+    #[test]
+    fn a_wrapped_lines_rows_fold_with_it() {
+        let wraps = [(5, 1), (7, 2)];
+        for folds in [true, false] {
+            let insets = Insets::default().folding(if folds { vec![[5, 9]] } else { vec![] });
+            let insets = insets.wrapping(wraps.into_iter());
+            let folding = vec![Folding { from: 5, last: 9, folds, tall: 3.5 * LINE }];
+            let drawn = InsetsDrawn { insets, folding, ..InsetsDrawn::default() };
+            assert_eq!(drawn.pieces(6), [(Shown::Wrap { line: 5, slice: 0 }, 0., LINE)]);
+            assert_eq!(drawn.pieces(8), [(Shown::Line(7), 0., LINE)]);
+            let cut = [(Shown::Wrap { line: 7, slice: 0 }, 0., LINE / 2.), (Shown::Line(10), LINE / 2., LINE)];
+            assert_eq!(drawn.pieces(9), cut);
+            assert_eq!(drawn.insets.shown(10) as f32 * LINE + drawn.shift(10), 9.5 * LINE);
+        }
+    }
+
+    /// ⌥Z is wrapping's, but where text is typed it is the letter its layout has there.
+    #[test]
+    fn alt_z_gives_way_to_a_letter_typed() {
+        let press = |typed: &str| {
+            let modifiers = gpui::Modifiers { alt: true, ..Default::default() };
+            let keystroke = gpui::Keystroke { modifiers, key: "z".into(), key_char: Some(typed.into()) };
+            KeyDownEvent { keystroke, is_held: false, native_key_code: None }
+        };
+        let turns = |typed, types| wrap_key(&press(typed), types).is_some();
+        assert_eq!([turns("Ω", true), turns("ż", true), turns("ż", false)], [true, false, true]);
+    }
+
+    /// A diff's lines are broken, never a hunk's start; one beside a moved block's label in less room.
+    #[test]
+    fn a_diffs_lines_to_break_leave_a_moved_blocks_label_its_room() {
+        let mut patch = review::parse("@@ -1,2 +1,2 @@\n a\n-b\n+c\n");
+        let half = moves::Moved {
+            rows: [2, 3],
+            away: true,
+            at: 2,
+            line: 2,
+            to: 40,
+            file: None,
+            from: None,
+            name: None,
+            lines: 2,
+            edited: 0,
+        };
+        let label = moved_label(&half).chars().count() as f32;
+        patch.moved = vec![half];
+        let lines: Vec<_> = diff_lines(&patch, 7.).collect();
+        assert_eq!(lines, [(1, "a", 0.), (2, "b", label * 7. + 32.), (3, "c", 0.)]);
     }
 
     #[test]
@@ -4790,6 +5637,11 @@ mod tests {
         git(&["init", "-q", "-b", "main"]);
         fs::write(top.join("c.rs"), "made-up\n").expect("a file");
         git(&["add", "."]);
+        // Nothing committed yet: all of it.
+        let root = top.to_string_lossy().into_owned();
+        let first = review::Base { root: root.clone(), base: review::UNCOMMITTED.into(), ..Default::default() };
+        let read = read_base_diff(&format!("{root}/c.rs"), &first, &[root.clone()], true).0;
+        assert!(matches!(read, Read::Diff { added: 1, .. }), "{read:?}");
         git(&["commit", "-q", "-m", "one"]);
         git(&["checkout", "-q", "-b", "other"]);
         fs::write(top.join("c.rs"), "made-up other\n").expect("an edit");
@@ -4805,6 +5657,39 @@ mod tests {
         assert_eq!(read_base_diff(&path, &base(review::UNSTAGED), &roots, true).0, Read::NoChange, "combined: no rows");
         let read = read_base_diff(&path, &base(review::CONFLICTED), &roots, true).0;
         assert!(matches!(read, Read::Diff { added, .. } if added >= 3), "{read:?}");
+        // Not committed, a new file too: all of it. Committed: no line.
+        fs::write(top.join("new.rs"), "one\ntwo\n").expect("a new file");
+        let local = |name: &str| read_base_diff(&format!("{root}/{name}"), &base(review::UNCOMMITTED), &roots, true).0;
+        assert!(matches!(local("new.rs"), Read::Diff { added: 2, removed: 0, .. }), "{:?}", local("new.rs"));
+        git(&["add", "."]);
+        assert!(matches!(local("new.rs"), Read::Diff { added: 2, removed: 0, .. }), "staged");
+        git(&["commit", "-qam", "merged"]);
+        assert_eq!(local("new.rs"), Read::NoChange);
+        // A filter the repository names, or a submodule's own, never runs.
+        let ran = top.join("ran");
+        let filter = format!("sh -c 'touch {}; cat'", ran.display());
+        let sub = top.join("sub");
+        fs::create_dir(&sub).expect("a folder");
+        let there = |args: &[&str]| git(&[&["-C", "sub"], args].concat());
+        there(&["init", "-q"]);
+        for name in [&top, &sub] {
+            fs::write(name.join(".gitattributes"), "*.rs filter=made-up\n").expect("a file");
+        }
+        fs::write(sub.join("s.rs"), "one\n").expect("a file");
+        there(&["add", "."]);
+        there(&["commit", "-qm", "one"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "sub"]);
+        there(&["commit", "-q", "--allow-empty", "-m", "two"]);
+        for (set, value) in [("filter.made-up.clean", filter.as_str()), ("diff.submodule", "diff")] {
+            git(&["config", set, value]);
+            there(&["config", set, value]);
+        }
+        fs::write(sub.join("s.rs"), "two\n").expect("an edit");
+        fs::write(top.join("new.rs"), "one\nthree\n").expect("an edit");
+        assert!(matches!(local("new.rs"), Read::Diff { added: 1, .. }));
+        assert!(matches!(local("sub"), Read::Diff { .. }), "{:?}", local("sub"));
+        assert!(!ran.exists(), "a filter ran");
     }
 
     /// A diff read without its changes of white space: fewer lines, and the whole beside them; with no
@@ -4947,19 +5832,16 @@ mod tests {
     }
 
     /// A comment over an edited moved line quotes the file's own lines: found with the move said or not.
-    #[test]
-    fn a_comment_over_an_edited_moved_line_stays_on_it() {
-        let plain = review::parse("@@ -0,0 +1,3 @@\n+/// Made up.\n+pub fn a() {\n+}\n").whole();
-        let mut said = plain.clone();
-        let was = review::Row::Line { sign: Sign::Removed, old: None, new: None, text: "fn a() {".into() };
-        said.rows.insert(1, was);
-        let mut c = DiffComment {
+    /// A comment kept on the first two lines of a made-up diff.
+    fn written() -> DiffComment {
+        DiffComment {
             id: 1,
             space: ottospace_core::model::spaces::Owner::Home,
             path: "/w/a.rs".into(),
             shown: "a.rs".into(),
             diff: true,
             base: None,
+            compared: None,
             rows: [0, 2],
             said: vec!["why?".into()],
             sent: 0,
@@ -4973,12 +5855,56 @@ mod tests {
             tour: false,
             github: None,
             spot: None,
-        };
+            spots: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_comment_over_an_edited_moved_line_stays_on_it() {
+        let plain = review::parse("@@ -0,0 +1,3 @@\n+/// Made up.\n+pub fn a() {\n+}\n").whole();
+        let mut said = plain.clone();
+        let was = review::Row::Line { sign: Sign::Removed, old: None, new: None, text: "fn a() {".into() };
+        said.rows.insert(1, was);
+        let mut c = written();
         let at = |c: &DiffComment, patch: &review::Patch| comment_at(c, &diff_texts(&patch.rows), Some(patch));
         assert_eq!((at(&c, &said), at(&c, &plain)), (Some([0, 2]), Some([0, 1])));
         // On what the line was, alone: there while it is.
         (c.quote, c.rows, c.lines) = (vec!["-fn a() {".into()], [1, 1], None);
         assert_eq!((at(&c, &said), at(&c, &plain)), (Some([1, 1]), None));
+    }
+
+    /// On a whole stack a pull request's comment is on its own line of it, never one that has its number or reads the same.
+    #[test]
+    fn a_pull_requests_comment_is_on_its_own_line_of_the_whole_stack() {
+        let layer = |number: u32, patch: &str| Layer {
+            number: Some(number),
+            patch: review::parse(patch),
+            path: "a.rs".into(),
+            head: Some(number.to_string()),
+        };
+        // a } b c › x a } y } b c › x a } y b c: #2 takes the second brace, and `c`.
+        let layers = vec![
+            layer(1, "@@ -0,0 +1 @@\n+x\n@@ -2,0 +4,2 @@\n+y\n+}\n"),
+            layer(2, "@@ -5 +4,0 @@\n-}\n@@ -7 +5,0 @@\n-c\n"),
+        ];
+        let whole = review::parse("@@ -1,4 +1,5 @@\n+x\n a\n }\n+y\n b\n-c\n");
+        let whole = review::Patch { head: Some("2".into()), layers, ..whole };
+        let at = |number: u32, head: &str, line: (Side, u32), quote: &str| {
+            let of = ottospace_core::model::pr_comments::Of {
+                root: "/w".into(),
+                slug: "o/app".into(),
+                number,
+                head: head.into(),
+            };
+            let lines = Some([line; 2]);
+            let spot = ottospace_core::model::pr_post::Spot { of, path: "a.rs".into(), lines, text: None };
+            let c = DiffComment { to: Audience::Pr, quote: vec![quote.into()], spot: Some(spot), ..written() };
+            comment_at(&c, &diff_texts(&whole.rows), Some(&whole))
+        };
+        assert_eq!(at(2, "2", (Side::Left, 7), "-c"), Some([6, 6]));
+        assert_eq!(at(1, "1", (Side::Right, 3), " }"), Some([3, 3]));
+        assert_eq!(at(1, "1", (Side::Right, 5), " }"), None, "gone from the whole, though another reads the same");
+        assert_eq!(at(1, "0", (Side::Right, 9), "+y"), Some([4, 4]), "pushed to since: by what it quotes");
     }
 
     #[test]
@@ -5005,6 +5931,55 @@ mod tests {
         fs::write(kept.join(format!("{hash}.md")), armed).expect("a copy");
         fs::remove_file(&file).expect("gone");
         assert_eq!(read(), Read::Unreadable);
+    }
+
+    /// The files of a change share one read of it whole; another commit is another change.
+    #[test]
+    fn a_changes_files_share_its_moved_code() {
+        let dir = dir();
+        let top = dir.0.canonicalize().expect("its path");
+        let git = |args: &[&str]| {
+            let mut git = std::process::Command::new("git");
+            git.args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).current_dir(&top);
+            git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+            assert!(git.status().is_ok_and(|s| s.success()), "git {args:?}");
+        };
+        let write = |name: &str, text: &str| fs::write(top.join(name), text).expect("a file");
+        let block = "fn made_up(seats: u32) -> u32 {\n    let sold = seats / 2;\n    let held_back = sold / 3;\n    seats - sold - held_back\n}\n";
+        git(&["init", "-q", "-b", "main"]);
+        write("from.rs", &format!("fn one() {{}}\n{block}"));
+        write("to.rs", "fn two() {}\n");
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "one"]);
+        git(&["checkout", "-q", "-b", "feature"]);
+        write("from.rs", "fn one() {}\n");
+        write("to.rs", &format!("fn two() {{}}\n{block}"));
+        git(&["commit", "-q", "-a", "-m", "moved"]);
+        let root = top.to_string_lossy().into_owned();
+        let base = review::Base { root: root.clone(), base: "main".into(), from: None, ..Default::default() };
+        let whole = Whole::default();
+        let of = |name: &str| Reads {
+            path: format!("{root}/{name}"),
+            base: base.clone(),
+            seen: String::new(),
+            spaceless: false,
+        };
+        let moved = |name: &str| match read_rail(&of(name), std::slice::from_ref(&root), &whole) {
+            (Read::Diff { moved, .. }, _) => moved.iter().map(|half| (half.away, half.lines)).collect::<Vec<_>>(),
+            (read, _) => panic!("{read:?}"),
+        };
+        let kept = || whole.0.lock().unwrap().values().map(|kept| kept.lock().unwrap().clone()).collect::<Vec<_>>();
+        assert_eq!(moved("to.rs"), [(false, 5)]);
+        let [Some(Some(first))] = &kept()[..] else { panic!("one change") };
+        assert_eq!(moved("from.rs"), [(true, 5)]);
+        assert!(matches!(&kept()[..], [Some(Some(now))] if Arc::ptr_eq(first, now)), "read once");
+        write("from.rs", &format!("fn one() {{}}\n{block}"));
+        git(&["commit", "-q", "-a", "-m", "back"]);
+        assert_eq!(moved("to.rs"), []);
+        assert_eq!(kept().len(), 2);
+        // git failed: not kept, the next file asks again.
+        assert!(whole.moves(&root, &["no-such"], true).is_none());
+        assert_eq!(kept().iter().filter(|kept| kept.is_none()).count(), 1);
     }
 
     #[test]
@@ -5042,7 +6017,8 @@ mod tests {
             root: root.clone(),
             base: "main".into(),
             from: from.map(String::from),
-            head: None,
+
+            ..Default::default()
         };
         let counts = |read: Read| match read {
             Read::Diff { added, removed, .. } => Some((added, removed)),

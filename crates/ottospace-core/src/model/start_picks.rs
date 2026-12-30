@@ -10,8 +10,7 @@ use crate::agents;
 use crate::later::Fresh;
 use crate::tasks::{Task, TaskId};
 
-const NO_WORKTREE: &str =
-    "Not started: its new worktree cannot be made (no `worktrees_dir`, or its repository is not listed)";
+const NO_WORKTREE: &str = "its new worktree cannot be made (no `worktrees_dir`, or its repository is not listed)";
 
 /// Which of a task's choices a chip, and its menu, changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -79,10 +78,9 @@ impl StartRow {
 
 impl Model {
     /// Task `id`, while what its start uses can still be changed: never started, no routine's run.
-    fn start_open(&self, id: TaskId) -> Option<&Task> {
-        let moved = self.dispatches.iter().any(|d| d.task == id);
+    pub(super) fn start_open(&self, id: TaskId) -> Option<&Task> {
         let task = self.tasks.live(id).filter(|task| task.undone() && task.routine.is_none())?;
-        (!moved && !self.task_started(id)).then_some(task)
+        self.never_started(id).then_some(task)
     }
 
     /// The chips of task `id`, each with the words of its choice now. None: nothing to change.
@@ -107,7 +105,9 @@ impl Model {
             {
                 let new = task.new_worktree().is_some();
                 let row = |name: &str, to| StartRow { name: name.into(), on: new == to, set: Set::Worktree(to) };
-                vec![row("this checkout", false), row("new worktree", true)]
+                let on = task.new_worktree().and_then(|fresh| fresh.branch.as_ref());
+                let made = on.map_or("new worktree".into(), |branch| format!("worktree on {branch}"));
+                vec![row("this checkout", false), row(&made, true)]
             }
             StartPick::Worktree => Vec::new(),
         }
@@ -165,11 +165,11 @@ impl Model {
         let Some(row) = self.start_rows(id, pick).into_iter().nth(at).filter(|row| self.by_user && !row.on) else {
             return;
         };
-        let armed = self.tasks.get(id).is_some_and(|task| self.later.armed(task));
+        let was = self.later_was(id, effects);
         match row.set {
             Set::Agent(name) => {
                 self.untag(id, '@');
-                self.retag(id, name);
+                self.retag(id, name, effects);
             }
             Set::Repo(path) => {
                 self.untag(id, '>');
@@ -180,7 +180,11 @@ impl Model {
                     self.default_follows(id, &at, path.clone());
                 }
                 // A new worktree stays one, of the repository picked.
-                let next = was.zip(path.clone()).map(|(fresh, repo)| Fresh { repo, ..fresh });
+                let next = was.zip(path.clone()).map(|(fresh, repo)| {
+                    // A branch is its repository's.
+                    let branch = fresh.branch.filter(|_| fresh.repo == repo);
+                    Fresh { repo, seed: fresh.seed, branch }
+                });
                 if let Some(task) = self.tasks.get_mut(id) {
                     (task.repo, task.folder, task.alias) = (path, None, None);
                 }
@@ -189,16 +193,10 @@ impl Model {
             Set::Worktree(new) => {
                 let repo = self.tasks.get(id).and_then(|task| self.start_repo(task)).map(String::from);
                 let seed = self.now;
-                self.set_fresh(id, repo.filter(|_| new).map(|repo| Fresh { repo, seed }));
+                self.set_fresh(id, repo.filter(|_| new).map(|repo| Fresh { repo, seed, branch: None }));
             }
         }
-        if let Some(task) = self.tasks.get(id).filter(|_| armed).cloned() {
-            self.later.arm(&task, self.now);
-            effects.push(self.save_later());
-        } else if self.later.disarm(id) {
-            // An arm of what it was before: a pick back to that is no consent.
-            effects.push(self.save_later());
-        }
+        self.later_rearm(id, was, effects);
     }
 
     fn set_fresh(&mut self, id: TaskId, fresh: Option<Fresh>) {
@@ -211,7 +209,9 @@ impl Model {
     /// it no longer uses (`>app` once in another repository).
     fn untag(&mut self, id: TaskId, mark: char) {
         use crate::compose::{Part, parts};
-        let Some(task) = self.tasks.get_mut(id) else { return };
+        // A call's `@` tags are its members: they stay.
+        let kept = |task: &&mut Task| mark == '@' && task.board.is_some();
+        let Some(task) = self.tasks.get_mut(id).filter(|task| !kept(task)) else { return };
         let Some(line) = task.line.take() else { return };
         // A repository only a worker has (`alias`) is a tag too.
         let mut filed = task.clone();
@@ -235,7 +235,15 @@ impl Model {
 
     /// Task `id` cannot start now: the new worktree chosen for it cannot be made.
     pub(super) fn worktree_stuck(&self, id: TaskId) -> bool {
-        self.chosen(id).is_some_and(|fresh| !self.fresh_ok(fresh))
+        self.chosen(id).is_some_and(|fresh| self.worktree_of(fresh).is_none())
+    }
+
+    /// Why `fresh`'s worktree cannot be made now.
+    pub(super) fn stuck_why(&self, fresh: &Fresh) -> String {
+        match fresh.branch.as_ref().filter(|branch| self.checked_out(&fresh.repo, branch)) {
+            Some(branch) => format!("{branch} has a checkout now"),
+            None => NO_WORKTREE.into(),
+        }
     }
 
     /// The user's start of task `id` with a new worktree chosen: git makes it first, in the
@@ -248,7 +256,7 @@ impl Model {
             return false;
         }
         let Some(new) = self.worktree_of(&fresh) else {
-            effects.push(Effect::Notice { text: NO_WORKTREE.into() });
+            effects.push(Effect::Notice { text: format!("Not started: {}", self.stuck_why(&fresh)) });
             return true;
         };
         // Its time goes with the start; its choice stays until the worktree is made.
@@ -373,7 +381,7 @@ mod tests {
             pick(&mut m, id, StartPick::Agent, "codex");
             let effects = pick(&mut m, id, StartPick::Worktree, "new worktree");
             assert!(effects.iter().any(|e| matches!(e, Effect::SaveLaterArms { .. })), "{effects:?}");
-            assert!(m.later.armed(m.tasks.get(id).unwrap()));
+            assert_eq!(m.later_armed(m.tasks.get(id).unwrap()), Ok(()));
             (m, id)
         };
         let made = |effects: &[Effect]| effects.iter().any(|e| matches!(e, Effect::AddWorktree { .. }));
@@ -390,7 +398,7 @@ mod tests {
         let (mut m, id) = filed();
         m.tasks.list.iter_mut().find(|t| t.id == id).unwrap().later = Some(crate::later::Later::start_at(5_000, None));
         pick(&mut m, id, StartPick::Agent, "codex");
-        assert!(!m.later.armed(m.tasks.get(id).unwrap()));
+        assert!(m.later_armed(m.tasks.get(id).unwrap()).is_err());
     }
 
     /// An arm of what the task was before is dropped by a pick: picked back, it is still no consent.
@@ -404,10 +412,10 @@ mod tests {
             task.clone()
         };
         let armed = of(&mut m, "claude");
-        m.later.arm(&armed, 0);
+        m.later_arm(&armed);
         of(&mut m, "codex");
         pick(&mut m, id, StartPick::Agent, "claude");
-        assert!(!m.later.armed(m.tasks.get(id).unwrap()));
+        assert!(m.later_armed(m.tasks.get(id).unwrap()).is_err());
     }
 
     fn worktree_asked(effects: &[Effect]) -> Option<String> {
@@ -440,7 +448,7 @@ mod tests {
         let repos = m.repos.iter().filter(|repo| repo.name != "app").cloned().collect();
         m.update(Action::SetRepos { repos }.sent_by(Origin::System));
         let effects = m.update(Action::TalkStart);
-        assert!(effects.contains(&Effect::Notice { text: NO_WORKTREE.into() }), "{effects:?}");
+        assert!(effects.contains(&Effect::Notice { text: format!("Not started: {NO_WORKTREE}") }), "{effects:?}");
         assert_eq!((worktree_asked(&effects), started(&effects)), (None, None));
         assert_eq!(labels(&m, id), ["claude", "/r/app", "new worktree"]);
         pick(&mut m, id, StartPick::Worktree, "this checkout");
@@ -530,7 +538,7 @@ mod tests {
         let timed = |m: &Model, id| m.tasks.get(id).and_then(|t| t.later.as_ref()?.worktree.clone()).is_some();
         let (mut m, id) = snoozed();
         m.update(Action::TaskUndo);
-        assert!(timed(&m, id) && m.later.armed(m.tasks.get(id).unwrap()), "as it was armed");
+        assert!(timed(&m, id) && m.later_armed(m.tasks.get(id).unwrap()).is_ok(), "as it was armed");
         let (mut m, id) = snoozed();
         pick(&mut m, id, StartPick::Worktree, "this checkout");
         m.update(Action::TaskUndo);

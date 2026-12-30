@@ -123,7 +123,7 @@ impl Workspace {
             return self.changes_list(vec![muted(hint.into()).into_any_element()]);
         };
         let name = self.model.repo_names().find(|(_, path)| *path == root).map(|(name, _)| name.to_string());
-        let pr = self.model.changes_pr().map(|pr| pr.number);
+        let pr = self.model.shown_pr(&root).map(|pr| pr.number);
         children.push(muted(name.unwrap_or_default()).into_any_element());
         let files = std::rc::Rc::new(self.model.changes_files());
         let branch = self.model.changes_branch();
@@ -199,16 +199,17 @@ impl Workspace {
         }
         // Why the branch group is missing.
         let said = match branch.map(|b| &b.listing) {
-            Some(Listing::Reading) | None => Some("Reading the branch's change…"),
-            Some(Listing::NoBase) => Some("No base branch to compare with"),
-            Some(Listing::Unread) => Some("git could not read the branch's change"),
+            Some(Listing::Reading) | None => Some("Reading the branch's change…".to_string()),
+            Some(Listing::NoBase) => Some("No base branch to compare with".into()),
+            Some(Listing::Unread) => Some(self.model.unread_why(&root)),
             Some(Listing::Read { .. } | Listing::Unlisted) => None,
         };
         // With no branch row, its heading still holds the base: another may have some.
         if !branch_rows {
             children.extend(self.branch_heading(pr, 0, cx));
         }
-        children.extend(said.filter(|_| !branch_rows).map(|said| muted(said.into()).into_any_element()));
+        let unread = said.is_some();
+        children.extend(said.filter(|_| !branch_rows).map(|said| muted(said).into_any_element()));
         let bar = &self.model.changes_bar;
         let locals = match &bar.locals {
             _ if bar.root.as_deref() != Some(root.as_str()) => Some("Reading the uncommitted files…"),
@@ -217,22 +218,22 @@ impl Workspace {
             Locals::Read(_) => None,
         };
         children.extend(locals.map(|said| muted(said.into()).into_any_element()));
-        if files.is_empty() && said.is_none() && locals.is_none() {
+        if files.is_empty() && !unread && locals.is_none() {
             children.push(muted("No changes".into()).into_any_element());
         }
         self.changes_list(children)
     }
 
+    fn changes_pick(&self) -> Option<&ottospace_core::changes::Pick> {
+        self.model.change_pick(self.model.changes_root()?)
+    }
+
     /// The branch group's heading: its pull request's, else its base's. Other areas their label.
     fn branch_label(&self, area: Area, pr: Option<u32>) -> String {
         let branch = self.model.changes_branch();
-        let base = match branch.map(|b| &b.listing) {
-            Some(Listing::Read { base, .. }) => base.clone(),
-            _ => String::new(),
-        };
-        // The pull request's when picked, or read from its base (the first two asked), not a fallback.
-        let picked = self.model.changes_bar.pick.is_some();
-        let pr = pr.filter(|_| picked || branch.is_some_and(|b| b.pr && b.asked.iter().take(2).any(|a| *a == base)));
+        // The pull request's when picked, or read from its base, not a fallback.
+        let picked = self.changes_pick().is_some_and(|pick| pick.base.is_some());
+        let pr = pr.filter(|_| picked || branch.is_some_and(|b| b.from_pr()));
         match (area, pr) {
             (Area::Branch, Some(n)) => format!("Pull request #{n}"),
             _ => area.label().to_string(),
@@ -242,7 +243,7 @@ impl Workspace {
     /// The branch group's heading: its pull request's button (`pr_button`), its base a button (`b`:
     /// its menu), accented while picked; under it a note when the base picked went.
     fn branch_heading(&self, pr: Option<u32>, n: usize, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
-        let picked = self.model.changes_bar.pick.is_some();
+        let picked = self.changes_pick().is_some_and(|pick| pick.base.is_some());
         let colour = if picked { theme::PRIMARY } else { theme::MUTED };
         let base = div()
             .id("changes-base")
@@ -259,7 +260,10 @@ impl Workspace {
             .cursor_pointer()
             .min_w_0()
             .max_w(px(150.))
-            .child(cut_text(self.model.changes_base_label()).min_w_0())
+            .child(
+                cut_text(self.model.changes_root().map(|root| self.model.base_label(root)).unwrap_or_default())
+                    .min_w_0(),
+            )
             .child(div().flex_none().child("▾"))
             .child(self.controls.mark("changes:base"))
             .on_click(cx.listener(|this, _, window, cx| {
@@ -270,25 +274,31 @@ impl Workspace {
             None => heading(&self.branch_label(Area::Branch, pr), n),
         };
         let mut all = vec![head.w_full().pr_2().child(base).into_any_element()];
-        if self.model.changes_bar.gone.is_some() {
-            let note = "The base picked is gone: back to the default";
-            all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(note).into_any_element());
+        if self.changes_pick().is_some_and(|pick| pick.gone) {
+            all.push(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(PICK_GONE).into_any_element());
         }
+        let fetch = self.model.changes_root().and_then(|root| self.fetch_row(root, "changes:fetch".into(), cx));
+        let behind = self.model.changes_root().and_then(|root| self.behind_row(root));
+        all.extend(behind.map(|row| row.px_2().text_xs().into_any_element()));
+        all.extend(fetch.map(|row| row.px_2().text_xs().text_color(rgb(theme::MUTED)).into_any_element()));
         all
     }
 
     /// The branch group's pull request (`pr`, while its heading names one): its icon (a stack's when
     /// stacked, with its place, `2/4`), `#991`, and `▾` with the menu of the task's and its stack's
-    /// (`Model::changes_prs`); then the group's count.
+    /// (`Model::stack_prs`); then the group's count.
     fn pr_button(&self, pr: Option<u32>, n: usize, cx: &mut Context<Self>) -> Option<gpui::Div> {
         // While the menu has rows it stays, whatever the read says (a commit not here, still reading).
-        let menu = !self.model.changes_prs().is_empty();
+        let root = self.model.changes_root()?;
+        let menu = !self.model.stack_prs(root).is_empty();
         let named = pr.filter(|_| menu || self.branch_label(Area::Branch, pr) != Area::Branch.label());
         if named.is_none() && !menu {
             return None;
         }
-        let place = self.model.changes_stack_place();
-        let icon = if place.is_some() { "icons/stack.svg" } else { "icons/pull-request.svg" };
+        let place = self.model.stack_place(root);
+        // Each of it shows: `Whole stack 4`.
+        let whole = self.model.whole_at(root).map(|line| line.len());
+        let icon = if place.is_some() || whole.is_some() { "icons/stack.svg" } else { "icons/pull-request.svg" };
         let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let button = div()
             .id("changes-pr")
@@ -301,7 +311,12 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::TEXT))
             .child(gpui::svg().path(icon).size(px(12.)).flex_none().text_color(rgb(theme::MUTED)))
-            .child(named.map_or(Area::Branch.label().to_string(), |n| format!("#{n}")))
+            .child(match (whole, named) {
+                (Some(_), _) => "Whole stack".into(),
+                (_, Some(n)) => format!("#{n}"),
+                _ => Area::Branch.label().to_string(),
+            })
+            .children(whole.map(|of| muted(of.to_string())))
             .children(place.map(|(at, of)| muted(format!("{at}/{of}"))))
             .when(menu, |b| {
                 b.border_1()
@@ -342,23 +357,23 @@ impl Workspace {
             Listing::NoBase => "no_base",
             Listing::Unread => "unread",
         });
-        let pr = root.is_some() && self.model.changes_pr().is_some();
+        let pr = root.is_some_and(|root| self.model.shown_pr(root).is_some());
         // The pull request menu's rows: which is shown, which the task's; never a number.
-        let shown = self.model.changes_pr().map(|pr| pr.number);
-        let prs: Vec<serde_json::Value> = (self.model.changes_prs().into_iter())
-            .filter(|_| root.is_some())
-            .map(|pr| serde_json::json!({ "shown": Some(pr.number) == shown, "task": self.model.changes_pr_task(pr.number) }))
+        let shown = root.and_then(|root| self.model.shown_pr(root)).map(|pr| pr.number);
+        let prs: Vec<serde_json::Value> = (root.into_iter())
+            .flat_map(|root| self.model.stack_prs(root).into_iter().map(move |pr| (root, pr)))
+            .map(|(root, pr)| serde_json::json!({ "shown": Some(pr.number) == shown, "task": self.model.pr_task(root, pr.number) }))
             .collect();
         let pr_button = self.controls.bounds("changes:pr").map(rect).filter(|_| root.is_some());
         // The base: picked or the default, how many choices, the button; the stack's places.
-        let chips = self.model.changes_stack();
-        let drawn = root.is_some() && stacked(&chips);
+        let chips = root.map(|root| self.model.stack_at(root)).unwrap_or_default();
+        let drawn = ottospace_core::changes::stacked(&chips);
         let stack: Vec<serde_json::Value> =
             chips.into_iter().filter(|_| drawn).map(|chip| serde_json::json!({ "place": chip.place })).collect();
         let base = serde_json::json!({
-            "picked": self.model.changes_bar.pick.is_some(),
-            "gone": self.model.changes_bar.gone.is_some(),
-            "choices": if root.is_some() { self.model.changes_choices().len() } else { 0 },
+            "picked": self.changes_pick().is_some_and(|pick| pick.base.is_some()),
+            "gone": self.changes_pick().is_some_and(|pick| pick.gone),
+            "choices": root.map_or(0, |root| self.model.base_choices(root).len()),
             "button": self.controls.bounds("changes:base").map(rect).filter(|_| root.is_some()),
         });
         serde_json::json!({
@@ -368,11 +383,8 @@ impl Workspace {
     }
 }
 
-/// Whether a pull request is stacked: on another's branch, or another on its. Only then a strip.
-fn stacked(stack: &[ottospace_core::changes::Chip]) -> bool {
-    use ottospace_core::changes::Place;
-    stack.iter().any(|chip| matches!(chip.place, Place::Parent | Place::Child))
-}
+/// Said once what was picked merged, or left the stack.
+pub(crate) const PICK_GONE: &str = "What you picked is gone: back to the default";
 
 /// An area's heading and how many files it has.
 fn heading(label: &str, count: usize) -> gpui::Div {
@@ -415,7 +427,7 @@ fn fit_path(path: &str, window: &mut gpui::Window) -> String {
 
 /// A tree line's left padding, as the explorer pane's; deep lines stop stepping, so a name keeps room.
 fn indent(depth: usize) -> f32 {
-    crate::explorer_pane::indent(depth.min(8))
+    crate::ui::indent(depth.min(8))
 }
 
 /// A file's or folder's Codicon, as the explorer pane draws it.
