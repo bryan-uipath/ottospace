@@ -615,6 +615,11 @@ fn place_row(row: gpui::Stateful<gpui::Div>, place: &PlaceRow, query: &str, now:
                 .text_xs()
                 .text_color(rgb(theme::MUTED)),
         )
+        .children(place.pr().map(|(number, more)| {
+            // A stack's newest, and how many more.
+            let more = if more > 0 { format!(" +{more}") } else { String::new() };
+            div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(format!("PR #{number}{more}"))
+        }))
         .children([task, when].into_iter().flatten().map(|words| small().child(words)));
     let why = lit.why.map(|why| {
         let words = lit_text(&why.text, &why.hits, Some(theme::TEXT)).flex_1();

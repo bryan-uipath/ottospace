@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use ottospace_core::model::PaneId;
+use ottospace_core::pr_links::Link;
 use ottospace_core::progress::{Clock, Tokens, Work};
 use ottospace_core::repos::Repo;
 use ottospace_core::runner::RunnerId;
@@ -62,7 +63,7 @@ pub enum Read {
     Found(Vec<Found>),
     Seen(Vec<Seen>),
     /// Each with the folder its records last said the agent works in.
-    Work(Vec<(Work, Option<String>)>),
+    Work(Vec<Worked>),
     /// The sessions whose runners run in terminal panes (`session_waits`).
     InPanes(Vec<InPane>),
 }
@@ -76,6 +77,17 @@ const FOLLOWED: usize = 8;
 /// The most sessions whose title and model are read: the most recently active. More than the
 /// rows listed, since a session that is a task's or hidden is no row.
 const TITLED: usize = 2 * ottospace_core::sessions::MAX_FOUND;
+
+/// What a task's session did, read to its end.
+pub struct Worked {
+    pub work: Work,
+    /// The folder its records last said the agent works in.
+    pub cwd: Option<String>,
+    /// The pull requests its commands named and opened.
+    pub prs: Vec<Link>,
+    /// It has no file: there is nothing else here.
+    pub gone: bool,
+}
 
 /// How far a session's transcript has been read, and what it added up to.
 #[derive(Default)]
@@ -515,17 +527,21 @@ fn works(
     files: &HashMap<Key, PathBuf>,
     tallies: &mut HashMap<Key, (tally::Reader, Clock, Vec<u64>)>,
     day: u64,
-) -> Vec<(Work, Option<String>)> {
+) -> Vec<Worked> {
     tallies.retain(|key, _| keys.iter().any(|(runner, id, _)| (runner, id) == (&key.0, &key.1)));
     let mut out = Vec::new();
     for (runner_name, id, repo) in keys {
         let key = (runner_name.clone(), id.clone());
-        let Some(named) = RunnerId::named(runner_name) else { continue };
-        let Some(runner) = runners.iter().find(|r| r.runner() == named) else { continue };
+        let named = RunnerId::named(runner_name);
+        let runner = runners.iter().find(|r| Some(r.runner()) == named);
         // Where a listing found it; else where the runner keeps the sessions of the task's folder (Claude).
         let cwd = repo.clone().or_else(|| std::env::var("HOME").ok()).map(PathBuf::from).unwrap_or_default();
-        let path = files.get(&key).cloned().or_else(|| runner.path_of(&cwd, id));
-        let Some(path) = path else { continue };
+        let path = files.get(&key).cloned().or_else(|| runner?.path_of(&cwd, id));
+        let Some((runner, path)) = runner.zip(path.filter(|path| path.is_file())) else {
+            let work = Work { runner: key.0, session: key.1, ..Work::default() };
+            out.push(Worked { work, cwd: None, prs: Vec::new(), gone: true });
+            continue;
+        };
         let session = SessionRef {
             runner: runner.runner(),
             id: id.clone(),
@@ -569,7 +585,8 @@ fn works(
             context: tally.context,
             window: tally.window,
         };
-        out.push((work, tally.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned())));
+        let cwd = tally.cwd.as_ref().map(|cwd| cwd.to_string_lossy().into_owned());
+        out.push(Worked { work, cwd, prs: tally.prs.clone(), gone: false });
     }
     out
 }

@@ -40246,6 +40246,45 @@ fn go_to_reads_a_done_task_and_its_resume_takes_it_up_again() {
     otto.wait_for("the task taken up again", |_| (kept().0 != json!("done") && !kept().1).then_some(()));
 }
 
+/// A done task's session is read for the pull request it opened, and ⌘P finds the task by its number;
+/// an agent's `task_link_pr` needs its task's pass.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_is_found_by_the_pull_request_its_session_opened() {
+    let home = user_folder("goto-pr", "{}").canonicalize().unwrap();
+    let (app, claude) = (home.join("app"), home.join("claude"));
+    fake_repo(&app);
+    let id = "11111111-1111-4111-8111-111111111111";
+    let project = claude.join("projects").join(ottospace_sessions::claude::slug(&app));
+    std::fs::create_dir_all(&project).unwrap();
+    let records = [
+        json!({"type": "assistant", "cwd": app, "message": {"id": "m", "content": [
+            {"type": "tool_use", "id": "t", "name": "Bash", "input": {"command": "gh pr create --draft"}}]}}),
+        json!({"type": "user", "cwd": app, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t", "content": "https://github.com/o/app/pull/7645\n"}]}}),
+    ];
+    let lines: String = records.iter().map(|record| format!("{record}\n")).collect();
+    std::fs::write(project.join(format!("{id}.jsonl")), lines).unwrap();
+    let settings =
+        json!({"repos": [app], "sessions": true, "session_dirs": {"claude": [claude]}, "restore_layout": false});
+    std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
+    std::fs::create_dir_all(home.join("tasks")).unwrap();
+    let task = json!({
+        "id": 1, "title": "made-up flicker", "state": "done", "repo": app, "created": 1, "finished_at": 2,
+        "session": {"runner": "claude", "id": id, "state": null}
+    });
+    std::fs::write(home.join("tasks/1.json"), task.to_string()).unwrap();
+    let otto = Otto::launch_with("goto-pr", &[("OTTOSPACE_HOME", home.to_str().unwrap()), OVERLAYS[0]]);
+    otto.wait_for("the task found by its pull request", |o| {
+        let rows = o.user_key("escape cmd-p 7 6 4 5")["goto_rows"].clone();
+        (rows[0]["place"] == "task").then_some(())
+    });
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(home.join("tasks/1.json")).unwrap()).unwrap();
+    assert_eq!(kept["prs"], json!([{"repo": "o/app", "number": 7645, "own": true}]));
+    let refused = otto.raw(&json!({"cmd": "task_link_pr", "pr": "o/app#7"}).to_string());
+    assert!(refused.to_string().contains("requires a live task pass"), "{refused}");
+}
+
 /// The Changes section (`changes`, ⌘⇧G): the workspace checkout's staged, unstaged and untracked
 /// files, then its branch's from main's merge base. A click opens a file's diff beside, a box marks it done;
 /// an untracked file opens as it is. Never a path or a line in the state.

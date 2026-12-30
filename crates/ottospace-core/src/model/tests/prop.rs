@@ -1230,6 +1230,8 @@ impl Gen<'_> {
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
+            prs: Vec::new(),
+            prs_read: false,
             runs: Vec::new(),
             notes: None,
             loads: self.rng.one_in(8),
@@ -2076,6 +2078,17 @@ const MAKERS: &[Make] = &[
             ..Default::default()
         }),
         at: g.time(),
+    },
+    |g| Action::TaskPrs {
+        id: g.task(),
+        links: (0..g.rng.below(3))
+            .map(|_| crate::pr_links::Link {
+                repo: g.rng.coin().then(|| "o/r".to_string()),
+                number: 1 + g.rng.below(200) as u32,
+                own: g.rng.coin(),
+            })
+            .collect(),
+        read: g.rng.coin(),
     },
     |g| Action::LayoutSaved { on: g.rng.coin() },
     |g| Action::CommentReply {

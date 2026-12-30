@@ -142,6 +142,7 @@ impl Render for CardView {
             .child(fact("Started", card.started.clone().map_or("not yet".into(), ottospace_core::tasks::ago)))
             .child(fact("Agent time", card.agent_time.clone()))
             .child(fact("Workspace", card.workspace.clone()))
+            .when(!card.prs.is_empty(), |d| d.child(fact("PRs", card.prs.join(", "))))
             .when(!card.tokens.is_empty(), |d| {
                 let head = muted()
                     .flex()

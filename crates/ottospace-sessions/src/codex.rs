@@ -363,6 +363,9 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
                 ))
             });
             emit(What::ToolStart { id: id.clone(), tool: label, station, summary, detail, diff, gist: None });
+            if station == Station::Shell {
+                crate::asked_prs(cursor, &id, &script(payload)).map(&mut emit);
+            }
             if kind == "web_search_call" {
                 // A web search is written once, when it is over.
                 emit(What::ToolEnd { id, failed: false, station: None, summary: None, output: None });
@@ -387,7 +390,9 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             let failed = failed || refused;
             // A proof call's reply, which names its piece.
             let output = cursor.proofs.remove(&id).then(|| ottospace_core::gist::output(&payload["output"]));
+            let opened = crate::opened_prs(cursor, &id, &payload["output"]);
             emit(What::ToolEnd { id, failed, station, summary, output });
+            opened.map(&mut emit);
         }
         _ => {}
     }
@@ -412,6 +417,13 @@ fn command(command: &Value) -> Option<(Station, String)> {
     }
     let words: Vec<&str> = command.as_array()?.iter().filter_map(Value::as_str).collect();
     Some((Station::Shell, station::argv_label(&words)))
+}
+
+/// A shell call's text: its script, its arguments as written, or its command's words.
+fn script(payload: &Value) -> String {
+    let text = payload["input"].as_str().or(payload["arguments"].as_str()).map(str::to_string);
+    let words = || payload["action"]["command"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    text.unwrap_or_else(|| words().collect::<Vec<_>>().join("\n"))
 }
 
 fn subagent(activity: &Value, emit: &mut impl FnMut(What)) {

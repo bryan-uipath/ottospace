@@ -322,6 +322,66 @@ fn claude_says_where_its_main_loop_moves() {
     assert_eq!(tally.tally.cwd.as_deref(), Some(std::path::Path::new("/work/app-3/src")));
 }
 
+/// Both runners' pull requests: named by a command, opened by one (its output's link, not another
+/// call's), and a folder that is gone still finds its session.
+#[test]
+fn a_tally_has_the_pull_requests_its_commands_named_and_opened() {
+    let config = temp("prs");
+    let gone = Path::new("/work/gone-tree");
+    let id = "55555555-5555-4555-8555-555555555555";
+    let project = config.join("projects").join(ottospace_sessions::claude::slug(gone));
+    fs::create_dir_all(&project).unwrap();
+    let call = |id: &str, command: &str| {
+        serde_json::json!({"type": "assistant", "message": {"id": id, "content": [
+            {"type": "tool_use", "id": id, "name": "Bash", "input": {"command": command}}]}})
+    };
+    let result = |id: &str, text: &str| {
+        serde_json::json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": id, "content": text}]}})
+    };
+    let url = |n: u32| format!("https://github.com/o/r/pull/{n}\n");
+    let records = [
+        call("a", "gh pr view 5 -R o/r"),
+        result("a", &url(6)),
+        call("b", "git push && gh pr create --draft"),
+        call("c", "rg 'gh pr create'"),
+        result("c", &url(8)),
+        result("b", &url(7)),
+    ];
+    let write = |path: &Path, records: &[serde_json::Value]| {
+        fs::write(path, records.iter().map(|record| format!("{record}\n")).collect::<String>()).unwrap();
+    };
+    write(&project.join(format!("{id}.jsonl")), &records);
+    let claude = Claude::new(vec![config.to_path_buf()]);
+    let path = claude.path_of(gone, id).expect("its folder is gone, its file is not");
+    let prs = |runner: &dyn SessionReader, path: std::path::PathBuf| {
+        let session = SessionRef { path, ..list(&Claude::new(vec![fixtures().join("claude")]), "/work/app").remove(0) };
+        let mut tally = Reader::default();
+        tally.advance(runner, &session, ALL).unwrap();
+        tally.tally.prs.into_iter().map(|link| (link.repo.unwrap(), link.number, link.own)).collect::<Vec<_>>()
+    };
+    let want = [("o/r".to_string(), 5, false), ("o/r".to_string(), 7, true)];
+    assert_eq!(prs(&claude, path), want);
+
+    let item = |payload: serde_json::Value| serde_json::json!({"type": "response_item", "payload": payload});
+    let exec = |id: &str, input: &str| {
+        item(serde_json::json!({"type": "custom_tool_call", "call_id": id, "name": "exec", "input": input}))
+    };
+    let output = |id: &str, text: &str| {
+        let output = [serde_json::json!({"type": "input_text", "text": text})];
+        item(serde_json::json!({"type": "custom_tool_call_output", "call_id": id, "output": output}))
+    };
+    let rollout = config.join("rollout.jsonl");
+    let records = [
+        exec("a", r#"await tools.exec_command({cmd:"gh pr view 5 --repo o/r"})"#),
+        output("a", &url(6)),
+        exec("b", r#"await tools.exec_command({cmd:"gh pr create --draft"})"#),
+        output("b", &serde_json::json!({"output": url(7)}).to_string()),
+    ];
+    write(&rollout, &records);
+    assert_eq!(prs(&Codex::new(config.to_path_buf()), rollout), want);
+}
+
 #[test]
 fn claude_finds_the_cwd_behind_a_long_head() {
     // 60 settings records and a 2 MB request log come before the first record with a cwd.

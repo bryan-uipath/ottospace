@@ -1,0 +1,10 @@
+# Go to (⌘P): a task found by its pull request (goto-pr/home/tasks, made up): its own (one of a stack's
+# three) first, then one that only worked with it, then one whose prompt has the number.
+{"until":"repos_bar.0","exists":true}
+{"cmd":"key","keys":"cmd-p","as":"user"}
+{"until":"goto_rows.0"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"shot":"places"}
+{"cmd":"key","keys":"7 6 4 5","as":"user"}
+{"settle":true}
+{"shot":"found"}

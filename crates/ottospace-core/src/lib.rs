@@ -96,6 +96,7 @@ pub mod notice;
 pub mod outline;
 pub mod palette;
 pub mod paths;
+pub mod pr_links;
 pub mod pr_threads;
 pub mod profile_rules;
 pub mod progress;

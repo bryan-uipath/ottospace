@@ -124,6 +124,7 @@ task_evidence {"path":"/Users/me/code/app/target/after.png","kind":"screenshot",
 task_evidence {"kind":"snippet","summary":"the 429 path","text":"if status == 429 {\n    wait(retry_after)\n}"}
 task_evidence {}
 task_handoff {"summary":"Retry fix done; docs left","open":["docs/reference.md"],"verify":["cargo test"]}
+task_link_pr {"pr":"https://github.com/o/r/pull/12"}
 agent_memory {"key":"terse","note":"The user wants terse PR bodies"}
 comment_reply {"comment":12,"text":"Renamed; the test covers it."}
 review_tour {"checkout":"/Users/me/code/app","stops":[{"file":"src/retry.rs","line":42,"title":"The limit counts the last try","text":"`<` became `<=`: a caller that passed one more now tries once too often."}]}
@@ -143,6 +144,9 @@ review_tour {"checkout":"/Users/me/code/app","stops":[{"file":"src/retry.rs","li
   pair. With no arguments it lists yours: `stale` means the code changed since, so verify again.
   Attach before ending a turn that changed what the user sees, or with a question.
 - `task_handoff`: `summary` up to 2000 characters, each list up to 20 items of 500, 8000 in all.
+- `task_link_pr` links your task to a pull request, so the user finds the task by it (⌘P). Those you open
+  with `gh pr create` or `gh stack submit`, and your worktree's branch's, are linked already. Use it for the
+  others you work on: one taken over from another task, a stack's opened elsewhere. One call each.
 - `comment_reply` answers a review comment the user sent you (`[comment 12]` in the message), in its
   thread beside the code: what you did, or your question. Only the user closes one.
 - `review_tour`: the tour of a review the user asked for, of the `checkout` they named. 1 to 12 `stops`, in the order to read them:

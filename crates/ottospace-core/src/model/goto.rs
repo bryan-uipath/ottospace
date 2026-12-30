@@ -72,7 +72,8 @@ impl Model {
             said.push(Said::new(What::Prompt, &format!("{line} {}", task.body.as_deref().unwrap_or_default())));
             let at = [task.created, task.started_at, task.ended_at, task.finished_at].into_iter().flatten().max();
             let (place, state) = (Place::Task(task.id), Some(group));
-            rows.push((PlaceRow { place, name, detail, folder, current: false, state, at, said }, Some(of)));
+            let prs = self.said_prs(task);
+            rows.push((PlaceRow { place, name, detail, folder, current: false, state, at, said, prs }, Some(of)));
         }
         let plain = |place, name, detail, folder, said| PlaceRow {
             place,
@@ -83,6 +84,7 @@ impl Model {
             state: None,
             at: None,
             said,
+            prs: Vec::new(),
         };
         for book in self.workbooks.listed() {
             let of = self.workbooks.space_of(&Owner::Workbook { id: book.id });
