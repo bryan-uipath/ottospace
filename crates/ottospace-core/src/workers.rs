@@ -239,14 +239,69 @@ pub struct Worker {
     pub moves: bool,
     /// It gives a job's work back.
     pub gives: bool,
-    /// Its user gave agents all of it: a task may name no repository (`HOME_ALIAS`).
-    pub full: bool,
+    pub access: AccessMap,
+    /// A runner there may be given `Auto`, or a level of its own.
+    pub levels: bool,
 }
 
 impl Worker {
     /// Up, from an older ottospace: it lacks what Machines and the status bar offer.
     pub fn older(&self) -> bool {
         self.link == Link::Up && !self.limits
+    }
+
+    /// A runner has all of it (`Access::Full`): its task may name no repository (`HOME_ALIAS`).
+    pub fn full(&self) -> bool {
+        self.access.values().any(|a| *a == Access::Full)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_full(&mut self, full: bool) {
+        self.access = AccessMap::from([(RunnerId::Claude, if full { Access::Full } else { Access::Ask })]);
+    }
+
+    /// What `runner` may do there unasked.
+    pub fn access(&self, runner: RunnerId) -> Access {
+        self.access.get(&runner).copied().unwrap_or_default()
+    }
+
+    /// The levels the user may change `runner` to there: never the one it has.
+    pub fn offers(&self, runner: RunnerId) -> Vec<Access> {
+        let auto = self.levels && runner.spec().confined.is_some_and(|c| c.auto.is_some());
+        let had = self.access(runner);
+        Access::ALL.into_iter().filter(|a| *a != had && (*a != Access::Auto || auto)).collect()
+    }
+
+    /// The question over `offers`: what `runner` has now, and what each would mean.
+    pub fn levels_words(&self, runner: RunnerId) -> String {
+        let (who, now) = (runner.spec().display, self.access(runner));
+        let mut words = format!("{who} on {} now: {}.", self.name, now.words());
+        for to in self.offers(runner) {
+            words += match to {
+                Access::Ask => " Ask first: you approve each command and change, in shared folders alone.",
+                Access::Auto => {
+                    " Auto: it runs what it judges safe without asking you, and no folder holds it: it can reach all \
+                     its account can."
+                }
+                Access::Full => {
+                    " Full access: any command, any file and the machine's sign-ins, never asking; a task needs no \
+                     repository. For a machine kept for agents."
+                }
+            };
+        }
+        if now != Access::Ask {
+            words += " Less than now stops its tasks there.";
+        }
+        words
+    }
+
+    /// Its runners and what each may do unasked, for its row: `claude · asks first`. None: not heard from yet.
+    pub fn runners_line(&self) -> Option<String> {
+        if self.runners.is_empty() {
+            return (self.link == Link::Up).then(|| "no agent there: install Claude Code, on its PATH".into());
+        }
+        let each = self.runners.iter().map(|r| format!("{} · {}", r.name(), self.access(*r).words()));
+        Some(each.collect::<Vec<_>>().join(", "))
     }
 
     pub fn state(&self, now: u64) -> State {
@@ -362,6 +417,48 @@ pub fn unique_name(tag: &str, taken: &[&str]) -> String {
     (1..).map(|n| if n == 1 { tag.to_string() } else { format!("{tag}-{n}") }).find(|n| free(n)).unwrap_or_default()
 }
 
+/// What a runner may do on a worker unasked: its user's pick there, a runner at a time. In order, the least first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    /// Each command and change is asked.
+    #[default]
+    Ask,
+    /// The runner's own auto mode: what it judges safe is unasked, and held to no folder.
+    Auto,
+    /// *Full access*: anything its user can, unasked.
+    Full,
+}
+
+impl Access {
+    pub const ALL: [Access; 3] = [Access::Ask, Access::Auto, Access::Full];
+
+    /// As `ottospace-worker access` takes it.
+    pub fn id(self) -> &'static str {
+        match self {
+            Access::Ask => "ask",
+            Access::Auto => "auto",
+            Access::Full => "full",
+        }
+    }
+
+    pub fn named(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.id() == id)
+    }
+
+    /// As a machine's row says it.
+    pub fn words(self) -> &'static str {
+        match self {
+            Access::Ask => "asks first",
+            Access::Auto => "auto",
+            Access::Full => "full access",
+        }
+    }
+}
+
+/// Each runner's access; one not in it asks.
+pub type AccessMap = std::collections::BTreeMap<RunnerId, Access>;
+
 /// What a worker says of itself: at each connection, and its load now and then.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Said {
@@ -376,8 +473,10 @@ pub enum Said {
         moves: bool,
         gives: bool,
         limits: bool,
-        /// Agents there may do anything (*Full access*).
-        full: bool,
+        /// What each runner there may do unasked.
+        access: AccessMap,
+        /// Its user may give a runner a level of its own, `Auto` too: an older worker has only all or nothing.
+        levels: bool,
     },
     Vitals(Vitals),
 }
@@ -545,7 +644,7 @@ pub struct Choice {
 impl Worker {
     /// Whether it shares a folder named `alias`, whatever the case.
     pub fn shares(&self, alias: &str) -> bool {
-        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias)) || (self.full && alias == HOME_ALIAS)
+        self.aliases.iter().any(|a| a.eq_ignore_ascii_case(alias)) || (self.full() && alias == HOME_ALIAS)
     }
 }
 
@@ -563,8 +662,9 @@ pub fn unfit(worker: &Worker, ask: &Ask) -> Option<String> {
     let runner = ask.runner.unwrap_or(RunnerId::DEFAULT);
     match ask.alias {
         _ if unrun(worker, runner).is_some() => unrun(worker, runner),
-        None if worker.full => None,
-        None => Some("needs a repository".into()),
+        // The home folder is given with all of the machine: to a runner that has it.
+        None | Some(HOME_ALIAS) if worker.access(runner) == Access::Full => None,
+        None | Some(HOME_ALIAS) => Some("needs a repository".into()),
         Some(alias) if !worker.shares(alias) => Some(format!("has no {alias}")),
         Some(_) => None,
     }
@@ -659,6 +759,9 @@ pub struct Listed {
     /// A worker whose user gave agents all of it: a task there may name no folder.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub full_access: bool,
+    /// A worker: what each runner there may do unasked (`ask`, `auto`, `full`).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub access: std::collections::BTreeMap<&'static str, Access>,
     /// This Mac: every runner ottospace has, not checked installed; a worker: those it said.
     pub runners: Vec<&'static str>,
     /// Its tasks running: here, an agent; on a worker, a job it has (or may: unanswered).
@@ -733,7 +836,8 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            full: false,
+            access: AccessMap::new(),
+            levels: true,
             limits: false,
             host: None,
         }
@@ -766,6 +870,23 @@ mod tests {
         assert!(own.text.is_some_and(|text| text.starts_with("Use the skill `b`")));
         // Quoted on Windows, each of these takes two.
         assert_eq!(tell(Some(&"\"".repeat(MAX_TOLD / 2 + 1)), Vec::new()).text, None);
+    }
+
+    #[test]
+    fn a_workers_row_says_its_runners_and_what_they_may_do() {
+        let mut w = worker(1, "atlas", Os::Linux);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · asks first"));
+        w.access.insert(RunnerId::Claude, Access::Auto);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · auto"));
+        w.access.insert(RunnerId::Claude, Access::Full);
+        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
+        // Its last word stands while it is away; none said yet, nothing is claimed.
+        w.link = Link::Lost { since: 0 };
+        assert_eq!(w.runners_line().as_deref(), Some("claude · full access"));
+        w.runners.clear();
+        assert_eq!(w.runners_line(), None);
+        w.link = Link::Up;
+        assert!(w.runners_line().is_some_and(|line| line.contains("install Claude Code")));
     }
 
     #[test]

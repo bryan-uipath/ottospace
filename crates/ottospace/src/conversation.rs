@@ -2277,6 +2277,8 @@ impl Workspace {
             _ if chat.transcript.preview => ("Add to its task…", "↵ starts it with this, after its task"),
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
+            // As many tasks run as may: its turn comes by priority.
+            _ if self.model.reply_waits(subject) => ("Message", "↵ waits for room · ⌘↵ sends now"),
             // Sending resumes the session.
             _ if !chat.transcript.live && self.model.draft_open(&chat.subject) => ("Resume…", ""),
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
@@ -2295,6 +2297,9 @@ impl Workspace {
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
         let suggestion = subject.task().and_then(|id| self.model.suggestion(id));
         match suggestion {
+            Some(summary::Suggestion::Reply(text)) if self.model.reply_waits(subject) => {
+                (text.to_string().into(), "⇥ takes the suggestion · ↵ waits for room · ⌘↵ sends now", true)
+            }
             Some(summary::Suggestion::Reply(text)) => (text.to_string().into(), "⇥ takes the suggestion", true),
             Some(summary::Suggestion::Choices(..)) if hint.is_empty() => {
                 (placeholder.into(), "⌥1–3 take a choice", false)
@@ -2420,6 +2425,8 @@ impl Workspace {
                     // Images pasted for the message being written: how many, never their names.
                     "images": chat.images.len(),
                     "held": chat.held,
+                    // Its queue waits for room (`max_running_tasks`).
+                    "lined": chat.lined,
                     // The user's editor has its draft (⌃G).
                     "editing": self.model.edits(&subject),
                     "deny": chat.deny,

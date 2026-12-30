@@ -25,6 +25,7 @@ use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
+use ottospace_core::workers::Access;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::look::rgb;
@@ -595,19 +596,27 @@ impl Workspace {
                 })
             }
             ("host-cancel" | "host-keep" | "machine-keep" | "tree-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
+            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone", _) => {
                 let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
                         "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
                         "host-clone" => Action::HostClone { host },
-                        // The question its row shows.
-                        "host-access" => Action::HostDo { ask: self.model.hosts.asked.clone()? },
                         "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
                         _ => Action::HostDo { ask: Ask::Connect(host) },
                     })
                 })
+            }
+            // The level a button of the row's question names.
+            ("host-access-ask" | "host-access-auto" | "host-access-full", _) => {
+                let to = kind.strip_prefix("host-access-").and_then(Access::named);
+                match (to, self.model.hosts.asked.clone()) {
+                    (Some(to), Some(Ask::Levels(host, runner))) => {
+                        Some(Action::HostDo { ask: Ask::Access(host, runner, to) })
+                    }
+                    _ => None,
+                }
             }
             ("host-unclone", _) => {
                 let hosts = &self.model.hosts;
@@ -650,14 +659,10 @@ impl Workspace {
                 self.routines_pause(window, cx);
                 None
             }
-            ("bar", "add") => {
+            ("bar" | "routines-empty" | "applets-empty", "add") => {
                 if let Some(section) = self.model.sidebar() {
                     self.bar_add(section, window, cx);
                 }
-                None
-            }
-            ("routines-empty", "add") => {
-                self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
             }
             ("projects-empty", what) => {

@@ -7,9 +7,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::{Action, Effect, Kind, Model, Origin, STALE_PASS};
-use crate::agent_mode::Level;
+use crate::agent_mode::{self, AppUse, Level};
 use crate::ax::Frame;
-use crate::tasks::Caller;
+use crate::features::Feature;
+use crate::tasks::{Caller, TaskId};
 
 /// Why a client may not say what the desktop's windows are.
 pub const SHELLS_ALONE: &str = "only Taloplex reads the desktop's windows";
@@ -35,6 +36,14 @@ pub const NOTHING_TO_UNDO: &str = "nothing to undo: no arrangement, or the user 
 pub const NO_WINDOWS: &str = "name one window or more";
 /// Why `app_open` is refused: an app's name or bundle id is no path or flag.
 pub const BAD_APP: &str = "give an app's name or bundle id: not empty, no `/`, no leading `-`";
+
+/// Why `window_read` is refused: the user cannot see the window (`in_view`).
+pub const NOT_IN_VIEW: &str = "that window is not in view: it is covered, minimized, on another Space, or the screen is locked. Ask the user to bring it up";
+/// Why `window_read` with no task's pass is refused.
+pub const NO_PASS: &str =
+    "only a task's agent reads a window: run it from the agent Taloplex started for the task (its pass)";
+/// How much of a window must show for the user to have it in view: half.
+const IN_VIEW: f64 = 0.5;
 
 /// How many arrangements Undo goes back over.
 const UNDO_DEPTH: usize = 20;
@@ -123,6 +132,54 @@ pub struct Desktop {
     pending: Vec<Pending>,
     /// The apps' menu's list as it opened: a window that comes meanwhile never shifts a row.
     pub(crate) listed: Vec<(String, String)>,
+    /// When each window was last read for a task (`window_read`).
+    pub(crate) read: BTreeMap<u32, u64>,
+}
+
+/// Where a window is now, as the window server lists it: its frame, and those of the windows in
+/// front of it (ottospace's own too).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Seen {
+    pub frame: Frame,
+    pub over: Vec<Frame>,
+}
+
+/// How far a task's use of a desktop window is.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UseStep {
+    /// Let through: its time counts for the limit. No row yet.
+    Started,
+    Served,
+    /// As it started or as it ended: why.
+    Refused(String),
+}
+
+/// Whether half or more of a window shows on `displays`, under the windows over it.
+fn in_view(seen: &Seen, displays: &[Frame]) -> bool {
+    let whole = seen.frame;
+    if whole.w <= 0. || whole.h <= 0. {
+        return false;
+    }
+    // The window cut in cells by every edge over it: each cell is wholly covered or not.
+    let cuts = |from: f64, to: f64, edges: fn(&Frame) -> [f64; 2]| {
+        let mut cuts: Vec<f64> = seen.over.iter().chain(displays).flat_map(edges).chain([from, to]).collect();
+        cuts.retain(|at| (from..=to).contains(at));
+        cuts.sort_by(f64::total_cmp);
+        cuts
+    };
+    let xs = cuts(whole.x, whole.x + whole.w, |f| [f.x, f.x + f.w]);
+    let ys = cuts(whole.y, whole.y + whole.h, |f| [f.y, f.y + f.h]);
+    let mut shown = 0.;
+    for x in xs.windows(2) {
+        for y in ys.windows(2) {
+            let (cx, cy) = ((x[0] + x[1]) / 2., (y[0] + y[1]) / 2.);
+            let on = |f: &Frame| cx > f.x && cx < f.x + f.w && cy > f.y && cy < f.y + f.h;
+            if displays.iter().any(on) && !seen.over.iter().any(on) {
+                shown += (x[1] - x[0]) * (y[1] - y[0]);
+            }
+        }
+    }
+    shown >= whole.w * whole.h * IN_VIEW
 }
 
 /// An arrangement's windows as they were, and whether the user made it.
@@ -190,6 +247,7 @@ impl Default for Desktop {
             undo: Vec::new(),
             pending: Vec::new(),
             listed: Vec::new(),
+            read: BTreeMap::new(),
         }
     }
 }
@@ -276,6 +334,7 @@ pub(super) fn acts_on(action: &Action) -> bool {
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
             | Action::LayoutUndo
+            | Action::WindowUsed { .. }
     )
 }
 
@@ -318,6 +377,61 @@ impl Model {
         Ok(self.desktop.windows.iter().filter(|w| !self.holds(w.id)).map(view).collect())
     }
 
+    /// The task that may read desktop window `id` now, else why not: its app at See or more, and the
+    /// window in view. `seen`: where it is (none: not on screen).
+    pub fn window_may(&self, caller: Caller, id: u32, seen: Option<&Seen>) -> Result<TaskId, String> {
+        let task = match caller {
+            Caller::Anyone => return Err(NO_PASS.into()),
+            Caller::Unknown => return Err(STALE_PASS.into()),
+            Caller::Task(task) => task,
+        };
+        if !self.features.on(Feature::DesktopApps) {
+            return Err(Feature::DesktopApps.off().into());
+        }
+        if let Some(pane) = self.pane_holding(id) {
+            return Err(format!("pane {pane} holds that window: app_read it"));
+        }
+        let Some(window) = self.desktop.windows.iter().find(|w| w.id == id) else { return Err(NO_WINDOW.into()) };
+        if self.desktop_level(&window.app) < Level::See {
+            let name = crate::capture::plain(&window.name, 60);
+            return Err(format!(
+                "{name} is Off for agents: ask the user to choose See for it (the robot in the status bar)"
+            ));
+        }
+        let displays: Vec<Frame> = self.displays.iter().map(|d| d.frame).collect();
+        // Under the Curtain the user sees no window.
+        if self.curtain.is_some() || !seen.is_some_and(|seen| in_view(seen, &displays)) {
+            return Err(NOT_IN_VIEW.into());
+        }
+        Ok(task)
+    }
+
+    /// As `window_may`, for a new read at `now`: one a second a window.
+    pub fn window_turn(&self, caller: Caller, id: u32, seen: Option<&Seen>, now: u64) -> Result<TaskId, String> {
+        let task = self.window_may(caller, id, seen)?;
+        let last = self.desktop.read.get(&id).and_then(|at| now.checked_sub(*at));
+        if last.is_some_and(|since| since < AppUse::Read.every_ms()) {
+            return Err(format!("window {id} was read less than a second ago: try again in a moment"));
+        }
+        Ok(task)
+    }
+
+    /// A task's read of a desktop window: its start is stamped, its end a row in the conversation.
+    fn window_used(&mut self, task: TaskId, window: u32, what: AppUse, step: UseStep, at: u64) {
+        let refused = match step {
+            UseStep::Started => {
+                self.desktop.read.retain(|_, last| at.saturating_sub(*last) < what.every_ms());
+                self.desktop.read.insert(window, at);
+                return;
+            }
+            UseStep::Served => None,
+            UseStep::Refused(why) => Some(why),
+        };
+        let name = self.desktop.windows.iter().find(|w| w.id == window).map(|w| crate::capture::plain(&w.name, 60));
+        let app = name.filter(|name| !name.is_empty()).unwrap_or_else(|| agent_mode::NO_NAME.into());
+        self.use_told(task, (app, agent_mode::NO_PANE), what, refused, at);
+    }
+
     /// The displays, numbered as `window_place` takes them.
     pub fn displays_view(&self) -> Vec<DisplayView> {
         let main = self.main_display();
@@ -352,7 +466,7 @@ impl Model {
     /// Why `origin` may not send `action`, a desktop one. The user's own may always.
     pub(super) fn desktop_refusal(&self, action: &Action, origin: Origin) -> Option<&'static str> {
         let moved: Vec<u32> = match action {
-            Action::DesktopWindows { .. } => {
+            Action::DesktopWindows { .. } | Action::WindowUsed { .. } => {
                 return (origin == Origin::Socket).then_some(SHELLS_ALONE);
             }
             Action::DesktopGrant { .. } => return (origin != Origin::User).then_some(USERS_ALONE),
@@ -411,6 +525,10 @@ impl Model {
                 self.desktop.windows = windows;
                 self.side_rail_fronted(was);
                 self.place_pending(effects);
+            }
+            // The shell's own news, never the user's hand.
+            Action::WindowUsed { task, window, what, step, at } if !by_user => {
+                self.window_used(task, window, what, step, at);
             }
             // Its level already: nothing written.
             Action::DesktopGrant { app, level } if self.desktop_level(&app) == level => {}
@@ -776,6 +894,81 @@ mod tests {
         assert_eq!(m.desktop().windows().len(), 1);
         let displays = m.displays_view();
         assert_eq!(displays.iter().map(|d| (d.index, d.main)).collect::<Vec<_>>(), [(0, true), (1, false)]);
+    }
+
+    /// A window is read for a task alone, its app at See, while half or more of it shows.
+    #[test]
+    fn a_task_reads_a_granted_window_only_while_it_is_in_view() {
+        let mut m = model();
+        let (task, slack) = (Caller::Task(1), "com.example.slack".to_string());
+        // Slack's window, as `model` puts it: 600 by 400 from (0, 100).
+        let whole = Frame::new(0., 100., 600., 400.);
+        let seen = |over: &[Frame]| Some(Seen { frame: whole, over: over.to_vec() });
+        let may = |m: &Model, caller, over: &[Frame]| m.window_may(caller, 1, seen(over).as_ref());
+        assert!(may(&m, task, &[]).is_err_and(|why| why.contains("Slack is Off") && !why.contains("Slack window")));
+        m.update(Action::DesktopGrant { app: slack, level: Level::See }.sent_by(Origin::User));
+        assert_eq!(may(&m, task, &[]), Ok(1));
+        assert_eq!(may(&m, Caller::Anyone, &[]), Err(NO_PASS.into()));
+        assert_eq!(may(&m, Caller::Unknown, &[]), Err(STALE_PASS.into()));
+        assert_eq!(m.window_may(task, 9, seen(&[]).as_ref()), Err(NO_WINDOW.into()));
+        // Not on screen; mostly covered, by one window or two that overlap; a third covered is in view.
+        let hidden = Err(NOT_IN_VIEW.to_string());
+        assert_eq!(m.window_may(task, 1, None), hidden);
+        assert_eq!(may(&m, task, &[Frame::new(-10., 0., 2000., 2000.)]), hidden);
+        assert_eq!(may(&m, task, &[Frame::new(0., 0., 200., 900.), Frame::new(100., 0., 250., 900.)]), hidden);
+        assert_eq!(may(&m, task, &[Frame::new(0., 0., 200., 900.), Frame::new(0., 0., 200., 900.)]), Ok(1));
+        // Mostly off every display.
+        let off = Seen { frame: Frame::new(-400., 100., 600., 400.), over: Vec::new() };
+        assert_eq!(m.window_may(task, 1, Some(&off)), hidden);
+        // Under the Curtain: none.
+        m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
+        assert!(m.curtain.is_some());
+        assert_eq!(may(&m, task, &[]), hidden);
+        m.curtain = None;
+        // Its flag off: no window at all.
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopApps, false) });
+        assert_eq!(may(&m, task, &[]), Err(Feature::DesktopApps.off().into()));
+        m.update(Action::SetFeatures { features: m.features.clone().with(Feature::DesktopApps, true) });
+        // A window a pane took is read there.
+        let kind = Kind::App { window: 1, title: String::new(), bundle: None, name: "Slack".into() };
+        m.update(Action::Open { kind, axis: crate::layout::Axis::Right, beside: None });
+        assert!(may(&m, task, &[]).is_err_and(|why| why.contains("app_read")));
+    }
+
+    /// Each read is a row in the task's conversation, as it ended, and one a second a window; one refused at its start counts for none.
+    #[test]
+    fn a_window_read_is_told_in_the_conversation_and_paced() {
+        let mut m = model();
+        m.update(Action::OpenCompose { text: "check slack".into() });
+        m.update(Action::ComposeEnter);
+        let task = m.tasks.list[0].id;
+        m.chats.push(crate::model::chat::Chat::new(crate::talk::Subject::Task(task)));
+        m.update(Action::DesktopGrant { app: "com.example.slack".into(), level: Level::See }.sent_by(Origin::User));
+        let seen = Seen { frame: Frame::new(0., 100., 600., 400.), over: Vec::new() };
+        let turn = |m: &Model, now| m.window_turn(Caller::Task(task), 1, Some(&seen), now);
+        let used = |step, at| Action::WindowUsed { task, window: 1, what: AppUse::Read, step, at };
+        let covered = || UseStep::Refused("covered".into());
+        assert_eq!(m.refusal(&used(UseStep::Started, 5_000), Origin::Socket), Some(SHELLS_ALONE));
+        m.update(used(covered(), 5_000).sent_by(Origin::System));
+        assert_eq!(turn(&m, 5_000), Ok(task));
+        m.update(used(UseStep::Started, 5_000).sent_by(Origin::System));
+        // Off the list for a moment (minimized): its limit stands.
+        let windows = m.desktop.windows.clone();
+        m.update(Action::DesktopWindows { windows: Vec::new() }.sent_by(Origin::System));
+        m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));
+        assert!(turn(&m, 5_500).is_err_and(|why| why.contains("less than a second")));
+        m.update(used(UseStep::Served, 5_600).sent_by(Origin::System));
+        assert_eq!(turn(&m, 6_000), Ok(task));
+        let chat = m.chat(&crate::talk::Subject::Task(task)).expect("its conversation");
+        let told: Vec<_> = (chat.transcript.items())
+            .filter_map(|item| match &item.entry {
+                crate::transcript::Entry::Notice(crate::transcript::Notice::AppUsed { app, pane, refused, .. }) => {
+                    Some((app.as_str(), *pane, refused.as_deref()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, [("Slack", agent_mode::NO_PANE, Some("covered")), ("Slack", agent_mode::NO_PANE, None)]);
     }
 
     #[test]

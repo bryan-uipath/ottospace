@@ -162,7 +162,7 @@ Sealed on the worker, edited only there; `Policy::decide` refuses every policy a
 | `network` for the agent's children | on |
 | `bypass`, per folder | off |
 | `offline_limit` | 1 h |
-| `full`: *Full access*, the home folder as `~` and everything unasked | off; `access full` there, or the user's menu over SSH |
+| `access`, per runner: ask / auto / full; `full` is the home folder as `~`, there while a runner has full | ask; `access <level> [<runner>]` there, or the user's menu over SSH |
 
 **Variables** (`ottospace-worker variables set | remove`, its user's alone): `.env` text on stdin, given to every job
 in its environment, a resumed one too. Kept as the static key is (Keychain, `systemd-creds --user`, DPAPI), never in an argument,
@@ -170,11 +170,18 @@ the journal, a log or a message to a main; a listing says names alone. The agent
 its conversation is on the Mac. Refused by name: what the worker or its runner is held by (`PATH`, `LD_*`, `CLAUDE_*`, a sign-in's).
 Not readable: the job does not start and says why, never without them.
 
-**Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
-is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
-a command reaches any: its key and journal are the agents' to read. A main still cannot give it over the link: the Mac's
-menu runs `ottospace-worker access full` over the provider's SSH, as its user. The greeting says it (`Hello.full`), so an
-older Mac sends no task to the home folder. Taken back, every job running there is stopped. Not with the shell off.
+**A runner's level** (`Policy::level`) is its default for every job; the levels share one account, so one runner's full
+access reaches another's sign-in. `Hello.access` says them. Lower than it was, that runner's jobs running there are stopped.
+Neither auto nor full with the shell off.
+
+- **Auto** starts the runner in its own auto mode (`Confined.auto`), without the rules that ask of each command. What it
+  still asks is decided as ever; what it approves itself never reaches `Policy::decide`, so no path check holds it
+  (probed 2026-12-29: `touch ../x` ran unasked). The user's words say so.
+- **Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
+  is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
+  a command reaches any: its key and journal are the agents' to read. `Hello.full` says it to an older Mac.
+
+A main still cannot give either over the link: the Mac's menu runs `ottospace-worker access` over the provider's SSH, as its user.
 
 **Nothing confines a granted shell to the folders yet.** What holds: the path checks on each file
 request (inside the job's folder, never the worker's own files or runner settings), the CLI's

@@ -637,7 +637,8 @@ impl Gen<'_> {
                 moves,
                 gives: self.rng.coin(),
                 limits: self.rng.coin(),
-                full: self.rng.coin(),
+                access: [(RunnerId::Claude, self.rng.pick(&crate::workers::Access::ALL))].into(),
+                levels: self.rng.coin(),
             }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
@@ -675,7 +676,8 @@ impl Gen<'_> {
             6 => Ask::Editor(self.host_id()),
             0 => Ask::Connect(self.host_id()),
             5 => Ask::Tree(self.worker_id(), "app".into(), self.rng.pick(&["one", "two"]).into()),
-            4 => Ask::Access(self.host_id(), self.rng.coin()),
+            4 if self.rng.coin() => Ask::Levels(self.host_id(), RunnerId::Claude),
+            4 => Ask::Access(self.host_id(), RunnerId::Claude, self.rng.pick(&crate::workers::Access::ALL)),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
             2 => Ask::Remove(self.worker_id()),
             _ => Ask::Delete(self.host_id()),
@@ -722,15 +724,27 @@ impl Gen<'_> {
             host: self.rng.coin().then(|| self.host_id()),
             moves: false,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, gives, limits, full } =
-            self.said()
+        if let WorkerSays::Hello {
+            os,
+            arch,
+            runners,
+            aliases,
+            policy_rev,
+            offline_limit,
+            moves,
+            gives,
+            limits,
+            access,
+            levels,
+        } = self.said()
         {
             worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
-            (worker.gives, worker.limits, worker.full) = (gives, limits, full);
+            (worker.gives, worker.limits, worker.access, worker.levels) = (gives, limits, access, levels);
         }
         worker
     }
@@ -1963,7 +1977,10 @@ const MAKERS: &[Make] = &[
             about: Default::default(),
         };
         let start = if g.rng.coin() { Start::Words { words: g.text() } } else { Start::File { path: g.text() } };
-        Action::AppletMade { app, start }
+        let mut make = crate::applets::Make::from(start);
+        make.name = g.rng.coin().then(|| g.text());
+        make.repo = g.rng.coin().then(|| ("/code/app".into(), "canvas".into()));
+        Action::AppletMade { app: g.rng.coin().then_some(app), make }
     },
     |g| {
         let (dir, page, data) = ("/a".into(), "/a/index.html".into(), "/d".into());
@@ -3886,6 +3903,17 @@ const MAKERS: &[Make] = &[
             crate::agent_mode::Level::See,
             crate::agent_mode::Level::Act,
         ]),
+    },
+    |g| Action::WindowUsed {
+        task: g.task(),
+        window: g.window_id(),
+        what: AppUse::Read,
+        step: g.rng.pick(&[
+            crate::model::desktop::UseStep::Started,
+            crate::model::desktop::UseStep::Served,
+            crate::model::desktop::UseStep::Refused("covered".into()),
+        ]),
+        at: g.time(),
     },
     |g| Action::WindowPlace {
         window: g.window_id(),
@@ -6298,6 +6326,16 @@ fn check(m: &Model) -> Result<(), String> {
         );
         ensure!(queue.iter().all(|q| q.draft != Some(draft.id) || q.text == draft.message()), "its words changed");
     }
+    // A reply waits in line only while there is one, for an open task: under Later, never what ⌘J opens.
+    for chat in m.chats.iter().filter(|chat| chat.lined) {
+        let open = chat.subject.task().and_then(|id| m.tasks.live(id)).is_some_and(|t| t.undone());
+        ensure!(
+            open && !chat.held && !m.queue_of(&chat.subject).is_empty(),
+            "{:?} is in line for nothing",
+            chat.subject
+        );
+    }
+    ensure!(m.next_task().is_none_or(|id| !m.replies().contains(&id)), "⌘J opens a task whose reply waits");
     // A queued message is never empty, and a queue stays small enough for its task's file.
     for task in &m.tasks.list {
         ensure!(task.queued.iter().all(|q| !q.text.trim().is_empty()), "an empty message queued in task {}", task.id);
@@ -6466,8 +6504,8 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
         }
         Some(MarkInput::Applet { text }) => {
-            ensure!(m.sidebar() == Some(Section::Apps), "a new app is typed, its section closed");
-            ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a new app's words are too long");
+            ensure!(m.compose_modal() && m.compose_applet.is_some(), "a new app is named, its box closed");
+            ensure!(text.text().chars().count() <= crate::applets::MAX_NAME, "a new app's name is too long");
         }
         Some(MarkInput::Jump) | None => {}
     }
@@ -8434,6 +8472,7 @@ impl Run {
         let moves = matches!(
             action,
             Action::AgentEvents { .. }
+                | Action::WindowUsed { .. }
                 | Action::AppUsed { .. }
                 | Action::TalkSend
                 | Action::TalkSendNow
@@ -9246,9 +9285,9 @@ impl Run {
             let commenting = starts && matches!(m.mark_input, Some(MarkInput::Comment { .. }));
             // A change being typed goes with its Design (`settle_design`).
             let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
-            // A new app's words go with their section.
-            let gone =
-                gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && m.sidebar() != Some(Section::Apps);
+            // A new app's name goes with its box.
+            let boxed = m.compose_modal() && m.compose_applet.is_some();
+            let gone = gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && !boxed;
             // An app just made opens in Design, its line typed in: after the user's wait their own step ended,
             // else only over another Design's line with no words (seed 16500).
             // And the user's comment on an app's pane.
@@ -10453,8 +10492,11 @@ impl Run {
                     let resumed = origin == Origin::System
                         && matches!(effect, Effect::AgentSend { text, .. } if text == "continue")
                         && matches!(action, Action::Tick { now } if chats_before.iter().any(|c| c.subject == *task && c.resume_at.is_some_and(|at| at <= now)));
+                    // Or their reply that waited in line: room came, or their Start now.
+                    let lined = chats_before.iter().any(|c| c.subject == *task && c.lined)
+                        && (user || origin == Origin::System && matches!(action, Action::Tick { .. }));
                     ensure!(
-                        (user && (shown || decided) || device || held || resumed) && m.agent_runs(task),
+                        (user && (shown || decided) || device || held || resumed || lined) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
                     );
                 }
@@ -12058,6 +12100,7 @@ fn code(sent: &Envelope) -> String {
         ("looks", "crate::dispatch"),
         ("app", "crate::applets"),
         ("about", "crate::applets"),
+        ("make", "crate::applets"),
         ("start", "crate::applets::Start"),
         ("end", "RendererEnd"),
         ("design", "crate::model::design::DesignAct"),
@@ -12333,8 +12376,19 @@ fn code(sent: &Envelope) -> String {
         };
         let token: String = text[at..end].iter().collect();
         let is_field = text.get(end) == Some(&':');
+        // A worker's levels: a map, `{Claude: Auto}`.
+        let in_access = outer.last() == Some(&Some("access".into()));
         match c {
             '"' => out += &format!("{token}.into()"),
+            '{' if field.as_deref() == Some("access") => {
+                out.push('[');
+                outer.push(field.clone());
+            }
+            '}' if in_access => {
+                field = outer.pop().flatten();
+                out += "].into()";
+            }
+            ':' if in_access => out.push(','),
             '[' | '{' | '(' => {
                 let sizes = matches!(
                     field.as_deref(),
@@ -12346,6 +12400,15 @@ fn code(sent: &Envelope) -> String {
             ']' | '}' | ')' => {
                 field = outer.pop().flatten();
                 out.push(c);
+            }
+            _ if in_access && is_field => out += &format!("(RunnerId::{token}"),
+            _ if in_access && c.is_uppercase() => out += &format!("crate::workers::Access::{token})"),
+            // A runner and its level, inside `ask`.
+            _ if field.as_deref() == Some("ask") && matches!(token.as_str(), "Claude" | "Codex") => {
+                out += &format!("RunnerId::{token}")
+            }
+            _ if field.as_deref() == Some("ask") && matches!(token.as_str(), "Ask" | "Auto" | "Full") => {
+                out += &format!("crate::workers::Access::{token}")
             }
             _ if is_field => {
                 out += &token;
@@ -12739,6 +12802,18 @@ fn every_action_can_be_written_as_code() {
         code(&open.sent_by(Origin::User)),
         "Action::OpenPicker { axis: Axis::Down, new_tab: true, items: vec![PickItem::App { name: \"a\\\"b\".into() }, \
          PickItem::Terminal] }.sent_by(Origin::User)"
+    );
+    let levels = Action::HostAsk {
+        ask: Some(crate::hosts::Ask::Access(
+            crate::hosts::HostId { provider: "lab".into(), id: "a".into() },
+            RunnerId::Claude,
+            crate::workers::Access::Ask,
+        )),
+    };
+    assert_eq!(
+        code(&levels.sent_by(Origin::User)),
+        "Action::HostAsk { ask: Some(crate::hosts::Ask::Access(HostId { provider: \"lab\".into(), \
+         id: \"a\".into() }, RunnerId::Claude, crate::workers::Access::Ask)) }.sent_by(Origin::User)"
     );
     // A file's stamp and an input's range are arrays, not lists.
     let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None };
@@ -13340,7 +13415,7 @@ fn a_design_that_cannot_open_says_why() {
     let shut = crate::model::design::DesignNews::Shut { why: "no room".into() };
     replay(&[
         Action::SetApplets { on: true, listed: vec![app("one")] }.sent_by(Origin::System),
-        Action::AppletMade { app: app("two"), start }.sent_by(Origin::System),
+        Action::AppletMade { app: Some(app("two")), make: start.into() }.sent_by(Origin::System),
         Action::DesignSaid { id: 1, news: shut }.sent_by(Origin::System),
     ])
     .unwrap();
@@ -13355,7 +13430,7 @@ fn an_app_made_ends_a_marks_wait_and_types_in_design() {
     replay(&[
         Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::User),
         Action::MarkPrefix.sent_by(Origin::User),
-        Action::AppletMade { app, start }.sent_by(Origin::User),
+        Action::AppletMade { app: Some(app), make: start.into() }.sent_by(Origin::User),
     ])
     .unwrap();
 }
@@ -13384,7 +13459,7 @@ fn an_app_made_shows_the_tab_that_has_it() {
         Action::SetApplets { on: true, listed: vec![app()] }.sent_by(Origin::System),
         Action::PageOpen { page: crate::model::web::Page::App { id: "wheel".into() } }.sent_by(Origin::User),
         added.sent_by(Origin::System),
-        Action::AppletMade { app: app(), start }.sent_by(Origin::System),
+        Action::AppletMade { app: Some(app()), make: start.into() }.sent_by(Origin::System),
     ])
     .unwrap();
 }
@@ -13680,7 +13755,8 @@ fn a_recovered_notes_close_asks_about_its_text() {
 fn an_app_made_behind_another_says_where_it_waits() {
     let made = |id: &str| {
         let app = crate::applets::App { id: id.into(), name: id.into(), why: None, about: Default::default() };
-        Action::AppletMade { app, start: crate::applets::Start::Words { words: id.into() } }.sent_by(Origin::System)
+        Action::AppletMade { app: Some(app), make: crate::applets::Start::Words { words: id.into() }.into() }
+            .sent_by(Origin::System)
     };
     let on = Action::SetApplets { on: true, listed: vec![] }.sent_by(Origin::System);
     replay(&[on, made("wheel"), made("notes")]).unwrap();

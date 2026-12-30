@@ -3530,7 +3530,7 @@ impl Workspace {
                 Effect::WebLoad { pane, url } => self.web.load(*pane, url),
                 Effect::WebGo { pane, step, user } => self.web.go(*pane, *step, *user),
                 Effect::PageReload { pane } => self.page_reload(*pane),
-                Effect::AppletMake { start } => self.applet_make(start.clone(), window, cx),
+                Effect::AppletMake { make } => self.applet_make(make.clone(), window, cx),
                 Effect::Design { id, job } => self.design_job(*id, job, window, cx),
                 Effect::WorkerPairConfirm => self.pair_confirm(window, cx),
                 Effect::WorkerPairCancel => self.pair_cancel(),
@@ -3541,9 +3541,9 @@ impl Workspace {
                 }
                 Effect::HostDelete { host, by } => self.workers.hosts.act(Ask::Delete(host.clone()), by.clone()),
                 Effect::HostEditor { host, by } => self.workers.hosts.act(Ask::Editor(host.clone()), by.clone()),
-                Effect::HostAccess { host, full } => {
+                Effect::HostAccess { host, runner, access } => {
                     if let Some(provider) = self.model.workers_reach.providers.get(&host.provider) {
-                        self.workers.hosts.access(host.clone(), *full, provider.clone());
+                        self.workers.hosts.access((host.clone(), *runner, *access), provider.clone());
                     }
                 }
                 Effect::HostVars { host, ask, does } => self.host_vars((host.clone(), *ask), does.clone(), window, cx),
@@ -5122,6 +5122,11 @@ impl Workspace {
                 }
                 Request::Displays => {
                     let _ = reply.send(self.displays_reply(window, cx));
+                    continue;
+                }
+                Request::WindowRead { window: id, depth, nodes, query } => {
+                    let pick = Pick { root: None, query };
+                    self.serve_window_read(id, pass, ((depth, nodes), pick), reply, window, cx);
                     continue;
                 }
                 Request::WindowPlace { window: id, display, region, rect } => {
@@ -6756,6 +6761,8 @@ impl Workspace {
             // The box's line is a new routine's (the Routines section's +).
             "compose_routine": self.model.compose_routine,
             "compose_agent": self.model.compose_agent,
+            // Whether, never the name typed.
+            "compose_applet": self.model.compose_applet.is_some(),
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
             "quick_pills": self.model.quick_pills().map(|pills| pills.iter().map(|pill| pill.kind()).collect::<Vec<_>>()),
@@ -7005,6 +7012,7 @@ impl Workspace {
                     "compose-start",
                     "compose-there",
                     "compose-call",
+                    "picker:=",
                     "picker:#",
                     "picker:>",
                     "picker:%",
@@ -9511,6 +9519,21 @@ impl Workspace {
                 cx.listener(|this, _, window, cx| drop(this.dispatch(Action::WorktreesDelete, this.input, window, cx))),
             );
         (n > 0).then_some(button)
+    }
+
+    /// A section with nothing in it yet: one row, its header's + by another name, `mark` its sneak id.
+    pub(crate) fn empty_add(
+        &self,
+        section: Section,
+        label: &'static str,
+        mark: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let row = sidebar_row("section-empty", false).text_color(rgb(theme::MUTED));
+        row.child(div().flex_none().child("+"))
+            .child(div().flex_1().child(label))
+            .child(self.controls.mark(mark))
+            .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
     }
 
     /// The header's +: a new task in Tasks, a repository to list in Repos, a menu in Projects.
@@ -12536,9 +12559,7 @@ impl Workspace {
                     MarkInput::Rename { .. }
                     | MarkInput::Workbook { .. }
                     | MarkInput::Tab { .. }
-                    | MarkInput::Task { .. }
-                    // Its dialog's button says its key.
-                    | MarkInput::Applet { .. },
+                    | MarkInput::Task { .. },
                 ) => ("", ""),
                 Some(MarkInput::SetKey { .. }) => ("LETTER", "a letter for the mark · ⌫ for none · esc cancels"),
                 Some(MarkInput::Worktree { .. }) => ("", "↵ add · esc cancels"),
@@ -12546,6 +12567,7 @@ impl Workspace {
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
+                Some(MarkInput::Applet { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")
@@ -14080,8 +14102,6 @@ impl Render for Workspace {
                     .map(ax_debug::Overlay::render),
             )
             .children(self.render_inspector_outline())
-            // Under the toast: why a file made no app is read, and dismissed, with the dialog open.
-            .children(self.render_new_app(cx))
             // The toast, over the panes at the bottom right, clear of the overlays: it takes no room.
             // A live app's window is above it.
             .children(self.render_toast(toast_right, centre - toast_right - toast_left, cx))

@@ -96,7 +96,11 @@ impl Model {
             Action::HostDo { ask: ask @ HostAsk::Editor(_) } if self.host_may(&ask) => self.host_do(ask, effects),
             // Only what the confirm on show says.
             Action::HostDo { ask } => {
-                if self.hosts.asked.as_ref() == Some(&ask) && self.host_may(&ask) {
+                let asked = match &ask {
+                    HostAsk::Access(host, runner, _) => HostAsk::Levels(host.clone(), *runner),
+                    ask => ask.clone(),
+                };
+                if self.hosts.asked.as_ref() == Some(&asked) && self.host_may(&ask) {
                     self.hosts.asked = None;
                     self.host_do(ask, effects);
                 }
@@ -112,7 +116,7 @@ impl Model {
                         self.hosts.ended = Some(result);
                         (host.provider, true)
                     }
-                    HostAsk::Access(host, _) if self.hosts.granting.take_if(|at| *at == host).is_some() => {
+                    HostAsk::Access(host, ..) if self.hosts.granting.take_if(|at| *at == host).is_some() => {
                         // Its new greeting says what it allows now.
                         self.hosts.failed = result.err().map(|why| (host, format!("Access not changed: {why}")));
                         return;
@@ -302,9 +306,11 @@ impl Model {
                         moves,
                         gives,
                         limits,
-                        full,
+                        access,
+                        levels,
                     } => {
-                        w.full = full;
+                        (w.access, w.levels) = (access, levels);
+                        let full = w.full();
                         w.folders = aliases.len();
                         let aliases = aliases
                             .into_iter()
@@ -406,7 +412,8 @@ impl Model {
             self.tasks.set_alias(task, None);
         }
         let Some(t) = self.tasks.get(task).filter(|t| t.machine.is_some() && t.alias.is_none()) else { return };
-        let full = self.workers.iter().any(|w| Some(w.id) == t.machine && w.full);
+        let agent = t.agent.as_deref().or(t.persona.as_deref());
+        let full = self.workers.iter().any(|w| Some(w.id) == t.machine && self.gives_home(w, agent));
         let name = t.repo.as_deref().and_then(|path| self.repo_name(path));
         let alias = name.map(|name| self.repo_of(&name).map_or(name.clone(), str::to_string));
         // Never for one that names a folder not found.
@@ -534,6 +541,7 @@ impl Model {
             state: if mine.is_empty() { "online" } else { "busy" },
             folders: self.remote_repos(),
             full_access: false,
+            access: Default::default(),
             runners: crate::runner::RunnerId::ALL.iter().map(|r| r.name()).collect(),
             tasks: mine,
             cpu: here.cpu,
@@ -557,7 +565,8 @@ impl Model {
                 arch: workers::arch_word(&w.arch),
                 state: w.state(now).word(),
                 folders: w.aliases.clone(),
-                full_access: w.full,
+                full_access: w.full(),
+                access: w.runners.iter().map(|r| (r.name(), w.access(*r))).collect(),
                 runners: w.runners.iter().map(|r| r.name()).collect(),
                 tasks: started.map(listed).collect(),
                 cpu: up.map(|v| v.cpu),
@@ -658,10 +667,15 @@ impl Model {
                     && self.hosts.find(id).is_some()
                     && !(busy || connecting || self.hosts.deleting.is_some())
             }
-            HostAsk::Access(id, full) => {
-                let worker = self.host_worker(id).filter(|w| w.link == Link::Up && w.full != *full);
+            HostAsk::Levels(id, runner) => {
+                let worker =
+                    self.host_worker(id).filter(|w| w.link == Link::Up && workers::unrun(w, *runner).is_none());
                 // As a clone: it changes the same policy.
                 worker.is_some() && self.host_clones(id)
+            }
+            HostAsk::Access(id, runner, access) => {
+                let offered = self.host_worker(id).is_some_and(|w| w.offers(*runner).contains(access));
+                offered && self.host_may(&HostAsk::Levels(id.clone(), *runner))
             }
             HostAsk::Editor(id) => {
                 provider(&id.provider).is_some_and(|p| p.editor.is_some())
@@ -694,10 +708,12 @@ impl Model {
                 self.hosts.deleting = Some(host.clone());
                 effects.push(Effect::HostDelete { host, by });
             }
-            HostAsk::Access(host, full) => {
+            // The question alone: its answer is an `Access`.
+            HostAsk::Levels(..) => {}
+            HostAsk::Access(host, runner, access) => {
                 self.hosts.begin(&host);
                 self.hosts.granting = Some(host.clone());
-                effects.push(Effect::HostAccess { host, full });
+                effects.push(Effect::HostAccess { host, runner, access });
             }
             HostAsk::Editor(host) => {
                 let Some(by) = by(&host.provider) else { return };
@@ -1237,7 +1253,7 @@ impl Model {
                 1 => " · 1 folder".to_string(),
                 n => format!(" · {n} folders"),
             };
-            let full = if w.full { " · full access" } else { "" };
+            let full = if w.full() { " · full access" } else { "" };
             (w.name.as_str(), format!("{}{folders}{full}", w.state(self.now).word()))
         })
     }
@@ -1247,11 +1263,16 @@ impl Model {
         draft.machine.as_deref().and_then(|name| self.worker_named(name))
     }
 
+    /// Whether `agent`'s task runs in `worker`'s home folder, no repository named: its runner has all of the machine.
+    pub(super) fn gives_home(&self, worker: &Worker, agent: Option<&str>) -> bool {
+        worker.access(self.agent_runner(agent).unwrap_or(crate::runner::RunnerId::DEFAULT)) == workers::Access::Full
+    }
+
     /// The folder a task on `worker` runs in with none named: the repository the box would use here, if shared
-    /// there too, else the only one shared. A folder of this Mac the user took is not there: none. All of the machine given: its home.
-    pub(super) fn machine_folder(&self, worker: &Worker) -> Option<String> {
+    /// there too, else the only one shared. A folder of this Mac the user took is not there: none. All of the machine `agent`'s: its home.
+    pub(super) fn machine_folder(&self, worker: &Worker, agent: Option<&str>) -> Option<String> {
         // Not `compose_folder`: that asks for this very folder.
-        if self.taken_named().is_some() || worker.full {
+        if self.taken_named().is_some() || self.gives_home(worker, agent) {
             return None;
         }
         let at = self.box_shared_place().0;
@@ -1264,7 +1285,7 @@ impl Model {
 
     /// Whether the open box's line may name a machine: not a routine's or an agent's.
     pub(super) fn box_machines(&self) -> bool {
-        self.machines_offered() && !self.compose_routine && self.compose_agent.is_none()
+        self.machines_offered() && self.box_tasks()
     }
 
     /// Whether the box's line names a machine: one still paired, or picked and removed since.
@@ -1315,7 +1336,7 @@ impl Model {
         // One it names, not found, or this Mac's: never the home folder in its place.
         let named = not_found(&draft.title).or_else(|| self.taken_named().map(|taken| taken.typed.clone()));
         let named = named.filter(|_| alias.is_none());
-        if let Some(named) = named.as_ref().filter(|_| worker.full) {
+        if let Some(named) = named.as_ref().filter(|_| self.gives_home(worker, draft.agent.as_deref())) {
             return Some(format!("{name} has no {named}: name a folder shared there, or none for its home"));
         }
         let why = workers::unfit(worker, &ask)?;
@@ -1358,7 +1379,7 @@ pub(super) mod tests {
     use crate::row_menu::{Item, MenuOf};
     use crate::runner::RunnerId;
     use crate::tasks::MAX_TAG;
-    use crate::workers::{Os, RECONNECTING, State, Vitals};
+    use crate::workers::{Access, Os, RECONNECTING, State, Vitals};
 
     pub(in crate::model) fn atlas() -> Worker {
         Worker {
@@ -1375,7 +1396,8 @@ pub(super) mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
             limits: false,
             host: None,
         }
@@ -1728,11 +1750,11 @@ pub(super) mod tests {
         assert!(input.contains("this Mac: cpu 95%, memory 50%, 0 agents running\n"), "{input}");
         assert!(input.contains("cpu 12%, memory 40%, 1 jobs; folders: app)"), "{input}");
         // In no repository: never by itself on a worker of full access.
-        m.workers[0].full = true;
+        m.workers[0].set_full(true);
         let answer = r#"{"do":"new_task","title":"plan it","text":"plan it"}"#;
         let (decision, ..) = m.ask_decide(answer, "plan it", &ask, false);
         assert!(matches!(decision, Decision::NewTask { machine: None, .. }), "{decision:?}");
-        m.workers[0].full = false;
+        m.workers[0].set_full(false);
         says(&mut m, 80);
         assert_eq!(went(&m, "fix the build"), None, "no room there");
         let off = Features::all().with(Feature::Workers, false);
@@ -1851,7 +1873,7 @@ pub(super) mod tests {
         // The router's machine: its yes is never this Mac's, and no Start here where it cannot start.
         let routed = |repo: &str| {
             let mut m = asked();
-            m.workers[0].full = true;
+            m.workers[0].set_full(true);
             m.workers[0].aliases.push("infra".into());
             m.update(vitals(90));
             m.update(Action::AskBarSubmit { text: "clean up on the Windows box".into() }.sent_by(Origin::User));
@@ -2176,7 +2198,8 @@ pub(super) mod tests {
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 100 }.sent_by(Origin::System));
         assert_eq!(m.workers[0].state(100), State::Reconnecting);
         let hello = Said::Hello {
-            full: false,
+            access: Default::default(),
+            levels: true,
             os: Os::Windows,
             arch: "aarch64".into(),
             runners: vec![RunnerId::Claude, RunnerId::Codex],
@@ -2690,7 +2713,8 @@ pub(super) mod tests {
             arch: "x86_64".into(),
             runners: vec![RunnerId::Claude],
             aliases: vec!["app".into()],
-            full: false,
+            access: Default::default(),
+            levels: true,
             policy_rev: 2,
             offline_limit: 0,
             moves: true,
@@ -2713,7 +2737,7 @@ pub(super) mod tests {
             Item::AddRepo,
             Item::Variables,
             Item::SetUpAgain,
-            Item::FullAccess,
+            Item::Access(RunnerId::Claude),
             Item::RemoveMachine,
             Item::DeleteMachine,
         ];
@@ -3181,20 +3205,30 @@ pub(super) mod tests {
                 Item::AddRepo,
                 Item::Variables,
                 Item::SetUpAgain,
-                Item::FullAccess,
+                Item::Access(RunnerId::Claude),
                 Item::RemoveMachine
             ]
         );
-        let full = HostAsk::Access(id.clone(), true);
+        let levels = HostAsk::Levels(id.clone(), RunnerId::Claude);
+        let to = |access| HostAsk::Access(id.clone(), RunnerId::Claude, access);
+        let full = to(Access::Full);
         let yes = Action::HostDo { ask: full.clone() };
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
         assert!(m.update(yes.clone().sent_by(Origin::User)).is_empty(), "never unasked");
-        m.update(Action::HostAsk { ask: Some(full.clone()) }.sent_by(Origin::Socket));
+        m.update(Action::HostAsk { ask: Some(levels.clone()) }.sent_by(Origin::Socket));
         assert_eq!(m.hosts.asked, None, "the user's alone");
-        m.update(Action::HostAsk { ask: Some(full.clone()) }.sent_by(Origin::User));
+        // Codex is not there: nothing to ask of it.
+        assert!(!m.host_may(&HostAsk::Levels(id.clone(), RunnerId::Codex)));
+        m.update(Action::HostAsk { ask: Some(levels.clone()) }.sent_by(Origin::User));
         assert!(menu(&m).is_empty(), "its question shows");
         assert!(m.update(yes.clone().sent_by(Origin::Socket)).is_empty());
-        assert_eq!(m.update(yes.sent_by(Origin::User)), [Effect::HostAccess { host: id.clone(), full: true }]);
+        // The level it has is none to change to, nor auto on an older worker.
+        assert!(m.host_may(&to(Access::Auto)) && !m.host_may(&to(Access::Ask)));
+        m.workers[0].levels = false;
+        assert!(!m.host_may(&to(Access::Auto)) && m.host_may(&full));
+        m.workers[0].levels = true;
+        let given = Effect::HostAccess { host: id.clone(), runner: RunnerId::Claude, access: Access::Full };
+        assert_eq!(m.update(yes.sent_by(Origin::User)), [given]);
         assert!(!m.host_clones(&id) && !m.host_may(&HostAsk::Connect(id.clone())), "one change at a time");
         let done = |result| Action::HostDone { ask: full.clone(), result }.sent_by(Origin::System);
         m.update(done(Err("no".into())));
@@ -3202,13 +3236,14 @@ pub(super) mod tests {
         // No repository: refused before, its home after.
         let unfit = |m: &Model| m.worker_takes(&m.workers[0], None, None);
         assert!(unfit(&m).is_err());
-        let hello = |full: bool| {
+        let hello = |access: Access| {
             let said = Said::Hello {
                 os: Os::Linux,
                 arch: "x86_64".into(),
                 runners: vec![RunnerId::Claude],
                 aliases: vec!["app".into()],
-                full,
+                access: [(RunnerId::Claude, access)].into(),
+                levels: true,
                 policy_rev: 2,
                 offline_limit: 0,
                 moves: true,
@@ -3217,9 +3252,15 @@ pub(super) mod tests {
             };
             Action::WorkerSaid { worker: WorkerId(9), said }.sent_by(Origin::Worker(WorkerId(9)))
         };
-        m.update(hello(true));
+        m.update(hello(Access::Auto));
+        assert!(unfit(&m).is_err(), "auto has no home folder");
+        m.update(hello(Access::Full));
+        let codex = crate::workers::Ask { runner: Some(RunnerId::Codex), ..Default::default() };
+        m.workers[0].runners.push(RunnerId::Codex);
+        assert!(workers::unfit(&m.workers[0], &codex).is_some(), "one runner's home is not another's");
+        m.workers[0].runners.pop();
         let w = &m.workers[0];
-        assert_eq!((w.full, w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
+        assert_eq!((w.full(), w.folders, &w.aliases[..]), (true, 1, &["app".to_string()][..]));
         assert_eq!(
             (unfit(&m), menu(&m)),
             (
@@ -3230,7 +3271,7 @@ pub(super) mod tests {
                     Item::AddRepo,
                     Item::Variables,
                     Item::SetUpAgain,
-                    Item::AskFirst,
+                    Item::Access(RunnerId::Claude),
                     Item::RemoveMachine
                 ]
             )
@@ -3263,12 +3304,12 @@ pub(super) mod tests {
             assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), alias);
         }
         m.update(Action::ToggleSection { section: crate::model::Section::Machines });
-        m.update(hello(false));
+        m.update(hello(Access::Ask));
         assert!(unfit(&m).is_err() && !m.workers[0].shares("~"), "taken back");
         // Picked before it said so: its home once it does.
         m.update(Action::TaskMachine { task, machine: Some(WorkerId(9)) }.sent_by(Origin::User));
         assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), None);
-        m.update(hello(true));
+        m.update(hello(Access::Full));
         assert_eq!(m.tasks.get(task).and_then(|t| t.alias.as_deref()), Some("~"));
     }
 
@@ -3503,6 +3544,20 @@ pub(super) mod tests {
         assert!(m.tasks.list.is_empty());
     }
 
+    /// One runner given all of a machine takes no folder from another's task.
+    #[test]
+    fn a_folder_is_guessed_by_the_tasks_own_runner() {
+        let mut m = paired();
+        m.workers[0].runners.push(RunnerId::Codex);
+        m.workers[0].access = [(RunnerId::Codex, Access::Full)].into();
+        m.update(Action::OpenCompose { text: "fix it %atlas".into() });
+        assert_eq!(m.compose_draft().and_then(|d| d.repo).as_deref(), Some("app"));
+        m.workers[0].access = [(RunnerId::Claude, Access::Full)].into();
+        assert_eq!(m.compose_draft().and_then(|d| d.repo), None, "its home");
+        m.update(Action::ComposeSubmit { open: true });
+        assert_eq!(m.tasks.list.last().and_then(|t| t.alias.as_deref()), Some("~"));
+    }
+
     /// Picked, then removed in Machines: said, never this Mac by itself.
     #[test]
     fn a_picked_machine_that_was_removed_is_not_this_mac() {
@@ -3666,7 +3721,8 @@ pub(super) mod tests {
         m.update(said(Said::Vitals(busy)));
         let aliases = vec!["app".into(), "/etc".into(), "a b".into(), "x".repeat(MAX_TAG + 1)];
         let hello = Said::Hello {
-            full: false,
+            access: Default::default(),
+            levels: true,
             os: Os::Windows,
             arch: "x".into(),
             runners: vec![],
