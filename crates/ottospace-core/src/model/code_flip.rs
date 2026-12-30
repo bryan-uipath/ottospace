@@ -64,7 +64,7 @@ impl Model {
             return None;
         }
         // A task on a machine: the checkout here is not what its agent changes.
-        let there = matches!(self.space(), Owner::Task { id } if self.on_worker(&Subject::Task(*id)));
+        let there = self.space().task().is_some_and(|id| self.on_worker(&Subject::Task(id)));
         let change = self.own_folder(At::Rail).filter(|_| !there).and_then(|root| self.changes.get(root));
         let files = change.map_or(&[][..], |change| &change.lit);
         let lines = (files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());

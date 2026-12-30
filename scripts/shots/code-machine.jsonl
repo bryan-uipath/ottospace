@@ -1,6 +1,6 @@
 # The Code button (`side_rail` flag) in the workspace of a task on a made-up paired machine (`workers` flag), its
 # repository's checkout here with a change of its own: not counted as the task's.
-{"env":{"OTTOSPACE_FEATURES":"side_rail,review,changes,workers","OTTOSPACE_E2E_WINDOW":"1512x900","OTTOSPACE_INTERFACES":"[{\"name\":\"en0\",\"ip\":\"192.0.2.10\",\"kind\":\"Wi-Fi\"}]"}}
+{"env":{"OTTOSPACE_FEATURES":"side_rail,workers","OTTOSPACE_E2E_WINDOW":"1512x900"}}
 {"tree":"repos/app","files":150}
 {"commit":"repos/app"}
 {"write":"repos/app/notes/draft.md","text":"A line of this Mac's own.\n","repeat":2000}
@@ -11,5 +11,4 @@
 {"click":"task:1","at":[0.3,0.3]}
 {"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
 {"sleep_ms":5000}
-{"print":"code_button"}
 {"shot":"task"}
