@@ -470,6 +470,7 @@ impl Gen<'_> {
             2 if self.rng.one_in(3) => MenuOf::ProjectPriority(self.project_path()),
             1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
+            1 if self.rng.one_in(3) => MenuOf::HeadPriority(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
             1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
@@ -6810,8 +6811,8 @@ fn check(m: &Model) -> Result<(), String> {
         let listed = match &menu.row {
             MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.task_listed(*id),
             MenuOf::Row(row) => m.list_rows().contains(row),
-            // The header's ⋯: of the conversation on show.
-            MenuOf::Task(id) | MenuOf::HeadProject(id) => {
+            // The header's ⋯ and `P3 ▾`: of the conversation on show.
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => m.list_rows().contains(&ListRow::ProjectEntry(path.clone())),

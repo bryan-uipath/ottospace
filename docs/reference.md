@@ -346,7 +346,7 @@ Other keys go to the focused terminal. ⌃ sends control codes, ⌥ is Meta.
    so. It stays once the agent ended. Under the header of a native conversation, its
    [dial](#the-agents-lights). Drag its left edge to make it wider or narrower. Opening a conversation, or a click on a tab, while a new
    task is half written puts the line aside: the box gets it back when it opens again.
-5. **Snooze, Done.** At the header's right: **Snooze** (while the agent runs), then a green
+5. **Priority, Snooze, Done.** At the header's right: **P3 ▾**, the task's priority (its menu sets P1 to P5; folded, it is in ⋯), **Snooze** (while the agent runs), then a green
    **✓ Done**. Two choices: keep working and come back to me, or I'm completely done. Snooze
    takes the task off the rail and leaves its agent working, mid-turn or idle (one waiting on
    work of its own, such as a background review); it is back on the rail, needing you, at the

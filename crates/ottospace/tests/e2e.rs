@@ -17567,6 +17567,18 @@ fn a_btw_question_for_a_brief_fills_the_new_task_box() {
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     otto.wait_for("the turn running", |o| (!chat(o)["transcript"]["turn"].is_null()).then_some(()));
+    // The header's `P3 ▾`: P1 picked there is the task's. Once Stop is drawn: it moves the button.
+    otto.wait_for("Stop drawn", |o| o.control_opt("talk:chat-stop"));
+    otto.wait_for("the priority menu", |o| {
+        o.user_click(at(o.control("talk:talk-priority"), 0.5, 0.5));
+        std::thread::sleep(Duration::from_millis(200));
+        (o.drawn()["row_menu"]["items"][0]["label"] == "P1 · urgent").then_some(())
+    });
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.wait_for("P1", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["tasks"]["list"][0]["priority"] == 1).then_some(())
+    });
     // The header's ⋯, then its Brief another agent…: the box, the brief asked for beside the turn.
     otto.user_click(at(otto.control("talk:talk-more"), 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
@@ -23537,7 +23549,11 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     assert_eq!((&head["state"], &head["on"], &head["wait"]), (&json!("run"), &json!(["skills"]), &json!([])), "{head}");
     // You: the brief the start sent.
     assert_eq!(head["used"], json!(["you", "model", "files", "shell"]), "{head}");
-    assert_eq!(head["controls"], json!(["talk-snooze", "chat-stop", "talk-done", "talk-more"]), "{head}");
+    assert_eq!(
+        head["controls"],
+        json!(["talk-priority", "talk-snooze", "chat-stop", "talk-done", "talk-more"]),
+        "{head}"
+    );
     // The conversation is a pane: no drawer to pull out or fold.
     assert_eq!(head["drawer"], false, "{head}");
     // Read once: each read takes requests, and the skill runs for 6 s.
