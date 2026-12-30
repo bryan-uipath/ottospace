@@ -38,18 +38,21 @@ command("Toggle Dock", async () => {
 It goes with `hide_dock`: a quit still puts the user's own Dock settings back. Rules, later:
 
 ```ts
-import { layout, when, windows } from "taloplex";
+import { layout, open, when, windows } from "taloplex";
 
 const zoom = "us.zoom.xos";
-const meeting = () => windows(zoom).some((w) => w.id === "zm.meeting.window.main");
-const chat = () => windows(zoom).some((w) => w.title === "Zoom Workplace");
+const zooms = async (is: (w: Window) => boolean) => (await windows.list()).some((w) => w.app === zoom && is(w));
+const meeting = () => zooms((w) => w.identifier === "zm.meeting.window.main");
+const chat = () => zooms((w) => w.title === "Zoom Workplace");
 
 // Which saved layout a click on Zoom's icon uses.
-layout(zoom, () => (chat() ? "with chat" : "no chat"));
+layout(zoom, async () => ((await chat()) ? "with chat" : "no chat"));
 
 // Later: something offered only while it is true.
-when(meeting, { action: { title: "Spin", icon: "dice", open: "https://example.com/wheel" } });
+when(meeting, { action: { title: "Spin", icon: "dice", run: () => open("https://example.com/wheel") } });
 ```
+
+What it calls is what apps call: [one API](../taloplex-api.md).
 
 Rules are functions of what is open now, called again when that changes. No timers, no order to get right.
 

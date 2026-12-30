@@ -143,20 +143,23 @@ Design note: `docs/ai/comment-anywhere.md`.
 > environment themselves.
 
 - Before a feature goes in Rust, try what is there: a command in `config.ts` (behind `config_ts`), an app, a
-  routine, a skill, a saved agent. e.g. Toggle Dock is a command in
-  `config.builtins.ts`, not a `Command`.
+  routine, a skill, a saved agent. e.g. Toggle Dock is a command in `config.builtins.ts`, not a `Command`.
 - If one almost can, add the piece it lacks, once two uses want it (a call, an event, a place to show), then
   build the feature on it.
 - Rust is for what these cannot do or must not: trust, drawing and typing speed, system APIs. A pull request
   that builds a feature in says why.
-- What everyone should have lands in the repository: the missing piece, or a command in `config.builtins.ts`. The person's
-  own `~/.ottospace` files change only when they ask.
+- What everyone should have lands in the repository: the missing piece, or a command in `config.builtins.ts`
+  (`crates/ottospace/assets/config-ts/`). One that changes the Mac or keeps something of the person's has a unit test with
+  stand-ins, each step failing in turn (`dock.rs`). The person's own `~/.ottospace` files change only when they ask.
+- **One API, `taloplex`, for apps and `config.ts`.** A call has one name, shape and set of errors in both, and a row in
+  `docs/ai/taloplex-api.md` that says who may use it. Never a second way to say the same thing.
 - A new way to customise is a plain file an agent can write, told of in the guide, with a command that checks
   it (today `config.ts` alone: `ottospace config check`, which runs its top level).
-- More to customise is never more trust: code that runs as the person runs in ottospace only once they turn it
-  on, and is not contained then; an app stays in its box. No call ottospace gives either does what a client is refused.
+- More to customise is never more trust: the person's own code that runs as them runs in ottospace only once they
+  turn it on, and is not contained then (`config.builtins.ts`, reviewed here, needs no yes); an app stays in its
+  box. No call ottospace gives either does what a client is refused.
 
-Design notes: `docs/ai/config-ts/plan.md`, `docs/ai/apps/`, `docs/ai/language-support/plan.md` (extensions, not built).
+Design notes: `docs/ai/taloplex-api.md`, `docs/ai/config-ts/plan.md`, `docs/ai/apps/`, `docs/ai/language-support/plan.md` (extensions, not built).
 
 When they conflict (wording proposed): ottospace offers and waits. It may show that something
 needs you; it never acts on your screen, focus or keyboard to make you look.
