@@ -7,7 +7,7 @@ Reverses "Not building: LSP, plugins" in [editor/plan.md](../editor/plan.md).
 
 1. **Language features first**, then more of VS Code's API: custom webviews, debug adapters, perhaps sidebar views and commands.
 2. **Order:** hover, go to definition, completion, then code lenses, document highlights and the like.
-3. **TypeScript ships first, then Rust.**
+3. **TypeScript ships first, then Rust.** 2026-12-29: Rust waits; TypeScript is polished first, in diffs too, for reviews.
 4. **The extensions to aim for: TypeScript, Rust, UiPath Maestro.** Maestro is **much later**: C and B wait until asked
    for again. Its first milestone then is a `.flow` edited and saved (C3).
 5. **About 4 GB of memory** for ottospace's own Rust is fine.
@@ -112,7 +112,7 @@ What follows:
 
 **bun for `config.ts`, Node for language servers.** They look like one need and are not:
 
-- `config.ts` is our contract: a small API we choose. bun fits (runs TypeScript, 58 MB), as its plan says (`docs/ai/config-ts/plan.md`, on the local branch `config-ts-plan`).
+- `config.ts` is our contract: a small API we choose. bun fits (runs TypeScript, 58 MB), as its plan says (`docs/ai/config-ts/plan.md`).
 - Extensions are written and tested for Node. bun already fails on the first one tried. The cause is not known.
 - Node is 141 MB. Do not bundle it: use the one on `PATH`, else say which server needs it. Later, fetch a pinned one
   the first time something needs it, if people lack it. C needs Node for certain, so decide by C1.
@@ -158,6 +158,8 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | A3 | **Go to definition**: F12, `gd`, ⌘-click; back by ⌃- and ⌃O. Built. No way forward again; the first place where several are named | e2e with the fake; pictures |
 | A3b | **Rust**, on the same: one server for a repository's worktrees | memory with two worktrees |
 | A4 | **Completion** on ⌃Space or ⌥Esc: filter, accept, undo. Built, for TypeScript. No snippets, no auto-import (such offers are left out), not as you type | core property test; typing latency unchanged |
+| A4b | **Status bar**: the focused file's server, off, starting, working, ready or stopped. Built | core test; e2e |
+| A4c | **In a diff**: the hover (`gh`, `K`, ⌘Y) on a line that is in the file as it is now, in a pane and the code view. The file is read, or its editor's text taken, and the row found in it by its number and its words. Go to definition from one: the file itself opens among the panes, ⌃- and ⌃O come back to the diff, the code view too. Built | core test; e2e |
 | A5 | **Document highlights**: the word's other places, once the caret rests | e2e; no frames at rest |
 | A6 | **Code lenses**, in the insets comments use, off until turned on: they add rows | e2e; layout still while they load |
 | A7 | Errors in the gutter; references; rename; signature help. One PR each | e2e |

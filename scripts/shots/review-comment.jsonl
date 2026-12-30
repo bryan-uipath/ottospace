@@ -1,7 +1,7 @@
 # A comment on the whole stack: who it is for, each pull request that has the line; then kept, that still to change;
 # then another, for another pull request, and Submit's one question.
 # Made-up content.
-{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "pr_threads,pr_post"}}
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "pr_threads,pr_post,-side_rail"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
 {"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}

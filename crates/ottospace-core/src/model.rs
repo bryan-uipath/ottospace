@@ -20,7 +20,7 @@ use crate::inspect::{self, Inspector};
 use crate::key_use::{self, Binding, KeyUse};
 use crate::keys::Mods;
 use crate::layout::{Axis, Dir, Node, Rect, Zone};
-use crate::list::ListRow;
+use crate::list::{ListGroup, ListRow};
 use crate::listen::{self, Listening};
 use crate::marks::{self, Extra, MarkId, MarkInput, MarkOf, MarkRef, Marks, Need};
 use crate::progress;
@@ -265,6 +265,9 @@ pub struct Confirm {
     /// state as `true`: its id is made from its name.
     #[serde(serialize_with = "named")]
     pub applet: Option<String>,
+    /// Not the quit question: "Turn on config.ts?" for the text of this SHA-256 (`config_ts`). In the state as `true`.
+    #[serde(serialize_with = "named")]
+    pub config_ts: Option<String>,
     /// Not the quit question: "Remove the <branch> worktree? It has 3 uncommitted changes" for
     /// this done task's own, which git kept for them: yes removes it with `--force`.
     pub discard: Option<Discard>,
@@ -337,6 +340,7 @@ impl Confirm {
             _ if !self.delete_all.is_empty() => ("Keep them", "Delete worktrees"),
             _ if self.routine.is_some() || self.note.is_some() || self.applet.is_some() => ("Keep it", "Move to Trash"),
             _ if self.discard.is_some() => ("Keep it", "Remove worktree"),
+            _ if self.config_ts.is_some() => ("Cancel", "Turn on"),
             _ if self.reviews().len() > 1 => ("Cancel", "Submit reviews"),
             _ if !self.review.is_empty() => ("Cancel", "Submit review"),
             _ => ("Cancel", "Quit"),
@@ -384,6 +388,9 @@ impl Confirm {
         if self.applet.is_some() {
             return "Delete this app?".into();
         }
+        if self.config_ts.is_some() {
+            return "Turn on config.ts?".into();
+        }
         match &self.reviews()[..] {
             [] => {}
             [one] => return format!("Submit review to PR #{}?", one.of.number),
@@ -405,9 +412,9 @@ impl Confirm {
             || self.applet.is_some()
     }
 
-    /// Its yes cannot be taken back, or others see it at once: ⌘↵, never ↵ alone, answers it.
+    /// Its yes cannot be taken back, others see it at once, or it runs a file: ⌘↵, never ↵ alone, answers it.
     pub fn deliberate(&self) -> bool {
-        self.destroys() || !self.review.is_empty()
+        self.destroys() || !self.review.is_empty() || self.config_ts.is_some()
     }
 
     /// What quitting ends, one line each: a terminal ("pane 2 · cargo", "pane 3 · sleep
@@ -446,6 +453,10 @@ struct KeptDraft {
     routine: bool,
     /// It was an agent's line (`compose_agent`).
     agent: Option<String>,
+    /// It was a new app's (`compose_applet`).
+    applet: bool,
+    /// What it is called (`compose_name`).
+    name: String,
     /// The diff comments it was opened with (`compose_comments`).
     comments: Vec<(u32, usize)>,
     brief: Option<new_brief::NewBrief>,
@@ -475,6 +486,8 @@ pub(crate) struct Picked {
     pub(crate) effort: Option<String>,
     /// The permission mode's picker's: `None`, the CLI's own.
     pub(crate) permission: Option<agents::Permission>,
+    /// The same picker's on a worker: `None`, its runner's level there.
+    pub(crate) access: Option<crate::workers::Access>,
     /// "no repository" chosen: the home folder, not the workspace's checkout (`box_shared_place`).
     pub(crate) no_repo: bool,
     /// When ↵ starts it (`later`): now, or at a time, by itself.
@@ -1475,7 +1488,7 @@ pub enum Action {
         pane: Option<PaneId>,
         stop: web::PageStop,
     },
-    /// The Apps section's +: the New app dialog, a line for what it should do.
+    /// The Apps section's +: the new-task box, its line a new app's (`compose_applet`).
     AppletNew,
     /// The user's HTML file `path`, copied to be an app.
     AppletBring {
@@ -1489,10 +1502,10 @@ pub enum Action {
         page: String,
         data: String,
     },
-    /// The shell made `app` for `start` (`Effect::AppletMake`): it opens in Design, its first change asked.
+    /// The shell made `app` as `make` said (`Effect::AppletMake`): it opens in Design, its first change asked.
     AppletMade {
-        app: crate::applets::App,
-        start: crate::applets::Start,
+        app: Option<crate::applets::App>,
+        make: crate::applets::Make,
     },
     /// The user's move (`design`) on app pane `pane`, in Design.
     Design {
@@ -1625,7 +1638,7 @@ pub enum Action {
         comment: u32,
         text: String,
     },
-    /// Task `task`'s agent gives a tour of the review open in its workspace (`review_tour`, checked by
+    /// Task `task`'s agent gives a tour of the review open in its workspace, or of the code view's (`review_tour`, checked by
     /// `Model::tour_refused`): kept until the user starts it. Only a client's, with the task's pass.
     TourOffered {
         task: TaskId,
@@ -2790,7 +2803,7 @@ pub enum Action {
         lines: Vec<(String, u32, u32)>,
     },
     /// The palette or a Repos row's menu (`review`): the change of `root` (default: the
-    /// checkout on show) from its base, in a list beside the focused pane.
+    /// checkout on show) from its base, in the code view, else in a list beside the focused pane.
     ReviewOpen {
         root: Option<String>,
     },
@@ -2827,7 +2840,7 @@ pub enum Action {
         pane: PaneId,
         row: usize,
     },
-    /// The tour's button of review list `pane`: asked for, started, or on to its next stop.
+    /// The tour's button of review list `pane`, or of the code view (`RAIL`): asked for, started, or on to its next stop.
     ReviewTour {
         pane: PaneId,
     },
@@ -2949,8 +2962,8 @@ pub enum Action {
     ExplorerIgnored {
         pane: PaneId,
     },
-    /// ⌃G or Edit on a viewer (default: the focused pane's): a diff's after or drawn markdown's source
-    /// beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
+    /// ⌃G or Edit on a viewer (default: the focused pane's): drawn markdown's source in its place, or
+    /// back (Preview), a diff's after beside it, or the user's editor on a file no viewer takes (`viewer_edit`).
     ViewerEdit {
         pane: Option<PaneId>,
     },
@@ -3563,6 +3576,8 @@ pub enum Action {
     SideRail(side_rail::Act),
     /// A language server's: the hover, its repository turned on, what the shell heard (`language`).
     Language(language::Step),
+    /// The user's `config.ts`: turned on or off, what the shell read and heard of it (`config_ts`).
+    ConfigTs(config_ts::Step),
     /// The desktop's windows as the shell read them. Only the shell's (System).
     DesktopWindows {
         windows: Vec<desktop::Window>,
@@ -3594,6 +3609,14 @@ pub enum Action {
     },
     /// Puts the windows of the last place or tile back. An agent's needs `desktop_arrange`.
     LayoutUndo,
+    /// The shell's: how far a task's read of desktop window `window` is.
+    WindowUsed {
+        task: TaskId,
+        window: u32,
+        what: crate::agent_mode::AppUse,
+        step: desktop::UseStep,
+        at: u64,
+    },
     /// ⌥Space: the Ask panel opens. Only the user's.
     AskBarOpen,
     /// Esc, ⌥Esc or its ×: it closes, a wait cancelled. Only the user's.
@@ -3731,6 +3754,11 @@ pub enum Action {
         on: bool,
         listed: Vec<crate::factories::Factory>,
     },
+    /// What the user did on the city of the factory pane `pane` shows (`factory_city`).
+    FactoryStep {
+        pane: PaneId,
+        step: crate::factory_city::Step,
+    },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
         on: bool,
@@ -3822,6 +3850,10 @@ pub enum Action {
     /// Fold a Routines group (`repo`: None, the global one) under its heading, or unfold it.
     RoutineGroupFold {
         repo: Option<String>,
+    },
+    /// Fold a group of Agents, Apps or Factories under its heading, or unfold it.
+    GroupFold {
+        group: crate::list::ListGroup,
     },
     /// Fold a Skills scope (the workspace's, or the global one) under its heading, or unfold it.
     SkillGroupFold {
@@ -4934,6 +4966,7 @@ impl Action {
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
             | Action::SkillGroupFold { .. }
+            | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
             | Action::TodoTick { .. }
@@ -5147,11 +5180,13 @@ impl Action {
             | Action::SetDisplays { .. }
             | Action::SideRail(_)
             | Action::Language(_)
+            | Action::ConfigTs(_)
             | Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
+            | Action::WindowUsed { .. }
             | Action::LayoutUndo
             | Action::AskBarClose
             | Action::AskBarHover { .. }
@@ -5333,6 +5368,7 @@ impl Action {
             | Action::ViewerComment { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
+            | Action::FactoryStep { .. }
             | Action::ViewerPlay { .. }
             | Action::ExplorerOpen { .. }
             | Action::CityPane { .. }
@@ -5468,8 +5504,12 @@ impl Action {
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
+            Action::FactoryStep { .. } => Some(Feature::Factories),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
+            // One's end is heard with the flag off too, and what the app's own file has, read once.
+            Action::ConfigTs(config_ts::Step::Called { .. } | config_ts::Step::BuiltIn { .. }) => None,
+            Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
             Action::ProgramEdit { .. } => None,
@@ -5601,6 +5641,7 @@ impl Action {
             | Action::WindowPlace { .. }
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
+            | Action::WindowUsed { .. }
             | Action::LayoutUndo
             | Action::AskBarOpen
             | Action::AskBarClose
@@ -5674,6 +5715,7 @@ impl Action {
             | Action::Unfilled { .. } => None,
             Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
+            | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
             | Action::TodoTick { .. }
@@ -6369,7 +6411,8 @@ pub enum Effect {
     /// `host`'s worker told what agents there may do (`Ask::Access`); `HostDone` says how it went.
     HostAccess {
         host: crate::hosts::HostId,
-        full: bool,
+        runner: crate::runner::RunnerId,
+        access: crate::workers::Access,
     },
     /// The user's Open editor: the provider's `editor` run (`Action::HostDone`).
     HostEditor {
@@ -6518,6 +6561,33 @@ pub enum Effect {
     /// Where is `file`: its repository and checkout (`language::Step::Placed`).
     LanguagePlace {
         file: String,
+    },
+    /// Read `file` as it is now, and find row `row` of a diff in it (`language::Step::Read`).
+    LanguageRead {
+        read: u64,
+        file: String,
+        row: Option<(PaneId, u32)>,
+    },
+    /// The user turned `config.ts` on: keep its text, if the file still is that of `hash`.
+    ConfigTsOn {
+        hash: String,
+    },
+    /// The user turned it off: forget the text kept.
+    ConfigTsOff,
+    /// Run the text kept, of `hash`, for what it registers (`config_ts::Step::Ran`).
+    ConfigTsRun {
+        hash: String,
+    },
+    /// Run its command `title`, as the user chose it (`config_ts::Step::Called`). No `hash`: one of `config.builtins.ts`.
+    ConfigTsCall {
+        hash: Option<String>,
+        title: String,
+    },
+    /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
+    /// `title`: the command's, none for the file.
+    ConfigTsFailed {
+        title: Option<String>,
+        text: String,
     },
     /// The user turned a language server on in `repo`: write it in the settings' `language_repos`.
     SaveLanguageRepo {
@@ -6739,9 +6809,9 @@ pub enum Effect {
         pane: PaneId,
         url: String,
     },
-    /// A folder for a new app from `start`; then `AppletMade`.
+    /// A folder for a new app; then `AppletMade`.
     AppletMake {
-        start: crate::applets::Start,
+        make: crate::applets::Make,
     },
     /// A step of Design `id` (`design`): on the draft's file, in git, or for its builder.
     Design {
@@ -7238,6 +7308,11 @@ pub enum Effect {
     },
     /// Start Fresh: remove `layout.json`, and write none this run.
     ForgetLayout,
+    /// The code view opened, by Review Changes or back from a definition: its window takes the keyboard, its files' row in
+    /// sight.
+    CodeKeys,
+    /// A definition asked in the code view on another display opened in a pane: ottospace's window takes the keyboard.
+    PanesKeys,
     /// Read the Repos list again (`SetRepos`): an agent moved into a folder it does not hold yet.
     ReadRepos,
     /// Show a workbook's saved history in terminal `pane`, just opened (`Opened`), above its
@@ -7469,6 +7544,7 @@ pub mod ask_here;
 mod ask_search;
 pub mod call_box;
 pub mod completion;
+pub mod config_ts;
 pub mod crumbs;
 mod cursors;
 pub mod desktop;
@@ -7517,6 +7593,7 @@ mod agent;
 pub mod agent_front;
 mod apart;
 mod ax_mode;
+mod box_name;
 pub mod box_read;
 pub mod box_waits;
 pub mod btw;
@@ -7628,6 +7705,15 @@ pub struct Model {
     /// Language servers and their hover (`language`). Not in the state: it is of the user's code.
     #[serde(skip)]
     pub(crate) language: language::Language,
+    #[serde(skip)]
+    pub(crate) config_ts: config_ts::ConfigTs,
+    /// Its commands that run now, by title: once at a time, whatever becomes of the file or the flag.
+    /// Never in the state: they are the user's words.
+    #[serde(skip)]
+    config_ts_calls: Vec<String>,
+    /// What `config.builtins.ts` registered. Ask `config_ts_built_in()`.
+    #[serde(skip)]
+    config_ts_built_in: Vec<String>,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -7735,6 +7821,9 @@ pub struct Model {
     /// `layout.json`; each row says it (`Persona::folded`).
     #[serde(skip)]
     pub agents_folded: Vec<String>,
+    /// The groups folded under their headings (`GroupFold`).
+    #[serde(skip)]
+    groups_folded: Vec<ListGroup>,
     /// Each agent's colour the user picked, by its row's key (`agent_colors`; `Persona::colour`).
     #[serde(skip)]
     pub agent_colours: std::collections::BTreeMap<String, u8>,
@@ -7820,6 +7909,12 @@ pub struct Model {
     /// name. Its task's agent writes the agent's file.
     #[serde(skip)]
     pub compose_agent: Option<String>,
+    /// The box's line is what a new app should do (`AppletNew`). ↵ files no task.
+    #[serde(skip)]
+    pub compose_applet: bool,
+    /// What the new app, routine or agent is called (`box_names`): `""`, named from what it does.
+    #[serde(skip)]
+    pub(crate) compose_name: String,
     /// The diff comments the box was opened with, each with how many of its words: sent once it is
     /// submitted, not when it opens (Esc sends nothing).
     #[serde(skip)]
@@ -8636,6 +8731,9 @@ impl Default for Model {
             desktop: desktop::Desktop::default(),
             side_rail: side_rail::SideRail::default(),
             language: language::Language::default(),
+            config_ts: Default::default(),
+            config_ts_calls: Vec::new(),
+            config_ts_built_in: Vec::new(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -8659,6 +8757,7 @@ impl Default for Model {
             repo_dirs: repos::RepoDirs::default(),
             repos_folded: Vec::new(),
             agents_folded: Vec::new(),
+            groups_folded: Vec::new(),
             agent_colours: Default::default(),
             repos_open: Vec::new(),
             repos_held: Vec::new(),
@@ -8686,6 +8785,8 @@ impl Default for Model {
             compose_sheet: false,
             compose_routine: false,
             compose_agent: None,
+            compose_applet: false,
+            compose_name: String::new(),
             compose_comments: Vec::new(),
             compose_picker: None,
             branches: None,
@@ -9813,7 +9914,7 @@ impl Model {
             | Action::MarkCancel
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
-                if matches!(self.mark_input, Some(MarkInput::Design { .. } | MarkInput::Applet { .. })) =>
+                if matches!(self.mark_input, Some(MarkInput::Design { .. } | MarkInput::Name { .. })) =>
             {
                 Some(design::USERS_ALONE)
             }
@@ -9934,6 +10035,8 @@ impl Model {
             Action::ComposePen => Some(capture::USERS_ALONE),
             // Nor types in, files or closes the user's quick note: its pills are the user's to keep.
             action if self.quick.is_some() && self.drafts(action) => Some(quick::QUICK_USERS),
+            // Nor a new app's: its words, place and model are what the user's ↵ builds.
+            action if self.compose_applet && self.drafts(action) => Some(crate::applets::MAKERS_ALONE),
             Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
             Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
@@ -9950,6 +10053,11 @@ impl Model {
                 if self.confirm.as_ref().is_some_and(|confirm| confirm.dismiss.is_some()) =>
             {
                 Some(agents::USERS_ALONE)
+            }
+            Action::QuitConfirm | Action::QuitCancel
+                if self.confirm.as_ref().is_some_and(|c| c.config_ts.is_some()) =>
+            {
+                Some(config_ts::USERS_ALONE)
             }
             Action::QuitConfirm | Action::QuitCancel if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 Some(pr_post::USERS_ALONE)
@@ -10010,6 +10118,7 @@ impl Model {
                     && !self.compose_theirs
                     && self.capture.is_none()
                     && (self.compose_line().is_some_and(|line| !line.is_empty())
+                        || !self.compose_name.is_empty()
                         || self.compose_picked != Picked::default()) =>
             {
                 Some(spaces::BOX_TYPING)
@@ -10072,7 +10181,9 @@ impl Model {
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
+            Action::ReviewOpen { .. } if self.reviews_in_code() => Some(code_flip::USERS_ALONE),
             Action::Language(step) => Self::language_refusal(step, origin),
+            Action::ConfigTs(step) => Self::config_ts_refusal(step, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it,
             // moves to it or closes it.
             Action::EditorOpen => Some(editor::USERS_ALONE),
@@ -10193,6 +10304,7 @@ impl Model {
             Action::FieldEdit { .. } => self.field().is_some_and(|(of, _)| matches!(of, "compose" | "note")),
             Action::OpenCompose { .. }
             | Action::RoutineNew
+            | Action::AppletNew
             | Action::AgentDraft { .. }
             | Action::CloseCompose
             | Action::ComposeSubmit { .. }
@@ -10244,7 +10356,10 @@ impl Model {
             return Some(crate::bug::OPEN);
         }
         // Agent Permissions… too: no ⌘W, ⌘E or ⌘N acts behind it, or takes the ↵ meant for its Save.
-        let boxes = matches!(action, Action::OpenCompose { .. } | Action::QuickOpen { .. } | Action::RoutineNew);
+        let boxes = matches!(
+            action,
+            Action::OpenCompose { .. } | Action::QuickOpen { .. } | Action::RoutineNew | Action::AppletNew
+        );
         if self.profile_rules.is_some() && !named_close && (for_panes || picker || boxes) {
             return Some(crate::profile_rules::OPEN);
         }
@@ -10311,7 +10426,11 @@ impl Model {
         // The draft's title or a picture taking the keyboard is the box opening.
         let opens = matches!(
             action,
-            Action::OpenCompose { .. } | Action::RoutineNew | Action::AgentDraft { .. } | Action::CaptureTitle
+            Action::OpenCompose { .. }
+                | Action::RoutineNew
+                | Action::AppletNew
+                | Action::AgentDraft { .. }
+                | Action::CaptureTitle
         );
         // ⌘⇧N opens the box as ⌘N does; over an open one it makes an empty one the note
         // (`quick_open`), but not under the palette or the picker.
@@ -10407,7 +10526,6 @@ impl Model {
             | Action::TabEdit { .. }
             | Action::TaskRename { .. }
             | Action::WorktreeEdit { .. }
-            | Action::AppletNew
             | Action::ProjectAdd { .. }
             // A click on a pane, an app's among them, or files dropped on one.
             | Action::Focus { .. }
@@ -10419,6 +10537,7 @@ impl Model {
             | Action::HostSignIn { .. }
             | Action::HostShell { .. }
             | Action::SettingsDispatch { .. } => Some(true),
+            Action::AppletNew if !self.compose_applet => Some(true),
             _ => None,
         }
     }
@@ -10476,7 +10595,10 @@ impl Model {
             new_tab: matches!(sent.action, Action::NewTab | Action::NewEmptyTab),
             on_show: *self.space() == Owner::Home,
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
-            typing: origin != Origin::User && (self.chat_keys() || self.composing() || self.code_here()),
+            typing: origin != Origin::User
+                && (self.chat_keys() || self.composing() || self.code_here())
+                && !matches!(&sent.action, Action::AppletMade { make, .. } if self.applet_asks(make))
+                && !self.code_leads(&sent.action),
         };
         // A count of keys is no input: it ends no mode and changes nothing on show.
         if let Some(uses) = self.key_use_step(&sent) {
@@ -10529,6 +10651,7 @@ impl Model {
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
+        self.settle_replies();
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -10610,7 +10733,7 @@ impl Model {
             self.rename_over_talk = None;
         }
         self.settle_web_address();
-        self.settle_applet();
+        self.settle_name();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
         self.settle_pr_threads();
@@ -10780,6 +10903,10 @@ impl Model {
         // Design's buttons leave its line the keyboard: the next change is typed at once.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Design { .. })) && matches!(action, Action::Design { .. }));
+        // Tab goes from the box's name to its next picker.
+        let own_mark = own_mark
+            || (matches!(self.mark_input, Some(MarkInput::Name { .. }))
+                && matches!(action, Action::ComposePickerStep { .. }));
         // And who sees the comment being typed.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
@@ -10880,6 +11007,7 @@ impl Model {
                     | Action::PaletteThemes
                     | Action::OpenCompose { .. }
                     | Action::RoutineNew
+                    | Action::AppletNew
                     | Action::AgentDraft { .. }
                     | Action::QuickOpen { .. }
                     | Action::ToggleKeys
@@ -11015,7 +11143,7 @@ impl Model {
         }
         self.by_user = user;
         // While the user types in the drawer, no one else moves what their keys go to.
-        let typing = !user && (self.chat_keys() || self.composing());
+        let typing = !user && (self.chat_keys() || self.composing()) && !self.code_leads(&action);
         let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone(), self.city_card));
         // A task's first start that failed with nothing written shows Not running, no composer (#1016):
         // the keyboard leaves the conversation, whatever kept it through this step.
@@ -11152,6 +11280,8 @@ impl Model {
         let routine_listed = routine.is_some_and(|(name, file)| self.routine_listed(name, file));
         // "Submit review?" goes once it would post anything else than it shows.
         let review_stands = self.confirm.as_ref().is_some_and(|c| c.review.iter().all(|on| self.review_stands(on)));
+        let config = self.confirm.as_ref().and_then(|c| c.config_ts.as_deref());
+        let config_stands = config.is_some_and(|hash| self.config_ts_asks(hash));
         let panes = &self.panes;
         if let Some(confirm) = &mut self.confirm {
             confirm.running.retain(|r| panes.iter().any(|p| p.id == r.pane));
@@ -11176,6 +11306,8 @@ impl Model {
                 None if let Some(path) = &confirm.note => self.projects.lists(path),
                 // "Delete this app?" too.
                 None if let Some(id) = &confirm.applet => self.applets.owns(id),
+                // "Turn on config.ts?" goes once the file is another.
+                None if confirm.config_ts.is_some() => config_stands,
                 None if !confirm.review.is_empty() => review_stands,
                 // "Done, and close its workspace?" goes once nothing in it runs, or the task is done already.
                 None if let Some(id) = confirm.done => {
@@ -11385,9 +11517,9 @@ impl Model {
                 }
             }
             Action::PageReload { pane, stop } => self.page_reload(pane, stop, effects),
-            Action::AppletNew => self.applet_new(),
-            Action::AppletBring { path } => self.applet_make(crate::applets::Start::File { path }, effects),
-            Action::AppletMade { app, start } => self.applet_made(app, start, effects),
+            Action::AppletNew => self.applet_new(effects),
+            Action::AppletBring { path } => self.applet_make(crate::applets::Start::File { path }.into(), effects),
+            Action::AppletMade { app, make } => self.applet_made(app, make, effects),
             Action::AppletDiscuss { id, dir, page, data } => self.applet_discuss(&id, dir, &page, &data, effects),
             Action::Design { pane, design } => self.design_act(pane, design, effects),
             Action::DesignSaid { id, news } => self.design_news(id, news, effects),
@@ -11511,8 +11643,14 @@ impl Model {
             },
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskSetState { id, state } => self.tasks.set_state(id, state),
-            Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
-            Action::TaskHold { id } => self.tasks.hold(id),
+            Action::TaskSnooze { id, until } => {
+                self.reply_off(&Subject::Task(id));
+                self.tasks.snooze(id, until)
+            }
+            Action::TaskHold { id } => {
+                self.reply_off(&Subject::Task(id));
+                self.tasks.hold(id)
+            }
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
             Action::TaskName { id, name } => self.task_rename(id, &name),
             Action::TaskUndo => self.later_undo(),
@@ -11906,7 +12044,7 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                    | "applet",
+                    | "name",
                 ) => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
@@ -12039,6 +12177,14 @@ impl Model {
                     Enter::Wait => return,
                     Enter::Add => {}
                 }
+                if self.compose_applet {
+                    return self.applet_submit(effects);
+                }
+                // A name another has: said, the line kept.
+                if let Some(why) = self.name_refused() {
+                    self.compose_note = Some(why);
+                    return;
+                }
                 // The machine named cannot take it: said, the line kept. Never run here instead.
                 if let Some(why) = self.box_refused() {
                     self.compose_note = Some(why);
@@ -12080,6 +12226,7 @@ impl Model {
                 let routine = self.compose_routine;
                 let agent = self.compose_agent.clone();
                 let permission = self.chosen_permission();
+                let access = self.chosen_access();
                 // "no repository" chosen: the task does not take the workspace's checkout.
                 let shares = !self.compose_picked.no_repo;
                 // Read while the box is open: its choice goes with it.
@@ -12091,6 +12238,9 @@ impl Model {
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
                     }
+                    if !self.compose_name.is_empty() {
+                        self.tasks.set_draft_name(id, self.compose_name.clone());
+                    }
                     if !called.is_empty() {
                         // Never too many (`box_called`). Its place also when filed for later: its agents need it.
                         let _ = self.call_file(id, called, shared, self.compose_picked.permission);
@@ -12099,6 +12249,7 @@ impl Model {
                         }
                     }
                     self.tasks.set_permission(id, permission);
+                    self.tasks.set_access(id, access);
                     if self.compose_brief.is_some() {
                         self.brief_filed(id);
                     }
@@ -12155,7 +12306,8 @@ impl Model {
             Action::ComposeMore { marks } => self.picker_more(marks),
             Action::ComposePickerStep { delta } => self.picker_step(delta),
             Action::ComposeDefault => self.picker_make_default(effects),
-            Action::ComposePen if self.composing() => {
+            // A picture does not go to a new app.
+            Action::ComposePen if self.composing() && !self.compose_applet => {
                 self.compose_pen = true;
                 effects.push(Effect::PenStart);
             }
@@ -12446,6 +12598,18 @@ impl Model {
                     self.list_back(selected);
                 }
             }
+            Action::GroupFold { group } => {
+                let selected = self.list_row();
+                match self.groups_folded.iter().position(|folded| *folded == group) {
+                    Some(at) => drop(self.groups_folded.remove(at)),
+                    None => self.groups_folded.push(group.clone()),
+                }
+                // On its row still, else on the heading that folded it.
+                if selected.is_some() {
+                    self.list_back(Some(ListRow::Group(group)));
+                    self.list_back(selected);
+                }
+            }
             Action::SkillGroupFold { scope } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
                 self.skills.fold(scope);
@@ -12572,6 +12736,7 @@ impl Model {
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
                 Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
+                Some(ListRow::Group(group)) => self.act(Action::GroupFold { group }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
                 Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
@@ -12783,9 +12948,11 @@ impl Model {
                 });
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
+                let own = self.config_ts_commands().to_vec();
+                let built_in = self.config_ts_built_in().iter().filter(|title| !own.contains(title)).cloned().collect();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None });
+                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own, built_in });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -12858,11 +13025,19 @@ impl Model {
                     }
                     return;
                 }
-                match palette.matches().get(at) {
+                match palette.matches().into_iter().nth(at) {
                     // The command runs from where the keyboard was.
-                    Some(&command) => {
+                    Some(commands::Row::Command(command)) => {
                         self.palette_closed(effects);
                         effects.push(Effect::Run { command })
+                    }
+                    Some(commands::Row::Own(title)) => {
+                        self.palette_closed(effects);
+                        self.config_ts_call(title, false, effects)
+                    }
+                    Some(commands::Row::BuiltIn(title)) => {
+                        self.palette_closed(effects);
+                        self.config_ts_call(title, true, effects)
                     }
                     // Nothing there: it stays open, so the query can be fixed.
                     None => self.palette = Some(palette),
@@ -13176,6 +13351,11 @@ impl Model {
                 self.confirm = None;
                 self.applet_trash(id, effects);
             }
+            // Yes to "Turn on config.ts?".
+            Action::QuitConfirm if let Some(hash) = self.confirm.as_ref().and_then(|c| c.config_ts.clone()) => {
+                self.confirm = None;
+                self.config_ts_turn_on(hash, effects);
+            }
             // Yes to "Submit review?".
             Action::QuitConfirm if self.confirm.as_ref().is_some_and(|c| !c.review.is_empty()) => {
                 let reviews = self.confirm.take().map(|c| c.review).unwrap_or_default();
@@ -13269,6 +13449,7 @@ impl Model {
             }
             Action::MarkLeave => {
                 self.design_untype();
+                self.name_typed();
                 self.mark_input = None;
             }
             Action::ListMarkEdit { field } => {
@@ -13624,6 +13805,8 @@ impl Model {
                     return self.chat_act(Action::TalkSend, effects);
                 }
                 if let Some(subject) = self.talk_lane() {
+                    // The user's Resume: its messages in line go with it.
+                    self.unline(&subject);
                     self.talk_to(subject, true, effects);
                 }
             }
@@ -13812,6 +13995,7 @@ impl Model {
                 let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
                 self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
                 let auto = auto.into_iter().filter(|_| idle);
+                let asked = answered.clone();
                 for subject in answered.into_iter().filter(|_| !busy).chain(auto) {
                     let start = Some(&subject).filter(|s| !self.agent_runs(s)).and_then(|s| self.agent_start(s));
                     if let Some((start @ agents::Start::Resume { .. }, cwd)) = start {
@@ -13821,8 +14005,15 @@ impl Model {
                         effects.push(self.start_effect(subject, start, cwd, None));
                     }
                 }
+                // Not started: a reply that waited for it is the user's to send again.
+                for subject in asked {
+                    if !self.agent_runs(&subject) {
+                        self.reply_holds(&subject);
+                    }
+                }
             }
             Action::TaskStop { id } => {
+                self.reply_off(&id);
                 if let Some(task) = id.task() {
                     self.move_drop(task);
                     self.back_drop(task, effects);
@@ -13911,12 +14102,14 @@ impl Model {
             Action::SetDisplays { displays, main } => self.set_displays(displays, main),
             Action::SideRail(act) => self.side_rail_act(act, effects),
             Action::Language(step) => self.language_step(step, effects),
+            Action::ConfigTs(step) => self.config_ts_step(step, effects),
             // Carried out in `update`, with its origin.
             Action::DesktopWindows { .. }
             | Action::DesktopGrant { .. }
             | Action::WindowPlace { .. }
             | Action::WindowTile { .. }
             | Action::AppOpen { .. }
+            | Action::WindowUsed { .. }
             | Action::LayoutUndo => {}
             action @ (Action::AskBarOpen
             | Action::AskBarClose
@@ -13974,19 +14167,30 @@ impl Model {
                 self.armed_diffs(effects);
             }
             Action::SetFactories { on, listed } => {
-                // A read may reorder rows: list mode stays on its factory.
+                // A read may reorder rows: list mode stays on its factory; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
+                let first = self.factories.listed.is_empty();
                 self.factories.set(on, listed);
+                self.factories_read(first);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Factories);
                 }
             }
+            Action::FactoryStep { pane, step } => self.factory_step(pane, step, effects),
             Action::SetApplets { on, listed } => {
-                // A read may reorder rows: list mode stays on its app.
+                // A read may reorder rows: list mode stays on its app; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Apps);
                 }
@@ -14312,6 +14516,9 @@ impl Model {
     /// its wait for a letter or a name, its filter, its commands in the palette.
     fn set_features(&mut self, features: Features, effects: &mut Vec<Effect>) {
         self.features = features;
+        if !self.features.on(Feature::ConfigTs) {
+            self.config_ts = Default::default();
+        }
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
             self.pairing = None;
@@ -14527,18 +14734,23 @@ impl Model {
     /// that repository's folder (`routines::repo_folder`), so it is the repository's routine.
     fn routine_authoring(&self, task: &Task) -> Option<String> {
         let dir = self.routines.dir.as_deref().filter(|_| task.routine_draft)?;
-        let repo = task.dir().filter(|dir| self.repos.iter().any(|repo| &repo.path == *dir));
-        let dir = match repo {
+        let dir = match self.routine_repo(task.dir()) {
             Some(repo) => format!("{dir}/{}", crate::routines::repo_folder(repo)),
             None => dir.to_string(),
         };
-        // Names and file names alike: `ci-check.md` named `ci` takes both, a broken file its own.
-        let stem = |file: &str| file.rsplit('/').next().unwrap_or(file).trim_end_matches(".md").to_string();
-        let listed = self.routines.listed.iter().flat_map(|r| [r.label().to_string(), stem(&r.file)]);
-        let mut taken: Vec<String> = listed.chain(self.routines.broken.iter().map(|b| stem(&b.file))).collect();
+        let mut taken: Vec<String> = self.routines.names().map(|(_, name)| name.to_string()).collect();
         (taken.sort(), taken.dedup());
         let room = crate::routines::MAX_ROUTINES.saturating_sub(self.routines.listed.len());
-        Some(crate::routines::authoring(&dir, &taken, room, &task.skills))
+        // Read back from a file: only a name its file could have.
+        let name = task.draft_name.as_deref().filter(|name| agents::default_name(name));
+        // Another repository's may have it: that is another routine.
+        taken.retain(|taken| name.is_none_or(|name| !taken.eq_ignore_ascii_case(name)));
+        Some(crate::routines::authoring(&dir, name, &taken, room, &task.skills))
+    }
+
+    /// The listed repository whose routine one written from `dir` is; none: global.
+    fn routine_repo<'a>(&self, dir: Option<&'a String>) -> Option<&'a str> {
+        dir.filter(|dir| self.repos.iter().any(|repo| &repo.path == *dir)).map(String::as_str)
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
@@ -15262,7 +15474,8 @@ impl Model {
         }
         let picked = std::mem::take(&mut self.compose_picked);
         // A choice made before a word was typed is kept too.
-        let line = self.compose.take().filter(|line| !line.text().is_empty() || picked != Picked::default());
+        let named = !self.compose_name.is_empty();
+        let line = self.compose.take().filter(|line| !line.text().is_empty() || picked != Picked::default() || named);
         let images = std::mem::take(&mut self.compose_images);
         let (refs, folder, quick) =
             (std::mem::take(&mut self.compose_refs), self.compose_folder.take(), self.quick.take());
@@ -15270,6 +15483,7 @@ impl Model {
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
+            let (applet, name) = (self.compose_applet, std::mem::take(&mut self.compose_name));
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
             let was = self.compose_kept.take().filter(|kept| (brief.is_some() || kept.own()) && !kept.theirs);
             let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
@@ -15283,6 +15497,8 @@ impl Model {
                 picked,
                 routine,
                 agent,
+                applet,
+                name,
                 comments,
                 brief,
                 under,
@@ -15364,13 +15580,13 @@ impl Model {
         }
         draft.agent = draft.agent.take().or_else(|| agent.clone());
         draft.effort = draft.effort.take().or_else(|| effort.clone());
-        // A routine's or an agent's file is written here.
-        let here = self.compose_routine || self.compose_agent.is_some();
+        // A routine's, an agent's or an app's file is written here.
+        let here = !self.box_tasks();
         draft.machine = draft.machine.take().or_else(|| machine.clone()).filter(|_| !here);
         // With no folder named, the one the machine would take; a `>web` neither has was still asked for.
         let asked = |word: &str| word.strip_prefix('>').is_some_and(|name| name.starts_with(char::is_alphabetic));
         if draft.repo.is_none() && !draft.title.split_whitespace().any(asked) {
-            draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w));
+            draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w, draft.agent.as_deref()));
         }
         // A checkout picked here is no folder there: its repository.
         let path = draft.repo.as_deref().filter(|at| draft.machine.is_some() && self.repo_listed(at));
@@ -15411,7 +15627,10 @@ impl Model {
         let Some(line) = self.compose_line() else { return Vec::new() };
         let (listed, pointed) =
             (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
-        compose::read_spans(line, listed, pointed, &self.loaded(line, &self.known, true))
+        let mut spans = compose::read_spans(line, listed, pointed, &self.loaded(line, &self.known, true));
+        // A new app's box takes where and who alone: the rest is its words.
+        spans.retain(|span| !self.compose_applet || matches!(span.mark, '>' | '@'));
+        spans
     }
 
     /// Opens the new-task box with `text`. `kept`: an empty one takes back the line a
@@ -15439,6 +15658,7 @@ impl Model {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
+            (self.compose_applet, self.compose_name) = (kept.applet, kept.name);
             (self.compose_comments, self.compose_brief) = (kept.comments, kept.brief);
             self.compose_kept = kept.under.map(|under| *under);
             // A branch picked is in Existing branch.
@@ -15481,7 +15701,8 @@ impl Model {
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
         self.branches = None;
         self.compose_routine = false;
-        self.compose_agent = None;
+        (self.compose_agent, self.compose_applet) = (None, false);
+        self.compose_name.clear();
         self.compose_brief = None;
         self.compose_comments.clear();
         self.side_rail.boxed = false;
@@ -15717,6 +15938,13 @@ impl Model {
             return;
         }
         // Nor the permission mode's, and what an agent may do unasked is the user's alone.
+        if mark == '?' && self.box_sends() {
+            if self.by_user {
+                let access = crate::workers::Access::ALL.into_iter().find(|a| name.as_deref() == Some(a.label()));
+                self.compose_picked.access = access;
+            }
+            return;
+        }
         if mark == '?' {
             if self.by_user {
                 let mode = agents::Permission::ALL.into_iter().find(|mode| name.as_deref() == Some(mode.label()));
@@ -15725,8 +15953,9 @@ impl Model {
             return;
         }
         self.compose_picked.theirs |= !self.by_user;
-        // The default agent is no choice: none is kept for it.
-        let name = name.filter(|name| mark != '@' || !name.eq_ignore_ascii_case(self.default_agent()));
+        // The default agent is no choice: none is kept for it. A new app's default is not that one.
+        let default = |name: &String| name.eq_ignore_ascii_case(self.default_agent()) && !self.compose_applet;
+        let name = name.filter(|name| mark != '@' || !default(name));
         // The quick note keeps its project as its own (its pill's × too).
         match (mark, self.quick.as_mut()) {
             ('#', Some(quick)) => quick.project = name,
@@ -15855,7 +16084,9 @@ impl Model {
     /// The tags the box's line may hold: `%machine` once a worker is paired.
     pub fn tag_keys(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
         let machines = self.box_machines();
-        TAG_KEYS.into_iter().filter(move |(key, _)| *key != "%" || machines)
+        let applet = self.compose_applet;
+        let takes = move |key: &str| if applet { matches!(key, ">" | "@") } else { key != "%" || machines };
+        TAG_KEYS.into_iter().filter(move |(key, _)| takes(key))
     }
 
     /// The tags a line may hold, while the box is open and its sheet shows ("?", ⌘/). The
@@ -15955,7 +16186,8 @@ impl Model {
             }
             '>' => self.repo_names().map(|(name, path)| of("repo", name, short(self.home.as_deref(), path))).collect(),
             '@' => {
-                let agents = self.known.names.agents.iter();
+                let builds = |name: &&String| !self.compose_applet || self.builds_apps(name);
+                let agents = self.known.names.agents.iter().filter(builds);
                 agents.map(|name| of("agent", name, self.agent_kind(name))).collect()
             }
             '$' => {
@@ -16009,6 +16241,10 @@ impl Model {
         }
         let key = self.menu_key()?;
         if self.menu.key.as_ref() == Some(&key) && self.menu.dismissed {
+            return None;
+        }
+        // Any other mark is a new app's words: `#fff`.
+        if self.compose_applet && !matches!(key.1, '>' | '@' | '/') {
             return None;
         }
         // What ↑ or ↓ did holds while the same word is typed on.
@@ -16237,7 +16473,7 @@ impl Model {
                 let worker = self.workers.iter().find(|w| w.id == id);
                 worker.and_then(|w| match draft.repo.as_deref() {
                     Some(name) => Some(self.alias_there(w, name).to_string()),
-                    None => w.full.then(|| crate::workers::HOME_ALIAS.to_string()),
+                    None => self.gives_home(w, draft.agent.as_deref()).then(|| crate::workers::HOME_ALIAS.to_string()),
                 })
             }
             None => draft.repo.clone().filter(|_| path.is_none()),
@@ -16461,7 +16697,9 @@ impl Model {
             }),
             _ => None,
         };
-        Some(agents::authoring(dir, name, saved.map(|saved| saved.name.as_str()), now.as_deref(), &taken))
+        let file = saved.map(|saved| saved.name.as_str());
+        let named = task.draft_name.as_deref().filter(|name| agents::default_name(name));
+        Some(agents::authoring(dir, name, named, file, now.as_deref(), &taken))
     }
 
     /// A run of `routine` filed as a task, not started: `by` says who started it.
@@ -16927,6 +17165,7 @@ impl Model {
                     | ListRow::RepoGroup(_)
                     | ListRow::RoutineGroup(_)
                     | ListRow::SkillGroup(_)
+                    | ListRow::Group(_)
                     | ListRow::ProjectGroup(_)
                     | ListRow::TodoHead(_)
             )
@@ -16950,6 +17189,7 @@ impl Model {
     /// A move made with the mouse: if it changed the task, a notice offers to take it back.
     fn row_move(&mut self, id: TaskId, moved: Moved, change: impl FnOnce(&mut Tasks)) {
         let before = self.tasks.get(id).cloned();
+        self.reply_off(&Subject::Task(id));
         change(&mut self.tasks);
         if before.is_some() && self.tasks.get(id) != before.as_ref() {
             self.undo_offer = Some(Notice { moved, until: self.now.saturating_add(NOTICE_MS) });
@@ -18056,7 +18296,7 @@ impl Model {
     /// Tasks under Needs you by state that the user snoozed in their header: listed under Later.
     pub(crate) fn snoozed_needing(&self) -> usize {
         let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
-        self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
+        self.tasks.list.iter().filter(|task| self.snoozed(task.id) && needs(task.id)).count()
     }
 
     /// The pane a session runs in, as found there, in any tab.
@@ -18215,7 +18455,7 @@ impl Model {
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
-            Some(MarkInput::Applet { text }) => return Some(("applet", text)),
+            Some(MarkInput::Name { text }) => return Some(("name", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -18275,8 +18515,8 @@ impl Model {
                 Some(MarkInput::Design { text, .. }) => Some(text),
                 _ => None,
             },
-            "applet" => match &self.mark_input {
-                Some(MarkInput::Applet { text }) => Some(text),
+            "name" => match &self.mark_input {
+                Some(MarkInput::Name { text }) => Some(text),
                 _ => None,
             },
             "comment" => match &self.mark_input {
@@ -18309,7 +18549,7 @@ impl Model {
             Mode::Mark if self.edits_comment() => return None,
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
-            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Applet { .. })) => "applet",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Name { .. })) => "name",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -18336,6 +18576,35 @@ impl Model {
     /// The line in the new-task box.
     pub fn compose_line(&self) -> Option<&String> {
         self.compose.as_ref().map(Field::line)
+    }
+
+    /// The group of the apps `repo` names (none: the user's): by its folder, so one of another repository's of that
+    /// name is not folded too.
+    pub fn apps_group(&self, repo: Option<&str>) -> ListGroup {
+        let folder = |name: &str| self.workspace_repo().map_or(name.to_string(), |(dir, _)| dir.to_string());
+        ListGroup::Apps(repo.map(folder))
+    }
+
+    /// Whether `group`'s rows are folded under its heading.
+    pub fn is_folded(&self, group: &ListGroup) -> bool {
+        self.groups_folded.contains(group)
+    }
+
+    /// `items`' rows, each run of one group under its heading, which folds it.
+    fn group_rows<T>(
+        &self,
+        items: &[T],
+        group: impl Fn(&T) -> ListGroup,
+        rows: impl Fn(&T) -> Vec<ListRow>,
+    ) -> Vec<ListRow> {
+        let mut all = Vec::new();
+        for run in items.chunk_by(|a, b| group(a) == group(b)) {
+            let of = group(&run[0]);
+            let folded = self.is_folded(&of);
+            all.push(ListRow::Group(of));
+            all.extend(run.iter().filter(|_| !folded).flat_map(&rows));
+        }
+        all
     }
 
     /// The rows of the open section, top to bottom, as the secondary bar draws them.
@@ -18373,14 +18642,18 @@ impl Model {
                 rows
             }
             Some(Section::Factories) => {
-                self.factories.listed.iter().map(|factory| ListRow::Factory(factory.file.clone())).collect()
+                let row = |of: &crate::factories::Factory| vec![ListRow::Factory(of.file.clone())];
+                self.group_rows(&self.factories.listed, |of| ListGroup::Factories(of.group().map(String::from)), row)
             }
-            Some(Section::Apps) => self.applets.listed.iter().map(|app| ListRow::Applet(app.id.clone())).collect(),
+            Some(Section::Apps) => {
+                let row = |app: &crate::applets::App| vec![ListRow::Applet(app.id.clone())];
+                self.group_rows(&self.applets.listed, |app| self.apps_group(app.about.repo.as_deref()), row)
+            }
             Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {
                 self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
             }
-            Some(Section::Agents) => self.personas().into_iter().flat_map(|p| p.rows()).collect(),
+            Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
             }
@@ -20208,6 +20481,7 @@ mod tests {
         Action::ViewerComment { .. },
         Action::ViewerZoom { .. },
         Action::ViewerPan { .. },
+        Action::FactoryStep { .. },
         Action::ViewerPlay { .. },
         Action::ExplorerOpen { .. },
         Action::CityPane { .. },
@@ -20300,9 +20574,11 @@ mod tests {
         Action::SetDisplays { .. },
         Action::SideRail(_),
         Action::Language(_),
+        Action::ConfigTs(_),
         Action::DesktopWindows { .. },
         Action::DesktopGrant { .. },
         Action::WindowPlace { .. },
+        Action::WindowUsed { .. },
         Action::WindowTile { .. },
         Action::AppOpen { .. },
         Action::LayoutUndo,
@@ -20361,6 +20637,7 @@ mod tests {
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
         Action::SkillGroupFold { .. },
+        Action::GroupFold { .. },
         Action::ProjectGroupFold { .. },
         Action::ProjectUnfold { .. },
         Action::TodoTick { .. },
@@ -20614,7 +20891,9 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
             limits: false,
             host: None,
         }
@@ -20777,10 +21056,7 @@ mod tests {
                 page: "/a/index.html".into(),
                 data: "/d".into(),
             },
-            Action::AppletMade {
-                app: crate::applets::App { id: "wheel".into(), name: text(), why: None, about: Default::default() },
-                start: crate::applets::Start::Words { words: text() },
-            },
+            Action::AppletMade { app: None, make: crate::applets::Start::Words { words: text() }.into() },
             Action::WebAt { pane: 1, url: text() },
             Action::LocalAsk {
                 pane: 1,
@@ -21024,6 +21300,7 @@ mod tests {
             Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
             Action::ViewerPan { pane: 1, by: [4., 0.] },
+            Action::FactoryStep { pane: 1, step: crate::factory_city::Step::Reset },
             Action::ViewerPlay { pane: None, play: false },
             Action::ExplorerOpen { root: None, axis: Axis::Right },
             Action::CityPane { axis: Axis::Right },
@@ -21145,9 +21422,17 @@ mod tests {
             Action::SetDisplays { displays: Vec::new(), main: None },
             Action::SideRail(side_rail::Act::Pin),
             Action::Language(language::Step::Hover),
+            Action::ConfigTs(config_ts::Step::Toggle),
             Action::DesktopWindows { windows: Vec::new() },
             Action::DesktopGrant { app: "Notes".into(), level: crate::agent_mode::Level::See },
             Action::WindowPlace { window: 1, display: None, region: desktop::Region::Left },
+            Action::WindowUsed {
+                task: 1,
+                window: 1,
+                what: crate::agent_mode::AppUse::Read,
+                step: desktop::UseStep::Served,
+                at: 0,
+            },
             Action::WindowTile { windows: vec![1, 2], display: None },
             Action::AppOpen { app: "Notes".into(), region: None },
             Action::LayoutUndo,
@@ -21205,6 +21490,7 @@ mod tests {
             Action::RoutineFold { name: "ci".into() },
             Action::RoutineGroupFold { repo: None },
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
+            Action::GroupFold { group: ListGroup::Saved },
             Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
             Action::ProjectUnfold { path: "/p/a".into() },
             Action::TodoTick { line: 0 },
@@ -22254,7 +22540,10 @@ mod tests {
         goto_open(&mut m);
         go_type(&mut m, ">next tab");
         let palette = m.palette.as_ref().expect("open");
-        assert_eq!((palette.view(), palette.matches().first()), (commands::View::Commands, Some(&Command::NextTab)));
+        assert_eq!(
+            (palette.view(), palette.matches().first()),
+            (commands::View::Commands, Some(&commands::Row::Command(Command::NextTab)))
+        );
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
         go_type(&mut m, ">next tab");
@@ -22300,7 +22589,7 @@ mod tests {
         // Typing narrows it to its first match; ↓ wraps; ↵ runs the highlighted one and closes it.
         m.update(Action::FieldEdit { edit: Edit::Insert("next".into()) });
         let rows = m.palette.as_ref().map(Palette::matches).unwrap_or_default();
-        assert_eq!(rows[..2], [Command::FocusNext, Command::NextTab]);
+        assert_eq!(rows[..2], [Command::FocusNext, Command::NextTab].map(commands::Row::Command));
         m.update(Action::PaletteMove { delta: rows.len() as i32 + 1 });
         assert_eq!(m.update(Action::PaletteChoose { index: None }), vec![Effect::Run { command: Command::NextTab }]);
         assert_eq!((m.palette.is_none(), m.mode()), (true, Mode::Normal));
@@ -22570,8 +22859,12 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
-                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                        Some(desktop::SHELLS_ALONE)
+                    }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.
@@ -24367,7 +24660,7 @@ mod tests {
         m.update(file("/w/a.md", Some(task)).sent_by(Origin::Socket));
         let doc = Kind::File { path: "/w/a.md".into() };
         assert_eq!(shown_kinds(&m), [talk, doc, Kind::Terminal]);
-        assert_eq!((m.space(), m.focused == shell), (&task_space(task), false), "it takes the keyboard, as before");
+        assert_eq!((m.space(), m.focused == shell), (&task_space(task), true), "the keyboard stays");
         assert!(!opened(&m, task), "on show: nothing to mark");
     }
 
@@ -34312,8 +34605,12 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
-                    Action::DesktopWindows { .. } if origin == Origin::Socket => Some(desktop::SHELLS_ALONE),
+                    Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
+                    Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
+                        Some(desktop::SHELLS_ALONE)
+                    }
                     Action::DesktopGrant { .. } => Some(desktop::USERS_ALONE),
                     Action::LayoutUndo if origin != Origin::User => Some(desktop::NOTHING_TO_UNDO),
                     // The samples name windows the desktop does not have.

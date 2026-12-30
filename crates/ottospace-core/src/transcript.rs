@@ -1202,6 +1202,8 @@ pub struct Open {
     id: String,
     pub label: String,
     pub since: u64,
+    /// A shell's: it works on alone, no agent in it.
+    command: bool,
 }
 
 /// A wake its agent set: when, and why (its words, one line, may be empty; to the page alone,
@@ -1568,6 +1570,11 @@ impl Transcript {
     /// A subtask it started still runs.
     pub fn waits_on_subtasks(&self) -> bool {
         !self.open.is_empty()
+    }
+
+    /// Its turn over, only background commands run (a build, a CI watch): no sub-agent or workflow, which works on.
+    pub fn waits_on_commands(&self) -> bool {
+        self.waiting().is_some() && self.open.iter().all(|open| open.command)
     }
 
     /// It goes on by itself once its turn is over: a subtask runs, or it wakes later.
@@ -2078,7 +2085,8 @@ impl Transcript {
                 if let Some(id) = id.clone().filter(|id| !self.open.iter().any(|open| open.id == *id)) {
                     let label = crate::working::waits_on(Some(description.text())).unwrap_or_default();
                     let label = label.chars().take(MAX_WAIT_LABEL).collect();
-                    self.open.push(Open { id, label, since: self.time(at).unwrap_or(at) });
+                    let command = self.shells.iter().any(|(of, _)| *of == id);
+                    self.open.push(Open { id, label, since: self.time(at).unwrap_or(at), command });
                     let over = self.open.len().saturating_sub(MAX_SUBS);
                     self.open.drain(..over);
                 }

@@ -154,9 +154,9 @@ impl Model {
         }
         self.move_row(&subject, &to.name, MoveStage::Asking);
         self.handing.push(Handing { task: id, to, armed: true, from: 0, asked: None, again: false });
-        // The user's hold on the queue is not one on this.
+        // The user's hold on the queue is not one on this, nor its wait for room.
         if let Some(chat) = self.chat_mut(&subject) {
-            chat.held = false;
+            (chat.lined, chat.held) = (false, false);
         }
         self.send_queued(&subject, effects);
         true
@@ -477,7 +477,9 @@ pub(super) mod tests {
             host: None,
             moves: true,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
         };
         m.update(Action::WorkerPaired { worker }.sent_by(Origin::User));
         let path = "/code/app".to_string();
@@ -574,6 +576,7 @@ pub(super) mod tests {
             told: None,
             work: Some(moved().work),
             own: None,
+            access: None,
             branch: branch.map(String::from),
             stage,
             stopped: false,
@@ -603,6 +606,17 @@ pub(super) mod tests {
             Some(MoveStage::Failed { why }) => why.clone(),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// Its reply waits in line for room: the handoff is asked for at once all the same.
+    #[test]
+    fn a_move_waits_for_no_room() {
+        let (mut m, two, id) = live();
+        let queued = m.queued("go on".into(), Vec::new());
+        m.queue_mut(&two).unwrap().push(queued);
+        m.chat_mut(&two).unwrap().lined = true;
+        assert!(asked(&m.update(Action::TaskMove { task: id, to: ATLAS })));
+        assert!(m.chat(&two).is_some_and(|chat| !chat.lined));
     }
 
     /// Refused once its worker is asked to start: here again, its session its own.

@@ -1022,7 +1022,12 @@ impl Model {
     /// The conversation the workspace on show's comments go to: its session's, or its front
     /// task's, while its agent runs. A watched or ended one takes none.
     pub(super) fn comments_agent(&self) -> Option<Subject> {
-        let subject = match self.comments_space().clone() {
+        self.space_agent(self.comments_space())
+    }
+
+    /// The agent of workspace `space`, if it takes a message.
+    pub(super) fn space_agent(&self, space: &Owner) -> Option<Subject> {
+        let subject = match space.clone() {
             Owner::Session { runner, id } => Subject::Session { runner, id },
             space => Subject::Task(self.front(&space)?),
         };

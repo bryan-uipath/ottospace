@@ -119,8 +119,12 @@ impl Model {
         self.finish.away.contains(&id)
     }
 
-    /// True if the user snoozed the task and it has not needed them since.
+    /// True if the user snoozed the task and it has not needed them since, or their reply to it waits for room.
     pub fn snoozed(&self, id: TaskId) -> bool {
+        self.put_off(id) || self.reply_in_line(id)
+    }
+
+    fn put_off(&self, id: TaskId) -> bool {
         self.finish.snoozed.iter().any(|snooze| snooze.task == id)
     }
 
@@ -154,7 +158,7 @@ impl Model {
     pub(crate) fn end_snooze(&mut self, subject: &Subject) {
         // A member's is the snooze of the task it shows as.
         let Some(id) = subject.task().map(|id| self.tasks.host(id)) else { return };
-        if self.snoozed(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
+        if self.put_off(id) || self.tasks.get(id).is_some_and(|t| t.snoozed_until().is_some()) {
             self.bring_back(id);
             // One held too is back as its agent is: at work, not needing them.
             self.chat_state(&Subject::Task(id));
@@ -849,6 +853,9 @@ impl Model {
         let resumes = self.finish.resume.contains(&id);
         self.finish.resume.retain(|task| *task != id);
         if !added {
+            if resumes {
+                self.reply_holds(&Subject::Task(id));
+            }
             return true;
         }
         if let Some(task) = self.tasks.get_mut(id) {
@@ -2143,6 +2150,38 @@ mod tests {
         effects.iter().any(
             |e| matches!(e, Effect::AddWorktree { path, root, fresh: false, .. } if path == WORKTREE && root == ROOT),
         )
+    }
+
+    /// Its worktree went (a lander's) while a reply waited for room: added back, then its agent; failing, held.
+    #[test]
+    fn a_reply_in_line_brings_its_worktree_back_first() {
+        for added in [true, false] {
+            let mut m = in_its_worktree();
+            m.update(Action::AgentExited { task: ONE }.sent_by(Origin::System));
+            m.update(Action::SetRepos { repos: app(&[]) });
+            let queued = m.queued("go on".into(), Vec::new());
+            m.queue_mut(&ONE).unwrap().push(queued);
+            m.chat_mut(&ONE).unwrap().lined = true;
+            let read = |m: &mut Model| {
+                let (runner, id) = m.session_of(&ONE).unwrap();
+                m.update(Action::SessionRead { runner, id, found: None, past: Vec::new() }.sent_by(Origin::System))
+            };
+            read(&mut m);
+            let mut effects = Vec::new();
+            m.reply_go(1, &mut effects);
+            assert!(adds_back(&effects) && m.running_here() == 1, "{effects:?}");
+            assert!(!effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), "{effects:?}");
+            let (repo, path, asked) = ("/code/app".into(), WORKTREE.into(), WORKTREE.into());
+            let answer = if added {
+                Action::WorktreeAdded { repo, path, asked, fresh: false, repos: app(&[WORKTREE]) }
+            } else {
+                Action::WorktreeFailed { asked, fresh: false, taken: false, repos: app(&[]) }
+            };
+            let mut effects = m.update(answer.sent_by(Origin::System));
+            effects.extend(read(&mut m));
+            assert_eq!(effects.iter().any(|e| matches!(e, Effect::StartAgent { .. })), added, "{effects:?}");
+            assert_eq!(m.chat(&ONE).unwrap().held, !added);
+        }
     }
 
     /// Undo while git still removes it: once it is gone, it is added back, and the workspace's

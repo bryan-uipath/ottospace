@@ -267,9 +267,9 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
-    /// What a new app should do is being typed in the New app dialog (`applets`). The user's alone; its words
-    /// are never in the state.
-    Applet {
+    /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
+    /// in the state.
+    Name {
         #[serde(skip)]
         text: crate::edit::Field,
     },
@@ -289,7 +289,7 @@ impl MarkInput {
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
             | MarkInput::Todo { text }
-            | MarkInput::Applet { text } => Some(text),
+            | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -306,7 +306,7 @@ impl MarkInput {
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
             | MarkInput::Todo { text }
-            | MarkInput::Applet { text } => Some(text),
+            | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -1057,7 +1057,8 @@ impl Model {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
                 let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
                 let source = self.viewer(pane.id).is_some_and(|v| {
-                    !v.diff && v.shows == Shows::Code && crate::viewer::shows(path) == Shows::Markdown
+                    // Or its Preview, unsaved: a run ended without a quit gives that back to its source alone.
+                    (v.shows == Shows::Code || v.dirty) && crate::viewer::shows(path) == Shows::Markdown
                 });
                 RecordKind::File { path: path.clone(), top, source }
             }
@@ -1547,7 +1548,7 @@ impl Model {
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
-                | MarkInput::Applet { .. },
+                | MarkInput::Name { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1568,7 +1569,7 @@ impl Model {
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
-                | MarkInput::Applet { .. },
+                | MarkInput::Name { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1633,7 +1634,7 @@ impl Model {
                 self.comments_anchor_all(effects);
             }
             Some(MarkInput::Design { .. }) => self.design_submit(effects),
-            Some(MarkInput::Applet { .. }) => self.applet_submit(effects),
+            Some(MarkInput::Name { .. }) => self.name_typed(),
             _ => {}
         }
     }

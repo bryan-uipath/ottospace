@@ -22,6 +22,8 @@ enum Due {
     Start(RunnerId),
     /// Its time came with no room: it waits in line from here on (`room_line`), a restart too.
     Line,
+    /// There is room for the user's reply in line: it is sent.
+    Reply,
     /// Passed while ottospace was closed, or not to start as it was armed, said if why is known (`bob's model
     /// changed since you set its time`): it waits for the person.
     Missed(Option<String>),
@@ -231,11 +233,21 @@ impl Model {
         let mut busy = self.later_at_work();
         let mut due = Vec::new();
         // By priority, then oldest: a runner's slot goes to the most urgent.
-        let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(|task| waits(task, now)).collect();
+        let replies = self.replies();
+        let waits = |task: &&Task| waits(task, now) || replies.contains(&task.id);
+        let mut waiting: Vec<&Task> = self.tasks.list.iter().filter(waits).collect();
         waiting.sort_by_key(|task| (task.priority, task.id));
         // Each machine's, counted only if one waits for it: `due` asks on each pass of the shell's loop.
         let mut rooms: BTreeMap<Option<WorkerId>, Option<usize>> = BTreeMap::new();
         for task in waiting {
+            if replies.contains(&task.id) {
+                let left = rooms.entry(task.machine).or_insert_with(|| self.room_on(task.machine));
+                if *left != Some(0) {
+                    *left = left.map(|left| left - 1);
+                    due.push((task.id, Due::Reply));
+                }
+                continue;
+            }
             let passed = self
                 .later
                 .since
@@ -332,7 +344,11 @@ impl Model {
     /// free (`AT_ONCE`; not asked of one for room), where it was filed for; or, missed, waits for the person. Never shown.
     pub(crate) fn later_fires(&mut self, effects: &mut Vec<Effect>) {
         self.later.since.get_or_insert(self.now);
-        let due = self.later_now(self.now);
+        let (replies, due): (Vec<_>, Vec<_>) =
+            self.later_now(self.now).into_iter().partition(|(_, due)| *due == Due::Reply);
+        for (id, _) in replies {
+            self.reply_go(id, effects);
+        }
         if due.is_empty() {
             return;
         }
@@ -354,7 +370,7 @@ impl Model {
             let Some(later) = task.later.as_mut() else { continue };
             let runner = match due {
                 Due::Start(runner) => runner,
-                Due::Line => continue,
+                Due::Line | Due::Reply => continue,
                 Due::Missed(why) => {
                     later.missed = true;
                     self.later.unsaid.extend(why.map(|why| unstarted(&task.title, &why)));

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ottospace_link::pairing::Pin;
+use ottospace_worker_core::policy::hex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -112,15 +113,12 @@ impl Home {
 
     /// Whether a folder (canonical) may be granted: neither in this home nor holding it.
     pub(crate) fn may_grant(&self, folder: &str) -> bool {
-        // Windows, Linux: the user's sign-in is a file in their runner's config folder (refresh token
-        // and all), which a job's file tools could read.
-        #[cfg(not(target_os = "macos"))]
+        // The user's sign-in, where it is a file in their runner's config folder (refresh token and all), which a
+        // job's file tools could read.
         let configs: Vec<String> = crate::signin::user_dirs()
             .iter()
             .filter_map(|d| ottospace_moves::disk::real(d).or_else(|| d.to_str().map(str::to_string)))
             .collect();
-        #[cfg(target_os = "macos")]
-        let configs = Vec::new();
         self.grantable(folder, &configs)
     }
 
@@ -244,10 +242,6 @@ pub(crate) fn random<const N: usize>() -> [u8; N] {
     #[cfg(windows)]
     crate::win::random(&mut bytes);
     bytes
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A fresh UUID (v4), for a job's session.

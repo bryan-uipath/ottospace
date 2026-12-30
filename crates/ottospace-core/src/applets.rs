@@ -40,9 +40,40 @@ pub enum Start {
     File { path: String },
 }
 
+/// A new app as the box says it: what from, and where and how it is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Make {
+    pub start: Start,
+    /// The user's name for it. None: its page's title, whatever that becomes.
+    pub name: Option<String>,
+    /// The Claude model that builds it, now and later. None: the shell's own.
+    pub model: Option<String>,
+    /// The checkout it is kept in (`IN_REPO`) and its repository's name. None: the user's own.
+    pub repo: Option<(String, String)>,
+}
+
+impl From<Start> for Make {
+    fn from(start: Start) -> Self {
+        Self { start, name: None, model: None, repo: None }
+    }
+}
+
+/// Whose models build apps: the builder's tools are this CLI's (`ottospace_agents::build`).
+pub(crate) const BUILDER: crate::runner::RunnerId = crate::runner::RunnerId::Claude;
+
+/// The builder's model where the app names none: the fastest of those tried that got each change right
+/// (`docs/ai/apps/plan.md`).
+pub(crate) const BUILDS: &str = "sonnet";
+
+/// The longest name of an app, in characters.
+pub const MAX_NAME: usize = 80;
+
 impl Start {
-    /// What the + line says: an HTML file by its path alone (`~/wheel.html`, `/tmp/a wheel.htm`), else words.
+    /// What the box's line says: an HTML file by its path alone (`~/wheel.html`, `/tmp/a wheel.htm`, or as a file
+    /// attached is written, `/tmp/a\ wheel.htm`), else words.
     pub(crate) fn said(text: String) -> Self {
+        let one = crate::compose::path_shaped(&text) && crate::compose::spaced(&text).len() == 1;
+        let text = if one { crate::compose::unescape(&text) } else { text };
         let path = text.starts_with('/') || text.starts_with("~/");
         // A second one in it: a sentence. e.g. `~/a.html but like ~/b.html`.
         let (path, end) = (path && !text.contains(" /") && !text.contains(" ~/"), text.to_ascii_lowercase());
@@ -113,6 +144,8 @@ pub struct About {
     pub draft: bool,
     /// The repository whose folder it is in, by name (`IN_REPO`); none: the user's own.
     pub repo: Option<String>,
+    /// `app.json`'s `model`: the Claude model that builds it.
+    pub model: Option<String>,
 }
 
 /// A repository's own apps, inside it: `<checkout>/.ottospace/apps/<folder>`.
@@ -167,7 +200,11 @@ pub struct Apps {
     /// The name of each app listed so far: one open in another workspace is not on this one's list.
     names: BTreeMap<String, String>,
     /// What new apps were made from, by id, until their first change is in the draft.
-    pub(crate) first: BTreeMap<String, Start>,
+    pub(crate) first: BTreeMap<String, Make>,
+    /// The model each app listed so far names, as `names`.
+    models: BTreeMap<String, Option<String>>,
+    /// Asked of the shell, until it says: a second ↵ makes no second one.
+    pub(crate) making: Option<Make>,
 }
 
 impl Apps {
@@ -175,7 +212,7 @@ impl Apps {
     pub fn set(&mut self, on: bool, mut listed: Vec<App>) {
         listed.retain(|app| is_id(&app.id));
         for app in &mut listed {
-            app.name = crate::ax::truncate(&crate::spoken::one_line(&app.name), 80);
+            app.name = crate::ax::truncate(&crate::spoken::one_line(&app.name), MAX_NAME);
             if app.name.trim().is_empty() {
                 app.name = app.id.clone();
             }
@@ -188,12 +225,19 @@ impl Apps {
             *seen <= MAX_APPS
         });
         self.names.extend(listed.iter().map(|app| (app.id.clone(), app.name.clone())));
+        self.models.extend(listed.iter().map(|app| (app.id.clone(), app.about.model.clone())));
+        self.making = self.making.take().filter(|_| on);
         (self.on, self.listed) = (on, listed);
     }
 
     /// App `id` is listed and the user's own, not a repository's.
     pub(crate) fn owns(&self, id: &str) -> bool {
         self.listed.iter().any(|app| app.id == id && app.about.repo.is_none())
+    }
+
+    /// The model that builds app `id`.
+    pub(crate) fn builder(&self, id: &str) -> String {
+        self.models.get(id).cloned().flatten().unwrap_or_else(|| BUILDS.into())
     }
 
     /// App `id`'s name, else its id.
@@ -502,7 +546,7 @@ mod tests {
         assert!(!page.contains("<script>"), "{page}");
         assert_eq!(title(&page).as_deref(), Some("Tea </title><script> &lt; more"));
     }
-    use crate::list::ListRow;
+    use crate::list::{ListGroup, ListRow};
     use crate::model::web::Page;
     use crate::model::{Action, Kind, Model, Origin, Section};
 
@@ -608,7 +652,9 @@ mod tests {
         m.update(open);
         let names: Vec<&str> = m.applets.listed.iter().map(|a| a.name.as_str()).collect();
         assert_eq!((m.sidebar(), names), (Some(Section::Apps), vec!["draw it", "notes", "Wheel"]));
-        assert_eq!(m.list_rows(), ["draw", "notes", "wheel"].map(|id| ListRow::Applet(id.into())));
+        let mut rows = vec![ListRow::Group(ListGroup::Apps(None))];
+        rows.extend(["draw", "notes", "wheel"].map(|id| ListRow::Applet(id.into())));
+        assert_eq!(m.list_rows(), rows);
 
         let page = Page::App { id: "wheel".into() };
         m.update(Action::PageOpen { page: page.clone() });
@@ -626,6 +672,34 @@ mod tests {
     }
 
     #[test]
+    fn a_repositorys_apps_come_first_and_each_group_folds_by_click_and_key() {
+        let mut m = Model::default();
+        let theirs = App { about: About { repo: Some("canvas".into()), ..About::default() }, ..app("bench", "Bench") };
+        let listed = vec![app("draw", "Draw"), theirs];
+        m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        let head = |repo: Option<&str>| ListRow::Group(ListGroup::Apps(repo.map(String::from)));
+        let row = |id: &str| ListRow::Applet(id.into());
+        assert_eq!(m.list_rows(), [head(Some("canvas")), row("bench"), head(None), row("draw")]);
+        // List mode starts on an app; a fold over it moves it to the heading, where ↵ unfolds.
+        assert_eq!(m.list, Some(1));
+        m.update(Action::GroupFold { group: ListGroup::Apps(Some("canvas".into())) });
+        assert_eq!((m.list_rows(), m.list), (vec![head(Some("canvas")), head(None), row("draw")], Some(0)));
+        m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
+        assert_eq!((m.list_rows().len(), m.list), (4, Some(0)));
+    }
+
+    #[test]
+    fn a_first_read_into_list_mode_starts_on_an_app_not_its_heading() {
+        let mut m = Model::default();
+        m.update(Action::SetApplets { on: true, listed: Vec::new() }.sent_by(Origin::System));
+        m.update(Action::ToggleSection { section: Section::Apps });
+        assert_eq!(m.list, Some(0));
+        m.update(Action::SetApplets { on: true, listed: vec![app("draw", "Draw")] }.sent_by(Origin::System));
+        assert_eq!((m.list_rows().len(), m.list), (2, Some(1)));
+    }
+
+    #[test]
     fn a_path_alone_in_the_line_is_a_file_and_all_else_is_words() {
         for file in ["~/tools/wheel.html", "/tmp/My wheel.HTM"] {
             assert_eq!(Start::said(file.into()), Start::File { path: file.into() });
@@ -633,6 +707,8 @@ mod tests {
         for words in ["a tea timer", "/tmp/wheel.txt", "~/a.html but like ~/b.html", "wheel.html"] {
             assert_eq!(Start::said(words.into()), Start::Words { words: words.into() });
         }
+        // As a file attached is written in the line.
+        assert_eq!(Start::said("~/a\\ wheel.html".into()), Start::File { path: "~/a wheel.html".into() });
     }
 
     #[test]
@@ -695,10 +771,10 @@ mod tests {
         let many = (0..=MAX_APPS).map(|n| of(&repo_id(&format!("b{n}"), "1a2b3c4d5e"), "Bench"));
         m.update(set(many.chain([app("a", "A")]).collect()));
         assert_eq!((m.applets.listed.len(), m.applets.listed[MAX_APPS].id.as_str()), (MAX_APPS + 1, "a"));
-        let start = Start::Words { words: "a tea timer".into() };
+        let make = Make::from(Start::Words { words: "a tea timer".into() });
         let mut effects = Vec::new();
-        m.applet_make(start.clone(), &mut effects);
-        assert_eq!(effects, [crate::Effect::AppletMake { start }]);
+        m.applet_make(make.clone(), &mut effects);
+        assert_eq!(effects, [crate::Effect::AppletMake { make }]);
     }
 
     #[test]

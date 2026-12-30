@@ -16,7 +16,7 @@ use gpui::{
 };
 use ottospace_core::ax::{Frame, Labelled, Shortcut, Source, Target};
 use ottospace_core::hosts::{Ask, VarsDo};
-use ottospace_core::list::ListRow;
+use ottospace_core::list::{ListGroup, ListRow};
 use ottospace_core::marks::Field;
 use ottospace_core::model::city::At;
 use ottospace_core::model::city_card::CardStep;
@@ -25,6 +25,7 @@ use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
+use ottospace_core::workers::Access;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::look::rgb;
@@ -595,19 +596,27 @@ impl Workspace {
                 })
             }
             ("host-cancel" | "host-keep" | "machine-keep" | "tree-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
+            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone", _) => {
                 let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
                         "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
                         "host-clone" => Action::HostClone { host },
-                        // The question its row shows.
-                        "host-access" => Action::HostDo { ask: self.model.hosts.asked.clone()? },
                         "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
                         _ => Action::HostDo { ask: Ask::Connect(host) },
                     })
                 })
+            }
+            // The level a button of the row's question names.
+            ("host-access-ask" | "host-access-auto" | "host-access-full", _) => {
+                let to = kind.strip_prefix("host-access-").and_then(Access::named);
+                match (to, self.model.hosts.asked.clone()) {
+                    (Some(to), Some(Ask::Levels(host, runner))) => {
+                        Some(Action::HostDo { ask: Ask::Access(host, runner, to) })
+                    }
+                    _ => None,
+                }
             }
             ("host-unclone", _) => {
                 let hosts = &self.model.hosts;
@@ -650,14 +659,10 @@ impl Workspace {
                 self.routines_pause(window, cx);
                 None
             }
-            ("bar", "add") => {
+            ("bar" | "routines-empty" | "applets-empty", "add") => {
                 if let Some(section) = self.model.sidebar() {
                     self.bar_add(section, window, cx);
                 }
-                None
-            }
-            ("routines-empty", "add") => {
-                self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
             }
             ("projects-empty", what) => {
@@ -843,7 +848,13 @@ impl Workspace {
             }
             // Its ⋯, by the same: its menu, the keys on Archive.
             ("projects-menu" | "applet-menu", _) => {
-                let row = name.parse().ok().and_then(|at: usize| self.model.list_rows().into_iter().nth(at));
+                let at = name.parse().ok();
+                // An app's is its place among the apps, as drawn: headings are rows of the list too.
+                let app = |at: usize| Some(ListRow::Applet(self.model.applets.listed.get(at)?.id.clone()));
+                let row = match kind {
+                    "applet-menu" => at.and_then(app),
+                    _ => at.and_then(|at| self.model.list_rows().into_iter().nth(at)),
+                };
                 if let Some(row) = row {
                     self.open_row_menu(ottospace_core::row_menu::MenuOf::Row(row), true, window, cx);
                 }
@@ -866,6 +877,14 @@ impl Workspace {
                 group.map(|group| Action::ProjectGroupFold { group })
             }
             ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
+            ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
+            ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),
+            // By its repository (none: global).
+            ("applet-group" | "factory-group", _) => {
+                let repo = Some(name.to_string()).filter(|name| !name.is_empty());
+                let of = if kind == "applet-group" { ListGroup::Apps } else { ListGroup::Factories };
+                Some(Action::GroupFold { group: of(repo) })
+            }
             ("skill-group", _) => Some(Action::SkillGroupFold { scope: Scope::Global }),
             ("task-heading", _) => {
                 if let Ok(heading) = serde_json::from_value(serde_json::json!(name)) {
