@@ -470,6 +470,7 @@ impl Gen<'_> {
             2 if self.rng.one_in(3) => MenuOf::ProjectPriority(self.project_path()),
             1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
+            1 if self.rng.one_in(3) => MenuOf::HeadPriority(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
             1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
@@ -3284,6 +3285,21 @@ const MAKERS: &[Make] = &[
         Action::StackSeen { root, stack, missing, refs, behind }
     },
     |g| Action::StackFetched { root: g.name(DIRS), why: g.rng.coin().then_some(crate::model::stack_fetch::Why::Slow) },
+    |g| Action::StackUpdate { root: g.name(DIRS) },
+    |g| {
+        use crate::model::stack_update::Own;
+        // One asked for, or one of a commit no longer its pull request's.
+        let asks = g.m.own_asks(true);
+        let (root, oid) = asks.into_iter().next().unwrap_or_else(|| (g.name(DIRS), "9".repeat(40)));
+        let hows = [Own::Has, Own::Newer, Own::Uncommitted, Own::Programs, Own::Parted { here: 1, there: 2 }];
+        Action::OwnSeen { root, oid, how: hows[g.rng.below(5) as usize] }
+    },
+    |g| Action::StackUpdated {
+        root: g.name(DIRS),
+        came: if g.rng.coin() { Ok(2) } else { Err(crate::model::stack_fetch::Why::Git) },
+        words: "fatal: made up".into(),
+    },
+    |g| Action::StackUpdateWhy { root: g.name(DIRS) },
     |g| Action::PrsRefresh { root: g.name(DIRS) },
     |g| Action::PrsRefreshed { repo: g.repo_path(), why: g.rng.coin().then_some("gh did not answer") },
     |g| {
@@ -4298,7 +4314,10 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::factory_city::Step;
-        let step = match g.rng.below(7) {
+        let step = match g.rng.below(10) {
+            7 => Step::Write(g.name(&["todo", "later"])),
+            8 => Step::Urgent { packet: g.rng.below(4) as u64, on: g.rng.coin() },
+            9 => Step::Reject { packet: g.rng.below(4) as u64 },
             0 => Step::Pick(g.rng.coin().then(|| g.text())),
             1 => Step::Flat(g.rng.coin()),
             2 => Step::Orbit { yaw: g.rng.below(90) as f32, pitch: g.rng.below(90) as f32 - 45. },
@@ -4308,6 +4327,14 @@ const MAKERS: &[Make] = &[
             _ => Step::Reset,
         };
         Action::FactoryStep { pane: g.file_pane(), step }
+    },
+    |g| {
+        let log = if g.rng.coin() { Ok(Vec::new()) } else { Err(g.text()) };
+        Action::SetFactoryLog { file: g.name(&["/f/a.yml", "/f/b.yml"]), log }
+    },
+    |g| {
+        let entry = crate::factory_log::State::default().add("todo", "a", 1).unwrap();
+        Action::FactoryLogged { file: g.name(&["/f/a.yml", "/f/b.yml"]), entry }
     },
     |g| {
         // A few made-up apps, one sometimes twice or broken.
@@ -5876,6 +5903,8 @@ fn check(m: &Model) -> Result<(), String> {
         for (pane, grant) in &m.agent.panes {
             let cap = m.profile_of(*pane).map_or(crate::agent_mode::Level::Act, |name| m.profile_rule(&name).0);
             let default = match m.pane(*pane).map(|pane| &pane.kind) {
+                // Another machine's shell (`terminal_level`).
+                Some(Kind::Terminal) if m.shell_host(*pane).is_some() => crate::agent_mode::Level::Off,
                 Some(Kind::Terminal) if m.agent.terminals.contains_key(pane) => crate::agent_mode::Level::Act,
                 Some(Kind::Terminal) => crate::agent_mode::Level::See,
                 _ => m.agent.default,
@@ -6297,7 +6326,7 @@ fn check(m: &Model) -> Result<(), String> {
         (
             Some((
                 "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                | "name",
+                | "name" | "packet",
                 field,
             )),
             Some(name),
@@ -6586,6 +6615,9 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(m.design.as_ref().is_some_and(|d| d.pane == *pane), "a change is typed for {pane}, not in Design");
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
         }
+        Some(MarkInput::Packet { pane, station, .. }) => {
+            ensure!(m.packet_typed_in(*pane, station), "a packet is typed for {station}, whose card is closed");
+        }
         Some(MarkInput::Name { text }) => {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
             ensure!(text.text().chars().count() <= crate::applets::MAX_NAME, "a box's name is too long");
@@ -6798,8 +6830,8 @@ fn check(m: &Model) -> Result<(), String> {
         let listed = match &menu.row {
             MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.task_listed(*id),
             MenuOf::Row(row) => m.list_rows().contains(row),
-            // The header's ⋯: of the conversation on show.
-            MenuOf::Task(id) | MenuOf::HeadProject(id) => {
+            // The header's ⋯ and `P3 ▾`: of the conversation on show.
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => m.list_rows().contains(&ListRow::ProjectEntry(path.clone())),
@@ -9359,6 +9391,9 @@ impl Run {
             // An address being typed goes with its pane (`settle_web_address`).
             let gone = gone
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
+            // A packet being typed goes with its card (`settle_packet`).
+            let gone = gone
+                || matches!(&mark_input, Some(MarkInput::Packet { pane, station, .. }) if !m.packet_typed_in(*pane, station));
             // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
             let starts = matches!(
                 action,
@@ -10000,6 +10035,10 @@ impl Run {
                 Effect::StackFetch { .. } => ensure!(
                     user && matches!(action, Action::StackFetch { .. }),
                     "{origin:?}'s {action:?} fetched a stack"
+                ),
+                Effect::StackUpdate { .. } => ensure!(
+                    user && matches!(action, Action::StackUpdate { .. }),
+                    "{origin:?}'s {action:?} moved the user's branch"
                 ),
                 Effect::PrsRefresh { .. } => ensure!(
                     user && matches!(action, Action::PrsRefresh { .. }),
@@ -10882,6 +10921,10 @@ impl Run {
                         user && (same || picked || ask),
                         "{origin:?}'s {action:?} wrote {key} = {value}, not the revision shown"
                     );
+                }
+                Effect::FactoryLog { entry, .. } => {
+                    let acts = matches!(action, Action::MarkSubmit | Action::FactoryStep { .. });
+                    ensure!(user && acts, "{origin:?}'s {action:?} wrote {entry:?} in a factory's log");
                 }
                 Effect::SaveProjects { kept } => {
                     // What the model holds, after the user's drop or an open.
@@ -12145,6 +12188,7 @@ fn code(sent: &Envelope) -> String {
     ];
     const ENUM_OF: &[(&str, &str)] = &[
         ("change", "crate::todo::Change"),
+        ("event", "crate::factory_log::Event"),
         ("undo", "crate::todo::Change"),
         ("engine", "crate::speech::Engine"),
         ("add", "projects::Add"),
@@ -12218,6 +12262,8 @@ fn code(sent: &Envelope) -> String {
         ("same_site", "crate::cookie_import::SameSite"),
         ("from", "crate::listen::Speaker"),
         ("why", "crate::listen::Ended"),
+        ("came", "crate::model::stack_fetch::Why"),
+        ("how", "crate::model::stack_update::Own"),
         ("read", "crate::viewer::Read"),
         ("pointer", "crate::caret::Pointer"),
         ("input", "crate::caret::Input"),

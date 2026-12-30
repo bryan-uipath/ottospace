@@ -2899,11 +2899,14 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
         walk(node, hit)
     };
     let read = || act(json!({"cmd": "window_read", "window": window, "query": "Canary press", "pass": pass}));
-    let on = wait_for("its checkbox's ref", || find(&read()["captured"]["tree"], &|n| n["title"] == "Canary press"));
-    let press =
-        || act(json!({"cmd": "window_press", "window": window, "ref": on, "status": "Trying it", "pass": pass}));
-    let user_in =
-        wait_for("the user in it", || press()["error"].as_str().filter(|e| e.contains("user is in")).map(String::from));
+    let press_at =
+        |on: u64| act(json!({"cmd": "window_press", "window": window, "ref": on, "status": "Trying it", "pass": pass}));
+    // Read again each time: a ref read before the new level is seen goes with it.
+    let (on, user_in) = wait_for("the user in it", || {
+        let on = find(&read()["captured"]["tree"], &|n| n["title"] == "Canary press")?;
+        press_at(on)["error"].as_str().filter(|e| e.contains("user is in")).map(|why| (on, why.to_string()))
+    });
+    let press = || press_at(on);
     assert_eq!(canary.call(json!({"cmd": "state"}))["pressed"], false, "{user_in}");
     let finder = finder_pid() as u32;
     bring_forward(finder, "Finder");

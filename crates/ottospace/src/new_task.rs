@@ -40,7 +40,7 @@ const ROUTINE_SAYS: &str = "New routine: an agent writes its file. Nothing fires
 const APP_SAYS: &str = "New app: an agent makes its first version. Or an HTML file: drop it here, or its path.";
 impl Workspace {
     /// The box's keys. ↵ takes the dropdown's highlighted row, else adds the task and starts
-    /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it; ⌃↵, while it would wait here, starts it on the machine offered; ⌥⌘N switches between this checkout
+    /// its agent; ⇧↵ or ⌥↵ starts a new line; ⌘⇧↵ adds it for later; ⌘↵ adds and starts it, over the limit too; ⌃↵, while it would wait here, starts it on the machine offered; ⌥⌘N switches between this checkout
     /// and a new worktree, where offered; Tab takes a row; ↑ ↓ (⌃P ⌃N) move over a list's rows while one shows, else a
     /// row of the text; ⌃G edits the line in the user's editor; Esc closes the dropdown,
     /// then the box. The rest edit the line. ⌘ shortcuts the line does not use

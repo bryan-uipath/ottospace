@@ -750,6 +750,10 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
+            ("talk", "talk-priority", _) if let Some(id) = place => {
+                self.open_row_menu(MenuOf::HeadPriority(id), false, window, cx);
+                return true;
+            }
             ("talk", "talk-more", _) if let Some(id) = place => {
                 self.open_row_menu(MenuOf::Task(id), false, window, cx);
                 return true;
@@ -819,11 +823,15 @@ impl Workspace {
             }
             ("picker", _, _) => Action::ComposePicker { mark: name.chars().next() },
             // As its click: an open picker's list closes first, its row not taken.
-            ("compose-start" | "compose-there", _, _) => {
+            ("compose-start" | "compose-there" | "compose-now", _, _) => {
                 if self.model.picker_menu().is_some() {
                     self.dispatch(Action::ComposePicker { mark: None }, self.input, window, cx);
                 }
-                if kind == "compose-there" { Action::ComposeThere } else { Action::ComposeEnter }
+                match kind {
+                    "compose-there" => Action::ComposeThere,
+                    "compose-now" => Action::ComposeSubmit { open: true },
+                    _ => Action::ComposeEnter,
+                }
             }
             _ => return false,
         };
@@ -1344,7 +1352,7 @@ impl Workspace {
             }
             _ => None,
         };
-        // Snooze, the turn's Stop while one runs, then Done.
+        // Its priority, Snooze, the turn's Stop while one runs, then Done.
         let mut finish = self.finish_buttons(place, cx);
         let done = finish.pop_if(|_| self.model.finish(place).is_some_and(|b| b.done));
         // One line, the rest on hover with the facts.
@@ -1394,10 +1402,12 @@ impl Workspace {
                 .text_color(rgb(theme::MUTED))
                 .child(line)
         });
-        // Chat · Terminal at the left, the actions at the right.
+        // Chat · Terminal at the left, the actions at the right; narrow, they wrap: Done is never cut.
         let controls = div()
-            .h(px(32.))
+            .min_h(px(32.))
             .flex()
+            .flex_wrap()
+            .justify_end()
             .items_center()
             .gap_2()
             .children(self.view_switch(subject, cx))

@@ -59,6 +59,7 @@ pub mod evidence;
 pub mod explorer;
 pub mod factories;
 pub mod factory_city;
+pub mod factory_log;
 pub mod factory_work;
 pub mod features;
 pub mod fill;
