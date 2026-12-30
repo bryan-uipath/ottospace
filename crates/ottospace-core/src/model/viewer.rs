@@ -103,22 +103,22 @@ impl Model {
 
     fn factory_text(&mut self, pane: PaneId) {
         if let Some(canvas) = self.factory_canvas_mut(pane) {
-            canvas.text = true;
+            (canvas.text, canvas.demo) = (true, false);
         }
     }
 
     /// The work of `factory` as it is now: which of its routines run.
     pub fn factory_work(&self, factory: &crate::factories::Factory) -> crate::factory_work::Work {
-        // A repository's own routine is listed under its path, e.g. `/code/app/ci`: a factory says `ci`.
-        let own = |name: &str| factory.repo.as_ref().map(|repo| format!("{}/{name}", repo.trim_end_matches('/')));
+        // A repository's own routine is named under its path, e.g. `/code/app/ci`: a factory says `ci`.
+        let repo =
+            factory.repo.as_ref().map(|repo| std::path::Path::new(repo).components().collect::<std::path::PathBuf>());
         let runs = |name: &str| {
-            let listed = self.routines.listed.iter().map(|routine| &routine.name);
-            let is = |listed: &&String| {
-                listed.eq_ignore_ascii_case(name) || own(name).is_some_and(|own| listed.eq_ignore_ascii_case(&own))
+            let own = repo.as_ref().map(|repo| format!("{}/{name}", repo.display()));
+            // As its row in Routines says it: not in review, asleep or put away.
+            let running = |task: &crate::tasks::Task| {
+                task.shown() == crate::tasks::State::Running && task.group() == Some(crate::tasks::Group::Running)
             };
-            let run =
-                |name: &String| self.routine_run_of(name).is_some_and(|run| run.state == crate::tasks::State::Running);
-            listed.filter(is).any(run)
+            [Some(name.to_string()), own].iter().flatten().any(|name| self.routine_last(name).is_some_and(running))
         };
         crate::factory_work::Work::now(factory, runs)
     }
@@ -1884,8 +1884,11 @@ mod tests {
         m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
         keys(&mut m, &["escape"]);
         assert_eq!(m.factory_canvas(id).picked, None);
+        m.update(Action::FactoryStep { pane: id, step: Step::Demo(true) });
+        assert!(m.factory_canvas(id).demo);
         keys(&mut m, &["ctrl-g"]);
         assert!(m.factory_shown(id).is_none() && m.viewer_preview_shown(id));
+        assert!(!m.factory_canvas(id).demo, "over: it does not play again by itself");
         assert_eq!(m.keyboard_viewer(), Some(id));
         keys(&mut m, &["ctrl-g"]);
         assert!(m.factory_shown(id).is_some(), "and back");
@@ -1918,6 +1921,30 @@ mod tests {
         assert!(m.factory_shown(id).is_none(), "more than are drawn: its text");
         m.update(Action::Close { pane: Some(id) });
         assert!(!m.factories.canvases.contains_key(&id));
+    }
+
+    #[test]
+    fn a_repositorys_routine_lights_its_station_while_its_run_does() {
+        use crate::factories::{Factory, Kind as Of, Station};
+        let mut m = Model::default();
+        let web = "/code/web";
+        let repo = crate::repos::Repo { name: "web".into(), path: web.into(), branch: None, worktrees: vec![] };
+        m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
+        let ci = crate::routines::Routine { repo: Some(web.into()), ..crate::routines::tests::cron("ci", None) };
+        let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
+        m.update(set.sent_by(Origin::System));
+        let kind = Of::Routine { name: "CI".into(), external: false };
+        let station = Station { id: "ci".into(), kind, to: Vec::new(), lines: None };
+        let factory =
+            |repo: &str| Factory { repo: Some(repo.into()), stations: vec![station.clone()], ..Factory::default() };
+        let lit = |m: &Model, repo| m.factory_work(&factory(repo)).held(0).running.is_some();
+        assert!(!lit(&m, web));
+        m.update(Action::RoutineRun { name: "/code/web/ci".into() });
+        let task = m.routine_last("/code/web/ci").map(|task| task.id).unwrap();
+        m.tasks.list.iter_mut().filter(|t| t.id == task).for_each(|t| t.state = crate::tasks::State::Running);
+        assert_eq!(["/code/web", "/code//web/", "/code/app"].map(|repo| lit(&m, repo)), [true, true, false]);
+        m.tasks.list.iter_mut().filter(|t| t.id == task).for_each(|t| t.dismissed = true);
+        assert!(!lit(&m, web), "put away, as its row says");
     }
 
     #[test]

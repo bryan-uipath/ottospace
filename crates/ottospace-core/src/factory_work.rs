@@ -68,8 +68,10 @@ impl Work {
 const TICK: f32 = 1. / 30.;
 /// Cells a second on a belt.
 const SPEED: f32 = 1.1;
-/// A routine runs, then hands on what it found, one after another; then again.
+/// A routine runs, then hands on what it found, one after another; then again. At most so many (`batch`).
 const FINDS: (f32, usize, f32) = (4., 4, 0.8);
+/// The next routine starts so much later.
+const LATER: f32 = 2.5;
 const ROUND: f32 = 10.;
 const ROUNDS: usize = 2;
 /// How long an agent that writes, one that reads, and the user take.
@@ -107,6 +109,8 @@ pub struct Demo {
     /// In the order they came to where they are.
     items: Vec<Item>,
     made: usize,
+    /// How many items a routine finds a round.
+    batch: usize,
     work: Work,
 }
 
@@ -115,7 +119,9 @@ impl Demo {
     pub fn of(factory: &Factory) -> Option<Demo> {
         let plan = Plan::of(factory)?;
         let long = |way: &[[f32; 2]]| way.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+        let routines = factory.stations.iter().filter(|station| matches!(station.kind, Kind::Routine { .. })).count();
         let mut demo = Demo {
+            batch: FINDS.1,
             factory: factory.clone(),
             long: plan.belts.iter().map(|belt| long(&belt.way)).collect(),
             work: Work { run: vec![0.; plan.belts.len()], ..Work::default() },
@@ -124,10 +130,17 @@ impl Demo {
             items: Vec::new(),
             made: 0,
         };
-        // No routine finds any: the user put some in its first queue.
-        let kinds = || factory.stations.iter().map(|station| &station.kind);
-        let queue = kinds().position(|kind| matches!(kind, Kind::Queue { .. }));
-        if let Some(queue) = queue.filter(|_| !kinds().any(|kind| matches!(kind, Kind::Routine { .. }))) {
+        // No more than its slowest agent gets through in about a minute.
+        let slowest = (0..factory.stations.len()).filter(|i| demo.writes(*i)).map(|i| demo.room(i)).min();
+        if let Some(room) = slowest {
+            demo.batch = (room * 8 / (routines * ROUNDS).max(1)).clamp(1, FINDS.1);
+        }
+        // No routine finds any: the user put some in a queue, one nothing leads to if there is one.
+        let queues =
+            factory.stations.iter().enumerate().filter(|(_, station)| matches!(station.kind, Kind::Queue { .. }));
+        let led_to = |id: &str| factory.stations.iter().any(|station| station.to.iter().any(|(_, to)| to == id));
+        let queue = queues.min_by_key(|(_, station)| led_to(&station.id)).map(|(i, _)| i);
+        if let Some(queue) = queue.filter(|_| routines == 0) {
             (0..FINDS.1).for_each(|_| demo.make(Place::Station(queue, 0.)));
         }
         demo.look();
@@ -143,17 +156,9 @@ impl Demo {
         &self.work
     }
 
-    /// How long it takes, in seconds, to the last item landed.
-    pub fn seconds(&self) -> f32 {
-        let mut demo = self.clone();
-        while !demo.over() {
-            demo.step();
-        }
-        demo.time() + 1.
-    }
-
-    /// The moment most waits, in seconds: its still, under Reduce Motion.
-    pub fn fullest(&self) -> f32 {
+    /// In seconds from its start: how long it takes, to the last item landed, and the moment most waits, its still
+    /// under Reduce Motion.
+    pub fn ends(&self) -> (f32, f32) {
         let mut demo = self.clone();
         let mut most = (0, 0.);
         while !demo.over() {
@@ -163,7 +168,7 @@ impl Demo {
                 most = (waiting, demo.time());
             }
         }
-        most.1
+        (demo.time() + 1., most.1)
     }
 
     /// On to `seconds` from its start; never back.
@@ -178,9 +183,16 @@ impl Demo {
     }
 
     fn over(&self) -> bool {
-        let finds = self.factory.stations.iter().any(|station| matches!(station.kind, Kind::Routine { .. }));
-        let found = !finds || self.time() > ROUND * ROUNDS as f32;
+        let routines =
+            self.factory.stations.iter().filter(|station| matches!(station.kind, Kind::Routine { .. })).count();
+        let found = routines == 0 || self.time() > ROUND * ROUNDS as f32 + LATER * (routines - 1) as f32;
         found && self.items.is_empty() || self.time() >= LONGEST
+    }
+
+    /// Whether station `i` is an agent that writes: it sends its work on, whatever it says.
+    fn writes(&self, i: usize) -> bool {
+        let station = &self.factory.stations[i];
+        matches!(station.kind, Kind::Agent(_)) && station.to.iter().all(|(answer, _)| answer.is_none())
     }
 
     fn make(&mut self, at: Place) {
@@ -209,7 +221,7 @@ impl Demo {
     /// Where a routine is in its round, `None` once it finds no more: seconds in. Each starts a little later.
     fn round(&self, i: usize) -> Option<f32> {
         let before = |j: &usize| matches!(self.factory.stations[*j].kind, Kind::Routine { .. });
-        let at = self.time() - (0..i).filter(before).count() as f32 * 2.5;
+        let at = self.time() - (0..i).filter(before).count() as f32 * LATER;
         (at >= 0. && at < ROUND * ROUNDS as f32).then_some(at % ROUND)
     }
 
@@ -218,8 +230,8 @@ impl Demo {
         // What the routines found.
         for i in 0..self.factory.stations.len() {
             let Kind::Routine { .. } = self.factory.stations[i].kind else { continue };
-            let (run, batch, apart) = FINDS;
-            let found = |at: f32| (((at - run) / apart + 1.).max(0.) as usize).min(batch);
+            let (run, _, apart) = FINDS;
+            let found = |at: f32| (((at - run) / apart + 1.).max(0.) as usize).min(self.batch);
             let Some(at) = self.round(i) else { continue };
             let more = found(at) - found((at - TICK).max(0.));
             let to = self.factory.stations[i].to.first().and_then(|(_, to)| self.station(to));
@@ -267,9 +279,8 @@ impl Demo {
                 Kind::Agent(_) => {
                     let sent_back = item.n % 3 == 1 && !item.back;
                     let answer = if sent_back { Answer::Changes } else { Answer::Approve };
-                    let writes = to.iter().all(|(answer, _)| answer.is_none());
                     let way = to.iter().find(|(said, _)| said.is_none_or(|said| said == answer));
-                    (if writes { WRITES } else { READS }, way)
+                    (if self.writes(i) { WRITES } else { READS }, way)
                 }
             };
             let answer = to.and_then(|(answer, _)| *answer);
@@ -387,7 +398,7 @@ mod tests {
     #[test]
     fn a_demos_work_piles_up_in_the_backlog_then_all_of_it_lands() {
         let mut demo = Demo::of(&factory()).unwrap();
-        let (seconds, fullest) = (demo.seconds(), demo.fullest());
+        let (seconds, fullest) = demo.ends();
         assert!((40. ..LONGEST).contains(&seconds), "{seconds}");
         demo.to(2.);
         assert!(demo.work().held(0).running.is_some() && demo.work().moving.is_empty(), "it looks first");
@@ -410,17 +421,45 @@ mod tests {
     fn a_demo_of_any_graph_ends() {
         let mut looped = factory();
         looped.stations[4].to = vec![(None, "fix".into())];
-        assert!(Demo::of(&looped).unwrap().seconds() <= LONGEST + 2., "round for ever");
+        assert!(Demo::of(&looped).unwrap().ends().0 <= LONGEST + 2., "round for ever");
         let mut torn = factory();
         torn.stations[3].to[0].1 = "gone".into();
-        assert!(Demo::of(&torn).unwrap().seconds() < LONGEST);
+        assert!(Demo::of(&torn).unwrap().ends().0 < LONGEST);
         let mut by_hand = factory();
         by_hand.repo = None;
         by_hand.stations.drain(..2);
         let mut demo = Demo::of(&by_hand).unwrap();
         demo.to(LONGEST);
         assert_eq!(demo.work().landed, FINDS.1, "what the user put in the queue");
+        // Its entry, not a queue further on that the file names first.
+        let mut on = by_hand.clone();
+        let agent = on.stations[1].clone();
+        let mut late = on.stations[0].clone();
+        (late.id, on.stations[1].to) = ("late".into(), vec![(None, "late".into())]);
+        late.to = agent.to;
+        on.stations.insert(0, late);
+        let demo = Demo::of(&on).unwrap();
+        assert_eq!([0, 1].map(|i| demo.work().held(i).count()), [0, FINDS.1]);
         assert!(!demo.plays(&factory()) && Demo::of(&Factory::default()).is_none());
+    }
+
+    #[test]
+    fn a_demo_finds_no_more_than_its_agents_get_through() {
+        for (more, most) in [(0, None), (1, None), (2, None), (0, Some(2)), (2, Some(1)), (2, Some(3))] {
+            let mut factory = factory();
+            factory.limits.runs_at_once = most;
+            for n in 0..more {
+                let again = Station { id: format!("again{n}"), ..factory.stations[0].clone() };
+                factory.stations.insert(0, again);
+            }
+            let mut demo = Demo::of(&factory).unwrap();
+            let (seconds, fullest) = demo.ends();
+            assert!(seconds < LONGEST, "{more} more, {most:?} at once: {seconds}");
+            demo.to(fullest);
+            assert!(demo.work().held(2 + more).waiting >= 2, "{more} more, {most:?} at once: it piles up");
+            demo.to(seconds);
+            assert_eq!((demo.work().landed, demo.items.len()), (demo.made, 0), "{more} more, {most:?} at once");
+        }
     }
 
     #[test]

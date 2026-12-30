@@ -102,7 +102,8 @@ draws it. Two sources:
 
 - **Now** (`Work::now`): a routine that runs lights its station. Nothing else runs yet, so nothing else is drawn.
 - **Demo** (`Demo`): made-up work through the file's own stations, belts and `runs_at_once`, the same each time, on the
-  shared clock (`Anim::FactoryDemo`). Labelled as made up. Runs will replace it as the source, not the drawing.
+  shared clock (`Anim::FactoryDemo`). Labelled as made up. It ends when its file
+  changes.
 
 A pile is a floor for each item, so the tallest station is the bottleneck. Amber only where the user is waited for (a queue or
 gate with `release: ask`): a tall slate tower is a slow station, a tall amber one is the user's to answer.

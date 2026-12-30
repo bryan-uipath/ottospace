@@ -300,8 +300,7 @@ impl Plan {
 
     /// Whether another station than `but` stands before a point, seen from `camera`: a backlog's tower.
     pub fn covered(&self, camera: &Camera, p: [f32; 3], but: usize) -> bool {
-        let others = self.sites.iter().enumerate().filter(|(i, _)| *i != but);
-        others.into_iter().any(|(_, site)| site.body.crossed(camera.eye, p).is_some())
+        self.sites.iter().enumerate().any(|(i, site)| i != but && site.body.crossed(camera.eye, p).is_some())
     }
 
     /// The station at a point of the picture (shares of it), the nearest.

@@ -113,6 +113,8 @@ pub struct Floors {
 struct Play {
     demo: Demo,
     seconds: f32,
+    /// When most waits: its still, under Reduce Motion.
+    fullest: f32,
     clock: Clock,
 }
 
@@ -472,21 +474,25 @@ impl Workspace {
     /// The work `id`'s city shows: made up while its demo plays, else what is so.
     fn floor_work(&self, id: PaneId, factory: &Factory, demo: bool, window: &Window) -> Work {
         let mut demos = self.floors.demos.borrow_mut();
-        // Its file changed: it plays that one from the start.
-        demos.retain(|of, play| *of != id || demo && play.demo.plays(factory));
+        // Stopped, or its file changed: over.
+        if demos.get(&id).is_some_and(|play| !demo || !play.demo.plays(factory)) {
+            demos.remove(&id);
+            self.floors.over.borrow_mut().extend(demo.then_some(id));
+            return self.model.factory_work(factory);
+        }
         if demo
             && !demos.contains_key(&id)
             && let Some(demo) = Demo::of(factory)
         {
-            let seconds = demo.seconds();
+            let (seconds, fullest) = demo.ends();
             let mut clock = Clock::new(Anim::FactoryDemo, Some(id), Duration::from_secs_f32(seconds));
             clock.begin(Instant::now());
-            demos.insert(id, Play { demo, seconds, clock });
+            demos.insert(id, Play { demo, seconds, fullest, clock });
         }
         let Some(play) = demos.get_mut(&id) else { return self.model.factory_work(factory) };
         // Under Reduce Motion one still of it, at its fullest.
         if crate::dial::calm() {
-            play.demo.to(play.demo.fullest());
+            play.demo.to(play.fullest);
         } else if let Some(share) = play.clock.frame(window) {
             play.demo.to(share * play.seconds);
         } else {
@@ -564,7 +570,7 @@ impl Workspace {
         let names = shown.into_iter().flat_map(|(_, key, camera)| {
             let plan = key.drawn();
             let name = |(i, station): (usize, &Station)| {
-                self.station_name(id, (&plan, i), key.work.held(i), station, camera, cx)
+                self.station_name(id, (&plan, i, key.canvas.flat), key.work.held(i), station, camera, cx)
             };
             let code = key.plan.code.zip(factory.repo.as_deref()).and_then(|(site, repo)| {
                 let there = named_at(camera, [site.top()[0], 0., site.min[2]])?;
@@ -624,8 +630,10 @@ impl Workspace {
                     this.dispatch(step(Step::Demo(!picked.demo)), this.input, window, cx);
                 }))
         };
-        // Never taken for real work.
-        let made_up = picked.demo.then(|| div().text_xs().text_color(rgb(theme::MUTED)).child("Made-up work"));
+        // Never taken for real work: as long as the picture shows any.
+        let made_up = shown
+            .is_some_and(|(_, key, _)| key.canvas.demo)
+            .then(|| div().text_xs().text_color(rgb(theme::MUTED)).child("Made-up work"));
         let tools = div().absolute().top_2().left_2().flex().items_center().gap_2();
         let tools = tools.child(ways).child(demo).children(reset).children(made_up);
         let open = factory.stations.iter().find(|station| picked.picked.as_deref() == Some(&station.id));
@@ -666,7 +674,7 @@ impl Workspace {
     fn station_name(
         &self,
         id: PaneId,
-        (plan, i): (&Plan, usize),
+        (plan, i, flat): (&Plan, usize, bool),
         held: Held,
         station: &Station,
         camera: &Camera,
@@ -698,6 +706,7 @@ impl Workspace {
             .children(
                 match held {
                     Held { yours: true, .. } => Some((theme::NEEDS_YOU, held.count().to_string())),
+                    Held { working: 1.., .. } => Some((theme::RUNNING, held.count().to_string())),
                     Held { waiting: 1.., .. } => Some((theme::TEXT, held.count().to_string())),
                     Held { running: Some(_), .. } => Some((theme::RUNNING, "working".into())),
                     _ => None,
@@ -719,11 +728,11 @@ impl Workspace {
             _ => None,
         };
         // Clear of the roof's sign: over it, or from above at the pad's corner.
-        let over = match top[1] > cell * FLAT {
-            true => [top[0], top[1] + cell * 0.3, top[2]],
-            false => [site.pad.min[0], 0., site.pad.max[2]],
+        let over = match flat {
+            true => [site.pad.min[0], 0., site.pad.max[2]],
+            false => [top[0], top[1] + cell * 0.3, top[2]],
         };
-        // Someone works here: seen over its roof, still, as nothing runs yet.
+        // Someone works here.
         let icon = runner.zip(at(over)).map(|(runner, there)| {
             let icon = svg().path(runner.spec().icon).size(px(16.)).text_color(rgb(theme::TEXT));
             let disc = div().mt(px(-13.)).size(px(26.)).flex().items_center().justify_center().rounded_full();
