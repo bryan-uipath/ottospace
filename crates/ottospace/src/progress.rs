@@ -83,6 +83,9 @@ pub fn meeting_tip(facts: ottospace_core::calendar::Facts, color: theme::Token) 
     Box::new(move |_, cx| AnyView::from(cx.new(|_| MeetingCard(facts.clone(), color))))
 }
 
+/// The pull requests a task's card lists.
+const CARD_PRS: usize = 5;
+
 /// A task's hover card: shown as a tooltip, after the tooltip's own delay.
 pub struct CardView(pub Card);
 
@@ -142,6 +145,12 @@ impl Render for CardView {
             .child(fact("Started", card.started.clone().map_or("not yet".into(), ottospace_core::tasks::ago)))
             .child(fact("Agent time", card.agent_time.clone()))
             .child(fact("Workspace", card.workspace.clone()))
+            // One a line, the newest first; a long stack's others counted.
+            .children(card.prs.iter().take(CARD_PRS).enumerate().map(|(at, pr)| {
+                let more = card.prs.len().saturating_sub(CARD_PRS);
+                let more = if more > 0 && at + 1 == CARD_PRS { format!(" +{more}") } else { String::new() };
+                fact(if at == 0 { "PRs" } else { "" }, format!("{pr}{more}"))
+            }))
             .children(card.machine.clone().map(|name| fact("Runs on", name)))
             .when(!card.tokens.is_empty(), |d| {
                 let head = muted()
