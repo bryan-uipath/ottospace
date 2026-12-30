@@ -1424,7 +1424,7 @@
     inset.appendChild(row);
     c.appendChild(inset);
     if (t.note) c.appendChild(el("div", "boxnote", t.note));
-    // No room here: what ↵ does, and the machine that would start it now.
+    // No room here: what ↵ does, the machine that would start it now, and Start now, over the limit.
     if (t.waits) {
       const w = el("div", "boxwaits");
       w.appendChild(el("span", "w", t.waits.line));
@@ -1434,6 +1434,10 @@
         b.dataset.there = t.waits.on; b.title = "Starts it on " + t.waits.on + ", which takes no place here";
         w.appendChild(b);
       }
+      const now = ctl(el("span", "there"), "compose-now");
+      now.appendChild(el("span", "n", "Start now")); now.appendChild(el("kbd", null, "⌘↵"));
+      now.dataset.act = "now"; now.title = "Starts it at once, over the limit";
+      w.appendChild(now);
       c.appendChild(w);
     }
     // Each dropdown: what ↵ uses, muted while the default; those with no room behind "…" (`fitBox`).

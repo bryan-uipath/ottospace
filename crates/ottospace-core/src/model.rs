@@ -2090,7 +2090,7 @@ pub enum Action {
         name: Option<String>,
     },
     /// File the line as a task and close the box. A line with no title files nothing.
-    /// `open`: show the new task's tabs at once ("add and start").
+    /// `open`: show the new task's tabs at once ("add and start"). The user's own (⌘↵) waits for no room.
     ComposeSubmit {
         open: bool,
     },
@@ -8431,6 +8431,9 @@ pub struct Model {
     /// The action being run is the user's own. False between actions.
     #[serde(skip)]
     pub(crate) by_user: bool,
+    /// The action being run is the box's ⌘↵: its task starts over the limit (`hold_for_room`).
+    #[serde(skip)]
+    start_past_limit: bool,
     /// The divider the user holds (`DividerHold`): its split at the press, and as the drag last left it.
     #[serde(skip)]
     divider: Option<(PaneId, Axis, (Node, Node))>,
@@ -8966,6 +8969,7 @@ impl Default for Model {
             session_permissions: Vec::new(),
             ending: Vec::new(),
             by_user: false,
+            start_past_limit: false,
             divider: None,
             reorder: None,
             next_id: 0,
@@ -10965,7 +10969,8 @@ impl Model {
         // "Add and start" from anyone but the user adds the task and leaves the tabs on show
         // alone while a box or a mode holds the keyboard: the view must not change under what
         // the user is doing. Not a refusal: the task is filed all the same.
-        // ↵ with no row to take is "add and start".
+        // ↵ with no row to take is "add and start". Read first: ⌘↵ alone passes the limit, ↵ waits in line.
+        let past_limit = user && matches!(action, Action::ComposeSubmit { open: true });
         let action = if matches!(action, Action::ComposeThere) { self.there_or_enter() } else { action };
         let action = match action {
             // In the quick box ↵ files a note: nothing starts.
@@ -11143,6 +11148,7 @@ impl Model {
             draft.typing = false;
         }
         self.by_user = user;
+        self.start_past_limit = past_limit;
         // While the user types in the drawer, no one else moves what their keys go to.
         let typing = !user && (self.chat_keys() || self.composing()) && !self.code_leads(&action);
         let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone(), self.city_card));
@@ -11222,6 +11228,7 @@ impl Model {
             talk.keys = false;
         }
         self.by_user = false;
+        self.start_past_limit = false;
         self.settle_capture(&mut effects);
         // Nor is there one to offer once it is taken back, or an agent's report made it stale.
         // The offer to put a mark back goes with the mark it would put back.

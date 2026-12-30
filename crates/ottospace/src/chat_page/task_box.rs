@@ -412,6 +412,7 @@ impl Workspace {
             Ask::Tag(mark) => act(self, Action::ComposeTag { mark }, window, cx),
             Ask::Switch => act(self, Action::ComposeHere, window, cx),
             Ask::There => drop(self.activate_drawer("compose-there", "", window, cx)),
+            Ask::Now => drop(self.activate_drawer("compose-now", "", window, cx)),
             Ask::Comment => {
                 if let Err(why) = self.comment_start(Origin::User, false, window, cx) {
                     self.broke(why);

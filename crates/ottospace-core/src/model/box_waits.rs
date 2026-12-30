@@ -1,5 +1,6 @@
 //! The new-task box while this Mac runs as many tasks as it may (`room`): it says the task will wait, and
-//! offers a paired machine that can take it now (⌃↵). It only offers: the user alone sends it there.
+//! offers a paired machine that can take it now (⌃↵). It only offers: the user alone sends it there, or starts it
+//! here over the limit (⌘↵).
 
 use super::box_read::BoxRead;
 use super::workers::not_found;
@@ -193,7 +194,7 @@ mod tests {
         let mut m = busy(1);
         assert_eq!(offered(&mut m, "two >app").as_deref(), Some("atlas"));
         let status = m.compose_status().unwrap();
-        assert!(status.starts_with("↵ wait in line · ⌃↵ start on atlas · ⌘⇧↵ later"), "{status}");
+        assert!(status.starts_with("↵ wait in line · ⌃↵ start on atlas · ⌘↵ start now · ⌘⇧↵ later"), "{status}");
         // The user's alone.
         let was = m.tasks.list.len();
         assert_eq!(m.refusal(&Action::ComposeThere, Origin::Socket), Some(USERS_ALONE));
@@ -208,6 +209,46 @@ mod tests {
         // ↵ still waits.
         let (id, started) = enter(&mut m, "three >app");
         assert!(started.is_empty() && m.room_line(None) == [id]);
+    }
+
+    #[test]
+    fn command_enter_starts_it_here_over_the_limit() {
+        let mut m = busy(1);
+        m.repo_dirs.worktrees = Some("/w".into());
+        // In this checkout, in a new worktree, then past one in line already.
+        for (n, new) in [(2, false), (3, true)] {
+            says(&mut m, "two >app").expect("no room");
+            user(&mut m, Action::ComposeWorktree { new: Some(new) });
+            user(&mut m, Action::ComposeSubmit { open: true });
+            let task = newest(&m);
+            assert!(task.later.is_none() && task.machine.is_none() && m.room_line(None).is_empty(), "{task:?}");
+            assert_eq!((m.running_here(), m.composing()), (n, false), "new worktree: {new}");
+        }
+        let (waits, started) = enter(&mut m, "three >app");
+        assert!(started.is_empty());
+        says(&mut m, "four >app").expect("no room");
+        user(&mut m, Action::ComposeSubmit { open: true });
+        assert_eq!((m.room_line(None), m.running_here()), (vec![waits], 4));
+        // That press alone: the next ↵ waits.
+        let (next, _) = enter(&mut m, "five >app");
+        assert_eq!(m.room_line(None), [waits, next]);
+        // A client's starts nothing.
+        user(&mut m, Action::CloseCompose);
+        m.update(Action::OpenCompose { text: "six >app".into() }.sent_by(Origin::Socket));
+        m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::Socket));
+        assert_eq!(m.running_here(), 4);
+    }
+
+    #[test]
+    fn command_enter_starts_it_on_the_machine_named_over_its_limit() {
+        let mut m = busy(0);
+        m.workers_reach.max_running_tasks = [("atlas".to_string(), 1)].into();
+        enter(&mut m, "two %atlas >app");
+        says(&mut m, "three %atlas >app").expect("no room there");
+        user(&mut m, Action::ComposeSubmit { open: true });
+        let task = newest(&m);
+        assert_eq!((task.machine, task.later.is_none()), (Some(ATLAS), true));
+        assert!(m.room_line(Some(ATLAS)).is_empty());
     }
 
     #[test]
