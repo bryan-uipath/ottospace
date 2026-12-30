@@ -470,23 +470,25 @@ pub fn hidden_write(hidden: &[ottospace_core::sessions::Hidden]) {
     }
 }
 
-/// Session `id`, if it started in the home folder itself: one below it, in no listed checkout, is not
-/// given. The runner records the folder with its links resolved; given back as `home` names it.
-fn in_home(runner: &dyn SessionReader, home: &std::path::Path, id: &str) -> Option<SessionRef> {
-    let real = home.canonicalize().ok()?;
+/// Session `id`, if it started in `dir` itself: one below it, in no listed checkout, is not
+/// given. The runner records the folder with its links resolved; given back as `dir` names it.
+fn started_in(runner: &dyn SessionReader, dir: &std::path::Path, id: &str) -> Option<SessionRef> {
+    let real = dir.canonicalize().ok()?;
     let sessions = runner.sessions(std::slice::from_ref(&real)).ok()?;
     let session = sessions.into_iter().find(|s| s.id == id && s.cwd == real && s.parent.is_none())?;
-    Some(SessionRef { cwd: home.to_path_buf(), ..session })
+    Some(SessionRef { cwd: dir.to_path_buf(), ..session })
 }
 
 /// One session, read for a resume the user asked for: where it started, if it is at work or a
 /// process holds it, its title. One listing of the listed checkouts' session folders, as a round
-/// makes; else the home folder's own, where a task of no repository runs. Called off the window's
-/// thread. `None`: neither has it. With `past`, its file's
+/// makes; else `own`'s, the folder its task works in (a routine's run: the routines folder); else the
+/// home folder's, where a task of no repository runs. Called off the window's
+/// thread. `None`: none has it. With `past`, its file's
 /// events too (`conversation::past_of`): its earlier turns, for a chat that shows none.
 pub fn read_one(
     runner: &str,
     id: &str,
+    own: Option<&std::path::Path>,
     now: u64,
     past: bool,
 ) -> (Option<Found>, Vec<ottospace_core::transcript::Event>) {
@@ -498,7 +500,8 @@ pub fn read_one(
     let read = || {
         let (checkouts, sessions) = list(&[only.as_ref()], &repos::scan());
         let listed = sessions.into_iter().map(|(_, session)| session).find(|s| s.id == id);
-        let session = listed.or_else(|| in_home(only.as_ref(), config::user_home().as_ref(), id))?;
+        let started = |dir: &std::path::Path| started_in(only.as_ref(), dir, id);
+        let session = listed.or_else(|| own.and_then(started)).or_else(|| started(config::user_home().as_ref()))?;
         let repo = repo_of(&checkouts, &session).unwrap_or(&session.cwd);
         Some((Found { title: only.title(&session), ..as_found(&session, repo, now) }, session))
     };
@@ -675,12 +678,12 @@ mod tests {
             std::fs::write(project.join(format!("{id}.jsonl")), format!("{record}\n")).unwrap();
         }
         let claude = ottospace_sessions::claude::Claude::new(vec![config]);
-        assert_eq!(in_home(&claude, &home, own).map(|s| s.cwd), Some(home.clone()));
+        assert_eq!(started_in(&claude, &home, own).map(|s| s.cwd), Some(home.clone()));
         // A home that is a link: found by where it leads, named as the user's.
         let link = root.as_ref().join("link");
         std::os::unix::fs::symlink(&home, &link).unwrap();
-        assert_eq!(in_home(&claude, &link, own).map(|s| s.cwd), Some(link));
-        assert!(in_home(&claude, &home, below).is_none());
+        assert_eq!(started_in(&claude, &link, own).map(|s| s.cwd), Some(link));
+        assert!(started_in(&claude, &home, below).is_none());
     }
 
     /// The owner's case: a `claude` in another terminal, its own file quiet for minutes while its

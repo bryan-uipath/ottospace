@@ -2,7 +2,7 @@
 //! what they were looking at, goes to a router (a small model, no tools); its answer is one
 //! decision. The answer is data: parsed and checked here before anything is filed or sent.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::ask_bar::Trust;
 use super::question::{self, Form};
@@ -33,7 +33,8 @@ pub const MAX_SNOOZE_MINUTES: u32 = 7 * 24 * 60;
 const MAX_CHOICES: usize = 5;
 
 /// What the user was looking at as they spoke, all optional, from the device.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Context {
     pub task: Option<TaskId>,
     pub pane: Option<PaneId>,
@@ -75,7 +76,8 @@ pub(crate) fn task_of(words: &str, context: &Context) -> Decision {
 }
 
 /// The router's one decision, as the device reads it back.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// Read back only as a proposal kept over a restart (`dispatch::Waits`): never one that is stale by then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Decision {
     /// A new task, as the new-task box's ↵ files it.
@@ -90,7 +92,7 @@ pub enum Decision {
         /// The paired worker it runs on, by name (`%name`); none: this Mac.
         machine: Option<String>,
         /// The user asked to file it and not start it yet. Ask's alone.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         later: bool,
     },
     /// An idea to keep in the notes, the user's words as said. Ask's alone.
@@ -107,12 +109,15 @@ pub enum Decision {
     /// task looked at.
     Ask { text: String, tasks: Vec<TaskId> },
     /// A setting of ottospace's, `value` as JSON text. Ask's alone, as the next two.
+    #[serde(skip_deserializing)]
     Setting { key: String, value: String },
     /// Windows on the desktop opened, placed or tiled: `"act":"open","app":"Slack"`.
+    #[serde(skip_deserializing)]
     Windows(super::ask_bar::Intent),
     /// A command of ottospace's own (`ask_here::command`).
     /// `at`: the pane that had the focus as it was asked; one that closes acts on no other.
     /// `changes`: that moment's `changes_root`, for the command that shows them.
+    #[serde(skip_deserializing)]
     Command {
         command: crate::commands::Command,
         at: Option<super::PaneId>,

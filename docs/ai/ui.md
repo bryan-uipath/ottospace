@@ -54,6 +54,7 @@ A shadow or a dim is `look::veil()`, black, weaker under a light theme; the ligh
 | `chip` | a small label, as a transcript's | an accent for its text, or none |
 | `list_row` | a row of a list | `Normal`: a sidebar row, full colour. `Dim`: a row under a heading (a checkout), muted until hover or the keys |
 | `section_heading` | a group's heading in a list | open (▾) or folded (▸), its name and count; a click folds it |
+| `nested` | a row or heading down a level of a tree (a machine's Repos, a repository, its worktrees) | its depth, `NEST` points each; the hover fill still spans the list. A leaf takes its heading's depth: its mark under the chevron |
 | `panel_header` | the top of a panel (the sidebar) | its title in capitals; the caller adds its actions |
 | `rail_cell` | a cell of the left or right rail | `Side::Left`/`Right`; `open`: raised in the panel's background with an accent bar on the window's edge and no line toward the panel, joined to it |
 | `tooltip` | text under the pointer | `Hint`: a tooltip. `Drag`: what a dragged pane or tab carries |
@@ -92,7 +93,12 @@ One pattern for every section, from an audit of all eleven (2026-12-24,
 move to it.
 
 - **Header**: `bar_header`. What a section can create, its + creates; + on a heading creates inside it.
+- **Adding a thing an agent makes** (a task, routine, agent, app): the new-task box, never a dialog or field of the
+  section's own. Its line, ⌃G and `@` are the same; a choice it needs is one of the box's pickers.
+- **Scope** has one pair of names: `Global` (the user's, everywhere) or the repository's. Not "yours", "just you".
 - **Heading**: `section_heading`: the chevron left, `· n`, a click folds. `sub_heading` is a caption inside one, never folds.
+- **Nested**: what a heading opens is in one `well`; a heading inside it is `nested`, at most three levels. No box, no lines
+  between rows, no `gap` on the list: it shows between a well's rows as lines.
 - **Row**: `sidebar_row` in `virtual_row`, no gap between rows. At its left what state it is in, at its right one fact.
 - **A click is ↵.** Both do the same on every row; a row that does nothing has no hover and no pointer. What
   opens a pane takes ⇧ for below, by mouse and key.
@@ -100,7 +106,7 @@ move to it.
   right click open the same menu.
 - **Every row is a `ListRow`**: the keys reach all that is drawn.
 - **Hover** gives at least the whole title.
-- **Empty**: one short line, and one action where there is one. **Broken**: the name in `ERROR`, why on hover.
+- **Empty**: one short line, or its + as a row (`empty_add`: `+ New routine`). **Broken**: the name in `ERROR`, why on hover.
 
 ## Dialogs
 

@@ -36,7 +36,7 @@ pub const LIMITS_SETTINGS: &str = "max_running_tasks is the settings'";
 
 impl Model {
     /// The tasks whose agents work on this Mac now, a call of several as one: not one that waits for
-    /// the user, or sleeps.
+    /// the user or a background command, or sleeps.
     pub(crate) fn running_here(&self) -> usize {
         let works = |id: &TaskId| self.agent_works(*id);
         let paused = |id: &TaskId| self.call_phase(self.tasks.host(*id)) == Some(Phase::Paused);
@@ -58,7 +58,8 @@ impl Model {
         let transcript = self.chat(&Subject::Task(id)).map(|chat| &chat.transcript);
         let asks = task.asks || transcript.is_some_and(|t| !t.cards.is_empty());
         let turn = transcript.is_some_and(|t| t.turn.is_some());
-        !asks && task.asleep.is_none() && (turn || task.shown() == State::Running)
+        let waits = transcript.is_some_and(|t| t.waits_on_commands());
+        !asks && !waits && task.asleep.is_none() && (turn || task.shown() == State::Running)
     }
 
     /// How many more tasks may start now. None: no limit.
@@ -179,6 +180,7 @@ pub(super) fn waits_for_room(task: &Task) -> bool {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::activity::Station;
     use crate::model::{Action, Origin};
     use crate::row_menu::{Item, MenuOf};
     use crate::tasks::Heading;
@@ -480,6 +482,38 @@ pub(super) mod tests {
         assert_eq!(m.running_here(), 1, "on hold, its turn goes on");
         m.resume_left.push(77);
         assert_eq!(m.running_here(), 2);
+    }
+
+    /// Its turn over, a build in the background holds no place; a sub-agent there does.
+    #[test]
+    fn a_task_waiting_on_a_background_command_makes_room_and_one_on_a_sub_agent_does_not() {
+        for (tool, runs) in [("Bash", 0), ("Agent", 1), ("Workflow", 1)] {
+            let mut m = limited(1, 1);
+            let (first, _) = enter(&mut m, "one");
+            let (next, _) = enter(&mut m, "two");
+            let station = if tool == "Bash" { Station::Shell } else { Station::Agents };
+            let call = Event::ToolStart {
+                id: "a".into(),
+                parent: None,
+                tool: tool.into(),
+                station,
+                label: tool.into(),
+                detail: Default::default(),
+                diff: None,
+                gist: None,
+            };
+            let events = vec![
+                Event::TurnStarted,
+                call,
+                Event::Subtask { id: Some("a".into()), description: Default::default() },
+                Event::TurnFinished { outcome: crate::transcript::Outcome::Completed },
+            ];
+            m.update(Action::AgentEvents { task: Subject::Task(first), events, at: 1_050 }.sent_by(Origin::System));
+            assert_eq!(m.tasks.get(first).unwrap().state, State::Running, "{tool}");
+            assert_eq!(m.running_here(), runs, "{tool}");
+            let effects = tick(&mut m, 1_100);
+            assert_eq!(began(&mut m, &effects), if runs == 0 { vec![next] } else { vec![] }, "{tool}");
+        }
     }
 
     #[test]

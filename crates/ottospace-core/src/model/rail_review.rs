@@ -9,13 +9,16 @@ use serde::{Deserialize, Serialize};
 
 use super::city::{At, Hunk};
 use super::{Effect, Kind, Model, Pane, PaneId};
-use crate::changes::{Area, Done, Tree, trees};
+use crate::changes::{Area, Done, Tree, tree};
 use crate::marks::MarkInput;
-use crate::review::{Base, File, Listing, MAX_FILES, UNCOMMITTED};
+use crate::review::{BRIEF, BRIEF_NAME, Base, File, Listing, MAX_FILES, UNCOMMITTED, generated, order};
 use crate::viewer::{Read, Viewer};
 
 /// The viewer that shows the diff there.
 pub const RAIL: PaneId = PaneId::MAX - 1;
+
+/// The folder of each group's generated files (`review::generated`), last and closed at first: a name no file has.
+const GENERATED: &str = "\0generated";
 
 /// What the user does to it (`side_rail::Act::Review`). In its city a file opens by `Action::CityDiff`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -29,6 +32,10 @@ pub enum Step {
     Expand,
     /// A file of the list, its uncommitted change (`local`) or its committed one.
     File { path: String, local: bool },
+    /// The description of the pull request that shows (`Line::Brief`).
+    Brief,
+    /// It is read, or no longer.
+    BriefDone,
     /// A folder of the tree, by path, closed or open.
     Folder { path: String, local: bool },
     /// A file, or every file under a folder (`folder`), read; or no longer, if all are.
@@ -66,13 +73,15 @@ pub enum Step {
 /// A line of the files, as drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Line {
+    /// The description of the pull request that shows, over its files: the first page to read.
+    Brief { done: bool },
     /// Over the uncommitted files, and over the committed ones after them: how many, and their lines. With
     /// nothing uncommitted there is none.
     Group { local: bool, files: usize, added: u32, removed: u32 },
     /// Its path (`Step::Folder`), its name as drawn (`crates/app/src`), and its files' lines.
     Folder { path: String, name: String, depth: usize, shut: bool, added: u32, removed: u32, done: bool, local: bool },
-    /// Its place in `Model::rail_files`.
-    File { at: usize, depth: usize, done: bool, local: bool },
+    /// Its place in `Model::rail_files`; `dir`: its folder is said too, over it in no tree.
+    File { at: usize, depth: usize, done: bool, local: bool, dir: bool },
 }
 
 /// What the code backdrop draws.
@@ -107,6 +116,8 @@ pub(super) struct Open {
     pinned: Option<String>,
     /// What that commit alone changed.
     pub(super) commit: Option<String>,
+    /// Its pull request's description, no file: `path` is its name.
+    pub(super) brief: bool,
     /// The change its rows are of; none read yet.
     seen: Option<String>,
     /// What those rows are in is here too (`Action::ViewerOutline`).
@@ -123,7 +134,7 @@ pub(super) struct Reading {
     /// `RAIL`, while a diff is open: its file, whole path.
     pub(super) pane: Option<Pane>,
     pub(super) keys: bool,
-    /// The closed folders, each with its checkout, and whether of the uncommitted files.
+    /// The closed folders, each with its checkout, and whether of the uncommitted files; `GENERATED`: the open ones.
     shut: BTreeSet<(String, bool, String)>,
     /// The checkouts of the last workspaces that had one, the newest first.
     last: Vec<String>,
@@ -169,9 +180,12 @@ fn under(path: &str, folder: &str) -> bool {
     path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
 
-/// The change's files, each group as a tree's lines.
-fn trees_of(files: &[(Area, &File)]) -> Vec<(Area, Vec<Tree>)> {
-    trees(&files.iter().map(|(area, file)| (*area, file.path.clone())).collect::<Vec<_>>())
+/// `file` is under `folder`, or generated under `GENERATED`: in no other folder then.
+fn within(file: &File, folder: &str) -> bool {
+    match generated(&file.path) {
+        true => folder == GENERATED,
+        false => under(&file.path, folder),
+    }
 }
 
 /// Which of a file's changes a diff from `base` is.
@@ -269,7 +283,8 @@ impl Model {
         if self.typed_comment(RAIL).is_some() || self.rail_commit().is_some() {
             return;
         }
-        let Some((open, change)) = self.rail_open().zip(self.city_change(At::Rail)) else { return };
+        let open = self.rail_open().filter(|open| !open.brief);
+        let Some((open, change)) = open.zip(self.city_change(At::Rail)) else { return };
         let has = |files: &[File]| files.iter().any(|file| file.path == open.path);
         // Each group once it is read: one still being read has none of its files yet.
         let read = matches!(change.listing, Listing::Read { .. })
@@ -416,7 +431,7 @@ impl Model {
 
     /// What the shell is to read for that diff: another once the change moved, and it is read again.
     pub fn rail_reads(&self) -> Option<Reads> {
-        let open = self.rail_open()?;
+        let open = self.rail_open().filter(|open| !open.brief)?;
         // Another pull request picked: this one's stays on show until that is read.
         if self.change_pick(&open.root).is_some_and(|pick| pick.fresh) {
             return None;
@@ -455,13 +470,45 @@ impl Model {
         hasher.finish()
     }
 
+    /// Each group's files as listed, whatever is closed: a tree's lines, or in reading order (`review::order`), the
+    /// biggest change of a folder first and a test after its code; and its generated ones in `GENERATED`, last.
+    fn rail_groups(&self, files: &[(Area, &File)]) -> Vec<(Area, Vec<Tree>)> {
+        let group = |area: Area| {
+            let of: Vec<usize> = (0..files.len()).filter(|at| files[*at].0 == area).collect();
+            let (code, made) = order(&of.iter().map(|at| files[*at].1).collect::<Vec<_>>());
+            let code: Vec<usize> = code.into_iter().flat_map(|(_, ats)| ats).map(|at| of[at]).collect();
+            let mut lines: Vec<Tree> = if self.side_rail.reading.tree {
+                let paths: Vec<&str> = code.iter().map(|at| files[*at].1.path.as_str()).collect();
+                let line = |line| match line {
+                    Tree::File { at, depth } => Tree::File { at: code[at], depth },
+                    folder => folder,
+                };
+                tree(&paths).into_iter().map(line).collect()
+            } else {
+                code.into_iter().map(|at| Tree::File { at, depth: 0 }).collect()
+            };
+            lines.extend((!made.is_empty()).then(|| Tree::Folder { name: GENERATED.into(), depth: 0 }));
+            lines.extend(made.into_iter().map(|at| Tree::File { at: of[at], depth: 1 }));
+            (area, lines)
+        };
+        [Area::Uncommitted, Area::Branch].map(group).into_iter().filter(|(_, lines)| !lines.is_empty()).collect()
+    }
+
     /// The change's files as listed there, whatever is closed.
     fn rail_order(&self, files: &[(Area, &File)]) -> Vec<usize> {
-        if !self.side_rail.reading.tree {
-            return (0..files.len()).collect();
-        }
         let at = |line| if let Tree::File { at, .. } = line { Some(at) } else { None };
-        trees_of(files).into_iter().flat_map(|(_, lines)| lines).filter_map(at).collect()
+        self.rail_groups(files).into_iter().flat_map(|(_, lines)| lines).filter_map(at).collect()
+    }
+
+    /// Whether folder `path` is closed; `GENERATED` until it is opened.
+    fn rail_shut(&self, root: &str, local: bool, path: &str) -> bool {
+        self.side_rail.reading.shut.contains(&(root.to_string(), local, path.to_string())) != (path == GENERATED)
+    }
+
+    /// `file` is still to be read: not one a tool wrote, unless those are open.
+    fn rail_unread(&self, root: &str, area: Area, file: &File) -> bool {
+        !self.done.contains(&Self::rail_tick(root, area, file))
+            && !(generated(&file.path) && self.rail_shut(root, area == Area::Uncommitted, GENERATED))
     }
 
     /// The file after the open one not read yet, round from the end to the start, or with none open the first with
@@ -470,7 +517,9 @@ impl Model {
         let (open, (root, files)) = (self.rail_open(), self.rail_change()?);
         let mut order: Vec<_> = self.rail_order(&files).into_iter().map(|at| files[at]).collect();
         // One no longer of the change: from the first.
-        let here = |(area, file): &(Area, &File)| open.is_some_and(|of| (*area, &file.path) == (of.area, &of.path));
+        let open_file = open.filter(|open| !open.brief);
+        let here =
+            |(area, file): &(Area, &File)| open_file.is_some_and(|of| (*area, &file.path) == (of.area, &of.path));
         if let Some(at) = order.iter().position(here) {
             order.rotate_left(at);
             order.remove(0);
@@ -478,17 +527,21 @@ impl Model {
         let lines = |file: &File| open.is_some() || !file.binary && file.added + file.removed > 0;
         order
             .into_iter()
-            .find(|(area, file)| lines(file) && !self.done.contains(&Self::rail_tick(root, *area, file)))
+            .find(|(area, file)| lines(file) && self.rail_unread(root, *area, file))
             .map(|(area, file)| (area, file.path.as_str()))
     }
 
-    /// `]f` or `[f` in the open diff: the next or previous file's, as listed; at the end, none. From one no longer
-    /// of the change, the first or last.
+    /// `]f` or `[f` in the open diff: the next or previous file's, as listed, the pull request's description before
+    /// the first; at the end, none. From one no longer of the change, the first or last.
     pub(super) fn rail_file_step(&mut self, forward: bool) {
         let Some((open, (_, files))) = self.rail_open().zip(self.rail_change()) else { return };
         let order = self.rail_order(&files);
-        let here = |at: &usize| (files[*at].0, &files[*at].1.path) == (open.area, &open.path);
-        let next = match order.iter().position(here) {
+        let here = |at: &usize| !open.brief && (files[*at].0, &files[*at].1.path) == (open.area, &open.path);
+        let at = order.iter().position(here);
+        if !forward && (open.brief || at == Some(0)) {
+            return self.rail_brief_open();
+        }
+        let next = match at {
             Some(at) => at.checked_add_signed(if forward { 1 } else { -1 }).and_then(|at| order.get(at)),
             None if forward => order.first(),
             None => order.last(),
@@ -500,12 +553,17 @@ impl Model {
 
     fn rail_shown_tick(&self) -> Option<Done> {
         let open = self.rail_open()?;
+        if open.brief {
+            let drawn = matches!(self.viewer(RAIL)?.read, Read::Shown { .. });
+            return self.brief_tick(&open.root).filter(|_| drawn);
+        }
         Some((open.root.clone(), open.area, open.path.clone(), open.seen.clone()?))
     }
 
     /// The same, while its rows are the change as listed now: moved since, they are read again first.
     fn rail_shown_now(&self) -> Option<Done> {
-        self.rail_shown_tick().filter(|(_, area, path, seen)| self.rail_seen(*area, path) == *seen)
+        let brief = self.rail_brief_shown();
+        self.rail_shown_tick().filter(|(_, area, path, seen)| brief || self.rail_seen(*area, path) == *seen)
     }
 
     /// Space in the open diff: its file is read, and on to the next not read yet (`rail_next`). It never clears one.
@@ -513,14 +571,60 @@ impl Model {
     pub(super) fn rail_reads_on(&mut self) {
         let Some((open, view)) = self.rail_open().zip(self.viewer(RAIL)) else { return };
         let whole = self.rail_base(open.area, &open.path);
-        if whole.is_some() && (open.pinned.is_none() || view.base == whole) {
+        if open.brief {
+            // Its words came and are not drawn yet: it waits. None came: on.
+            match self.rail_shown_tick() {
+                Some(tick) => drop(self.done.insert(tick)),
+                None if view.read == Read::Reading && self.brief_tick(&open.root).is_some() => return,
+                None => {}
+            }
+        } else if whole.is_some() && (open.pinned.is_none() || view.base == whole) {
             let drawn = !matches!(view.read, Read::Reading | Read::Unreadable | Read::Missing);
             let Some(tick) = self.rail_shown_now().filter(|_| drawn) else { return };
             self.done.insert(tick);
         }
         if let Some((area, path)) = self.rail_next().map(|(area, path)| (area, path.to_string())) {
             self.rail_file(area, &path, None);
+        } else if self.rail_lines().first() == Some(&Line::Brief { done: false }) {
+            self.rail_brief_open();
         }
+    }
+
+    /// The pull request whose description is the first page of what is listed there: the one that shows, its change
+    /// whole and with a file.
+    pub(super) fn rail_brief(&self) -> Option<super::pr_comments::Of> {
+        self.code_open().then_some(())?;
+        let (root, files) = self.rail_change().filter(|_| self.rail_commit().is_none())?;
+        self.review_pr(root).filter(|_| !files.is_empty())
+    }
+
+    /// The open page is that description.
+    pub fn rail_brief_shown(&self) -> bool {
+        self.rail_open().is_some_and(|open| open.brief)
+    }
+
+    fn rail_brief_open(&mut self) {
+        let Some(root) = self.rail_brief().map(|of| of.root) else { return };
+        if self.rail_brief_shown() {
+            return;
+        }
+        // Its words' record comes in `settle_briefs`.
+        let view = Viewer::brief(None, Base { root: root.clone(), base: BRIEF.into(), ..Default::default() });
+        let (path, area) = (BRIEF_NAME.to_string(), Area::Branch);
+        self.rail_set(
+            Open {
+                root,
+                path,
+                area,
+                pinned: None,
+                commit: None,
+                brief: true,
+                seen: None,
+                outlined: false,
+                anew: false,
+            },
+            view,
+        );
     }
 
     /// The open diff, as drawn, is read.
@@ -545,27 +649,20 @@ impl Model {
             let (added, removed) = (sum(|file| file.added), sum(|file| file.removed));
             Line::Group { local: of == Area::Uncommitted, files: group().count(), added, removed }
         };
-        // Each folder's files together: their lines, and whether all are read.
-        let mut sums: HashMap<(Area, &str), (u32, u32, bool)> = HashMap::new();
-        for ((area, file), done) in files.iter().zip(&done).filter(|_| reading.tree) {
-            for (at, _) in file.path.match_indices('/') {
-                let (added, removed, all) = sums.entry((*area, &file.path[..at])).or_insert((0, 0, true));
+        // Each folder's files together: their lines, whether all are read, and how many.
+        let mut sums: HashMap<(Area, &str), (u32, u32, bool, usize)> = HashMap::new();
+        for ((area, file), done) in files.iter().zip(&done) {
+            let folders = file.path.match_indices('/').map(|(at, _)| &file.path[..at]);
+            let made = generated(&file.path);
+            for folder in folders.filter(|_| !made).chain(made.then_some(GENERATED)) {
+                let (added, removed, all, count) = sums.entry((*area, folder)).or_insert((0, 0, true, 0));
                 (*added, *removed) = (added.saturating_add(file.added), removed.saturating_add(file.removed));
-                *all &= done;
+                (*all, *count) = (*all & done, *count + 1);
             }
         }
-        let shapes = match reading.tree {
-            true => trees_of(&files),
-            false => {
-                let flat = |of: Area| {
-                    let at = (0..files.len()).filter(|at| files[*at].0 == of);
-                    (of, at.map(|at| Tree::File { at, depth: 0 }).collect::<Vec<_>>())
-                };
-                [Area::Uncommitted, Area::Branch].map(flat).into_iter().filter(|(_, lines)| !lines.is_empty()).collect()
-            }
-        };
-        let mut lines = Vec::new();
-        for (area, shape) in shapes {
+        let brief = self.rail_brief().map(|_| self.brief_done(root));
+        let mut lines: Vec<Line> = brief.map(|done| Line::Brief { done }).into_iter().collect();
+        for (area, shape) in self.rail_groups(&files) {
             let local = area == Area::Uncommitted;
             lines.extend(groups.then(|| heading(area)));
             // The folders a line is in, their whole paths; and how deep the closed one it is under is.
@@ -577,14 +674,19 @@ impl Model {
                 }
                 hidden = None;
                 lines.push(match line {
-                    Tree::File { at, depth } => Line::File { at, depth, done: done[at], local },
+                    Tree::File { at, depth } => {
+                        let dir = !reading.tree || generated(&files[at].1.path);
+                        Line::File { at, depth, done: done[at], local, dir }
+                    }
                     Tree::Folder { name, depth } => {
                         within.truncate(depth);
                         let path = within.last().map_or(name.clone(), |over| format!("{over}/{name}"));
                         within.push(path.clone());
-                        let shut = reading.shut.contains(&(root.to_string(), local, path.clone()));
+                        let shut = self.rail_shut(root, local, &path);
                         hidden = shut.then_some(depth);
-                        let (added, removed, done) = sums.get(&(area, path.as_str())).copied().unwrap_or_default();
+                        let (added, removed, done, count) =
+                            sums.get(&(area, path.as_str())).copied().unwrap_or_default();
+                        let name = if path == GENERATED { format!("{count} generated") } else { name };
                         Line::Folder { path, name, depth, shut, added, removed, done, local }
                     }
                 });
@@ -620,11 +722,22 @@ impl Model {
         let same = |open: &Open| {
             pinned.is_none()
                 && open.pinned.is_none()
+                && !open.brief
                 && (open.area, open.path.as_str(), &open.commit) == (area, id, &commit)
         };
         if !self.rail_open().is_some_and(same) {
             self.rail_set(
-                Open { root, path: id.to_string(), area, pinned, commit, seen: None, outlined: false, anew: false },
+                Open {
+                    root,
+                    path: id.to_string(),
+                    area,
+                    pinned,
+                    commit,
+                    brief: false,
+                    seen: None,
+                    outlined: false,
+                    anew: false,
+                },
                 view,
             );
         }
@@ -652,11 +765,14 @@ impl Model {
     /// Another pull request's change came: the open file not in it, its first not read is open instead; with no
     /// file in it, none.
     pub(super) fn rail_follow(&mut self, root: &str) {
-        let path = self.rail_open().filter(|open| open.root == root).map(|open| open.path.clone());
-        let Some((path, (_, files))) = path.zip(self.rail_change()) else { return };
+        // Its description follows it by itself (`settle_briefs`).
+        let stays = self.rail_brief().is_some();
+        let open = self.rail_open().filter(|open| open.root == root && !(open.brief && stays));
+        let open = open.map(|open| (open.path.clone(), open.brief));
+        let Some(((path, brief), (_, files))) = open.zip(self.rail_change()) else { return };
         if files.is_empty() {
             self.side_rail.reading.open = None;
-        } else if !files.iter().any(|(_, file)| file.path == path) {
+        } else if brief || !files.iter().any(|(_, file)| file.path == path) {
             self.rail_file_first();
         }
     }
@@ -664,8 +780,15 @@ impl Model {
     pub(super) fn rail_file_first(&mut self) {
         let Some((root, files)) = self.rail_change() else { return };
         let order = self.rail_order(&files);
-        let unread = |at: &&usize| !self.done.contains(&Self::rail_tick(root, files[**at].0, files[**at].1));
-        let first = order.iter().find(unread).or(order.first()).map(|at| (files[*at].0, files[*at].1.path.clone()));
+        let unread = |at: &&usize| self.rail_unread(root, files[**at].0, files[**at].1);
+        // All read: the first of the code. Of nothing but generated files, the first of those.
+        let code = |at: &&usize| !generated(&files[**at].1.path);
+        let first = order
+            .iter()
+            .find(unread)
+            .or_else(|| order.iter().find(code))
+            .or(order.first())
+            .map(|at| (files[*at].0, files[*at].1.path.clone()));
         if let Some((area, path)) = first {
             self.rail_file(area, &path, None);
         }
@@ -718,7 +841,10 @@ impl Model {
         let from = from.or_else(|| self.rail_base(area, &path)?.from);
         let view = Viewer::diff(&path, None, Some(Base { from, ..base }));
         let pinned = pinned.then(|| self.rail_seen(area, &path));
-        self.rail_set(Open { root, path, area, pinned, commit, seen: None, outlined: false, anew: false }, view);
+        self.rail_set(
+            Open { root, path, area, pinned, commit, brief: false, seen: None, outlined: false, anew: false },
+            view,
+        );
         true
     }
 
@@ -762,6 +888,15 @@ impl Model {
             Step::Row { down } => self.rail_row_move(down),
             Step::RowOpen => self.rail_row_open(effects),
             Step::RowDone => self.rail_row_done(effects),
+            Step::Brief => {
+                self.rail_rows_clicked();
+                self.rail_brief_open()
+            }
+            Step::BriefDone => {
+                if let Some(tick) = self.rail_brief().and_then(|_| self.brief_tick(&root)) {
+                    self.turn_done(tick);
+                }
+            }
             Step::Folder { path, local } => {
                 let known = |line: &Line| matches!(line, Line::Folder { path: of, local: group, .. } if (of, *group) == (&path, local));
                 if self.rail_lines().iter().any(known) {
@@ -775,7 +910,7 @@ impl Model {
             Step::Done { path, folder, local } => {
                 let Some((_, files)) = self.rail_change() else { return };
                 let of = files.iter().filter(|(of, _)| *of == area(local)).map(|(_, file)| file);
-                let of = of.filter(|file| if folder { under(&file.path, &path) } else { file.path == path });
+                let of = of.filter(|file| if folder { within(file, &path) } else { file.path == path });
                 let ticks: Vec<Done> = of.map(|file| Self::rail_tick(&root, area(local), file)).collect();
                 let all = ticks.iter().all(|tick| self.done.contains(tick));
                 for tick in ticks {
@@ -901,6 +1036,7 @@ mod tests {
             Line::Folder { path, .. } => path.clone(),
             Line::File { at, .. } => m.rail_files()[*at].path.clone(),
             Line::Group { .. } => "a heading".into(),
+            Line::Brief { .. } => "the brief".into(),
         })
     }
 
@@ -1277,19 +1413,25 @@ mod tests {
         Read::Diff { rows, hunks, ends, added: 1, removed: 1, cut: false, gone: false, folds, moved: Vec::new() }
     }
 
-    /// `src/ 1/2 ✓`-like: each line's depth, its name, a closed folder's `+`, a read one's `✓`.
+    /// `src/ 1/2 ✓`-like: each line's depth, its name, a closed folder's `+`, a read one's `✓`. Its description's
+    /// left out.
     fn lines(m: &Model) -> Vec<String> {
         let files = m.rail_files();
-        let says = |line: Line| match line {
-            Line::Folder { name, depth, shut, added, done, .. } => {
-                format!("{depth} {name}/ {added}{}{}", if shut { "+" } else { "" }, if done { " ✓" } else { "" })
-            }
-            Line::Group { local, files, added, .. } => {
-                format!("{} {files} {added}", if local { "uncommitted" } else { "committed" })
-            }
-            Line::File { at, depth, done, .. } => format!("{depth} {}{}", files[at].path, if done { " ✓" } else { "" }),
+        let says = |line: Line| {
+            Some(match line {
+                Line::Brief { .. } => return None,
+                Line::Folder { name, depth, shut, added, done, .. } => {
+                    format!("{depth} {name}/ {added}{}{}", if shut { "+" } else { "" }, if done { " ✓" } else { "" })
+                }
+                Line::Group { local, files, added, .. } => {
+                    format!("{} {files} {added}", if local { "uncommitted" } else { "committed" })
+                }
+                Line::File { at, depth, done, .. } => {
+                    format!("{depth} {}{}", files[at].path, if done { " ✓" } else { "" })
+                }
+            })
         };
-        m.rail_lines().into_iter().map(says).collect()
+        m.rail_lines().into_iter().filter_map(says).collect()
     }
 
     fn page(m: &Model) -> (Option<Page>, Option<&str>) {
@@ -1359,7 +1501,7 @@ mod tests {
         step(&mut m, Step::Done { path: "z.md".into(), folder: false, local: false });
         let effects = step(&mut m, Step::Tree { on: false });
         assert_eq!(effects, [Effect::SaveRailReading { tree: false, city: true }]);
-        let all = ["crates/app/src/a.rs", "crates/app/src/b.rs", "crates/app/tests/c.rs", "z.md ✓"];
+        let all = ["z.md ✓", "crates/app/src/a.rs", "crates/app/src/b.rs", "crates/app/tests/c.rs"];
         assert_eq!(lines(&m), all.map(|path| format!("0 {path}")));
         listed(&mut m, vec![File { seen: "2".into(), ..file("z.md") }]);
         assert_eq!(lines(&m), ["0 z.md"]);
@@ -1407,7 +1549,8 @@ mod tests {
         list(&mut m, false);
         assert_eq!(
             ["[", "]", "]", "]", "["].map(|key| turn(&mut m, key)),
-            ["z.md", "a/one.rs", "b/two.rs", "b/two.rs", "a/one.rs"]
+            ["z.md", "a/one.rs", "b/two.rs", "b/two.rs", "a/one.rs"],
+            "the checkout's top first"
         );
         list(&mut m, true);
         step(&mut m, Step::Folder { path: "b".into(), local: false });
@@ -1669,6 +1812,87 @@ mod tests {
         assert_eq!(m.rail_done(), files, "read, it stays so");
     }
 
+    /// Its pull request's description is the first page: by its row, `[f` and `k`; Space goes on from it, once drawn,
+    /// and other words are to be read again. A commit alone has none.
+    #[test]
+    fn a_pull_requests_description_is_the_first_page() {
+        let mut m = reading();
+        step(&mut m, Step::Keys { on: true });
+        assert!(m.prs_viewed().is_empty() && !matches!(m.rail_lines()[0], Line::Brief { .. }), "no pull request");
+        let mut repos = m.repos.clone();
+        repos[0].branch = Some("top".into());
+        m.update(Action::SetRepos { repos }.sent_by(Origin::System));
+        let pr = crate::prs::Pr {
+            number: 7,
+            head_ref_name: Some("top".into()),
+            head_ref_oid: Some("a".repeat(40)),
+            url: Some("https://github.com/o/app/pull/7".into()),
+            base_ref_name: Some("main".into()),
+            head_repository_owner: Some(crate::prs::Login { login: "o".into() }),
+            head_repository: Some(crate::prs::Named { name: "app".into() }),
+            ..Default::default()
+        };
+        let (path, name, slug) = (APP.into(), "top".into(), Some("o/app".into()));
+        let branches =
+            vec![crate::prs::Branch { path, name, slug, tracked: false, upstream: None, oid: None, prs: None }];
+        m.update(Action::SetPrs { repo: APP.into(), branches, prs: vec![pr] }.sent_by(Origin::System));
+        listed(&mut m, vec![file("a.rs"), file(BRIEF_NAME)]);
+        assert_eq!(m.rail_lines()[0], Line::Brief { done: false });
+        assert_eq!(m.prs_viewed().len(), 1, "read with the code view open");
+        let key =
+            |m: &mut Model, key: &str| drop(m.update(Action::ViewerKey { key: key.into() }.sent_by(Origin::User)));
+        let shown = |m: &Model| (m.rail_brief_shown(), m.rail_diff().map(|(path, _)| path.to_string()).unwrap());
+        // A file named as it is, is not it.
+        open(&mut m, BRIEF_NAME);
+        assert_eq!(shown(&m), (false, BRIEF_NAME.into()));
+        step(&mut m, Step::Brief);
+        assert_eq!(shown(&m), (true, BRIEF_NAME.into()));
+        assert!(m.rail_reads().is_none(), "no file to read");
+        let briefed = |m: &mut Model, words: &str| {
+            let of = m.review_pr(APP).unwrap();
+            let read = Action::SetPrThreads { of, threads: Vec::new(), mine: false, brief: words.into() };
+            m.update(read.sent_by(Origin::System));
+        };
+        let drawn = |m: &mut Model| {
+            let (path, read) = (joined(APP, BRIEF_NAME), Read::Shown { lines: 3 });
+            m.update(Action::ViewerRead { pane: RAIL, path, read }.sent_by(Origin::System));
+        };
+        briefed(&mut m, "# t");
+        key(&mut m, "space");
+        assert_eq!((shown(&m).0, m.rail_lines()[0].clone()), (true, Line::Brief { done: false }), "not drawn yet");
+        drawn(&mut m);
+        key(&mut m, "space");
+        assert_eq!((shown(&m), m.rail_lines()[0].clone()), ((false, "a.rs".into()), Line::Brief { done: true }));
+        assert_eq!(m.rail_done(), 0, "it counts as no file");
+        briefed(&mut m, "# t, again");
+        assert_eq!(m.rail_lines()[0], Line::Brief { done: false }, "other words");
+        for _ in 0..2 {
+            key(&mut m, "[");
+            key(&mut m, "f");
+            assert!(shown(&m).0, "before the first, and no further");
+        }
+        key(&mut m, "]");
+        key(&mut m, "f");
+        assert_eq!(shown(&m), (false, "a.rs".into()), "the first as listed");
+        // By its row: opened, and marked by Space.
+        step(&mut m, Step::Rows { on: true });
+        (0..9).for_each(|_| drop(step(&mut m, Step::Row { down: false })));
+        step(&mut m, Step::RowDone);
+        assert_eq!(m.rail_lines()[0], Line::Brief { done: true });
+        step(&mut m, Step::RowOpen);
+        assert!(shown(&m).0);
+        // A picked commit has none, a file named as it is in it or not.
+        commits(&mut m, vec![commit(2, &["a.rs", BRIEF_NAME])]);
+        step(&mut m, Step::Commit { id: Some("2".repeat(40)) });
+        assert!(!shown(&m).0 && !matches!(m.rail_lines()[0], Line::Brief { .. }));
+        step(&mut m, Step::Commit { id: None });
+        step(&mut m, Step::Brief);
+        // Closed on GitHub: its row goes, its page says so.
+        m.update(Action::SetPrs { repo: APP.into(), branches: vec![], prs: vec![] }.sent_by(Origin::System));
+        assert!(!matches!(m.rail_lines()[0], Line::Brief { .. }));
+        assert_eq!(m.viewer(RAIL).map(|view| view.read.clone()), Some(Read::Missing));
+    }
+
     /// What was not seen is not read: git could not say it, a strip's commits alone, or its change is gone.
     #[test]
     fn space_marks_nothing_read_that_was_not_shown_whole() {
@@ -1690,6 +1914,46 @@ mod tests {
         read(&mut m, of, diff(90));
         space(&mut m);
         assert_eq!((m.rail_done(), shown(&m).as_deref()), (0, Some("b.rs")), "one strip's commits");
+    }
+
+    /// A list: by folder, the biggest change first, a test after its code. What a tool wrote is last and closed, in a
+    /// tree too, and Space passes it by until it is opened.
+    #[test]
+    fn a_list_is_in_reading_order_and_generated_files_come_last() {
+        let sized = |path: &str, added| File { added, ..file(path) };
+        let files = vec![
+            sized("Cargo.lock", 90),
+            sized("src/a.rs", 2),
+            sized("src/b.rs", 40),
+            sized("src/__snapshots__/b.snap", 7),
+            sized("src/tests/b.rs", 1),
+        ];
+        let mut m = reading();
+        listed(&mut m, files);
+        assert_eq!(
+            lines(&m),
+            ["0 src/ 43", "1 tests/ 1", "2 src/tests/b.rs", "1 src/a.rs", "1 src/b.rs", "0 2 generated/ 97+"]
+        );
+        step(&mut m, Step::Tree { on: false });
+        assert_eq!(lines(&m), ["0 src/b.rs", "0 src/tests/b.rs", "0 src/a.rs", "0 2 generated/ 97+"]);
+        step(&mut m, Step::Done { path: "src".into(), folder: true, local: false });
+        assert_eq!((m.rail_done(), m.rail_next()), (3, None), "its snapshot is not in it");
+        let made = || Step::Folder { path: GENERATED.into(), local: false };
+        step(&mut m, made());
+        assert_eq!(lines(&m)[3..], ["0 2 generated/ 97", "1 Cargo.lock", "1 src/__snapshots__/b.snap"]);
+        assert_eq!(m.rail_next().map(|(_, path)| path), Some("Cargo.lock"));
+        step(&mut m, Step::Done { path: GENERATED.into(), folder: true, local: false });
+        step(&mut m, made());
+        assert_eq!((m.rail_done(), lines(&m)[3].as_str()), (5, "0 2 generated/ 97+ ✓"));
+        // All read: the first of the code opens, not what is folded. Said in a tree too, its folder tells two apart.
+        local(&mut m, "1", vec![sized("Cargo.lock", 1)]);
+        step(&mut m, Step::Done { path: GENERATED.into(), folder: true, local: true });
+        m.rail_file_first();
+        assert_eq!(m.rail_open().map(|open| open.path.as_str()), Some("src/b.rs"));
+        step(&mut m, Step::Tree { on: true });
+        step(&mut m, made());
+        let dirs = |m: &Model| m.rail_lines().iter().filter(|l| matches!(l, Line::File { dir: true, .. })).count();
+        assert_eq!(dirs(&m), 2);
     }
 
     /// Space on a row of the files: it alone, or its whole folder; again, no longer.
@@ -1797,7 +2061,7 @@ mod tests {
         step(&mut m, Step::Tree { on: false });
         assert_eq!(
             lines(&m),
-            ["uncommitted 2 8", "0 new.rs", "0 src/a.rs ✓", "committed 2 6", "0 src/a.rs ✓", "0 z.md"]
+            ["uncommitted 2 8", "0 new.rs", "0 src/a.rs ✓", "committed 2 6", "0 z.md", "0 src/a.rs ✓"]
         );
     }
 

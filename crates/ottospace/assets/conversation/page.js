@@ -302,6 +302,18 @@
     return d;
   }
 
+  // What the runner did that is no row of its own: a count, each kind under it.
+  function activity(r) {
+    const d = el("details", "group activity");
+    d.open = held.has(String(r.id)) ? held.get(String(r.id)).open : r.open;
+    d.dataset.group = r.id;
+    const s = ctl(d.appendChild(el("summary")), "chat-activity:" + key + ":" + r.id);
+    s.appendChild(el("span", "chev", "›"));
+    s.appendChild(el("span", "what", "Runner activity · " + r.count));
+    for (const line of r.did) d.appendChild(el("div", "note", line));
+    return d;
+  }
+
   // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
   // the pane; refused, why.
   function uses(r) {
@@ -519,6 +531,7 @@
       case "message": return ctl(message(r), "chat-message:" + key + ":" + r.id);
       case "say": { const d = el("div", "say"); d.dataset.say = r.id; blocks(d, r.blocks, { n: 0, codes: 0, id: r.id }); if (r.streaming) d.appendChild(el("span", "streaming", "…")); copies(d, r.id); return d; }
       case "group": return group(r);
+      case "activity": return activity(r);
       case "call": return call(r);
       case "note": { const d = el("div", "note"); d.appendChild(document.createTextNode(r.lead + " " + r.text)); return d; }
       case "notice": return r.divider ? el("div", "rule", r.text) : el("div", r.move ? "notice move " + r.move.at : "notice", r.text);
@@ -1332,7 +1345,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, the field in its inset with one row (+, the mic,
   // comment, what it points at, Start), then the dropdowns and the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "+": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
+  const PICK_TIP = { "=": "Its name; none: its page's title", ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
   const BOX_CHIPS = 2; // as `chat_page::BOX_CHIPS`
   function boxEl(f) {
     const t = f.task;
