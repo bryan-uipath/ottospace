@@ -29,6 +29,7 @@ use ottospace_core::activity::Station;
 use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
+use ottospace_core::workers::Access;
 use ottospace_core::workers::WorkerId;
 use serde_json::Value;
 
@@ -608,6 +609,23 @@ pub fn structured(
     };
     argv.args.extend(added);
     Some((argv, wire))
+}
+
+/// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
+/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder.
+pub fn confined(
+    runner: RunnerId,
+    cwd: &Path,
+    model: Option<&str>,
+    start: &Start,
+    (access, write): (Access, bool),
+    added: Vec<String>,
+) -> Option<(Argv, Box<dyn Wire>)> {
+    let (argv, wire) = structured(runner, cwd, model, start, added)?;
+    match runner {
+        RunnerId::Claude => Some((argv, wire)),
+        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write)?))),
+    }
 }
 
 /// How a runner's CLI is asked which models it offers: what to run, the lines written to it, and

@@ -267,7 +267,7 @@ impl Worker {
 
     /// The levels the user may change `runner` to there: never the one it has.
     pub fn offers(&self, runner: RunnerId) -> Vec<Access> {
-        let auto = self.levels && runner.spec().confined.is_some_and(|c| c.auto.is_some());
+        let auto = self.levels && runner.spec().confined.is_some_and(|c| c.has_auto());
         let had = self.access(runner);
         Access::ALL.into_iter().filter(|a| *a != had && (*a != Access::Auto || auto)).collect()
     }
@@ -279,6 +279,10 @@ impl Worker {
         for to in self.offers(runner) {
             words += match to {
                 Access::Ask => " Ask first: you approve each command and change, in shared folders alone.",
+                Access::Auto if runner == RunnerId::Codex => {
+                    " Auto: it reads any file and writes in its task's folder without asking you, with no network; \
+                     more than that, a commit too, comes to you."
+                }
                 Access::Auto => {
                     " Auto: it runs what it judges safe without asking you, and no folder holds it: it can reach all \
                      its account can."
@@ -298,7 +302,7 @@ impl Worker {
     /// Its runners and what each may do unasked, for its row: `claude · asks first`. None: not heard from yet.
     pub fn runners_line(&self) -> Option<String> {
         if self.runners.is_empty() {
-            return (self.link == Link::Up).then(|| "no agent there: install Claude Code, on its PATH".into());
+            return (self.link == Link::Up).then(|| "no agent there: install Claude Code or Codex, on its PATH".into());
         }
         let each = self.runners.iter().map(|r| format!("{} · {}", r.name(), self.access(*r).words()));
         Some(each.collect::<Vec<_>>().join(", "))
@@ -916,9 +920,9 @@ mod tests {
         let lost = Worker { link: Link::Lost { since: 0 }, ..w.clone() };
         assert!(!eligible(&lost, &ask()) && unfit(&lost, &ask()).is_none());
         let codex = Ask { runner: Some(RunnerId::Codex), ..ask() };
-        assert_eq!(unfit(&w, &codex).as_deref(), Some("does not run codex"));
+        assert_eq!(unfit(&w, &codex).as_deref(), Some("has no codex"));
         let claims = Worker { runners: vec![RunnerId::Claude, RunnerId::Codex], ..w.clone() };
-        assert_eq!(unfit(&claims, &codex).as_deref(), Some("does not run codex"), "never confined");
+        assert_eq!(unfit(&claims, &codex), None);
         assert_eq!(unfit(&w, &Ask { alias: Some("web"), ..ask() }).as_deref(), Some("has no web"));
         assert_eq!(unfit(&w, &Ask { alias: None, ..ask() }).as_deref(), Some("needs a repository"));
         let cased = Worker { aliases: vec!["App".into()], ..w.clone() };

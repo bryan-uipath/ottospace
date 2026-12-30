@@ -33,7 +33,7 @@ use ottospace_moves::land::{self, Incoming};
 use ottospace_moves::take::{self, Snapshot};
 use ottospace_worker_core::Origin;
 use ottospace_worker_core::approvals::{self, Approvals, Pending, Who};
-use ottospace_worker_core::jobs::{Bind, Job, Jobs, Spec, Start, State};
+use ottospace_worker_core::jobs::{Bind, Job, Jobs, Record, Spec, Start, State};
 use ottospace_worker_core::lease::{Due, Lease};
 use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why};
 
@@ -1328,14 +1328,17 @@ impl Worker<'_> {
                 // The worker's settings alone: a folder's allow rules, MCP servers or hooks never
                 // reach past `Policy::decide`.
                 let c = r.spec().confined?;
-                let mut args: Vec<String> = c.args.iter().map(|f| f.to_string()).collect();
-                // Full access is told to the runner as asking: the answers are this worker's (`Policy::decide`).
-                let mode = c.auto.filter(|_| level == Access::Auto).unwrap_or(c.ask);
-                args.extend(mode.iter().map(|f| f.to_string()));
-                args.extend([c.tools_flag.to_string(), self.tools(&j, c).join(",")]);
+                let mut args = Vec::new();
+                if let Some(f) = c.flags {
+                    // Full access is told to the runner as asking: the answers are this worker's (`Policy::decide`).
+                    let mode = f.auto.filter(|_| level == Access::Auto).unwrap_or(f.ask);
+                    args.extend(f.args.iter().chain(mode).map(|f| f.to_string()));
+                    args.extend([f.tools_flag.to_string(), self.tools(&j, f).join(",")]);
+                }
                 args.extend(ottospace_core::agents::effort_args(r, j.spec.effort.as_deref()));
                 args.extend(j.spec.told.iter().flat_map(|text| ottospace_core::agents::told_args(r, text)));
-                agents::structured(r, Path::new(&cwd), j.spec.model.as_deref(), &start, args)
+                let write = whole || self.policy.folder(&j.spec.alias).is_some_and(|f| f.write);
+                agents::confined(r, Path::new(&cwd), j.spec.model.as_deref(), &start, (level, write), args)
             })
             .ok_or_else(|| std::io::Error::other("no structured mode"))
             .and_then(|(argv, wire)| {
@@ -1359,8 +1362,10 @@ impl Worker<'_> {
                 // The user's own, first: none is ever the runner's sign-in or its config folder.
                 let given =
                     variables::load(self.home).map_err(|e| std::io::Error::other(format!("its variables: {e}")))?;
+                signin::scrub(&mut command);
                 command.envs(given.into_iter().map(|v| (v.name, v.value)));
-                signin::scrub(&mut command, r);
+                // One given for another runner's service (`OPENAI_API_KEY`, for tests) stays.
+                r.spec().confined.iter().flat_map(|c| c.sign_in.env).for_each(|var| drop(command.env_remove(var)));
                 command.env(var, dir);
                 self.spawn(&j, command, wire)
             });
@@ -1444,7 +1449,7 @@ impl Worker<'_> {
 
     /// The runner's tools for a job: its file tools and questions, the network's and the shell's
     /// only when the policy could let one through. Each request is still decided as it comes.
-    fn tools(&self, j: &Job, c: ottospace_core::runner::Confined) -> Vec<&'static str> {
+    fn tools(&self, j: &Job, c: ottospace_core::runner::Flags) -> Vec<&'static str> {
         let open = |tool| {
             let request = Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
             !matches!(self.policy.decide(&request, Origin::Main(j.main), self.host), Decision::Deny(_))
@@ -1480,6 +1485,17 @@ impl Worker<'_> {
     }
 
     fn event(&mut self, main: Key, job: JobId, event: agents::Event) {
+        // A session the runner named itself: a resume goes on with that one.
+        if let agents::Event::Started { session: Some(session), .. } = &event
+            && self.jobs.get(&main, &job).is_some_and(|j| {
+                runner(&j.spec.runner).is_some_and(|r| !r.spec().chooses_session()) && j.session != *session
+            })
+        {
+            let record = Record::Session { main, job: job.clone(), session: session.clone() };
+            if self.journal.append(&record).is_ok() {
+                self.jobs.apply(&record);
+            }
+        }
         match convert::carry(event) {
             Carried::Ev(ev) => self.emit(main, &job, ev),
             Carried::Dropped => {}
@@ -2089,16 +2105,17 @@ impl Worker<'_> {
     }
 }
 
-/// `login claude`: the runner's own sign-in (`claude auth login`), run with its config folder the
+/// `login claude`: the runner's own sign-in (`SignIn::login`), run with its config folder the
 /// worker's: jobs use it first, the user's own sign-in (`signin`) only without it. Once per runner.
 pub(crate) fn login(home: &Home, name: &str) -> Result<(), String> {
     let r = runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
-    let var = r.spec().confined.ok_or("not confined")?.config_env;
+    let c = r.spec().confined.ok_or("not confined")?;
+    let args = c.sign_in.login;
     let program = r.spec().terminal.program;
     let dir = signin::dir(home, program)?;
     let status =
-        Command::new(program).args(["auth", "login"]).env(var, &dir).status().map_err(|e| format!("{program}: {e}"))?;
-    if status.success() { Ok(()) } else { Err(format!("{program} auth login: {status}")) }
+        Command::new(program).args(args).env(c.config_env, &dir).status().map_err(|e| format!("{program}: {e}"))?;
+    if status.success() { Ok(()) } else { Err(format!("{program} {}: {status}", args.join(" "))) }
 }
 
 /// `signed-in claude`: whether a job started now finds a sign-in, as a job looks for it.

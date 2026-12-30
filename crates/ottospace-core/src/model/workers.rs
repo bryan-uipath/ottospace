@@ -3379,7 +3379,7 @@ pub(super) mod tests {
         let line = "what is here %atlas >app";
         assert_eq!(submit(&mut m, line), kept("atlas has no app: pick >spike, >hello", line));
         let line = "what is here %atlas >hello @codex";
-        assert_eq!(submit(&mut m, line), kept("atlas does not run codex: pick another agent or machine", line));
+        assert_eq!(submit(&mut m, line), kept("atlas has no codex: pick another agent or machine", line));
         m.workers[0].aliases.clear();
         m.workers[0].folders = 0;
         let line = "what is here %atlas";

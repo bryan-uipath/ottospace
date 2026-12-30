@@ -39,8 +39,8 @@ Mac, compare six digits, Pair); one **Machines** pane for workers, remote UIs an
    the dispatcher's proposal naming one; an agent's suggestion is a chip seen before ↵. A started
    task is never re-routed.
 8. **Frames stay on the worker.** Screenshots and image blocks are stripped before sending.
-9. **Codex is refused on workers** (the owner, 2026-12-19): only a runner the worker can confine
-   (`RunnerSpec::confined`, Claude Code).
+9. **Only a runner the worker can confine** (`RunnerSpec::confined`): Claude Code by its flags, Codex by its thread's
+   own fields (refused until probed, 2026-12-29: §5).
 
 Rejected: SSH to each worker (a whole shell, past the policy; allowed as a carrier only), remote
 MCP, the dev transport, the devices' listener (Wi-Fi only), a relay of our own. iroh/QUIC
@@ -174,9 +174,14 @@ Not readable: the job does not start and says why, never without them.
 access reaches another's sign-in. `Hello.access` says them. Lower than it was, that runner's jobs running there are stopped.
 Neither auto nor full with the shell off.
 
-- **Auto** starts the runner in its own auto mode (`Confined.auto`), without the rules that ask of each command. What it
+- **Auto** starts the runner in its own auto mode (`Flags.auto`), without the rules that ask of each command. What it
   still asks is decided as ever; what it approves itself never reaches `Policy::decide`, so no path check holds it
   (probed 2026-12-29: `touch ../x` ran unasked). The user's words say so.
+- **Codex** is pinned as its thread opens (`codex::Pins`), in the worker's `CODEX_HOME`, shed of settings, rules and skills: ask is
+  `untrusted`, auto `on-request`, both in `workspace-write` with no network or temp folder; full is `never` with
+  `danger-full-access`. The folder is named untrusted, or `workspace-write` trusts it by itself and loads its MCP servers and
+  rules. A thread that opens as anything else runs no turn. Its sandbox reads any file, its sign-in too. Signed in by the
+  worker's own `login codex` alone. Probed with codex-cli 0.179.0-alpha.3 and a made-up model; an older one is refused.
 - **Full access** is for a machine that is itself the boundary (a VM kept for agents). Every file, command and address
   is allowed there and the runner still asks the user its questions. No file is kept from it, the worker's own neither, as
   a command reaches any: its key and journal are the agents' to read. `Hello.full` says it to an older Mac.
@@ -309,7 +314,7 @@ Proposed, not built:
   is the Mac's that started it, until handed over. An idle machine is offered for deletion, never deleted by itself.
   Not shared with other people: it holds its user's sign-ins.
 
-Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; Codex, refused on workers, on a VM kept
+Open: a clone stopped from the Mac, and its branch checked out before `Start`; a longer `offline_limit`; on a VM kept
 for agents.
 
 ## 10. Where a routine runs (proposed)
