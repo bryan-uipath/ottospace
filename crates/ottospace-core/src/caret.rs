@@ -354,6 +354,11 @@ pub(crate) fn column(buffer: &Buffer, at: usize) -> usize {
 
 /// Where a byte is after `splices`, which made `buffer`'s text.
 pub(crate) fn shift<'a>(splices: &'a [Splice], buffer: &'a Buffer) -> impl Fn(usize) -> usize + 'a {
+    shift_past(splices, buffer, false)
+}
+
+/// As `shift`; `past`: what was put in right at a byte goes before it, as an import above its line does.
+pub(crate) fn shift_past<'a>(splices: &'a [Splice], buffer: &'a Buffer, past: bool) -> impl Fn(usize) -> usize + 'a {
     // After one change only its own lines' characters can have joined: the rest need no look, which counts with
     // a thousand cursors.
     let joined = match splices {
@@ -366,7 +371,7 @@ pub(crate) fn shift<'a>(splices: &'a [Splice], buffer: &'a Buffer) -> impl Fn(us
     };
     move |p| {
         let p = splices.iter().fold(p, |p, s| match p {
-            p if p <= s.at => p,
+            p if p < s.at || p == s.at && !(past && s.removed == 0) => p,
             p if p >= s.at + s.removed => p + s.inserted - s.removed,
             p => p.min(s.at + s.inserted),
         });

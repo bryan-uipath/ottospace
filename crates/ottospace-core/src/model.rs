@@ -6675,6 +6675,14 @@ pub enum Effect {
         file: String,
         byte: usize,
     },
+    /// Offer `item` of question `ask`'s answer was taken: ask what else it changes in `file`, as its text is then, and
+    /// again if that changes meanwhile (`language::Step::Added`).
+    LanguageAdds {
+        ask: u64,
+        item: usize,
+        repo: String,
+        file: String,
+    },
     /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
     SaveDesktopGrant {
         app: String,
