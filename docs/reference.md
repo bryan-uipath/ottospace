@@ -2446,6 +2446,11 @@ the right; Esc closes the card. 3D or 2D, top left. A drag turns it (in 2D, move
 or ⌘ with a scroll zooms, a scroll moves it, ⌥ with a scroll turns it. Comment (💬) takes a station or a belt with its
 lines of the file. Edit in its header, or ⌃G, shows the file's text, and Preview the city again.
 
+Where work waits, a station grows a floor for each item (twelve at most; its name has the count): amber waits for you, cyan is
+being worked on, slate is in line. In 2D each is a mark at its pad's edge. A routine that runs now lights its own station. The
+rest is only in **Play demo** for now, about a minute of made-up work, as nothing else runs yet: items ride the belts (white
+onward, red sent back, green landing). It never changes a file or starts anything; under Reduce Motion it is one still.
+
 Read while the section or a factory's file is open (on opening, as that file changes, then every 10 s): no link is followed, at most 50 files a folder, 30 stations and
 256 KB a file. The state's `factories_bar` gives counts alone, never a name or path. The format and its rules:
 [factories.md](ai/factories.md).
