@@ -8541,7 +8541,10 @@ impl Workspace {
                 .on_mouse_down(
                     button,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                        this.applet_pressed(id, window, cx);
+                        // Not the second press of a double click on ×, which lands on the page under it.
+                        if e.click_count == 1 {
+                            this.applet_pressed(id, window, cx);
+                        }
                         send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
                     }),
                 )

@@ -10,7 +10,7 @@ export type Failure = Error & {
     | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, a value that holds itself, an event there is none of.
     | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all; what `fetch` sends over 1 MB, or is answered over 5 MB.
     | "unavailable" // It could not be read or written now; the host did not answer, or the user put the question off (ask again after their next click, not in a loop); in `config.ts`, or asked at its top level, not in a command.
-    | "not_approved" // `fetch`: `app.json` does not list the host, or the user blocked it.
+    | "not_approved" // `fetch`: `app.json` does not list the host, or lists it only to read, or the user blocked it.
     | "busy" // `fetch`: too many at once.
     | "failed" // `shell.cmd` alone, in `config.ts`: the line did not run, or ended with another exit code.
     | "timeout"; // `shell.cmd` alone: it took too long.

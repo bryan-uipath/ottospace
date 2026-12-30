@@ -11389,6 +11389,14 @@ impl Model {
         // place (`not_placed`); the user's split of an offer, an `Adopt` too, is.
         let placed = origin == Origin::User || (origin == Origin::System && !matches!(action, Action::Adopt { .. }));
         let held = self.app_windows();
+        // Sneak mode a client starts, or types in, is `led`.
+        let unlabelled = self.sneak.is_none();
+        if !user
+            && matches!(action, Action::SneakType { .. })
+            && let Some(sneak) = &mut self.sneak
+        {
+            sneak.led = true;
+        }
         match origin {
             // A device's own action, carried out with its grants.
             Origin::Remote(grants) if remote::sent_by_devices(&action) => self.remote_act(action, grants, &mut effects),
@@ -11405,6 +11413,12 @@ impl Model {
             // Why there is no whole stack, to the user who asked alone.
             _ if !user && matches!(action, Action::ChangesWhole { .. }) => self.act(action, &mut Vec::new()),
             _ => self.act(action, &mut effects),
+        }
+        if !user
+            && unlabelled
+            && let Some(sneak) = &mut self.sneak
+        {
+            sneak.led = true;
         }
         // Only ottospace's own clock fires a routine, or starts a task at its time.
         if tick && origin == Origin::System {
@@ -13411,8 +13425,12 @@ impl Model {
                 // A spelled label is spent: the mode ends before the control acts.
                 match letters.find(|typed| *typed != Typed::Narrowed) {
                     Some(Typed::Chosen(id)) => {
+                        let led = sneak.led;
                         self.sneak = None;
-                        effects.push(Effect::Activate { id });
+                        // Not what a client led the user's letter to.
+                        if !(led && crate::applets::grants::is_card_button(&id)) {
+                            effects.push(Effect::Activate { id });
+                        }
                     }
                     Some(Typed::App(target)) => {
                         self.sneak = None;
@@ -24444,8 +24462,13 @@ mod tests {
         assert_eq!(act(&m, AppUse::Read), Ok(task), "a read still is");
         m.live = None;
         let labels = crate::sneak_apps::AppLabels { pane: slack, controls: 1, found: 1 };
-        m.sneak =
-            Some(crate::sneak::Sneak { targets: vec![], typed: String::new(), hid_overlay: false, app: Some(labels) });
+        m.sneak = Some(crate::sneak::Sneak {
+            targets: vec![],
+            typed: String::new(),
+            hid_overlay: false,
+            led: false,
+            app: Some(labels),
+        });
         assert!(act(&m, AppUse::Set).is_err_and(|why| why.contains("sneak labels")));
         m.sneak = None;
         m.update(Action::AgentLevel { pane: Some(slack), level: Level::See });

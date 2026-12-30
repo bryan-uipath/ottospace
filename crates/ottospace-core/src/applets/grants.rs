@@ -157,23 +157,36 @@ impl Card {
 
     /// What Allow gives, in one sentence; one more for where what it reads could go besides.
     pub fn consequence(&self) -> String {
-        let who = if self.draft { "the app and its draft" } else { "it" };
-        let does = match self.line.access {
-            Access::Read => "read",
-            Access::Write => "read, post, change and delete",
+        let does = match (self.line.access, self.draft) {
+            (Access::Read, false) => "it read there and send there anything it has",
+            (Access::Read, true) => "the app and its draft read there and send there anything they have",
+            (Access::Write, false) => "it read, post, change and delete there and send there anything it has",
+            // A draft writes nowhere.
+            (Access::Write, true) => {
+                "the app read, post, change and delete there, its draft read there, and both send there anything they have"
+            }
         };
-        let sends = if self.keeps { "what it is given or already keeps" } else { "what it is given" };
+        let keeps = match (self.keeps, self.draft) {
+            (false, _) => "",
+            (true, false) => " or already keeps",
+            (true, true) => " or already keep",
+        };
         let until = match &self.repo {
-            Some(repo) => format!("until any of its files in the repository {repo} change"),
+            Some(repo) => format!("until its files in the repository {repo} change other than by your Keep"),
             None => "from now on".into(),
         };
-        let said = format!("Allow lets {who} {does} there and send there {sends}, {until}.");
+        let said = format!("Allow lets {does}{keeps}, unasked {until}.");
         let others: Vec<&str> = self.all.iter().map(|l| l.host.as_str()).filter(|h| *h != self.line.host).collect();
         if others.is_empty() {
             return said;
         }
-        format!("{said} What it reads can go to {} too, once allowed.", others.join(", "))
+        format!("{said} What it reads there can go to any other host you allow it: {}.", others.join(", "))
     }
+}
+
+/// Whether control `id` answers a card or puts it off.
+pub(crate) fn is_card_button(id: &str) -> bool {
+    ["applet-allow:", "applet-block:", "applet-later:"].iter().any(|button| id.starts_with(button))
 }
 
 impl Model {
@@ -478,6 +491,48 @@ mod tests {
         assert_eq!((m.applets.cards.len(), m.applets.kept.grants.len()), (1, 0), "still asked");
     }
 
+    /// A client that starts sneak mode, or types all but the last letter of a label, leaves the user's next letter
+    /// nothing to answer with.
+    #[test]
+    fn only_a_label_the_user_typed_whole_answers_a_card() {
+        use crate::ax::{Frame, Source, Target};
+        let names = ["applet-allow:1", "applet-block:1", "applet-later:1", "close:1"];
+        // More than there are letters: these have two.
+        let fill = (0..40).map(|n| format!("c{n}"));
+        let ids: Vec<String> = fill.chain(names.map(String::from)).collect();
+        let target = |(n, id): (usize, &String)| Target {
+            beside: false,
+            frame: Frame { x: n as f64 * 30., y: 0., w: 20., h: 20. },
+            source: Source::Own { id: id.clone() },
+            clip: None,
+            key: None,
+        };
+        let targets: Vec<Target> = ids.iter().enumerate().map(target).collect();
+        // Which of its two letters' senders, and who started it.
+        let typed = |name: &str, by: [Origin; 3]| {
+            let mut m = Model::default();
+            m.update(Action::SneakEnter { targets: targets.clone() }.sent_by(by[0]));
+            let own = Source::Own { id: name.into() };
+            let label =
+                m.sneak.as_ref().unwrap().targets.iter().find(|t| t.target.source == own).unwrap().label.clone();
+            assert_eq!(label.len(), 2, "{name}");
+            let mut effects = Vec::new();
+            for (letter, by) in label.chars().zip([by[1], by[2]]) {
+                effects = m.update(Action::SneakType { text: letter.into() }.sent_by(by));
+            }
+            assert!(m.sneak.is_none());
+            effects == [Effect::Activate { id: name.into() }]
+        };
+        let (user, client) = (Origin::User, Origin::Socket);
+        for name in names {
+            let card = name != "close:1";
+            assert!(typed(name, [user; 3]), "{name}");
+            for led in [[client, user, user], [user, client, user], [client, client, user], [user, user, client]] {
+                assert_eq!(typed(name, led), !card, "{name} {led:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_no_is_kept_and_another_access_or_line_is_asked_anew() {
         let uses = read("a.example.com");
@@ -491,8 +546,8 @@ mod tests {
         assert_eq!(card.title("Wheel"), "Wheel wants to read from a.example.com and change things there");
         assert_eq!(
             card.consequence(),
-            "Allow lets it read, post, change and delete there and send there what it is given, from now on. \
-             What it reads can go to b.example.com too, once allowed."
+            "Allow lets it read, post, change and delete there and send there anything it has, unasked from now on. \
+             What it reads there can go to any other host you allow it: b.example.com."
         );
         answer(&mut m, pane, 3, true);
         assert_eq!(ask(&mut m, Use { writes: true, ..asks(pane, 4, write.clone()) }), [(4, Ok(()))]);
@@ -511,11 +566,25 @@ mod tests {
             m.applets.cards[0].consequence()
         };
         let plain = asks(pane, 1, read("a.example.com"));
-        assert_eq!(said(plain.clone()), "Allow lets it read there and send there what it is given, from now on.");
         assert_eq!(
-            said(Use { keeps: true, draft: true, repo: Some("canvas".into()), ..plain }),
-            "Allow lets the app and its draft read there and send there what it is given or already keeps, until any of \
-             its files in the repository canvas change."
+            said(plain.clone()),
+            "Allow lets it read there and send there anything it has, unasked from now on."
+        );
+        assert_eq!(
+            said(Use { keeps: true, repo: Some("canvas".into()), ..plain.clone() }),
+            "Allow lets it read there and send there anything it has or already keeps, unasked until its files in the \
+             repository canvas change other than by your Keep."
+        );
+        assert_eq!(
+            said(Use { keeps: true, draft: true, ..plain.clone() }),
+            "Allow lets the app and its draft read there and send there anything they have or already keep, unasked \
+             from now on."
+        );
+        // A draft's writes are refused whatever is allowed.
+        assert_eq!(
+            said(Use { draft: true, uses: vec![line("a.example.com", Access::Write)], ..plain }),
+            "Allow lets the app read, post, change and delete there, its draft read there, and both send there anything \
+             they have, unasked from now on."
         );
     }
 
@@ -547,7 +616,8 @@ mod tests {
         later(&mut m, 11);
         m.update(Action::AppletGone { pane }.sent_by(Origin::System));
         assert_eq!(ask(&mut m, asks(pane, 12, uses)), [], "opened anew");
-        assert_eq!(answer(&mut m, pane, 12, true), [(12, Ok(()))]);
+        later(&mut m, 12);
+        assert!(m.applets.put_off(pane));
         m.update(Action::Close { pane: Some(pane) }.sent_by(Origin::User));
         assert!(m.applets.put_off.is_empty());
     }

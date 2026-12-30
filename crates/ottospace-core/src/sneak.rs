@@ -141,6 +141,9 @@ pub struct Sneak {
     /// Starting the mode hid the accessibility overlay: its chips use the same letters.
     #[serde(skip)]
     pub hid_overlay: bool,
+    /// A client started it, or typed in it: its next letter, the user's or not, answers no card of an app's.
+    #[serde(skip)]
+    pub led: bool,
     /// The app pane whose elements carry labels too, once its tree was read (`sneak_apps`).
     pub app: Option<AppLabels>,
 }
@@ -163,6 +166,7 @@ impl Sneak {
             targets,
             typed: String::new(),
             hid_overlay: false,
+            led: false,
             app: None,
         })
     }

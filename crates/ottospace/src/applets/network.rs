@@ -289,7 +289,9 @@ impl Workspace {
 
     /// The user's press in `pane`'s page, before the page hears it: an app may ask again for what they put off.
     pub(crate) fn applet_pressed(&mut self, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
-        if self.input == Origin::User && self.model.applets.put_off(pane) {
+        // While a picture is annotated the page gets no press (`web_body`).
+        let heard = self.input == Origin::User && self.model.annotated().is_none();
+        if heard && self.model.applets.put_off(pane) {
             self.dispatch(Action::AppletClicked { pane }, self.input, window, cx);
         }
     }
