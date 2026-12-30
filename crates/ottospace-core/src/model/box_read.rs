@@ -422,7 +422,9 @@ impl<'a> BoxRead<'a> {
         let place = match () {
             // An agent's own folder is no choice to show; a routine's is its scope.
             _ if self.compose_agent.is_some() => None,
-            _ if self.compose_routine && self.routine_repo(self.routine_dir().as_ref()).is_none() => Some(GLOBAL.into()),
+            _ if self.compose_routine && self.routine_repo(self.routine_dir().as_ref()).is_none() => {
+                Some(GLOBAL.into())
+            }
             _ if self.box_sends() => {
                 Some(draft.and_then(|draft| draft.repo.clone()).unwrap_or_else(|| "pick a folder".into()))
             }
