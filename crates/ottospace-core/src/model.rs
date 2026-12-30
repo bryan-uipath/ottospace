@@ -14157,8 +14157,9 @@ impl Model {
                 // A read may reorder rows: list mode stays on its factory; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
+                let first = self.factories.listed.is_empty();
                 self.factories.set(on, listed);
-                self.factories_read();
+                self.factories_read(first);
                 self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());

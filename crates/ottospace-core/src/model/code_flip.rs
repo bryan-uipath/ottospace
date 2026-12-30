@@ -264,6 +264,7 @@ mod tests {
             commits: 0,
             seen: "1".into(),
             binary: false,
+            kept: false,
         };
         let asked = m.changes_asked().iter().find(|(of, ..)| *of == APP).map(|(_, bases, _)| bases.to_vec()).unwrap();
         let files = Some(vec![file("src/a.rs"), file("src/b.rs")]);

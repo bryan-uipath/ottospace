@@ -26533,6 +26533,17 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     lit(1, 0);
     press("side-rail:keep");
     review("let go, there until the next workspace", &|r| r["kept"] == false);
+    // A deleted file says so.
+    git(&app, &["rm", "-q", "src/b.rs"]);
+    git(&app, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b gone"]);
+    otto.call(json!({"cmd": "open_repo", "path": app}));
+    press("side-rail:list");
+    review("a.rs and b.rs", &|r| r["tree"] == false && r["lines"] == 2);
+    press("side-rail:file-1");
+    review("b.rs deleted", &|r| {
+        (&r["open"], &r["diff"]["status"], &r["fate"])
+            == (&json!("src/b.rs"), &json!("diff"), &json!("This file was deleted"))
+    });
 }
 
 /// With one display the top row's Code button puts the code view in the panes' place, its diff too, and
@@ -41137,11 +41148,19 @@ fn a_factorys_file_is_its_city() {
     };
     let state = city("its stations and its repository's city drawn", &|c| c["stations"] == 3 && c["code"] == true);
     assert_eq!(state["viewers"]["2"]["factory"]["broken"], 0);
-    let b = rect(&state["bounds"]["2"]);
 
     otto.user_click(at(otto.control("factory-station:2:fix"), 0.5, 0.5));
     city("its card", &|c| c["picked"] == true);
     otto.control("factory-card:2");
+    // Its lines beside the city, which narrows for them and keeps the keyboard.
+    let state = otto.wait_for("the file's text at its right", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let marked = !state["viewers"]["3"]["marked_rect"].is_null();
+        (marked && state["viewers"]["2"]["factory"]["stations"] == 3).then_some(state)
+    });
+    assert!(state["viewers"]["3"]["factory"].is_null() && state["focus"]["pane"] == 2, "{}", state["viewers"]);
+    let (b, beside) = (rect(&state["bounds"]["2"]), rect(&state["bounds"]["3"]));
+    assert!(beside[0] >= b[0] + b[2] - 1., "{beside:?} right of {b:?}");
     // The click on its name gave the pane the keyboard.
     otto.user_key("escape");
     city("its card closed", &|c| c["picked"] == false);
@@ -41177,6 +41196,26 @@ fn a_factorys_file_is_its_city() {
     let said = brief["materials"][0]["captured"].to_string();
     assert!(said.contains("a.yml:8-11") && said.contains("agent: made-up-fixer"), "its lines: {said}");
     assert!(!said.contains("queue: priority"), "its own alone: {said}");
+}
+
+/// The app carries the bun that runs `config.ts`: signed as we sign it, it reads a file, and names the line one fails at.
+#[test]
+#[cfg(target_arch = "aarch64")]
+#[ignore = "runs the web bundle; run with `cargo e2e`"]
+fn the_apps_own_bun_reads_config_ts() {
+    let home = user_folder("config-ts-bun", "{}");
+    let file = home.join("config.ts");
+    let check = |line: &str| {
+        std::fs::write(&file, format!("import {{ command }} from \"taloplex\";\n{line}\n")).unwrap();
+        let mut check = Command::new(support::app());
+        check.args(["config", "check"]).arg(&file).env("OTTOSPACE_E2E", "1").env("OTTOSPACE_HOME", &*home);
+        let said = check.env_remove("OTTOSPACE_BUN").output().unwrap();
+        String::from_utf8([said.stdout, said.stderr].concat()).unwrap()
+    };
+    let said = check("command(process.execPath.split(\"/Contents/\")[1], () => {});");
+    assert!(said.ends_with("1 command\n  Helpers/bun\n"), "{said}");
+    let said = check("nothing();");
+    assert!(said.contains("line 2: "), "{said}");
 }
 
 /// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once

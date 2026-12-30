@@ -613,6 +613,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let changes = vec![
             file("a/b1/f5.rs", Status::Modified),
@@ -651,6 +652,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let changes = vec![
             file("a/b1/f5.rs", Status::Modified),
@@ -724,6 +726,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let changes = [gone("a/b1/old.rs"), gone("a/b9/x/old.rs"), gone("top.rs"), gone("solo/old.rs")];
         let tree = Tree::new(&plan, &layout.blocks).with_files(&plan, &layout.blocks, &changes);

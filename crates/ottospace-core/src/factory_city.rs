@@ -337,6 +337,7 @@ mod tests {
             name: "a".into(),
             read,
             worktree: Worktree::New,
+            machine: None,
             unasked: false,
             timeout_ms: None,
             attempts: None,
