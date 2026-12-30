@@ -607,6 +607,30 @@ fn a_double_click_on_a_top_row_button_never_zooms_the_window() {
     }
 }
 
+/// What covers the title bar and goes at its first press: its second lands on the bar, and never zooms.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_double_click_on_the_bug_reports_cancel_never_zooms_the_window() {
+    let (_repo, home) = bug_setup("double-click");
+    let otto = Otto::launch_with("bug-double-click", &[("OTTOSPACE_HOME", home.to_str().unwrap())]);
+    otto.drawn();
+    // A first press elsewhere, then the report by its key: nothing of the bar was pressed.
+    otto.user_click([700., 400.]);
+    otto.user_key("cmd-ctrl-b");
+    let open = bug_report(&otto);
+    let [x, y] = at(rect(&open["bug"]["controls"]["bug:cancel"]), 0.5, 0.2);
+    let mouse = |action: &str, clicks: u32| {
+        otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "clicks": clicks, "as": "user"}))
+    };
+    let before = open["counts"]["bar_zooms"].clone();
+    mouse("down", 1);
+    assert!(mouse("up", 1)["bug"]["report"].is_null(), "cancelled");
+    assert_eq!(mouse("down", 2)["counts"]["bar_zooms"], before, "at {x}, {y}");
+    // The same place, first pressed as the bar: it zooms.
+    mouse("down", 1);
+    assert_ne!(mouse("down", 2)["counts"]["bar_zooms"], before, "the bar is there");
+}
+
 /// Pane tabs: a tab kept behind a pane's shown one is there after a restart, still
 /// behind it; shown, its terminal runs.
 #[test]

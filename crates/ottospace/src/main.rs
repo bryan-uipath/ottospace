@@ -21,10 +21,10 @@ use core_foundation::base::TCFType;
 use core_video::pixel_buffer::{CVPixelBuffer, CVPixelBufferRef};
 use gpui::{
     AnyElement, AnyView, App, Application, AssetSource, BorderStyle, Bounds, BoxShadow, ClickEvent, ContentMask,
-    Context, CursorStyle, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent, SharedString,
-    Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas, div, fill,
-    img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
+    Context, CursorStyle, DispatchPhase, Div, ElementId, FocusHandle, FontWeight, KeyBinding, KeyDownEvent, Keystroke,
+    Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, ScrollDelta, ScrollHandle, ScrollWheelEvent,
+    SharedString, Size, Stateful, Subscription, TitlebarOptions, Window, WindowBounds, WindowOptions, actions, canvas,
+    div, fill, img, point, prelude::*, px, quad, relative, size, surface, svg, transparent_black,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use ottospace_core::agent_mode::AppUse;
@@ -8234,7 +8234,7 @@ impl Workspace {
     /// A press, before the element under it acts: on the root, and on an open overlay (which
     /// occludes the root, so its capture never sees a press there).
     pub(crate) fn press_first(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // Seen here, not by the title bar: some of its buttons stop the press.
+        // Seen here, not by the title bar: some of its buttons stop the press. `hold_bar` sees the rest.
         if event.click_count == 1 {
             self.bar_held = self.on_bar_control(event.position);
         }
@@ -12313,7 +12313,7 @@ impl Workspace {
 
     /// A press on a control in the title bar never moves the window. Laid out last: where each is, the
     /// ones over the row too (a menu, the bug report's), is known.
-    fn hold_bar(&self) -> impl IntoElement + use<> {
+    fn hold_bar(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let (controls, chip_line) = (self.controls.clone(), self.chip_line.clone());
         let (title, bug) = (self.title_held.get(), self.model.bug.is_some());
         let hold = move |_, window: &mut Window, _: &mut App| {
@@ -12328,7 +12328,17 @@ impl Workspace {
                 unsafe { ottospace_mac::window::hold_titlebar(view, &rects) };
             }
         };
-        canvas(hold, |_, _, _, _| {}).absolute().size_0()
+        // A first press on what covers the root (a menu, the bug report) is seen here alone: it may close
+        // that, and leave its second press on the bar.
+        let workspace = cx.weak_entity();
+        let listen = move |_, _, window: &mut Window, _: &mut App| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.click_count == 1 {
+                    let _ = workspace.update(cx, |this, _| this.bar_held = this.on_bar_control(event.position));
+                }
+            });
+        };
+        canvas(hold, listen).absolute().size_0()
     }
 
     /// Comment, then new tab and split buttons: a new empty tab, or the picker for that split. Then Fill the
@@ -14184,7 +14194,7 @@ impl Render for Workspace {
             .children(self.render_curtain_lift(window_size, cx))
             .children(self.gallery.map(ui::gallery::view))
             .children(seal)
-            .child(self.hold_bar())
+            .child(self.hold_bar(cx))
             .child(frame_probe(frame.clone(), self.typing_log.clone(), self.renders, self.seq));
         frame.built.set(Instant::now());
         root
