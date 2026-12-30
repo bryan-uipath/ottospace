@@ -40804,6 +40804,89 @@ fn factories_section_lists_made_up_factories_and_what_is_wrong() {
     });
 }
 
+/// A factory's file is its city, its repository's own city in it: a station's card by a click, 2D, a comment on a
+/// station that has its lines, its text by the user's ⌃G, and drawn anew when the file changes.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_factorys_file_is_its_city() {
+    let home = user_folder("factory-city", r#"{"restore_layout": false}"#);
+    let app = home.join("app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    for n in 0..6 {
+        std::fs::write(app.join(format!("src/made_up_{n}.rs")), "fn made_up() {}\n".repeat(20)).unwrap();
+    }
+    let git = |args: &[&str]| {
+        let mut git = Command::new("git");
+        git.arg("-C").arg(&app).args(["-c", "user.name=a", "-c", "user.email=a@b.c"]);
+        assert!(git.args(args).output().unwrap().status.success(), "{args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "made up"]);
+    let text = |to: &str| {
+        format!(
+            "version: 1\nname: made-up\nrepo: {}\nstations:\n  todo:\n    queue: priority\n    to: {to}\n  fix:\n    \
+             agent: made-up-fixer\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n",
+            app.display()
+        )
+    };
+    std::fs::create_dir_all(home.join("agents")).unwrap();
+    std::fs::create_dir_all(home.join("factories")).unwrap();
+    std::fs::write(home.join("agents/made-up-fixer.md"), "---\nrunner: claude\n---\nFix it.\n").unwrap();
+    let file = home.join("factories/a.yml");
+    std::fs::write(&file, text("fix")).unwrap();
+    let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "factories")];
+    let otto = Otto::launch_with("factory-city", &env);
+    otto.call(json!({"cmd": "repo_add", "path": app.to_str().unwrap()}));
+    otto.call(json!({"cmd": "split"}));
+    otto.call(json!({"cmd": "open_file", "path": file.to_str().unwrap()}));
+    let city = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let city = &state["viewers"]["2"]["factory"];
+            is(city).then(|| state.clone())
+        })
+    };
+    let state = city("its stations and its repository's city drawn", &|c| c["stations"] == 3 && c["code"] == true);
+    assert_eq!(state["viewers"]["2"]["factory"]["broken"], 0);
+    let b = rect(&state["bounds"]["2"]);
+
+    otto.user_click(at(otto.control("factory-station:2:fix"), 0.5, 0.5));
+    city("its card", &|c| c["picked"] == true);
+    otto.control("factory-card:2");
+    otto.user_drag(at(b, 0.2, 0.85), at(b, 0.4, 0.85));
+    city("turned", &|c| c["moved"] == true);
+    otto.user_click(at(otto.control("factory-2d:2"), 0.5, 0.5));
+    city("from above, all of it in view", &|c| c["flat"] == true && c["moved"] == false && c["stations"] == 3);
+
+    // The building is over its name: comment mode takes its lines.
+    let name = at(otto.control("factory-station:2:fix"), 0.5, 0.);
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    let input = |input: Value| otto.call(json!({"cmd": "comment_input", "input": input}));
+    input(json!({"at": [name[0], name[1] - 30.]}));
+    otto.wait_for("the station under the pointer", |o| {
+        (o.call(json!({"cmd": "state"}))["state"]["comment"]["outline"]["role"] == "AXGroup").then_some(())
+    });
+    input(json!({"click": "left"}));
+    otto.user_key("m o r e");
+    otto.user_key("enter");
+    let brief = otto.wait_for("the brief", |o| {
+        let reply = o.call(json!({"cmd": "task_brief", "id": 1}));
+        reply["brief"].is_object().then_some(reply["brief"].clone())
+    });
+    let said = brief["materials"][0]["captured"].to_string();
+    assert!(said.contains("a.yml:8-11") && said.contains("agent: made-up-fixer"), "its lines: {said}");
+    assert!(!said.contains("queue: priority"), "its own alone: {said}");
+
+    std::fs::write(&file, text("fxi")).unwrap();
+    city("a mistyped way", &|c| c["broken"].as_u64() > Some(0));
+    otto.call(json!({"cmd": "focus", "pane": 2}));
+    otto.user_key("ctrl-g");
+    city("its text", &|c| c.is_null());
+    otto.user_key("ctrl-g");
+    city("its city again", &|c| c["stations"] == 3);
+}
+
 /// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once
 /// it changes; its commands are rows of the palette, run by the user alone. A stand-in for bun says the file
 /// registers two commands, notes the one it is asked to run, and fails the second.
