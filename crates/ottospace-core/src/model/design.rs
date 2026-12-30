@@ -262,32 +262,7 @@ impl Model {
     pub(super) fn applet_new(&mut self, effects: &mut Vec<Effect>) {
         if self.applets.on {
             self.open_box(String::new(), false, effects);
-            self.compose_applet = Some(String::new());
-        }
-    }
-
-    /// The box's name picker: its field, the user's alone, over the box.
-    pub(super) fn applet_name(&mut self) {
-        if let Some(name) = self.compose_applet.as_ref().filter(|_| self.by_user && self.composing()) {
-            self.mark_input = Some(MarkInput::Applet { text: Field::new(name, applets::MAX_NAME) });
-        }
-    }
-
-    /// The name typed is the app's (none: its page's title), and the keyboard is the line's again.
-    pub(crate) fn applet_named(&mut self) {
-        let Some(MarkInput::Applet { text }) = &self.mark_input else { return };
-        let name = crate::spoken::one_line(text.text());
-        self.mark_input = None;
-        if let Some(kept) = &mut self.compose_applet {
-            *kept = name;
-        }
-    }
-
-    /// The name's field goes with its box, whoever closed it.
-    pub(super) fn settle_applet(&mut self) {
-        let boxed = self.compose_modal() && self.compose_applet.is_some();
-        if matches!(self.mark_input, Some(MarkInput::Applet { .. })) && !boxed {
-            self.mark_input = None;
+            self.compose_applet = true;
         }
     }
 
@@ -307,7 +282,7 @@ impl Model {
 
     /// The app the box's line and pickers ask for; `Err`: why there is none.
     fn applet_asked(&self) -> Result<Make, &'static str> {
-        let name = self.compose_applet.clone().unwrap_or_default();
+        let name = self.compose_name.clone();
         // The tags understood are the pickers': the words are the rest, as typed.
         let mut words = self.compose_line().cloned().unwrap_or_default();
         for span in self.compose_spans().into_iter().rev() {
@@ -337,7 +312,7 @@ impl Model {
 
     /// The box still says what `make` was made of: it is done, its words no typing to open the app behind.
     pub(super) fn applet_asks(&self, make: &Make) -> bool {
-        self.compose_applet.is_some() && self.applet_asked().is_ok_and(|asked| asked == *make)
+        self.compose_applet && self.applet_asked().is_ok_and(|asked| asked == *make)
     }
 
     /// ↵ in a new app's box: it is made. What the box says stays until its app is there: one that fails loses none of it.
@@ -832,7 +807,7 @@ mod tests {
     fn a_new_app_opens_in_design_with_its_first_change_asked() {
         let (mut m, _) = designing(0);
         m.update(Action::AppletNew);
-        assert_eq!((m.compose_line().map(String::as_str), m.compose_applet.as_deref()), (Some(""), Some("")));
+        assert_eq!((m.compose_line().map(String::as_str), m.compose_applet), (Some(""), true));
         assert_eq!(m.update(Action::ComposeSubmit { open: true }), [], "no words: the box stays, saying so");
         assert!(m.compose_note().is_some());
         m.update(Action::FieldEdit { edit: Edit::Insert(" a tea timer ".into()) });
@@ -847,7 +822,7 @@ mod tests {
                 .is_some()
         );
         m.update(Action::AppletMade { app: Some(made), make: start.into() }.sent_by(Origin::System));
-        assert!(m.compose.is_none() && m.compose_applet.is_none());
+        assert!(m.compose.is_none() && !m.compose_applet);
         let design = m.design.as_ref().unwrap();
         let (id, pane) = (design.id, design.pane);
         assert_eq!((design.app.as_str(), m.focused, m.sidebar()), ("tea-timer", Some(pane), None));
@@ -902,7 +877,7 @@ mod tests {
         let start = Start::File { path: "/made/up/wheel.html".into() };
         let made = m.update(Action::ComposeSubmit { open: true });
         assert_eq!(made, [Effect::AppletMake { make: start.clone().into() }]);
-        assert!(m.compose_applet.is_some(), "not there: to be put right");
+        assert!(m.compose_applet, "not there: to be put right");
         let made = App { id: "wheel".into(), name: "Wheel".into(), why: None, about: Default::default() };
         m.update(Action::AppletMade { app: Some(made), make: start.into() }.sent_by(Origin::System));
         assert!(m.compose.is_none() && matches!(m.mark_input, Some(MarkInput::Design { .. })));
@@ -936,11 +911,11 @@ mod tests {
         // Its name: a field over the box. Esc leaves it as it was, ↵ and a press elsewhere keep it.
         let name = |m: &mut Model, words: &str, end: Action| {
             m.update(Action::ComposePicker { mark: Some(NAME) });
-            assert!(m.field().is_some_and(|(of, _)| of == "applet"));
+            assert!(m.field().is_some_and(|(of, _)| of == "name"));
             m.update(Action::FieldEdit { edit: Edit::Insert(words.into()) });
             m.update(end);
             assert!(m.composing(), "the line has the keyboard again");
-            m.compose_applet.clone().unwrap()
+            m.compose_name.clone()
         };
         assert_eq!(name(&mut m, "Tea", Action::MarkCancel), "");
         assert_eq!(name(&mut m, "Tea", Action::MarkLeave), "Tea");
@@ -1014,15 +989,15 @@ mod tests {
         m.update(Action::OpenCompose { text: "a task".into() });
         assert_eq!(m.waits_for(&Action::AppletNew, Origin::User), None);
         m.update(Action::AppletNew);
-        assert!(m.compose_applet.is_some() && m.compose_line().is_some_and(String::is_empty));
+        assert!(m.compose_applet && m.compose_line().is_some_and(String::is_empty));
 
         m.compose_kept = None;
 
         // Two repositories of one name: the one picked. A name alone is kept with the box put aside.
-        m.compose_applet = Some("Tea".into());
+        m.compose_name = "Tea".into();
         m.update(Action::ComposeAside);
         m.update(Action::OpenCompose { text: String::new() });
-        assert_eq!(m.compose_applet.as_deref(), Some("Tea"));
+        assert_eq!((m.compose_applet, m.compose_name.as_str()), (true, "Tea"));
         let rows = m.picker_rows('>');
         m.update(Action::ComposePick { mark: '>', name: Some(rows[2].name.clone()) });
         m.update(Action::ComposePick { mark: '@', name: Some("claude-opus-5-5".into()) });
@@ -1049,7 +1024,7 @@ mod tests {
         // A quick note over it is a note.
         m.update(Action::AppletNew);
         m.update(Action::QuickOpen { now: 1, word: String::new(), transcript: None });
-        assert!(m.quick.is_some() && m.compose_applet.is_none());
+        assert!(m.quick.is_some() && !m.compose_applet);
     }
 
     #[test]
@@ -1059,7 +1034,7 @@ mod tests {
         m.update(Action::ComposePicker { mark: Some(crate::model::pickers::NAME) });
         m.update(Action::MarkLeave);
         m.update(Action::ComposeAside);
-        assert!(m.mark_input.is_none() && m.compose_applet.is_none());
+        assert!(m.mark_input.is_none() && !m.compose_applet);
         let app = |n: usize| App { id: format!("a{n}"), name: format!("a{n}"), why: None, about: Default::default() };
         m.update(Action::SetApplets { on: true, listed: (0..MAX_APPS).map(app).collect() }.sent_by(Origin::System));
         let bring = m.update(Action::AppletBring { path: "/made/up/wheel.html".into() });

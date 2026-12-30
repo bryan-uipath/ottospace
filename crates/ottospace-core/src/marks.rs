@@ -267,7 +267,7 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
-    /// A new app's name is being typed, over its box (`Model::compose_applet`). The user's alone; its words are never
+    /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
     /// in the state.
     Applet {
         #[serde(skip)]
@@ -289,7 +289,7 @@ impl MarkInput {
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
             | MarkInput::Todo { text }
-            | MarkInput::Applet { text } => Some(text),
+            | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -306,7 +306,7 @@ impl MarkInput {
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
             | MarkInput::Todo { text }
-            | MarkInput::Applet { text } => Some(text),
+            | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -1547,7 +1547,7 @@ impl Model {
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
-                | MarkInput::Applet { .. },
+                | MarkInput::Name { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1568,7 +1568,7 @@ impl Model {
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
-                | MarkInput::Applet { .. },
+                | MarkInput::Name { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1633,7 +1633,7 @@ impl Model {
                 self.comments_anchor_all(effects);
             }
             Some(MarkInput::Design { .. }) => self.design_submit(effects),
-            Some(MarkInput::Applet { .. }) => self.applet_named(),
+            Some(MarkInput::Name { .. }) => self.name_typed(),
             _ => {}
         }
     }

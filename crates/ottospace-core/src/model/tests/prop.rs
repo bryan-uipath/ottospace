@@ -1286,6 +1286,7 @@ impl Gen<'_> {
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
+            draft_name: self.rng.one_in(8).then(|| self.name(AGENTS)),
             bug_saved: self.rng.one_in(8),
             fresh: self.rng.one_in(8).then(|| crate::later::Fresh {
                 repo: self.name(DIRS),
@@ -6190,7 +6191,7 @@ fn check(m: &Model) -> Result<(), String> {
         (
             Some((
                 "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                | "applet",
+                | "name",
                 field,
             )),
             Some(name),
@@ -6468,8 +6469,8 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(m.design.as_ref().is_some_and(|d| d.pane == *pane), "a change is typed for {pane}, not in Design");
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
         }
-        Some(MarkInput::Applet { text }) => {
-            ensure!(m.compose_modal() && m.compose_applet.is_some(), "a new app is named, its box closed");
+        Some(MarkInput::Name { text }) => {
+            ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
             ensure!(text.text().chars().count() <= crate::applets::MAX_NAME, "a new app's name is too long");
         }
         Some(MarkInput::Jump) | None => {}
@@ -9250,8 +9251,8 @@ impl Run {
             // A change being typed goes with its Design (`settle_design`).
             let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
             // A new app's name goes with its box.
-            let boxed = m.compose_modal() && m.compose_applet.is_some();
-            let gone = gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && !boxed;
+            let boxed = m.compose_modal() && m.box_names();
+            let gone = gone || matches!(&mark_input, Some(MarkInput::Name { .. })) && !boxed;
             // An app just made opens in Design, its line typed in: after the user's wait their own step ended,
             // else only over another Design's line with no words (seed 16500).
             // And the user's comment on an app's pane.

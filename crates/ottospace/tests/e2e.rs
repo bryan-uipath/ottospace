@@ -44882,6 +44882,11 @@ fn the_users_plus_on_routines_files_a_draft_whose_agent_is_told_how_to_write_it(
         (state["state"]["compose"] == "" && state["compose_routine"] == true).then_some(())
     });
     otto.user_key("c h e c k space c i space d a i l y");
+    // Its name, as a new app's: ↵ keeps it, and the box stays.
+    otto.user_click(at(otto.box_control("picker:="), 0.5, 0.5));
+    otto.wait_for("the name's field", |o| (o.call(json!({"cmd": "state"}))["mode"] == "mark").then_some(()));
+    otto.user_key("C I space d a i l y");
+    otto.user_key("enter");
     otto.user_key("cmd-enter");
     let task = otto.wait_for("the draft filed", |o| {
         let state = o.call(json!({"cmd": "state"}));
@@ -44894,6 +44899,7 @@ fn the_users_plus_on_routines_files_a_draft_whose_agent_is_told_how_to_write_it(
     let argv = otto.wait_for("its agent started", |_| {
         std::fs::read_to_string(record.join("argv")).ok().filter(|argv| argv.contains("Taloplex routine"))
     });
+    assert!(argv.contains("The user named it ci-daily: write "), "{argv}");
     assert!(argv.contains("never arm or run it") && argv.contains("not one of: none yet."), "{argv}");
     let stdin = std::fs::read_to_string(record.join("stdin")).unwrap_or_default();
     assert!(stdin.contains("Task: check ci daily"), "{stdin}");

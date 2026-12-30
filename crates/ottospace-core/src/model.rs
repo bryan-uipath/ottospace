@@ -447,7 +447,9 @@ struct KeptDraft {
     /// It was an agent's line (`compose_agent`).
     agent: Option<String>,
     /// It was a new app's (`compose_applet`).
-    applet: Option<String>,
+    applet: bool,
+    /// What it is called (`compose_name`).
+    name: String,
     /// The diff comments it was opened with (`compose_comments`).
     comments: Vec<(u32, usize)>,
     brief: Option<new_brief::NewBrief>,
@@ -7519,6 +7521,7 @@ mod agent;
 pub mod agent_front;
 mod apart;
 mod ax_mode;
+mod box_name;
 pub mod box_read;
 pub mod box_waits;
 pub mod btw;
@@ -7822,9 +7825,12 @@ pub struct Model {
     /// name. Its task's agent writes the agent's file.
     #[serde(skip)]
     pub compose_agent: Option<String>,
-    /// The box's line is what a new app should do (`AppletNew`): the name typed for it, `""` for none. ↵ files no task.
+    /// The box's line is what a new app should do (`AppletNew`). ↵ files no task.
     #[serde(skip)]
-    pub compose_applet: Option<String>,
+    pub compose_applet: bool,
+    /// What the new app, routine or agent is called (`box_names`): `""`, named from what it does.
+    #[serde(skip)]
+    pub(crate) compose_name: String,
     /// The diff comments the box was opened with, each with how many of its words: sent once it is
     /// submitted, not when it opens (Esc sends nothing).
     #[serde(skip)]
@@ -8691,7 +8697,8 @@ impl Default for Model {
             compose_sheet: false,
             compose_routine: false,
             compose_agent: None,
-            compose_applet: None,
+            compose_applet: false,
+            compose_name: String::new(),
             compose_comments: Vec::new(),
             compose_picker: None,
             branches: None,
@@ -9819,7 +9826,7 @@ impl Model {
             | Action::MarkCancel
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
-                if matches!(self.mark_input, Some(MarkInput::Design { .. } | MarkInput::Applet { .. })) =>
+                if matches!(self.mark_input, Some(MarkInput::Design { .. } | MarkInput::Name { .. })) =>
             {
                 Some(design::USERS_ALONE)
             }
@@ -9941,7 +9948,7 @@ impl Model {
             // Nor types in, files or closes the user's quick note: its pills are the user's to keep.
             action if self.quick.is_some() && self.drafts(action) => Some(quick::QUICK_USERS),
             // Nor a new app's: its words, place and model are what the user's ↵ builds.
-            action if self.compose_applet.is_some() && self.drafts(action) => Some(crate::applets::MAKERS_ALONE),
+            action if self.compose_applet && self.drafts(action) => Some(crate::applets::MAKERS_ALONE),
             Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
             Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
@@ -10434,7 +10441,7 @@ impl Model {
             | Action::HostSignIn { .. }
             | Action::HostShell { .. }
             | Action::SettingsDispatch { .. } => Some(true),
-            Action::AppletNew if self.compose_applet.is_none() => Some(true),
+            Action::AppletNew if !self.compose_applet => Some(true),
             _ => None,
         }
     }
@@ -10628,7 +10635,7 @@ impl Model {
             self.rename_over_talk = None;
         }
         self.settle_web_address();
-        self.settle_applet();
+        self.settle_name();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
         self.settle_pr_threads();
@@ -11925,7 +11932,7 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                    | "applet",
+                    | "name",
                 ) => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
@@ -12058,8 +12065,13 @@ impl Model {
                     Enter::Wait => return,
                     Enter::Add => {}
                 }
-                if self.compose_applet.is_some() {
+                if self.compose_applet {
                     return self.applet_submit(effects);
+                }
+                // A name another has: said, the line kept.
+                if let Some(why) = self.name_refused() {
+                    self.compose_note = Some(why);
+                    return;
                 }
                 // The machine named cannot take it: said, the line kept. Never run here instead.
                 if let Some(why) = self.box_refused() {
@@ -12112,6 +12124,9 @@ impl Model {
                     }
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
+                    }
+                    if self.box_names() && !self.compose_name.is_empty() {
+                        self.tasks.set_draft_name(id, self.compose_name.clone());
                     }
                     if !called.is_empty() {
                         // Never too many (`box_called`). Its place also when filed for later: its agents need it.
@@ -12178,7 +12193,7 @@ impl Model {
             Action::ComposePickerStep { delta } => self.picker_step(delta),
             Action::ComposeDefault => self.picker_make_default(effects),
             // A picture does not go to a new app.
-            Action::ComposePen if self.composing() && self.compose_applet.is_none() => {
+            Action::ComposePen if self.composing() && !self.compose_applet => {
                 self.compose_pen = true;
                 effects.push(Effect::PenStart);
             }
@@ -13292,7 +13307,7 @@ impl Model {
             }
             Action::MarkLeave => {
                 self.design_untype();
-                self.applet_named();
+                self.name_typed();
                 self.mark_input = None;
             }
             Action::ListMarkEdit { field } => {
@@ -14551,8 +14566,7 @@ impl Model {
     /// that repository's folder (`routines::repo_folder`), so it is the repository's routine.
     fn routine_authoring(&self, task: &Task) -> Option<String> {
         let dir = self.routines.dir.as_deref().filter(|_| task.routine_draft)?;
-        let repo = task.dir().filter(|dir| self.repos.iter().any(|repo| &repo.path == *dir));
-        let dir = match repo {
+        let dir = match self.routine_repo(task.dir()) {
             Some(repo) => format!("{dir}/{}", crate::routines::repo_folder(repo)),
             None => dir.to_string(),
         };
@@ -14562,7 +14576,16 @@ impl Model {
         let mut taken: Vec<String> = listed.chain(self.routines.broken.iter().map(|b| stem(&b.file))).collect();
         (taken.sort(), taken.dedup());
         let room = crate::routines::MAX_ROUTINES.saturating_sub(self.routines.listed.len());
-        Some(crate::routines::authoring(&dir, &taken, room, &task.skills))
+        // Read back from a file: only a name its file could have.
+        let name = task.draft_name.as_deref().filter(|name| agents::default_name(name));
+        // Another repository's may have it: that is another routine.
+        taken.retain(|taken| Some(taken.as_str()) != name);
+        Some(crate::routines::authoring(&dir, name, &taken, room, &task.skills))
+    }
+
+    /// The listed repository whose routine one written from `dir` is; none: global.
+    fn routine_repo<'a>(&self, dir: Option<&'a String>) -> Option<&'a str> {
+        dir.filter(|dir| self.repos.iter().any(|repo| &repo.path == *dir)).map(String::as_str)
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
@@ -15286,7 +15309,7 @@ impl Model {
         }
         let picked = std::mem::take(&mut self.compose_picked);
         // A choice made before a word was typed is kept too.
-        let named = self.compose_applet.as_ref().is_some_and(|name| !name.is_empty());
+        let named = !self.compose_name.is_empty();
         let line = self.compose.take().filter(|line| !line.text().is_empty() || picked != Picked::default() || named);
         let images = std::mem::take(&mut self.compose_images);
         let (refs, folder, quick) =
@@ -15295,7 +15318,7 @@ impl Model {
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
-            let applet = self.compose_applet.clone();
+            let (applet, name) = (self.compose_applet, std::mem::take(&mut self.compose_name));
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
             let was = self.compose_kept.take().filter(|kept| (brief.is_some() || kept.own()) && !kept.theirs);
             let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
@@ -15310,6 +15333,7 @@ impl Model {
                 routine,
                 agent,
                 applet,
+                name,
                 comments,
                 brief,
                 under,
@@ -15440,7 +15464,7 @@ impl Model {
             (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
         let mut spans = compose::read_spans(line, listed, pointed, &self.loaded(line, &self.known, true));
         // A new app's box takes where and who alone: the rest is its words.
-        spans.retain(|span| self.compose_applet.is_none() || matches!(span.mark, '>' | '@'));
+        spans.retain(|span| !self.compose_applet || matches!(span.mark, '>' | '@'));
         spans
     }
 
@@ -15469,7 +15493,7 @@ impl Model {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
-            self.compose_applet = kept.applet;
+            (self.compose_applet, self.compose_name) = (kept.applet, kept.name);
             (self.compose_comments, self.compose_brief) = (kept.comments, kept.brief);
             self.compose_kept = kept.under.map(|under| *under);
             // A branch picked is in Existing branch.
@@ -15512,7 +15536,8 @@ impl Model {
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
         self.branches = None;
         self.compose_routine = false;
-        (self.compose_agent, self.compose_applet) = (None, None);
+        (self.compose_agent, self.compose_applet) = (None, false);
+        self.compose_name.clear();
         self.compose_brief = None;
         self.compose_comments.clear();
         self.side_rail.boxed = false;
@@ -15757,7 +15782,7 @@ impl Model {
         }
         self.compose_picked.theirs |= !self.by_user;
         // The default agent is no choice: none is kept for it. A new app's default is not that one.
-        let default = |name: &String| name.eq_ignore_ascii_case(self.default_agent()) && self.compose_applet.is_none();
+        let default = |name: &String| name.eq_ignore_ascii_case(self.default_agent()) && !self.compose_applet;
         let name = name.filter(|name| mark != '@' || !default(name));
         // The quick note keeps its project as its own (its pill's × too).
         match (mark, self.quick.as_mut()) {
@@ -15887,7 +15912,7 @@ impl Model {
     /// The tags the box's line may hold: `%machine` once a worker is paired.
     pub fn tag_keys(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
         let machines = self.box_machines();
-        let applet = self.compose_applet.is_some();
+        let applet = self.compose_applet;
         let takes = move |key: &str| if applet { matches!(key, ">" | "@") } else { key != "%" || machines };
         TAG_KEYS.into_iter().filter(move |(key, _)| takes(key))
     }
@@ -15989,7 +16014,7 @@ impl Model {
             }
             '>' => self.repo_names().map(|(name, path)| of("repo", name, short(self.home.as_deref(), path))).collect(),
             '@' => {
-                let builds = |name: &&String| self.compose_applet.is_none() || self.builds_apps(name);
+                let builds = |name: &&String| !self.compose_applet || self.builds_apps(name);
                 let agents = self.known.names.agents.iter().filter(builds);
                 agents.map(|name| of("agent", name, self.agent_kind(name))).collect()
             }
@@ -16047,7 +16072,7 @@ impl Model {
             return None;
         }
         // Any other mark is a new app's words: `#fff`.
-        if self.compose_applet.is_some() && !matches!(key.1, '>' | '@' | '/') {
+        if self.compose_applet && !matches!(key.1, '>' | '@' | '/') {
             return None;
         }
         // What ↑ or ↓ did holds while the same word is typed on.
@@ -16500,7 +16525,9 @@ impl Model {
             }),
             _ => None,
         };
-        Some(agents::authoring(dir, name, saved.map(|saved| saved.name.as_str()), now.as_deref(), &taken))
+        let file = saved.map(|saved| saved.name.as_str());
+        let named = task.draft_name.as_deref().filter(|name| agents::default_name(name));
+        Some(agents::authoring(dir, name, named, file, now.as_deref(), &taken))
     }
 
     /// A run of `routine` filed as a task, not started: `by` says who started it.
@@ -18254,7 +18281,7 @@ impl Model {
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
-            Some(MarkInput::Applet { text }) => return Some(("applet", text)),
+            Some(MarkInput::Name { text }) => return Some(("name", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -18314,8 +18341,8 @@ impl Model {
                 Some(MarkInput::Design { text, .. }) => Some(text),
                 _ => None,
             },
-            "applet" => match &self.mark_input {
-                Some(MarkInput::Applet { text }) => Some(text),
+            "name" => match &self.mark_input {
+                Some(MarkInput::Name { text }) => Some(text),
                 _ => None,
             },
             "comment" => match &self.mark_input {
@@ -18348,7 +18375,7 @@ impl Model {
             Mode::Mark if self.edits_comment() => return None,
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
-            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Applet { .. })) => "applet",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Name { .. })) => "name",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",

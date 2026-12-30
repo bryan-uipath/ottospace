@@ -55,7 +55,7 @@ impl<'a> BoxRead<'a> {
         let draft = self.draft.clone()?;
         let default = self.default_agent();
         // A new app: its builder, whoever the default is, and no task; in the repository named, else the user's own apps.
-        if self.compose_applet.is_some() {
+        if self.compose_applet {
             let agent = draft.agent.unwrap_or_else(|| crate::applets::BUILDS.into());
             return Some(Plan { agent, starts: false, dir: draft.repo, branch: None });
         }
@@ -131,7 +131,7 @@ impl<'a> BoxRead<'a> {
                 Enter::Add => {}
             }
         }
-        if self.compose_applet.is_some() {
+        if self.compose_applet {
             let editor = if self.compose_modal() { " · ⌃G editor" } else { "" };
             return Some(format!("↵ make it{editor} · Esc"));
         }
@@ -185,7 +185,7 @@ impl<'a> BoxRead<'a> {
     }
 
     pub(super) fn compose_taken(&self) -> Option<&'a Taken> {
-        let taken = self.model.taken_named().filter(|_| self.compose_applet.is_none())?;
+        let taken = self.model.taken_named().filter(|_| !self.compose_applet)?;
         (!compose::relative(&taken.typed) || self.compose_repo() == taken.repo).then_some(taken)
     }
 
@@ -198,7 +198,7 @@ impl<'a> BoxRead<'a> {
 
     pub(super) fn compose_where(&self) -> Option<&'static str> {
         // On a worker it runs in the folder shared there. A new app opens beside what is on show.
-        if self.box_sends() || self.compose_applet.is_some() {
+        if self.box_sends() || self.compose_applet {
             return None;
         }
         if let Some(choice) = self.compose_worktree() {
@@ -298,7 +298,7 @@ impl<'a> BoxRead<'a> {
         if self.compose.is_none() {
             return Vec::new();
         }
-        if self.compose_applet.is_some() {
+        if self.compose_applet {
             return vec![NAME, '>', '@'];
         }
         // An agent's file is written in the agents folder: only the choice of its workspace.
@@ -306,6 +306,7 @@ impl<'a> BoxRead<'a> {
         // A time only where it can be kept: this instance holds later.json.
         let timed = self.later.read && self.quick.is_none();
         let shown = [
+            (NAME, self.box_names()),
             ('>', place),
             ('@', true),
             ('!', !self.compose_efforts().is_empty()),
@@ -361,15 +362,15 @@ impl<'a> BoxRead<'a> {
             let shown = |label: String, set: bool| Shown { mark, label, set, colour: None, badge: None, branch: None };
             Some(match mark {
                 NAME => {
-                    let name = self.compose_applet.as_deref().unwrap_or_default();
+                    let name = self.compose_name.as_str();
                     shown(if name.is_empty() { "name".into() } else { name.into() }, !name.is_empty())
                 }
-                '>' if self.compose_applet.is_some() => {
+                '>' if self.compose_applet => {
                     let label = draft.repo.as_ref().map_or(GLOBAL, |repo| self.repo_of(repo).unwrap_or(repo));
                     let badge = Some(Badge::Folder);
                     Shown { badge, ..shown(label.into(), draft.repo.is_some()) }
                 }
-                '@' if self.compose_applet.is_some() => shown(choices.agent.clone(), draft.agent.is_some()),
+                '@' if self.compose_applet => shown(choices.agent.clone(), draft.agent.is_some()),
                 '>' => {
                     let (label, badge, branch) = self.place_shown();
                     Shown { badge, branch, ..shown(label, self.place_set()) }
@@ -414,12 +415,9 @@ impl<'a> BoxRead<'a> {
             _ => {}
         }
         let place = match () {
-            // An agent's or routine's own folder is no choice to show.
-            _ if self.compose_agent.is_some()
-                || self.compose_routine && draft.is_none_or(|draft| draft.repo.is_none()) =>
-            {
-                None
-            }
+            // An agent's own folder is no choice to show; a routine's is its scope.
+            _ if self.compose_agent.is_some() => None,
+            _ if self.compose_routine && draft.is_none_or(|draft| draft.repo.is_none()) => Some(GLOBAL.into()),
             _ if self.box_sends() => {
                 Some(draft.and_then(|draft| draft.repo.clone()).unwrap_or_else(|| "pick a folder".into()))
             }
@@ -471,7 +469,7 @@ impl<'a> BoxRead<'a> {
         if asks || self.picker_menu().is_some() || self.dropdown().is_some() {
             return Some(status);
         }
-        if self.compose_applet.is_some() {
+        if self.compose_applet {
             return None;
         }
         let when = self.compose_picked.when;

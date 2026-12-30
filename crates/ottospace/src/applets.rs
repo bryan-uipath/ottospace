@@ -529,10 +529,10 @@ impl Workspace {
         }
     }
 
-    /// The name of the new app in the box, while it is typed: over the box, at its picker.
-    pub(crate) fn render_app_name(&self, right: bool, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
-        self.model.mark_input.as_ref().filter(|input| matches!(input, MarkInput::Applet { .. }))?;
-        let field = self.render_field_of("applet", "Named from what it does", cx);
+    /// What the new app, routine or agent in the box is called, while it is typed: over the box, at its picker.
+    pub(crate) fn render_box_name(&self, right: bool, cx: &mut Context<Self>) -> Option<gpui::Deferred> {
+        self.model.mark_input.as_ref().filter(|input| matches!(input, MarkInput::Name { .. }))?;
+        let field = self.render_field_of("name", "Named from what it does", cx);
         let field = ui::dialog::text_box(true).w(px(crate::new_task::PICKER_WIDTH)).child(field);
         let field = div().absolute().occlude().text_color(rgb(theme::TEXT)).child(field);
         Some(self.over_box(field.rounded(px(theme::SPACE_1_5)).shadow(crate::dialog::shadow()), right))

@@ -654,6 +654,9 @@ pub struct Task {
     /// new one's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_draft: Option<String>,
+    /// What the user named the routine or agent its agent writes (`box_name`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_name: Option<String>,
     /// A bug report saved for later: the user's start makes its new worktree of `repo` first
     /// (`Model::bug_saved_start`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1333,6 +1336,7 @@ impl Tasks {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            draft_name: None,
             bug_saved: false,
             fresh: None,
             dispatched: false,
@@ -1395,6 +1399,13 @@ impl Tasks {
     pub fn set_agent_draft(&mut self, id: TaskId, name: String) {
         if let Some(task) = self.get_mut(id) {
             task.agent_draft = Some(name);
+        }
+    }
+
+    /// What the user named the routine or agent it writes.
+    pub fn set_draft_name(&mut self, id: TaskId, name: String) {
+        if let Some(task) = self.get_mut(id) {
+            task.draft_name = Some(name);
         }
     }
 
@@ -2073,6 +2084,7 @@ mod tests {
             routine: None,
             routine_draft: false,
             agent_draft: None,
+            draft_name: None,
             bug_saved: false,
             fresh: None,
             dispatched: false,

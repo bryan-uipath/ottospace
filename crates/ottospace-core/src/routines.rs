@@ -425,11 +425,21 @@ pub fn qualified(routine: &Routine) -> String {
 /// Why a client's Run now, open or arming is refused.
 pub const USERS_ALONE: &str = "only the user runs a routine";
 
+/// What an agent told to write a new routine or saved agent in `dir` is told of the name the user gave it.
+pub(crate) fn named(dir: &str, name: &str) -> String {
+    format!(
+        " The user named it {name}: write {dir}/{name}.md, and use that name in it (of several, for the main one). \
+         If that file is there already, ask the user for another name."
+    )
+}
+
 /// What the agent of a routine's draft (the Routines section's +) is told, in its instructions:
 /// the files to write in `dir`, past the names `taken`, at most `room` more, the skills the user named
 /// for them, and that only the user arms one. e.g. `weekdays 9am: check CI on main, open an issue if red`.
-pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[String]) -> String {
+/// `name`: what the user called it, if anything.
+pub(crate) fn authoring(dir: &str, name: Option<&str>, taken: &[String], room: usize, skills: &[String]) -> String {
     let taken = if taken.is_empty() { "none yet".to_string() } else { taken.join(", ") };
+    let named = name.map(|name| named(dir, name)).unwrap_or_default();
     let skills = match skills {
         [] => String::new(),
         named => {
@@ -446,7 +456,7 @@ pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[Stri
          Write one new file per routine, {dir}/<name>.md, <name> lowercase words joined by hyphens, each \
          its own, not one of: \
          {taken}. At most {room} more fit (Taloplex lists {MAX_ROUTINES}): if the request needs more, ask \
-         first. Check that no file has that path first: never overwrite one. Write nothing else: never edit an existing routine, routines.json or settings, and never \
+         first. Check that no file has that path first: never overwrite one.{named} Write nothing else: never edit an existing routine, routines.json or settings, and never \
          arm or run it (only the user arms it, with the circle on its row in Routines).\n\n\
          Each one's frontmatter, YAML between --- lines:\n\
          - name: <name>\n\
@@ -563,6 +573,13 @@ impl Routines {
             }
         }
         groups
+    }
+
+    /// Whether the group of `repo` (None: global) has a routine, or a file that did not read, named `name`.
+    pub(crate) fn has(&self, repo: Option<&str>, name: &str) -> bool {
+        let stem = |file: &str| file.rsplit(['/', '\\']).next().unwrap_or(file).trim_end_matches(".md").to_lowercase();
+        self.listed.iter().any(|r| r.repo.as_deref() == repo && (same(r.label(), name) || stem(&r.file) == name))
+            || self.broken.iter().any(|b| b.repo.as_deref() == repo && stem(&b.file) == name)
     }
 
     /// Whether the group of `repo` (None: global) is folded.
@@ -2114,11 +2131,11 @@ pub(crate) mod tests {
         m.update(Action::OpenCompose { text: "plain".into() });
         assert!(!m.compose_routine);
         // Skills named are the routine's, said in its instructions.
-        assert!(authoring("/r", &[], 1, &["gh-triage".into()]).contains("skills for the routines: gh-triage"));
-        assert!(authoring("/r", &["ci".into(), "ci-check".into()], 1, &[]).contains("not one of: ci, ci-check."));
-        assert!(authoring("/r", &[], 1, &[]).contains("not one of: none yet."));
+        assert!(authoring("/r", None, &[], 1, &["gh-triage".into()]).contains("skills for the routines: gh-triage"));
+        assert!(authoring("/r", None, &["ci".into(), "ci-check".into()], 1, &[]).contains("not one of: ci, ci-check."));
+        assert!(authoring("/r", None, &[], 1, &[]).contains("not one of: none yet."));
         // A draft may write several routines (a port of a folder), as many as fit, never overwriting one.
-        let told = authoring("/r", &[], 3, &[]);
+        let told = authoring("/r", None, &[], 3, &[]);
         assert!(
             ["one new file per routine", "At most 3 more fit", "never overwrite one"].iter().all(|s| told.contains(s))
         );
