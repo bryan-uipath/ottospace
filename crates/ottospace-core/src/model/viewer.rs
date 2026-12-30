@@ -124,8 +124,12 @@ impl Model {
         if self.factory_shown(pane).is_none() {
             return;
         }
+        let picks = matches!(step, crate::factory_city::Step::Pick(Some(_)));
         if let Some(canvas) = self.factory_canvas_mut(pane) {
             canvas.step(step);
+        }
+        if self.by_user && picks {
+            self.station_text(pane, effects);
         }
         // The user's press there gives it the keyboard, on a name or a button too.
         if self.by_user {
@@ -258,6 +262,33 @@ impl Model {
                 && !self.viewers.get(id).is_some_and(|view| view.is_page())
         };
         Some(from).filter(shows).or_else(|| self.viewers.keys().copied().find(shows))
+    }
+
+    /// The picked station's lines in the file's text at the city's right: a pane that shows it already, else a new
+    /// one. The city keeps the keyboard (`factory_step`).
+    fn station_text(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
+        let picked = self.factory_canvas(pane).picked;
+        let found = self.factory_at(pane).and_then(|factory| {
+            let station = factory.stations.iter().find(|station| Some(&station.id) == picked.as_ref())?;
+            let at = station.lines.and_then(|[first, last]| Lines::new(first, last));
+            Some((factory.file.clone(), at))
+        });
+        let Some((path, at)) = found else { return };
+        let shows = |id: &PaneId| {
+            *id != pane
+                && self.tab_of(*id) == self.tab_of(pane)
+                && self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() })
+                && self.viewers.get(id).is_some_and(|view| !view.diff && !view.is_page())
+        };
+        match self.viewers.keys().copied().find(shows) {
+            Some(text) => at.into_iter().for_each(|at| self.mark_lines(text, at, effects)),
+            None => {
+                let text = self.open(Kind::File { path: path.clone() }, Axis::Right, Some(pane), effects);
+                self.viewers.insert(text, Viewer::at(&path, at, None));
+                self.factory_text(text);
+                effects.push(Effect::ViewFile { pane: text });
+            }
+        }
     }
 
     /// Viewer `id` of `path` marks `at` and goes to it. Drawn markdown shows its source instead,
@@ -1803,6 +1834,19 @@ mod tests {
         assert_eq!(m.keyboard_viewer(), None);
         m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
         assert_eq!(m.factory_canvas(id).picked.as_deref(), Some("todo"));
+        // Its lines beside the city, which keeps the keyboard; the next pick moves that text.
+        let text = m.panes.iter().map(|pane| pane.id).find(|other| *other != id && m.viewer(*other).is_some());
+        let text = text.expect("the file's text opened");
+        assert_eq!((m.focused, m.factory_shown(text)), (Some(id), None));
+        assert_eq!(m.viewer(text).and_then(|view| view.marked), Lines::new(5, 6));
+        let panes = m.panes.len();
+        for step in [Step::Pick(None), Step::Pick(Some("todo".into()))] {
+            m.update(Action::FactoryStep { pane: id, step });
+        }
+        assert_eq!((m.panes.len(), m.focused), (panes, Some(id)), "one text");
+        m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
+        assert_eq!((m.panes.len(), m.factory_canvas(id).picked), (panes, None), "picked again: put down");
+        m.update(Action::FactoryStep { pane: id, step: Step::Pick(Some("todo".into())) });
         keys(&mut m, &["escape"]);
         assert_eq!(m.factory_canvas(id).picked, None);
         keys(&mut m, &["ctrl-g"]);
@@ -1838,7 +1882,7 @@ mod tests {
         m.update(Action::SetFactories { on: true, listed: many }.sent_by(Origin::System));
         assert!(m.factory_shown(id).is_none(), "more than are drawn: its text");
         m.update(Action::Close { pane: Some(id) });
-        assert!(m.factories.canvases.is_empty());
+        assert!(!m.factories.canvases.contains_key(&id));
     }
 
     #[test]

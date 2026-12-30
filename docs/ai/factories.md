@@ -37,6 +37,7 @@ stations:
     agent: fixer           # ~/.ottospace/agents/fixer.md
     worktree: new
     unasked: true          # no permission prompts; false by default
+    machine: atlas         # one of Machines; left out, this Mac
     timeout: 90m
     attempts: 2
     to: review
@@ -45,6 +46,7 @@ stations:
     agent: reviewer
     access: read           # read | write (the default)
     worktree: fix          # the one that station made
+    machine: atlas         # where that worktree is
     on: { approve: land, changes: fix }
     rounds: 2              # then it goes to the user
 
@@ -68,7 +70,8 @@ All of a file's problems are said at once, each with its station.
 - `trust: external` that can reach an agent that writes without a queue with `release: ask` before it.
 - `access: read` on a Codex agent. Codex's read-only sandbox is passed by the user's own command rules and a trusted
   repository's `.codex`; it waits for a `CODEX_HOME` of its own.
-- `machine:`. Placement is not built, and it must never silently mean this Mac.
+- `machine:` with a name no paired machine has, or on a station that is no agent: it must never silently mean this Mac.
+- `worktree: fix` on another machine than `fix`'s: the worktree is not there.
 
 A link in a factories folder is not listed: opening it would show what it leads to.
 
@@ -89,4 +92,4 @@ If a station does not read, the graph's rules wait for it: they would report its
 A factory's file is shown as a city in its viewer. The stations on the longest way from a routine stand in front, left to
 right; the others behind. A way back (`changes: fix`) runs behind the row. It is drawn by the code city's renderer
 (`boxes_gpu`), and its repository's own code city, the same plan and boxes, stands where the gate's belt ends. It is still:
-nothing runs, so no work is drawn. When it does, a station grows a floor for each item that waits there.
+nothing runs, so no work is drawn. A station clicked opens its card, and the file's text at its lines at the right. When it does, a station grows a floor for each item that waits there.
