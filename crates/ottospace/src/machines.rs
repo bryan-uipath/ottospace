@@ -62,17 +62,8 @@ fn os_icon(os: Os) -> gpui::Svg {
     gpui::svg().path(path).flex_none().size(px(theme::ICON_SM)).text_color(rgb(theme::MUTED))
 }
 
-/// A level on an agent's row.
-fn access_label(access: Access) -> &'static str {
-    match access {
-        Access::Ask => "Ask first",
-        Access::Auto => "Auto",
-        Access::Full => "Full access",
-    }
-}
-
 /// An agent's number among all machines': its machine's place, then its own. e.g. the second's Claude: 2.
-fn agent_nth(at: usize, runner: RunnerId) -> usize {
+pub(crate) fn agent_nth(at: usize, runner: RunnerId) -> usize {
     at * RunnerId::ALL.len() + RunnerId::ALL.iter().position(|r| *r == runner).unwrap_or(0)
 }
 
@@ -671,7 +662,7 @@ impl Workspace {
         let asked = hosts.asked.as_ref() == Some(&connect);
         let ending = hosts.asked.as_ref() == Some(&delete);
         let access = match &hosts.asked {
-            Some(Ask::Levels(of, runner)) if of == id => Some(*runner),
+            Some(ask @ Ask::Access(of, ..)) if of == id => Some(ask),
             _ => None,
         };
         let going = hosts.deleting.as_ref() == Some(id);
@@ -681,7 +672,7 @@ impl Workspace {
         let unsigned =
             hosts.signed.get(id).is_some_and(|s| s.runners.get(&RunnerId::DEFAULT) == Some(&false)) && worker.is_some();
         let signing = hosts.signing.as_ref().filter(|s| s.host == *id);
-        // Its menu's acts ask, as a worker's Remove….
+        // Its menu's acts ask, as a worker's Unpair….
         let menu = MenuOf::Host(id.clone());
         let more = (!self.model.menu_items(&menu).is_empty())
             .then(|| self.row_dots(("host-more", at), format!("host-more:{at}"), menu.clone(), cx).into_any_element());
@@ -781,8 +772,8 @@ impl Workspace {
         for login in logins.iter().filter(|login| !open && **login != Login::GitHub) {
             acts.extend(self.sign_in(id, at, *login, format!("{}…", login.title()), cx));
         }
-        if let Some(runner) = access.filter(|_| !open) {
-            rows.extend(self.access_rows(id, at, runner, cx).into_iter().flatten());
+        if let Some(ask) = access.filter(|_| !open) {
+            rows.extend(self.access_rows(at, ask, cx).into_iter().flatten());
         }
         let vars = hosts.vars.as_ref().filter(|v| free && v.host == *id);
         if let Some(vars) = vars {
@@ -829,35 +820,26 @@ impl Workspace {
         Some(self.machine_act(kind, at, look, Action::HostSignIn { host: id.clone(), login }, cx))
     }
 
-    /// The question of what `runner` may do unasked on machine `id`: what each level means, and the ones to pick.
-    fn access_rows(
-        &self,
-        id: &HostId,
-        at: usize,
-        runner: RunnerId,
-        cx: &mut Context<Self>,
-    ) -> Option<[gpui::AnyElement; 2]> {
-        let worker = self.model.host_worker(id)?;
-        let mut acts =
-            vec![self.machine_act("host-cancel", at, ghost_label("Cancel"), Action::HostAsk { ask: None }, cx)];
-        for to in worker.offers(runner) {
-            let (kind, look) = match to {
-                Access::Ask => ("host-access-ask", ui::Button::Primary("Ask first".into())),
-                Access::Auto => ("host-access-auto", ui::Button::Primary("Auto".into())),
-                Access::Full => ("host-access-full", ui::Button::Danger("Give full access".into())),
-            };
-            let give = Action::HostDo { ask: Ask::Access(id.clone(), runner, to) };
-            acts.push(self.machine_act(kind, at, look, give, cx));
-        }
-        let acts = div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts);
-        Some([hint(worker.levels_words(runner)), acts.into_any_element()])
+    /// The question of `ask`, an agent's new level: what it means, Cancel and its yes.
+    fn access_rows(&self, at: usize, ask: &Ask, cx: &mut Context<Self>) -> Option<[gpui::AnyElement; 2]> {
+        let Ask::Access(id, runner, to) = ask else { return None };
+        let why = self.model.host_worker(id)?.level_asks(*runner, *to)?;
+        let yes = match to {
+            Access::Full => "Give full access".to_string(),
+            to => format!("Change to {}", to.title()),
+        };
+        let give = Action::HostDo { ask: ask.clone() };
+        let acts = div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1();
+        let acts = acts
+            .child(self.machine_act("host-cancel", at, ghost_label("Cancel"), Action::HostAsk { ask: None }, cx))
+            .child(self.machine_act("host-access-yes", at, ui::Button::Danger(yes.into()), give, cx));
+        Some([hint(why), acts.into_any_element()])
     }
 
-    /// What a click on the access of the agent numbered `nth` asks (`agent_nth`).
-    pub(crate) fn access_ask(&self, nth: usize) -> Option<Action> {
+    /// The menu of the level of the agent numbered `nth` (`agent_nth`).
+    pub(crate) fn access_menu(&self, nth: usize) -> Option<MenuOf> {
         let host = self.model.workers.get(nth / RunnerId::ALL.len())?.host.clone()?;
-        let runner = RunnerId::ALL[nth % RunnerId::ALL.len()];
-        Some(Action::HostAsk { ask: Some(Ask::Levels(host, runner)) })
+        Some(MenuOf::Access(host, RunnerId::ALL[nth % RunnerId::ALL.len()]))
     }
 
     /// Machine `at`'s Coding agents: each signed in or not, and what it may do unasked, a click to change it.
@@ -894,20 +876,23 @@ impl Workspace {
             };
             let access = worker.access(runner);
             let colour = if access == Access::Full { theme::WARNING } else { theme::MUTED };
-            let ask = host.map(|(id, _)| Ask::Levels(id.clone(), runner)).filter(|ask| self.model.host_may(ask));
-            let level = match ask {
-                Some(ask) => {
+            let menu = host.map(|(id, _)| MenuOf::Access(id.clone(), runner));
+            // None while its question shows, or its machine is away.
+            let level = match menu.filter(|menu| !self.model.menu_items(menu).is_empty()) {
+                Some(menu) => {
                     let nth = agent_nth(at, runner);
-                    ui::button(("host-access", nth), ghost_label(access_label(access)), ui::State::Rest)
+                    ui::button(("host-access", nth), ghost_label(access.title()), ui::State::Rest)
                         .text_color(rgb(colour))
+                        .gap_1()
+                        .child(ui::fold_mark(true).text_color(rgb(colour)))
                         .child(self.controls.mark(format!("host-access:{nth}")))
                         .tooltip(|_, cx| AnyView::from(cx.new(|_| Tooltip("What it may do unasked".into()))))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            drop(this.dispatch(Action::HostAsk { ask: Some(ask.clone()) }, this.input, window, cx));
+                            this.open_row_menu(menu.clone(), false, window, cx);
                         }))
                         .into_any_element()
                 }
-                None => row_meta(access_label(access)).text_color(rgb(colour)).into_any_element(),
+                None => row_meta(access.title()).text_color(rgb(colour)).into_any_element(),
             };
             let login = Login::Runner(runner);
             let sign = host.and_then(|(id, nth)| self.sign_in(id, nth, login, "Sign in…".into(), cx));
@@ -915,10 +900,10 @@ impl Workspace {
             let said = if sign.is_some() { ("", theme::MUTED) } else { said };
             rows.push(sign_row(spec.icon, login.name(), said).child(level).children(sign).into_any_element());
             rows.extend(signing.take_if(|(of, _)| *of == login).into_iter().flat_map(|(_, signs)| signs));
-            if let Some((id, nth)) = host
-                && self.model.hosts.asked == Some(Ask::Levels(id.clone(), runner))
+            if let (Some((id, nth)), Some(ask @ Ask::Access(of, about, _))) = (host, &self.model.hosts.asked)
+                && (of, *about) == (id, runner)
             {
-                rows.extend(self.access_rows(id, nth, runner, cx).into_iter().flatten());
+                rows.extend(self.access_rows(nth, ask, cx).into_iter().flatten());
             }
         }
         rows
@@ -1251,7 +1236,7 @@ impl Workspace {
             let id = worker.id;
             // A provider's machine: what it offers is in this one row.
             let host = worker.host.as_ref().and_then(|h| Some((h, hosted.iter().position(|row| row == h)?)));
-            // Its menu's Remove… asks here: Remove, or Keep.
+            // Its menu's Unpair… asks here: Unpair, or Keep.
             let ask = Some(Ask::Remove(id));
             let removing = self.model.hosts.asked == ask;
             let menu = host.map_or(MenuOf::Machine(id), |(host, _)| MenuOf::Host(host.clone()));
@@ -1264,7 +1249,7 @@ impl Workspace {
                     self.machine_act(
                         "machine-remove",
                         at,
-                        ui::Button::Danger("Remove".into()),
+                        ui::Button::Danger("Unpair".into()),
                         Action::HostDo { ask: Ask::Remove(id) },
                         cx,
                     ),

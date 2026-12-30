@@ -25,7 +25,6 @@ use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
-use ottospace_core::workers::Access;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::look::rgb;
@@ -610,18 +609,17 @@ impl Workspace {
                     })
                 })
             }
-            // An agent's access: a machine's place, then the agent's (`agent_nth`).
-            ("host-access", _) => number.and_then(|nth| self.access_ask(nth as usize)),
-            // The level a button of the row's question names.
-            ("host-access-ask" | "host-access-auto" | "host-access-full", _) => {
-                let to = kind.strip_prefix("host-access-").and_then(Access::named);
-                match (to, self.model.hosts.asked.clone()) {
-                    (Some(to), Some(Ask::Levels(host, runner))) => {
-                        Some(Action::HostDo { ask: Ask::Access(host, runner, to) })
-                    }
-                    _ => None,
+            // An agent's level, as its click: its menu. Its number: `agent_nth`.
+            ("host-access", _) => {
+                if let Some(menu) = number.and_then(|nth| self.access_menu(nth as usize)) {
+                    self.open_row_menu(menu, true, window, cx);
                 }
+                None
             }
+            ("host-access-yes", _) => match self.model.hosts.asked.clone() {
+                Some(ask @ Ask::Access(..)) => Some(Action::HostDo { ask }),
+                _ => None,
+            },
             ("host-unclone", _) => {
                 let hosts = &self.model.hosts;
                 let remote = number.and_then(|key| hosts.clones.iter().find(|r| r.key() == key));

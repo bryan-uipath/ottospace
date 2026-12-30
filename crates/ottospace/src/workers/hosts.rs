@@ -183,7 +183,7 @@ impl Machines {
                 Ask::Create(_) => (provider.create.clone(), MAKE),
                 Ask::Delete(host) => (provider.delete_argv(&host.id), DELETE),
                 Ask::Editor(host) => (provider.editor_argv(&host.id), EDITOR),
-                Ask::Connect(_) | Ask::Levels(..) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
+                Ask::Connect(_) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
             };
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
             let done = done.map(|mut run| {
