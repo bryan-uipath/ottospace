@@ -27122,7 +27122,7 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
 #[ignore = "opens a window; run with `cargo e2e`"]
 fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps")];
-    let (_root, record, env) = native_setup("window-read", &[], &extra);
+    let (root, record, env) = native_setup("window-read", &[], &extra);
     let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let otto = Otto::launch_with("window-read", &pairs);
     otto.call(json!({"cmd": "split", "kind": "empty"}));
@@ -27168,6 +27168,25 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
         let none = read(json!({"cmd": "window_read", "window": 1, "query": "nowhere", "pass": pass}));
         (!none.is_empty() && !none.contains("less than a second")).then_some(())
     });
+    // Its picture, on the same terms: covered, none; in view, a file that goes with the grant.
+    let look = json!({"cmd": "window_look", "window": 1, "pass": pass});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window(2, "Mail"), window(1, "Notes")]}));
+    let covered = read(look.clone());
+    assert!(covered.contains("not in view"), "{covered}");
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window(1, "Notes"), window(2, "Mail")]}));
+    let looked: Value = otto.raw(&look.to_string());
+    assert_eq!((&looked["ok"], &looked["id"], &looked["pane"]), (&json!(true), &json!(1), &Value::Null), "{looked}");
+    let png = PathBuf::from(looked["captured"]["path"].as_str().unwrap_or_else(|| panic!("{looked}")));
+    assert!(std::fs::read(&png).expect("the picture").starts_with(b"\x89PNG"));
+    let soon = read(look.clone());
+    assert!(soon.contains("less than a second"), "{soon}");
+    let settings = root.join("home/settings.json");
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&settings).expect("settings")).expect("JSON");
+    kept["desktop_grants"] = json!({});
+    std::fs::write(&settings, kept.to_string()).expect("write settings");
+    otto.wait_for("the picture gone", |_| (!png.exists()).then_some(()));
+    let off = read(look);
+    assert!(off.contains("Notes is Off"), "{off}");
 }
 
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a

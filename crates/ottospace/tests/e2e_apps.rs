@@ -2867,6 +2867,14 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let tree = wait_for("the canary's window read", || Some(read()).filter(|reply| reply["ok"] == true));
     assert_eq!((&tree["pane"], &tree["id"]), (&Value::Null, &json!(window)), "{tree}");
     assert_eq!(tree["captured"]["tree"]["role"], "AXButton", "{tree}");
+    // Its picture, in no pane either: the window's shape, and something drawn in it.
+    let look = act(json!({"cmd": "window_look", "window": window, "pass": pass}));
+    let png = look["captured"]["path"].as_str().unwrap_or_else(|| panic!("{look}"));
+    let picture = image::open(png).expect("the picture").to_rgba8();
+    let (w, h) = picture.dimensions();
+    let sides = ["w", "h"].map(|side| frame[side].as_f64().expect("a side"));
+    assert!((f64::from(w) / f64::from(h) - sides[0] / sides[1]).abs() < 0.05, "{w}x{h} of {frame}");
+    assert!(picture.pixels().any(|px| px != picture.get_pixel(0, 0)), "a blank picture");
     assert_eq!(canary.call(json!({"cmd": "state"}))["windows"][0]["frame"], frame, "it moved");
     std::fs::write(home.join("settings.json"), settings("off").to_string()).expect("write settings");
     bring_forward(otto.child.id(), "ottospace");

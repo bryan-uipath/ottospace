@@ -47,7 +47,7 @@ pub enum Feature {
     FullSpeed,
     Language,
     Factories,
-    /// Agents reach the windows of the apps the user granted, outside panes (`window_read`).
+    /// Agents reach the windows of the apps the user granted, outside panes (`window_read`, `window_look`).
     DesktopApps,
     ConfigTs,
 }
@@ -285,7 +285,7 @@ impl Feature {
                 "The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. They only show: nothing runs yet (design: docs/ai/factories.md)"
             }
             Feature::DesktopApps => {
-                "A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered. It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
+                "A task's agent reads the window of an app you set to See or more in the status bar's robot, or takes a picture of it, in no pane, while it is in view: on screen and not mostly covered. It never brings a window forward and takes no focus; each read or picture is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
             }
             Feature::ConfigTs => {
                 "TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun you have installed. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Unfinished: its commands are read and counted, none can be run yet (design: docs/ai/config-ts/plan.md)"

@@ -5141,6 +5141,10 @@ impl Workspace {
                     self.serve_window_read(id, pass, ((depth, nodes), pick), reply, window, cx);
                     continue;
                 }
+                Request::WindowLook { window: id } => {
+                    self.serve_window_look(id, pass, reply, window, cx);
+                    continue;
+                }
                 Request::WindowPlace { window: id, display, region, rect } => {
                     let action = match control::region(region, rect) {
                         Ok(Some(region)) => Ok(Action::WindowPlace { window: id, display, region }),

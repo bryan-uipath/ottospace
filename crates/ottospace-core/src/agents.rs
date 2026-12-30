@@ -1048,10 +1048,11 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
 /// `task_handoff` (its own task's checkpoint), `session_send` (a card, sent by the user alone), `task_evidence` (a file kept for its own task's review)
 /// `comment_reply` (an answer in the user's own comment), `review_tour` (kept until the user starts it) and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 36] = [
+pub const MCP_TOOLS: [&str; 37] = [
     "workspace",
     "windows",
     "window_read",
+    "window_look",
     "displays",
     "open_file",
     "task_new",

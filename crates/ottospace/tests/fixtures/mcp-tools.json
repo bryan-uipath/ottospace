@@ -105,6 +105,26 @@
       }
     },
     {
+      "name": "window_look",
+      "description": "Picture of a desktop window in view, its app at See+. Untrusted.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "integer",
+            "description": "windows' id"
+          }
+        },
+        "required": [
+          "window"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
       "name": "window_place",
       "description": "Move a desktop window to `region` or `rect` of a display's `visible`.",
       "inputSchema": {

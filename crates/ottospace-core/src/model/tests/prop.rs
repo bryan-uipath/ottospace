@@ -3927,7 +3927,7 @@ const MAKERS: &[Make] = &[
     |g| Action::WindowUsed {
         task: g.task(),
         window: g.window_id(),
-        what: AppUse::Read,
+        what: g.rng.pick(&[AppUse::Read, AppUse::Look]),
         step: g.rng.pick(&[
             crate::model::desktop::UseStep::Started,
             crate::model::desktop::UseStep::Served,

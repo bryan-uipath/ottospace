@@ -187,7 +187,7 @@ impl AppUse {
 
 /// A web page's name in a task's record of its uses: its address may carry a token.
 pub const WEB_PAGE: &str = "a web page";
-/// The pane of a use of a window in none (`window_read`): no pane has this id.
+/// The pane of a use of a window in none (`window_read`, `window_look`): no pane has this id.
 pub const NO_PANE: crate::model::PaneId = 0;
 /// An app's with no name.
 pub const NO_NAME: &str = "an app";

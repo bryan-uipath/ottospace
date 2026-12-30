@@ -43,7 +43,7 @@ pub(crate) struct Reads {
 
 /// The process whose windows a test run may read and move: none, but an app-window run's canary.
 /// Outside a test run, every one.
-fn movable(host_only: Option<i32>) -> Option<Option<i32>> {
+pub(crate) fn movable(host_only: Option<i32>) -> Option<Option<i32>> {
     match std::env::var_os("OTTOSPACE_E2E") {
         Some(_) => host_only.map(Some),
         None => Some(None),
@@ -243,7 +243,7 @@ impl Workspace {
 
     /// Where window `id` is now and what is over it, front to back; in a test run by its made-up windows, but
     /// the canary's in an app-window run. None: not on screen, or the screen is locked.
-    fn seen(&self, id: u32) -> Option<desktop::Seen> {
+    pub(crate) fn seen(&self, id: u32) -> Option<desktop::Seen> {
         let listed: Vec<(u32, Frame)> = match movable(self.host_only) {
             Some(_) if ottospace_mac::auth::system_in_front() => return None,
             // Not the menu bar, the Dock, or an overlay that lets clicks through: they cover none.
@@ -270,17 +270,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (at, caller) = (crate::now_ms(), self.caller(pass.as_ref()));
-        let may = pick.check().and_then(|()| self.model.window_turn(caller, id, self.seen(id).as_ref(), at));
+        let may =
+            pick.check().and_then(|()| self.model.window_turn(caller, (id, AppUse::Read), self.seen(id).as_ref(), at));
         let task = match may {
             Ok(task) => task,
             Err(why) => {
                 if let Caller::Task(task) = caller {
-                    self.window_used(task, id, UseStep::Refused(why.clone()), window, cx);
+                    self.window_used(task, (id, AppUse::Read), UseStep::Refused(why.clone()), at, window, cx);
                 }
                 return drop(reply.send(control::error(&why)));
             }
         };
-        self.window_used(task, id, UseStep::Started, window, cx);
+        self.window_used(task, (id, AppUse::Read), UseStep::Started, at, window, cx);
         let listed = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| (w.pid, w.frame));
         // A test run asks no app of the user's, only its canary: a made-up window's tree is empty.
         let only = movable(self.host_only);
@@ -304,16 +305,24 @@ impl Workspace {
                     answered(head, Some(task), read, (None, None), pick)
                 });
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
-                this.window_used(task, id, step, window, cx);
+                this.window_used(task, (id, AppUse::Read), step, crate::now_ms(), window, cx);
                 let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
             });
         })
         .detach();
     }
 
-    /// Tells the core how far `task`'s read of window `id` is.
-    fn window_used(&mut self, task: TaskId, id: u32, step: UseStep, window: &Window, cx: &mut Context<Self>) {
-        let used = Action::WindowUsed { task, window: id, what: AppUse::Read, step, at: crate::now_ms() };
+    /// Tells the core how far `task`'s read of, or look at (`what`), window `id` is.
+    pub(crate) fn window_used(
+        &mut self,
+        task: TaskId,
+        (id, what): (u32, AppUse),
+        step: UseStep,
+        at: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let used = Action::WindowUsed { task, window: id, what, step, at };
         self.dispatch(used, Origin::System, window, cx);
     }
 

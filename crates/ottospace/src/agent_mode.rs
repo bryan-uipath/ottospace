@@ -13,6 +13,7 @@ use std::sync::mpsc::Sender;
 use gpui::{AnyElement, AnyView, Context, MouseDownEvent, Window, actions, div, prelude::*, px, svg};
 use ottospace_core::agent_mode::{self, AppUse, Level, Turn, WebReach, menu_key};
 use ottospace_core::ax::{Frame, Limits, Pick, Tree};
+use ottospace_core::model::desktop::{self, UseStep};
 use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::web_steps::Button;
 use ottospace_core::{Action, Origin, PaneId, theme};
@@ -186,7 +187,7 @@ pub(crate) fn sweep_looks() {
 /// And each task's last read of each app pane: the window read (pid, id) and the controls its
 /// `ref`s name (`app_press`, `app_set`); the next ref; and each pane's act in flight.
 pub(crate) struct Looks {
-    folders: HashMap<(PaneId, TaskId), (PathBuf, u32)>,
+    folders: HashMap<(LookOf, TaskId), (PathBuf, u32)>,
     robot: Option<[f32; 4]>,
     refs: HashMap<(PaneId, TaskId), ((i32, u32), Vec<agent_mode::AppTarget>)>,
     next_ref: u64,
@@ -194,6 +195,13 @@ pub(crate) struct Looks {
     /// The reads and looks that wait their turn, each with its ticket, in the order asked.
     line: Vec<(PaneId, AppUse, u64)>,
     next_ticket: u64,
+}
+
+/// What a look's folder is of: a pane, or a desktop window in none, of `app`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum LookOf {
+    Pane(PaneId),
+    Window { id: u32, app: String },
 }
 
 /// An act in flight on a pane: on that window, while `gate` is open. Closed once the user takes
@@ -1291,7 +1299,7 @@ impl Workspace {
 
     /// As `may_look`, and the asker's pass still `task`'s: an agent stopped while it waits gets nothing.
     fn still_answers(&self, pane: PaneId, (task, pass): (TaskId, Option<&Pass>)) -> bool {
-        self.may_look(pane, task) && self.caller(pass) == Caller::Task(task)
+        self.may_look(&LookOf::Pane(pane), task) && self.caller(pass) == Caller::Task(task)
     }
 
     fn serve_read(
@@ -1404,8 +1412,12 @@ impl Workspace {
         (size, cell, f64::from(window.scale_factor()).min(most / size[0].max(size[1]).max(1.)))
     }
 
-    /// A look folder's pane may still be pictured for `task`: a terminal of its workspace, else at See or more.
-    fn may_look(&self, pane: PaneId, task: TaskId) -> bool {
+    /// What a look folder is of may still be pictured for `task`: a terminal of its workspace, else at See or more.
+    fn may_look(&self, of: &LookOf, task: TaskId) -> bool {
+        let pane = match of {
+            LookOf::Pane(pane) => *pane,
+            LookOf::Window { app, .. } => return self.model.window_picture_stays(app),
+        };
         match self.terminals.contains_key(&pane) {
             true => self.model.pane_reads(pane, Caller::Task(task)).is_ok(),
             false => self.still_sees(pane),
@@ -1522,7 +1534,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((dir, count)) = self.look_dir(pane, task) else {
+        let Some((dir, count)) = self.look_dir(LookOf::Pane(pane), task) else {
             return drop(reply.send(control::error("no folder to keep the picture in")));
         };
         let name = format!("look-{count}.png");
@@ -1541,14 +1553,7 @@ impl Workspace {
             // See again) is no longer tracked, so it goes, picture and all.
             let seeing = this
                 .update(cx, |this, _| {
-                    let latest = this.looks.folders.get(&(pane, task)).filter(|(at, _)| *at == folder).map(|(_, n)| *n);
-                    match latest {
-                        None => drop(std::fs::remove_dir_all(&folder)),
-                        // At most `LOOKS_KEPT` a folder, once written: one finished late goes too.
-                        Some(latest) => evict_looks(&folder, latest),
-                    }
-                    let tracked = latest.is_some();
-                    tracked && this.still_answers(pane, (task, pass.as_ref()))
+                    this.look_tracked((LookOf::Pane(pane), task), &folder) && this.still_answers(pane, (task, pass.as_ref()))
                 })
                 .unwrap_or(false);
             let at = at.filter(|_| seeing && written.is_ok());
@@ -1568,34 +1573,114 @@ impl Workspace {
             let _ = reply.send(answer);
             // After the reply: the agent does not wait for the user's copy.
             let Some(at) = at else { return };
-            // A task in Terminal view has no conversation to show it: no copy.
-            let subject = ottospace_core::talk::Subject::Task(task);
-            if !this.read_with(cx, |this, _| this.model.chat(&subject).is_some()).unwrap_or(false) {
-                return;
-            }
-            let kept = cx.background_executor().spawn(async move { crate::conversation::keep_image(&png) }).await;
-            let Some(image) = kept else { return };
-            let (id, kind) = (image.id().to_string(), image.kind().to_string());
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.dispatch(Action::AppPictured { task, pane, at, id, kind }, Origin::System, window, cx);
-            });
-            // Not taken (refused, its row gone, the window closed): its file goes.
-            let _ = this.update(cx, |this, cx| this.drop_images(&[image], cx));
+            show_look(&this, cx, (task, pane, at), png).await;
         })
         .detach();
     }
 
-    /// The folder of looks for `pane` and `task`, under the materials folder: one a pane and
+    /// `window_look`: a picture of desktop window `id` alone, on `window_read`'s terms, as it starts and as it
+    /// ends. Taken off this thread; nothing moves or takes the keyboard.
+    pub(crate) fn serve_window_look(
+        &mut self,
+        id: u32,
+        pass: Option<Pass>,
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (at, caller) = (now_ms(), self.caller(pass.as_ref()));
+        let of = (id, AppUse::Look);
+        let seen = self.seen(id);
+        let listed = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| (w.pid, w.app.clone()));
+        let may = self.model.window_turn(caller, of, seen.as_ref(), at).and_then(|task| {
+            let (Some(seen), Some((pid, app))) = (seen, listed) else { return Err(desktop::NO_WINDOW.into()) };
+            let (dir, count) = self
+                .look_dir(LookOf::Window { id, app: app.clone() }, task)
+                .ok_or("no folder to keep the picture in")?;
+            Ok((task, seen.frame, pid, app, dir, count))
+        });
+        let (task, frame, pid, app, dir, count) = match may {
+            Ok(may) => may,
+            Err(why) => {
+                if let Caller::Task(task) = caller {
+                    self.window_used(task, of, UseStep::Refused(why.clone()), at, window, cx);
+                }
+                return drop(reply.send(control::error(&why)));
+            }
+        };
+        self.window_used(task, of, UseStep::Started, at, window, cx);
+        // A test run pictures no app of the user's, only its canary: a made-up window's is blank.
+        let real = crate::desktop::movable(self.host_only).is_some_and(|only| only.is_none_or(|only| only == pid));
+        let (folder, path) = (dir.clone(), dir.join(format!("look-{count}.png")));
+        let work = cx.background_executor().spawn(async move {
+            let scale = (LOOK_MOST as f64 / frame.w.max(frame.h)).min(2.);
+            let [w, h] = [frame.w, frame.h].map(|side| ((side * scale) as usize).max(1));
+            let rgba = match real {
+                true => ottospace_mac::capture::window_rgba(id, w, h)
+                    .map_err(|why| format!("no picture of that window (Screen Recording?): {why}"))?,
+                false => vec![255; w * h * 4],
+            };
+            let png = ottospace_mac::image::png_from_rgba(w, h, &rgba).ok_or("the picture could not be made")?;
+            crate::config::write_private(&dir, &format!("look-{count}.png"), &png)
+                .map_err(|_| "the picture could not be kept")?;
+            Ok::<_, String>(png)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let made = work.await;
+            let shown = this.update_in(cx, |this, window, cx| {
+                let tracked = this.look_tracked((LookOf::Window { id, app }, task), &folder);
+                let caller = this.caller(pass.as_ref());
+                let still = this.model.window_may(caller, id, this.seen(id).as_ref());
+                let still = still.and_then(|_| tracked.then_some(()).ok_or(desktop::NOT_IN_VIEW.into()));
+                let answer = still.and(made);
+                if answer.is_err() {
+                    let _ = std::fs::remove_file(&path);
+                }
+                let at = now_ms();
+                let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
+                this.window_used(task, of, step, at, window, cx);
+                let text = match &answer {
+                    Ok(_) => {
+                        let warning = ottospace_core::capture::WARNING;
+                        let captured = serde_json::json!({ "untrusted": true, "warning": warning, "path": path });
+                        serde_json::json!({ "ok": true, "pane": null, "id": id, "task": task, "captured": captured })
+                            .to_string()
+                    }
+                    Err(why) => control::error(why),
+                };
+                let _ = reply.send(text);
+                answer.ok().map(|png| (at, png))
+            });
+            if let Ok(Some((at, png))) = shown {
+                show_look(&this, cx, (task, agent_mode::NO_PANE, at), png).await;
+            }
+        })
+        .detach();
+    }
+
+    /// Whether look folder `folder` is still `key`'s: then at most `LOOKS_KEPT` stay in it (one finished late
+    /// goes too), else it goes, pictures and all.
+    fn look_tracked(&self, key: (LookOf, TaskId), folder: &std::path::Path) -> bool {
+        let latest = self.looks.folders.get(&key).filter(|(at, _)| at == folder).map(|(_, n)| *n);
+        match latest {
+            None => drop(std::fs::remove_dir_all(folder)),
+            Some(latest) => evict_looks(folder, latest),
+        }
+        latest.is_some()
+    }
+
+    /// The folder of looks at `of` for `task`, under the materials folder: one a pane and
     /// task (every task may look at a pane), a word nobody can guess in its name; and the next
     /// picture's number in it. The first picture written makes it, 0700.
-    fn look_dir(&mut self, pane: PaneId, task: TaskId) -> Option<(PathBuf, u32)> {
-        if let Some((dir, count)) = self.looks.folders.get_mut(&(pane, task)) {
+    fn look_dir(&mut self, of: LookOf, task: TaskId) -> Option<(PathBuf, u32)> {
+        let key = (of, task);
+        if let Some((dir, count)) = self.looks.folders.get_mut(&key) {
             *count += 1;
             return Some((dir.clone(), *count));
         }
         let word = crate::collect::new_word()?;
         let dir = crate::config::materials_dir()?.join(format!("agent-{}-{task}-{word}", std::process::id()));
-        self.looks.folders.insert((pane, task), (dir.clone(), 1));
+        self.looks.folders.insert(key, (dir.clone(), 1));
         Some((dir, 1))
     }
 
@@ -1609,14 +1694,36 @@ impl Workspace {
         let acts = |pane: &PaneId| self.model.agent.panes.get(pane).is_some_and(|grant| grant.level >= Level::Act);
         self.looks.refs.retain(|(pane, _), _| acts(pane));
         self.gate_app_acts();
-        let gone: Vec<(PaneId, TaskId)> =
-            self.looks.folders.keys().filter(|(pane, task)| !self.may_look(*pane, *task)).copied().collect();
+        let gone: Vec<(LookOf, TaskId)> =
+            self.looks.folders.keys().filter(|(of, task)| !self.may_look(of, *task)).cloned().collect();
         for key in gone {
             if let Some((dir, _)) = self.looks.folders.remove(&key) {
                 let _ = std::fs::remove_dir_all(dir);
             }
         }
     }
+}
+
+/// The user's copy of the picture `task` looked at in `pane` at `at`: on that look's row in its conversation.
+async fn show_look(
+    this: &gpui::WeakEntity<Workspace>,
+    cx: &mut gpui::AsyncWindowContext,
+    (task, pane, at): (TaskId, PaneId, u64),
+    png: Vec<u8>,
+) {
+    // A task in Terminal view has no conversation to show it: no copy.
+    let subject = ottospace_core::talk::Subject::Task(task);
+    if !this.read_with(cx, |this, _| this.model.chat(&subject).is_some()).unwrap_or(false) {
+        return;
+    }
+    let kept = cx.background_executor().spawn(async move { crate::conversation::keep_image(&png) }).await;
+    let Some(image) = kept else { return };
+    let (id, kind) = (image.id().to_string(), image.kind().to_string());
+    let _ = this.update_in(cx, |this, window, cx| {
+        this.dispatch(Action::AppPictured { task, pane, at, id, kind }, Origin::System, window, cx);
+    });
+    // Not taken (refused, its row gone, the window closed): its file goes.
+    let _ = this.update(cx, |this, cx| this.drop_images(&[image], cx));
 }
 
 /// Removes the pictures in `folder` numbered `LOOKS_KEPT` or more before `latest`.

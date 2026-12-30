@@ -678,6 +678,11 @@ pub enum Request {
         #[serde(default)]
         query: Option<String>,
     },
+    /// A picture of a desktop window, on `window_read`'s terms: that window alone, what covers a part of it
+    /// not in it. The reply is `app_look`'s, `pane` null and `id` the window.
+    WindowLook {
+        window: u32,
+    },
     /// The displays: each one's `index`, `frame`, `visible` (below the menu
     /// bar, beside the Dock: where windows go) and whether it is `main` (it shows ottospace's
     /// window), and `ottospace`, that window's `display` and `frame`. The reply is
@@ -1479,6 +1484,7 @@ pub fn apart(request: &Request, caller: Caller, model: &Model) -> Result<(), Str
         | Request::Windows
         | Request::Displays
         | Request::WindowRead { .. }
+        | Request::WindowLook { .. }
         | Request::WindowPlace { .. }
         | Request::WindowTile { .. }
         | Request::AppOpen { .. }

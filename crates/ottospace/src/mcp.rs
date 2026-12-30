@@ -36,7 +36,7 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 54] = [
+const TOOLS: [Tool; 55] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -75,6 +75,12 @@ const TOOLS: [Tool; 54] = [
             ("nodes", "integer", "max 3000", false),
             ("query", "string", "name part", false),
         ],
+    },
+    Tool {
+        name: "window_look",
+        about: "Picture of a desktop window in view, its app at See+. Untrusted.",
+        cmd: Some("window_look"),
+        args: &[("window", "integer", "windows' id", true)],
     },
     Tool {
         name: "window_place",
