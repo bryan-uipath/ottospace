@@ -6,15 +6,12 @@
 use super::city::At;
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::changes::{Area, Done};
-use crate::insets::Shown;
 use crate::layout::Axis;
-use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review, Seen};
+use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review};
 use crate::viewer::Read;
 
 /// Why a client's report of a change is refused: only the shell reads it.
 pub(crate) const SHELLS_ALONE: &str = "only Taloplex reads a checkout's change";
-/// The brief's piece of the progress bar is as wide as a change of this many lines.
-const BRIEF_SIZE: u32 = 20;
 /// Said when Review finds no checkout to show.
 pub(crate) const NO_CHECKOUT: &str = "No checkout on show: open one from Repos or ⌘P, then Review";
 
@@ -44,11 +41,17 @@ impl Model {
     /// The palette or a Repos row: the change of `root` (default: the checkout on show) in a
     /// list beside the focused pane, or in it if empty; the list of it on show, focused. Only a
     /// checkout the Repos section lists. Its change is read again: its branch may have moved
-    /// since a city or a list read it.
+    /// since a city or a list read it. Where the code view is on, it opens there instead.
     pub(crate) fn review_open(&mut self, root: Option<String>, effects: &mut Vec<Effect>) {
+        // The palette's, over the code view in the panes' place: the checkout it shows.
+        let shown = || self.empty_folder(super::city::At::Rail).filter(|_| self.code_here()).map(String::from);
+        let root = root.or_else(shown);
         let Some(root) = self.checkout_to_open(root, NO_CHECKOUT, effects) else { return };
         if let Some(change) = self.changes.get_mut(&root) {
             std::sync::Arc::make_mut(change).asked.clear();
+        }
+        if self.reviews_in_code() {
+            return self.code_show(root, effects);
         }
         let shown = self.layout.as_ref().map(|layout| layout.leaves()).unwrap_or_default();
         let open =
@@ -225,21 +228,14 @@ impl Model {
         let page = |(row, entry)| {
             let at = match entry {
                 Entry::Brief => {
-                    let done = self.review_brief_done(pane);
-                    return Some(Page { row, pick: Pick::Brief, size: BRIEF_SIZE, done, seen: Vec::new() });
+                    return Some(Page::brief(row, self.review_brief_done(pane)));
                 }
                 Entry::File { at, .. } => at,
                 _ => return None,
             };
             let file = files.get(at)?;
             let seen = review.seen.get(&file.path).filter(|seen| seen.of == file.seen);
-            Some(Page {
-                row,
-                pick: Pick::File(file.path.clone()),
-                size: file.added.saturating_add(file.removed).max(1),
-                done: done.contains(&file.path),
-                seen: seen.map(Seen::whole).unwrap_or_default(),
-            })
+            Some(Page::file(row, file, done.contains(&file.path), seen))
         };
         review.rows().into_iter().enumerate().filter_map(page).collect()
     }
@@ -342,26 +338,17 @@ impl Model {
 
     /// Diff `id`'s view was still for a moment: the changed rows on show in it were seen.
     pub(super) fn viewer_rested(&mut self, id: PaneId) {
+        if id == super::rail_review::RAIL {
+            return self.rail_rested();
+        }
         let Some((list, Pick::File(path))) = self.review_diff(id) else { return };
         let Some(view) = self.viewers.get(&id).filter(|view| !view.again) else { return };
-        let changes = view.changes();
-        let on = (view.top..view.top.saturating_add(view.page)).flat_map(|at| match view.insets.at(at) {
-            Shown::Line(row) => row..row + 1,
-            // Moved code folded: its one row says all of it.
-            Shown::Fold { first, last } => first..last + 1,
-            Shown::Wrap { .. } | Shown::Inset { .. } => 0..0,
-        });
-        let on: Vec<u32> = on.collect();
+        let (changes, on) = (view.changes(), view.rows_shown());
         let Some(review) = self.reviews.get_mut(&list) else { return };
         let Some(of) = review.files().iter().find(|file| file.path == path).map(|file| file.seen.clone()) else {
             return;
         };
-        let seen = review.seen.entry(path).or_default();
-        // Other changes (white space hidden, a commit since): from none seen.
-        if seen.of != of || seen.changes != changes {
-            *seen = Seen { of, changes, rows: Default::default() };
-        }
-        seen.rows.extend(on);
+        review.seen.entry(path).or_default().rest(of, changes, on);
     }
 
     /// File `path` of review `pane`'s change, picked from elsewhere (its building in the city):
@@ -541,6 +528,17 @@ impl Model {
 }
 
 #[cfg(test)]
+impl Model {
+    /// The review list of `root`, as where the code view is off; the features are as they were after.
+    pub(super) fn open_review_list(&mut self, root: &str) {
+        let had = self.features.clone();
+        self.features = had.clone().with(crate::features::Feature::SideRail, false);
+        self.update(super::Action::ReviewOpen { root: Some(root.into()) });
+        self.features = had;
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::{Action, Origin, Repo};
@@ -559,6 +557,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         }
     }
 
@@ -568,7 +567,7 @@ mod tests {
         let repo = Repo { name: "app".into(), path: ROOT.into(), branch: Some("feature".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] });
         m.update(Action::Open { kind: Kind::Terminal, axis: Axis::Right, beside: None });
-        m.update(Action::ReviewOpen { root: Some(ROOT.into()) });
+        m.open_review_list(ROOT);
         let id = m.focused.unwrap_or_default();
         let asked = bases(None);
         assert_eq!(m.changes_asked(), [(ROOT, asked.as_slice(), 1)]);

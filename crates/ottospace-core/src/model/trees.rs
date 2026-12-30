@@ -370,7 +370,9 @@ mod tests {
             moves: true,
             gives: true,
             limits: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
+            raises: None,
         };
         let back = m.update(Action::WorkerSaid { worker: ATLAS, said: hello }.sent_by(Origin::Worker(ATLAS)));
         assert!(back.contains(&Effect::TreesRead { worker: ATLAS, gone: None }), "{back:?}");

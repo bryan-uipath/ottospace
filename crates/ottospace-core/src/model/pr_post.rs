@@ -704,7 +704,7 @@ mod tests {
         let repo =
             crate::repos::Repo { name: "r".into(), path: "/r".into(), branch: Some("fix".into()), worktrees: vec![] };
         m.update(Action::SetRepos { repos: vec![repo] }.sent_by(Origin::System));
-        m.update(Action::ReviewOpen { root: Some("/r".into()) });
+        m.open_review_list("/r");
         let list = m.focused.filter(|id| m.review(*id).is_some()).unwrap();
         m.update(Action::Focus { pane });
         // Opened from Changes beside the list, or a page of it.

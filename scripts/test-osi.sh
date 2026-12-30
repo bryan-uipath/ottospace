@@ -270,6 +270,9 @@ make_compare() {
     printf ']}'
   } >"$f"
 }
+# A renamed repository's API answers 301, which curl -f takes for success: only its flags are checked, no network.
+lookup_flags() { sh -c "$(sed -n '/^lookup() {/,/^}/p' "$osi"); curl() { echo \"\$@\"; }; lookup https://x.test a"; }
+check "a lookup follows redirects, https only" eval "lookup_flags | grep -q -- '^-fsSL --proto =https '"
 make_build "$main_dir" C "$(commit c)"
 make_compare "$(commit b)" "$(commit c)" ahead 2 "First change" "Second change"
 run "$osi" install main

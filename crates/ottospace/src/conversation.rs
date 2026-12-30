@@ -636,7 +636,7 @@ impl Workspace {
         // Its own, for its tool shells' `ottospace ctl` and its MCP server: the user's shells in the
         // task's tab have none.
         let pass = subject.task().map(|_| crate::pass::Live::mint()).transpose()?;
-        let server = pass.as_ref().and_then(crate::talk::mcp_server);
+        let server = pass.as_ref().and_then(|pass| crate::talk::mcp_server(pass, self.model.bug_repo.clone()));
         // The box's images, with the first message of a new session.
         let images = match start {
             Start::New(launch) => self.images_of(&launch.images),
@@ -763,6 +763,7 @@ impl Workspace {
                     effort: launch.effort.clone(),
                     told: told.text,
                     work: moved.map(|m| m.work.clone()),
+                    access: task.access,
                     branch: None,
                     stage: ottospace_core::workers::JobState::Unsent,
                     stopped: false,
@@ -779,6 +780,9 @@ impl Workspace {
         }
         if !left.is_empty() {
             self.workers.jobs.note(&job, &format!("Not sent to the worker: {}.", left.join("; ")));
+        }
+        if let Some(access) = task.access.filter(|_| fresh) {
+            self.workers.jobs.note(&job, &format!("For this task alone, on {name}: {}.", access.label()));
         }
         // Unsent: the worker cannot have it, so Run here is offered. Else it may run there now.
         if !up {
@@ -2233,13 +2237,14 @@ impl Workspace {
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the
-    /// turn's), and whether it sweeps. Null with no turn.
+    /// turn's), whether it sweeps, and its machine's link while it is down (`away`). Null with no turn.
     fn working_snapshot(&self, subject: &Subject, chat: &chat::Chat) -> serde_json::Value {
         let Some(turn) = chat.transcript.turn.as_ref() else { return serde_json::Value::Null };
         let verb = working::waits_on(turn.tool.as_deref())
             .is_none()
             .then(|| working::verb(turn.since, crate::now_ms(), crate::dial::calm()));
-        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject), "tokens": turn.tokens })
+        let away = self.model.away_worker(subject).map(|worker| worker.state_text(crate::now_ms()));
+        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject), "tokens": turn.tokens, "away": away })
     }
 
     /// A working line drawn still: Reduce Motion, or something waits on the user (`working_sweeps`).
@@ -2264,6 +2269,13 @@ impl Workspace {
             _ if ending => ("Stopping…", ""),
             _ if card && chat.deny => ("Why deny it?", "↵ denies with this message · esc back to the request"),
             _ if card => ("", ""),
+            // Its machine away: ↵ still queues for the turn's end, ⌘↵ waits for the link alone.
+            _ if chat.transcript.live && self.model.away_worker(subject).is_some() => {
+                match chat.transcript.turn.is_some() {
+                    true => ("Write the next message", "↵ queues · ⌘↵ goes once its machine reconnects"),
+                    false => ("Message", "its machine is offline"),
+                }
+            }
             // No task keeps a queue: ↵ goes into the turn.
             _ if chat.transcript.turn.is_some() && subject.task().is_none() => {
                 ("Write the next message", "↵ sends into the turn · esc stops")
@@ -2277,6 +2289,8 @@ impl Workspace {
             _ if chat.transcript.preview => ("Add to its task…", "↵ starts it with this, after its task"),
             // Another terminal writes it: nothing is typed here, and the banner above says so.
             _ if chat.transcript.watched && !chat.transcript.live => ("", ""),
+            // As many tasks run as may: its turn comes by priority.
+            _ if self.model.reply_waits(subject) => ("Message", "↵ waits for room · ⌘↵ sends now"),
             // Sending resumes the session.
             _ if !chat.transcript.live && self.model.draft_open(&chat.subject) => ("Resume…", ""),
             _ if !chat.transcript.live => ("The agent ended", "Read-only here"),
@@ -2295,6 +2309,9 @@ impl Workspace {
         // The brief's suggestion (`suggested_reply`): the free reply as ghost text, or choices as chips.
         let suggestion = subject.task().and_then(|id| self.model.suggestion(id));
         match suggestion {
+            Some(summary::Suggestion::Reply(text)) if self.model.reply_waits(subject) => {
+                (text.to_string().into(), "⇥ takes the suggestion · ↵ waits for room · ⌘↵ sends now", true)
+            }
             Some(summary::Suggestion::Reply(text)) => (text.to_string().into(), "⇥ takes the suggestion", true),
             Some(summary::Suggestion::Choices(..)) if hint.is_empty() => {
                 (placeholder.into(), "⌥1–3 take a choice", false)
@@ -2420,6 +2437,8 @@ impl Workspace {
                     // Images pasted for the message being written: how many, never their names.
                     "images": chat.images.len(),
                     "held": chat.held,
+                    // Its queue waits for room (`max_running_tasks`).
+                    "lined": chat.lined,
                     // The user's editor has its draft (⌃G).
                     "editing": self.model.edits(&subject),
                     "deny": chat.deny,

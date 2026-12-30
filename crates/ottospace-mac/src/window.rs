@@ -767,6 +767,30 @@ pub unsafe fn curtain_alpha(ns_view: *mut c_void, alpha: f64, through: bool) {
     }
 }
 
+/// The alpha at which a window over others looks opaque, yet macOS does not call them hidden: under one at
+/// 1, a covered app's web pages stop (tried on macOS 26, 2026-12-30: 0.999 is enough, over all that cover).
+pub const LETS_BEHIND_DRAW: f64 = 0.999;
+
+/// Whether what is under the view's window draws on while it covers it (`LETS_BEHIND_DRAW`).
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn let_behind_draw(ns_view: *mut c_void, on: bool) {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    if let Some(window) = view.window() {
+        window.setAlphaValue(if on { LETS_BEHIND_DRAW } else { 1. });
+    }
+}
+
+/// The view's window's alpha.
+///
+/// # Safety
+/// As `curtain_panel`.
+pub unsafe fn alpha(ns_view: *mut c_void) -> Option<f64> {
+    let view = unsafe { &*(ns_view as *const NSView) };
+    view.window().map(|window| window.alphaValue())
+}
+
 /// The system's Reduce Transparency.
 pub fn reduce_transparency() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceTransparency()

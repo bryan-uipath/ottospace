@@ -181,6 +181,8 @@ pub struct Runs {
     pub note: Option<String>,
     pub routine: Option<String>,
     pub routine_draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_name: Option<String>,
     pub title_generated: bool,
     pub later: Option<Later>,
     /// Its worker and the folder there: a start moved off this Mac, or back, is not the one armed.
@@ -206,6 +208,9 @@ pub struct Runs {
     /// Its permission mode: a start that asks less is not the one armed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
+    /// Its level on its machine, as its file keeps it: one that no longer asks is not the one armed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<crate::workers::Access>,
     /// Its project, where that says the folder it works in (`Model::notes_dir`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -281,6 +286,7 @@ impl Runs {
             note: task.note.clone(),
             routine: task.routine.clone(),
             routine_draft: task.routine_draft,
+            draft_name: task.draft_name.clone(),
             title_generated: task.title_generated,
             later: task.later.clone(),
             machine: task.machine,
@@ -295,6 +301,7 @@ impl Runs {
             call_mode: task.board.as_ref().and_then(|call| call.mode),
             begun: task.board.as_ref().is_some_and(|call| call.phase != crate::call::Phase::Filed),
             permission: task.permission,
+            access: crate::tasks::stricter::kept(task.access),
             project: task.project.clone().filter(|_| task.dir().is_none()),
         }
     }
@@ -397,6 +404,15 @@ mod tests {
         tasks.list[0].permission = Some(crate::agents::Permission::Auto);
         assert!(!armed(&arms, &tasks.list[0]));
         tasks.list[0].permission = None;
+        // Nor one that was to ask on its machine; more than that is not in its file, so a restart changes nothing.
+        tasks.list[0].access = Some(crate::workers::Access::Full);
+        assert!(armed(&arms, &tasks.list[0]));
+        tasks.list[0].access = Some(crate::workers::Access::Ask);
+        assert!(!armed(&arms, &tasks.list[0]));
+        arms.arm(&tasks.list[0], None, 1_000);
+        tasks.list[0].access = None;
+        assert!(!armed(&arms, &tasks.list[0]));
+        arms.arm(&tasks.list[0], None, 1_000);
         // Its time moved: armed for another time, not this one.
         tasks.list[0].later = Some(Later::start_at(9_000, None));
         assert!(!armed(&arms, &tasks.list[0]));

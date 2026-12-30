@@ -1,0 +1,8 @@
+#!/bin/sh
+# Fake `codex` for the worker's tests: `login status` by its config folder's `auth.json`, as the real one's
+# exit; else `ottospace-agents`' fake app server, replaying `$FAKE_FIXTURES/codex`.
+if [ "$1 $2" = "login status" ]; then [ -f "$CODEX_HOME/auth.json" ]; exit; fi
+printf '%s' "$CODEX_HOME" >"$FAKE_DIR/codex_home"
+ls "$CODEX_HOME" >"$FAKE_DIR/codex_holds"
+sh -c env >"$FAKE_DIR/child_env"
+FAKE_FIXTURES="$FAKE_FIXTURES/codex" exec "$AGENTS_FAKES/codex" "$@"

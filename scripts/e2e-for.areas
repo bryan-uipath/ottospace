@@ -126,7 +126,9 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 /src/(.*/)?(projects|shelve|note_front|todo)(\.rs|/)                                             projects_section|a_project_dragged|archived_with_undo|front_matter|a_to_do_is
 /src/(.*/)?routines(\.rs|/)                                                  routines_section|routines_run
 ^crates/ottospace-routines/                                                   routines_section|routines_run|skills_section|apps_section|factories_section
-/src/(.*/)?factories(\.rs|/)                                                 factories_section
+/src/(.*/)?(factories|factory_city|factory_work|factory_floor)(\.rs|/)                       factories_section|a_factorys_file
+/src/(.*/)?config_ts\.rs                                                     config_ts
+^crates/ottospace/assets/config-ts/                                          config_ts
 /src/(.*/)?applets(\.rs|/)                                                   apps_section
 ^crates/ottospace-core/src/model/design\.rs$                                  apps_section
 /assets/applet/                                                              apps_section
@@ -165,6 +167,7 @@ broad: a_test_runs_window_is_the_size_asked_and_no_larger_than_its_screen
 ^crates/ottospace-core/src/model/start_picks\.rs$                           deferred_task|start_failed
 ^crates/ottospace-core/src/model/start_there\.rs$                           filed_for_later|paired_worker
 ^crates/ottospace-core/src/model/trees\.rs$                                 worktree_on_a_machine
+^crates/ottospace-core/src/model/box_name\.rs$                              users_plus_on_routines|agents_sections_plus|^apps_section
 ^crates/ottospace-core/src/model/(box_waits|machine_room)\.rs$                             over_the_most_that_run|no_room_here
 ^crates/ottospace-core/src/handoff\.rs$                                     a_handoff
 ^crates/ottospace-core/src/(dispatch|model/dispatch_rows|model/lookups|model/ask_search|model/question)\.rs$ a_dispatchers_block|the_dispatchers_look|an_ask_is_given|a_look_up_shows|asks_card_is|a_handoff|^a_calls_
