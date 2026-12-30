@@ -1845,7 +1845,7 @@ pub enum Action {
     HostDo {
         ask: crate::hosts::Ask,
     },
-    /// The user's Sign in to Claude… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
+    /// The user's Sign in to Claude…, Codex… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
     HostSignIn {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
@@ -1882,11 +1882,11 @@ pub enum Action {
     HostOffers {
         remotes: Vec<crate::clone::Remote>,
     },
-    /// Whether Claude, and its `gh`, are signed in there; `None`: it could not be asked. The shell's alone.
+    /// Whether each runner, and its `gh`, are signed in there; a runner `None`: not installed; not in it, or no `gh`: not said. The shell's alone.
     HostSigned {
         host: crate::hosts::HostId,
         ask: u64,
-        claude: Option<bool>,
+        runners: std::collections::BTreeMap<RunnerId, Option<bool>>,
         github: Option<crate::hosts::Gh>,
     },
     /// Machine `host`'s variables opened, or changed. The user's alone.
@@ -6373,7 +6373,7 @@ pub enum Effect {
     HostConnect {
         host: crate::hosts::Host,
     },
-    /// The user's Sign in to Claude… or GitHub…: `pane`'s terminal runs the worker's `login claude`, or
+    /// The user's Sign in to Claude…, Codex… or GitHub…: `pane`'s terminal runs the worker's `login`, or
     /// `gh auth login`, there, not a shell. In one step with the pane's `Opened`, as `EditFile`.
     HostSignIn {
         pane: PaneId,
@@ -21569,7 +21569,7 @@ mod tests {
             Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
-            Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
+            Action::HostSigned { host: host.clone(), ask: 1, runners: Default::default(), github: None },
             Action::HostSignCode { pane: 1, code: Some(text()) },
             Action::HostSignHelp { copy: true },
             Action::HostVars { host: host.clone(), does: crate::hosts::VarsDo::Remove(text()) },

@@ -1178,7 +1178,7 @@ impl Workspace {
         for news in self.workers.hosts.news() {
             let action = match news {
                 hosts::News::Listed(provider, by, result) => Action::HostsSaid { provider, by, result },
-                hosts::News::Signed(host, ask, claude, github) => Action::HostSigned { host, ask, claude, github },
+                hosts::News::Signed(host, ask, runners, github) => Action::HostSigned { host, ask, runners, github },
                 hosts::News::Cloned(host, result) => Action::HostCloned { host, result },
                 hosts::News::CloneSaid(host, remote, line) => Action::HostCloneSaid { host, remote, line },
                 hosts::News::Vars(ask, result) => Action::HostVarsSaid { ask, result: Some(result) },
@@ -1554,9 +1554,10 @@ impl Workspace {
         let h = &self.model.hosts;
         let row = |a: &Host| {
             let worker = self.model.host_worker(&a.id).map(|w| w.name.clone());
-            let signed = h.signed.get(&a.id).copied().unwrap_or_default();
+            let signed = h.signed.get(&a.id).cloned().unwrap_or_default();
             let github = signed.github.filter(|gh| *gh != Gh::Absent).map(|gh| gh == Gh::In);
-            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed.claude, "github": github })
+            serde_json::json!({ "name": a.name, "ready": a.ready, "worker": worker, "signed_in": signed.runners.get(&RunnerId::Claude),
+                "codex": signed.runners.get(&RunnerId::Codex), "github": github })
         };
         let provider = |(key, provider): (&String, &Provider)| {
             let of = h.of.get(key).cloned().unwrap_or_default();

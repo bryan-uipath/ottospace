@@ -42383,6 +42383,15 @@ status) [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{"loggedIn": true}' || echo '{"l
 esac
 "#,
     );
+    // The same for Codex, by its own words.
+    script(
+        "bin/codex",
+        r#"case "$*" in
+"login --device-auth") echo "Open the link, then press return"; read -r _; touch "$CODEX_HOME/auth.json" ;;
+"login status") [ -f "$CODEX_HOME/auth.json" ] ;;
+esac
+"#,
+    );
     // Signed in once `auth login` was given ↵; `missing/…` is not on GitHub.
     script(
         "bin/gh",
@@ -42440,7 +42449,10 @@ echo $! > "$D/run"
         Some(o.drawn()["machines"]["hosts"]["providers"][1]["list"].clone())
             .filter(|h| h.as_array().is_some_and(|h| h.len() == 2))
     });
-    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null, "github": null}));
+    assert_eq!(
+        listed[0],
+        json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null, "codex": null, "github": null})
+    );
     assert_eq!(otto.control_opt("host-ask:1"), None, "not running: no Connect");
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.click(at(otto.control("host-connect:0"), 0.5, 0.5), 1);
@@ -42483,8 +42495,10 @@ echo $! > "$D/run"
         otto.mouse("move", p);
         otto.user_click(p);
     };
-    // Claude's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
-    for is in ["signed_in", "github"] {
+    assert_eq!(row(&otto)["codex"], false);
+    assert!(otto.control_opt("host-sign-in-too:0").is_some(), "Codex's own beside it");
+    // Claude's, then Codex's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
+    for is in ["signed_in", "codex", "github"] {
         press("host-sign-in:0");
         // The user's alone: its words are in no client's state, nor is a code it says.
         let pane = otto.wait_for("the sign-in", |o| {
@@ -42674,7 +42688,7 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-access-auto:0"), 0.5, 0.5));
     otto.wait_for("auto", |o| {
         let listed = o.call(json!({"cmd": "machines"}))["machines"][1].clone();
-        (listed["access"] == json!({"claude": "auto"}) && listed["full_access"].is_null()).then_some(())
+        (listed["access"] == json!({"claude": "auto", "codex": "ask"}) && listed["full_access"].is_null()).then_some(())
     });
     otto.wait_for("its link back once more", online);
     machines();
@@ -42694,7 +42708,7 @@ echo $! > "$D/run"
     assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");
     // Removed: told over its link.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:8"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:9"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| (o.drawn()["machines"]["listening"] == false).then_some(()));
     otto.wait_for("the worker told", |_| {
@@ -42718,9 +42732,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: Open desktop, Open terminal, Open editor, Add repo…, Variables…, Set up again…, Claude's access…, Remove…, then Delete….
+    // Its menu: Open desktop, Open terminal, Open editor, Add repo…, Variables…, Set up again…, Claude's and Codex's access…, Remove…, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:9"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:10"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));
