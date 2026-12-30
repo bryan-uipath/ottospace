@@ -750,6 +750,10 @@ impl Workspace {
                 self.done(id, window, cx);
                 return true;
             }
+            ("talk", "talk-priority", _) if let Some(id) = place => {
+                self.open_row_menu(MenuOf::HeadPriority(id), false, window, cx);
+                return true;
+            }
             ("talk", "talk-more", _) if let Some(id) = place => {
                 self.open_row_menu(MenuOf::Task(id), false, window, cx);
                 return true;

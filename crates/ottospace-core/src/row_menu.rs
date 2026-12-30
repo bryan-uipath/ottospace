@@ -203,6 +203,11 @@ pub enum Item {
 /// A task row's priorities offered: `P1` to `P5`, and its own past them (`p9` when filed).
 pub(crate) const PRIORITIES: std::ops::RangeInclusive<u8> = 1..=5;
 
+/// The levels a task's menu offers: `PRIORITIES`, and its own past them (`p9` when filed).
+fn priority_items(own: u8) -> impl Iterator<Item = Item> {
+    PRIORITIES.chain((own > *PRIORITIES.end()).then_some(own)).map(Item::Priority)
+}
+
 /// How long Snooze's menu snoozes a task.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum For {
@@ -487,6 +492,8 @@ pub enum MenuOf {
     Task(crate::tasks::TaskId),
     /// That menu's Set project.
     HeadProject(crate::tasks::TaskId),
+    /// That header's `P3 ▾`: the task's priorities alone.
+    HeadPriority(crate::tasks::TaskId),
     /// A project's priorities, chosen from its row's Priority…, by its path.
     ProjectPriority(String),
     /// The status bar's ☕.
@@ -629,8 +636,7 @@ impl Model {
             MenuOf::Row(ListRow::Applet(id)) if self.applets.owns(id) => &[Item::Discuss, Item::DeleteApplet],
             MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => &[Item::Discuss],
             MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if let Some(task) = self.tasks.get(*id) => {
-                let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
-                let levels = PRIORITIES.chain(own).map(Item::Priority);
+                let levels = priority_items(task.priority);
                 let project = (!self.project_picks().is_empty()).then_some(Item::SetProject);
                 return (self.waits_to_start(*id).then_some(Item::StartNow).into_iter())
                     .chain(self.starters(*id).into_iter().map(|w| Item::StartOn(w.id)))
@@ -646,6 +652,9 @@ impl Model {
                     .chain(matches!(of, MenuOf::Task(_)).then(|| self.stage_talk(*id)).flatten())
                     .collect();
             }
+            MenuOf::HeadPriority(id) if let Some(task) = self.tasks.get(*id) => {
+                return priority_items(task.priority).collect();
+            }
             // None first, then each.
             MenuOf::TaskProject(_) | MenuOf::HeadProject(_) => {
                 let picks = self.project_picks();
@@ -654,7 +663,7 @@ impl Model {
                 return (0..=u16::MAX).zip(rows).map(|(at, key)| Item::Project(at, key)).collect();
             }
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
-            MenuOf::Row(_) | MenuOf::Task(_) => &[],
+            MenuOf::Row(_) | MenuOf::Task(_) | MenuOf::HeadPriority(_) => &[],
             // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],
@@ -1017,7 +1026,7 @@ impl Model {
         let there = match of {
             MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => self.task_listed(*id),
             MenuOf::Row(row) => self.list_rows().contains(row),
-            MenuOf::Task(id) | MenuOf::HeadProject(id) => {
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
                 self.talk.as_ref().is_some_and(|talk| talk.open && self.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => {
@@ -1172,9 +1181,10 @@ impl Model {
     /// The task a menu is of: its row's, or its conversation's.
     fn menu_task(row: &MenuOf) -> Option<crate::tasks::TaskId> {
         match row {
-            MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) | MenuOf::Model(crate::talk::Subject::Task(id)) => {
-                Some(*id)
-            }
+            MenuOf::Row(ListRow::Task(id))
+            | MenuOf::Task(id)
+            | MenuOf::HeadPriority(id)
+            | MenuOf::Model(crate::talk::Subject::Task(id)) => Some(*id),
             _ => None,
         }
     }
@@ -1399,6 +1409,7 @@ impl Model {
                 MenuOf::Row(ListRow::Task(_)) | MenuOf::Task(_),
                 Item::Priority(_) | Item::StartNow | Item::StartOn(_),
             )
+            | (MenuOf::HeadPriority(_), Item::Priority(_))
             | (MenuOf::TaskProject(_) | MenuOf::HeadProject(_), Item::Project(..))
             | (MenuOf::Start(..), Item::Start(..)) => {
                 return Some(Action::RowMenuClose);
@@ -1476,10 +1487,11 @@ impl Model {
         {
             return Self::menu_task(row).into_iter().for_each(|id| self.new_brief(id, effects));
         }
-        if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
+        if let Some(RowMenu { row, selected, items, .. }) = &menu
+            && let Some(id) = Self::menu_task(row)
             && let Some(Item::Priority(level)) = index.or(*selected).and_then(|at| items.get(at))
         {
-            return self.tasks.set_priority(*id, *level);
+            return self.tasks.set_priority(id, *level);
         }
         if let Some(RowMenu { row: MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id), selected, items, .. }) = &menu
             && let Some(Item::StartNow) = index.or(*selected).and_then(|at| items.get(at))
@@ -1960,6 +1972,25 @@ mod tests {
         m.update(open(ListRow::Task(1).into(), false));
         let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
         assert_eq!(items.last().map(|item| m.menu_label(*item)).as_deref(), Some("✓ P9"));
+    }
+
+    /// The header's `P3 ▾`: the levels alone, only while its conversation shows.
+    #[test]
+    fn a_conversations_header_sets_its_priority() {
+        let mut m = Model::default();
+        let (assign, state) = (crate::tasks::Assign::default(), crate::tasks::State::Triaged);
+        m.update(Action::TaskAdd { title: "Fix login".into(), priority: 3, state, tab: None, assign });
+        let head = || Action::RowMenu { row: MenuOf::HeadPriority(1), dots: None, keys: false };
+        m.update(head());
+        assert!(m.row_menu().is_none(), "no header shows");
+        m.update(Action::TaskTalk { id: 1 });
+        m.update(head());
+        let items = m.row_menu().map(|(_, items)| items.to_vec()).unwrap_or_default();
+        let labels: Vec<String> = items.iter().map(|item| m.menu_label(*item)).collect();
+        assert_eq!(labels, ["P1 · urgent", "P2", "✓ P3 · default", "P4", "P5"]);
+        m.update(Action::RowMenuChoose { index: Some(0) });
+        assert!(m.row_menu().is_none());
+        assert_eq!(m.tasks.get(1).map(|task| task.priority), Some(1));
     }
 
     /// Set project…: offered once there is a project; its menu checks the task's own.
