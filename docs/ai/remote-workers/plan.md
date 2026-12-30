@@ -72,6 +72,8 @@ deferred. Chosen: Noise over TCP, any carrier.
   is `Rejected{stale}`. `Send`'s `op` is applied once.
 - **Reconnect:** a per-job event ring with `seq`; pending approvals resent; a gap too old gets
   `Snapshot`.
+- **Silence:** the main drops a link it has read no byte from for 40 s (`Vitals` come every 5 s), lost since
+  the last.
 - **Leases:** `Renew` keeps a job; disconnected past `offline_limit` it is interrupted, then
   killed. A waiting approval is never answered by time.
 - **Stop** ends the job's tree: a Job Object on Windows. macOS and Linux: every process

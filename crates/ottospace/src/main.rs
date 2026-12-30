@@ -181,6 +181,7 @@ mod program_edit;
 mod progress;
 mod projects;
 mod prs;
+mod prs_watch;
 mod recolour;
 mod record;
 mod remote;
@@ -1679,6 +1680,7 @@ struct Workspace {
     /// Review lists' changes, read off the main thread; each one's list scroll and the row it last showed.
     review_reader: review_pane::Reader,
     stack_fetcher: stack_fetch::Fetcher,
+    prs_watcher: prs_watch::Watcher,
     review_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
     review_shown: RefCell<HashMap<PaneId, usize>>,
     city_drawn: city::Shared,
@@ -2126,6 +2128,7 @@ impl Workspace {
                     this.take_explorer_reads(window, cx);
                     this.take_review_reads(window, cx);
                     this.take_stacks(window, cx);
+                    this.tick_prs_watch(window, cx);
                     this.store_layout(false);
                     this.store_key_use(false);
                     if ticks.every(15, 0) {
@@ -2662,6 +2665,7 @@ impl Workspace {
             explorer_shown: RefCell::default(),
             review_reader: review_pane::Reader::new(),
             stack_fetcher: stack_fetch::Fetcher::new(),
+            prs_watcher: prs_watch::Watcher::new(),
             review_scroll: RefCell::default(),
             review_shown: RefCell::default(),
             city_drawn: city::Shared::default(),
@@ -9855,6 +9859,10 @@ impl Workspace {
             match result {
                 // The user's ↻ failed, or is on its way after this one: said then, and what was known stays.
                 Err(_) if self.model.repo_refreshing(&repo) => {}
+                // On show: its line says when GitHub does not answer.
+                Err(why) if self.prs_watching(&repo) => {
+                    self.pr_note = (setting == ottospace_core::prs::Setting::On).then_some(why);
+                }
                 Ok((prs, branches)) => {
                     self.pr_note = None;
                     self.dispatch(Action::SetPrs { repo, prs, branches }, Origin::System, window, cx);

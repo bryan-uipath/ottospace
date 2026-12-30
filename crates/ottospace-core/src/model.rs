@@ -2925,6 +2925,11 @@ pub enum Action {
         repo: String,
         why: Option<&'static str>,
     },
+    /// GitHub's small answer for `Model::prs_watched`'s of `repo`, or why there is none. The shell's alone.
+    PrsWatched {
+        repo: String,
+        came: Result<crate::prs::Heads, &'static str>,
+    },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
     DiffCommentQuote {
@@ -5449,6 +5454,7 @@ impl Action {
             | Action::StackUpdateWhy { .. }
             | Action::PrsRefresh { .. }
             | Action::PrsRefreshed { .. }
+            | Action::PrsWatched { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
@@ -5788,6 +5794,7 @@ impl Action {
             | Action::StackUpdateWhy { .. }
             | Action::PrsRefresh { .. }
             | Action::PrsRefreshed { .. }
+            | Action::PrsWatched { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
@@ -7664,6 +7671,7 @@ pub mod spaces;
 pub mod stack;
 pub mod stack_fetch;
 pub mod stack_update;
+pub mod stack_watch;
 pub mod stacks;
 pub mod start_picks;
 mod start_there;
@@ -8610,9 +8618,12 @@ pub struct Model {
     /// Those whose last Update moved nothing: to which commit, and why.
     #[serde(skip)]
     pub(crate) owns_failed: std::collections::BTreeMap<String, stack_update::Failure>,
-    /// The repositories the user's ↻ is reading again.
+    /// The repositories being read again, and whether the user's ↻ asked.
     #[serde(skip)]
-    pub(crate) prs_refreshing: std::collections::BTreeSet<String>,
+    pub(crate) prs_refreshing: std::collections::BTreeMap<String, bool>,
+    /// How each one's small reads go.
+    #[serde(skip)]
+    pub(crate) prs_watch: std::collections::BTreeMap<String, stack_watch::Watch>,
     /// Those whose last ↻ failed, and why, till they are read.
     #[serde(skip)]
     pub(crate) prs_unread: std::collections::BTreeMap<String, &'static str>,
@@ -9116,6 +9127,7 @@ impl Default for Model {
             owns_updating: Default::default(),
             owns_failed: Default::default(),
             prs_refreshing: Default::default(),
+            prs_watch: Default::default(),
             prs_unread: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
@@ -10057,6 +10069,7 @@ impl Model {
             Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
             }
+            Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
             Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
             Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
@@ -11595,7 +11608,8 @@ impl Model {
                 self.prs.retain(|(of, ..)| *of != repo);
                 self.prs_unread.remove(&repo);
                 if !branches.is_empty() {
-                    self.prs.push((repo, prs, branches));
+                    self.prs.push((repo.clone(), prs, branches));
+                    self.prs_watch_known(&repo);
                 }
                 self.link_read_prs();
             }
@@ -13702,6 +13716,7 @@ impl Model {
             Action::StackUpdateWhy { root } => self.own_words_fold(&root),
             Action::PrsRefresh { root } => self.prs_refresh(&root, effects),
             Action::PrsRefreshed { repo, why } => self.prs_refreshed(&repo, why, effects),
+            Action::PrsWatched { repo, came } => self.prs_watch(repo, came, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -20678,6 +20693,7 @@ mod tests {
         Action::StackUpdateWhy { .. },
         Action::PrsRefresh { .. },
         Action::PrsRefreshed { .. },
+        Action::PrsWatched { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
         Action::SetPrThreads { .. },
@@ -21512,6 +21528,7 @@ mod tests {
             Action::StackUpdateWhy { root: text() },
             Action::PrsRefresh { root: text() },
             Action::PrsRefreshed { repo: text(), why: None },
+            Action::PrsWatched { repo: text(), came: Err("gh did not answer") },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -23304,6 +23321,7 @@ mod tests {
                     Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
+                    Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
                     Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
@@ -35058,6 +35076,7 @@ mod tests {
                     Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
+                    Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
                     Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
