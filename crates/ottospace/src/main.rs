@@ -9828,7 +9828,11 @@ impl Workspace {
                 .then(|| Action::PrsRefreshed { repo: repo.clone(), why: result.as_ref().err().copied().or(unread) });
             match result {
                 // The user's ↻ failed, or is on its way after this one: said then, and what was known stays.
-                Err(_) if self.model.repo_refreshing(&repo) || self.prs_watching(&repo) => {}
+                Err(_) if self.model.repo_refreshing(&repo) => {}
+                // On show: its line says when GitHub does not answer.
+                Err(why) if self.prs_watching(&repo) => {
+                    self.pr_note = (setting == ottospace_core::prs::Setting::On).then_some(why);
+                }
                 Ok((prs, branches)) => {
                     self.pr_note = None;
                     self.dispatch(Action::SetPrs { repo, prs, branches }, Origin::System, window, cx);

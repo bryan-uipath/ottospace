@@ -3289,8 +3289,8 @@ const MAKERS: &[Make] = &[
         // One asked for, or one of a commit no longer its pull request's.
         let asks = g.m.own_asks(true);
         let (root, oid) = asks.into_iter().next().unwrap_or_else(|| (g.name(DIRS), "9".repeat(40)));
-        let hows = [Own::Has, Own::Newer, Own::Uncommitted, Own::Programs, Own::Parted { here: 1, there: 2 }];
-        Action::OwnSeen { root, oid, how: hows[g.rng.below(5) as usize] }
+        let hows = [Own::Has, Own::Had, Own::Newer, Own::Uncommitted, Own::Programs, Own::Parted { here: 1, there: 2 }];
+        Action::OwnSeen { root, oid, how: hows[g.rng.below(6) as usize] }
     },
     |g| Action::StackUpdated {
         root: g.name(DIRS),
@@ -3303,9 +3303,12 @@ const MAKERS: &[Make] = &[
     |g| {
         // Closed, or pushed to.
         let at = g.rng.coin().then(|| ("7".repeat(40), "main".to_string()));
-        let (repo, numbers) = g.m.prs_watched().pop().unwrap_or_else(|| (g.repo_path(), vec![7]));
+        let (repo, numbers) = match g.m.prs_watched().pop() {
+            Some(of) => (of.repo, of.numbers),
+            None => (g.repo_path(), vec![7]),
+        };
         let heads = numbers.into_iter().map(|n| (n, at.clone())).collect();
-        Action::PrsWatched { repo, heads: g.rng.coin().then_some(heads) }
+        Action::PrsWatched { repo, came: if g.rng.coin() { Ok(heads) } else { Err("gh did not answer") } }
     },
     |g| {
         use crate::changes::{Area, Local};

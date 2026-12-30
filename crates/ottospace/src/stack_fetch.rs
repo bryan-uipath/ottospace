@@ -287,8 +287,11 @@ fn own(top: &Path, oid: &str) -> Option<(own::Own, u32)> {
             let said = crate::child::run(log, READ_TIME, MOST).ok()?;
             Some(said.out.lines().any(|at| at == oid))
         };
-        if theirs == 0 || was() == Some(true) {
+        if theirs == 0 {
             return Some((own::Own::Has, 0));
+        }
+        if was() == Some(true) {
+            return Some((own::Own::Had, 0));
         }
         if mine > 0 {
             return Some((own::Own::Parted { here: mine, there: theirs }, 0));
@@ -358,7 +361,7 @@ fn forward(top: &Path, branch: &str, oid: &str, head: &str, words: &mut String) 
         return Err(Why::Away);
     }
     let came = match own(top, oid).ok_or(Why::Git)? {
-        (own::Own::Has, _) => return Ok(0),
+        (own::Own::Has | own::Own::Had, _) => return Ok(0),
         (own::Own::Parted { .. }, _) => return Err(Why::Parted),
         (own::Own::Uncommitted, _) => return Err(Why::Uncommitted),
         (own::Own::Programs, _) => return Err(Why::Programs),
@@ -602,10 +605,10 @@ mod tests {
 
         // Dropped or amended here since it was pushed: nothing new there. Pushed to there as well: parted.
         git(&near, &["reset", "-q", "--hard", "HEAD~1"]);
-        assert_eq!(how(&new), Some(Own::Has));
+        assert_eq!(how(&new), Some(Own::Had));
         git(&near, &["reset", "-q", "--hard", &new]);
         git(&near, &["commit", "-q", "--amend", "-m", "mine"]);
-        assert_eq!(how(&new), Some(Own::Has));
+        assert_eq!(how(&new), Some(Own::Had));
         let more = commit(&far, "d", "1");
         assert_eq!(how(&more), Some(Own::Newer), "not here: not known yet");
         let mine = git(&near, &["rev-parse", "HEAD"]);

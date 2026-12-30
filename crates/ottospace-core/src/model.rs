@@ -2918,10 +2918,10 @@ pub enum Action {
         repo: String,
         why: Option<&'static str>,
     },
-    /// GitHub's small answer for `Model::prs_watched`'s of `repo`; none: it gave none. The shell's alone.
+    /// GitHub's small answer for `Model::prs_watched`'s of `repo`, or why there is none. The shell's alone.
     PrsWatched {
         repo: String,
-        heads: Option<crate::prs::Heads>,
+        came: Result<crate::prs::Heads, &'static str>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
@@ -10057,7 +10057,8 @@ impl Model {
             Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
             }
-            Action::PrsRefreshed { .. } | Action::PrsWatched { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
+            Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
+            Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
             Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
             }
@@ -13700,7 +13701,7 @@ impl Model {
             Action::StackUpdateWhy { root } => self.own_words_fold(&root),
             Action::PrsRefresh { root } => self.prs_refresh(&root, effects),
             Action::PrsRefreshed { repo, why } => self.prs_refreshed(&repo, why, effects),
-            Action::PrsWatched { repo, heads } => self.prs_watch(repo, heads, effects),
+            Action::PrsWatched { repo, came } => self.prs_watch(repo, came, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -21509,7 +21510,7 @@ mod tests {
             Action::StackUpdateWhy { root: text() },
             Action::PrsRefresh { root: text() },
             Action::PrsRefreshed { repo: text(), why: None },
-            Action::PrsWatched { repo: text(), heads: None },
+            Action::PrsWatched { repo: text(), came: Err("gh did not answer") },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -23300,7 +23301,8 @@ mod tests {
                     Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
-                    Action::PrsRefreshed { .. } | Action::PrsWatched { .. } if origin == Origin::Socket => {
+                    Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
+            Action::PrsRefreshed { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
@@ -35054,7 +35056,8 @@ mod tests {
                     Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
-                    Action::PrsRefreshed { .. } | Action::PrsWatched { .. } if origin == Origin::Socket => {
+                    Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
+            Action::PrsRefreshed { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {

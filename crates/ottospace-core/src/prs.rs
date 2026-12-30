@@ -283,7 +283,7 @@ impl Pr {
     }
 
     /// `owner/name` of the repository it is in: `https://github.com/org/app/pull/7` → `org/app`.
-    pub(crate) fn base_slug(&self) -> Option<String> {
+    pub fn base_slug(&self) -> Option<String> {
         slug(self.link()?.rsplitn(3, '/').nth(2)?)
     }
 }
@@ -331,11 +331,8 @@ pub fn parse(text: &str) -> Result<Vec<Pr>, String> {
     Ok(prs)
 }
 
-/// Pull requests as a small read has them: each open one's commit and base; none: closed, or not there.
+/// Pull requests as a small read has them: each open one's commit and base; none: closed.
 pub type Heads = Vec<(u32, Option<(String, String)>)>;
-
-/// The most of one repository asked for in a small read.
-pub const MOST_WATCHED: usize = 50;
 
 /// The query of `numbers`' commits and bases, for `gh api graphql`: numbers alone go in it.
 pub fn heads_query(numbers: &[u32]) -> String {
@@ -346,25 +343,12 @@ pub fn heads_query(numbers: &[u32]) -> String {
 
 /// Its answer; none: it does not read, or lacks one.
 pub fn heads(text: &str, numbers: &[u32]) -> Option<Heads> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct One {
-        state: String,
-        head_ref_oid: String,
-        base_ref_name: String,
-    }
-    #[derive(Deserialize)]
-    struct Repository {
-        repository: std::collections::HashMap<String, One>,
-    }
-    #[derive(Deserialize)]
-    struct Said {
-        data: Repository,
-    }
-    let mut said: Said = serde_json::from_str(text).ok()?;
+    let said: serde_json::Value = serde_json::from_str(text).ok()?;
     let one = |n: &u32| {
-        let pr = said.data.repository.remove(&format!("p{n}"))?;
-        Some((*n, (pr.state == "OPEN").then_some((pr.head_ref_oid, pr.base_ref_name))))
+        let pr = &said["data"]["repository"][format!("p{n}")];
+        let text = |key: &str| pr[key].as_str().map(String::from);
+        let at = (text("headRefOid")?, text("baseRefName")?);
+        Some((*n, (pr["state"].as_str()? == "OPEN").then_some(at)))
     };
     numbers.iter().map(one).collect()
 }

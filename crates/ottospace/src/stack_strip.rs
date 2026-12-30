@@ -40,6 +40,18 @@ fn chip_wide(chip: &Chip) -> f32 {
     (letters as f32 * LETTER + 14.).min(NAME) + SEP
 }
 
+/// Under the strip: that it is up to date, being checked, or could not be.
+fn fresh_row(fresh: Fresh) -> gpui::Div {
+    let (colour, said, under) = match fresh {
+        Fresh::Current => (theme::DONE, "✓ Up to date with GitHub", ""),
+        Fresh::NothingNewer => (theme::MUTED, "Nothing newer on GitHub", ""),
+        Fresh::Checking => (theme::MUTED, "Checking GitHub…", ""),
+        Fresh::Comparing => (theme::MUTED, "Comparing your checkout…", ""),
+        Fresh::Unread(why) => (theme::WARNING, "GitHub could not be checked", why),
+    };
+    note(div().text_color(rgb(colour)).child(said), under)
+}
+
 /// A line under a strip and, muted under it, what it means or what to do.
 fn note(head: gpui::Div, under: &str) -> gpui::Div {
     let under = (!under.is_empty()).then(|| div().child(under.to_string()));
@@ -110,7 +122,7 @@ impl Workspace {
         let (chips, bits, apart) = self.stack_bits(root, at);
         let gone = self.model.change_pick(root).is_some_and(|pick| pick.gone);
         let others = self.model.strip_others(root).len();
-        let update = self.own_row(root, control(at, "update"), cx).or_else(|| self.fresh_row(root));
+        let update = self.own_row(root, control(at, "update"), cx);
         if chips.is_empty() && !gone && others == 0 && update.is_none() {
             return None;
         }
@@ -206,6 +218,9 @@ impl Workspace {
         let whole = (!chips.is_empty()).then(|| self.whole_turn(root, at, cx));
         let behind = self.behind_row(root);
         let fetch = self.fetch_row(root, control(at, "fetch"), cx);
+        // That GitHub does not answer, beside what was newer too.
+        let fresh = self.stack_fresh(root).filter(|fresh| update.is_none() || matches!(fresh, Fresh::Unread(_)));
+        let fresh = fresh.map(fresh_row);
         let strip = div().relative().flex_none().w_full().px_2().py_1();
         let strip = strip.border_b_1().border_color(rgb(theme::BORDER)).text_xs().text_color(rgb(theme::MUTED));
         // Its width as laid out: another, and what fits is told again.
@@ -237,6 +252,7 @@ impl Workspace {
                 .children(gone)
                 .children(behind)
                 .children(update)
+                .children(fresh)
                 .children(fetch)
                 .children(self.rail_stack_menu(at, cx)),
         )
@@ -304,18 +320,6 @@ impl Workspace {
         let said: Vec<String> = behind.iter().map(|(over, under)| format!("#{over} is behind #{under}")).collect();
         let head = div().text_color(rgb(theme::WARNING)).child(said.join(", "));
         (!behind.is_empty()).then(|| note(head, "Lines with no number are in no pull request"))
-    }
-
-    /// Under the strip while nothing newer is known: that it is up to date, or being checked.
-    fn fresh_row(&self, root: &str) -> Option<gpui::Div> {
-        let (colour, said) = match self.model.stack_fresh(root)? {
-            Fresh::Current => (theme::DONE, "✓ Up to date with GitHub"),
-            Fresh::Checking => (theme::MUTED, "Checking GitHub…"),
-            Fresh::Unread(why) => {
-                return Some(note(div().text_color(rgb(theme::WARNING)).child("GitHub could not be checked"), why));
-            }
-        };
-        Some(note(div().text_color(rgb(colour)).child(said), ""))
     }
 
     /// Under the strip of a checkout behind its own pull request: so it says, and Update or what is in its way under it.
@@ -504,9 +508,11 @@ impl Workspace {
                 Update::Parted { .. } => "parted",
             }),
             "update_button": bounds("update"),
-            "fresh": self.model.stack_fresh(root).map(|fresh| match fresh {
+            "fresh": self.stack_fresh(root).map(|fresh| match fresh {
                 Fresh::Current => "current",
                 Fresh::Checking => "checking",
+                Fresh::Comparing => "comparing",
+                Fresh::NothingNewer => "nothing_newer",
                 Fresh::Unread(_) => "unread",
             }),
             // Whether git's words are open; null: it said none.

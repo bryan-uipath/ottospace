@@ -244,11 +244,13 @@ impl Model {
 
     /// It ended. Failed, what was known stays on show.
     pub(super) fn prs_refreshed(&mut self, repo: &str, why: Option<&'static str>, effects: &mut Vec<Effect>) {
-        if let (Some(users), Some(why)) = (self.prs_refreshing.remove(repo), why) {
-            self.prs_unread.insert(repo.to_string(), why);
-            if users {
+        match (self.prs_refreshing.remove(repo), why) {
+            (Some(true), Some(why)) => {
+                self.prs_unread.insert(repo.to_string(), why);
                 effects.push(Effect::Failed { text: format!("Checking GitHub failed: {why}") });
             }
+            (Some(false), why) => self.prs_watch_read(repo, why),
+            _ => {}
         }
     }
 

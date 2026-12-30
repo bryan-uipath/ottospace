@@ -17,7 +17,7 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(90);
 /// Why there is no gh to run: none found, or (a test run) no `OTTOSPACE_GH`.
 pub const NO_GH: &str = "gh is not installed";
 /// How long a missing or logged-out gh is believed before it is looked for again.
-const RECHECK: Duration = Duration::from_secs(5 * 60);
+pub const RECHECK: Duration = Duration::from_secs(5 * 60);
 
 /// One repository to read: its path, and each checkout's folder and branch.
 struct Job {
@@ -25,7 +25,7 @@ struct Job {
     checkouts: Vec<(String, String)>,
     /// Each pull request's files and who opened it too (its city shows them).
     files: bool,
-    /// The user asked (↻).
+    /// Asked for now: the user's ↻, or one on show moved (`Effect::PrsRefresh`).
     pressed: bool,
 }
 
@@ -35,7 +35,7 @@ pub struct Read {
     pub result: Result<(Vec<Pr>, Vec<Branch>), &'static str>,
     /// Their files came too.
     filed: bool,
-    /// The answer to the user's ↻ (`Reader::refresh`).
+    /// The answer to `Reader::refresh`.
     pub pressed: bool,
     /// The checks of a checkout's own pull request did not come: those shown are from before.
     pub unchecked: bool,
@@ -139,7 +139,7 @@ impl Reader {
         }
     }
 
-    /// Reads `repo` now, however lately it was (the user's ↻); `files`: its own city is on show. False: it cannot be,
+    /// Reads `repo` now, however lately it was (the user's ↻, or one on show moved); `files`: its own city is on show. False: it cannot be,
     /// and no answer comes.
     pub fn refresh(&mut self, repo: String, checkouts: Vec<(String, String)>, files: bool, now: u64) -> bool {
         self.send(Job { repo, checkouts, files, pressed: true }, now)
