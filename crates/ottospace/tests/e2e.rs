@@ -41443,7 +41443,9 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     let port = server.local_addr().unwrap().port();
-    let page = r##"<!doctype html><title>Made up</title><h1 id=n></h1><script type=module>
+    let page = r##"<!doctype html><title>Made up</title><style>:where(button) { border-radius: 9px }</style><h1 id=n></h1>
+        <button>A</button><i id=raised style="background: var(--taloplex-raised)"></i><div class=taloplex-row hidden>B</div>
+        <table cellpadding=12 cellspacing=8><tr><th align=right>C</table><script type=module>
         const out = "http://127.0.0.1:PORT/";
         const tried = async f => { try { await f(); return "went"; } catch (e) { return e.code || "refused"; } };
         const opens = (await taloplex.store.get("opens") ?? 0) + 1;
@@ -41468,6 +41470,12 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
             ground: getComputedStyle(document.body).backgroundColor,
             kind: [taloplex.theme.kind, getComputedStyle(document.documentElement).colorScheme],
             origin: location.origin,
+            // Drawn as the shell's (its height), but for what the app says, however weakly (its corners).
+            button: (at => [at.offsetHeight, getComputedStyle(at).borderRadius])(document.querySelector("button")),
+            raised: getComputedStyle(document.querySelector("button")).backgroundColor === getComputedStyle(document.querySelector("#raised")).backgroundColor,
+            hidden: getComputedStyle(document.querySelector(".taloplex-row")).display,
+            // A table's own attributes, weaker than any rule, stand too.
+            table: (at => [at.textAlign, at.paddingLeft, at.borderCollapse])(getComputedStyle(document.querySelector("th"))),
         };
         await taloplex.store.set("large", null);
         await taloplex.store.set("half", null);
@@ -41529,6 +41537,8 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
             "opens": opens, "fetched": "refused", "socket": "refused", "local": "went", "empty": "bad_input",
             "big": "too_big", "wide": "too_big", "half": "went", "halfKey": "bad_input", "exact": "went", "large": "went", "same": 900000, "many": 200, "proto": true,
             "ground": ground, "kind": [kind, kind], "origin": "ottospace://app-made-up-wheel",
+            "button": [22, "9px"], "raised": true, "hidden": "none",
+            "table": ["-webkit-right", "12px", "separate"],
         });
         assert_eq!(kept["got"], want);
         assert_eq!(kept["large"], Value::Null, "taken out");
@@ -42404,6 +42414,15 @@ status) [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{"loggedIn": true}' || echo '{"l
 esac
 "#,
     );
+    // The same for Codex, by its own words.
+    script(
+        "bin/codex",
+        r#"case "$*" in
+"login --device-auth") echo "Open the link, then press return"; read -r _; touch "$CODEX_HOME/auth.json" ;;
+"login status") [ -f "$CODEX_HOME/auth.json" ] ;;
+esac
+"#,
+    );
     // Signed in once `auth login` was given ↵; `missing/…` is not on GitHub.
     script(
         "bin/gh",
@@ -42461,7 +42480,10 @@ echo $! > "$D/run"
         Some(o.drawn()["machines"]["hosts"]["providers"][1]["list"].clone())
             .filter(|h| h.as_array().is_some_and(|h| h.len() == 2))
     });
-    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null, "github": null}));
+    assert_eq!(
+        listed[0],
+        json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null, "codex": null, "github": null})
+    );
     assert_eq!(otto.control_opt("host-ask:1"), None, "not running: no Connect");
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.click(at(otto.control("host-connect:0"), 0.5, 0.5), 1);
@@ -42504,8 +42526,10 @@ echo $! > "$D/run"
         otto.mouse("move", p);
         otto.user_click(p);
     };
-    // Claude's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
-    for is in ["signed_in", "github"] {
+    assert_eq!(row(&otto)["codex"], false);
+    assert!(otto.control_opt("host-sign-in-too:0").is_some(), "Codex's own beside it");
+    // Claude's, then Codex's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
+    for is in ["signed_in", "codex", "github"] {
         press("host-sign-in:0");
         // The user's alone: its words are in no client's state, nor is a code it says.
         let pane = otto.wait_for("the sign-in", |o| {
@@ -42695,7 +42719,7 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-access-auto:0"), 0.5, 0.5));
     otto.wait_for("auto", |o| {
         let listed = o.call(json!({"cmd": "machines"}))["machines"][1].clone();
-        (listed["access"] == json!({"claude": "auto"}) && listed["full_access"].is_null()).then_some(())
+        (listed["access"] == json!({"claude": "auto", "codex": "ask"}) && listed["full_access"].is_null()).then_some(())
     });
     otto.wait_for("its link back once more", online);
     machines();
@@ -42715,7 +42739,7 @@ echo $! > "$D/run"
     assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");
     // Removed: told over its link.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:8"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:9"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| (o.drawn()["machines"]["listening"] == false).then_some(()));
     otto.wait_for("the worker told", |_| {
@@ -42739,9 +42763,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: Open desktop, Open terminal, Open editor, Add repo…, Variables…, Set up again…, Claude's access…, Remove…, then Delete….
+    // Its menu: Open desktop, Open terminal, Open editor, Add repo…, Variables…, Set up again…, Claude's and Codex's access…, Remove…, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:9"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:10"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));
@@ -43922,7 +43946,11 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     let answer = json!([pr(1, "store", "main", &under), pr(2, "feature", "store", &over)]);
     std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
     let gh = root.join("gh");
-    let script = format!("#!/bin/sh\n[ \"$1\" = auth ] && exit 0\ncat '{}'\n", root.join("answer.json").display());
+    // Each ask leaves a line in `asked`; with `down` there, gh fails.
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = auth ] && exit 0\necho >> '{0}/asked'\n[ -e '{0}/down' ] && exit 1\ncat '{0}/answer.json'\n",
+        root.display()
+    );
     std::fs::write(&gh, script).unwrap();
     std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
     let app = app.canonicalize().unwrap();
@@ -44022,6 +44050,27 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     press("side-rail:stack:base");
     press("side-rail:stack:base:1");
     otto.wait_for("the base picked", |o| (o.drawn()["rail_review"]["stack"]["base"]["picked"] == true).then_some(()));
+    // One more on GitHub: seen at the user's ↻, not in five minutes; an agent's click asks nothing.
+    let answer = json!([answer[0], answer[1], pr(3, "docs", "feature", &over)]);
+    std::fs::write(root.join("answer.json"), answer.to_string()).unwrap();
+    let still = |o: &Otto| (o.drawn()["rail_review"]["refreshing"] == false).then_some(());
+    let asks = || std::fs::read_to_string(root.join("asked")).unwrap_or_default().lines().count();
+    let before = asks();
+    let [x, y, w, h] = otto.control("side-rail:refresh");
+    otto.click([x + w / 2., y + h / 2.], 1);
+    otto.wait_for("not asked", still);
+    assert_eq!(asks(), before, "only the user's press asks GitHub");
+    press("side-rail:refresh");
+    let chips = |o: &Otto| o.drawn()["rail_review"]["stack"]["chips"].as_array().map(Vec::len);
+    otto.wait_for("the new one", |o| chips(o).filter(|n| *n == 4));
+    // gh fails: it says why, and the stack stays.
+    otto.wait_for("answered", still);
+    std::fs::write(root.join("down"), "").unwrap();
+    press("side-rail:refresh");
+    let said = |o: &Otto| o.drawn()["toast"].to_string().contains("Checking GitHub failed").then_some(());
+    otto.wait_for("why", said);
+    otto.wait_for("ended", still);
+    assert_eq!((chips(&otto), &otto.drawn()["rail_review"]["unread"]), (Some(4), &json!(true)));
 }
 
 /// A comment on the whole stack goes to the pull request that last changed its line, or by ⇥ to another that shows
