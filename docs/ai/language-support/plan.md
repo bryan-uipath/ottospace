@@ -160,7 +160,7 @@ Each ships alone, behind a `language` flag (A), `debug` (B) or `extensions` (C).
 | A4 | **Completion** on ⌃Space or ⌥Esc: filter, accept, undo. Built, for TypeScript. No snippets, no auto-import (such offers are left out), not as you type | core property test; typing latency unchanged |
 | A4b | **Status bar**: the focused file's server, off, starting, working, ready or stopped. Built | core test; e2e |
 | A4c | **In a diff**: the hover (`gh`, `K`, ⌘Y) on a line that is in the file as it is now, in a pane and the code view. The file is read, or its editor's text taken, and the row found in it by its number and its words. Go to definition from one: the file itself opens among the panes, ⌃- and ⌃O come back to the diff, the code view too. Built | core test; e2e |
-| A5 | **Document highlights**: the word's other places, once the caret rests | e2e; no frames at rest |
+| A5 | **Document highlights**: the word's other places in its file, once the caret has rested on it for 150 ms, in files and diffs. Asked only of a server that is ready: it starts none and shows no card. One place alone is not lit | e2e; no frames at rest |
 | A6 | **Code lenses**, in the insets comments use, off until turned on: they add rows | e2e; layout still while they load |
 | A7 | Errors in the gutter; references; rename; signature help. One PR each | e2e |
 

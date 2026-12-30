@@ -34219,6 +34219,9 @@ fn a_word_is_explained_by_the_users_language_server() {
     let text = otto.wait_for("the answer", |o| hover(o, "text"));
     assert!(text.as_str().is_some_and(|text| text.contains("const tide")), "{text}");
     assert_eq!(otto.wait_for("ready", |o| status(o, "ready"))["text"], "TypeScript");
+    // The word's uses are lit, once the caret has rested on it.
+    let uses = |o: &Otto, want: Value| (o.call(json!({"cmd": "state"}))["language"]["uses"] == want).then_some(());
+    otto.wait_for("its uses", |o| uses(o, json!([[0, 0, 4], [1, 0, 4], [2, 0, 4]])));
     let saved =
         || serde_json::from_str::<Value>(&std::fs::read_to_string(home.join("settings.json")).unwrap()).unwrap();
     assert_eq!(saved()["language_repos"], json!([asked]));
@@ -34243,7 +34246,7 @@ fn a_word_is_explained_by_the_users_language_server() {
     otto.user_key("escape");
     // Typed: the hover goes, and the next is of the text as it now is.
     let reply = otto.user_key("x");
-    assert_eq!(reply["language"]["hover"], Value::Null);
+    assert_eq!((&reply["language"]["hover"], &reply["language"]["uses"]), (&Value::Null, &json!([])));
     otto.user_key("left cmd-y");
     let text = otto.wait_for("the new word", |o| hover(o, "text"));
     assert!(text.as_str().is_some_and(|text| text.contains("const xboat")), "{text}");
@@ -34332,6 +34335,9 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     });
     otto.user_key("g g K");
     says("const sail");
+    // `tide`'s two uses, past the row removed between them.
+    otto.user_key("j");
+    until("its uses", &|s| s["language"]["uses"] == json!([[1, 0, 4], [4, 0, 4]]));
     // The code view's, once it has the keyboard.
     otto.user_key("cmd-ctrl-c");
     until("its files", &|s| !s["rail_review"]["row"].is_null());
@@ -34340,6 +34346,8 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     until("its diff", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["drawn"] == true);
     otto.user_key("g g g h");
     says("const sail");
+    otto.user_key("j");
+    until("its uses there", &|s| s["language"]["uses"] == json!([[1, 0, 4], [4, 0, 4]]));
     // The branch's own commit, once the file says its lines again.
     otto.user_key("] k");
     until("the commit's", &|s| !s["rail_review"]["commit"].is_null() && s["rail_review"]["drawn"] == true);

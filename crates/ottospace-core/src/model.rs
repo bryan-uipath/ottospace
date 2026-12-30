@@ -6593,7 +6593,8 @@ pub enum Effect {
     SaveLanguageRepo {
         repo: String,
     },
-    /// Ask `repo`'s server, once it is ready, `want` of `byte` of `file` (`language::Step::Answer`, `Found`, `Offered`).
+    /// Ask `repo`'s server, once it is ready, `want` of `byte` of `file` (`language::Step::Answer`, `Found`, `Offered`,
+    /// `Used`).
     LanguageAsk {
         ask: u64,
         want: language::Want,
@@ -11685,6 +11686,7 @@ impl Model {
                 self.resume_agents(effects);
                 self.forget_home_busy(now);
                 self.tasks.tick(now);
+                self.uses_rest(now, effects);
                 self.clear_done(now);
                 self.workbooks.tick(now);
                 self.finish_tick(now);
