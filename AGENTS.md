@@ -515,12 +515,11 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
 
 ## UI
 
-The design system is `docs/ai/ui.md`: read it before you draw anything, and extend it, never start a second one.
-What agents get wrong most:
+Read `docs/ai/ui.md`, the design system, before you draw anything. What agents get wrong most:
 
 - **Menus**: a new one is a `MenuOf` in `row_menu.rs`; "One menu" in `ui.md` has the order and the words.
-- **Native or web**: the sidebar, headers and dialogs are GPUI. The conversation, its composer with the menus
-  it opens, its card in a city and Ask's, the new-task box and reports are pages. A change moves none from one
+- **Native or web**: the sidebar, a pane's header and a new dialog are GPUI. The conversation with its header, its composer
+  with the menus it opens, its card in a city and Ask's, the new-task box and reports are pages. A change moves none from one
   to the other unless asked to.
 - **Tokens**: a colour is a `theme::Token` by its role, a size a name in `theme.rs`.
 

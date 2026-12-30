@@ -185,8 +185,8 @@ differ. One it states, with why, is none, unless it breaks a rule of this page t
   a choice its one consequence line.
 - **Untrusted text is marked.** Text a model, a meeting or another app wrote is drawn as data
   (quoted, labelled or in its own muted style), never as ottospace's own words or instructions.
-- **One menu.** A new menu is a `MenuOf` with its `Item`s (core `row_menu.rs`), drawn by `render_row_menu`, or
-  by the page while it holds the composer. Its words are in sentence case, `…` on an item that always asks
+- **One menu.** A new menu is a `MenuOf` with its `Item`s (core `row_menu.rs`), drawn by `render_row_menu`,
+  by the page while it holds the composer, or by the side rail in its own window (`on_rail`). Its words are in sentence case, `…` on an item that always asks
   first, the destructive item last. Older menus of their own: the robot button's (`agent_mode.rs`), the
   side rail's pinned apps (`side_rail/panel.rs`) and the new-task box's (core `model/pickers.rs`). AppKit's
   `NSMenu` is for a web page's right click, the web profile menu and the menu bar.
