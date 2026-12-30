@@ -648,8 +648,8 @@ Type to find one. Each word is looked for everywhere, and every word must be fou
 3. its name, as the Tasks section shows it;
 4. its repository, worktree (its label or its folder), branch, `#project` or state (`running`, `needs`)
    (a branch named `main` or `master` finds none: most tasks in a repository's own folder have it); a pull
-   request's title, or how it stands (`draft`, `failing`, `changes requested`, `conflicts`, `pending`, `ready`,
-   `merged`), while it is in what Repos reads (open, or of a branch checked out);
+   request's title, or how it stands (`draft`, `failing`, `changes requested`, `conflicts`, `checks running`,
+   `review required`, `ready`, `merged`), while it is in what Repos reads (open, or of a branch checked out);
 5. a pull request its agent's commands named (`gh pr view 7645`), by its number;
 6. what its panes show: a web page's address, a file's path, an app and its window's title;
 7. its prompt, from the start of a word;

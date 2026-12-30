@@ -160,7 +160,8 @@ fn stands(pr: &Pr) -> String {
         (_, Look::Failing) if s.review == Review::ChangesRequested => "changes requested",
         (_, Look::Failing) => "conflicts",
         (_, Look::Draft) => return "draft".into(),
-        (_, Look::Pending) => "pending",
+        (_, Look::Pending) if s.checks == Checks::Running => "checks running",
+        (_, Look::Pending) => "review required",
         (_, Look::Ready) => "ready",
         (_, Look::Open) => "open",
     };
@@ -305,5 +306,7 @@ mod tests {
         assert_eq!(stands(&draft), "draft conflicts");
         let asked = Pr { is_draft: false, review_decision: Some("CHANGES_REQUESTED".into()), ..pr(1, "x") };
         assert_eq!(stands(&asked), "changes requested");
+        let waits = Pr { is_draft: false, review_decision: Some("REVIEW_REQUIRED".into()), ..pr(1, "x") };
+        assert_eq!(stands(&waits), "review required");
     }
 }

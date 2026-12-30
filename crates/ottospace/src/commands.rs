@@ -532,7 +532,7 @@ impl Workspace {
                 let rows = rows.collect();
                 (
                     None,
-                    "Find a task, prompt, repo, open page…",
+                    "Find a task, PR, prompt, repo, open page…",
                     empty,
                     rows,
                     finder_foot(keys.into_iter().flatten(), Some((">", "commands".into()))),
