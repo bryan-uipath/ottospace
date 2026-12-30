@@ -15679,9 +15679,9 @@ fn the_curtains_board_lists_each_repository_with_an_agent() {
         let board = board(o);
         (board["rows"] == rows && board["typing"] == false && board["typed"] == 12).then_some(())
     });
-    let mac = json!({"name": "this Mac", "state": "busy", "cpu": 34, "memory": 62,
-        "load": ["idle", "pegged", "working"], "agents": 2});
-    let machines = json!({"typed": 14, "in": 1, "rows": [mac]});
+    let mac = json!({"name": "this Mac", "away": null, "cpu": 34, "memory": 62,
+        "load": ["idle", "pegged", "working"], "agents": 3});
+    let machines = json!({"typed": 14, "typing": false, "in": 1, "rows": [mac]});
     otto.wait_for("then this Mac, its load", |o| (board(o)["machines"] == machines).then_some(()));
     for lit in [false, true] {
         otto.wait_for("its cursor blinks", |o| (board(o)["cursor"] == lit).then_some(()));

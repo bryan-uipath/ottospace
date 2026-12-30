@@ -584,8 +584,8 @@ impl Workspace {
                 let rows: Vec<_> = listed.iter().map(row).collect();
                 let fit = rules::board::fit(listed.len(), machines.len());
                 let shown = look.rows.min(rules::board::page(listed, fit.0).len());
-                let machine = |m: &rules::board::Machine| serde_json::json!({ "name": m.name, "state": m.state, "cpu": m.cpu, "memory": m.memory, "load": crate::status_bar::heats(&m.cores), "agents": m.agents });
-                let machines = serde_json::json!({ "typed": look.machines_typed, "in": look.machines.min(fit.1), "rows": machines.iter().map(machine).collect::<Vec<_>>() });
+                let machine = |m: &rules::board::Machine| serde_json::json!({ "name": m.name, "away": m.away, "cpu": m.cpu, "memory": m.memory, "load": crate::status_bar::heats(&m.cores), "agents": m.agents });
+                let machines = two.then(|| serde_json::json!({ "typed": look.machines_typed, "typing": look.machines_typed > 0 && look.machines == 0, "in": look.machines.min(fit.1), "rows": machines.iter().map(machine).collect::<Vec<_>>() }));
                 let board = (!rows.is_empty()).then(|| serde_json::json!({ "typed": look.typed, "typing": look.rows == 0, "in": shown, "cursor": look.cursor, "rows": rows, "machines": machines }));
                 serde_json::json!({ "board": board, "note": shows.note, "low_battery": shows.low, "drift": [shows.drift.0, shows.drift.1], "city": city })
             }

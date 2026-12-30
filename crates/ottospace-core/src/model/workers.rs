@@ -1585,14 +1585,26 @@ pub(super) mod tests {
         assert_eq!((&mac["cores"], &mac["ram"]), (&ten, &serde_json::json!({"used": 7, "total": 10})));
         assert_eq!((&atlas["cores"], &atlas["ram"]), (&two, &serde_json::json!({"used": 8, "total": 8})), "held to it");
         assert_eq!(m.workers[0].vitals.as_ref().map(|v| v.cores.clone()), Some(vec![4, 100]));
-        // The Curtain's board: the same machines, their agents its rows' at work.
-        let board = m.curtain_machines(6, &here);
-        let said: Vec<_> = board.iter().map(|b| (b.name.as_str(), b.state, b.cpu, b.memory, b.cores.len())).collect();
-        assert_eq!(said, [("this Mac", "online", Some(3), Some(70), 10), ("atlas", "busy", Some(12), Some(50), 2)]);
-        let rows = m.curtain_board("");
-        let at_work: usize = rows.iter().map(|row| row.count.working + row.count.waiting).sum();
-        assert_eq!(board.iter().map(|b| b.agents).sum::<usize>(), at_work, "they add up");
-        assert_eq!(board[1].agents, at_work, "none runs here");
+        // The Curtain's board: the same machines, their agents its rows'.
+        let board = |m: &Model| m.curtain_machines(&m.curtain_board(""), 20, &here);
+        let said: Vec<_> = board(&m).into_iter().map(|b| (b.name, b.away, b.cpu, b.memory, b.cores.len())).collect();
+        let row = |name: &str, cpu, memory, cores| (name.to_string(), None, Some(cpu), Some(memory), cores);
+        assert_eq!(said, [row("this Mac", 3, 70, 10), row("atlas", 12, 50, 2)]);
+        let agents = |m: &Model| board(m).iter().map(|b| b.agents).collect::<Vec<_>>();
+        let count = |m: &Model| {
+            m.curtain_board("").iter().map(|r| r.count).fold(0, |n, c| n + c.working + c.waiting + c.needs_you)
+        };
+        // On atlas one at work and one that needs the user; here, one at work.
+        let states = [(ran, crate::tasks::State::Running), (waits, crate::tasks::State::NeedsYou)];
+        for (id, state) in states {
+            m.tasks.list.iter_mut().filter(|t| t.id == id).for_each(|t| t.state = state);
+        }
+        m.file("here".into(), 3, crate::tasks::State::Running);
+        assert_eq!((agents(&m), count(&m)), (vec![1, 2], 3));
+        // Its machine removed: not this Mac's.
+        let kept = std::mem::take(&mut m.workers);
+        assert_eq!(agents(&m), [1]);
+        m.workers = kept;
         // Lost with a job running: no load, a lease.
         m.workers[0].offline_limit = 60_000;
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 10 }.sent_by(Origin::System));
@@ -1601,13 +1613,13 @@ pub(super) mod tests {
             (lost[1].state, lost[1].cpu, lost[1].disk, lost[1].lease_left),
             ("reconnecting", None, None, Some(59_990))
         );
-        let lost = &m.curtain_machines(20, &here)[1];
-        assert_eq!((lost.state, lost.cpu, lost.cores.len()), ("reconnecting", None, 0));
+        let lost = &board(&m)[1];
+        assert_eq!((lost.away.as_deref(), lost.cpu, lost.cores.len()), (Some("reconnecting"), None, 0));
         m.update(
             Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
         );
         assert_eq!(m.machines_listed(20, &here), Err(workers::NO_WORKERS));
-        assert!(m.curtain_machines(20, &here).is_empty());
+        assert!(board(&m).is_empty());
     }
 
     /// An agent's suggestion is a chip on its task, never a move: the user's pick moves it, with

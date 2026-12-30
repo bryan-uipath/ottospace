@@ -1,6 +1,7 @@
 # The Curtain's board with the `workers` flag: under its repositories `machines --all` is typed (`typing`), then this
 # Mac, its load made up, and two paired machines, neither up (`listed`).
-{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_CURTAIN_BOARD": "1", "OTTOSPACE_SYSTEM_USAGE": "{\"cpu\": 34, \"memory\": 62, \"cores\": [5, 95, 40, 72, 33, 12, 8, 61, 20, 4]}"}}
+{"env": {"OTTOSPACE_AGENTS_DIR": "{ROOT}/bin", "OTTOSPACE_CURTAIN_BOARD": "1", "OTTOSPACE_FEATURES": "workers", "OTTOSPACE_SYSTEM_USAGE": "{\"cpu\": 34, \"memory\": 62, \"cores\": [5, 95, 40, 72, 33, 12, 8, 61, 20, 4]}"}}
+{"write": "home/workers/paired.json", "text": "[{\"name\": \"atlas\", \"os\": \"windows\", \"arch\": \"x86_64\", \"pin\": {\"peer\": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1], \"pairing\": [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2], \"state\": \"active\", \"written\": 0}}, {\"name\": \"studio\", \"os\": \"macos\", \"arch\": \"aarch64\", \"pin\": {\"peer\": [3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3], \"pairing\": [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4], \"state\": \"active\", \"written\": 0}}]", "first": true}
 {"tree": "repos/app", "files": 60}
 {"commit": "repos/app", "remote": "git@github.com:made-up/app.git"}
 {"cmd": "repo_add", "path": "{ROOT}/repos/app"}
@@ -65,7 +66,8 @@
 {"sleep_ms": 700}
 {"record": "start"}
 {"cmd": "key", "keys": "enter", "as": "user"}
-{"until": "curtain_drawn.board.machines.typed", "is": 8}
+{"until": "curtain_drawn.board.machines.typing", "is": true}
+{"sleep_ms": 400}
 {"shot": "typing"}
 {"until": "curtain_drawn.board.machines.in", "is": 3}
 {"sleep_ms": 1000}

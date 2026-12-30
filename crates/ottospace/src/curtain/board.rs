@@ -53,7 +53,7 @@ impl Workspace {
         }
         let (city, now) = (city.to_string(), now_ms());
         let rows = self.model.curtain_board(&city);
-        let machines = self.model.curtain_machines(now, &self.status_usage);
+        let machines = self.model.curtain_machines(&rows, now, &self.status_usage);
         let clock = ottospace_core::calendar::clock(now, crate::calendar::zone_offset(now));
         let board = &mut self.curtain.board;
         let changed = (&board.rows, &board.machines, &board.clock) != (&rows, &machines, &clock);
@@ -94,7 +94,6 @@ impl Workspace {
         };
         // Closer with machines under them: both lists fit.
         let tall = if two { 3.4 } else { 4.1 };
-        let block = |color: theme::Token| div().flex_none().w(of(1.15)).h(of(1.6)).bg(rgb(color));
         let count = |wide: f32, n: usize, words: &str, color: theme::Token| {
             let said = div().flex_none().w(of(wide)).flex().justify_end().text_color(rgb(color));
             said.opacity(if n == 0 { 0.35 } else { 1. }).child(format!("{n} {words}"))
@@ -106,11 +105,10 @@ impl Workspace {
             let from = if row.dir.is_none() { name.len() } else { name.rfind('/').map_or(0, |at| at + 1) };
             let (owner, repo) = name.split_at(from);
             let blocks = row.blocks();
+            let size = || div().flex_none().w(of(1.15)).h(of(1.6));
+            let block = |color: theme::Token| size().bg(rgb(color));
             // Hollow: there, not at work.
-            let hollow = || {
-                let size = div().flex_none().w(of(1.15)).h(of(1.6));
-                size.border(of(0.15)).border_color(rgb(theme::Token::SkylineGrew))
-            };
+            let hollow = || size().border(of(0.15)).border_color(rgb(theme::Token::SkylineGrew));
             let shade = |n: usize| if calm { 1. } else { SHADES[(look.beat as usize + at * 3 + n * 2) % 4] };
             let asks = if row.count.needs_you == 0 { theme::MUTED } else { theme::WARNING };
             div()
@@ -146,33 +144,35 @@ impl Workspace {
                     asks,
                 ))
         };
-        // In the rows' columns: its cores as blocks, then CPU, memory and agents. Not up: its state in their place.
+        let agents = |n: usize| count(13.7, n, if n == 1 { "agent" } else { "agents" }, theme::MUTED);
+        // In the rows' columns: a dot a core, as in the status bar, then CPU, memory and agents. Not up: its state.
         let machine = |m: &Machine| {
-            let up = matches!(m.state, "online" | "busy");
+            let dot = |c: &u8| div().flex_none().size(of(1.15)).rounded_full().bg(rgb(theme::heat(Heat::of(*c))));
             let share = |wide: f32, n: Option<u8>, words: &str| {
                 let said = div().flex_none().w(of(wide)).flex().justify_end().text_color(rgb(theme::MUTED));
                 said.children(n.map(|n| format!("{n}% {words}")))
             };
             let name = div().flex_none().w(of(30.)).overflow_hidden().whitespace_nowrap().child(m.name.clone());
-            let load = div().flex().flex_1().gap(of(0.45));
-            let load = if up {
-                load.children(m.cores.iter().map(|c| block(theme::heat(Heat::of(*c)))))
-            } else {
-                load.text_color(rgb(theme::MUTED)).child(m.state)
-            };
+            let load = div().flex().flex_1().min_w_0().whitespace_nowrap().gap(of(0.45));
             div()
                 .flex()
                 .items_center()
                 .h(of(tall))
-                .child(div().flex_none().w(of(1.8)))
-                .child(name.text_color(rgb(if up { theme::TEXT } else { theme::MUTED })))
-                .child(load)
-                .child(share(11.2, m.cpu, "cpu"))
-                .child(share(11.7, m.memory, "memory"))
-                .child(count(13.7, m.agents, if m.agents == 1 { "agent" } else { "agents" }, theme::MUTED))
+                .pl(of(1.8))
+                .child(name.text_color(rgb(if m.away.is_none() { theme::TEXT } else { theme::MUTED })))
+                .child(load.text_color(rgb(theme::MUTED)).children(m.cores.iter().map(dot)).children(m.away.clone()))
+                .child(share(9.7, m.cpu, "CPU"))
+                .child(share(13.2, m.memory, "memory"))
+                .child(agents(m.agents))
         };
         let listed = two.then(|| {
-            let shown = machines.iter().take(machines_fit.min(look.machines)).map(machine);
+            let (on, off) = board::shown(machines, machines_fit);
+            let more = (!off.is_empty()).then(|| {
+                let line = div().flex().items_center().justify_between().h(of(tall)).pl(of(1.8));
+                let said = div().text_color(rgb(theme::MUTED)).child(format!("{} more", off.len()));
+                line.child(said).child(agents(off.iter().map(|m| m.agents).sum()))
+            });
+            let shown = on.into_iter().map(machine).chain(more).take(look.machines);
             let typing = look.machines == 0 && look.machines_typed > 0;
             let command = command(board::MACHINES, look.machines_typed, typing);
             div().mt(of(2.2)).child(command).child(div().mt(of(1.4)).flex().flex_col().children(shown))
