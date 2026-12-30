@@ -17177,6 +17177,10 @@ impl Model {
             Some(moved) => self.row_move(id, moved, |tasks| tasks.dismiss(id)),
             None => self.tasks.dismiss(id),
         }
+        let client = !self.by_user;
+        if let Some(task) = self.tasks.get_mut(id) {
+            task.client_dismissed = client && task.dismissed;
+        }
     }
 
     /// After every step: a tab of a task that is gone or dismissed is of the workspace the

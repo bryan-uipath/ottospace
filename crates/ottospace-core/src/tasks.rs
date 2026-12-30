@@ -452,6 +452,9 @@ pub struct Task {
     /// Taken out of the inbox by the user. The task itself goes on.
     #[serde(default)]
     pub dismissed: bool,
+    /// By a client, not the user: its audit is kept (`Model::audits_over`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub client_dismissed: bool,
     /// The project this task serves, from a `#tag`. Many tasks serve none.
     #[serde(default)]
     pub project: Option<String>,
@@ -1296,6 +1299,7 @@ impl Tasks {
             later: None,
             old_snooze: None,
             dismissed,
+            client_dismissed: false,
             project,
             repo,
             folder: None,
@@ -2079,6 +2083,7 @@ mod tests {
             later: None,
             old_snooze: None,
             dismissed: false,
+            client_dismissed: false,
             project: None,
             repo: None,
             folder: None,

@@ -276,30 +276,33 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => {
                 if let Caller::Task(task) = caller {
-                    let at = self.window_used(task, (id, AppUse::Read), UseStep::Refused(why.clone()), window, cx);
-                    self.audit(task, (id, AppUse::Read, at), Some(why.clone()), None, cx);
+                    self.window_used(task, (id, AppUse::Read), UseStep::Refused(why.clone()), window, cx);
                 }
                 return drop(reply.send(control::error(&why)));
             }
         };
         self.window_used(task, (id, AppUse::Read), UseStep::Started, window, cx);
-        let listed = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| (w.pid, w.frame));
+        let listed = self.model.desktop().windows().iter().find(|w| w.id == id);
+        let (app, name) = listed.map(|w| (w.app.clone(), w.name.clone())).unzip();
+        let listed = listed.map(|w| (w.pid, w.frame));
         // A test run asks no app of the user's, only its canary: a made-up window's tree is empty.
         let only = movable(self.host_only);
         let (pick, (depth, nodes)) = picked(pick, limits);
-        // What the window showed as it was read, for the user's audit alone: the agent does not wait for it.
+        let real = listed.is_some_and(|(pid, _)| only.is_some_and(|only| only.is_none_or(|only| only == pid)));
+        // The window about as it was read, for the user's audit alone: the agent does not wait for it, and a
+        // read never brings up macOS's Screen Recording prompt.
         let picture = cx.background_executor().spawn(async move {
-            let (pid, frame) = listed.ok_or(desktop::NO_WINDOW)?;
-            let real = only.is_some_and(|only| only.is_none_or(|only| only == pid));
+            let (_, frame) = listed.ok_or(desktop::NO_WINDOW)?;
+            if real && !ottospace_mac::capture::allowed() {
+                return Err("Taloplex has no Screen Recording".to_string());
+            }
             crate::agent_mode::window_png(id, frame, real)
         });
         let read = cx.background_executor().spawn(async move {
             let (pid, frame) = listed.ok_or(desktop::NO_WINDOW)?;
-            match only {
-                Some(only) if only.is_none_or(|only| only == pid) => {
-                    crate::ax_debug::read_within(pid, id, depth, nodes)
-                }
-                _ => Ok((frame, 0., Tree { root: Node::default(), count: 1, truncated: Default::default() })),
+            match real {
+                true => crate::ax_debug::read_within(pid, id, depth, nodes),
+                false => Ok((frame, 0., Tree { root: Node::default(), count: 1, truncated: Default::default() })),
             }
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -313,14 +316,22 @@ impl Workspace {
                 });
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
                 let at = this.window_used(task, (id, AppUse::Read), step, window, cx);
-                let refused = answer.as_ref().err().cloned();
+                // Kept before its picture is there: a quit in between loses no step.
+                let served = answer.is_ok().then_some(at);
+                if served.is_some() {
+                    this.audit(task, (id, AppUse::Read, at), name.clone(), None, None, cx);
+                }
                 let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
-                (at, refused)
+                served
             });
-            let Ok((at, refused)) = ended else { return };
-            // Refused as it ended: the window may be another's to see now, so its picture is not kept.
-            let picture = if refused.is_none() { Some(picture.await) } else { None };
-            let _ = this.update(cx, |this, cx| this.audit(task, (id, AppUse::Read, at), refused, picture, cx));
+            let Ok(Some(at)) = ended else { return };
+            let picture = picture.await;
+            let _ = this.update(cx, |this, cx| {
+                // The user may have set its app to Off meanwhile.
+                let stays = app.is_some_and(|app| this.model.window_picture_stays(&app));
+                let picture = if stays { picture } else { Err("its app was set to Off".into()) };
+                this.audit(task, (id, AppUse::Read, at), name, None, Some(picture), cx);
+            });
         })
         .detach();
     }
@@ -336,6 +347,11 @@ impl Workspace {
     ) -> u64 {
         let at = crate::now_ms().max(self.looks.window_used + 1);
         self.looks.window_used = at;
+        // A refusal is in the user's audit from here; what is served, from where its picture is.
+        if let UseStep::Refused(why) = &step {
+            let name = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| w.name.clone());
+            self.audit(task, (id, what, at), name, Some(why.clone()), None, cx);
+        }
         let used = Action::WindowUsed { task, window: id, what, step, at };
         self.dispatch(used, Origin::System, window, cx);
         at

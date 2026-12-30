@@ -8,7 +8,7 @@
 #![recursion_limit = "512"]
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
@@ -1456,8 +1456,8 @@ struct Workspace {
     awake_holds: u64,
     /// The Curtain's asks of macOS and their answers.
     curtain: curtain::Answers,
-    /// When the audits were last swept (`sweep_audits`).
-    audit_swept: Option<Instant>,
+    /// The audits the last sweep found over (`sweep_audits`).
+    audits_over: BTreeSet<String>,
     /// Stalls in a row, so a locked screen does not fill the log.
     stall_log: event_log::Streak,
     /// A ⌘ shortcut on its way through GPUI, logged once it is taken (`key_arrived`).
@@ -2299,7 +2299,10 @@ impl Workspace {
                         this.take_curtain_answers(window, cx);
                         this.sync_curtain_covers(cx);
                         this.sync_curtain_guard(window);
-                        this.sweep_audits(cx);
+                        // A minute.
+                        if ticks.every(3750, 0) {
+                            this.sweep_audits(cx);
+                        }
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
@@ -2551,7 +2554,7 @@ impl Workspace {
             awake_held: Default::default(),
             awake_holds: 0,
             curtain: Default::default(),
-            audit_swept: None,
+            audits_over: BTreeSet::new(),
             stall_log: event_log::Streak::default(),
             key_pending: None,
             echo_draw: None,

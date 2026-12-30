@@ -27188,10 +27188,13 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     let off = read(look);
     assert!(off.contains("Notes is Off"), "{off}");
     // The user's audit has each step, refused or served, and the unchanged window's picture once.
-    let audit = root.join("home/audit/1");
+    let mut audits = std::fs::read_dir(root.join("home/audit")).expect("the audits").flatten();
+    let audit = audits.next().expect("the task's").path();
+    assert!(audit.file_name().is_some_and(|n| n.to_string_lossy().starts_with("1-")) && audits.next().is_none());
     let steps = otto.wait_for("the audit", |_| {
         let text = std::fs::read_to_string(audit.join("steps.jsonl")).ok()?;
-        let steps: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).expect("a step a line")).collect();
+        let lines = text.lines().filter(|l| !l.is_empty());
+        let steps: Vec<Value> = lines.map(|l| serde_json::from_str(l).expect("a step a line")).collect();
         let off = |s: &Value| s["what"] == "look" && s["refused"].as_str().is_some_and(|why| why.contains("is Off"));
         steps.iter().any(off).then_some(steps)
     });
@@ -27201,7 +27204,10 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     };
     let (reads, looks) = (pictured("read"), pictured("look"));
     assert!(!reads.is_empty() && looks.len() == 1 && reads.iter().all(|p| *p == looks[0]), "{steps:?}");
-    assert!(steps.iter().all(|s| s["app"] == "Notes" && s["refused"].is_null() != s["picture"].is_null()), "{steps:?}");
+    assert!(
+        steps.iter().all(|s| s["app"] == "Notes" && (s["refused"].is_null() || s["picture"].is_null())),
+        "{steps:?}"
+    );
     let files = std::fs::read_dir(&audit).expect("its folder").flatten();
     assert_eq!(files.filter(|f| f.path().extension().is_some_and(|e| e == "png")).count(), 1);
 }

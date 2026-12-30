@@ -1249,6 +1249,7 @@ impl Gen<'_> {
             },
             old_snooze: None,
             dismissed: self.rng.one_in(4),
+            client_dismissed: false,
             project: self.rng.coin().then(|| self.name(REPOS)),
             repo: self.rng.coin().then(|| self.name(DIRS)),
             folder: self.rng.one_in(4).then(|| self.name(DIRS)),

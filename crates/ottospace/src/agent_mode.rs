@@ -1593,7 +1593,9 @@ impl Workspace {
         let (at, caller) = (now_ms(), self.caller(pass.as_ref()));
         let of = (id, AppUse::Look);
         let seen = self.seen(id);
-        let listed = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| (w.pid, w.app.clone()));
+        let listed = self.model.desktop().windows().iter().find(|w| w.id == id);
+        let name = listed.map(|w| w.name.clone());
+        let listed = listed.map(|w| (w.pid, w.app.clone()));
         let may = self.model.window_turn(caller, of, seen.as_ref(), at).and_then(|task| {
             let (Some(seen), Some((pid, app))) = (seen, listed) else { return Err(desktop::NO_WINDOW.into()) };
             let (dir, count) = self
@@ -1605,8 +1607,7 @@ impl Workspace {
             Ok(may) => may,
             Err(why) => {
                 if let Caller::Task(task) = caller {
-                    let at = self.window_used(task, of, UseStep::Refused(why.clone()), window, cx);
-                    self.audit(task, (id, AppUse::Look, at), Some(why.clone()), None, cx);
+                    self.window_used(task, of, UseStep::Refused(why.clone()), window, cx);
                 }
                 return drop(reply.send(control::error(&why)));
             }
@@ -1637,8 +1638,9 @@ impl Workspace {
                 }
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
                 let at = this.window_used(task, of, step, window, cx);
-                let (refused, picture) = (answer.as_ref().err().cloned(), answer.as_ref().ok().cloned().map(Ok));
-                this.audit(task, (id, AppUse::Look, at), refused, picture, cx);
+                if let Ok(png) = &answer {
+                    this.audit(task, (id, AppUse::Look, at), name, None, Some(Ok(png.clone())), cx);
+                }
                 let text = match &answer {
                     Ok(_) => {
                         let warning = ottospace_core::capture::WARNING;

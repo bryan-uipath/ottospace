@@ -937,12 +937,13 @@ Design: [capture.md](ai/capture.md).
 
 With the `desktop_apps` flag, Taloplex keeps what a task's agent did in the desktop's windows, for you to go
 over: each `window_read` and `window_look`, when, in which app, why if refused, and a picture of the window
-as it was (none of a refused one).
+as it was (none of a refused one, or without Screen Recording).
 
-- **Where**: `~/.ottospace/audit/<task>/`: `steps.jsonl`, a step a line, and the pictures, readable by your
+- **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture may come in a second line of the
+  same `at`), and the pictures, readable by your
   account alone. A window that did not change has one picture for all its steps.
-- **Kept**: 7 days, or until the task is cleared or dismissed (once its Undo is over). At most 5,000 steps and 1,000
-  pictures a task, the oldest let go first.
+- **Kept**: 7 days, or until you clear or dismiss the task (one to two minutes after, so an Undo has it back). A
+  client's dismissal keeps it. About 5,000 steps and 1,000 pictures a task: refusals go first, then the oldest.
 - **What it is not**: proof against an agent. No tool gives an agent these files, but one with a shell runs as
   you and could read or change them. A picture shows what the window showed, a password in clear too.
 

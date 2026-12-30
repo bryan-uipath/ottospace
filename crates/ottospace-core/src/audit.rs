@@ -2,29 +2,29 @@
 //! afterwards. Taloplex writes it, never the agent. Pure: what a step is and what is let go when; the shell
 //! keeps it on disk.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent_mode::AppUse;
 use crate::model::Model;
 use crate::tasks::TaskId;
 
 /// How long a step and its picture are kept.
 pub const KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
-/// The most steps, and pictures, one task keeps: the oldest go first. A read a second for hours would fill the disk.
+/// The most steps, and pictures, one task keeps, as each sweep leaves it. A read a second for hours would fill the disk.
 pub const MOST_STEPS: usize = 5_000;
 pub const MOST_PICTURES: usize = 1_000;
 
 /// One read or look, as it ended.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step {
-    /// ms since 1970.
+    /// ms since 1970; no two of a run share one. A later line with the same time is the same step, pictured.
     pub at: u64,
     pub window: u32,
     /// Its app's name.
     pub app: String,
-    pub what: AppUse,
+    /// An `AppUse`, as its file says it (`read`): one a newer build wrote is kept.
+    pub what: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
     /// Its picture's file, named by what it shows: a window that did not change has the one before's.
@@ -35,10 +35,25 @@ pub struct Step {
     pub no_picture: Option<String>,
 }
 
-/// `steps`, oldest first, without those let go at `now`. A picture no step left names goes with them.
-pub fn kept(steps: Vec<Step>, now: u64) -> Vec<Step> {
-    let mut steps: Vec<Step> = steps.into_iter().filter(|s| now.saturating_sub(s.at) < KEEP_MS).collect();
-    steps.drain(..steps.len().saturating_sub(MOST_STEPS));
+/// `lines`, as written, without those let go at `now`: each step once, oldest first. Past the most, refusals go
+/// first: an agent refused again and again pushes out nothing it did. A picture no step left names goes too.
+pub fn kept(lines: Vec<Step>, now: u64) -> Vec<Step> {
+    let mut steps: BTreeMap<u64, Step> = BTreeMap::new();
+    for step in lines.into_iter().filter(|s| now.saturating_sub(s.at) < KEEP_MS) {
+        // The two lines of a step may come in either order.
+        if step.picture.is_some() || steps.get(&step.at).is_none_or(|had| had.picture.is_none()) {
+            steps.insert(step.at, step);
+        }
+    }
+    let mut over = steps.len().saturating_sub(MOST_STEPS);
+    for refusals in [true, false] {
+        steps.retain(|_, step| {
+            let goes = over > 0 && (!refusals || step.refused.is_some());
+            over -= usize::from(goes);
+            !goes
+        });
+    }
+    let mut steps: Vec<Step> = steps.into_values().collect();
     let mut pictures = BTreeSet::new();
     for step in steps.iter_mut().rev() {
         let Some(picture) = &step.picture else { continue };
@@ -52,13 +67,17 @@ pub fn kept(steps: Vec<Step>, now: u64) -> Vec<Step> {
 }
 
 impl Model {
-    /// The tasks whose audit goes now: cleared or dismissed, once that notice's Undo is over. Never one only
-    /// missing from the list: it may not have been read.
-    pub fn audits_over(&self) -> BTreeSet<TaskId> {
-        if self.undo_offer.is_some() {
-            return BTreeSet::new();
-        }
-        self.tasks.list.iter().filter(|task| task.dismissed).map(|task| task.id).collect()
+    /// Task `id`'s audit's name: its number and when its agent first started, so another task given the same
+    /// number (another tasks folder) has its own.
+    pub fn audit_name(&self, id: TaskId) -> String {
+        format!("{id}-{}", self.tasks.get(id).and_then(|task| task.started_at).unwrap_or(0))
+    }
+
+    /// The audits whose task the user cleared or dismissed (a done one clears by itself too), a call's members'
+    /// with it. Not one a client dismissed: an agent could have its own record deleted.
+    pub fn audits_over(&self) -> BTreeSet<String> {
+        let over = |id| self.tasks.get(id).is_some_and(|task| task.dismissed && !task.client_dismissed);
+        self.tasks.all().filter(|t| over(t.id) || over(self.tasks.host(t.id))).map(|t| self.audit_name(t.id)).collect()
     }
 }
 
@@ -69,7 +88,11 @@ mod tests {
 
     fn step(at: u64, picture: &str) -> Step {
         let picture = Some(picture.to_string());
-        Step { at, window: 1, app: "Notes".into(), what: AppUse::Read, refused: None, picture, no_picture: None }
+        Step { at, window: 1, app: "Notes".into(), what: "read".into(), refused: None, picture, no_picture: None }
+    }
+
+    fn refused(at: u64) -> Step {
+        Step { picture: None, refused: Some("covered".into()), ..step(at, "") }
     }
 
     #[test]
@@ -82,31 +105,44 @@ mod tests {
     }
 
     #[test]
-    fn the_oldest_go_past_the_most_and_one_picture_of_many_steps_counts_once() {
+    fn a_step_and_its_picture_are_one_whichever_line_came_first() {
+        let bare = Step { picture: None, ..step(5, "") };
+        assert_eq!(kept(vec![bare.clone(), step(5, "a"), step(3, "b")], 9), [step(3, "b"), step(5, "a")]);
+        assert_eq!(kept(vec![step(5, "a"), bare], 9), [step(5, "a")]);
+    }
+
+    #[test]
+    fn past_the_most_refusals_go_first_then_the_oldest() {
+        let flood: Vec<Step> = [step(0, "a")].into_iter().chain((1..=MOST_STEPS as u64 + 3).map(refused)).collect();
+        let left = kept(flood, 10);
+        assert_eq!((left.len(), &left[0], left[1].at), (MOST_STEPS, &step(0, "a"), 5));
+        let same: Vec<Step> = (0..MOST_STEPS as u64 + 3).map(|n| step(n, "same")).collect();
+        let left = kept(same, 10);
+        assert_eq!((left.len(), left[0].at), (MOST_STEPS, 3));
+        assert!(left.iter().all(|s| s.picture.is_some()), "one picture of many steps counts once");
         let many: Vec<Step> = (0..MOST_PICTURES as u64 + 2).map(|n| step(n, &n.to_string())).collect();
         let left = kept(many, 10);
         assert_eq!(left.iter().filter(|s| s.picture.is_none()).map(|s| s.at).collect::<Vec<_>>(), [0, 1]);
         assert!(left[0].no_picture.is_some());
-        let same: Vec<Step> = (0..MOST_STEPS as u64 + 3).map(|n| step(n, "same")).collect();
-        let left = kept(same, 10);
-        assert_eq!((left.len(), left[0].at), (MOST_STEPS, 3));
-        assert!(left.iter().all(|s| s.picture.is_some()));
     }
 
     #[test]
-    fn a_cleared_tasks_audit_goes_once_its_undo_is_over() {
+    fn an_audit_is_over_once_the_user_clears_its_task_never_by_a_client() {
         let mut m = Model::default();
         m.update(Action::OpenCompose { text: "check notes".into() });
         m.update(Action::ComposeEnter);
         let id = m.tasks.list[0].id;
-        assert!(m.audits_over().is_empty());
+        m.tasks.list[0].started_at = Some(70);
+        assert_eq!(m.audit_name(id), format!("{id}-70"));
         m.update(Action::RowDismiss { id }.sent_by(Origin::User));
         assert!(m.audits_over().is_empty(), "its agent runs: asked first");
         m.update(Action::QuitConfirm.sent_by(Origin::User));
-        let moved = crate::tasks::Moved::Cleared;
-        m.undo_offer = Some(crate::tasks::Notice { moved, until: 9 });
-        assert!(m.audits_over().is_empty(), "its Undo is offered: it may come back");
-        m.undo_offer = None;
-        assert_eq!(m.audits_over(), BTreeSet::from([id]));
+        assert_eq!(m.audits_over(), BTreeSet::from([format!("{id}-70")]));
+        m.update(Action::TaskUndo.sent_by(Origin::User));
+        assert!(m.audits_over().is_empty(), "back");
+        // A client's dismissal of one no agent runs.
+        let other = m.tasks.add("other".into(), 3, crate::tasks::State::Done);
+        m.update(Action::TaskDismiss { id: other }.sent_by(Origin::Socket));
+        assert!(m.tasks.get(other).is_some_and(|t| t.dismissed) && m.audits_over().is_empty());
     }
 }
