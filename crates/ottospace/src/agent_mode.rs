@@ -1517,6 +1517,11 @@ impl Workspace {
         Some(format!("{CRASHED} ({}): web_go loads it again", stop.detail()))
     }
 
+    /// Why no task's tool reads or acts on pane `pane`'s page: a local file still shows, whatever its address says.
+    fn on_file(&self, pane: PaneId) -> Option<String> {
+        self.web.on_file(pane).then(|| format!("pane {pane} still shows a local file: no task reads or acts on it"))
+    }
+
     /// Each pane of `workspace`'s reply whose page crashed says why (`crashed`).
     pub(crate) fn mark_crashed(&self, view: &mut serde_json::Value) {
         let mark = |pane: &mut serde_json::Value| {
@@ -1540,7 +1545,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let params = serde_json::json!({ "format": "png" });
-        if let Some(why) = self.crashed(pane) {
+        if let Some(why) = self.crashed(pane).or_else(|| self.on_file(pane)) {
             return drop(reply.send(control::error(&why)));
         }
         let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
@@ -1917,7 +1922,7 @@ async fn ask(
                 return Err(format!("agent mode is no longer {} on this pane", level.label()));
             }
             // Nothing but a load brings it back; asked anything else it answers only by the timeout.
-            if let Some(why) = this.crashed(pane).filter(|_| method != "Page.navigate") {
+            if let Some(why) = this.crashed(pane).or_else(|| this.on_file(pane)).filter(|_| method != "Page.navigate") {
                 return Err(why);
             }
             this.web

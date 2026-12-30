@@ -1,0 +1,9 @@
+#!/bin/sh
+# A stand-in for gh: logged in; a branch's own read (`--head`) its fixture under prs/heads, else none;
+# the open list each repository's fixture.
+[ "$1" = auth ] && exit 0
+while [ $# -gt 0 ]; do
+  if [ "$1" = --head ]; then f="{ROOT}/prs/heads/$(echo "$2" | tr / -).json"; [ -f "$f" ] && cat "$f" || echo '[]'; exit 0; fi
+  shift
+done
+cat "{ROOT}/prs/$(basename "$PWD").json"

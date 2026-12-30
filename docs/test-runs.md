@@ -51,7 +51,7 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   one named by a word alone is never found, so none is the user's. `OTTOSPACE_WORKER_LINUX` stands for the Linux
   worker it installs, read only under `OTTOSPACE_E2E`. `OTTOSPACE_E2E_LOAD` (percent) is the CPU and memory a
   test run's worker says it uses, in place of the machine's: whether it is offered a task does not hang on it. The state's `machines.workers[].worktrees`
-  (`list`, `reading`, `why`: a paired machine's, once its Repos were opened) is a test run's alone.
+  (`list`, `reading`, `why`: a paired machine's, once its row was opened) is a test run's alone.
   The state's `machines.hosts` (`providers`: each `name`, its
   `list` (each `name`, `ready`, its `worker`, `signed_in`: Claude there, `codex`: Codex, `github`: its `gh`, each null not known; no `gh`: null), `reading`, `making`, `unmade`, `why`; `asked`: `connect`, `create`, `delete`, `access`, `remove` or `tree`; `connecting`, `cloning`, `deleting`, `signing` (whether the open sign-in's code is known, never the code), `vars` (the variables open: `names`, never a value, `busy`, `why`), `desktops` (each desktop's pane: `up`, or why not; never its address), `failed`, `unclonable`: the clones that failed) is null outside a
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
@@ -59,6 +59,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
 - `OTTOSPACE_BUN` (a program, by its full path) stands for the app's `bun`, which runs `config.ts`. A test run that
   names none runs the app's own (a bare cargo build has none), never the user's.
+- `OTTOSPACE_PRS_WATCH`: a test run asks its stand-in `gh` where the pull requests on show are now, every second (`gh api graphql`,
+  `prs_watch.rs`); without it, never.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the

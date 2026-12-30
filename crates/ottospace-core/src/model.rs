@@ -1621,6 +1621,13 @@ pub enum Action {
         given: Box<crate::handoff::Given>,
         at: u64,
     },
+    /// Task `id` is linked to the pull requests `links` (`pr_links::add`). `read`: they are what the
+    /// shell read of its session, the shell's alone; else its agent said so (`task_link_pr`).
+    TaskPrs {
+        id: TaskId,
+        links: Vec<crate::pr_links::Link>,
+        read: bool,
+    },
     /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
     /// `text`, its file as written. Only a client's, with the task's pass.
     AgentMemory {
@@ -1813,11 +1820,10 @@ pub enum Action {
     MachineOpen {
         worker: crate::workers::WorkerId,
     },
-    /// The user's click on a machine's Repos (`repo` none: the repositories in it), or on one of those (its
-    /// worktrees): shown, or hidden again.
+    /// The user's click on a repository of a machine's Repos: its worktrees shown, or hidden again.
     MachineRepos {
         worker: crate::workers::WorkerId,
-        repo: Option<String>,
+        repo: String,
     },
     /// The user's check or uncheck of a network interface under Trusted networks: workers reach
     /// this Mac on it (`workers.interfaces`, written to `settings.json`).
@@ -2917,6 +2923,11 @@ pub enum Action {
     PrsRefreshed {
         repo: String,
         why: Option<&'static str>,
+    },
+    /// GitHub's small answer for `Model::prs_watched`'s of `repo`, or why there is none. The shell's alone.
+    PrsWatched {
+        repo: String,
+        came: Result<crate::prs::Heads, &'static str>,
     },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
@@ -4974,6 +4985,7 @@ impl Action {
             | Action::ComposePick { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::TaskPrs { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
             | Action::TourOffered { .. }
@@ -5441,6 +5453,7 @@ impl Action {
             | Action::StackUpdateWhy { .. }
             | Action::PrsRefresh { .. }
             | Action::PrsRefreshed { .. }
+            | Action::PrsWatched { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
@@ -5780,6 +5793,7 @@ impl Action {
             | Action::StackUpdateWhy { .. }
             | Action::PrsRefresh { .. }
             | Action::PrsRefreshed { .. }
+            | Action::PrsWatched { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
@@ -6026,6 +6040,7 @@ impl Action {
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::TaskPrs { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
             | Action::TourOffered { .. }
@@ -6388,6 +6403,8 @@ pub struct Card {
     pub model: Option<String>,
     /// `#project`, `>repo`, `@agent`, then counts: `2 paths`, `1 skill`, `1 reference`, `1 capture`.
     pub tags: Vec<String>,
+    /// Its own pull requests, a stack's all, with how each stands where that is known: `#12 draft`.
+    pub prs: Vec<String>,
     /// How long ago its agent first started: `3h`.
     pub started: Option<String>,
     pub agent_time: String,
@@ -7653,6 +7670,7 @@ pub mod spaces;
 pub mod stack;
 pub mod stack_fetch;
 pub mod stack_update;
+pub mod stack_watch;
 pub mod stacks;
 pub mod start_picks;
 mod start_there;
@@ -7712,6 +7730,7 @@ mod pick;
 pub mod pickers;
 mod place_box;
 pub mod pr_comments;
+mod pr_links;
 pub mod pr_post;
 mod profile_rules;
 pub mod program_edit;
@@ -8291,10 +8310,10 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
-    /// Those whose Repos are open (none), and which repositories in it are.
+    /// The repositories open in each one's Repos.
     #[serde(skip)]
-    pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
-    /// The worktrees on each, once its Repos were opened.
+    pub machine_repos_open: Vec<(crate::workers::WorkerId, String)>,
+    /// The worktrees on each, once its row was opened.
     #[serde(skip)]
     pub trees: std::collections::BTreeMap<crate::workers::WorkerId, trees::Trees>,
     /// The dispatcher's tasks on their way to be filed for Ask (`Effect::AskFile`, `AskRouted`): the
@@ -8601,9 +8620,12 @@ pub struct Model {
     /// Those whose last Update moved nothing: to which commit, and why.
     #[serde(skip)]
     pub(crate) owns_failed: std::collections::BTreeMap<String, stack_update::Failure>,
-    /// The repositories the user's ↻ is reading again.
+    /// The repositories being read again, and whether the user's ↻ asked.
     #[serde(skip)]
-    pub(crate) prs_refreshing: std::collections::BTreeSet<String>,
+    pub(crate) prs_refreshing: std::collections::BTreeMap<String, bool>,
+    /// How each one's small reads go.
+    #[serde(skip)]
+    pub(crate) prs_watch: std::collections::BTreeMap<String, stack_watch::Watch>,
     /// Those whose last ↻ failed, and why, till they are read.
     #[serde(skip)]
     pub(crate) prs_unread: std::collections::BTreeMap<String, &'static str>,
@@ -9108,6 +9130,7 @@ impl Default for Model {
             owns_updating: Default::default(),
             owns_failed: Default::default(),
             prs_refreshing: Default::default(),
+            prs_watch: Default::default(),
             prs_unread: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
@@ -10049,6 +10072,7 @@ impl Model {
             Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
             }
+            Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
             Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
             Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
@@ -10064,7 +10088,7 @@ impl Model {
             }
             Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
             Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-            Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+            Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
             Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only Taloplex reads its files"),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
@@ -11587,8 +11611,10 @@ impl Model {
                 self.prs.retain(|(of, ..)| *of != repo);
                 self.prs_unread.remove(&repo);
                 if !branches.is_empty() {
-                    self.prs.push((repo, prs, branches));
+                    self.prs.push((repo.clone(), prs, branches));
+                    self.prs_watch_known(&repo);
                 }
+                self.link_read_prs();
             }
             Action::PrOpen { path, browser } => {
                 let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
@@ -11758,6 +11784,7 @@ impl Model {
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::TaskPrs { id, links, read } => self.link_prs(id, links, read),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
             Action::TourOffered { task, checkout, stops } => self.tour_offered(task, &checkout, stops, effects),
@@ -13692,6 +13719,7 @@ impl Model {
             Action::StackUpdateWhy { root } => self.own_words_fold(&root),
             Action::PrsRefresh { root } => self.prs_refresh(&root, effects),
             Action::PrsRefreshed { repo, why } => self.prs_refreshed(&repo, why, effects),
+            Action::PrsWatched { repo, came } => self.prs_watch(repo, came, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -18074,6 +18102,7 @@ impl Model {
             live: session.and_then(Found::doing),
             model: session.and_then(|s| s.model.clone()),
             tags,
+            prs: self.own_prs(task),
             started: task.started_at.map(|at| tasks::age(at, now)),
             agent_time: progress::duration(task.work.iter().map(|w| w.clock.ms).sum()),
             workspace: format!("{} · {}", plural(tabs, "tab"), plural(panes, "pane")),
@@ -20473,6 +20502,7 @@ mod tests {
         Action::ComposePick { .. },
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
+        Action::TaskPrs { .. },
         Action::AgentMemory { .. },
         Action::CommentReply { .. },
         Action::TourOffered { .. },
@@ -20670,6 +20700,7 @@ mod tests {
         Action::StackUpdateWhy { .. },
         Action::PrsRefresh { .. },
         Action::PrsRefreshed { .. },
+        Action::PrsWatched { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
         Action::SetPrThreads { .. },
@@ -21272,6 +21303,7 @@ mod tests {
                 given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
                 at: 1,
             },
+            Action::TaskPrs { id: 1, links: Vec::new(), read: false },
             Action::AgentMemory { id: 1, text: String::new() },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
             Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
@@ -21503,6 +21535,7 @@ mod tests {
             Action::StackUpdateWhy { root: text() },
             Action::PrsRefresh { root: text() },
             Action::PrsRefreshed { repo: text(), why: None },
+            Action::PrsWatched { repo: text(), came: Err("gh did not answer") },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -21719,7 +21752,7 @@ mod tests {
             Action::MachinesPairConfirm,
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
-            Action::MachineRepos { worker: crate::workers::WorkerId(1), repo: None },
+            Action::MachineRepos { worker: crate::workers::WorkerId(1), repo: "app".into() },
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::HostsRead { provider: "p".into() },
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },
@@ -23238,7 +23271,9 @@ mod tests {
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
                     Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+                    Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
+                        Some("only Taloplex reads sessions")
+                    }
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>
@@ -23293,6 +23328,7 @@ mod tests {
                     Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
+                    Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
                     Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
@@ -34990,7 +35026,9 @@ mod tests {
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
                     Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+                    Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
+                        Some("only Taloplex reads sessions")
+                    }
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>
@@ -35045,6 +35083,7 @@ mod tests {
                     Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
+                    Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
                     Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)

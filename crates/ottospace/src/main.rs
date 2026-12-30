@@ -46,6 +46,7 @@ use ottospace_core::model::repo_dots::{Look, Looks};
 use ottospace_core::model::zones::RailFocus;
 use ottospace_core::model::{CONFIRM_UP, Glyph, Owner, Space, TabAt, repo_dots};
 use ottospace_core::notice::{self, Notice};
+use ottospace_core::pr_links::Link;
 use ottospace_core::repos::{Checkout, Repo};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::rules::{self, Facts};
@@ -181,6 +182,7 @@ mod program_edit;
 mod progress;
 mod projects;
 mod prs;
+mod prs_watch;
 mod recolour;
 mod record;
 mod remote;
@@ -739,6 +741,10 @@ impl AssetSource for Assets {
             "icons/run-done.svg" => Some(include_bytes!("../assets/icons/run-done.svg")),
             "icons/runner-claude.svg" => Some(include_bytes!("../assets/icons/runner-claude.svg")),
             "icons/runner-codex.svg" => Some(include_bytes!("../assets/icons/runner-codex.svg")),
+            "icons/os-mac.svg" => Some(include_bytes!("../assets/icons/os-mac.svg")),
+            "icons/os-windows.svg" => Some(include_bytes!("../assets/icons/os-windows.svg")),
+            "icons/os-linux.svg" => Some(include_bytes!("../assets/icons/os-linux.svg")),
+            "icons/github.svg" => Some(include_bytes!("../assets/icons/github.svg")),
             "icons/bug.svg" => Some(include_bytes!("../assets/icons/bug.svg")),
             "icons/comment.svg" => Some(include_bytes!("../assets/icons/comment.svg")),
             "icons/flask.svg" => Some(include_bytes!("../assets/icons/flask.svg")),
@@ -1681,6 +1687,7 @@ struct Workspace {
     /// Review lists' changes, read off the main thread; each one's list scroll and the row it last showed.
     review_reader: review_pane::Reader,
     stack_fetcher: stack_fetch::Fetcher,
+    prs_watcher: prs_watch::Watcher,
     review_scroll: RefCell<HashMap<PaneId, gpui::UniformListScrollHandle>>,
     review_shown: RefCell<HashMap<PaneId, usize>>,
     city_drawn: city::Shared,
@@ -2128,6 +2135,7 @@ impl Workspace {
                     this.take_explorer_reads(window, cx);
                     this.take_review_reads(window, cx);
                     this.take_stacks(window, cx);
+                    this.tick_prs_watch(window, cx);
                     this.store_layout(false);
                     this.store_key_use(false);
                     if ticks.every(15, 0) {
@@ -2669,6 +2677,7 @@ impl Workspace {
             explorer_shown: RefCell::default(),
             review_reader: review_pane::Reader::new(),
             stack_fetcher: stack_fetch::Fetcher::new(),
+            prs_watcher: prs_watch::Watcher::new(),
             review_scroll: RefCell::default(),
             review_shown: RefCell::default(),
             city_drawn: city::Shared::default(),
@@ -5294,6 +5303,22 @@ impl Workspace {
                     });
                     continue;
                 }
+                Request::TaskLinkPr { pr } => {
+                    let Caller::Task(id) = self.caller(pass.as_ref()) else {
+                        let _ = reply.send(control::error("task_link_pr requires a live task pass"));
+                        continue;
+                    };
+                    let Some(link) = Link::parse(&pr) else {
+                        let _ = reply.send(control::error("pr: a GitHub pull request's URL, owner/repo#12 or 12"));
+                        continue;
+                    };
+                    let links = vec![Link { own: true, ..link }];
+                    self.dispatch(Action::TaskPrs { id, links, read: false }, Origin::Socket, window, cx);
+                    let own = self.model.tasks.get(id).map(|task| task.prs.iter().filter(|link| link.own));
+                    let own: Vec<&Link> = own.into_iter().flatten().collect();
+                    let _ = reply.send(serde_json::json!({ "ok": true, "task": id, "prs": own }).to_string());
+                    continue;
+                }
                 Request::AgentMemory { note, key, scope } => {
                     let Caller::Task(id) = self.caller(pass.as_ref()) else {
                         let _ = reply.send(control::error("agent_memory requires a live task pass"));
@@ -6230,7 +6255,9 @@ impl Workspace {
         let model = &self.model;
         let terminals = &self.terminals;
         let panes = || pane_runners(terminals);
-        poller.ask(open, || model.followed_sessions(), model.worked_sessions(), panes, now, day_start(now));
+        // Then a few never read for their pull requests: tasks done before those were kept.
+        let work = || [model.worked_sessions(), model.unread_prs()].concat();
+        poller.ask(open, || model.followed_sessions(), work, panes, now, day_start(now));
         let (read, stopped) = (poller.take(), poller.stopped());
         let (mut found, mut seen, mut worked, mut in_panes) = (None, None, Vec::new(), None);
         for read in read {
@@ -6247,9 +6274,20 @@ impl Workspace {
             self.dispatch(Action::SessionsInPanes { found }, Origin::System, window, cx);
             cx.notify();
         }
-        for (work, cwd) in worked {
-            self.dispatch(Action::SessionWork { work, cwd }, Origin::System, window, cx);
-            cx.notify();
+        let at_work = if worked.is_empty() { Vec::new() } else { self.model.worked_sessions() };
+        for sessions::Worked { work, cwd, prs, gone } in worked {
+            let is_at_work = at_work.iter().any(|(runner, id, _)| (runner, id) == (&work.runner, &work.session));
+            // One at work with no file yet may have one later.
+            if gone && is_at_work {
+                continue;
+            }
+            if let Some(linked) = self.model.session_prs(&work.runner, &work.session, prs) {
+                self.dispatch(linked, Origin::System, window, cx);
+            }
+            if is_at_work {
+                self.dispatch(Action::SessionWork { work, cwd }, Origin::System, window, cx);
+                cx.notify();
+            }
         }
         if let Some(seen) = seen {
             // Adopted tasks follow their sessions by this, with the section closed.
@@ -9858,6 +9896,10 @@ impl Workspace {
             match result {
                 // The user's ↻ failed, or is on its way after this one: said then, and what was known stays.
                 Err(_) if self.model.repo_refreshing(&repo) => {}
+                // On show: its line says when GitHub does not answer.
+                Err(why) if self.prs_watching(&repo) => {
+                    self.pr_note = (setting == ottospace_core::prs::Setting::On).then_some(why);
+                }
                 Ok((prs, branches)) => {
                     self.pr_note = None;
                     self.dispatch(Action::SetPrs { repo, prs, branches }, Origin::System, window, cx);

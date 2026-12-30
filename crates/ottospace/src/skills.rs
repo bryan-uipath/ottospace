@@ -115,7 +115,7 @@ impl Workspace {
             }
             if before.is_none_or(|before| (before.scope, before.runner) != (skill.scope, skill.runner)) {
                 let count = skills.iter().filter(|s| (s.scope, s.runner) == (skill.scope, skill.runner)).count();
-                rows.push(sub_heading(skill.runner.label(), count).into_any_element());
+                rows.push(sub_heading(skill.runner.label(), Some(count)).into_any_element());
             }
             let home = home.clone();
             rows.push(self.virtual_row(Some(listed), Some(Mark::Skill(at)), crate::ROW, cx, move |this, cx| {
@@ -193,8 +193,8 @@ impl Workspace {
     }
 }
 
-/// A name over rows in a well, and how many: a runner's over its skills in a scope's well.
-pub(crate) fn sub_heading(label: &str, count: usize) -> impl IntoElement + use<> {
+/// A name over rows in a well, and how many, if said: a runner's over its skills in a scope's well.
+pub(crate) fn sub_heading(label: &str, count: Option<usize>) -> impl IntoElement + use<> {
     let muted = |text: String| div().flex_none().text_xs().text_color(rgb(theme::MUTED)).child(text);
     div()
         .flex()
@@ -203,7 +203,7 @@ pub(crate) fn sub_heading(label: &str, count: usize) -> impl IntoElement + use<>
         .px_2()
         .pt_1()
         .child(div().text_xs().text_color(rgb(theme::MUTED)).child(label.to_string()))
-        .child(muted(format!("· {count}")))
+        .children(count.map(|count| muted(format!("· {count}"))))
 }
 
 /// A skill's hover: its description, where it really is when linked, why it did not read, its file.

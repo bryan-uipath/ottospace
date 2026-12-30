@@ -472,7 +472,10 @@ impl Gen<'_> {
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadPriority(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
-            1 if self.rng.coin() => MenuOf::Host(self.host_id()),
+            1 if self.rng.coin() => match self.rng.coin() {
+                true => MenuOf::Host(self.host_id()),
+                false => MenuOf::Access(self.host_id(), RunnerId::Claude),
+            },
             0 if self.rng.coin() => {
                 let mut keys: Vec<String> = self.m.personas().iter().map(|p| p.key()).collect();
                 keys.push("@made-up".into());
@@ -680,7 +683,6 @@ impl Gen<'_> {
             6 => Ask::Editor(self.host_id()),
             0 => Ask::Connect(self.host_id()),
             5 => Ask::Tree(self.worker_id(), "app".into(), self.rng.pick(&["one", "two"]).into()),
-            4 if self.rng.coin() => Ask::Levels(self.host_id(), RunnerId::Claude),
             4 => Ask::Access(self.host_id(), RunnerId::Claude, self.rng.pick(&crate::workers::Access::ALL)),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
             2 => Ask::Remove(self.worker_id()),
@@ -1291,6 +1293,8 @@ impl Gen<'_> {
             created: self.rng.coin().then(|| self.time()),
             session: self.rng.one_in(4).then(|| self.link()),
             handoff: None,
+            prs: Vec::new(),
+            prs_read: false,
             runs: Vec::new(),
             waits: None,
             notes: None,
@@ -2146,6 +2150,17 @@ const MAKERS: &[Make] = &[
         }),
         at: g.time(),
     },
+    |g| Action::TaskPrs {
+        id: g.task(),
+        links: (0..g.rng.below(3))
+            .map(|_| crate::pr_links::Link {
+                repo: g.rng.coin().then(|| "o/r".to_string()),
+                number: 1 + g.rng.below(200) as u32,
+                own: g.rng.coin(),
+            })
+            .collect(),
+        read: g.rng.coin(),
+    },
     |g| Action::LayoutSaved { on: g.rng.coin() },
     |g| Action::CommentReply {
         task: g.task(),
@@ -2345,10 +2360,7 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairConfirm,
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
-    |g| Action::MachineRepos {
-        worker: g.worker_id(),
-        repo: g.rng.coin().then(|| g.rng.pick(&["app", "web", "gone"]).into()),
-    },
+    |g| Action::MachineRepos { worker: g.worker_id(), repo: g.rng.pick(&["app", "web", "gone"]).into() },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
     |g| Action::HostsRead { provider: g.rng.pick(&["lab", "lab", "gone"]).into() },
     |g| Action::HostsSaid {
@@ -3291,8 +3303,8 @@ const MAKERS: &[Make] = &[
         // One asked for, or one of a commit no longer its pull request's.
         let asks = g.m.own_asks(true);
         let (root, oid) = asks.into_iter().next().unwrap_or_else(|| (g.name(DIRS), "9".repeat(40)));
-        let hows = [Own::Has, Own::Newer, Own::Uncommitted, Own::Programs, Own::Parted { here: 1, there: 2 }];
-        Action::OwnSeen { root, oid, how: hows[g.rng.below(5) as usize] }
+        let hows = [Own::Has, Own::Had, Own::Newer, Own::Uncommitted, Own::Programs, Own::Parted { here: 1, there: 2 }];
+        Action::OwnSeen { root, oid, how: hows[g.rng.below(6) as usize] }
     },
     |g| Action::StackUpdated {
         root: g.name(DIRS),
@@ -3302,6 +3314,16 @@ const MAKERS: &[Make] = &[
     |g| Action::StackUpdateWhy { root: g.name(DIRS) },
     |g| Action::PrsRefresh { root: g.name(DIRS) },
     |g| Action::PrsRefreshed { repo: g.repo_path(), why: g.rng.coin().then_some("gh did not answer") },
+    |g| {
+        // Closed, or pushed to.
+        let at = g.rng.coin().then(|| ("7".repeat(40), "main".to_string()));
+        let (repo, numbers) = match g.m.prs_watched().pop() {
+            Some(of) => (of.repo, of.numbers),
+            None => (g.repo_path(), vec![7]),
+        };
+        let heads = numbers.into_iter().map(|n| (n, at.clone())).collect();
+        Action::PrsWatched { repo, came: if g.rng.coin() { Ok(heads) } else { Err("gh did not answer") } }
+    },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -4996,6 +5018,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
+            // A named pane goes to the second display focused, as `Focus` does.
+            | Action::SideRail(crate::model::side_rail::Act::Move { pane: Some(_) })
             | Action::Focus { .. }
             // The status bar's "in a terminal": focuses that agent's pane, as `Focus` does.
             | Action::TerminalAgentGo
@@ -6849,7 +6873,9 @@ fn check(m: &Model) -> Result<(), String> {
             MenuOf::ReposAdd => m.sidebar() == Some(Section::Repos) && !m.repo_dirs.fixed,
             MenuOf::ProjectsAdd => m.sidebar() == Some(Section::Projects),
             MenuOf::RailTools => m.rail_folded() && !items.is_empty(),
-            MenuOf::Machine(_) | MenuOf::Host(_) => m.sidebar() == Some(Section::Machines) && !items.is_empty(),
+            MenuOf::Machine(_) | MenuOf::Host(_) | MenuOf::Access(..) => {
+                m.sidebar() == Some(Section::Machines) && !items.is_empty()
+            }
             // The selected space, with two tasks or more to pick.
             MenuOf::SpaceTasks(of) => of == m.space() && items.len() > 1,
             MenuOf::Back => !items.is_empty(),
@@ -9690,7 +9716,10 @@ impl Run {
                 }
                 Effect::HostAccess { host, .. } => {
                     let there = m.hosts.granting.as_ref() == Some(host) && m.host_worker(host).is_some();
-                    let said = matches!(action, Action::HostDo { ask: crate::hosts::Ask::Access(..) });
+                    let said = matches!(
+                        action,
+                        Action::HostDo { ask: crate::hosts::Ask::Access(..) } | Action::RowMenuChoose { .. }
+                    );
                     ensure!(user && said && there, "{origin:?}'s {action:?} changed what agents may do on {host:?}")
                 }
                 Effect::HostConnect { host, .. } => {
@@ -9703,7 +9732,7 @@ impl Run {
                 }
                 // A worktree goes at the user's yes alone, no agent in it.
                 Effect::TreesRead { worker, gone: None } => {
-                    ensure!(m.repos_open(*worker, None), "{origin:?}'s {action:?} read {worker:?}'s, closed")
+                    ensure!(m.machines_open.contains(worker), "{origin:?}'s {action:?} read {worker:?}'s, closed")
                 }
                 Effect::TreesRead { worker, gone: Some((alias, name, _)) } => {
                     let asked = crate::hosts::Ask::Tree(*worker, alias.clone(), name.clone());
@@ -10041,7 +10070,8 @@ impl Run {
                     "{origin:?}'s {action:?} moved the user's branch"
                 ),
                 Effect::PrsRefresh { .. } => ensure!(
-                    user && matches!(action, Action::PrsRefresh { .. }),
+                    user && matches!(action, Action::PrsRefresh { .. })
+                        || origin != Origin::Socket && matches!(action, Action::PrsWatched { .. }),
                     "{origin:?}'s {action:?} read pull requests again"
                 ),
                 Effect::ThreadResolve { .. } => ensure!(
@@ -19203,6 +19233,60 @@ fn a_box_whose_last_capture_goes_takes_the_keys_from_the_live_app() {
             .sent_by(Origin::User),
         Action::Enter { pane: 1 }.sent_by(Origin::User),
         Action::CaptureRemove { material: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A pane of another tab sent to the second display by name: its tab is shown (seed 145).
+#[test]
+fn a_named_pane_moved_to_the_second_display_shows_its_tab() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::SetDisplays {
+            displays: vec![
+                Display {
+                    uid: "d1".into(),
+                    frame: Frame { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 },
+                    scale: 2.0,
+                    visible: None,
+                },
+                Display {
+                    uid: "d2".into(),
+                    frame: Frame { x: 1728.0, y: 0.0, w: 1728.0, h: 1117.0 },
+                    scale: 2.0,
+                    visible: None,
+                },
+            ],
+            main: Some("d1".into()),
+        }
+        .sent_by(Origin::User),
+        Action::SideRail(crate::model::side_rail::Act::Move { pane: Some(2) }).sent_by(Origin::User),
     ])
     .unwrap();
 }

@@ -1,0 +1,17 @@
+{"env":{"OTTOSPACE_GH":"{ROOT}/gh"}}
+# A task found by its pull request (goto-pr/home/tasks, prs, made up). Its card: a stack's three, each as it
+# stands. Go to (⌘P): its own first, then one that only worked with it, then one whose prompt has the number.
+{"section":"repos"}
+{"until":"repos_bar.0","exists":true}
+{"sleep_ms":3000}
+{"section":"tasks"}
+{"hover":"task:1","at":[0.3,0.3]}
+{"sleep_ms":1200}
+{"shot":"card"}
+{"cmd":"mouse","action":"move","x":-50,"y":-50,"as":"user"}
+{"cmd":"key","keys":"cmd-p","as":"user"}
+{"until":"goto_rows.0"}
+{"shot":"places"}
+{"cmd":"key","keys":"7 6 4 5","as":"user"}
+{"settle":true}
+{"shot":"found"}

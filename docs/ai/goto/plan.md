@@ -43,6 +43,10 @@ Tiers, then how well it matches, then recency. Undone before done only within a 
 Letters apart come last, and never in a prompt: scattered through a long one they match nearly
 anything.
 
+Pull requests (2026-12-30): its own by number, right after its id; one its agent only named (`gh pr view 7645`),
+after its place. Claude Code's own `pr-link` records are not used: it writes one for any link it sees,
+a search's output too. Both kinds are read from the commands (`pr_links.rs`).
+
 ## Later: conversations
 
 Measured on 150 of the newest 1,500 Claude session files: 514 MB, of which 2.95 MB (0.6 %) is words said. So

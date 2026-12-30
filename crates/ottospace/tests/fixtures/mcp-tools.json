@@ -1205,6 +1205,26 @@
       }
     },
     {
+      "name": "task_link_pr",
+      "description": "Link your task to a pull request it works on, each of a stack's. One you open with gh pr create is linked already.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pr": {
+            "type": "string",
+            "description": "GitHub URL, owner/repo#12 or 12"
+          }
+        },
+        "required": [
+          "pr"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "task_handoff",
       "description": "Save a checkpoint for the next runner; replaces the last.",
       "inputSchema": {

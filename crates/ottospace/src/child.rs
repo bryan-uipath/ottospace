@@ -28,11 +28,13 @@ pub fn run(command: Command, timeout: Duration, most: u64) -> Result<Said, Strin
 }
 
 /// `run`, killed as soon as `stop` says so (looked at while it waits).
-pub fn run_until(command: Command, timeout: Duration, most: u64, stop: &dyn Fn() -> bool) -> Result<Said, String> {
+pub fn run_until(mut command: Command, timeout: Duration, most: u64, stop: &dyn Fn() -> bool) -> Result<Said, String> {
+    command.stdin(Stdio::null());
     run_fed(command, None, timeout, most, stop, false)
 }
 
 /// `run_until` in a process group of its own, killed whole as it ends: what it started goes too.
+/// Its stdin is as the caller set it.
 pub fn run_group(mut command: Command, timeout: Duration, most: u64, stop: &dyn Fn() -> bool) -> Result<Said, String> {
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     run_fed(command, None, timeout, most, stop, true)
@@ -52,7 +54,9 @@ fn run_fed(
     group: bool,
 ) -> Result<Said, String> {
     let name = command.get_program().to_string_lossy().rsplit('/').next().unwrap_or("program").to_string();
-    command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() });
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|err| format!("{name}: {err}"))?;
     // Its stdin ends with the input: written on a thread, as a full pipe would hold this up.

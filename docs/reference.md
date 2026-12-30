@@ -45,7 +45,7 @@ terminals do not keep running. What is designed but not built: the
 | Sneak mode (⌘; or ⌘⌃G): a letter label on each of Taloplex's own controls, and on the buttons and text fields of the focused app pane; typing it clicks the control, presses the app's button, or focuses its text field | Works today |
 | Scrolling over an app pane you are not in enters it (`APP`), as a click does, and that first scroll reaches the app | Verified on CI (`e2e-apps`): the wheel enters, the window comes up under the pointer and the canary receives the first scroll |
 | [Command palette](#command-palette) (⌘⇧P): every command of the menu bar by name, with its key; a Developer group | Works today |
-| [Go to](#go-to) (⌘P): a task, done ones too, by its name, number, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
+| [Go to](#go-to) (⌘P): a task, done ones too, by its name, number, pull requests, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
 | [Accessibility inspector](#accessibility-inspector): a hosted app's accessibility tree in the right drawer's place, read-only | Works today |
 | [Zoom out](#zoom-out) (⌘⇧\\): every tab of the workspace on show as a tile on a grid, each a live miniature; arrows select, ↵ goes in, Esc goes back | Works today |
 | Marks (Mark Pane, Mark Tab, ⌘' and a letter): named ways back to a pane or a tab, kept in `~/.ottospace/marks.json` | Works today |
@@ -577,6 +577,21 @@ command("Open Today's Note", async () => {
 });
 ```
 
+A command can also ask Taloplex, as it runs: `windows.list()` gives the windows on screen, front to back, each with its `app` (a bundle id), `title`,
+`identifier` (macOS's own name for it, or null), `frame`, `front` and `id`; not Taloplex's own, nor one in a pane of it. `store.get(key)` and
+`store.set(key, value)` keep JSON from one run to the next, in `~/.ottospace/config-data` (a value to 1 MB, 16 MB in all; null takes it out). For example:
+
+```ts
+import { command, shell, store, windows } from "taloplex";
+
+command("Back to the Last Meeting App", async () => {
+  const meeting = (await windows.list()).find((w) => ["us.zoom.xos", "com.microsoft.teams2"].includes(w.app));
+  if (meeting) await store.set("meeting", meeting.app);
+  const app = meeting?.app ?? (await store.get("meeting"));
+  if (typeof app === "string") await shell.cmd(`open -b ${app}`);
+});
+```
+
 Commands that come with Taloplex, in its own `config.builtins.ts`, need no turning on, only the flag: they are rows of the App group. A command of yours with
 the same title is run in its place. Toggle Dock hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.
@@ -644,19 +659,29 @@ Type to find one. Each word is looked for everywhere, and every word must be fou
 (`app login`), best first:
 
 1. a task's number, whole (`629` or `#629`);
-2. its name, as the Tasks section shows it;
-3. its repository, worktree (its label or its folder), branch, `#project` or state (`running`, `needs`)
-   (a branch named `main` or `master` finds none: most tasks in a repository's own folder have it);
-4. what its panes show: a web page's address, a file's path, an app and its window's title;
-5. its prompt, from the start of a word;
-6. the word's letters, in order but apart, in its name (`fxl`: fix-login).
+2. a pull request of its own, by its whole number (`7645`, `app#7645`) or its link pasted;
+3. its name, as the Tasks section shows it;
+4. its repository, worktree (its label or its folder), branch, `#project` or state (`running`, `needs`)
+   (a branch named `main` or `master` finds none: most tasks in a repository's own folder have it); a pull
+   request's title, or how it stands (`draft`, `failing`, `changes requested`, `conflicts`, `checks running`,
+   `review required`, `ready`, `merged`), while it is in what Repos reads (open, or of a branch checked out);
+5. a pull request its agent's commands named (`gh pr view 7645`), by its number;
+6. what its panes show: a web page's address, a file's path, an app and its window's title;
+7. its prompt, from the start of a word;
+8. the word's letters, in order but apart, in its name (`fxl`: fix-login).
+
+**A task's pull requests** are its own when its agent opened them (`gh pr create`, `gh stack submit`), when
+its worktree's branch has one open (each branch of a stack, as it is checked out; of several tasks there,
+only the one the worktree was made for), or when its agent links
+them (`task_link_pr`). They stay its once merged and its worktree gone; its hover card lists them. Tasks done before
+this was kept are read a few at a time in the background, the last done first.
 
 Among equals a task not done comes before one done, then the one used last; tasks that share the space on show, right after the space
 before it. Workspaces are found by name, folder and panes, and the
 checkouts the Repos section lists, once something is typed, by name, folder and branch.
 
 A row is a mark in its state's colour (a ring: nothing under way; a workspace's or a checkout's
-icon), its name, its repository and worktree, its number, and how long ago it was filed, started or
+icon), its name, its repository and worktree, its newest pull request (`PR #7646 +1`: a stack's others), its number, and how long ago it was filed, started or
 ended. What matched is in bold; matched by words the row does not show, it has a line more that quotes
 them (`prompt …after a token refresh`, `open https://…`). The foot says what each key does now.
 
@@ -1676,7 +1701,7 @@ says so.
   row: `main › … › #1723 › #1724 › … › #1730`, `8/14`, a `…`'s menu the rest), and so
   have the second display's files: a click on another shows its change instead, as the Changes section's `▾` does, not checked out;
   `]s` and `[s`, in the list or in a diff of it, go to the one over it or under it. The open diff stays on its file at the same lines while that
-  one changes it too, else shows its first file not done. **One | Whole** over the files, or `ga` in the list or a diff, turns the whole stack into one change, from the branch under it to its top, and back to the pull request you came from, the file kept (in Changes: The whole stack in the `▾` menu). There each changed line has its pull request's number beside it: the last one that changed it. `#685 is behind #684` says a pull request lacks the last commit of the one it is on; a line with no number is in none of them, as one you have not pushed is. With `pr_post` a comment there may be for the pull request of its line (none while one is behind). `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of Taloplex's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. `#685 has newer commits on GitHub` says the branch checked out there is behind its own pull request: **Update** (your press only) gets them through your `git` and moves your branch forward, as `git pull --ff-only` does, no hook run. With changes not committed, an agent at work there, a program named by the repository's own git config, or commits on both sides it says so instead, and nothing moves. A pick is the checkout's, in every view
+  one changes it too, else shows its first file not done. **One | Whole** over the files, or `ga` in the list or a diff, turns the whole stack into one change, from the branch under it to its top, and back to the pull request you came from, the file kept (in Changes: The whole stack in the `▾` menu). There each changed line has its pull request's number beside it: the last one that changed it. `#685 is behind #684` says a pull request lacks the last commit of the one it is on; a line with no number is in none of them, as one you have not pushed is. With `pr_post` a comment there may be for the pull request of its line (none while one is behind). `vs #684 ▾` picks the base. Where some of its commits are not on this Mac, **Fetch stack** (there and in Changes; your press only) gets them through your `git` into refs of Taloplex's own (`refs/ottospace/stack/`): your branches, `origin/*` and tags stay as they are. Under the stack a line says how it stands with GitHub: `✓ Up to date with GitHub`, `Checking GitHub…`, or what is newer; while it is on show it is checked every 20 seconds by itself. `#685 has newer commits on GitHub` says the branch checked out there is behind its own pull request: **Update** (your press only) gets them through your `git` and moves your branch forward, as `git pull --ff-only` does, no hook run. With changes not committed, an agent at work there, a program named by the repository's own git config, or commits on both sides it says so instead, and nothing moves. A pick is the checkout's, in every view
   of it, until another branch is checked out; it is not kept over a restart. With `pr_threads` on, the first row is the brief: its pull request's title and description, drawn beside
   as a page of its own, ticked as a file is (one edited since is no longer done). `gt` (or Tour in the header)
   asks the workspace's agent for a tour: the few changes that matter most, each a stop with its words under its
@@ -2619,14 +2644,14 @@ two minutes. The listener takes `workers.port` on loopback and the checked inter
 worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says
-only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
-the agents found there and whether each asks first (`claude · asks first`, `claude · auto`, `claude · full access`);
-lost with jobs running, how long they go on before it stops them (its offline limit); then its tasks not done, in the Tasks section's rows and
-order (a click opens one, a right click its menu). **Repos** under it (**Folders** on one paired by hand) opens to the
-repositories it shares, and each of those to the worktrees tasks got there: each one's branch, who has it (an agent `at
+only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its cores, CPU, memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
+lost with jobs running, how long they go on before it stops them (its offline limit); then its sections. **Coding agents**: Claude and Codex, each signed in there or
+not (a provider's machine), and what it may do unasked (`Ask first`, `Auto`, `Full access`; a click changes it on a provider's machine). **Tasks**: those not done, in the Tasks section's rows and
+order (a click opens one, a right click its menu), and a + for another. **Repos** (**Folders** on one paired by hand): the
+repositories it shares, each opening to the worktrees tasks got there. **Resources**: GitHub, signed in there or not. A worktree's row says its branch, who has it (an agent `at
 work`, or its task's state), and what only it holds (files not committed, commits on no other branch). **Remove…**, on hover, on one whose task is
 done asks, then removes it there; its branch stays while it has such commits. Open or closed, each is so again after a restart. The **+** on its row, on hover, also New task… in its menu, opens the new-task
-box with that machine picked. ⋯ or a right click opens the menu: Remove… asks (Remove or Keep), then forgets its key (and
+box with that machine picked. ⋯ or a right click opens the menu: Unpair… asks (Unpair or Keep), then forgets its key (and
 tells it, if connected).
 
 **Machine providers.** Whatever makes your machines (a cloud's CLI, a script) gets a section of its own once
@@ -2668,9 +2693,9 @@ that SSH, pairs it with no code, shares the git repositories in its home folder 
 at boot. It is then a worker as any other, its link an SSH forward this Mac keeps up and starts again when it drops
 (the row says why while it is down). Set up again…, in its menu (⋯), updates the worker and shares new repositories; not while a task
 runs there. Tasks there run as you, with the sign-ins the machine holds (see below): the machine
-is the boundary, not the worker's policy. Remove forgets the worker; the machine itself stays.
+is the boundary, not the worker's policy. Unpair… forgets the worker; the machine itself stays.
 
-Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude…: a
+Claude is signed in once a machine, not once a task. A machine where it is not says so, with Sign in to Claude… (open, Sign in… on Claude's row): a
 terminal at the sign-in there, which closes once you have signed in. Asked after Connect, each time its link comes up and at each Refresh; Claude
 says when a sign-in ends (`claude auth status --text`), and then it is asked for again. A worker an older Taloplex
 installed cannot say: Set up again….
@@ -2678,13 +2703,13 @@ installed cannot say: Set up again….
 Codex, where it is installed, is signed in the same way, on its own: **Sign in to Codex…** beside it, by a code typed on the page
 its terminal names. Until then a task for Codex is not sent there, and its box says so. Your own Codex sign-in there is not used.
 
-Its `gh`, once Claude is signed in: **Sign in to GitHub…**. GitHub's page opens in this Mac's browser, the code already
+Its `gh`, once Claude is signed in: **Sign in…** on GitHub's row, under Resources. GitHub's page opens in this Mac's browser, the code already
 copied: paste it there, and the rest ends by itself. The machine's row says the code meanwhile, with Copy code and Open GitHub.
 Private repositories then clone there, and tasks there, and `git`, can use it as you.
 Without it only public ones clone. No `gh` there: nothing is offered. A sign-in revoked on GitHub
 still counts as one: `gh auth login` there.
 
-The **+** on a set-up machine's Repos, on hover, also Add repo… in its menu (⋯), lists this Mac's repositories on GitHub, those whose
+The **+** on a set-up machine's Repos lists this Mac's repositories on GitHub, those whose
 name a folder shared there has marked ✓: ↵ on one says so, and ↵ again
 asks for it all the same (its folder is another owner's, say, or was deleted). Type to narrow it, or `owner/name` or a GitHub link for another. ↵ clones the row there and closes the list.
 The machine's row then shows how far it is, the command run there and git's last line, then what was cloned. Another added meanwhile waits its turn under it, × to
@@ -2693,8 +2718,8 @@ into `~/workspace` (none there: its home folder), by its own `gh` where that is 
 and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a
 branch is the task's to check out. A worker an older Taloplex installed clones, but does not say how far: Set up again….
 
-**Claude's access…**, in the menu (⋯) of a machine set up, is what Claude does there without asking you, its default for
-every task there. The row then asks which, and says what each means:
+**Claude's level**, on its row under Coding agents, is what Claude does there without asking you, its default for
+every task there. A click opens its menu. Full access asks first, and so does less than it has:
 
 | | |
 |---|---|
@@ -2702,7 +2727,7 @@ every task there. The row then asks which, and says what each means:
 | Auto | Claude's own auto mode: it runs what it judges safe; what it still asks comes to you. No folder holds it: such a command reaches all the account can |
 | Full access | any command, any file and the machine's sign-ins, unasked: it can install tools and clone what it needs. For a machine kept for agents |
 
-Codex's own line there (**Codex's access…**) says the same of Codex, whose Auto is narrower: its sandbox lets it read any file and write
+Codex's own row says the same of Codex, whose Auto is narrower: its sandbox lets it read any file and write
 in its task's folder alone, with no network; more than that, a commit too, comes to you. One runner's
 Full access reaches the other's sign-in: they share the account.
 
@@ -2793,7 +2818,7 @@ to look and start it. A changed file an unchanged `CLAUDE.md` imports (`@notes.m
 files, a sparse checkout. A worker an older Taloplex installed: Set up again… first. Only you bring a task back.
 
 With `create`, New… shows the command, and Create runs it; the machine is listed once it is there, to Connect. With
-`delete`, a machine's menu (⋯ or a right click) has Delete…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
+`delete`, a machine's menu (⋯ or a right click) has Delete machine…, which asks, then deletes it and all on it, and forgets its worker once it is listed no more; not while a task runs
 there, or may (its link lost, until its offline limit).
 Neither is ever an agent's. Quit as one runs and it may still end: Refresh says what is there. A worker keeps its
 provider's key: rename the key, and Connect it again.

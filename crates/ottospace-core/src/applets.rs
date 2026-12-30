@@ -403,10 +403,6 @@ pub fn ask(line: &str) -> Option<Ask> {
     let line: Value = serde_json::from_str(line).ok()?;
     let token = line["token"].as_str().filter(|t| t.len() == 16 && t.bytes().all(|b| b.is_ascii_hexdigit()))?;
     let (token, id) = (token.to_string(), line["id"].as_u64()?);
-    let key = || match line["key"].as_str() {
-        Some(key) if !key.is_empty() && key.len() <= MAX_KEY => Ok(key.to_string()),
-        _ => Err(Refused::BadInput),
-    };
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
         Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
@@ -414,14 +410,23 @@ pub fn ask(line: &str) -> Option<Ask> {
             let parts = line["value"].as_str().and_then(|text| serde_json::from_str::<Vec<Part>>(text).ok());
             parts.filter(|parts| parts.len() <= 64).map(|parts| Call::Parts { parts }).ok_or(Refused::BadInput)
         }
-        Some("get") => key().map(|key| Call::Get { key }),
-        Some("set") => key().and_then(|key| {
-            let value = line["value"].as_str().ok_or(Refused::BadInput)?;
-            if value.len() > MAX_VALUE { Err(Refused::TooBig) } else { Ok(Call::Set { key, value: value.into() }) }
-        }),
-        _ => Err(Refused::BadInput),
+        _ => stored(&line),
     };
     Some(Ask { token, id, load: line["load"].as_u64(), call })
+}
+
+/// A line as a call of the store, a page's or `config.ts`'s.
+pub(crate) fn stored(line: &Value) -> Result<Call, Refused> {
+    let key = line["key"].as_str().filter(|key| !key.is_empty() && key.len() <= MAX_KEY);
+    let key = || key.map(String::from).ok_or(Refused::BadInput);
+    match line["op"].as_str() {
+        Some("get") => Ok(Call::Get { key: key()? }),
+        Some("set") => {
+            let (key, value) = (key()?, line["value"].as_str().ok_or(Refused::BadInput)?);
+            if value.len() > MAX_VALUE { Err(Refused::TooBig) } else { Ok(Call::Set { key, value: value.into() }) }
+        }
+        _ => Err(Refused::BadInput),
+    }
 }
 
 /// The theme's colours an app is told, by variable: `var(--taloplex-ground)`.

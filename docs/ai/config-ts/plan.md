@@ -132,9 +132,11 @@ runner and the trust with the least.
 4. **Commands that ship: `config.builtins.ts`**, in the app, Toggle Dock the first. Reviewed as the rest of the app, so nobody turns it on.
    Read apart from the user's file, so neither's error stops the other. A command of the user's with the same title wins. Toggle Dock
    keeps the user's Dock settings in `hide_dock`'s own record (`dock.rs`), so either puts back what the other hid. Built.
-5. **Keys** for your commands, and the diff since it was turned on.
-6. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
-7. **`when()`**: tiles and palette rows that come and go, then the action deck.
+5. **A command asks**: `windows.list` and `store`, the apps' own calls ([taloplex-api.md](../taloplex-api.md)), by a pipe of bun's own.
+   Only while a command the user chose runs: never at the file's top level, which `ottospace config check` runs for a client too. Built.
+6. **Keys** for your commands, and the diff since it was turned on.
+7. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
+8. **`when()`**: tiles and palette rows that come and go, then the action deck.
 
 Stop before `layout()` if the nearest saved layout, which needs no script, already picks right every time.
 

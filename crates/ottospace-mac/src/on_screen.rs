@@ -118,13 +118,25 @@ pub fn desktop(
         fronted |= is_front;
         // Each granted app's windows asked once, briefly: a hung app stalls no read.
         let title = (!floats && titled(&app))
-            .then(|| titles.entry(listed.pid).or_insert_with(|| titles_of(listed.pid)).get(&listed.id).cloned())
+            .then(|| titles.entry(listed.pid).or_insert_with(|| by_id(listed.pid, crate::ax::Window::title)).get(&listed.id).cloned())
             .flatten()
             .unwrap_or_default();
         let (id, pid, frame) = (listed.id, listed.pid, listed.frame);
         desktop.push(ottospace_core::model::desktop::Window { id, pid, app, name, frame, title, front: is_front, floats });
     }
     desktop
+}
+
+/// `desktop`, each with its title and `AXIdentifier` as its app says, briefly: floating ones too.
+pub fn listed(skip: &[u32], only: Option<i32>) -> Vec<ottospace_core::model::desktop::Listed> {
+    let mut said = std::collections::HashMap::new();
+    let windows = desktop(skip, only, |_| false).into_iter().map(|window| {
+        let of = said.entry(window.pid).or_insert_with(|| by_id(window.pid, |w| Some((w.title(), w.identifier()))));
+        let (title, identifier) = of.remove(&window.id).unwrap_or_default();
+        let listed = ottospace_core::model::desktop::Listed::from(window);
+        ottospace_core::model::desktop::Listed { title: title.unwrap_or_default(), identifier, ..listed }
+    });
+    windows.collect()
 }
 
 /// The window the user is in now, as `desktop` marks `front`: the front app's frontmost window,
@@ -138,10 +150,9 @@ pub fn front_window(skip: &[u32]) -> Option<Listed> {
     windows().iter().find(mine).copied()
 }
 
-/// Each window's title, by its id, as `pid` says, briefly.
-fn titles_of(pid: i32) -> std::collections::HashMap<u32, String> {
-    let titled = |w: crate::ax::Window| Some((w.id()?, w.title()?));
-    crate::ax::Window::all_quick(pid).into_iter().filter_map(titled).collect()
+/// What `read` says of each window, by its id, as `pid` says, briefly.
+fn by_id<T>(pid: i32, read: impl Fn(&crate::ax::Window) -> Option<T>) -> std::collections::HashMap<u32, T> {
+    crate::ax::Window::all_quick(pid).iter().filter_map(|w| Some((w.id()?, read(w)?))).collect()
 }
 
 /// Moves and sizes window `id` of `pid` to `frame` (global points), never raising it; each call
@@ -222,6 +233,23 @@ mod tests {
         eprintln!("{} windows on the desktop", desktop.len());
         assert!(desktop.iter().all(|w| w.title.is_empty() && w.pid != me && !w.app.is_empty()));
         assert!(desktop.iter().filter(|w| w.front).count() <= 1);
+    }
+
+    /// The same windows, whichever app answers; how many say a title and a name of their own, never which.
+    #[test]
+    #[ignore = "reads the titles of the windows open on this Mac: run by hand"]
+    fn the_windows_listed_with_titles_are_the_desktops() {
+        let ids = |all: &mut dyn Iterator<Item = u32>| all.collect::<std::collections::BTreeSet<_>>();
+        // A window may come or go between two reads.
+        let same = (0..5).any(|_| {
+            let desktop = super::desktop(&[], None, |_| false);
+            let listed = super::listed(&[], None);
+            let titled = listed.iter().filter(|w| !w.title.is_empty()).count();
+            let named = listed.iter().filter(|w| w.identifier.is_some()).count();
+            eprintln!("{} windows, {titled} with a title, {named} with an identifier", listed.len());
+            ids(&mut desktop.iter().map(|w| w.id)) == ids(&mut listed.iter().map(|w| w.id))
+        });
+        assert!(same);
     }
 
     #[test]

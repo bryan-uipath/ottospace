@@ -6,7 +6,7 @@
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
-//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss), and a machine's row in Machines (Remove…, or Delete…); another row gets one by naming its
+//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss), and a machine's row in Machines (Unpair…, or Delete machine…) and its agent's level (Ask first, Auto, Full access…); another row gets one by naming its
 //! items in `row_items`.
 
 use crate::agent_mode::Level;
@@ -180,8 +180,6 @@ pub enum Item {
     DeleteMachine,
     /// The new-task box, that machine picked.
     MachineTask,
-    /// This Mac's GitHub repositories, or another, cloned there.
-    AddRepo,
     /// What every task on a machine gets in its environment.
     Variables,
     /// A machine's desktop, in a pane.
@@ -190,8 +188,8 @@ pub enum Item {
     Terminal,
     /// The user's editor on a machine, by its provider's command.
     Editor,
-    /// What a runner may do there unasked: its row asks which.
-    Access(crate::runner::RunnerId),
+    /// A level of an agent's menu there: what it may do unasked.
+    Level(crate::workers::Access),
     /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
     /// row at its place closes the menu).
     Start(u16, u64),
@@ -241,12 +239,11 @@ impl Item {
             Item::SetUpAgain => "set_up_again",
             Item::DeleteMachine => "delete_machine",
             Item::MachineTask => "machine_task",
-            Item::AddRepo => "add_repo",
             Item::Variables => "variables",
             Item::Desktop => "desktop",
             Item::Terminal => "terminal",
             Item::Editor => "editor",
-            Item::Access(_) => "access",
+            Item::Level(_) => "level",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
@@ -339,17 +336,15 @@ impl Item {
         match self {
             Item::Rename => "Rename",
             Item::DeleteWorktree => "Delete worktree…",
-            Item::RemoveMachine => "Remove…",
+            Item::RemoveMachine => "Unpair…",
             Item::SetUpAgain => "Set up again…",
-            Item::DeleteMachine => "Delete…",
+            Item::DeleteMachine => "Delete machine…",
             Item::MachineTask => "New task…",
-            Item::AddRepo => "Add repo…",
             Item::Variables => "Variables…",
             Item::Desktop => "Open desktop",
             Item::Terminal => "Open terminal",
             Item::Editor => "Open editor",
-            Item::Access(crate::runner::RunnerId::Claude) => "Claude's access…",
-            Item::Access(crate::runner::RunnerId::Codex) => "Codex's access…",
+            Item::Level(access) => access.title(),
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
@@ -518,6 +513,8 @@ pub enum MenuOf {
     Machine(crate::workers::WorkerId),
     /// A provider's machine's row there.
     Host(crate::hosts::HostId),
+    /// What an agent may do unasked on a provider's machine: its row under Coding agents.
+    Access(crate::hosts::HostId, crate::runner::RunnerId),
 }
 
 impl From<ListRow> for MenuOf {
@@ -681,12 +678,8 @@ impl Model {
                 if worker.is_some_and(|w| self.hosts.asked == Some(Ask::Remove(w))) {
                     return Vec::new();
                 }
-                let access = |r| Some((Item::Access(r), Ask::Levels(id.clone(), r)));
-                let [claude, codex] = crate::runner::RunnerId::ALL.map(access);
                 let acts = [
                     worker.map(|_| (Item::SetUpAgain, Ask::Connect(id.clone()))),
-                    claude,
-                    codex,
                     worker.map(|w| (Item::RemoveMachine, Ask::Remove(w))),
                     Some((Item::DeleteMachine, Ask::Delete(id.clone()))),
                 ];
@@ -696,12 +689,15 @@ impl Model {
                     self.host_desktop(id).then_some(Item::Desktop),
                     self.host_runs(id).then_some(Item::Terminal),
                     self.host_may(&Ask::Editor(id.clone())).then_some(Item::Editor),
-                    self.host_adds(id).then_some(Item::AddRepo),
                     self.host_varies(id).then_some(Item::Variables),
                 ];
                 return first.into_iter().flatten().chain(acts).collect();
             }
-            MenuOf::Machine(_) | MenuOf::Host(_) => &[],
+            MenuOf::Access(id, runner) if !self.hosts.asks_of(id) && self.host_levels(id, *runner) => {
+                let levels = self.host_worker(id).map(|w| w.offers(*runner));
+                return levels.into_iter().flatten().map(Item::Level).collect();
+            }
+            MenuOf::Machine(_) | MenuOf::Host(_) | MenuOf::Access(..) => &[],
             MenuOf::RailTools => {
                 let tools = self.sections().into_iter().filter(|s| s.tool()).map(Item::Tool);
                 return tools.chain(self.rail_transcript().then_some(Item::TranscriptShow)).collect();
@@ -929,6 +925,14 @@ impl Model {
                 .get(usize::from(at))
                 .map(|(app, name)| format!("{name} · {}", self.desktop_level(app).word()))
                 .unwrap_or_default(),
+            // The agent's own checked, one asked first with its `…`: `✓ Ask first`, `Full access…`.
+            Item::Level(to) => {
+                let MenuOf::Access(id, runner) = &menu.row else { return String::new() };
+                let Some(worker) = self.host_worker(id) else { return String::new() };
+                let had = worker.access(*runner) == to;
+                let asks = if !had && worker.level_asks(*runner, to).is_some() { "…" } else { "" };
+                format!("{}{}{asks}", if had { "✓ " } else { "" }, item.label())
+            }
             // The app's own checked: `✓ See`.
             Item::Grant(level) => {
                 let MenuOf::DesktopApp(app) = &menu.row else { return String::new() };
@@ -1052,7 +1056,7 @@ impl Model {
             MenuOf::ReposAdd => self.sidebar() == Some(crate::model::Section::Repos) && !self.repo_dirs.fixed,
             MenuOf::ProjectsAdd => self.sidebar() == Some(Section::Projects),
             MenuOf::RailTools => self.rail_folded(),
-            MenuOf::Machine(_) | MenuOf::Host(_) => {
+            MenuOf::Machine(_) | MenuOf::Host(_) | MenuOf::Access(..) => {
                 self.sidebar() == Some(Section::Machines) && !self.menu_items(of).is_empty()
             }
             MenuOf::Front(pane, _) => self.shown_panes().contains(pane) && self.agent_front(*pane).is_some(),
@@ -1300,18 +1304,26 @@ impl Model {
             }
             (MenuOf::Host(id), Item::Terminal) => return Some(Action::HostShell { host: id.clone() }),
             (MenuOf::Host(id), Item::Editor) => return Some(Action::HostDo { ask: Ask::Editor(id.clone()) }),
-            (MenuOf::Host(id), Item::AddRepo) => return Some(Action::HostClone { host: id.clone() }),
             (MenuOf::Host(id), Item::Variables) => {
                 return Some(Action::HostVars { host: id.clone(), does: crate::hosts::VarsDo::List });
             }
             (MenuOf::Host(id), _) => {
                 let ask = match item {
-                    Item::Access(runner) => Ask::Levels(id.clone(), *runner),
                     Item::SetUpAgain => Ask::Connect(id.clone()),
                     Item::RemoveMachine => Ask::Remove(self.host_worker(id)?.id),
                     _ => Ask::Delete(id.clone()),
                 };
                 return Some(Action::HostAsk { ask: Some(ask) });
+            }
+            (MenuOf::Access(id, runner), Item::Level(to)) => {
+                if self.host_worker(id)?.access(*runner) == *to {
+                    return Some(Action::RowMenuClose);
+                }
+                let ask = Ask::Access(id.clone(), *runner, *to);
+                return Some(match self.host_asks(&ask) {
+                    true => Action::HostAsk { ask: Some(ask) },
+                    false => Action::HostDo { ask },
+                });
             }
             (_, Item::Tool(section)) => return Some(Action::ToggleSection { section: *section }),
             (_, Item::TranscriptShow) => return Some(Action::ListenShow { on: !self.listen_shown() }),

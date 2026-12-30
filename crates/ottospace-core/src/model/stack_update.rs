@@ -11,8 +11,10 @@ pub const USERS_ALONE: &str = "only the user updates their branch";
 /// How a checkout stands to its pull request's commit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Own {
-    /// It has it, or had it (rebased since): GitHub has nothing new.
+    /// It has it.
     Has,
+    /// It had it, and was rebased, amended or reset since: GitHub has nothing new.
+    Had,
     /// It is not on this Mac, or the checkout is under it.
     Newer,
     /// Newer, and tracked files have uncommitted changes.
@@ -98,7 +100,7 @@ impl Model {
         let (_, how) = self.owns.get(root).filter(|(oid, _)| *oid == own.oid)?;
         let failed = self.owns_failed.get(root).filter(|failed| failed.oid == own.oid);
         let update = match *how {
-            Own::Has => return None,
+            Own::Has | Own::Had => return None,
             Own::Parted { here, there } => Update::Parted { here, there },
             Own::Uncommitted if failed.is_some_and(|failed| failed.why == Why::Half) => Update::Half,
             Own::Uncommitted => Update::Uncommitted,
