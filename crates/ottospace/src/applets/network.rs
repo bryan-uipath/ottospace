@@ -17,8 +17,8 @@ use ottospace_core::applets::grants::{Line, Use};
 use ottospace_core::applets::{self, Ask, Refused};
 use ottospace_core::{Action, Origin, PaneId, calendar, theme};
 
-use super::{Bound, Place, STORE, Work, script};
-use crate::{Workspace, config, ui, web};
+use super::{Bound, Listed, Place, STORE, Work, script};
+use crate::{Workspace, ui, web};
 
 /// A card takes no click this soon after it came: one meant for the page under it.
 const ARMED: Duration = Duration::from_millis(ottospace_core::model::ask_bar::ARM_MS);
@@ -80,14 +80,14 @@ impl Call {
         Ok(Self { pane, ask, request, url, host, gh: None })
     }
 
-    /// App `id`'s files now, on the thread that answers pages. `draft`: Design's folder, whose app is the page;
+    /// App `id`'s files now, on the thread that answers pages. `design`: as in `Work`;
     /// `served`: the page the user saw (a draft's: the one Design was opened on), which a repository's file must still
     /// be; `bound`: where it keeps its data.
     pub(super) fn look(
         mut self,
         app: String,
         place: &Place,
-        draft: Option<PathBuf>,
+        design: Option<Listed>,
         served: Option<Arc<[u8]>>,
         bound: &Bound,
     ) -> Looked {
@@ -97,9 +97,9 @@ impl Call {
             }
             let stamp = || ottospace_routines::applets::contents(&place.dir);
             let before = place.in_a_repo().then(stamp);
-            let uses = ottospace_routines::applets::uses(draft.as_deref().unwrap_or(&place.dir)).ok()?;
+            let uses = super::uses(place, design.as_ref()).ok()?;
             // It may have read what every checkout keeps: opened again, it has its own.
-            if (bound.shared || bound.after_shared) && !uses.is_empty() {
+            if bound.shared && !uses.is_empty() {
                 return None;
             }
             let stamp = if place.in_a_repo() {
@@ -125,7 +125,7 @@ impl Call {
             }
             Ok(found)
         });
-        Looked { app, call: self, draft: draft.is_some(), repo: place.repo.clone(), found }
+        Looked { app, call: self, draft: design.is_some(), repo: place.repo.clone(), found }
     }
 }
 
@@ -230,9 +230,9 @@ impl Workspace {
     pub(super) fn applet_fetch(&mut self, app: &str, call: Call) {
         let pane = call.pane;
         let Some(place) = self.applet_place(app) else { return };
-        let draft = self.applet_draft_in(pane).then(|| config::applet_draft(app)).flatten();
-        let served = if draft.is_some() { self.applet_seen() } else { self.web.served(pane) };
-        let _ = self.applets.calls.send(Work::Look(app.to_string(), Box::new(call), place, draft, served));
+        let design = self.applet_listed(pane);
+        let served = if design.is_some() { self.applet_seen() } else { self.web.served(pane) };
+        let _ = self.applets.calls.send(Work::Look(app.to_string(), Box::new(call), place, design, served));
     }
 
     /// An app's files were read: its call goes to the core, which says whether it may (`applet_may`).
@@ -361,16 +361,13 @@ impl Workspace {
 pub(super) mod tests {
     use super::*;
 
-    /// Whether an app at `place`, its page `served` (`draft`: Design's folder), may go on to be asked for: then whether it already keeps something.
-    pub(crate) fn looked(place: &Place, draft: Option<&Path>, served: Option<&[u8]>, bound: &Bound) -> Option<bool> {
+    /// Whether an app at `place`, its page `served`, may go on to be asked for: then whether it already keeps something.
+    pub(crate) fn looked(place: &Place, design: Option<Listed>, served: Option<&[u8]>, bound: &Bound) -> Option<bool> {
         let ask = r#"{"token":"0123456789abcdef","id":1,"op":"fetch","value":"{\"url\":\"https://a.example.com/\",\"method\":\"GET\",\"headers\":[]}"}"#;
         let ask = applets::ask(ask).unwrap();
         let Ok(applets::Call::Fetch(request)) = ask.call.clone() else { panic!("{ask:?}") };
         let call = Call::new(1, ask, request).unwrap();
-        call.look("a".into(), place, draft.map(Path::to_path_buf), served.map(Arc::from), bound)
-            .found
-            .ok()
-            .map(|(_, _, keeps)| keeps)
+        call.look("a".into(), place, design, served.map(Arc::from), bound).found.ok().map(|(_, _, keeps)| keeps)
     }
 
     #[test]
