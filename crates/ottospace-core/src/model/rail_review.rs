@@ -1355,8 +1355,15 @@ mod tests {
         assert_eq!(behind(&m), (false, 1.));
         let frame = crate::ax::Frame::new(-1900., 40., 800., 600.);
         let (app, title) = ("/Applications/Slack.app".into(), String::new());
-        let slack =
-            crate::model::desktop::Window { id: 9, pid: 7, app, name: "Slack".into(), frame, title, front: false };
+        let slack = crate::model::desktop::Window {
+            id: 9,
+            pid: 7,
+            app,
+            name: "Slack".into(),
+            frame,
+            title,
+            ..Default::default()
+        };
         m.update(Action::DesktopWindows { windows: vec![slack] }.sent_by(Origin::System));
         m.update(Action::SideRail(Act::Covered).sent_by(Origin::System));
         assert_eq!(behind(&m), (true, 0.85));
