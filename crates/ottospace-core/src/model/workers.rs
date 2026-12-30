@@ -1585,6 +1585,14 @@ pub(super) mod tests {
         assert_eq!((&mac["cores"], &mac["ram"]), (&ten, &serde_json::json!({"used": 7, "total": 10})));
         assert_eq!((&atlas["cores"], &atlas["ram"]), (&two, &serde_json::json!({"used": 8, "total": 8})), "held to it");
         assert_eq!(m.workers[0].vitals.as_ref().map(|v| v.cores.clone()), Some(vec![4, 100]));
+        // The Curtain's board: the same machines, their agents its rows' at work.
+        let board = m.curtain_machines(6, &here);
+        let said: Vec<_> = board.iter().map(|b| (b.name.as_str(), b.state, b.cpu, b.memory, b.cores.len())).collect();
+        assert_eq!(said, [("this Mac", "online", Some(3), Some(70), 10), ("atlas", "busy", Some(12), Some(50), 2)]);
+        let rows = m.curtain_board("");
+        let at_work: usize = rows.iter().map(|row| row.count.working + row.count.waiting).sum();
+        assert_eq!(board.iter().map(|b| b.agents).sum::<usize>(), at_work, "they add up");
+        assert_eq!(board[1].agents, at_work, "none runs here");
         // Lost with a job running: no load, a lease.
         m.workers[0].offline_limit = 60_000;
         m.update(Action::WorkerLost { worker: WorkerId(9), at: 10 }.sent_by(Origin::System));
@@ -1593,10 +1601,13 @@ pub(super) mod tests {
             (lost[1].state, lost[1].cpu, lost[1].disk, lost[1].lease_left),
             ("reconnecting", None, None, Some(59_990))
         );
+        let lost = &m.curtain_machines(20, &here)[1];
+        assert_eq!((lost.state, lost.cpu, lost.cores.len()), ("reconnecting", None, 0));
         m.update(
             Action::SetFeatures { features: Features::all().with(Feature::Workers, false) }.sent_by(Origin::System),
         );
         assert_eq!(m.machines_listed(20, &here), Err(workers::NO_WORKERS));
+        assert!(m.curtain_machines(20, &here).is_empty());
     }
 
     /// An agent's suggestion is a chip on its task, never a move: the user's pick moves it, with
