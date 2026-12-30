@@ -51,7 +51,8 @@ pub(super) struct OwnHead {
 
 impl Model {
     pub(super) fn own_head(&self, root: &str) -> Option<OwnHead> {
-        let pr = self.checkout_pr(root)?;
+        // A fork's branch is not `origin`'s, whatever its name.
+        let pr = self.checkout_pr(root).filter(|pr| !pr.is_cross_repository)?;
         let (oid, head) = (pr.head_ref_oid.clone()?, pr.head_ref_name.clone()?);
         (commit_id(&oid) && ref_name(&head)).then_some(OwnHead { number: pr.number, oid, head })
     }

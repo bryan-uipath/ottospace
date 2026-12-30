@@ -46,6 +46,7 @@ pub enum Why {
     Parted,
     Uncommitted,
     Away,
+    Programs,
     Merge,
 }
 
@@ -61,6 +62,7 @@ impl Why {
             Why::Parted => "GitHub's branch and yours have parted",
             Why::Uncommitted => "commit or stash your changes first",
             Why::Away => "another branch is checked out there now",
+            Why::Programs => "this repository's git config runs a program of its own. Use git pull in a terminal there",
             Why::Merge => "git left your branch where it was. A git pull in a terminal there says why",
         }
     }

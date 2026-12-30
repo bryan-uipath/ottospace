@@ -289,9 +289,29 @@ fn own(top: &Path, oid: &str) -> Option<(own::Seen, u32)> {
     Some((own::Seen { how: own::Own::Newer, dirty: !said.out.trim().is_empty() }, behind))
 }
 
+/// The repository's own config names a program a checkout or a merge would run: a filter, or what verifies a signature.
+/// The user's own (LFS, say) are not it. None: git could not say.
+fn own_programs(top: &Path) -> Option<bool> {
+    let mut config = crate::child::git(top);
+    config.args(["config", "--show-scope", "--name-only", "-z", "--list"]);
+    let said = crate::child::run(config, READ_TIME, MOST).ok().filter(|said| said.ok)?;
+    let names: Vec<&str> = said.out.split('\0').collect();
+    let runs = |key: &str| {
+        let last = key.rsplit('.').next().unwrap_or_default();
+        (key.starts_with("filter.") && matches!(last, "clean" | "smudge" | "process"))
+            || (key.starts_with("gpg.") && matches!(last, "program" | "defaultkeycommand"))
+    };
+    // A scope that is not the user's or the system's: the repository's, a worktree's, or one not known.
+    let own = |pair: &[&str]| !matches!(pair[0], "global" | "system") && runs(pair[1]);
+    (said.out.len() < MOST as usize).then(|| names.chunks_exact(2).any(own))
+}
+
 /// Moves `branch`, checked out at `top`, forward to `oid`, the commit of origin's `head`: how many commits came. Never
 /// a merge, never over a change or a file of the user's: git moves it all, or nothing.
 fn forward(top: &Path, branch: &str, oid: &str, head: &str) -> Result<u32, Why> {
+    if own_programs(top).ok_or(Why::Git)? {
+        return Err(Why::Programs);
+    }
     let hooks = crate::child::config_hooks(top, READ_TIME).map_err(|_| Why::Git)?;
     if !here(top, oid).ok_or(Why::Git)? {
         bring(top, &hooks, &[(format!("+{oid}"), &ours_pr(oid, head))])?;
@@ -493,6 +513,12 @@ mod tests {
         assert_eq!(std::fs::read_to_string(near.join("c")).unwrap(), "mine");
         std::fs::remove_file(near.join("c")).unwrap();
         assert_eq!(git(&near, &["rev-parse", "origin/a/b"]), old, "nor does origin's");
+        // A program the repository's own config names: a filter, or a signature's verifier.
+        for key in ["filter.made.smudge", "gpg.program", "gpg.ssh.defaultKeyCommand"] {
+            git(&near, &["config", key, &format!("touch '{}'", ran.display())]);
+            stays(Why::Programs);
+            git(&near, &["config", "--unset", key]);
+        }
 
         assert_eq!(forward(&near, "a/b", &new, "a/b"), Ok(2));
         assert_eq!(std::fs::read_to_string(near.join("b")).unwrap(), "2");
