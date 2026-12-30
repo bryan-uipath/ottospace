@@ -907,7 +907,7 @@ impl Model {
         self.buffers.get(file).map(|doc| doc.revision()).or_else(after)
     }
 
-    /// Diff `pane` has other rows: its file may have another text.
+    /// Diff `pane` was read again: its file may have another text.
     pub(super) fn after_stale(&mut self, pane: PaneId) {
         let file = self.diff_file(pane);
         if let Some(after) = file.and_then(|file| self.language.afters.get_mut(&file)) {
@@ -1543,7 +1543,8 @@ mod tests {
         assert_eq!(m.language_text(DIFFED), Some("let a\nlet b\n"), "one that comes late");
         let (path, file, text) = (DIFFED.to_string(), DIFFED.into(), "let a\nlet old\nlet c".into());
         let rows = Action::ViewerText { pane, path, file, text, stamp: None };
-        assert_eq!(reads(&m.update(rows.sent_by(Origin::System))).len(), 1);
+        assert_eq!(reads(&m.update(rows.clone().sent_by(Origin::System))).len(), 1);
+        assert_eq!(reads(&m.update(rows.sent_by(Origin::System))).len(), 1, "a staged change's same rows");
     }
 
     #[test]
