@@ -35,10 +35,8 @@ pub(crate) enum Heard {
 }
 
 /// `argv` with this server and its tool, allowed.
-pub(crate) fn allow(mut argv: crate::Argv) -> crate::Argv {
-    let allowed = mcp::named(SERVER, TOOL);
-    argv.args.extend(["--mcp-config".into(), mcp::config(SERVER), "--allowedTools".into(), allowed]);
-    argv
+pub(crate) fn allow(argv: crate::Argv) -> crate::Argv {
+    mcp::allow(argv, SERVER, &[TOOL])
 }
 
 /// What control request `request`'s `message` asks. A call that is not the tool's is refused here.
@@ -106,6 +104,11 @@ mod tests {
     fn call(name: &str, arguments: Value) -> Heard {
         let params = json!({ "name": name, "arguments": arguments });
         heard(&json!("r1"), &json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": params }))
+    }
+
+    #[test]
+    fn it_is_named_as_this_macs_own() {
+        assert_eq!(format!("{SERVER}/{TOOL}"), ottospace_core::evidence::TOOL);
     }
 
     #[test]

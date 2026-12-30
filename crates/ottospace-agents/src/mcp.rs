@@ -20,14 +20,12 @@ pub(crate) struct Asked {
     pub(crate) id: Value,
 }
 
-/// `--mcp-config`'s value for a server of ours named `server`.
-pub(crate) fn config(server: &str) -> String {
-    json!({ "mcpServers": { server: { "type": "sdk", "name": server } } }).to_string()
-}
-
-/// A tool of `server` as the CLI names it.
-pub(crate) fn named(server: &str, tool: &str) -> String {
-    format!("mcp__{server}__{tool}")
+/// `argv` with a server of ours named `server`, and its `tools` allowed.
+pub(crate) fn allow(mut argv: crate::Argv, server: &str, tools: &[&str]) -> crate::Argv {
+    let config = json!({ "mcpServers": { server: { "type": "sdk", "name": server } } }).to_string();
+    let allowed: Vec<String> = tools.iter().map(|tool| format!("mcp__{server}__{tool}")).collect();
+    argv.args.extend(["--mcp-config".into(), config, "--allowedTools".into(), allowed.join(",")]);
+    argv
 }
 
 /// Answers control request `request`'s `message` to `server`, whose tools `tools` are.

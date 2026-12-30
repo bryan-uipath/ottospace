@@ -2,7 +2,7 @@
 //! may go, and its parts. When each goes is `run`'s.
 
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
+use std::io::Read;
 use std::path::Path;
 
 use ottospace_agents::attach::{Attach, Call};
@@ -10,6 +10,7 @@ use ottospace_core::evidence::{self, Kind, MAX_BYTES};
 use ottospace_core::paths::inside;
 use ottospace_link::msg::{self, JobId, ToMain};
 
+use crate::convert::name as word;
 use crate::paths;
 
 /// How long a main may take over one part: past it the call fails, for the agent to go on.
@@ -40,7 +41,7 @@ impl Sending {
             return Err(why);
         }
         let (file, size) = open(cwd, &path)?;
-        let what = msg::Evidence { kind: word(kind), name, summary, subject, role: role.map(word), size };
+        let what = msg::Evidence { kind: word(&kind), name, summary, subject, role: role.as_ref().map(word), size };
         Ok(Self { call, link, n, what, file, sent: None })
     }
 
@@ -49,12 +50,12 @@ impl Sending {
         ToMain::Evidence { job: job.clone(), n: self.n, what: self.what.clone() }
     }
 
-    /// Part `part` of it, read now.
+    /// Part `part` of it, read now: each once, in order.
     pub(crate) fn part(&mut self, job: &JobId, part: u32) -> Result<ToMain, String> {
         let from = u64::from(part) * msg::PART as u64;
         let len = self.what.size.saturating_sub(from).min(msg::PART as u64);
         let mut bytes = vec![0; len as usize];
-        let read = self.file.seek(SeekFrom::Start(from)).and_then(|_| self.file.read_exact(&mut bytes));
+        let read = self.file.read_exact(&mut bytes);
         read.map_err(|_| format!("{} changed while it was sent", self.what.name))?;
         let (data, _) = ottospace_moves::take::part(&bytes, 0);
         Ok(ToMain::EvidencePart { job: job.clone(), n: self.n, part, data, last: self.last(part) })
@@ -63,10 +64,6 @@ impl Sending {
     pub(crate) fn last(&self, part: u32) -> bool {
         (u64::from(part) + 1) * msg::PART as u64 >= self.what.size
     }
-}
-
-fn word(value: impl serde::Serialize) -> String {
-    serde_json::to_value(value).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default()
 }
 
 /// The file at `path` in worktree `cwd`, and its size: a regular one of one name (a hard link may be another job's
@@ -141,23 +138,26 @@ mod tests {
         let whole = tree.join("out/a.png").to_str().unwrap().to_string();
         assert_eq!(open(&cwd, "out/a.png").map(|(_, len)| len), Ok(4));
         assert!(open(&cwd, &whole).is_ok(), "its whole path too");
-        let mut refused = vec![
+        let refuses = |path: &str, why: &str| {
+            let said = open(&cwd, path).map(|(_, len)| len).unwrap_err();
+            assert!(said.contains(why), "{path}: {said}");
+        };
+        for (path, why) in [
             ("../secret.png", "worktree"),
             ("out", "worktree"),
             ("gone.png", "worktree"),
             ("hard.png", "hard link"),
             ("empty.png", "empty"),
             ("big.png", "50 MB"),
-        ];
+        ] {
+            refuses(path, why);
+        }
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(scratch.0.join("secret.png"), tree.join("soft.png")).unwrap();
             std::os::unix::fs::symlink(&scratch.0, tree.join("up")).unwrap();
-            refused.extend([("soft.png", "worktree"), ("up/secret.png", "worktree")]);
-        }
-        for (path, why) in refused {
-            let said = open(&cwd, path).map(|(_, len)| len).unwrap_err();
-            assert!(said.contains(why), "{path}: {said}");
+            refuses("soft.png", "worktree");
+            refuses("up/secret.png", "worktree");
         }
     }
 }

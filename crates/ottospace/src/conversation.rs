@@ -2600,6 +2600,8 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         }
         Said::Unknown { kind } => Event::Unknown { kind },
         Said::Started { .. } | Said::Permission { .. } | Said::PermissionClosed { .. } | Said::Race(_) => return None,
+        // A worker's alone: no session here is given that tool.
+        Said::Attach { .. } => return None,
     })
 }
 

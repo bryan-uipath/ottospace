@@ -787,8 +787,7 @@ impl Worker<'_> {
             }
             ToWorker::EvidenceGot { job, n, part } => self.attached_got(main, job, n, part),
             ToWorker::EvidenceKept { job, n, why } => {
-                let first = self.attached.get(&(main, job.clone())).and_then(|all| all.front());
-                let Some(first) = first.filter(|s| s.n == n) else { return };
+                let Some(first) = self.attached_first(main, &job).filter(|s| s.n == n) else { return };
                 // Kept before all of it went: not as it is here.
                 let whole = first.sent.is_some_and(|(part, _)| first.last(part));
                 let why = why.or_else(|| (!whole).then(|| "it did not arrive whole".into()));
@@ -1199,13 +1198,9 @@ impl Worker<'_> {
             Some(_) if self.attached.get(&key).is_some_and(|all| all.len() >= attach::MOST) => {
                 Err("not attached: too many at once".into())
             }
-            Some(link) => self.granted(main, &job).and_then(|(_, cwd)| {
-                // The worker's own files are no job's.
-                match paths::canonical(&cwd, &file.path).is_some_and(|at| self.home.holds(&at)) {
-                    true => Err("the worker's own files are not a job's".into()),
-                    false => Sending::new(&cwd, file, call.clone(), (link, n)),
-                }
-            }),
+            Some(link) => {
+                self.granted(main, &job).and_then(|(_, cwd)| Sending::new(&cwd, file, call.clone(), (link, n)))
+            }
         };
         match made {
             Ok(sending) => {
@@ -1216,16 +1211,22 @@ impl Worker<'_> {
         }
     }
 
+    /// The job's first file, on the connection it was attached on: no other is sent any of it.
+    fn attached_first(&mut self, main: Key, job: &JobId) -> Option<&mut Sending> {
+        let link = self.conns.get(&main)?.link;
+        self.attached.get_mut(&(main, job.clone()))?.front_mut().filter(|first| first.link == link)
+    }
+
     /// The job's first file begins, if it has not.
     fn attached_next(&mut self, main: Key, job: JobId) {
-        let first = self.attached.get(&(main, job.clone())).and_then(|all| all.front());
-        let Some(said) = first.filter(|s| s.sent.is_none()).map(|s| s.said(&job)) else { return };
+        let first = self.attached_first(main, &job).filter(|s| s.sent.is_none());
+        let Some(said) = first.map(|s| s.said(&job)) else { return };
         self.send(main, &said);
         self.attached_part(main, job, 0);
     }
 
     fn attached_part(&mut self, main: Key, job: JobId, part: u32) {
-        let Some(first) = self.attached.get_mut(&(main, job.clone())).and_then(|all| all.front_mut()) else { return };
+        let Some(first) = self.attached_first(main, &job) else { return };
         first.sent = Some((part, home::now()));
         match first.part(&job, part) {
             Ok(msg) => self.send(main, &msg),
@@ -1235,7 +1236,7 @@ impl Worker<'_> {
 
     /// The main has part `part` of piece `n`: the next. One out of turn changes nothing.
     fn attached_got(&mut self, main: Key, job: JobId, n: u64, part: u32) {
-        let first = self.attached.get(&(main, job.clone())).and_then(|all| all.front());
+        let first = self.attached_first(main, &job);
         if first.is_some_and(|s| s.n == n && s.sent.is_some_and(|(at, _)| at == part) && !s.last(part)) {
             self.attached_part(main, job, part + 1);
         }
@@ -1256,22 +1257,28 @@ impl Worker<'_> {
         self.attached_next(main, job);
     }
 
-    /// Those whose main is gone, came back on another connection, or takes too long, and those of a job that ended:
-    /// none is sent again by itself.
+    /// Every file of a job whose main is gone, came back on another connection, or takes too long, fails at once:
+    /// none is sent again by itself, and none waits its own minute.
     fn attached_due(&mut self, now: u64) {
-        let why = |(main, job): &(Key, JobId), first: &Sending| {
-            let runs = self.live.get(&(*main, job.clone())).is_some_and(|live| live.driver.is_some());
-            let late = first.sent.is_some_and(|(_, at)| now.saturating_sub(at) > attach::WITHIN_MS);
-            match self.conns.get(main) {
-                _ if !runs => Some("its agent ended"),
-                Some(conn) if conn.link == first.link => late.then_some("the user's machine did not answer"),
-                _ => Some("the user's machine went away meanwhile. Try again later, or go on"),
-            }
-        };
-        let due: Vec<_> =
-            (self.attached.iter()).filter_map(|(key, all)| Some((key.clone(), why(key, all.front()?)?))).collect();
-        for ((main, job), why) in due {
-            self.attached_end(main, job, Some(why.into()));
+        let mut due = Vec::new();
+        for ((main, job), all) in &mut self.attached {
+            let here = self.conns.get(main).map(|conn| conn.link);
+            let first = all.front().filter(|s| here == Some(s.link));
+            let late = first.and_then(|s| s.sent).is_some_and(|(_, at)| now.saturating_sub(at) > attach::WITHIN_MS);
+            all.retain(|s| {
+                let why = match here == Some(s.link) {
+                    true if !late => return true,
+                    true => "the user's machine did not answer",
+                    false => "the user's machine went away meanwhile. Try again later, or go on",
+                };
+                due.push((*main, job.clone(), s.call.clone(), format!("not attached: {why}")));
+                false
+            });
+        }
+        self.attached.retain(|_, all| !all.is_empty());
+        for (main, job, call, why) in due {
+            self.input(main, &job, Input::Attached { call, said: Err(why) });
+            self.attached_next(main, job);
         }
     }
 
@@ -1842,6 +1849,8 @@ impl Worker<'_> {
             self.jobs.apply(&record);
         }
         self.approvals.end_job(&main, &job);
+        // Its files go no further, and no agent waits for their answers.
+        self.attached.remove(&(main, job.clone()));
         let live = self.live.entry((main, job.clone())).or_insert_with(|| Live::new(None, 0));
         live.driver = None;
         live.tickets.clear();
@@ -1973,6 +1982,7 @@ impl Worker<'_> {
         self.moves.remove(&main);
         self.making.retain(|(m, _), _| *m != main);
         self.live.retain(|(m, _), _| *m != main);
+        self.attached.retain(|(m, _), _| *m != main);
         let journalled = self.journal.append(&record).map_err(|e| format!("journal: {e}"));
         self.jobs.apply(&record);
         if let Some(conn) = self.conns.remove(&main) {
