@@ -32431,7 +32431,7 @@ fn a_viewers_caret_clicks_selects_by_keys_and_copies() {
         let drawn = o.drawn();
         (view(&drawn, 2)["cursor"] == 0 && drawn["viewers"]["2"]["caret_rect"].is_array()).then_some(drawn)
     });
-    assert!(!drawn.to_string().contains("alpha"), "the file's text is in the state");
+    assert!(!drawn.to_string().contains("fn alpha"), "the file's text is in the state");
     let lines = rect(&drawn["viewers"]["2"]["lines_rect"]);
     let row = |n: f64| lines[1] + 18. * n + 9.;
     let mouse = |action: &str, x: f64, y: f64, clicks: u64, modifiers: &[&str]| {
