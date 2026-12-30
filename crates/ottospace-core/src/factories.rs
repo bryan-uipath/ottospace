@@ -544,7 +544,7 @@ mod tests {
         let mut factories = Factories::default();
         factories.set(true, listed);
         let listed = &factories.listed;
-        assert_eq!((listed.len(), listed[62].name.as_str()), (63, "x"), "a repository's past the user's 50");
+        assert_eq!((listed.len(), listed[0].name.as_str()), (63, "x"), "a repository's past the user's 50");
         let apps: Vec<_> = listed.iter().filter(|f| f.name == "app").map(|f| f.problems.len()).collect();
         assert_eq!(apps, [0, 0]);
         let first = listed.iter().find(|f| f.name == "f0").unwrap();
@@ -552,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn the_section_lists_the_users_first_and_a_row_opens_its_file() {
+    fn the_section_lists_a_repositorys_first_and_a_row_opens_its_file() {
         let named = |name: &str, own: bool| Factory {
             file: format!("/{own}/{name}.yml"),
             name: name.into(),
@@ -568,14 +568,16 @@ mod tests {
         m.update(Action::SetFactories { on: true, listed }.sent_by(Origin::System));
         m.update(open);
         let rows: Vec<_> = m.factories.listed.iter().map(|f| (f.name.as_str(), f.problems.len())).collect();
-        assert_eq!(rows, [("Docs", 0), ("web", 0), ("web", 1), ("app", 0)]);
-        assert_eq!(m.factories.listed[2].problems, ["name: web is another file's too"]);
+        assert_eq!(rows, [("app", 0), ("Docs", 0), ("web", 0), ("web", 1)], "a repository's first");
+        assert_eq!(m.factories.listed[3].problems, ["name: web is another file's too"]);
         let global = crate::list::ListGroup::Factories(None);
         let at = m.list_rows().iter().position(|row| *row == ListRow::Group(global.clone())).unwrap();
         assert_eq!(m.list_rows()[at + 1], ListRow::Factory("/false/Docs.yml".into()));
         m.update(Action::GroupFold { group: global.clone() });
         assert_eq!(m.list_rows().last(), Some(&ListRow::Group(global)), "last, its rows folded");
 
+        m.update(Action::GroupFold { group: crate::list::ListGroup::Factories(None) });
+        m.list = Some(at + 1);
         let effects = m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
         assert!(m.panes.iter().any(|p| format!("{:?}", p.kind).contains("/false/Docs.yml")), "{effects:?}");
 
