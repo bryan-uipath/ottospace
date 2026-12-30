@@ -63,6 +63,9 @@ pub struct Job {
     /// Names the branch and worktree of its own it asks for there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own: Option<String>,
+    /// Its level there, for itself alone, the user's pick. `None`: its runner's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
     /// The branch it is on there, as the worker said.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
@@ -242,6 +245,9 @@ pub struct Worker {
     pub access: AccessMap,
     /// A runner there may be given `Auto`, or a level of its own.
     pub levels: bool,
+    /// A task there may be started with a level of its own: more than its runner's (`true`), or less alone.
+    /// `None`: an older worker, no level of its own.
+    pub raises: Option<bool>,
 }
 
 impl Worker {
@@ -270,6 +276,14 @@ impl Worker {
         let auto = self.levels && runner.spec().confined.is_some_and(|c| c.has_auto());
         let had = self.access(runner);
         Access::ALL.into_iter().filter(|a| *a != had && (*a != Access::Auto || auto)).collect()
+    }
+
+    /// The levels a task of `runner` may be started with there, for itself alone.
+    pub fn task_levels(&self, runner: RunnerId) -> Vec<Access> {
+        let Some(raises) = self.raises else { return Vec::new() };
+        let auto = runner.spec().confined.is_some_and(|c| c.has_auto());
+        let most = if raises { Access::Full } else { self.access(runner) };
+        Access::ALL.into_iter().filter(|a| *a <= most && (*a != Access::Auto || auto)).collect()
     }
 
     /// The question over `offers`: what `runner` has now, and what each would mean.
@@ -450,12 +464,20 @@ impl Access {
         Self::ALL.into_iter().find(|a| a.id() == id)
     }
 
+    /// As the new-task box names it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Access::Ask => "ask first",
+            Access::Auto => "auto",
+            Access::Full => "full access",
+        }
+    }
+
     /// As a machine's row says it.
     pub fn words(self) -> &'static str {
         match self {
             Access::Ask => "asks first",
-            Access::Auto => "auto",
-            Access::Full => "full access",
+            other => other.label(),
         }
     }
 }
@@ -481,6 +503,7 @@ pub enum Said {
         access: AccessMap,
         /// Its user may give a runner a level of its own, `Auto` too: an older worker has only all or nothing.
         levels: bool,
+        raises: Option<bool>,
     },
     Vitals(Vitals),
 }
@@ -842,6 +865,7 @@ mod tests {
             gives: true,
             access: AccessMap::new(),
             levels: true,
+            raises: None,
             limits: false,
             host: None,
         }

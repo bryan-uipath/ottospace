@@ -609,6 +609,7 @@ impl Gen<'_> {
             told: self.rng.coin().then(|| "Be brief.".into()),
             work: None,
             own: self.rng.coin().then(|| "Fix it".into()),
+            access: None,
             branch: None,
             stage,
             stopped: self.rng.coin(),
@@ -639,6 +640,7 @@ impl Gen<'_> {
                 limits: self.rng.coin(),
                 access: [(RunnerId::Claude, self.rng.pick(&crate::workers::Access::ALL))].into(),
                 levels: self.rng.coin(),
+                raises: self.rng.pick(&[None, Some(false), Some(true)]),
             }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
@@ -726,6 +728,7 @@ impl Gen<'_> {
             gives: true,
             access: Default::default(),
             levels: true,
+            raises: None,
         };
         if let WorkerSays::Hello {
             os,
@@ -739,12 +742,14 @@ impl Gen<'_> {
             limits,
             access,
             levels,
+            raises,
         } = self.said()
         {
             worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
             (worker.gives, worker.limits, worker.access, worker.levels) = (gives, limits, access, levels);
+            worker.raises = raises;
         }
         worker
     }
@@ -1260,6 +1265,7 @@ impl Gen<'_> {
             persona: self.rng.coin().then(|| self.name(AGENTS)),
             effort: self.effort(),
             permission: self.rng.coin().then(|| self.rng.pick(&agents::Permission::ALL)),
+            access: None,
             machine: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             suggested: self.rng.one_in(4).then(|| WorkerId(self.rng.pick(&[1, 2, u64::MAX]))),
             alias: self.rng.one_in(4).then(|| "winapp".to_string()),

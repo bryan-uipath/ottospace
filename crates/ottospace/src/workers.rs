@@ -725,6 +725,7 @@ impl Workspace {
                             runners: hello.runners.iter().filter_map(|r| RunnerId::named(r)).collect(),
                             aliases: hello.aliases,
                             levels: hello.version >= ottospace_link::msg::LEVELS,
+                            raises: (hello.version >= ottospace_link::msg::TASKS).then_some(hello.raises),
                             access: access_said(&hello.access, hello.full),
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
@@ -1634,6 +1635,7 @@ fn restored(p: &Paired, now: u64) -> Worker {
         gives: false,
         access: Default::default(),
         levels: false,
+        raises: None,
         host: p.host.clone(),
     }
 }

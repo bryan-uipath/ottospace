@@ -35,7 +35,7 @@ use ottospace_worker_core::Origin;
 use ottospace_worker_core::approvals::{self, Approvals, Pending, Who};
 use ottospace_worker_core::jobs::{Bind, Job, Jobs, Record, Spec, Start, State};
 use ottospace_worker_core::lease::{Due, Lease};
-use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why};
+use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why, hex};
 
 use crate::control::{self, Reply, Req};
 use crate::convert::{self, Carried};
@@ -164,6 +164,8 @@ struct Shared {
     keys: Keypair,
     mains: BTreeMap<Key, home::Main>,
     hello: Hello,
+    /// The one in force: whose main may raise a job (`Hello.raises`).
+    policy: Policy,
     /// Mains that refused `REFUSALS` dials in a row (`Failed::Refused`), with the pairing they
     /// refused: shown "pair again" while it is still theirs.
     refused: BTreeMap<Key, Key>,
@@ -286,9 +288,17 @@ pub(crate) fn run(home: &Home) -> Result<(), String> {
         offline_limit: 0,
         full: false,
         access: BTreeMap::new(),
+        raises: false,
     };
     let dialing = mains.keys().copied().collect();
-    let shared = Arc::new(Mutex::new(Shared { keys, mains, hello, refused: BTreeMap::new(), dialing }));
+    let shared = Arc::new(Mutex::new(Shared {
+        keys,
+        mains,
+        hello,
+        policy: Policy::default(),
+        refused: BTreeMap::new(),
+        dialing,
+    }));
     let mut w = Worker::new(home, shared.clone(), policy, (journal, jobs), lifeline, crate::screen::locked, tx.clone());
     w.hello_changed();
     w.recover();
@@ -405,7 +415,9 @@ fn dial(main: Key, shared: &Mutex<Shared>, tx: &Sender<In>) {
     loop {
         let Some((keys, entry, hello)) = ({
             let mut s = lock(shared);
-            let found = s.mains.get(&main).map(|m| (s.keys.clone(), m.clone(), s.hello.clone()));
+            let raises = s.policy.raised(Origin::Main(main));
+            let hello = || Hello { raises, ..s.hello.clone() };
+            let found = s.mains.get(&main).map(|m| (s.keys.clone(), m.clone(), hello()));
             if found.is_none() {
                 s.dialing.remove(&main);
             }
@@ -1231,7 +1243,7 @@ impl Worker<'_> {
 
     /// Journals a new job: whether it is one, to run now.
     fn accept(&mut self, main: Key, job: JobId, spec: Spec, path: String, dir: Option<String>) -> bool {
-        let bind = Bind { path, dir, session: home::uuid(), token: home::hex(&home::random::<16>()) };
+        let bind = Bind { path, dir, session: home::uuid(), token: hex(&home::random::<16>()) };
         match self.jobs.start(main, job.clone(), spec, bind, home::now()) {
             Start::Conflict => self.reject(main, job, Rejection::Conflict),
             Start::Again(state) => self.again(main, job, state),
@@ -1303,7 +1315,7 @@ impl Worker<'_> {
     fn launch(&mut self, main: Key, job: JobId, resume: bool) {
         let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
         // Nor one that now holds, or is in, the user's runner config (moved since it was granted).
-        let level = self.policy.level(&j.spec.runner);
+        let level = of_job(&self.policy, &j).level(&j.spec.runner);
         let whole = j.spec.alias == HOME_ALIAS && level == Access::Full;
         if !still_granted(&j.path) || !(whole || self.home.may_grant(&j.path)) {
             eprintln!("job {}: {} is no longer the granted folder", job.0, j.path);
@@ -1452,7 +1464,7 @@ impl Worker<'_> {
     fn tools(&self, j: &Job, c: ottospace_core::runner::Flags) -> Vec<&'static str> {
         let open = |tool| {
             let request = Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
-            !matches!(self.policy.decide(&request, Origin::Main(j.main), self.host), Decision::Deny(_))
+            !matches!(of_job(&self.policy, j).decide(&request, Origin::Main(j.main), self.host), Decision::Deny(_))
         };
         let mut tools: Vec<&'static str> = c.files.iter().chain(c.asks).copied().collect();
         if open(Tool::Network) {
@@ -1550,6 +1562,7 @@ impl Worker<'_> {
     ) {
         let (tool, station, label, detail, questions) = what;
         let Some(j) = self.jobs.get(&main, &job).cloned() else { return };
+        let policy = of_job(&self.policy, &j);
         let full = ticket.full().text().to_string();
         // Its station's own decision (a command is the shell's, whatever paths it names), then
         // each path's: the worst stands.
@@ -1571,11 +1584,11 @@ impl Worker<'_> {
                 self.read_lock();
             }
             let request = Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
-            fold((self.policy.decide(&request, Origin::Main(main), self.host), None));
+            fold((policy.decide(&request, Origin::Main(main), self.host), None));
         }
         // Every request's input is looked at for paths, whatever its station. Not under full access, where a
         // command reaches any file unasked.
-        let named = match self.policy.level(&j.spec.runner) {
+        let named = match policy.level(&j.spec.runner) {
             Access::Full => paths::Files::None,
             _ => paths::files(&tool, &full, station == Station::Files),
         };
@@ -1603,7 +1616,7 @@ impl Worker<'_> {
                             let tool = Tool::Files { path: &p, write };
                             let request =
                                 Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
-                            (self.policy.decide(&request, Origin::Main(main), self.host), None)
+                            (policy.decide(&request, Origin::Main(main), self.host), None)
                         }
                     };
                     fold(d);
@@ -1892,6 +1905,7 @@ impl Worker<'_> {
         let mut s = lock(&self.shared);
         s.hello.aliases = self.policy.folders.iter().map(|f| f.alias.clone()).collect();
         s.hello.access = self.policy.access.iter().map(|(r, a)| (r.clone(), a.id().to_string())).collect();
+        s.policy = self.policy.clone();
         // An older main knows this alone, and one runner.
         s.hello.full = self.policy.level("claude") == Access::Full;
         s.hello.apps = self.policy.apps.clone();
@@ -1942,7 +1956,7 @@ impl Worker<'_> {
                     .map(|(k, m)| MainRow {
                         name: m.name.clone(),
                         fingerprint: home::fingerprint(k),
-                        key: home::hex(k),
+                        key: hex(k),
                         addr: m.addr.clone(),
                         connected: self.conns.contains_key(k),
                         refused: s.refused.get(k) == Some(&m.pin.pairing),
@@ -1956,7 +1970,7 @@ impl Worker<'_> {
                     .map(|((main, job), live)| JobRow {
                         id: job.0.clone(),
                         main: s.mains.get(main).map_or_else(|| "?".into(), |m| m.name.clone()),
-                        main_key: home::hex(main),
+                        main_key: hex(main),
                         alias: self.jobs.get(main, job).map(|j| j.spec.alias.clone()).unwrap_or_default(),
                         running: live.driver.is_some(),
                         lease_left: live.driver.is_some().then(|| live.lease.left(now, self.policy.offline_limit)),
@@ -2071,7 +2085,7 @@ impl Worker<'_> {
         let shut = |j: &Job| {
             let open = |policy: &Policy, tool| {
                 let request = Request::Tool { runner: &j.spec.runner, alias: &j.spec.alias, bound: &j.path, tool };
-                !matches!(policy.decide(&request, Origin::Main(j.main), self.host), Decision::Deny(_))
+                !matches!(of_job(policy, j).decide(&request, Origin::Main(j.main), self.host), Decision::Deny(_))
             };
             [Tool::Shell, Tool::Network].into_iter().any(|tool| open(was, tool) && !open(&self.policy, tool))
         };
@@ -2079,8 +2093,12 @@ impl Worker<'_> {
             .jobs
             .running()
             .filter(|j| {
-                let level = was.level(&j.spec.runner);
-                self.policy.level(&j.spec.runner) < level
+                let runner = &j.spec.runner;
+                let level = of_job(was, j).level(runner);
+                // Its runner's default lowered: a level of its own picked before that goes with it.
+                let lowered = self.policy.level(runner) < was.level(runner) && self.policy.level(runner) < level;
+                lowered
+                    || of_job(&self.policy, j).level(runner) < level
                     || (level != Access::Ask && shut(j))
                     || self.policy.folder(&j.spec.alias).is_none_or(|f| f.path != j.path)
             })
@@ -2124,6 +2142,11 @@ pub(crate) fn signed_in(home: &Home, name: &str) -> Result<(), String> {
     let yes = signin::ready(home, r, home::now())?;
     println!("signed-in:{}", if yes { "yes" } else { "no" });
     Ok(())
+}
+
+/// `policy` as `j` has it: at the level it was started with (`Policy::of_job`).
+fn of_job(policy: &Policy, j: &Job) -> Policy {
+    policy.of_job(&j.spec.runner, j.spec.mode.as_deref(), Origin::Main(j.main))
 }
 
 /// A runner the worker can confine (`RunnerSpec::confined`): others are refused.
@@ -2208,6 +2231,7 @@ mod tests {
         let hello = Hello {
             full: false,
             access: BTreeMap::new(),
+            raises: false,
             pairing: [0; 32],
             pin: PinState::Pending,
             version: msg::VERSION,
@@ -2221,6 +2245,7 @@ mod tests {
         };
         Arc::new(Mutex::new(Shared {
             keys: Keypair::from_private([7; 32]),
+            policy: Policy::default(),
             mains: BTreeMap::new(),
             hello,
             refused: BTreeMap::new(),
