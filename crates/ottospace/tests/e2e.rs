@@ -3934,7 +3934,7 @@ fn deferred_picks(otto: &Otto) {
     assert!(otto.drawn()["row_menu"].is_null(), "a client opens no menu");
     let pick = |name: &str, label: &str| {
         let menu = otto.user_menu(chip(name));
-        let items = menu["items"].as_array().unwrap_or_else(|| panic!("no items: {menu}"));
+        let items = menu["items"].as_array().unwrap();
         let row = items.iter().position(|item| item["label"] == label).unwrap_or_else(|| panic!("{label}: {items:?}"));
         otto.user_click(chip(&format!("row-menu:{row}")))
     };
@@ -12445,7 +12445,7 @@ impl Otto {
     /// A page reports its controls a moment after the state has them: those are waited for, 5 s.
     fn control(&self, id: &str) -> [f64; 4] {
         let boxed = id == "place-box" || ottospace_core::sneak::in_compose(id);
-        let paged = boxed || id.starts_with("talk:") || id.starts_with("chat-");
+        let paged = boxed || ["talk:", "chat-", "row-menu:"].iter().any(|of| id.starts_with(of));
         let until = Instant::now() + Duration::from_secs(if paged { 5 } else { 0 });
         let mut controls = self.controls();
         while !controls.iter().any(|(i, _)| i == id) && Instant::now() < until {
