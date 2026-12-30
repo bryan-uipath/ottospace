@@ -1019,7 +1019,12 @@ impl Model {
         let read =
             |edit: Edit| (edit.from.byte(buffer)..edit.to.byte(buffer), crate::caret::pasted(buffer, &edit.text));
         let mut edits: Vec<_> = edits.into_iter().map(read).collect();
-        edits.sort_by_key(|(range, _)| range.start);
+        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        // Backwards, or one over another: no answer to trust.
+        let backwards = edits.iter().any(|(range, _)| range.start > range.end);
+        if backwards || edits.windows(2).any(|two| two[1].0.start < two[0].0.end) {
+            return;
+        }
         let with = (revision.1 == adds.version).then_some((adds.head, adds.end));
         let head = |m: &Self| m.hover_at(adds.pane).map(|at| at.1);
         let line = |m: &Self| m.doc(adds.pane).zip(head(m)).map_or(0, |(doc, head)| doc.buffer.line_of(head));
@@ -2468,6 +2473,17 @@ mod tests {
         assert_eq!(text(&m), was);
         keys(&mut m, "cmd-shift-z");
         assert!(text(&m).starts_with("harbour\n"), "it is done again");
+        // Backwards, or one over another: none.
+        for ranges in [&[[3, 1]][..], &[[0, 3], [2, 4]]] {
+            let mut m = begun();
+            let ask = imported(&mut m, "");
+            let (was, revision) = (text(&m).to_string(), m.revision_now(A).unwrap());
+            let spot = |column| Spot { file: A.into(), line: 0, column, utf16: true };
+            let edit = |[from, to]: &[u32; 2]| Edit { from: spot(*from), to: spot(*to), text: "x".into() };
+            let said = Ok(ranges.iter().map(edit).collect());
+            step(&mut m, Step::Added { ask, revision, said }, Origin::System);
+            assert_eq!(text(&m), was);
+        }
         // Failed: said, the word stays.
         let mut m = begun();
         let ask = imported(&mut m, "");

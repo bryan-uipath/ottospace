@@ -3906,9 +3906,10 @@ const MAKERS: &[Make] = &[
                     let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
                     Spot { file: file.clone(), line, column, utf16: true }
                 };
-                let edit = Edit { from: spot(), to: spot(), text: "import é\n".into() };
+                let mut edit = || Edit { from: spot(), to: spot(), text: "import é\n".into() };
+                let edits = vec![edit(), edit()];
                 let revision = g.m.revision_now(&file).unwrap_or_default();
-                Step::Added { ask, revision, said: Ok(vec![edit; 2]) }
+                Step::Added { ask, revision, said: Ok(edits) }
             }
             17 => {
                 let used = Use { line: g.rng.below(6), columns: [g.rng.below(9), g.rng.below(9)] };

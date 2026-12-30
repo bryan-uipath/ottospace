@@ -136,9 +136,12 @@ impl Model {
             if hover.quiet && !typed.is_empty() && !begun() {
                 return None;
             }
-            let (rank, _) = complete::matching(whole, &offer.filter)?;
+            let (rank, matched) = complete::matching(whole, &offer.filter)?;
             let label = |typed| complete::matching(typed, &offer.label).map(|(_, matched)| matched);
-            let matched = label(whole).or_else(|| label(typed)).unwrap_or_default();
+            let matched = match offer.label == offer.filter {
+                true => matched,
+                false => label(whole).or_else(|| label(typed)).unwrap_or_default(),
+            };
             // All of it typed first, then as it was typed, its case too, then what is in scope.
             let order = (offer.filter != whole, rank, !offer.filter.starts_with(whole), offer.adds.is_some());
             let done = offer.text == whole || offer.label == typed;
