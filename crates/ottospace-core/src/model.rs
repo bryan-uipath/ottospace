@@ -1845,7 +1845,7 @@ pub enum Action {
     HostDo {
         ask: crate::hosts::Ask,
     },
-    /// The user's Sign in to Claude… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
+    /// The user's Sign in to Claude…, Codex… or GitHub…: a terminal at the sign-in on that machine, over its SSH.
     HostSignIn {
         host: crate::hosts::HostId,
         login: crate::hosts::Login,
@@ -1882,11 +1882,11 @@ pub enum Action {
     HostOffers {
         remotes: Vec<crate::clone::Remote>,
     },
-    /// Whether Claude, and its `gh`, are signed in there; `None`: it could not be asked. The shell's alone.
+    /// Whether each runner, and its `gh`, are signed in there; not in it, or `None`: not said. The shell's alone.
     HostSigned {
         host: crate::hosts::HostId,
         ask: u64,
-        claude: Option<bool>,
+        runners: std::collections::BTreeMap<RunnerId, bool>,
         github: Option<crate::hosts::Gh>,
     },
     /// Machine `host`'s variables opened, or changed. The user's alone.
@@ -21567,7 +21567,7 @@ mod tests {
             Action::MachineNewTask { worker: crate::workers::WorkerId(1) },
             Action::HostCloned { host: host.clone(), result: Err(text()) },
             Action::HostOffers { remotes: Vec::new() },
-            Action::HostSigned { host: host.clone(), ask: 1, claude: Some(true), github: None },
+            Action::HostSigned { host: host.clone(), ask: 1, runners: Default::default(), github: None },
             Action::HostSignCode { pane: 1, code: Some(text()) },
             Action::HostSignHelp { copy: true },
             Action::HostVars { host: host.clone(), does: crate::hosts::VarsDo::Remove(text()) },

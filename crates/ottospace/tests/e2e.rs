@@ -42315,6 +42315,15 @@ status) [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{"loggedIn": true}' || echo '{"l
 esac
 "#,
     );
+    // The same for Codex, by its own words.
+    script(
+        "bin/codex",
+        r#"case "$*" in
+"login --device-auth") echo "Open the link, then press return"; read -r _; touch "$CODEX_HOME/auth.json" ;;
+"login status") [ -f "$CODEX_HOME/auth.json" ] ;;
+esac
+"#,
+    );
     // Signed in once `auth login` was given ↵; `missing/…` is not on GitHub.
     script(
         "bin/gh",
@@ -42372,7 +42381,10 @@ echo $! > "$D/run"
         Some(o.drawn()["machines"]["hosts"]["providers"][1]["list"].clone())
             .filter(|h| h.as_array().is_some_and(|h| h.len() == 2))
     });
-    assert_eq!(listed[0], json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null, "github": null}));
+    assert_eq!(
+        listed[0],
+        json!({"name": "atlas", "ready": true, "worker": null, "signed_in": null, "codex": null, "github": null})
+    );
     assert_eq!(otto.control_opt("host-ask:1"), None, "not running: no Connect");
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.click(at(otto.control("host-connect:0"), 0.5, 0.5), 1);
@@ -42415,8 +42427,10 @@ echo $! > "$D/run"
         otto.mouse("move", p);
         otto.user_click(p);
     };
-    // Claude's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
-    for is in ["signed_in", "github"] {
+    assert_eq!(row(&otto)["codex"], false);
+    assert!(otto.control_opt("host-sign-in-too:0").is_some(), "Codex's own beside it");
+    // Claude's, then Codex's, then its gh's: the terminal takes the keyboard, and the sidebar goes with it.
+    for is in ["signed_in", "codex", "github"] {
         press("host-sign-in:0");
         // The user's alone: its words are in no client's state, nor is a code it says.
         let pane = otto.wait_for("the sign-in", |o| {

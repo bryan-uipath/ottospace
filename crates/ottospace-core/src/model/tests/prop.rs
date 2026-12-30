@@ -2357,7 +2357,11 @@ const MAKERS: &[Make] = &[
     |g| Action::HostAsk { ask: g.rng.coin().then(|| g.host_ask()) },
     |g| Action::HostSignIn {
         host: g.host_id(),
-        login: g.rng.pick(&[crate::hosts::Login::Claude, crate::hosts::Login::GitHub]),
+        login: g.rng.pick(&[
+            crate::hosts::Login::Runner(RunnerId::Claude),
+            crate::hosts::Login::Runner(RunnerId::Codex),
+            crate::hosts::Login::GitHub,
+        ]),
     },
     |g| Action::HostShell { host: g.host_id() },
     |g| Action::HostClone { host: g.host_id() },
@@ -2380,7 +2384,10 @@ const MAKERS: &[Make] = &[
     |g| Action::HostSigned {
         host: g.host_id(),
         ask: g.m.hosts.sign_asks,
-        claude: g.rng.coin().then(|| g.rng.coin()),
+        runners: RunnerId::ALL
+            .into_iter()
+            .filter_map(|r| g.rng.pick(&[None, Some((r, false)), Some((r, true))]))
+            .collect(),
         github: g.rng.pick(&[
             None,
             Some(crate::hosts::Gh::In),

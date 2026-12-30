@@ -1,13 +1,15 @@
 #!/bin/sh
 # A stand-in for a provider's CLI: made-up machines, no SSH.
-# Claude signed in from the second list on; its gh never.
+# Claude signed in from the second list on; Codex and its gh never.
 if [ "$1" = list ]; then
   [ -e "{ROOT}/listed" ] && touch "{ROOT}/again"
   touch "{ROOT}/listed"
   exec cat "{ROOT}/vms.json"
 fi
 case "$*" in *signed-in*)
-  [ -e "{ROOT}/again" ] && echo "signed-in:yes" || echo "signed-in:no"
+  [ -e "{ROOT}/again" ] && in=yes || in=no
+  # Its first line as an older Taloplex reads it: for a before picture.
+  printf 'signed-in:%s\nclaude:signed-in:%s\ncodex:signed-in:no\n' $in $in
   echo "github:out"
   exit ;;
 esac
