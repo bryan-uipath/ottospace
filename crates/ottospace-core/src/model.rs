@@ -1643,6 +1643,13 @@ pub enum Action {
         given: Box<crate::handoff::Given>,
         at: u64,
     },
+    /// Task `id` is linked to the pull requests `links` (`pr_links::add`). `read`: they are what the
+    /// shell read of its session, the shell's alone; else its agent said so (`task_link_pr`).
+    TaskPrs {
+        id: TaskId,
+        links: Vec<crate::pr_links::Link>,
+        read: bool,
+    },
     /// Task `id`'s agent saved to its memory (`agent_memory`, checked by `Model::memory_op`):
     /// `text`, its file as written. Only a client's, with the task's pass.
     AgentMemory {
@@ -5006,6 +5013,7 @@ impl Action {
             | Action::ComposePick { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::TaskPrs { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
             | Action::TourOffered { .. }
@@ -6065,6 +6073,7 @@ impl Action {
             | Action::SetTerminals { .. }
             | Action::TaskDecision { .. }
             | Action::TaskHandoff { .. }
+            | Action::TaskPrs { .. }
             | Action::AgentMemory { .. }
             | Action::CommentReply { .. }
             | Action::TourOffered { .. }
@@ -6427,6 +6436,8 @@ pub struct Card {
     pub model: Option<String>,
     /// `#project`, `>repo`, `@agent`, then counts: `2 paths`, `1 skill`, `1 reference`, `1 capture`.
     pub tags: Vec<String>,
+    /// Its own pull requests, a stack's all, with how each stands where that is known: `#12 draft`.
+    pub prs: Vec<String>,
     /// How long ago its agent first started: `3h`.
     pub started: Option<String>,
     pub agent_time: String,
@@ -7766,6 +7777,7 @@ mod pick;
 pub mod pickers;
 mod place_box;
 pub mod pr_comments;
+mod pr_links;
 pub mod pr_post;
 mod profile_rules;
 pub mod program_edit;
@@ -10132,7 +10144,7 @@ impl Model {
             }
             Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
             Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-            Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+            Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
             Action::SetHiddenSessions { .. } if origin == Origin::Socket => Some("only Taloplex reads its files"),
             Action::FieldEdit { .. }
             | Action::MarkSubmit
@@ -11659,6 +11671,7 @@ impl Model {
                     self.prs.push((repo.clone(), prs, branches));
                     self.prs_watch_known(&repo);
                 }
+                self.link_read_prs();
             }
             Action::PrOpen { path, browser } => {
                 let pr = self.checkout_pr(&path).or_else(|| self.checkout_merged(&path));
@@ -11833,6 +11846,7 @@ impl Model {
             }
             Action::SetTerminals { terminals, home } => (self.terminals, self.home) = (terminals, home),
             Action::AgentMemory { id, text } => self.agent_memory(id, text),
+            Action::TaskPrs { id, links, read } => self.link_prs(id, links, read),
             Action::LayoutSaved { on } => self.layout_saved = on,
             Action::CommentReply { task, comment, text } => self.comment_reply(task, comment, &text),
             Action::TourOffered { task, checkout, stops } => self.tour_offered(task, &checkout, stops, effects),
@@ -18147,6 +18161,7 @@ impl Model {
             live: session.and_then(Found::doing),
             model: session.and_then(|s| s.model.clone()),
             tags,
+            prs: self.own_prs(task),
             started: task.started_at.map(|at| tasks::age(at, now)),
             agent_time: progress::duration(task.work.iter().map(|w| w.clock.ms).sum()),
             workspace: format!("{} · {}", plural(tabs, "tab"), plural(panes, "pane")),
@@ -20551,6 +20566,7 @@ mod tests {
         Action::ComposePick { .. },
         Action::TaskDecision { .. },
         Action::TaskHandoff { .. },
+        Action::TaskPrs { .. },
         Action::AgentMemory { .. },
         Action::CommentReply { .. },
         Action::TourOffered { .. },
@@ -21367,6 +21383,7 @@ mod tests {
                 given: Box::new(crate::handoff::Given { summary: "s".into(), ..Default::default() }),
                 at: 1,
             },
+            Action::TaskPrs { id: 1, links: Vec::new(), read: false },
             Action::AgentMemory { id: 1, text: String::new() },
             Action::CommentReply { task: 1, comment: 1, text: String::new() },
             Action::TourOffered { task: 1, checkout: String::new(), stops: Vec::new() },
@@ -23343,7 +23360,9 @@ mod tests {
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
                     Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+                    Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
+                        Some("only Taloplex reads sessions")
+                    }
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>
@@ -35105,7 +35124,9 @@ mod tests {
                     Action::SetPrs { .. } if origin == Origin::Socket => Some("only Taloplex reads pull requests"),
                     Action::SetHeads { .. } if origin == Origin::Socket => Some("only Taloplex reads the checkouts"),
                     Action::CitySmall { .. } if origin == Origin::Socket => Some("only Taloplex measures panes"),
-                    Action::SessionWork { .. } if origin == Origin::Socket => Some("only Taloplex reads sessions"),
+                    Action::SessionWork { .. } | Action::TaskPrs { read: true, .. } if origin == Origin::Socket => {
+                        Some("only Taloplex reads sessions")
+                    }
                     Action::RowMenuDrawn { .. } if origin == Origin::Socket => Some(workbook::USERS_ALONE),
                     Action::NewWindowCame { .. } | Action::NewWindowFailed { .. } | Action::WindowEdited { .. }
                         if origin == Origin::Socket =>

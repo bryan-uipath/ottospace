@@ -123,7 +123,8 @@ sends requests as the signed-in user. So it is never implied by act.
   metadata address is stopped even then, but where the user typed it. A name not checked in the
   last minute is held, looked up (one at a time, at most 8 held; a newer navigation drops them), and
   loaded again once it passes (a GET); a form sent to one is stopped. Of
-  `file:`, only the file the pane shows reloads. A frame's step is never loaded again: its request, a
+  `file:`, only the file the pane shows reloads, and its frames may show local files (`frame_hop`: no task
+  reads such a page). A frame's step is never loaded again: its request, a
   form or a redirect too, is held on Chromium's IO thread until its name is looked up (`Framed`; at most
   32 at once), then sent or refused. Left: one a service
   worker answers is not looked up, and what that worker fetches is not checked.

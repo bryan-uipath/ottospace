@@ -678,6 +678,12 @@ pub struct Task {
     /// The report its run wrote, as found when its turn last ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub report: Option<crate::routines::Report>,
+    /// The pull requests it is linked to (`pr_links`), kept once its worktree and branch are gone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "valid_each")]
+    pub prs: Vec<crate::pr_links::Link>,
+    /// Its session was read for them, or has no file to read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub prs_read: bool,
     /// Keys this build does not know, written back as they were: a later build's (its tabs and
     /// layout, say) survive a write by this one.
     #[serde(flatten)]
@@ -1348,6 +1354,8 @@ impl Tasks {
             verdict: None,
             report: None,
             handoff: None,
+            prs: Vec::new(),
+            prs_read: false,
             runs: Vec::new(),
             waits: None,
             notes: None,
@@ -2131,6 +2139,8 @@ mod tests {
             verdict: None,
             report: None,
             handoff: None,
+            prs: Vec::new(),
+            prs_read: false,
             runs: Vec::new(),
             waits: None,
             notes: None,

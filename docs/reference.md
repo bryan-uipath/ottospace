@@ -45,7 +45,7 @@ terminals do not keep running. What is designed but not built: the
 | Sneak mode (⌘; or ⌘⌃G): a letter label on each of Taloplex's own controls, and on the buttons and text fields of the focused app pane; typing it clicks the control, presses the app's button, or focuses its text field | Works today |
 | Scrolling over an app pane you are not in enters it (`APP`), as a click does, and that first scroll reaches the app | Verified on CI (`e2e-apps`): the wheel enters, the window comes up under the pointer and the canary receives the first scroll |
 | [Command palette](#command-palette) (⌘⇧P): every command of the menu bar by name, with its key; a Developer group | Works today |
-| [Go to](#go-to) (⌘P): a task, done ones too, by its name, number, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
+| [Go to](#go-to) (⌘P): a task, done ones too, by its name, number, pull requests, prompt, repository, worktree, state or what its panes show; a workspace or a listed checkout; ⌘P again for the files of the checkout on show | Works today |
 | [Accessibility inspector](#accessibility-inspector): a hosted app's accessibility tree in the right drawer's place, read-only | Works today |
 | [Zoom out](#zoom-out) (⌘⇧\\): every tab of the workspace on show as a tile on a grid, each a live miniature; arrows select, ↵ goes in, Esc goes back | Works today |
 | Marks (Mark Pane, Mark Tab, ⌘' and a letter): named ways back to a pane or a tab, kept in `~/.ottospace/marks.json` | Works today |
@@ -659,19 +659,29 @@ Type to find one. Each word is looked for everywhere, and every word must be fou
 (`app login`), best first:
 
 1. a task's number, whole (`629` or `#629`);
-2. its name, as the Tasks section shows it;
-3. its repository, worktree (its label or its folder), branch, `#project` or state (`running`, `needs`)
-   (a branch named `main` or `master` finds none: most tasks in a repository's own folder have it);
-4. what its panes show: a web page's address, a file's path, an app and its window's title;
-5. its prompt, from the start of a word;
-6. the word's letters, in order but apart, in its name (`fxl`: fix-login).
+2. a pull request of its own, by its whole number (`7645`, `app#7645`) or its link pasted;
+3. its name, as the Tasks section shows it;
+4. its repository, worktree (its label or its folder), branch, `#project` or state (`running`, `needs`)
+   (a branch named `main` or `master` finds none: most tasks in a repository's own folder have it); a pull
+   request's title, or how it stands (`draft`, `failing`, `changes requested`, `conflicts`, `checks running`,
+   `review required`, `ready`, `merged`), while it is in what Repos reads (open, or of a branch checked out);
+5. a pull request its agent's commands named (`gh pr view 7645`), by its number;
+6. what its panes show: a web page's address, a file's path, an app and its window's title;
+7. its prompt, from the start of a word;
+8. the word's letters, in order but apart, in its name (`fxl`: fix-login).
+
+**A task's pull requests** are its own when its agent opened them (`gh pr create`, `gh stack submit`), when
+its worktree's branch has one open (each branch of a stack, as it is checked out; of several tasks there,
+only the one the worktree was made for), or when its agent links
+them (`task_link_pr`). They stay its once merged and its worktree gone; its hover card lists them. Tasks done before
+this was kept are read a few at a time in the background, the last done first.
 
 Among equals a task not done comes before one done, then the one used last; tasks that share the space on show, right after the space
 before it. Workspaces are found by name, folder and panes, and the
 checkouts the Repos section lists, once something is typed, by name, folder and branch.
 
 A row is a mark in its state's colour (a ring: nothing under way; a workspace's or a checkout's
-icon), its name, its repository and worktree, its number, and how long ago it was filed, started or
+icon), its name, its repository and worktree, its newest pull request (`PR #7646 +1`: a stack's others), its number, and how long ago it was filed, started or
 ended. What matched is in bold; matched by words the row does not show, it has a line more that quotes
 them (`prompt …after a token refresh`, `open https://…`). The foot says what each key does now.
 
