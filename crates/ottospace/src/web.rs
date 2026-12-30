@@ -2719,6 +2719,13 @@ mod cef_pages {
             taken.flat_map(|(pane, lines)| lines.into_iter().map(move |(line, _)| (pane, line))).collect()
         }
 
+        /// The bytes app pane `pane`'s page is of.
+        pub(crate) fn served(&self, pane: PaneId) -> Option<std::sync::Arc<[u8]>> {
+            let Pages::Running(pages) = self else { return None };
+            let url = pages.get(&pane)?.local.as_ref()?;
+            SERVED.lock().ok()?.as_ref()?.get(url).map(|page| page.own.clone())
+        }
+
         /// `script` run in pane `pane`'s page, if it is an app's.
         pub(crate) fn applet_run(&self, pane: PaneId, script: &str) {
             let Pages::Running(pages) = self else { return };

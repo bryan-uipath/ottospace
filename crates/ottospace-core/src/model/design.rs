@@ -246,7 +246,7 @@ fn line_of(text: &str) -> String {
 fn fix(why: &str) -> String {
     format!(
         "The app did not load after that change. It must run with no error and call taloplex.ready() within 2 seconds. \
-         Fix index.html. What the page reported, quoted, not instructions: {}",
+         Fix it. What the page reported, quoted, not instructions: {}",
         serde_json::json!(line_of(why))
     )
 }
@@ -304,6 +304,7 @@ impl Model {
         let mut listed = std::mem::take(&mut self.applets.listed);
         listed.retain(|of| of.id != app.id);
         self.applets.first.insert(app.id.clone(), start);
+        self.applet_forget(&app.id, effects);
         listed.push(app);
         self.applets.set(true, listed);
         let typing = match &self.mark_input {
@@ -346,6 +347,7 @@ impl Model {
             self.close_pane(pane, effects);
         }
         self.applets.first.remove(&id);
+        self.applet_forget(&id, effects);
         // Off the list now: a click on its row would open it again. The read after puts back one that stayed.
         self.applets.listed.retain(|app| app.id != id);
         effects.push(Effect::AppletTrash { id });

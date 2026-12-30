@@ -20,6 +20,7 @@ use crate::look::rgb;
 use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, ui, web, well};
 
 mod design;
+mod network;
 
 /// What an app keeps, in its data folder.
 const STORE: &str = "store.json";
@@ -55,9 +56,21 @@ impl Place {
         Some(Self { dir, data, versions: config::applet_history(id)? })
     }
 
+    fn in_a_repo(&self) -> bool {
+        self.versions != self.dir
+    }
+
+    /// A repository's app that lists anything in `uses` (`asks`) keeps its data by checkout: a branch the user
+    /// allowed nothing would read what another read with their leave.
+    fn apart(&mut self, id: &str, asks: bool) {
+        if let Some(data) = config::applet_data(id).filter(|_| asks && self.in_a_repo()) {
+            self.data = data;
+        }
+    }
+
     /// Reached through a link: a repository's may be one since it was listed (another branch), to anywhere.
     fn linked(&self) -> bool {
-        self.versions != self.dir && self.dir.ancestors().take(3).any(Path::is_symlink)
+        self.in_a_repo() && self.dir.ancestors().take(3).any(Path::is_symlink)
     }
 
     fn page(&self) -> PathBuf {
@@ -68,6 +81,9 @@ impl Place {
 /// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
 enum Work {
     Ask(PaneId, PathBuf, Ask),
+    /// An app's files as its page asks for the network: its id, its place, Design's folder where that is its page,
+    /// and the page itself.
+    Look(String, Box<network::Call>, Place, Option<PathBuf>, Option<std::sync::Arc<[u8]>>),
     Then(Box<dyn FnOnce() + Send>),
 }
 
@@ -84,7 +100,13 @@ pub struct Reader {
     answers: Receiver<(PaneId, String)>,
     ready: BTreeSet<PaneId>,
     designs: design::Designs,
+    looked: Receiver<network::Looked>,
+    network: network::Network,
+    fetched: (Sender<Fetched>, Receiver<Fetched>),
 }
+
+/// A request's number, and what came of it.
+type Fetched = (u64, Result<String, Refused>);
 
 impl Reader {
     pub fn new() -> Self {
@@ -110,7 +132,7 @@ impl Reader {
                     let theirs = ottospace_routines::applets::read_repo(checkout, name).into_iter();
                     read.extend(theirs.filter_map(|(dir, app)| Some((Place::in_repo(&app.id, dir, &main)?, app))));
                 }
-                let read = read.into_iter().map(|(place, app)| (about(&place, app), place)).collect();
+                let read = read.into_iter().map(|(place, app)| about(place, app)).collect();
                 if done.send((of, read)).is_err() {
                     return;
                 }
@@ -119,11 +141,17 @@ impl Reader {
         });
         let (calls, called) = channel::<Work>();
         let (answer, answers) = channel();
+        let (look, looked) = channel();
         // One at a time, in the order asked: a get after a set reads it.
         std::thread::spawn(move || {
             while let Ok(work) = called.recv() {
                 let (pane, dir, ask) = match work {
                     Work::Ask(pane, dir, ask) => (pane, dir, ask),
+                    Work::Look(app, call, place, draft, served) => {
+                        let _ = look.send(call.look(app, place, draft, served));
+                        web::PAINTED.ring();
+                        continue;
+                    }
                     Work::Then(then) => {
                         then();
                         continue;
@@ -147,15 +175,21 @@ impl Reader {
             answers,
             ready: BTreeSet::new(),
             designs: design::Designs::new(),
+            looked,
+            network: Default::default(),
+            fetched: channel(),
         }
     }
 }
 
 /// The rest of what `app`'s hover says: what it keeps, and whether a draft waits.
-fn about(place: &Place, mut app: App) -> App {
+fn about(mut place: Place, mut app: App) -> (App, Place) {
+    app.about.draft = design::Files::of(&app.id, &place).is_some_and(|files| files.unkept());
+    let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
+    let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
+    place.apart(&app.id, asks);
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
-    app.about.draft = design::Files::of(&app.id, place).is_some_and(|files| files.unkept());
-    app
+    (app, place)
 }
 
 /// An app's hover: its file, when it changed, how big it is, what it keeps, a draft not kept.
@@ -181,6 +215,8 @@ impl Render for Card {
 fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
     match call {
         Call::Ready | Call::Broke { .. } | Call::Parts { .. } => Ok("null".into()),
+        // Made apart (`network`): never here.
+        Call::Fetch(_) => Err(Refused::Unavailable),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
         Call::Set { key, value } => {
             if let Some(store) = kept(dir)?.with(key, value)? {
@@ -408,18 +444,33 @@ impl Workspace {
                 (Ok(Call::Parts { parts }), _) => self.comment_parts(pane, parts, window, cx),
                 _ => {}
             }
+            let mut ask = ask;
+            if let Ok(Call::Fetch(request)) = &ask.call {
+                match network::Call::new(pane, ask.clone(), request.clone()) {
+                    Ok(call) => {
+                        self.applet_fetch(&id, call);
+                        continue;
+                    }
+                    Err(why) => ask.call = Err(why),
+                }
+            }
             if let Some(place) = self.applet_place(&id) {
                 let _ = self.applets.calls.send(Work::Ask(pane, place.data, ask));
             }
         }
+        while let Ok(looked) = self.applets.looked.try_recv() {
+            self.applet_looked(looked, window, cx);
+        }
+        self.applets_fetched();
         for (pane, script) in self.applets.answers.try_iter() {
             self.web.applet_run(pane, &script);
         }
     }
 
     /// Pane `pane`'s page is opened anew: what it said is another document's.
-    pub(crate) fn applet_reopened(&mut self, pane: PaneId) {
+    pub(crate) fn applet_reopened(&mut self, pane: PaneId, window: &gpui::Window, cx: &mut Context<Self>) {
         self.applets.ready.remove(&pane);
+        self.dispatch(Action::AppletGone { pane }, Origin::System, window, cx);
     }
 
     /// Whether app `id` is reached through a link now.
@@ -547,7 +598,8 @@ impl Workspace {
             serde_json::json!({ "create": at("new-app:create"), "close": at("new-app:close") })
         });
         serde_json::json!({
-            "on": self.model.applets.on, "rows": rows, "ready": ready, "design": self.design_json(), "new": new
+            "on": self.model.applets.on, "rows": rows, "ready": ready, "design": self.design_json(), "new": new,
+            "cards": std::env::var_os("OTTOSPACE_E2E").map(|_| self.applet_cards_json())
         })
     }
 }

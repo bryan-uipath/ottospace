@@ -2092,7 +2092,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `pr_post` | Experimental | off | Pull request reviews from diffs: With `pr_threads`: answer a pull request's threads and comment on its lines, kept on this Mac until Submit review, which asks, then posts all of them with gh as one review under your GitHub account (a whole stack: one per pull request). `R` resolves a thread there at once, or reopens it. Never by an agent (design: docs/ai/editor/plan.md) |
 | `side_rail` | Experimental | off | Side rail on a second display: With a second display, a thin rail at its edge far from Taloplex: rest the pointer there and it slides out, with a button for the workspace's code city and changes (it fills that display, under your apps; a changed file's diff opens there, the city a map; click it for vim's keys and comments; the function the caret is in shows who calls it and what it uses, as arcs over the city; the checkout's name lists your other worktrees and repositories to show instead), your pinned apps (`rail_apps`; drag one up or down to reorder them, right-click one to save where its windows go), Comment, New task and a pin. Drag it, or Taloplex, onto the other's display and the two swap. The top row's Code button opens the same code view; with one display, in place of the workspace's panes, and back (design: docs/ai/side-rail/plan.md) |
 | `calls` | Experimental | off | Several agents on one task: Two or more @agents tagged in a new task each answer it alone, in a worktree of their own; then the agent in the picker reads them all, makes the change and answers. Each keeps its own tab in the task's conversation (design: docs/ai/agents-call.md) |
-| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md) |
+| `apps` | Experimental | off | Apps: Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network but the hosts you allow it. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md) |
 | `terminal_editor` | Experimental | off | The editor for programs in terminals: A program in a terminal that opens `$EDITOR` (`git commit`, `git rebase -i`, `crontab -e`, ⌃G in an agent's CLI) opens its file in Taloplex's editor beside it, and waits. Terminals opened from then on have it as `$EDITOR` in zsh, bash and fish. Done, or closing the pane, lets it go on; Cancel ends it with an error, so git aborts (design: docs/ai/editor/terminal-editor.md) |
 | `network_usage` | Experimental | off | Network use in the status bar: Beside the Mac's load, what it receives and sends now; its hover names the three tasks moving the most, each with its programs. Read every 2 seconds from the kernel's counters: no address is kept, nothing is sent |
 | `full_speed` | Experimental | off | Full speed by priority: While the Mac is busy, only the two most urgent tasks' builds and tests run at full speed; the others' run slower, on the efficiency cores, and their rows say `slowed`. All run at full speed under the Curtain, none in a call. A task's menu, or the phone's in the status bar, pushes one to full speed (design: docs/ai/full-speed.md) |
@@ -2406,16 +2406,17 @@ Apps (the `apps` flag) lists your own small web pages: each folder of `~/.ottosp
 `app.json` (`{"name": "Wheel"}`; with no name, its page's `<title>` is the name) and an `index.html`. The folder's name is the app's id: lower case
 letters, digits and `-`. A click or ↵ opens it in a pane beside; one that cannot open says why in its hover.
 Only you open an app. It is one file: scripts and styles inline, pictures as `data:`. It reaches no
-network and no file but one you pick or drop in it, and its links open nothing. It asks Taloplex through `taloplex`:
+file but one you pick or drop in it, no network but the hosts you allow it (below), and its links open nothing. It asks Taloplex through `taloplex`:
 
 | Call | Does |
 |---|---|
 | `await taloplex.ready()` | Says it has drawn |
 | `await taloplex.store.get(key)` | What it kept at `key`, else `null` |
 | `await taloplex.store.set(key, value)` | Keeps a JSON value (at most 1 MB, 16 MB an app), on disk once it answers; `null` takes it out |
+| `await taloplex.fetch(url, { method, headers, body })` | `{ status, body }` from a host you allowed: [the network](#an-apps-network) |
 | `taloplex.theme.kind`, `taloplex.on("theme", fn)` | `dark`; `fn` runs when the theme changes |
 
-A refusal rejects with a `code`: `bad_input`, `too_big` or `unavailable`. The theme's colours are CSS
+A refusal rejects with a `code`: `bad_input`, `too_big`, `unavailable`, `not_approved` or `busy`. The theme's colours are CSS
 variables (`--taloplex-ground`, `raised`, `well`, `selected`, `border`, `border-strong`, `text`, `muted`,
 `accent`, `ok`, `warn`, `error`), changed in place with it. The names from before, `otto` and
 `--otto-…`, are the same object and colours: an app written with them needs no change. What an app keeps is in
@@ -2423,6 +2424,24 @@ variables (`--taloplex-ground`, `raised`, `well`, `selected`, `border`, `border-
 it to see a change made elsewhere. An app's pane is not restored after a restart yet. The state's `apps_bar` gives
 `on`, each row's `broken` and rect, and `ready`, never a name; an open app's pane has its title and id there, as any
 pane's (design: [apps/plan.md](ai/apps/plan.md)).
+
+<a id="an-apps-network"></a>**An app's network.** An app lists each host in its `app.json`: `"uses": {"network": {"api.example.com":
+{"access": "read"}}}`; `read` is `GET` and `HEAD`, `write` every method. A list with a word it does not know makes the app say so
+and stay shut. Listing only asks: the first call to a host puts a card over the app, **Allow** or **Don't allow**, for that line alone.
+Only you answer, with a click or its sneak letter, never ↵, a client or an agent. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
+app's folder; the row's ⋯ lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
+
+| | |
+|---|---|
+| Asked again | A line changed or added, for that line. A folder deleted and made anew. For a repository's app, any file of its folder changed, by a pull too, but not by your own Keep; the page open meanwhile reaches nothing until opened again |
+| Refused always | `http:`, a port, a login in the address, this Mac and its network (its addresses looked up first, and only those used), a host not listed, `Authorization`, `Cookie` and `Host` headers |
+| Redirects | Not followed: a 3xx is the answer |
+| Limits | 1 MB out, 5 MB back (`too_big`), 30 s, 4 at a time, only while the app shows |
+| A draft in Design | Reads by the app's answers and may ask for a line of its own; it writes nowhere (`unavailable`) |
+
+Taloplex makes the call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
+names all it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
+looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
 
 **Make one.** + in the section's header opens the New app dialog: say what it should do, ↵ (Esc leaves). Or name an HTML file there (its path,
 typed, or ⌘V of a file copied in Finder), or drop it there or on the section: a copy of it becomes an app, yours stays as it
@@ -2439,7 +2458,7 @@ Only you make an app, never a client.
 folder there and commit it. In a workspace of a listed repository they are listed first, under its name, then **Yours**;
 two of one name are both listed. Each checkout's is its own: its page, its draft and its versions
 (`~/.ottospace/app-history/<id>`). What one keeps is on this Mac (`app-data`), one for all the repository's checkouts, never in it.
-Keep writes the file in the checkout and commits nothing there. It is someone else's page perhaps, in the same box: no network, no file.
+Keep writes the file in the checkout and commits nothing there. It is someone else's page perhaps, in the same box: no file, no network you did not allow.
 
 A row's hover says where its file is, when it changed, its size, how much it keeps and whether a draft waits. Its ⋯, **Discuss**,
 starts a task in the app's folder to talk about it, its agent told what the app is (yours alone, never a client's).
@@ -2453,7 +2472,7 @@ there a few seconds later, what you had scrolled, typed and opened as it was. Th
 | 💬 in the line | [Comment mode](#keys), as in a conversation's composer: point at a part of the app (↑ ↓ size it), click it or drag a box, and the next comment is about it: the builder gets its selector, its tag and where in it. × on its chip: the whole app again |
 | ⌘Z, Undo | Takes back the last comment, one still waiting or being made first |
 | Before | The kept version; again (Draft), the draft |
-| ⌘↵, Keep | The draft becomes the app: one commit in its folder's git repository (made if it has none), named by your comments. A repository's: its file changes, for you to commit |
+| ⌘↵, Keep | The draft (its page and its `app.json`) becomes the app: one commit in its folder's git repository (made if it has none), named by your comments. A repository's: its file changes, for you to commit |
 | Discard, twice | The draft goes |
 | Esc | Leaves; the draft waits for next time |
 

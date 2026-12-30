@@ -103,7 +103,12 @@ pub fn list() -> Vec<ottospace_core::model::displays::Display> {
         let b = bounds(id);
         let frame = Frame::new(b.origin.x, b.origin.y, b.size.width, b.size.height);
         let visible = screens.iter().find(|(f, _)| *f == frame).map(|(_, v)| *v);
-        ottospace_core::model::displays::Display { uid: uuid(id).unwrap_or_default(), frame, scale: scale(id) as f32, visible }
+        ottospace_core::model::displays::Display {
+            uid: uuid(id).unwrap_or_default(),
+            frame,
+            scale: scale(id) as f32,
+            visible,
+        }
     };
     ids().into_iter().map(display).collect()
 }

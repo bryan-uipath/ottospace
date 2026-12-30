@@ -374,7 +374,10 @@ mod tests {
     #[test]
     fn the_environment_is_what_follows_the_arguments_to_an_empty_string() {
         let env = |list: &[&str]| Some(list.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(parse_env(&procargs(2, "/bin/sleep", b"sleep\0300\0HOME=/x\0A=1\0\0junk")), env(&["HOME=/x", "A=1"]));
+        assert_eq!(
+            parse_env(&procargs(2, "/bin/sleep", b"sleep\0300\0HOME=/x\0A=1\0\0junk")),
+            env(&["HOME=/x", "A=1"])
+        );
         assert_eq!(parse_env(&procargs(1, "/bin/sleep", b"sleep\0")), env(&[]));
     }
 
@@ -436,7 +439,8 @@ mod tests {
             return eprintln!("skipped: call mode slows this test run");
         }
         let mut shell = std::process::Command::new("/bin/sh");
-        let mut shell = shell.args(["-c", "read go; sleep 30 & wait"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let mut shell =
+            shell.args(["-c", "read go; sleep 30 & wait"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
         let pid = shell.id() as i32;
         assert!(!in_background(pid) && set_background(pid, true) && in_background(pid));
         drop(shell.stdin.take());

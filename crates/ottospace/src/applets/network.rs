@@ -1,0 +1,353 @@
+//! `taloplex.fetch` in the shell: an app's request looked at against its files as they are now, asked of the core
+//! (`Action::AppletUse`), then made by `/usr/bin/curl`; and the card the user answers. The page never connects.
+
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::time::{Duration, Instant};
+
+use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*, px};
+use ottospace_core::applets::fetch::{self, Request};
+use ottospace_core::applets::grants::{Line, Use};
+use ottospace_core::applets::{self, Ask, Refused};
+use ottospace_core::{Action, Origin, PaneId, calendar, theme};
+
+use super::{Place, STORE, Work, script};
+use crate::{Workspace, config, ui, web};
+
+/// A card takes no click this soon after it came: one meant for the page under it.
+const ARMED: Duration = Duration::from_millis(ottospace_core::model::ask_bar::ARM_MS);
+
+/// A request on its way through: looked at, asked of the core, made.
+pub(super) struct Call {
+    pub(super) pane: PaneId,
+    pub(super) ask: Ask,
+    pub(super) request: Request,
+    /// Its address as parsed, and that one's host.
+    url: String,
+    host: String,
+}
+
+/// What an app's files said as its page asked.
+pub(super) struct Looked {
+    app: String,
+    call: Call,
+    /// Its page was a draft in Design.
+    draft: bool,
+    /// Its place, and its lines, stamp and whether it keeps something. None: its files are not what its page is of.
+    found: Option<(Place, Vec<Line>, String, bool)>,
+}
+
+/// One being made.
+struct Running {
+    app: String,
+    call: Call,
+    stop: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+pub(super) struct Network {
+    last: u64,
+    waiting: HashMap<u64, (String, Call)>,
+    running: HashMap<u64, Running>,
+    /// When each card was first drawn.
+    seen: std::cell::RefCell<HashMap<(PaneId, u64), Instant>>,
+}
+
+/// An address and its host, as it is asked for: `https:`, a name, no port or login of its own. No fragment.
+fn target(url: &str) -> Option<(String, String)> {
+    let mut url = url::Url::parse(url).ok()?;
+    let plain =
+        url.scheme() == "https" && url.port().is_none() && url.username().is_empty() && url.password().is_none();
+    let Some(url::Host::Domain(host)) = url.host().filter(|_| plain) else { return None };
+    let host = host.to_string();
+    url.set_fragment(None);
+    Some((url.into(), host))
+}
+
+impl Call {
+    pub(super) fn new(pane: PaneId, ask: Ask, request: Request) -> Result<Self, Refused> {
+        let (url, host) = target(&request.url).ok_or(Refused::BadInput)?;
+        Ok(Self { pane, ask, request, url, host })
+    }
+
+    /// App `id`'s files now, on the thread that answers pages. `draft`: Design's folder, whose app is the page;
+    /// `served`: the page in the pane, which a repository's file must still be.
+    pub(super) fn look(
+        self,
+        app: String,
+        mut place: Place,
+        draft: Option<PathBuf>,
+        served: Option<Arc<[u8]>>,
+    ) -> Looked {
+        let found = (|| {
+            if place.linked() {
+                return None;
+            }
+            let uses = ottospace_routines::applets::uses(draft.as_deref().unwrap_or(&place.dir)).ok()?;
+            let stamp = if place.in_a_repo() {
+                // The page shown may be of the files before a pull: it has no part in what is allowed now.
+                let same = || crate::collect::read_plain(&place.page(), web::MAX_PAGE).as_deref() == served.as_deref();
+                if draft.is_none() && !same() {
+                    return None;
+                }
+                ottospace_routines::applets::contents(&place.dir)?
+            } else {
+                ottospace_routines::applets::which(&place.dir)?
+            };
+            place.apart(&app, !uses.is_empty());
+            let keeps = place.data.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
+            Some((place, uses, stamp, keeps))
+        })();
+        Looked { app, call: self, draft: draft.is_some(), found }
+    }
+}
+
+/// A file only this user reads, gone with its guard: a body, which curl reads by its path.
+struct Held(PathBuf);
+
+impl Held {
+    fn new(bytes: &[u8]) -> std::io::Result<Self> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        static N: AtomicU64 = AtomicU64::new(0);
+        let name = format!("ottospace-applet-{}-{}", std::process::id(), N.fetch_add(1, SeqCst));
+        let path = std::env::temp_dir().join(name);
+        // One a crash left under this name is ours: never written through a link.
+        let _ = std::fs::remove_file(&path);
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?;
+        let held = Self(path);
+        file.write_all(bytes)?;
+        Ok(held)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// `host`'s addresses, every one public: this Mac and its network are never asked.
+fn addresses(host: &str) -> Option<Vec<IpAddr>> {
+    use std::net::ToSocketAddrs;
+    let found: Vec<IpAddr> = (host, 443).to_socket_addrs().ok()?.map(|at| at.ip()).collect();
+    calendar::may_pin(&found).then_some(found)
+}
+
+/// The request made, until `stop`: `{status, body}` as JSON. Why it failed goes no further than its code.
+fn made(call: &Request, url: &str, host: &str, stop: &AtomicBool) -> Result<String, Refused> {
+    // A test run's stand-in for curl reads the same config; nothing is looked up.
+    let test = std::env::var_os("OTTOSPACE_E2E").and(std::env::var_os("OTTOSPACE_CURL"));
+    let pins = if test.is_some() { Vec::new() } else { addresses(host).ok_or(Refused::Unavailable)? };
+    let program = test.map_or_else(|| PathBuf::from("/usr/bin/curl"), PathBuf::from);
+    sent(&program, call, url, host, &pins, stop)
+}
+
+fn sent(
+    program: &Path,
+    call: &Request,
+    url: &str,
+    host: &str,
+    pins: &[IpAddr],
+    stop: &AtomicBool,
+) -> Result<String, Refused> {
+    let body =
+        call.body.as_ref().map(|body| Held::new(body.as_bytes())).transpose().map_err(|_| Refused::Unavailable)?;
+    let file = body.as_ref().map(|held| held.0.to_str().ok_or(Refused::Unavailable)).transpose()?;
+    let config = fetch::curl_config(call, url, host, pins, file);
+    let mut curl = Command::new(program);
+    // `-q` first: no `.curlrc` of the user's applies.
+    curl.args(["-q", "--config", "-"]);
+    let time = Duration::from_secs(fetch::MAX_SECS + 2);
+    let said = crate::child::run_fed(curl, Some(config), time, fetch::MAX_ANSWER + 1, &|| stop.load(SeqCst))
+        .map_err(|_| Refused::Unavailable)?;
+    // Over the cap by what was read, or by what curl was told of it (63).
+    if said.out.len() as u64 > fetch::MAX_ANSWER || said.code == Some(63) {
+        return Err(Refused::TooBig);
+    }
+    match said.err.trim().parse::<u16>() {
+        Ok(status @ 100..) if said.ok => Ok(serde_json::json!({ "status": status, "body": said.out }).to_string()),
+        _ => Err(Refused::Unavailable),
+    }
+}
+
+impl Workspace {
+    /// A page's request, to be looked at on the thread that answers pages.
+    pub(super) fn applet_fetch(&mut self, app: &str, call: Call) {
+        let (pane, load) = (call.pane, call.ask.load);
+        let Some(place) = self.applet_place(app) else { return };
+        let draft = self.applet_draft_in(pane, load).then(|| config::applet_draft(app)).flatten();
+        let served = self.web.served(pane);
+        let _ = self.applets.calls.send(Work::Look(app.to_string(), Box::new(call), place, draft, served));
+    }
+
+    /// An app's files were read: its call goes to the core, which says whether it may (`applet_may`).
+    pub(super) fn applet_looked(&mut self, looked: Looked, window: &Window, cx: &mut Context<Self>) {
+        let Looked { app, call, draft, found } = looked;
+        // Its pane went into Design or out of it meanwhile: what was read is of the other page.
+        let found = found.filter(|_| self.applet_draft_in(call.pane, call.ask.load) == draft);
+        let Some((place, uses, stamp, keeps)) = found else {
+            return self.applet_refused(&call, Refused::Unavailable);
+        };
+        // Its data from now on: apart by checkout before anything of the network can be kept.
+        self.applets.places.insert(app.clone(), place);
+        let network = &mut self.applets.network;
+        network.last += 1;
+        let (n, pane) = (network.last, call.pane);
+        let (host, writes) = (call.host.clone(), !call.request.method.reads());
+        network.waiting.insert(n, (app.clone(), call));
+        let asks = Use { n, pane, app, host, writes, uses, stamp, draft, keeps };
+        self.dispatch(Action::AppletUse(asks), Origin::System, window, cx);
+        cx.notify();
+    }
+
+    fn applet_refused(&self, call: &Call, why: Refused) {
+        self.web.applet_run(call.pane, &script(&call.ask, Err(why)));
+    }
+
+    /// `Effect::AppletMay`: the request is made, or its page told why not.
+    pub(crate) fn applet_may(&mut self, n: u64, may: Result<(), Refused>) {
+        let Some((app, call)) = self.applets.network.waiting.remove(&n) else { return };
+        let running = &mut self.applets.network.running;
+        let full = running.values().filter(|one| one.app == app).count() >= fetch::AT_ONCE;
+        if let Err(why) = may.and(if full { Err(Refused::Busy) } else { Ok(()) }) {
+            return self.applet_refused(&call, why);
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let (request, url, host) = (call.request.clone(), call.url.clone(), call.host.clone());
+        running.insert(n, Running { app, call, stop: stop.clone() });
+        let done = self.applets.fetched.0.clone();
+        std::thread::spawn(move || {
+            let _ = done.send((n, made(&request, &url, &host, &stop)));
+            web::PAINTED.ring();
+        });
+    }
+
+    /// The requests that are over, to their pages.
+    pub(super) fn applets_fetched(&mut self) {
+        while let Ok((n, answer)) = self.applets.fetched.1.try_recv() {
+            if let Some(Running { call, .. }) = self.applets.network.running.remove(&n) {
+                self.web.applet_run(call.pane, &script(&call.ask, answer));
+            }
+        }
+    }
+
+    /// `Effect::AppletStop`: `app`'s requests to `host` end now, unanswered by it.
+    pub(crate) fn applet_stop(&mut self, app: &str, host: &str) {
+        let ended = self.applets.network.running.extract_if(|_, one| one.app == app && one.call.host == host);
+        let ended: Vec<Running> = ended.map(|(_, one)| one).collect();
+        for Running { call, stop, .. } in ended {
+            stop.store(true, SeqCst);
+            self.applet_refused(&call, Refused::NotApproved);
+        }
+    }
+
+    /// A button of `pane`'s card, clicked or by its sneak label (`applet-<name>:<pane>`).
+    pub(crate) fn click_applet_card(&mut self, name: &str, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
+        let first = |card: &&applets::grants::Card| card.pane == pane;
+        let Some(n) = self.model.applets.cards.iter().find(first).and_then(|card| card.calls.first().copied()) else {
+            return;
+        };
+        let seen = self.applets.network.seen.borrow().get(&(pane, n)).copied();
+        if seen.is_some_and(|since| since.elapsed() >= ARMED) {
+            self.dispatch(Action::AppletAnswer { pane, n, allowed: name == "allow" }, self.input, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// `pane`'s oldest card, over the top of its app. It takes no key: ↵ typed for the app answers nothing.
+    pub(crate) fn render_applet_card(&self, pane: PaneId, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let cards = &self.model.applets.cards;
+        let card = cards.iter().find(|card| card.pane == pane)?;
+        let n = *card.calls.first()?;
+        let mut seen = self.applets.network.seen.borrow_mut();
+        seen.retain(|(of, n), _| cards.iter().any(|card| card.pane == *of && card.calls.first() == Some(n)));
+        seen.entry((pane, n)).or_insert_with(Instant::now);
+        let button = |name: &'static str, look: ui::Button| {
+            ui::dialog::action(("applet-card", usize::from(name == "allow")), look, &[], ui::State::Rest)
+                .child(self.controls.mark(format!("applet-{name}:{pane}")))
+                .on_click(cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                    this.click_applet_card(name, pane, window, cx);
+                }))
+                .into_any_element()
+        };
+        let (no, yes) = (ui::Button::Secondary("Don't allow".into()), ui::Button::Primary("Allow".into()));
+        let actions = ui::dialog::actions(None, None, vec![button("deny", no), button("allow", yes)]);
+        let listed = self.model.applets.listed.iter().find(|app| app.id == card.app);
+        let repo = listed.and_then(|app| app.about.repo.as_deref());
+        let title = card.title(self.model.applets.name(&card.app));
+        let words = card.consequence(repo);
+        let card = ui::dialog::frame(ui::dialog::QUESTION, title, Some(words.into()), div(), None, actions);
+        let place = div().absolute().top_0().left_0().w_full().p(px(theme::SPACE_2)).flex();
+        Some(place.child(card.max_w_full().occlude()))
+    }
+
+    /// Test runs only: the cards up, by pane and line.
+    pub(super) fn applet_cards_json(&self) -> serde_json::Value {
+        let card = |card: &applets::grants::Card| serde_json::json!({ "pane": card.pane, "asks": card.line.words() });
+        self.model.applets.cards.iter().map(card).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_address_is_https_to_a_named_host_and_nothing_else() {
+        let host = |url: &str| target(url).map(|(_, host)| host);
+        assert_eq!(host("https://API.example.com/a?b#c").as_deref(), Some("api.example.com"));
+        assert_eq!(target("https://api.example.com/a/../b?q=\"#c").unwrap().0, "https://api.example.com/b?q=%22");
+        // Read as a browser does: what looks like one host and is another is that other.
+        assert_eq!(host("https://api.example.com\\@evil.example/").as_deref(), Some("api.example.com"));
+        assert_eq!(host("https://evil.example/\\api.example.com").as_deref(), Some("evil.example"));
+        for bad in [
+            "http://api.example.com/",
+            "https://me@api.example.com/",
+            "https://api.example.com:8443/",
+            "https://127.0.0.1/",
+            "https://2130706433/",
+            "https://[::1]/",
+            "file:///etc/passwd",
+            "/a",
+            "",
+        ] {
+            assert_eq!(target(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_name_of_this_mac_is_never_asked() {
+        assert_eq!(addresses("localhost"), None);
+    }
+
+    /// The real curl, held as an app's is: a redirect is the answer, and only what the config pins is asked.
+    #[test]
+    fn curl_reads_the_body_and_the_config_of_an_app() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::scratch::Scratch::dir(&format!("ottospace-applet-curl-{}", std::process::id()));
+        let curl = dir.join("curl");
+        // Says its config and the body it was pointed at.
+        let told = "#!/bin/sh\nconfig=$(cat)\nfile=$(printf '%s\\n' \"$config\" | sed -n 's/^data-binary = \"@\\(.*\\)\"$/\\1/p')\nprintf '%s' \"$*|\"\ncat \"$file\"\nstat -f '|%Lp' \"$file\"\nprintf 302 >&2\n";
+        std::fs::write(&curl, told).unwrap();
+        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let ask = r#"{"token":"0123456789abcdef","id":1,"op":"fetch","value":"{\"url\":\"https://a.example/\",\"method\":\"POST\",\"headers\":[],\"body\":\"secret\"}"}"#;
+        let Some(Ok(applets::Call::Fetch(request))) = applets::ask(ask).map(|ask| ask.call) else { panic!() };
+        let go = |stop: bool| sent(&curl, &request, "https://a.example/", "a.example", &[], &AtomicBool::new(stop));
+        let answer: serde_json::Value = serde_json::from_str(&go(false).unwrap()).unwrap();
+        assert_eq!(answer, serde_json::json!({ "status": 302, "body": "-q --config -|secret|600\n" }));
+        let left = std::fs::read_dir(std::env::temp_dir()).unwrap().flatten();
+        let ours = format!("ottospace-applet-{}-", std::process::id());
+        assert_eq!(left.filter(|e| e.file_name().to_string_lossy().starts_with(&ours)).count(), 0, "a body is left");
+        std::fs::write(&curl, "#!/bin/sh\nexec sleep 20\n").unwrap();
+        let began = Instant::now();
+        assert_eq!(go(true), Err(Refused::Unavailable));
+        assert!(began.elapsed() < Duration::from_secs(10), "taken back, it ends");
+        std::fs::write(&curl, "#!/bin/sh\nhead -c 6000000 /dev/zero | tr '\\0' a\nprintf 200 >&2\n").unwrap();
+        assert_eq!(go(false), Err(Refused::TooBig));
+    }
+}

@@ -113,6 +113,8 @@ pub enum Item {
     DeleteNote,
     /// An app's ⋯, the user's own: moved to the Trash, after a question.
     DeleteApplet,
+    /// An app's row: the user's answer at this place in `Apps::answered`, taken back.
+    AppletLine(u8),
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -288,6 +290,7 @@ impl Item {
             Item::Archive => "archive",
             Item::DeleteNote => "delete_note",
             Item::DeleteApplet => "delete_app",
+            Item::AppletLine(_) => "app_line",
             Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
@@ -391,6 +394,7 @@ impl Item {
             Item::Archive => "Archive",
             Item::DeleteNote => "Delete…",
             Item::DeleteApplet => "Delete app…",
+            Item::AppletLine(_) => "Take back",
             Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
@@ -628,8 +632,11 @@ impl Model {
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             // A repository's is a file of its checkout: git's to remove.
-            MenuOf::Row(ListRow::Applet(id)) if self.applets.owns(id) => &[Item::Discuss, Item::DeleteApplet],
-            MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => &[Item::Discuss],
+            MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => {
+                let lines = (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8));
+                let delete = self.applets.owns(id).then_some(Item::DeleteApplet);
+                return std::iter::once(Item::Discuss).chain(lines).chain(delete).collect();
+            }
             MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
                 let levels = PRIORITIES.chain(own).map(Item::Priority);
@@ -1004,6 +1011,12 @@ impl Model {
                 };
                 format!("{}{}", if row.on { "✓ " } else { "" }, row.name)
             }
+            // e.g. `Take back: read api.example.com`; one refused: `Ask again: …`.
+            Item::AppletLine(at) => {
+                let MenuOf::Row(ListRow::Applet(id)) = &menu.row else { return String::new() };
+                let Some(answer) = self.applets.answered(id).get(usize::from(at)) else { return String::new() };
+                format!("{}: {}", if answer.allowed { "Take back" } else { "Ask again" }, answer.line.words())
+            }
             // The space's name: `bug-we-should-consider`.
             Item::Back(at) => {
                 self.history_back().nth(usize::from(at)).map(|of| self.space_title(of)).unwrap_or_default()
@@ -1374,7 +1387,13 @@ impl Model {
             // Moved, or asked about, as the menu closes (`note_put_away`).
             (
                 _,
-                Item::NoteSet(_) | Item::Unpin | Item::Promote | Item::Archive | Item::DeleteNote | Item::DeleteApplet,
+                Item::NoteSet(_)
+                | Item::Unpin
+                | Item::Promote
+                | Item::Archive
+                | Item::DeleteNote
+                | Item::DeleteApplet
+                | Item::AppletLine(_),
             )
             | (MenuOf::ProjectPriority(_), Item::Priority(_)) => return Some(Action::RowMenuClose),
             // Open file: the shell opens its viewer as ≡ did (`RoutineView`: it knows the notes' path). Delete:
@@ -1407,6 +1426,13 @@ impl Model {
             _ => return None,
         };
         Some(Action::WorkbookEdit { workbook })
+    }
+
+    /// Whether the item picked is an app's answer to take back.
+    pub(crate) fn applet_line_picked(&self, index: Option<usize>) -> bool {
+        self.row_menu.as_ref().is_some_and(|menu| {
+            matches!(index.or(menu.selected).and_then(|at| menu.items.get(at)), Some(Item::AppletLine(_)))
+        })
     }
 
     /// Takes an item: the menu closes, and the row is renamed (its name typed in place) or
@@ -1445,6 +1471,11 @@ impl Model {
             && let Some(Item::DeleteApplet) = index.or(*selected).and_then(|at| items.get(at))
         {
             return self.applet_delete_ask(id.clone(), effects);
+        }
+        if let Some(RowMenu { row: MenuOf::Row(ListRow::Applet(id)), selected, items, .. }) = &menu
+            && let Some(Item::AppletLine(at)) = index.or(*selected).and_then(|at| items.get(at))
+        {
+            return self.applet_take_back(id, usize::from(*at), effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
             && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row

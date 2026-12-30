@@ -21,7 +21,7 @@
   // Each line sent is answered: one the app could not read (half an emoji in a key, a value past
   // 1 MB) is refused here.
   const ask = (op, key, value) => new Promise((yes, no) => {
-    if (!["ready", "broke", "parts"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
+    if (!["ready", "broke", "parts", "fetch"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
     if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(failed("too_big"));
     const id = ++last;
     waiting.push({ id, line: JSON.stringify({ token, load, id, op, key, value }), done: { yes, no } });
@@ -46,7 +46,8 @@
   if (load) {
     const broke = why => ask("broke", undefined, String(why).slice(0, 500).toWellFormed()).catch(() => {});
     addEventListener("error", e => broke(e.message || "a part of the page did not load"), true);
-    addEventListener("unhandledrejection", e => broke(e.reason?.message ?? e.reason));
+    // The user's Don't allow, or a host that is down, is no fault of the draft.
+    addEventListener("unhandledrejection", e => ["not_approved", "unavailable"].includes(e.reason?.code) || broke(e.reason?.message ?? e.reason));
     addEventListener("securitypolicyviolation", e => broke(`refused: ${e.effectiveDirective} ${e.blockedURI}`));
   }
   // An element's place in the page, for the next version of it: its id, else its steps down from the body.
@@ -131,6 +132,14 @@
     }
     scrollTo(...page);
   };
+  // Four at a time, as Taloplex makes them: the rest wait here, not refused as busy.
+  let out = 0;
+  const line = [];
+  const turn = async made => {
+    if (out >= 4) await new Promise(go => line.push(go));
+    else out++;
+    try { return await made(); } finally { line.length ? line.shift()() : out--; }
+  };
   const api = Object.freeze({
     ready: async () => {
       if (load && !drew) resume();
@@ -144,6 +153,12 @@
       // Its JSON, kept as written. `undefined` takes the key out, as `null`.
       set: async (key, value) => ask("set", key, JSON.stringify(value) ?? "null"),
     }),
+    // The network, by Taloplex: only a host in `uses` of `app.json` the user allowed.
+    fetch: async (url, { method = "GET", headers = {}, body } = {}) => {
+      const asks = { url: String(url), method: String(method).toUpperCase(), headers: Object.entries(headers).map(([k, v]) => [k, String(v)]), body };
+      if (body !== undefined && typeof body !== "string") throw failed("bad_input");
+      return turn(() => ask("fetch", undefined, JSON.stringify(asks)));
+    },
     theme: Object.freeze({
       // As the colours given last say.
       get kind() { return document.getElementById("otto-theme").textContent.startsWith(":root{color-scheme:light") ? "light" : "dark"; },

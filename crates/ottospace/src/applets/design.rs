@@ -1,9 +1,9 @@
 //! Design in the shell (`model::design`): an app's draft, its builder and what its pane shows.
 //!
-//! The draft's file is alone in `<home>/app-drafts/<id>`, the builder's folder. Its changes are commits
+//! The draft's two files are alone in `<home>/app-drafts/<id>`, the builder's folder. Its changes are commits
 //! of the app's own repository at `DRAFT`, one a comment; an app of a repository has its own apart from it
-//! (`config::applet_history`): Keep writes its file in the checkout and commits nothing there. git runs by plumbing alone: no hook, no
-//! filter, no file of the app's folder written but `index.html`, by Keep.
+//! (`config::applet_history`): Keep writes them in the checkout and commits nothing there. git runs by plumbing alone: no hook, no
+//! filter, no file of the app's folder written but `index.html` and `app.json`, by Keep.
 //!
 //! One thread does the disk's and git's work in the order asked (`Bench`); what it says comes back to
 //! the main thread, which loads each version in the pane, the last picture up until it drew.
@@ -29,8 +29,10 @@ use crate::child::{self, Lined};
 use crate::look::rgb;
 use crate::{Workspace, config, ui, web};
 
-/// The app's one file.
+/// The app's page.
 const FILE: &str = "index.html";
+/// Its name, and what it asks to use.
+const ABOUT: &str = "app.json";
 /// Where the draft's changes are, in the app's repository: no branch of the user's.
 const DRAFT: &str = "refs/ottospace/draft";
 /// The builder's model: the fastest of those tried that got each change right (`docs/ai/apps/plan.md`).
@@ -44,20 +46,42 @@ const DRAWS: Duration = Duration::from_secs(2);
 
 type Said<T> = Result<T, String>;
 
+/// A version's two files: its page, and its `app.json` where it has one.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Both {
+    page: Vec<u8>,
+    about: Option<Vec<u8>>,
+}
+
+impl Both {
+    fn files(&self) -> Vec<(&str, &[u8])> {
+        let about = self.about.as_ref().map(|about| (ABOUT, &about[..]));
+        [(FILE, &self.page[..])].into_iter().chain(about).collect()
+    }
+
+    /// Why its `app.json` is none.
+    fn wrong(&self) -> Option<String> {
+        let text = std::str::from_utf8(self.about.as_ref()?).ok()?;
+        ottospace_core::applets::grants::uses(text).err().map(|why| format!("app.json: {why}"))
+    }
+}
+
 /// What the thread says of Design `id`.
 enum Told {
     Open {
         kept: Vec<u8>,
-        draft: Vec<u8>,
+        draft: Both,
         steps: usize,
     },
     /// The file as the builder's last tool left it, or what its turn said; the builder's `turn`.
     Built {
         turn: u64,
-        heard: Result<Vec<u8>, Said<String>>,
+        heard: Result<Both, Said<String>>,
     },
     /// The draft went back to this.
-    Back(Vec<u8>),
+    Back(Both),
+    /// The draft is the app. A repository's: its folder's stamp before, and after.
+    Kept(Option<(String, String)>),
     News(DesignNews),
 }
 
@@ -76,7 +100,7 @@ struct Shown {
     /// The last draft that drew.
     draft: Vec<u8>,
     /// The last one tried: the same again is not.
-    tried: Vec<u8>,
+    tried: Both,
     /// What its pane was given last: the kept version, under Before.
     up: Vec<u8>,
     /// Stops so far: a builder of before says nothing now.
@@ -142,7 +166,7 @@ impl Files {
     /// Whether the draft has changes not kept. The files first: git is asked only if they differ, as they also do
     /// once a kept app is edited outside Design.
     pub(super) fn unkept(&self) -> bool {
-        let differ = Self::read(&self.draft).is_ok_and(|draft| self.page().is_ok_and(|page| page != draft));
+        let differ = Self::read(&self.draft).is_ok_and(|draft| self.kept().is_ok_and(|kept| kept != draft));
         differ && self.steps().is_ok_and(|steps| steps > 0)
     }
 
@@ -174,27 +198,42 @@ impl Files {
         self.ask(&["rev-parse", "-q", "--verify", name], "").ok()
     }
 
-    /// `index.html` in commit `at`.
-    fn file_at(&self, at: &str) -> Said<Vec<u8>> {
-        self.run(self.git(), &["cat-file", "blob", &format!("{at}:{FILE}")], "").map(String::into_bytes)
+    /// The two files in commit `at`.
+    fn both_at(&self, at: &str) -> Said<Both> {
+        let file = |name: &str| self.run(self.git(), &["cat-file", "blob", &format!("{at}:{name}")], "");
+        let about = self.at(&format!("{at}:{ABOUT}")).map(|_| file(ABOUT)).transpose()?;
+        Ok(Both { page: file(FILE)?.into_bytes(), about: about.map(String::into_bytes) })
     }
 
-    fn read(dir: &Path) -> Said<Vec<u8>> {
-        let bytes = crate::collect::read_plain(&dir.join(FILE), web::MAX_PAGE).ok_or("its index.html can't be read")?;
-        // git's answers are read as text: any other would not come back the same.
-        String::from_utf8(bytes).map(String::into_bytes).map_err(|_| "its index.html is not UTF-8 text".into())
+    fn read(dir: &Path) -> Said<Both> {
+        let read = |name: &str| {
+            let bytes = crate::collect::read_plain(&dir.join(name), web::MAX_PAGE)
+                .ok_or_else(|| format!("its {name} can't be read"))?;
+            // git's answers are read as text: any other would not come back the same.
+            String::from_utf8(bytes).map(String::into_bytes).map_err(|_| format!("its {name} is not UTF-8 text"))
+        };
+        let about = dir.join(ABOUT).symlink_metadata().is_ok().then(|| read(ABOUT)).transpose()?;
+        Ok(Both { page: read(FILE)?, about })
     }
 
-    /// The app's page as it is. A repository's only in its checkout: a branch may have made its folders links.
-    fn page(&self) -> Said<Vec<u8>> {
+    /// The app as it is. A repository's only in its checkout: a branch may have made its folders links.
+    fn kept(&self) -> Said<Both> {
         if self.repo != self.app && !ottospace_routines::itself(&self.app, 3) {
             return Err("its folder is not in the repository now".into());
         }
         Self::read(&self.app)
     }
 
-    fn write(dir: &Path, bytes: &[u8]) -> Said<()> {
-        config::write_private(dir, FILE, bytes).map_err(|why| format!("index.html was not written: {why}"))
+    /// `new` in `dir`, over `old`: only what differs.
+    fn write(dir: &Path, new: &Both, old: Option<&Both>) -> Said<()> {
+        let had = old.map(Both::files).unwrap_or_default();
+        for (name, bytes) in new.files().into_iter().filter(|file| !had.contains(file)) {
+            config::write_private(dir, name, bytes).map_err(|why| format!("{name} was not written: {why}"))?;
+        }
+        if new.about.is_none() {
+            let _ = std::fs::remove_file(dir.join(ABOUT));
+        }
+        Ok(())
     }
 
     /// A commit of `files` over `parent`'s own, on `parent`. No index: what the user staged stays.
@@ -233,20 +272,16 @@ impl Files {
     /// The draft ready to change: the app's repository made if it has none, the draft of last time found.
     /// With none, what changed outside Design is committed first: the draft starts from the app as it runs. One that
     /// waits keeps the version it is on: it can be kept once the app is back at it (another branch, say).
-    fn open(&mut self) -> Said<(Vec<u8>, Vec<u8>, usize)> {
-        let kept = self.page()?;
+    fn open(&mut self) -> Said<(Vec<u8>, Both, usize)> {
+        let kept = self.kept()?;
         if !self.repo.join(".git").exists() {
             std::fs::create_dir_all(&self.repo).map_err(|why| format!("its versions have no folder: {why}"))?;
             self.run(child::git_read(&self.repo), &["init", "-q", "--template="], "")?;
         }
         self.hooks = child::config_hooks(&self.repo, WITHIN)?;
         let (head, steps) = (self.at("HEAD^{commit}"), self.steps()?);
-        if steps == 0 && !head.as_ref().is_some_and(|head| self.file_at(head).is_ok_and(|bytes| bytes == kept)) {
-            let about = crate::collect::read_plain(&self.app.join("app.json"), 1 << 20).unwrap_or_default();
-            let mut files = vec![(FILE, &kept[..])];
-            if head.is_none() {
-                files.push(("app.json", &about[..]));
-            }
+        if steps == 0 && !head.as_ref().is_some_and(|head| self.both_at(head).is_ok_and(|both| both == kept)) {
+            let files = kept.files();
             let new = self.commit(head.as_deref(), &files, "Before Design")?;
             self.advance(&new, head.as_deref())?;
             self.follow(&new, head.as_deref(), &files.iter().map(|(name, _)| *name).collect::<Vec<_>>());
@@ -254,7 +289,7 @@ impl Files {
         if steps == 0 {
             self.forget()?;
         }
-        Ok((kept, self.back()?, steps))
+        Ok((kept.page, self.back()?, steps))
     }
 
     /// The changes in the draft over the app's commit.
@@ -272,11 +307,11 @@ impl Files {
         self.ask(&["update-ref", DRAFT, "HEAD"], "").map(drop)
     }
 
-    /// The draft's file as one more change.
+    /// The draft's files as one more change.
     fn change(&self, words: &str) -> Said<()> {
-        let bytes = Self::read(&self.draft)?;
+        let both = Self::read(&self.draft)?;
         let parent = self.at(DRAFT).ok_or("the draft is gone: open Design again")?;
-        let new = self.commit(Some(&parent), &[(FILE, &bytes)], words)?;
+        let new = self.commit(Some(&parent), &both.files(), words)?;
         self.ask(&["update-ref", DRAFT, &new, &parent], "").map(drop)
     }
 
@@ -288,18 +323,19 @@ impl Files {
         self.ask(&["update-ref", DRAFT, &format!("{DRAFT}~1")], "").map(drop)
     }
 
-    /// The draft's file as its last change left it.
-    fn back(&self) -> Said<Vec<u8>> {
-        let bytes = self.file_at(DRAFT)?;
-        Self::write(&self.draft, &bytes).map(|()| bytes)
+    /// The draft's files as its last change left them.
+    fn back(&self) -> Said<Both> {
+        let both = self.both_at(DRAFT)?;
+        Self::write(&self.draft, &both, None).map(|()| both)
     }
 
-    /// The draft becomes the app, one commit named by its comments. Refused if the app changed since.
-    fn keep(&self) -> Said<()> {
+    /// The draft becomes the app, one commit named by its comments. Refused if the app changed since. A repository's
+    /// says its stamp before and after: this Keep ends none of the user's answers to it.
+    fn keep(&self) -> Said<Option<(String, String)>> {
         let changed = || "The app changed outside Design since: discard the draft, or put the app back".to_string();
         let head = self.at("HEAD^{commit}").ok_or("the app has no version yet")?;
-        let was = self.file_at(&head)?;
-        if self.ask(&["merge-base", "--is-ancestor", &head, DRAFT], "").is_err() || self.page()? != was {
+        let was = self.both_at(&head)?;
+        if self.ask(&["merge-base", "--is-ancestor", &head, DRAFT], "").is_err() || self.kept()? != was {
             return Err(changed());
         }
         let log = ["log", "--reverse", "--no-show-signature", "--format=%s", DRAFT, &format!("^{head}")];
@@ -308,17 +344,28 @@ impl Files {
             1 => said,
             n => format!("{n} changes\n\n{}", said.lines().map(|line| format!("- {line}\n")).collect::<String>()),
         };
-        let bytes = self.file_at(DRAFT)?;
-        let new = self.commit(Some(&head), &[(FILE, &bytes)], &words)?;
+        let both = self.both_at(DRAFT)?;
+        let new = self.commit(Some(&head), &both.files(), &words)?;
         // The branch first, which moves only from `head`; the file only if it is still as looked at.
         self.advance(&new, Some(&head))?;
-        let now = self.page().and_then(|now| if now == was { Ok(()) } else { Err(changed()) });
-        if let Err(why) = now.and_then(|()| Self::write(&self.app, &bytes)) {
+        let now = self.kept().and_then(|now| if now == was { Ok(()) } else { Err(changed()) });
+        // What the folder is to be, said before it is: a pull meanwhile is then no part of what is allowed.
+        let stamp = || ottospace_routines::applets::contents(&self.app);
+        let stamps = (self.repo != self.app).then(|| {
+            let (before, after) = (stamp()?, ottospace_routines::applets::contents_with(&self.app, &both.files())?);
+            (stamp()? == before).then_some((before, after))
+        });
+        let written = now.and_then(|()| {
+            // One of the two may be written before it fails: both as they were.
+            Self::write(&self.app, &both, Some(&was)).inspect_err(|_| drop(Self::write(&self.app, &was, Some(&both))))
+        });
+        if let Err(why) = written {
             self.advance(&head, Some(&new))?;
             return Err(why);
         }
-        self.follow(&new, Some(&head), &[FILE]);
-        self.forget()
+        self.follow(&new, Some(&head), &[FILE, ABOUT]);
+        self.forget()?;
+        Ok(stamps.flatten())
     }
 }
 
@@ -353,7 +400,7 @@ impl Builder {
             for line in lines {
                 match build::heard(&line) {
                     // Read now, between two tools: never a file half written.
-                    Some(Heard::Worked) => drop(Files::read(&draft).map(|bytes| told(Ok(bytes)))),
+                    Some(Heard::Worked) => drop(Files::read(&draft).map(|both| told(Ok(both)))),
                     Some(Heard::Ended(said)) => {
                         owed.store(false, SeqCst);
                         told(Err(said));
@@ -418,7 +465,7 @@ impl Bench {
         };
         // No change left: from the app as it is now, whatever was done to it meanwhile.
         let anew = |at: &mut Bench| at.files.open().map(|(kept, draft, steps)| told(Told::Open { kept, draft, steps }));
-        let back = |at: &Bench| at.files.back().map(|bytes| told(Told::Back(bytes)));
+        let back = |at: &Bench| at.files.back().map(|both| told(Told::Back(both)));
         let done = match job {
             DesignJob::Open { .. } | DesignJob::Show { .. } => Ok(()),
             DesignJob::Ask { words } => {
@@ -444,7 +491,7 @@ impl Bench {
             DesignJob::Undo { left: 0 } => at.files.undo(0).and_then(|()| anew(at)),
             DesignJob::Undo { left } => at.files.undo(left).and_then(|()| back(at)),
             DesignJob::Discard => at.files.forget().and_then(|()| anew(at)),
-            DesignJob::Keep => at.files.keep().map(|()| told(Told::News(DesignNews::Kept))),
+            DesignJob::Keep => at.files.keep().map(|stamps| told(Told::Kept(stamps))),
             DesignJob::Close => {
                 *bench = None;
                 return;
@@ -479,7 +526,9 @@ impl Workspace {
             DesignJob::Close => {
                 let shown = self.applets.designs.shown.take_if(|shown| shown.id == id);
                 // The pane may be gone, or never have shown a draft.
-                if let Some(shown) = shown.filter(|s| !s.kept.is_empty() && (s.draft != s.kept || s.tried != s.kept)) {
+                if let Some(shown) =
+                    shown.filter(|s| !s.kept.is_empty() && (s.draft != s.kept || s.tried.page != s.kept))
+                {
                     self.design_load(shown.pane, shown.kept, false, false, window, cx);
                 }
             }
@@ -511,7 +560,7 @@ impl Workspace {
             shown.up = bytes.clone();
         }
         designs.loading.insert(pane, Loading { n, tried: tried.then(|| bytes.clone()) });
-        self.applet_reopened(pane);
+        self.applet_reopened(pane, w, cx);
         self.web.applet_show(pane, bytes, n, anew);
         self.design_due(pane, n, w, cx);
     }
@@ -524,7 +573,9 @@ impl Workspace {
                 if !this.applets.designs.loading.get(&pane).is_some_and(|loading| loading.n == n) {
                     return;
                 }
-                if this.model.pane(pane).is_some() && !this.model.drawn_panes().contains(&pane) {
+                // Nor while it waits for the user to answer its card.
+                let asks = this.model.applets.cards.iter().any(|card| card.pane == pane);
+                if this.model.pane(pane).is_some() && (asks || !this.model.drawn_panes().contains(&pane)) {
                     return this.design_due(pane, n, window, cx);
                 }
                 let late = format!("it did not call taloplex.ready() in {} seconds", DRAWS.as_secs());
@@ -564,6 +615,14 @@ impl Workspace {
         self.dispatch(Action::DesignSaid { id, news }, Origin::System, window, cx);
     }
 
+    /// Whether a page of `pane` that says it is load `load` may be a draft: any while the pane is in Design, and one
+    /// that Design's last load has not taken the place of yet.
+    pub(super) fn applet_draft_in(&self, pane: PaneId, load: Option<u64>) -> bool {
+        let designs = &self.applets.designs;
+        designs.shown.as_ref().is_some_and(|shown| shown.pane == pane)
+            || designs.loading.get(&pane).is_some_and(|loading| load != Some(loading.n))
+    }
+
     /// The app quits: its builder ends first, or it would write on.
     pub(crate) fn design_quit(&mut self) {
         let designs = &mut self.applets.designs;
@@ -590,43 +649,60 @@ impl Workspace {
             let news = match told {
                 Told::Open { kept, draft, steps } => {
                     // First opened, the pane shows the kept version already.
-                    let load = (!shown.kept.is_empty() || draft != kept).then(|| draft.clone());
-                    shown.up = draft.clone();
-                    (shown.kept, shown.tried, shown.draft) = (kept, draft.clone(), draft);
+                    let page = draft.page.clone();
+                    let load = (!shown.kept.is_empty() || page != kept).then(|| page.clone());
+                    shown.up = page.clone();
+                    (shown.kept, shown.tried, shown.draft) = (kept, draft, page);
                     if let Some(draft) = load {
                         self.design_load(pane, draft, false, false, window, cx);
                     }
                     DesignNews::Opened { steps }
                 }
                 Told::Built { turn, .. } if turn != shown.turn => continue,
-                Told::Built { heard: Ok(bytes), .. } => {
-                    if shown.tried == bytes {
+                Told::Built { heard: Ok(both), .. } => {
+                    if shown.tried == both {
                         continue;
                     }
-                    shown.tried = bytes.clone();
-                    self.design_load(pane, bytes, true, false, window, cx);
-                    DesignNews::Trying { n: self.applets.designs.loads }
+                    let wrong = both.wrong();
+                    shown.tried = both.clone();
+                    self.design_load(pane, both.page, true, false, window, cx);
+                    let n = self.applets.designs.loads;
+                    self.dispatch(
+                        Action::DesignSaid { id, news: DesignNews::Trying { n } },
+                        Origin::System,
+                        window,
+                        cx,
+                    );
+                    // What it asks for can't be read: as broken as a page that is.
+                    if let Some(why) = wrong {
+                        self.design_loaded(pane, n, Some((why, false)), window, cx);
+                    }
+                    continue;
                 }
                 Told::Built { heard: Err(said), .. } => DesignNews::Ended { said },
-                Told::Back(bytes) => {
+                Told::Back(both) => {
+                    let bytes = both.page.clone();
                     // A broken draft taken back is loaded over already: twice, what is typed there may be lost.
                     let trying = self.applets.designs.loading.get(&pane).is_some_and(|loading| loading.tried.is_some());
                     let there = shown.up == bytes && !trying;
-                    (shown.draft, shown.tried) = (bytes.clone(), bytes.clone());
+                    (shown.draft, shown.tried) = (bytes.clone(), both);
                     // Before pressed meanwhile: the kept version stays.
                     if !there && !self.model.design.as_ref().is_some_and(|design| design.before) {
                         self.design_load(pane, bytes, false, false, window, cx);
                     }
                     continue;
                 }
-                Told::News(news) => {
-                    if news == DesignNews::Kept {
-                        shown.kept = shown.draft.clone();
-                        // Its title may be another: the app's name, where `app.json` gives none.
-                        self.applets_read();
+                Told::Kept(stamps) => {
+                    shown.kept = shown.draft.clone();
+                    let app = self.model.design.as_ref().filter(|design| design.id == id).map(|d| d.app.clone());
+                    if let Some((app, (was, now))) = app.zip(stamps) {
+                        self.dispatch(Action::AppletKept { id: app, was, now }, Origin::System, window, cx);
                     }
-                    news
+                    // Its title may be another: the app's name, where `app.json` gives none.
+                    self.applets_read();
+                    DesignNews::Kept
                 }
+                Told::News(news) => news,
             };
             self.dispatch(Action::DesignSaid { id, news }, Origin::System, window, cx);
         }
@@ -783,8 +859,15 @@ mod tests {
     }
 
     fn change(files: &Files, text: &str, words: &str) {
-        Files::write(&files.draft, text.as_bytes()).unwrap();
+        let about = Files::read(&files.draft).unwrap().about;
+        Files::write(&files.draft, &Both { page: text.into(), about }, None).unwrap();
         files.change(words).unwrap();
+    }
+
+    /// `Files::open`: the page kept, the draft's, its changes.
+    fn opened(files: &mut Files) -> (String, String, usize) {
+        let (kept, draft, steps) = files.open().unwrap();
+        (String::from_utf8(kept).unwrap(), String::from_utf8(draft.page).unwrap(), steps)
     }
 
     fn app(files: &Files) -> String {
@@ -794,14 +877,14 @@ mod tests {
     #[test]
     fn a_draft_is_kept_as_one_version_named_by_its_comments_and_the_folder_stays_clean() {
         let (_temp, mut files) = made("keep");
-        assert_eq!(files.open().unwrap(), (b"one\r\n".to_vec(), b"one\r\n".to_vec(), 0));
+        assert_eq!(opened(&mut files), ("one\r\n".into(), "one\r\n".into(), 0));
         change(&files, "two", "Bigger");
         change(&files, "three", "Red\nand bold");
         assert_eq!(app(&files), "one\r\n", "the app is as it was");
         assert!(files.unkept());
         // Opened again: the draft of last time.
         std::fs::write(files.draft.join(FILE), "half a cha").unwrap();
-        assert_eq!(files.open().unwrap(), (b"one\r\n".to_vec(), b"three".to_vec(), 2));
+        assert_eq!(opened(&mut files), ("one\r\n".into(), "three".into(), 2));
         files.keep().unwrap();
         assert_eq!(app(&files), "three");
         assert_eq!(
@@ -810,7 +893,7 @@ mod tests {
         );
         assert_eq!(files.ask(&["status", "--porcelain"], "").unwrap(), "");
         assert_eq!(files.ask(&["ls-tree", "--name-only", "HEAD"], "").unwrap(), "app.json\nindex.html");
-        assert_eq!(files.open().unwrap(), (b"three".to_vec(), b"three".to_vec(), 0));
+        assert_eq!(opened(&mut files), ("three".into(), "three".into(), 0));
         std::fs::write(files.app.join(FILE), "mine").unwrap();
         assert!(!files.unkept(), "edited outside Design, no change of a draft waits");
     }
@@ -837,6 +920,37 @@ mod tests {
         assert_eq!(std::fs::read(away.join(FILE)).unwrap(), b"two");
     }
 
+    /// What an app asks to use changes with its page: a comment's draft, kept or undone with it.
+    #[test]
+    fn a_draft_holds_its_app_json_too_and_a_repositorys_keep_says_the_folder_it_makes() {
+        let (temp, mut files) = made("about");
+        let about = |files: &Files| std::fs::read_to_string(files.app.join(ABOUT)).unwrap();
+        let asks = r#"{"name":"Made up","uses":{"network":{"api.example.com":{"access":"read"}}}}"#;
+        (files.repo, files.draft) = (temp.0.join("history/app"), temp.0.join("drafts/app"));
+        files.open().unwrap();
+        std::fs::write(files.draft.join(ABOUT), asks).unwrap();
+        files.change("Read it").unwrap();
+        assert!(files.unkept(), "its app.json alone is a change");
+        assert_ne!(about(&files), asks);
+        files.undo(0).unwrap();
+        files.open().unwrap();
+        assert_eq!(std::fs::read_to_string(files.draft.join(ABOUT)).unwrap(), about(&files), "undone with the rest");
+        std::fs::write(files.draft.join(ABOUT), asks).unwrap();
+        files.change("Read it").unwrap();
+        let was = ottospace_routines::applets::contents(&files.app).unwrap();
+        let stamps = files.keep().unwrap();
+        let now = ottospace_routines::applets::contents(&files.app).unwrap();
+        assert_eq!((about(&files).as_str(), stamps), (asks, Some((was, now))));
+        // Changed outside meanwhile: never kept over.
+        change(&files, "two", "Bigger");
+        std::fs::write(files.app.join(ABOUT), "{}").unwrap();
+        assert!(files.keep().unwrap_err().contains("changed outside Design"));
+        assert_eq!((about(&files).as_str(), app(&files).as_str()), ("{}", "one\r\n"));
+        let wrong = |about: &str| Both { page: Vec::new(), about: Some(about.into()) }.wrong();
+        assert_eq!(wrong(asks), None);
+        assert!(wrong(r#"{"uses":{"files":true}}"#).unwrap().starts_with("app.json: uses: "));
+    }
+
     #[test]
     fn undo_goes_back_a_change_at_a_time_and_a_forgotten_draft_is_the_app() {
         let (_temp, mut files) = made("undo");
@@ -845,13 +959,13 @@ mod tests {
         change(&files, "three", "Red");
         files.undo(1).unwrap();
         files.undo(1).unwrap();
-        assert_eq!(files.back().unwrap(), b"two", "one that was not written takes no other with it");
+        assert_eq!(files.back().unwrap().page, b"two", "one that was not written takes no other with it");
         assert_eq!(std::fs::read(files.draft.join(FILE)).unwrap(), b"two");
         files.undo(0).unwrap();
-        assert_eq!((files.back().unwrap(), files.open().unwrap().2), (b"one\r\n".to_vec(), 0));
+        assert_eq!((files.back().unwrap().page, files.open().unwrap().2), (b"one\r\n".to_vec(), 0));
         change(&files, "two", "Bigger");
         files.forget().unwrap();
-        assert_eq!(files.back().unwrap(), b"one\r\n");
+        assert_eq!(files.back().unwrap().page, b"one\r\n");
     }
 
     #[test]
@@ -863,7 +977,7 @@ mod tests {
         assert!(files.keep().unwrap_err().contains("changed outside Design"));
         assert_eq!(app(&files), "mine");
         // Opened again the draft waits, still not kept over it, but once the app is back it can be.
-        assert_eq!(files.open().unwrap(), (b"mine".to_vec(), b"two".to_vec(), 1));
+        assert_eq!(opened(&mut files), ("mine".into(), "two".into(), 1));
         assert!(files.keep().is_err());
         std::fs::write(files.app.join(FILE), "one\r\n").unwrap();
         files.open().unwrap();
@@ -872,19 +986,19 @@ mod tests {
         change(&files, "three", "Red");
         std::fs::write(files.app.join(FILE), "mine").unwrap();
         files.forget().unwrap();
-        assert_eq!(files.open().unwrap(), (b"mine".to_vec(), b"mine".to_vec(), 0));
+        assert_eq!(opened(&mut files), ("mine".into(), "mine".into(), 0));
 
         // Committed outside with no change in the draft yet: the change is on what it was made from.
         let head = files.at("HEAD").unwrap();
         let theirs = files.commit(Some(&head), &[(FILE, b"theirs")], "Theirs").unwrap();
         files.advance(&theirs, Some(&head)).unwrap();
-        Files::write(&files.app, b"theirs").unwrap();
+        std::fs::write(files.app.join(FILE), "theirs").unwrap();
         change(&files, "two", "Bigger");
         assert!(files.keep().unwrap_err().contains("changed outside Design"));
         assert_eq!((app(&files), files.at("HEAD").unwrap()), ("theirs".into(), theirs));
         // Undone: the next change starts from theirs.
         files.undo(0).unwrap();
-        assert_eq!(files.open().unwrap().1, b"theirs");
+        assert_eq!(files.open().unwrap().1.page, b"theirs");
     }
 
     #[test]
@@ -953,7 +1067,7 @@ mod tests {
         let signed = files.ask(&["hash-object", "-t", "commit", "-w", "--stdin"], &signed).unwrap();
         files.ask(&["update-ref", DRAFT, &signed], "").unwrap();
         files.keep().unwrap();
-        assert!(files.file_at(&"1".repeat(40)).is_err());
+        assert!(files.both_at(&"1".repeat(40)).is_err());
         assert!(!ran.exists());
     }
 }

@@ -40723,7 +40723,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
     let otto = Otto::launch_with("apps-off", &env[..1]);
     assert_eq!(
         otto.call(json!({"cmd": "state"}))["apps_bar"],
-        json!({"on": false, "rows": [], "ready": [], "design": null, "new": null})
+        json!({"on": false, "rows": [], "ready": [], "design": null, "new": null, "cards": []})
     );
 }
 
@@ -40822,6 +40822,277 @@ fn apps_section_lists_a_repositorys_apps_first_and_keeps_their_data_out_of_it() 
     let there: Vec<_> =
         std::fs::read_dir(repo.join(".ottospace/apps/bench")).unwrap().flatten().map(|e| e.file_name()).collect();
     assert_eq!(there.len(), 2, "{there:?}");
+}
+
+/// A stand-in for curl in `dir`, for `taloplex.fetch`: each config it is given is a line of `asked`. `/moved` answers
+/// 302, `/slow` nothing; anything else a word.
+fn applet_curl(dir: &Path) -> PathBuf {
+    let curl = dir.join("curl");
+    let script = r##"#!/bin/sh
+config=$(cat)
+printf '%s ' $config >> "${0%/*}/asked"; echo >> "${0%/*}/asked"
+case "$config" in
+  */slow*) exec sleep 20 ;;
+  */moved*) printf 302 >&2 ;;
+  *) printf 'made up'; printf 200 >&2 ;;
+esac
+"##;
+    std::fs::write(&curl, script).unwrap();
+    std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    curl
+}
+
+/// `taloplex.fetch` (`apps` flag): a host the app lists is asked on a card that only the user answers, the answer kept
+/// over a restart and taken back from the row's ⋯ with what is on its way; every other address is refused unasked.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_asks_the_user_before_an_app_uses_the_network() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = support::temp(&format!("ottospace-e2e-app-network-{}", std::process::id()));
+    let home = temp.join("home");
+    let dir = home.join("apps/made-up-net");
+    std::fs::create_dir_all(&dir).unwrap();
+    let curl = applet_curl(&temp);
+    let about = r#"{"name": "Made-up net", "uses": {"network": {"api.example.com": {"access": "read"}}}}"#;
+    std::fs::write(dir.join("app.json"), about).unwrap();
+    let page = r##"<!doctype html><h1>Made up</h1><script type=module>
+        const at = "https://api.example.com/";
+        const tried = async (url, how) => { try { const { status, body } = await taloplex.fetch(url, how); return [status, body]; } catch (e) { return e.code; } };
+        await taloplex.ready();
+        const got = {
+            unlisted: await tried("https://example.com/"),
+            beside: await tried("https://api.example.com.evil.example/"),
+            plain: await tried("http://api.example.com/"),
+            here: await tried("https://127.0.0.1/"),
+            port: await tried("https://api.example.com:8443/"),
+            write: await tried(at, { method: "POST", body: "a" }),
+            token: await tried(at, { headers: { Authorization: "Bearer made-up" } }),
+            odd: await tried(at, { method: "POST", body: 1 }),
+        };
+        got.listed = await tried(at + "a", { headers: { Accept: "text/plain" } });
+        got.moved = await tried(at + "moved");
+        await taloplex.store.set("got", got);
+        await taloplex.store.set("slow", await tried(at + "slow"));
+    </script>"##;
+    std::fs::write(dir.join("index.html"), page).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_CURL", curl.to_str().unwrap()),
+    ];
+    let state = |o: &Otto| o.call(json!({"cmd": "state"}));
+    let asked = || std::fs::read_to_string(temp.join("asked")).unwrap_or_default();
+    let kept = || -> Value {
+        let text = std::fs::read_to_string(home.join("app-data/made-up-net/store.json")).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    };
+    let row = |o: &Otto| {
+        o.call(json!({"cmd": "section", "section": "apps"}));
+        o.wait_for("the app's row, at rest", |o| {
+            let drawn = o.drawn();
+            drawn["overlays"]["sidebar"].as_array()?;
+            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+            let row = &drawn["apps_bar"]["rows"][0]["row"];
+            (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
+        })
+    };
+    let card = |o: &Otto| {
+        o.wait_for("the card", |o| {
+            let state = state(o);
+            let card = state["apps_bar"]["cards"].as_array()?.first()?.clone();
+            assert_eq!(card["asks"], "read api.example.com");
+            card["pane"].as_u64()
+        })
+    };
+    let otto = Otto::launch_with("app-network", &env);
+    otto.user_click(row(&otto));
+    let pane = card(&otto);
+    assert_eq!(asked(), "", "nothing is asked before the user says so");
+    let allow = || at(otto.control(&format!("applet-allow:{pane}")), 0.5, 0.5);
+    // Drawn, and past the time it takes no click.
+    allow();
+    std::thread::sleep(Duration::from_millis(700));
+    otto.click(allow(), 1);
+    otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
+    otto.user_key("enter");
+    assert_eq!(card(&otto), pane, "no click of a client's, and no key, answers it");
+    otto.user_click(allow());
+    otto.wait_for("the app's answers", |_| kept()["got"].is_object().then_some(()));
+    let refused = "not_approved";
+    let want = json!({
+        "unlisted": refused, "beside": refused, "plain": "bad_input", "here": "bad_input", "port": "bad_input",
+        "write": refused, "token": "bad_input", "odd": "bad_input",
+        "listed": [200, "made up"], "moved": [302, ""],
+    });
+    assert_eq!(kept()["got"], want);
+    let sent = asked();
+    assert!(sent.contains("https://api.example.com/a") && !sent.contains("location"), "{sent}");
+    assert!(!sent.contains("made-up") && !sent.contains("evil"), "{sent}");
+    let record = home.join("apps.json");
+    assert_eq!(std::fs::metadata(&record).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(std::fs::read_to_string(&record).unwrap().contains("api.example.com"));
+
+    // Taken back from the row's ⋯ with a call on its way: that one ends now, not in 20 s.
+    otto.wait_for("the slow one on its way", |_| asked().contains("/slow").then_some(()));
+    let [x, y] = row(&otto);
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
+    let dots = otto.wait_for("its ⋯", |o| o.control_opt("applet-menu:0"));
+    otto.user_click(at(dots, 0.5, 0.5));
+    let line = at(otto.control("row-menu:1"), 0.5, 0.5);
+    otto.user_click(line);
+    otto.wait_for("the call ended", |_| (kept()["slow"] == refused).then_some(()));
+    assert!(!std::fs::read_to_string(&record).unwrap().contains("api.example.com"));
+    otto.call(json!({"cmd": "close", "pane": pane}));
+    otto.user_click(row(&otto));
+    let pane = card(&otto);
+    let allow = at(otto.control(&format!("applet-allow:{pane}")), 0.5, 0.5);
+    std::thread::sleep(Duration::from_millis(700));
+    otto.user_click(allow);
+    otto.wait_for("allowed again", |_| {
+        std::fs::read_to_string(&record).ok()?.contains("api.example.com").then_some(())
+    });
+    drop(otto);
+
+    // After a restart it is not asked again.
+    std::fs::remove_file(home.join("app-data/made-up-net/store.json")).unwrap();
+    let otto = Otto::launch_with("app-network-again", &env);
+    otto.user_click(row(&otto));
+    otto.wait_for("the app's answers, unasked", |_| (kept()["got"]["listed"][0] == 200).then_some(()));
+    assert_eq!(state(&otto)["apps_bar"]["cards"], json!([]));
+}
+
+/// A repository's app (`apps` flag): any of its files changed, the page that shows reaches nothing and the next is asked
+/// anew; what it keeps is its checkout's. In Design a draft asks for its own new line, and Keep keeps both files.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_asks_again_for_a_changed_repository_page_and_lets_a_draft_ask() {
+    let temp = support::temp(&format!("ottospace-e2e-app-asks-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let root = temp.canonicalize().unwrap();
+    let (home, repo) = (root.join("home"), root.join("canvas"));
+    fake_repo(&repo);
+    let curl = applet_curl(&root);
+    let dir = repo.join(".ottospace/apps/bench");
+    std::fs::create_dir_all(&dir).unwrap();
+    let about = r#"{"name": "Made-up bench", "uses": {"network": {"api.example.com": {"access": "read"}}}}"#;
+    std::fs::write(dir.join("app.json"), about).unwrap();
+    // Asks once a click, and says what came of it.
+    let page = r##"<!doctype html><button id=b style="position:fixed;inset:0;font-size:40px">Ask</button><script type=module>
+        let n = 0;
+        b.onclick = async () => {
+            let got; try { got = (await taloplex.fetch("https://api.example.com/")).status; } catch (e) { got = e.code; }
+            await taloplex.store.set("got", [++n, got]);
+        };
+        await taloplex.ready();
+    </script>"##;
+    std::fs::write(dir.join("index.html"), page).unwrap();
+    // The builder's stand-in: another host, and a page that waits for its answer before it says it drew.
+    let builder = root.join("builder");
+    let script = r##"#!/bin/sh
+while read -r line; do
+  sed -i "" 's/"api.example.com"/"new.example.com": {"access": "read"}, "api.example.com"/' app.json
+  sed -i "" 's/await taloplex.ready/await taloplex.fetch("https:\/\/new.example.com\/"); await taloplex.ready/' index.html
+  echo '{"type":"user","message":{"content":[{"type":"tool_result"}]}}'
+  echo '{"type":"result","result":"Done."}'
+done
+"##;
+    std::fs::write(&builder, script).unwrap();
+    std::fs::set_permissions(&builder, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_REPOS", repo.to_str().unwrap()),
+        ("OTTOSPACE_CURL", curl.to_str().unwrap()),
+        ("OTTOSPACE_BUILDER", builder.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("app-asks", &env);
+    otto.call(json!({"cmd": "open_repo", "path": repo.to_str().unwrap()}));
+    let open = || {
+        otto.call(json!({"cmd": "section", "section": "apps"}));
+        let row = otto.wait_for("the app's row, at rest", |o| {
+            let drawn = o.drawn();
+            drawn["overlays"]["sidebar"].as_array()?;
+            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+            let row = &drawn["apps_bar"]["rows"][0]["row"];
+            (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
+        });
+        otto.user_click(row);
+        let ready = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"]["ready"][0].as_u64();
+        let pane = otto.wait_for("the app drew", ready);
+        let head = otto.control(&format!("header:{pane}"));
+        (pane, [head[0] + 200., head[1] + head[3] + 260.])
+    };
+    let got = |want: Value| {
+        otto.wait_for(&format!("{want}"), |_| {
+            let dirs = std::fs::read_dir(home.join("app-data")).ok()?.flatten();
+            let stores = dirs.filter_map(|e| std::fs::read_to_string(e.path().join("store.json")).ok());
+            let stores: Vec<Value> = stores.filter_map(|text| serde_json::from_str(&text).ok()).collect();
+            stores.iter().any(|store| store["got"] == want).then_some(())
+        })
+    };
+    let allow = |host: &str| {
+        let pane = otto.wait_for(&format!("the card for {host}"), |o| {
+            let state = o.call(json!({"cmd": "state"}));
+            let card = state["apps_bar"]["cards"].as_array()?.first()?.clone();
+            (card["asks"] == format!("read {host}")).then_some(card["pane"].as_u64()?)
+        });
+        let button = at(otto.control(&format!("applet-allow:{pane}")), 0.5, 0.5);
+        std::thread::sleep(Duration::from_millis(700));
+        otto.user_click(button);
+    };
+    let (pane, body) = open();
+    otto.user_click(body);
+    allow("api.example.com");
+    got(json!([1, 200]));
+    otto.user_click(body);
+    got(json!([2, 200]));
+    // A pull changes its page under the pane.
+    std::fs::write(dir.join("index.html"), format!("{page}<!-- pulled -->")).unwrap();
+    otto.user_click(body);
+    got(json!([3, "unavailable"]));
+    otto.call(json!({"cmd": "close", "pane": pane}));
+    let (_, body) = open();
+    otto.user_click(body);
+    allow("api.example.com");
+    got(json!([1, 200]));
+
+    let design = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"]["design"].clone();
+    let settled = |what: &str, steps: u64| {
+        otto.wait_for(what, |o| {
+            let d = design(o);
+            let rest = d["making"] == false && d["loading"] == false && d["waiting"] == 0;
+            (rest && d["open"] == true && d["steps"] == steps).then_some(())
+        })
+    };
+    otto.user_click(at(otto.control("top:comment"), 0.5, 0.5));
+    otto.call(json!({"cmd": "comment_input", "input": {"at": body}}));
+    otto.wait_for("the page outlined", |o| {
+        (!o.call(json!({"cmd": "state"}))["state"]["comment"]["outline"].is_null()).then_some(())
+    });
+    otto.call(json!({"cmd": "comment_input", "input": {"click": "left"}}));
+    settled("Design open", 0);
+    otto.user_key("m o r e");
+    otto.user_key("enter");
+    otto.wait_for("the draft's card", |o| {
+        (o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array()?.len() == 1).then_some(())
+    });
+    // Longer than a draft has to draw: the user's time is not the page's.
+    std::thread::sleep(Duration::from_millis(2_500));
+    allow("new.example.com");
+    settled("the draft drew", 1);
+    assert_eq!(std::fs::read_to_string(dir.join("app.json")).unwrap(), about, "the app is as it was");
+    otto.user_click(at(rect(&design(&otto)["rects"]["keep"]), 0.5, 0.5));
+    settled("kept", 0);
+    assert!(std::fs::read_to_string(dir.join("app.json")).unwrap().contains("new.example.com"));
+    // The user's own Keep: what they allowed stays.
+    otto.user_key("escape");
+    otto.wait_for("Design closed", |o| design(o).is_null().then_some(()));
+    let pane = otto.call(json!({"cmd": "state"}))["state"]["focused"].clone();
+    otto.call(json!({"cmd": "close", "pane": pane}));
+    let (_, body) = open();
+    otto.user_click(body);
+    got(json!([1, 200]));
+    assert_eq!(otto.call(json!({"cmd": "state"}))["apps_bar"]["cards"], json!([]));
 }
 
 /// New apps (`apps` flag): the user's + and a sentence, and an HTML file of theirs copied: each opens in Design,

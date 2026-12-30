@@ -786,6 +786,21 @@ pub fn unsaved_dir() -> Option<PathBuf> {
     Some(get().home.as_ref().filter(|home| routines_locked(home))?.join("unsaved"))
 }
 
+/// `apps.json`: what the user let each app do (`ottospace_core::applets::grants`). None or unreadable: nothing.
+/// None too in an instance without `routines.lock`: one instance a home keeps it, another asks again.
+pub fn read_applet_grants() -> Option<ottospace_core::applets::grants::Kept> {
+    let home = get().home.as_ref().filter(|home| routines_locked(home))?;
+    serde_json::from_slice(&crate::collect::read_plain(&home.join("apps.json"), LATER_MOST)?).ok()
+}
+
+/// Writes `apps.json` (0600), whole or not at all. Nothing in a test run that named no folder, or in an
+/// instance without `routines.lock`.
+pub fn save_applet_grants(kept: &ottospace_core::applets::grants::Kept) -> io::Result<()> {
+    let Some(home) = get().home.as_ref().filter(|home| routines_locked(home)) else { return Ok(()) };
+    let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
+    write_mode(home, "apps.json", text.as_bytes(), Some(0o600))
+}
+
 /// `later.json`'s largest size, read or written: a bigger one is refused, never written to be lost.
 const LATER_MOST: u64 = 16 * 1024 * 1024;
 
