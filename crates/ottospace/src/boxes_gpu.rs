@@ -314,6 +314,10 @@ fn segment(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 @fragment
 fn fs(in: Out) -> @location(0) vec4<f32> {
     let ground = frame.background.rgb;
+    // Paint, as it is: a sign on a roof, a belt's arrows (`factory_floor`).
+    if in.look.x == 5. {
+        return vec4(in.colour.rgb, in.colour.a);
+    }
     if in.look.x != 2. {
         // How high it is: every bar goes into the haze at its foot. `look.z`: how much it shows.
         let roof = in.look.x == 4.;

@@ -75,7 +75,7 @@ const SPIN_DELAY: Duration = Duration::from_millis(300);
 const SPIN_FADE: Duration = Duration::from_millis(200);
 
 /// What a file was when it was read: a change to any of these reads it again.
-type Stamp = Option<(SystemTime, u64, u64)>;
+pub(crate) type Stamp = Option<(SystemTime, u64, u64)>;
 
 pub(crate) fn source_line(line: String, runs: Vec<Mark>) -> StyledText {
     let styles: Vec<_> = runs
@@ -2418,6 +2418,11 @@ impl Workspace {
         if let Some(view) = view {
             self.viewer_motion(id, view, cx);
         }
+        if matches!(read, Read::Shown { .. })
+            && let Some(factory) = self.model.factory_shown(id)
+        {
+            return self.factory_floor(id, factory, cx);
+        }
         let from = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
         let shown = match read {
             Read::Reading => return self.viewer_loading(id, view, cx),
@@ -3346,10 +3351,19 @@ impl Workspace {
         }
     }
 
+    /// What viewer `id`'s file was when it was last read.
+    pub(crate) fn viewer_stamp(&self, id: PaneId) -> Stamp {
+        self.viewers.get(&id).and_then(|view| view.stamp)
+    }
+
     /// Viewer `id`'s scrolled list and the rows or markdown blocks on show in it, in window points,
     /// each with its text: what comment mode picks over ottospace's own window.
     pub(crate) fn viewer_parts(&self, id: PaneId) -> Vec<(&'static str, Bounds<Pixels>, String)> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
+        if let Some(factory) = self.model.factory_shown(id) {
+            let lines: &[String] = if let Body::Lines(lines, ..) = &view.body { lines } else { &[] };
+            return self.floor_parts(id, factory, lines);
+        }
         let handle = view.handle();
         let (shown, offset) = (handle.bounds(), handle.offset());
         let on_show = |b: Bounds<Pixels>| Some(b.intersect(&shown)).filter(|b| b.size.height > px(1.));
@@ -3723,6 +3737,9 @@ impl Workspace {
                 let mut shape = drawn(*id, view);
                 shape["tray"] = serde_json::json!(tray(*id));
                 shape["threads"] = serde_json::json!(threads(*id));
+                // A factory's file shown as its city.
+                let city = self.model.factory_shown(*id).map(|_| self.floor_state(*id));
+                shape["factory"] = serde_json::json!(city);
                 (id.to_string(), shape)
             })
             .collect();

@@ -29,6 +29,8 @@ pub struct Reader {
     of: Option<Of>,
     last: Option<u64>,
     open: bool,
+    /// The factory files on show, as each was last read.
+    files: Vec<(ottospace_core::PaneId, crate::viewer::Stamp)>,
 }
 
 /// The routines and saved agents a factory may name: those their own lists take, so a repository's routine
@@ -70,7 +72,7 @@ impl Reader {
                 ottospace_mac::wake::post();
             }
         });
-        Self { asks, reads, of: None, last: None, open: false }
+        Self { asks, reads, of: None, last: None, open: false, files: Vec::new() }
     }
 }
 
@@ -116,8 +118,12 @@ impl Workspace {
             let set = Action::SetFactories { on: of.is_some(), listed: Vec::new() };
             self.dispatch(set, Origin::System, window, cx);
         }
-        let open = self.model.sidebar() == Some(Section::Factories);
-        let opened = open && (!self.factories.open || self.factories.of != of);
+        // A factory's file on show is its city: read at once when it changes, not at the next look.
+        let files = if of.is_some() { self.factory_files() } else { Vec::new() };
+        let changed = !files.is_empty() && files != self.factories.files;
+        let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty();
+        self.factories.files = files;
+        let opened = open && (changed || !self.factories.open || self.factories.of != of);
         self.factories.open = open;
         self.factories.of = of.clone();
         let now = now_ms();
@@ -131,6 +137,16 @@ impl Workspace {
             self.dispatch(Action::SetFactories { on: true, listed }, Origin::System, window, cx);
             cx.notify();
         }
+    }
+
+    /// The panes on show whose file is in a `factories` folder.
+    fn factory_files(&self) -> Vec<(ottospace_core::PaneId, crate::viewer::Stamp)> {
+        let at = |id: ottospace_core::PaneId| {
+            let ottospace_core::Kind::File { path } = &self.model.pane(id)?.kind else { return None };
+            let folder = std::path::Path::new(path).parent()?.file_name()?;
+            (folder == "factories").then(|| (id, self.viewer_stamp(id)))
+        };
+        self.model.drawn_panes().into_iter().filter_map(at).collect()
     }
 
     /// A click on row `at`: its file, in a pane beside.

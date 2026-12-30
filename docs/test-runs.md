@@ -433,6 +433,9 @@ By one gate (`control::test_refusal`).
 - State field `viewers["4294967295"]` (`model::editor::DRAFT`): the editor on a message or the new-task line
   (⌃G), as a viewer's, drawn or not; in `state.viewers`, its `insets` are its wrapped lines' next rows (`id` and
   `after` the line). Absent outside a test run: only `editor` says one is open.
+- State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open),
+  `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
+  Null otherwise.
 - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
 - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
   caret bar lands (its glide's end, the view at rest) and where its lines are drawn;

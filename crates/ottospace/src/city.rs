@@ -70,12 +70,12 @@ pub(crate) struct CityDrag {
 }
 
 /// A press that moves less than this (points) is a click: it focuses, never turns the camera.
-const CLICK_SLOP: f32 = 4.;
+pub(crate) const CLICK_SLOP: f32 = 4.;
 /// Degrees the camera turns per point of a left drag, or of a trackpad's ⌥ scroll.
-const ORBIT_PER_POINT: f32 = 0.4;
+pub(crate) const ORBIT_PER_POINT: f32 = 0.4;
 /// A mouse wheel's line zooms by this; a trackpad's ⌘ scroll by the second, per point.
-const ZOOM_PER_LINE: f32 = 1.15;
-const ZOOM_PER_POINT: f32 = 1.006;
+pub(crate) const ZOOM_PER_LINE: f32 = 1.15;
+pub(crate) const ZOOM_PER_POINT: f32 = 1.006;
 /// A reset eases back over this long; at once under Reduce Motion.
 const EASE: Duration = Duration::from_millis(200);
 /// A new task's city glides into its pane over this long; at once under Reduce Motion.
@@ -208,7 +208,7 @@ fn bits(view: &View) -> [u32; 7] {
     [view.yaw, view.pitch, view.zoom, view.pan[0], view.pan[1], view.lift, view.elevation].map(f32::to_bits)
 }
 
-fn latest_each<J, K, R>(
+pub(crate) fn latest_each<J, K, R>(
     key: fn(&J) -> K,
     mut work: impl FnMut(&J) -> R + Send + 'static,
     answered: impl Fn() + Send + 'static,
@@ -1478,11 +1478,13 @@ impl Painter {
         let (targets, counted) = (live.clone(), stats.clone());
         // Each place's surface over its live layer, made on this thread: its layer and size.
         let mut surfaces: HashMap<Floor, (usize, (u32, u32), wgpu::Surface<'static>)> = HashMap::new();
+        let mut opens = 0;
         let mut paint = move |(floor, key, plan, asked): &PaintJob| {
             let mut gpu = lock(&held);
             let (fresh, opened) = reopen(&mut gpu, &backoff_held, &lost_held);
-            // A new GPU makes its own surfaces.
-            if fresh {
+            // A new GPU makes its own surfaces, opened here or for a factory's floor (`SharedGpu`).
+            let now = lock(&backoff_held).opens;
+            if std::mem::replace(&mut opens, now) != now || fresh {
                 surfaces.clear();
             }
             // A panic in the GPU's code fails this picture, and the GPU is opened again next time.
@@ -1558,6 +1560,11 @@ impl Painter {
         }
     }
 
+    /// Its GPU, for another thread's pictures (`factory_floor`).
+    pub(crate) fn shared(&self) -> SharedGpu {
+        SharedGpu { gpu: self.gpu.clone(), backoff: self.backoff.clone(), lost: self.lost.clone() }
+    }
+
     /// The displays changed: a GPU that failed opens at the next picture.
     pub(crate) fn displays_changed(&self, now: Instant) {
         lock(&self.backoff).displays_changed(now);
@@ -1565,10 +1572,33 @@ impl Painter {
 
     /// Whether pictures that failed are asked for again: a failed GPU may open again, the device
     /// was lost, or a GPU opened since `seen` opens (a failure that came before it is stale).
-    fn retry(&self, now: Instant, seen: &mut u64) -> bool {
+    pub(crate) fn retry(&self, now: Instant, seen: &mut u64) -> bool {
         let backoff = lock(&self.backoff);
         let opened = std::mem::replace(seen, backoff.opens) != backoff.opens;
         backoff.due(now) || opened || self.lost.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
+/// The painter's GPU, taken one picture at a time.
+pub(crate) struct SharedGpu {
+    gpu: Locked<Option<Result<Gpu, String>>>,
+    backoff: Locked<Backoff>,
+    lost: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl SharedGpu {
+    /// `draw` with the GPU, opened if none is held. A panic in its code fails this picture, and it opens
+    /// again next time.
+    pub(crate) fn with<R>(&self, draw: impl FnOnce(&Gpu) -> Result<R, String>) -> Result<R, String> {
+        let mut gpu = lock(&self.gpu);
+        let (_, opened) = reopen(&mut gpu, &self.backoff, &self.lost);
+        let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            opened.as_ref().map_err(Clone::clone).and_then(draw)
+        }));
+        drawn.unwrap_or_else(|_| {
+            *gpu = None;
+            Err("the render panicked".into())
+        })
     }
 }
 
@@ -2161,6 +2191,11 @@ impl Workspace {
         // A checkout read with files to show: its GPU opens before its first picture is asked.
         if on_show.keys().any(|dir| self.city.held.contains_key(dir)) {
             self.city_painter.warm();
+        }
+        // The repository of a factory on show: its city stands in the factory's (`factory_floor`).
+        for repo in self.model.factory_repos() {
+            let roots = roots.get_or_insert_with(|| self.model.checkout_roots()).clone();
+            on_show.entry(repo.to_string()).or_insert_with(|| (roots, exclude.clone(), Vec::new()));
         }
         // A checkout whose city a remote device follows is read too, on show or not, and again
         // when a file is lit anew there; no picture is made of it.

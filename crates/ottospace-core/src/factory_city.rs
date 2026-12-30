@@ -1,0 +1,446 @@
+//! A factory as a city (`docs/ai/factories.md`): a building a station, belts between them, and its
+//! repository's own code city where the work ends. Where each stands, what is under the pointer and how
+//! the camera moves; the shell draws it. Nothing here runs a factory.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::PaneId;
+use crate::factories::{Answer, Factory, Kind, MAX_STATIONS, Role};
+use crate::space::{Camera, Fit, Solid, View, WIDE};
+
+/// All of these are in cells: a station stands in the middle of one.
+const PAD: f32 = 0.34;
+const BODY: f32 = 0.27;
+const PAD_HIGH: f32 = 0.05;
+/// Half a belt's width, and how high it lies: under a pad, so it goes into a station.
+const BELT: f32 = 0.085;
+const BELT_HIGH: f32 = 0.025;
+/// The code's site, across and into the plan, and how far it is behind the last row.
+const CODE: [f32; 2] = [2.4, 1.5];
+const CODE_BEHIND: f32 = 0.8;
+/// Ground past the outermost station or site.
+const EDGE: f32 = 0.45;
+/// A picture from above keeps this of each height: a wall seen from its edge would hide a belt.
+pub const FLAT: f32 = 0.1;
+/// Shares of the picture's height kept clear: the names over the back row, and under the front one.
+const ROOM: [f32; 2] = [0.06, 0.05];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    /// A cell's side, in plan units.
+    pub cell: f32,
+    pub ground: Solid,
+    /// One a station, in the file's order.
+    pub sites: Vec<Site>,
+    pub belts: Vec<Belt>,
+    /// Where its repository's code city stands. None: it names no repository.
+    pub code: Option<Solid>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Site {
+    pub role: Role,
+    pub pad: Solid,
+    pub body: Solid,
+    /// The storeys its walls show.
+    pub storeys: usize,
+}
+
+/// Where work goes from one station to the next.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Belt {
+    pub from: usize,
+    /// None: to the code.
+    pub to: Option<usize>,
+    pub answer: Option<Answer>,
+    /// Its turns, on the ground (x, z), from the middle of one station to the middle of the next.
+    pub way: Vec<[f32; 2]>,
+    /// A box a stretch.
+    pub laid: Vec<Solid>,
+}
+
+/// What is under the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Under {
+    Station(usize),
+    Belt(usize),
+}
+
+/// Each station's column (how many steps from a start) and row (0: the main line, in front).
+fn cells(factory: &Factory) -> Vec<(usize, usize)> {
+    let stations = &factory.stations;
+    let at = |id: &str| stations.iter().position(|station| station.id == id);
+    let next: Vec<Vec<usize>> =
+        stations.iter().map(|station| station.to.iter().filter_map(|(_, to)| at(to)).collect()).collect();
+    // A way back (`changes: fix`) moves nothing to the right: those found while their target is still open.
+    let mut ahead: Vec<(usize, usize)> = Vec::new();
+    let (mut open, mut done) = (vec![false; stations.len()], vec![false; stations.len()]);
+    let starts = (0..stations.len()).filter(|i| matches!(stations[*i].kind, Kind::Routine { .. }));
+    for start in starts.chain(0..stations.len()) {
+        let mut walk = vec![(start, 0)];
+        while let Some((i, seen)) = walk.pop() {
+            if done[i] {
+                continue;
+            }
+            open[i] = true;
+            match next[i].get(seen) {
+                Some(&to) => {
+                    walk.push((i, seen + 1));
+                    if !open[to] {
+                        ahead.push((i, to));
+                        walk.push((to, 0));
+                    } else if done[to] {
+                        ahead.push((i, to));
+                    }
+                }
+                None => (open[i], done[i]) = (false, true),
+            }
+        }
+    }
+    let mut column = vec![0; stations.len()];
+    for _ in 0..stations.len() {
+        for &(from, to) in &ahead {
+            column[to] = column[to].max(column[from] + 1);
+        }
+    }
+    // The longest way from a start is the main line.
+    let mut row: Vec<Option<usize>> = vec![None; stations.len()];
+    let mut on = (0..stations.len()).rev().max_by_key(|i| column[*i]);
+    while let Some(i) = on {
+        row[i] = Some(0);
+        on = ahead.iter().find(|(from, to)| *to == i && column[*from] + 1 == column[i]).map(|(from, _)| *from);
+    }
+    for i in 0..stations.len() {
+        if row[i].is_none() {
+            let taken = |r: usize| (0..stations.len()).any(|j| column[j] == column[i] && row[j] == Some(r));
+            row[i] = (1..).find(|r| !taken(*r));
+        }
+    }
+    column.into_iter().zip(row.into_iter().map(Option::unwrap_or_default)).collect()
+}
+
+/// The turns between two cells: straight to the next, along the lane behind the row when it goes back
+/// or past others.
+fn way((c0, r0): (usize, usize), (c1, r1): (usize, usize)) -> Vec<[f32; 2]> {
+    let [ax, az, bx, bz] = [c0, r0, c1, r1].map(|v| v as f32);
+    let lane = if r0 == r1 { az + 0.5 } else { az.max(bz) - 0.5 };
+    let between = match () {
+        _ if c1 <= c0 => vec![[ax, lane], [bx, lane]],
+        _ if c1 == c0 + 1 && r0 == r1 => Vec::new(),
+        _ if c1 == c0 + 1 => vec![[ax + 0.5, az], [ax + 0.5, bz]],
+        _ => vec![[ax + 0.5, az], [ax + 0.5, lane], [bx - 0.5, lane], [bx - 0.5, bz]],
+    };
+    std::iter::once([ax, az]).chain(between).chain([[bx, bz]]).collect()
+}
+
+impl Plan {
+    /// None: no station of it reads, or more than a factory may have (laid out as it is drawn, so a file of
+    /// thousands would hold the window).
+    pub fn of(factory: &Factory) -> Option<Plan> {
+        if factory.stations.len() > MAX_STATIONS {
+            return None;
+        }
+        let cells = cells(factory);
+        let last = cells.iter().map(|(column, _)| *column).max()? as f32;
+        let site = factory.repo.is_some().then(|| {
+            let right = last - 0.6;
+            let left = right - CODE[0];
+            let behind = |(column, _): &&(usize, usize)| (left - 0.5..=right + 0.5).contains(&(*column as f32));
+            let back = cells.iter().filter(behind).map(|(_, row)| *row).max().unwrap_or_default() as f32;
+            [left, back + CODE_BEHIND, right, back + CODE_BEHIND + CODE[1]]
+        });
+        // What all of it takes, in cells.
+        let deep = cells.iter().map(|(_, row)| *row).max()? as f32;
+        let [x0, z0, x1, z1] = match site {
+            Some([left, _, _, back]) => [left.min(0.) - EDGE, -EDGE, last + EDGE, deep.max(back - EDGE / 2.) + EDGE],
+            None => [-EDGE, -EDGE, last + EDGE, deep + EDGE],
+        };
+        let cell = (WIDE / (x1 - x0)).min(1.1 / (z1 - z0)).min(0.4);
+        // The first column at the picture's left: across the plan, x runs the other way.
+        let at = |x: f32, z: f32| [WIDE / 2. - (x - (x0 + x1) / 2.) * cell, 0.5 + (z - (z0 + z1) / 2.) * cell];
+        let solid = |[x0, z0, x1, z1]: [f32; 4], low: f32, high: f32| {
+            let (a, b) = (at(x1, z0), at(x0, z1));
+            Solid { min: [a[0], low * cell, a[1]], max: [b[0], high * cell, b[1]] }
+        };
+        let sites = factory.stations.iter().zip(&cells).map(|(station, &(column, row))| {
+            let (role, x, z) = (station.role(), column as f32, row as f32);
+            let (storeys, high) = match (&station.kind, role) {
+                (Kind::Gate { .. }, _) => (3, 0.3),
+                (_, Role::Produce) => (4, 0.36),
+                (_, Role::Queue) => (2, 0.16),
+                (_, Role::Act | Role::Inspect) => (5, 0.44),
+            };
+            let square = |half: f32| [x - half, z - half, x + half, z + half];
+            let body = solid(square(BODY), PAD_HIGH, PAD_HIGH + high);
+            Site { role, pad: solid(square(PAD), 0., PAD_HIGH), body, storeys }
+        });
+        let mut ways = Vec::new();
+        for (from, station) in factory.stations.iter().enumerate() {
+            for (answer, to) in &station.to {
+                let to = factory.stations.iter().position(|station| station.id == *to).filter(|to| *to != from);
+                ways.extend(to.map(|to| (from, Some(to), *answer, way(cells[from], cells[to]))));
+            }
+            if let (Kind::Gate { .. }, Some([left, front, right, back])) = (&station.kind, site) {
+                let (x, z) = (cells[from].0 as f32, cells[from].1 as f32);
+                // Into its front, or round to its side.
+                let into = match (left..=right).contains(&x) {
+                    true => vec![[x, z], [x, front]],
+                    false => vec![[x, z], [x, (front + back) / 2.], [right, (front + back) / 2.]],
+                };
+                ways.push((from, None, None, into));
+            }
+        }
+        let belts = ways.into_iter().enumerate().map(|(n, (from, to, answer, way))| {
+            // A hair apart, so where two cross neither flickers.
+            let high = BELT_HIGH + n as f32 * 0.0004;
+            let stretch = |ends: &[[f32; 2]]| {
+                let ([ax, az], [bx, bz]) = (ends[0], ends[1]);
+                solid([ax.min(bx) - BELT, az.min(bz) - BELT, ax.max(bx) + BELT, az.max(bz) + BELT], 0., high)
+            };
+            let laid = way.windows(2).map(stretch).collect();
+            Belt { from, to, answer, way: way.into_iter().map(|[x, z]| at(x, z)).collect(), laid }
+        });
+        Some(Plan {
+            cell,
+            ground: solid([x0, z0, x1, z1], -0.08, 0.),
+            sites: sites.collect(),
+            belts: belts.collect(),
+            code: site.map(|site| solid(site, 0., PAD_HIGH)),
+        })
+    }
+
+    /// The plan as a picture from above draws it: next to no height.
+    pub fn flat(mut self) -> Plan {
+        let boxes = self.sites.iter_mut().flat_map(|site| [&mut site.pad, &mut site.body]);
+        for solid in boxes.chain(self.belts.iter_mut().flat_map(|belt| &mut belt.laid)).chain(&mut self.code) {
+            (solid.min[1], solid.max[1]) = (solid.min[1] * FLAT, solid.max[1] * FLAT);
+        }
+        self
+    }
+
+    /// The camera of a picture `aspect` wide to 1 tall: all of it in view, then as the user moved it.
+    pub fn camera(&self, canvas: &Canvas, aspect: f32) -> Option<Camera> {
+        let tall = self.sites.iter().map(|site| site.body.max[1]).fold(0., f32::max);
+        let all = Solid { max: [self.ground.max[0], tall, self.ground.max[2]], ..self.ground };
+        if canvas.flat {
+            // A hair off straight down: there "up" is no way.
+            let view = View { yaw: 0., pitch: 89.9, ..canvas.view };
+            return Some(Fit::above(all, aspect, 0.)?.camera(&view, aspect));
+        }
+        Some(Fit::around(all, aspect, 0.02, ROOM)?.camera(&canvas.view, aspect))
+    }
+
+    /// What is at a point of the picture (shares of it), the nearest first.
+    pub fn under(&self, camera: &Camera, x: f32, y: f32) -> Option<Under> {
+        let ray = camera.ray(x, y);
+        let end = std::array::from_fn(|i| camera.eye[i] + ray[i] * camera.far);
+        let hit = |solid: &Solid| solid.crossed(camera.eye, end).map(|(near, _)| near);
+        let stations = self.sites.iter().enumerate().flat_map(|(i, site)| {
+            [site.pad, site.body].into_iter().filter_map(move |s| Some((hit(&s)?, Under::Station(i))))
+        });
+        let belts = self
+            .belts
+            .iter()
+            .enumerate()
+            .flat_map(|(i, belt)| belt.laid.iter().filter_map(move |s| Some((hit(s)?, Under::Belt(i)))));
+        stations.chain(belts).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, under)| under)
+    }
+}
+
+/// How a pane shows a factory's file: as its city, or as its text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Canvas {
+    pub view: View,
+    /// Seen from straight above.
+    pub flat: bool,
+    /// The station whose card is open.
+    pub picked: Option<String>,
+    /// Its text shows instead.
+    pub text: bool,
+}
+
+/// What the user did on a factory's city.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// A station clicked: its card opens, again: closes. None: the ground, it closes.
+    Pick(Option<String>),
+    /// 2D, or 3D; all of it in view again.
+    Flat(bool),
+    Orbit {
+        yaw: f32,
+        pitch: f32,
+    },
+    Pan {
+        dx: f32,
+        dz: f32,
+    },
+    Zoom {
+        factor: f32,
+        about: [f32; 3],
+    },
+    Reset,
+}
+
+impl Canvas {
+    pub fn step(&mut self, step: Step) {
+        match step {
+            Step::Pick(station) => self.picked = station.filter(|id| self.picked.as_ref() != Some(id)),
+            Step::Flat(flat) => (self.flat, self.view) = (flat, View::default()),
+            // From above there is no other side.
+            Step::Orbit { .. } if self.flat => {}
+            Step::Orbit { yaw, pitch } => self.view = self.view.orbited(yaw, pitch),
+            Step::Pan { dx, dz } => self.view = self.view.panned(dx, dz, 0.),
+            Step::Zoom { factor, about } => self.view = self.view.zoomed(factor, about),
+            Step::Reset => self.view = View::default(),
+        }
+    }
+}
+
+/// Each pane's, by pane.
+pub type Canvases = BTreeMap<PaneId, Canvas>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::factories::{Agent, Station, Worktree};
+
+    fn agent(read: bool) -> Kind {
+        Kind::Agent(Agent {
+            name: "a".into(),
+            read,
+            worktree: Worktree::New,
+            unasked: false,
+            timeout_ms: None,
+            attempts: None,
+            rounds: None,
+        })
+    }
+
+    fn station(id: &str, kind: Kind, to: &[&str]) -> Station {
+        Station { id: id.into(), kind, to: to.iter().map(|to| (None, to.to_string())).collect(), lines: None }
+    }
+
+    /// Two sources, one queue, a fix its review sends back, and a gate.
+    fn app() -> Factory {
+        let routine = || Kind::Routine { name: "n".into(), external: false };
+        Factory {
+            repo: Some("/code/app".into()),
+            stations: vec![
+                station("e2e", routine(), &["backlog"]),
+                station("logs", routine(), &["backlog"]),
+                station("backlog", Kind::Queue { auto: false }, &["fix"]),
+                station("fix", agent(false), &["review"]),
+                station("review", agent(true), &["land", "fix"]),
+                station("land", Kind::Gate { auto: false }, &[]),
+            ],
+            ..Factory::default()
+        }
+    }
+
+    #[test]
+    fn work_goes_across_the_front_row_and_a_second_source_stands_behind() {
+        assert_eq!(cells(&app()), [(0, 0), (0, 1), (1, 0), (2, 0), (3, 0), (4, 0)]);
+    }
+
+    #[test]
+    fn the_next_station_is_to_the_right_in_the_picture() {
+        let plan = Plan::of(&app()).unwrap();
+        for flat in [false, true] {
+            let camera = plan.camera(&Canvas { flat, ..Canvas::default() }, 1.6).unwrap();
+            let x = |i: usize| camera.project(plan.sites[i].body.top()).unwrap().0;
+            assert!(x(0) < x(2) && x(2) < x(3) && x(3) < x(4) && x(4) < x(5), "flat {flat}");
+        }
+    }
+
+    #[test]
+    fn all_of_it_is_in_the_picture_at_any_shape() {
+        for flat in [false, true] {
+            for aspect in [0.4, 1., 2.5] {
+                let plan = Plan::of(&app()).unwrap();
+                let camera = plan.camera(&Canvas { flat, ..Canvas::default() }, aspect).unwrap();
+                for (x, y) in plan.ground.corners().filter_map(|p| camera.project(p)) {
+                    assert!((0. ..=1.).contains(&x) && (0. ..=1.).contains(&y), "{flat} {aspect}: {x} {y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_stands_in_another_and_the_code_is_clear_of_all() {
+        let plan = Plan::of(&app()).unwrap();
+        let apart = |a: &Solid, b: &Solid| [0, 2].iter().any(|&i| a.max[i] <= b.min[i] || b.max[i] <= a.min[i]);
+        let code = plan.code.unwrap();
+        for (i, site) in plan.sites.iter().enumerate() {
+            assert!(apart(&site.pad, &code), "{i} in the code");
+            assert!(plan.sites[i + 1..].iter().all(|other| apart(&site.pad, &other.pad)), "{i}");
+        }
+        assert!(Plan::of(&Factory { repo: None, ..app() }).unwrap().code.is_none());
+    }
+
+    #[test]
+    fn a_belt_ends_at_its_stations_and_the_gates_at_the_code() {
+        let plan = Plan::of(&app()).unwrap();
+        let ends: Vec<_> = plan.belts.iter().map(|belt| (belt.from, belt.to)).collect();
+        let (a, b, c) = ((0, Some(2)), (1, Some(2)), (2, Some(3)));
+        assert_eq!(ends, [a, b, c, (3, Some(4)), (4, Some(5)), (4, Some(3)), (5, None)]);
+        let middle = |i: usize| [plan.sites[i].pad.top()[0], plan.sites[i].pad.top()[2]];
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 1e-4;
+        for belt in &plan.belts {
+            assert!(near(belt.way[0], middle(belt.from)));
+            assert!(belt.to.is_none_or(|to| near(*belt.way.last().unwrap(), middle(to))));
+        }
+    }
+
+    #[test]
+    fn the_pointer_finds_the_station_it_is_on() {
+        for flat in [false, true] {
+            let plan = Plan::of(&app()).unwrap();
+            let plan = if flat { plan.flat() } else { plan };
+            let camera = plan.camera(&Canvas { flat, ..Canvas::default() }, 1.5).unwrap();
+            for (i, site) in plan.sites.iter().enumerate() {
+                let (x, y) = camera.project(site.body.top()).unwrap();
+                assert_eq!(plan.under(&camera, x, y), Some(Under::Station(i)), "flat {flat}");
+            }
+            assert_eq!(plan.under(&camera, 0.001, 0.001), None);
+        }
+    }
+
+    #[test]
+    fn any_graph_has_a_plan() {
+        assert_eq!(Plan::of(&Factory::default()), None);
+        let many = |n: usize| {
+            let stations = (0..n).map(|i| station(&i.to_string(), Kind::Queue { auto: false }, &[])).collect();
+            Plan::of(&Factory { stations, ..Factory::default() })
+        };
+        assert!(many(MAX_STATIONS).is_some() && many(MAX_STATIONS + 1).is_none());
+        // To itself, round in a ring, to nowhere: a broken file is drawn as far as it reads.
+        let queue = || Kind::Queue { auto: false };
+        let stations = vec![
+            station("a", queue(), &["a", "b", "none"]),
+            station("b", queue(), &["c"]),
+            station("c", queue(), &["a"]),
+        ];
+        let plan = Plan::of(&Factory { stations, ..Factory::default() }).unwrap();
+        assert_eq!(
+            plan.belts.iter().map(|belt| (belt.from, belt.to)).collect::<Vec<_>>(),
+            [(0, Some(1)), (1, Some(2)), (2, Some(0))]
+        );
+    }
+
+    #[test]
+    fn a_click_opens_a_card_a_second_closes_it_and_a_turn_from_above_is_none() {
+        let mut canvas = Canvas::default();
+        canvas.step(Step::Pick(Some("fix".into())));
+        assert_eq!(canvas.picked.as_deref(), Some("fix"));
+        canvas.step(Step::Pick(Some("fix".into())));
+        assert_eq!(canvas.picked, None);
+        canvas.step(Step::Orbit { yaw: 20., pitch: 0. });
+        assert_ne!(canvas.view, View::default());
+        canvas.step(Step::Flat(true));
+        canvas.step(Step::Orbit { yaw: 20., pitch: 0. });
+        assert_eq!(canvas.view, View::default());
+    }
+}
