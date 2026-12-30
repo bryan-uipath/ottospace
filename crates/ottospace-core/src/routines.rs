@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::agents;
+use crate::routine_board::Stage;
 use crate::theme::{self, Theme, Token};
 
 /// The most routines listed, and the most files that did not read: a folder is input.
@@ -103,7 +104,7 @@ pub struct Arm {
     pub file: Option<String>,
 }
 
-/// `routines.json`: the arms and the pause. A plain list of arms (before the pause) reads as not paused.
+/// `routines.json`: the arms, the pause and the board. A plain list of arms (before the pause) reads as not paused.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Kept {
     #[serde(default)]
@@ -115,6 +116,9 @@ pub struct Kept {
     /// Each routine's notes as the user last saw them (`Notes::modified`), by name.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub seen: BTreeMap<String, u64>,
+    /// The notes left for routines' next runs (`routine_board`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub board: Vec<crate::routine_board::Note>,
 }
 
 /// The most a routine's notes should be, as its run is told.
@@ -199,6 +203,10 @@ pub struct Routines {
     pub notes: Vec<Notes>,
     /// Each routine's notes as the user last saw them, by name. Kept in `routines.json`.
     pub seen: BTreeMap<String, u64>,
+    /// The notes left for routines' next runs (`routine_board`), oldest first. Kept in `routines.json`.
+    pub board: Vec<crate::routine_board::Note>,
+    /// The next note's number.
+    pub(crate) board_next: u64,
 }
 
 /// A row of the section, in its order.
@@ -222,6 +230,9 @@ pub struct Row {
     pub missed: bool,
     /// Its latest run's task, if it has one: `task` (its id) and `state`.
     pub run: Option<Run>,
+    /// How many notes on its board wait for the user's word, and for its next run.
+    pub asked: usize,
+    pub queued: usize,
 }
 
 /// A routine's latest run, as its row gives it.
@@ -629,9 +640,16 @@ impl Routines {
     /// The rows, each routine's latest run as `run` says it.
     pub fn rows(&self, run: impl Fn(&str) -> Option<Run>) -> Vec<Row> {
         let row = |entry: Entry| match entry {
-            Entry::Broken(_) => {
-                Row { kind: "broken", next_fire: None, bypass: false, armed: Armed::Off, missed: false, run: None }
-            }
+            Entry::Broken(_) => Row {
+                kind: "broken",
+                next_fire: None,
+                bypass: false,
+                armed: Armed::Off,
+                missed: false,
+                run: None,
+                asked: 0,
+                queued: 0,
+            },
             Entry::Routine(r) => Row {
                 kind: r.trigger.kind(),
                 next_fire: r.next_fire,
@@ -639,6 +657,8 @@ impl Routines {
                 armed: self.armed(r),
                 missed: self.missed(r),
                 run: run(&r.name),
+                asked: self.board_count(&r.name, Stage::Asked),
+                queued: self.board_count(&r.name, Stage::Queued),
             },
         };
         self.ordered().into_iter().map(row).collect()
@@ -749,11 +769,13 @@ impl Routines {
 
     /// `routines.json` as held.
     pub fn kept(&self) -> Kept {
-        Kept { paused: self.paused, resumed: self.resumed, arms: self.arms.clone(), seen: self.seen.clone() }
+        let (arms, seen, board) = (self.arms.clone(), self.seen.clone(), self.board.clone());
+        Kept { paused: self.paused, resumed: self.resumed, arms, seen, board }
     }
 
     /// `routines.json` as read at start.
-    pub fn restore(&mut self, kept: Kept) {
+    pub fn restore(&mut self, mut kept: Kept) {
+        self.board_restore(&mut kept);
         self.set_arms(kept.arms);
         (self.paused, self.resumed, self.seen) = (kept.paused, kept.resumed, kept.seen);
     }
@@ -1102,7 +1124,16 @@ pub(crate) mod tests {
         let routines = Routines { dir: Some("/r".into()), listed: vec![routine], ..Routines::default() };
         let run = Some(Run { task: 4, state: crate::tasks::State::Running, level: None, report: None });
         let (armed, missed) = (Armed::Off, false);
-        let row = Row { kind: "cron", next_fire: Some(3 * 3_600_000), bypass: true, armed, missed, run: run.clone() };
+        let row = Row {
+            kind: "cron",
+            next_fire: Some(3 * 3_600_000),
+            bypass: true,
+            armed,
+            missed,
+            run: run.clone(),
+            asked: 0,
+            queued: 0,
+        };
         assert_eq!(routines.rows(|name| run.clone().filter(|_| name == "ci")), [row]);
     }
 
@@ -1767,6 +1798,7 @@ pub(crate) mod tests {
     #[test]
     fn a_routines_viewer_has_its_file_and_its_notes_a_tab_each_and_notes_seen_are_kept() {
         use crate::model::{Action, Effect, Model, Origin};
+        use crate::viewer::RoutineTab;
         let mut m = Model::default();
         let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![cron("ci", None)], broken: Vec::new() };
         m.update(set.sent_by(Origin::System));
@@ -1784,7 +1816,7 @@ pub(crate) mod tests {
         assert_eq!(m.routine_notes_writer("ci"), Some(first));
         assert!(m.routine_notes_unseen("ci"));
         // ≡: the file's tab; Tab, the notes', seen and kept.
-        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), memory: false });
+        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), tab: RoutineTab::File });
         let pane = m.focused.unwrap_or_default();
         let path = |m: &Model| m.pane(pane).map(|p| p.kind.clone());
         assert_eq!(path(&m), Some(crate::model::Kind::File { path: "/r/ci.md".into() }));
@@ -1799,12 +1831,12 @@ pub(crate) mod tests {
         // Rewritten while shown: seen at once. Shown no more, rewritten: not seen.
         m.update(Action::SetRoutineNotes { notes: notes(250) }.sent_by(Origin::System));
         assert!(!m.routine_notes_unseen("ci"));
-        m.update(Action::ViewerTab { pane: None, memory: Some(false) });
+        m.update(Action::ViewerTab { pane: None, tab: Some(RoutineTab::File) });
         m.update(Action::SetRoutineNotes { notes: notes(400) }.sent_by(Origin::System));
         assert!(m.routine_notes_unseen("ci"));
         // `notes` on the row again: the same viewer, on its notes, no second one.
         let panes = m.panes.len();
-        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), memory: true });
+        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), tab: RoutineTab::Memory });
         assert_eq!((m.panes.len(), m.focused), (panes, Some(pane)));
         assert!(!m.routine_notes_unseen("ci"));
         // Kept and read back.
@@ -1816,11 +1848,11 @@ pub(crate) mod tests {
         let set =
             Action::SetRoutines { dir: Some("/r".into()), listed: vec![renamed, cron("ops", None)], broken: vec![] };
         m.update(set.sent_by(Origin::System));
-        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), memory: false });
+        m.update(Action::RoutineView { name: "ci".into(), notes: "/m/ci/notes.md".into(), tab: RoutineTab::File });
         assert_eq!(path(&m), Some(crate::model::Kind::File { path: "/r/checks.md".into() }));
         // Two routines on Memory, both rewritten in one read: one write holds both.
-        m.update(Action::ViewerTab { pane: Some(pane), memory: Some(true) });
-        m.update(Action::RoutineView { name: "ops".into(), notes: "/m/ops/notes.md".into(), memory: true });
+        m.update(Action::ViewerTab { pane: Some(pane), tab: Some(RoutineTab::Memory) });
+        m.update(Action::RoutineView { name: "ops".into(), notes: "/m/ops/notes.md".into(), tab: RoutineTab::Memory });
         let both = vec![
             Notes { name: "ci".into(), modified: 500, bytes: 1 },
             Notes { name: "ops".into(), modified: 600, bytes: 1 },
@@ -1836,7 +1868,7 @@ pub(crate) mod tests {
         assert_eq!(saves, vec![[("ci".to_string(), 500), ("ops".to_string(), 600)].into_iter().collect()]);
         // A relative path is no viewer's.
         let panes = m.panes.len();
-        m.update(Action::RoutineView { name: "ci".into(), notes: "notes.md".into(), memory: true });
+        m.update(Action::RoutineView { name: "ci".into(), notes: "notes.md".into(), tab: RoutineTab::Memory });
         assert_eq!(m.panes.len(), panes);
         m.update(Action::Focus { pane });
         // Another file in the pane: no tabs, Tab is not the viewer's.

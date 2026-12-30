@@ -769,7 +769,8 @@ pub fn save_focus(kept: &ottospace_core::focus::Kept) -> io::Result<()> {
 /// `routines.json` as it is now: the routines armed. None: no file, or not a small plain file.
 pub fn routine_arms_bytes() -> Option<Vec<u8>> {
     let file = get().home.as_ref().map(|home| home.join("routines.json"))?;
-    crate::collect::read_plain(&file, 256 * 1024)
+    // With a full board of notes (`routine_board`), well under this.
+    crate::collect::read_plain(&file, 1024 * 1024)
 }
 
 /// Writes `routines.json` (0600), whole or not at all, and gives what it wrote. Nothing in a test

@@ -7,7 +7,7 @@ use crate::insets::{Inset, Shown};
 use crate::layout::Axis;
 use crate::marks::MarkInput;
 use crate::review::{ARMED, Base};
-use crate::viewer::{self, Lines, Read, RoutineTabs, Shows, Viewer};
+use crate::viewer::{self, Lines, Read, RoutineTab, RoutineTabs, Shows, Viewer};
 use crate::vim::{self, Press};
 use crate::wraps::Wrap;
 
@@ -195,6 +195,9 @@ impl Model {
 
     /// True if `key` is the focused viewer's: a count, a move, or ⌃G. Else it is a shortcut's.
     pub fn viewer_takes(&self, key: &str) -> bool {
+        if self.keyboard_viewer().is_some_and(|id| self.boards(id)) {
+            return key == "tab";
+        }
         if self.keyboard_city(key).is_some() {
             return true;
         }
@@ -506,12 +509,13 @@ impl Model {
 
     /// `RoutineView`: the routine `name`'s viewer in the focused pane's tab, on the tab asked; else
     /// one opened beside, as a file's. A routine not listed, or a path not sound: nothing.
-    pub(super) fn routine_view(&mut self, name: &str, notes: String, memory: bool, effects: &mut Vec<Effect>) {
+    pub(super) fn routine_view(&mut self, name: &str, notes: String, tab: RoutineTab, effects: &mut Vec<Effect>) {
         let Some(file) = self.routines.listed.iter().find(|r| r.name == name).map(|r| r.file.clone()) else { return };
         if !(viewer::sound(&file) && viewer::sound(&notes)) {
             return;
         }
-        let tabs = RoutineTabs { name: name.to_string(), file, notes, memory };
+        let tabs = RoutineTabs { name: name.to_string(), file, notes, tab };
+        let memory = tab == RoutineTab::Memory;
         let tab = self.focused.and_then(|id| self.tab_of(id));
         let mine = |id: &PaneId| {
             self.tab_of(*id) == tab && self.viewers[id].routine.as_ref().is_some_and(|tabs| tabs.name == name)
@@ -534,12 +538,11 @@ impl Model {
         }
     }
 
-    /// `ViewerTab`: a routine's viewer `pane` (default: the focused one) on its notes (`memory`) or
-    /// its file; `None`, the other.
-    pub(super) fn viewer_tab(&mut self, pane: Option<PaneId>, memory: Option<bool>, effects: &mut Vec<Effect>) {
+    /// `ViewerTab`: a routine's viewer `pane` (default: the focused one) on `tab`; `None`, the next.
+    pub(super) fn viewer_tab(&mut self, pane: Option<PaneId>, tab: Option<RoutineTab>, effects: &mut Vec<Effect>) {
         let Some(id) = pane.or(self.focused) else { return };
         let Some(mut tabs) = self.viewers.get(&id).and_then(|view| view.routine.clone()) else { return };
-        tabs.memory = memory.unwrap_or(!tabs.memory);
+        tabs.tab = tab.unwrap_or(tabs.tab.next());
         self.routine_show(id, tabs, effects);
     }
 
@@ -547,8 +550,11 @@ impl Model {
     /// notes shown are seen.
     fn routine_show(&mut self, id: PaneId, tabs: RoutineTabs, effects: &mut Vec<Effect>) {
         let path = tabs.path().to_string();
-        let (name, memory) = (tabs.name.clone(), tabs.memory);
-        let same = self.pane(id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() });
+        let (name, memory) = (tabs.name.clone(), tabs.tab == RoutineTab::Memory);
+        // To or from the board is anew though the path is one: nothing typed or marked goes on under it.
+        let was = self.viewers.get(&id).and_then(|view| view.routine.as_ref()).map(|tabs| tabs.tab);
+        let turns = was != Some(tabs.tab) && [was, Some(tabs.tab)].contains(&Some(RoutineTab::Board));
+        let same = !turns && self.pane(id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() });
         if !same && self.viewer_unsaved(id) {
             return effects.push(Effect::Notice { text: super::editing::KEEP_FIRST.into() });
         }
@@ -567,6 +573,19 @@ impl Model {
         if memory {
             self.notes_seen(&[name], effects);
         }
+    }
+
+    /// Viewer `id` shows a routine's board: the file under it takes no key.
+    fn boards(&self, id: PaneId) -> bool {
+        let tabs = self.viewers.get(&id).and_then(|view| view.routine.as_ref());
+        tabs.is_some_and(|tabs| tabs.tab == RoutineTab::Board)
+    }
+
+    /// The routine `name`'s board is on show, in the tab on show.
+    pub(crate) fn routine_board_on_show(&self, name: &str) -> bool {
+        let shown = self.tabs.get(self.active).map(|tab| tab.id);
+        let mine = |id: &PaneId| self.viewers[id].routine.as_ref().is_some_and(|tabs| tabs.name == name);
+        self.viewers.keys().any(|id| self.tab_of(*id) == shown && self.boards(*id) && mine(id))
     }
 
     /// The routines `names`' notes as last read are seen, kept in `routines.json` (one write), with
@@ -698,6 +717,11 @@ impl Model {
             };
         }
         let Some(id) = self.keyboard_viewer() else { return };
+        if self.boards(id) {
+            return if key == "tab" {
+                self.viewer_tab(Some(id), None, effects)
+            };
+        }
         // A message's: ⌃G and ⌘S put it back, whatever vim waits for.
         if id == super::editor::DRAFT && matches!(key, "ctrl-g" | "cmd-s") {
             return self.editor_open(effects);
@@ -2232,8 +2256,8 @@ mod tests {
         let mut m = Model::default();
         open(&mut m, DOC, None, false);
         let id = m.focused.unwrap_or_default();
-        let tabs = |memory| RoutineTabs { name: "r".into(), file: DOC.into(), notes: "/n/r.md".into(), memory };
-        m.viewers.get_mut(&id).unwrap().routine = Some(tabs(false));
+        let tabs = |tab| RoutineTabs { name: "r".into(), file: DOC.into(), notes: "/n/r.md".into(), tab };
+        m.viewers.get_mut(&id).unwrap().routine = Some(tabs(RoutineTab::File));
         read(&mut m, id, DOC, 1);
         let text = Action::ViewerText { pane: id, path: DOC.into(), file: DOC.into(), text: "a\n".into(), stamp: None };
         m.update(text.sent_by(Origin::System));
@@ -2245,7 +2269,7 @@ mod tests {
                 keys(&mut m, &["ctrl-g"]);
             }
             let mut effects = Vec::new();
-            m.routine_show(id, tabs(true), &mut effects);
+            m.routine_show(id, tabs(RoutineTab::Memory), &mut effects);
             assert_eq!(effects, [Effect::Notice { text: crate::model::editing::KEEP_FIRST.into() }]);
             assert!(m.viewer_dirty(id) && file(&m, id).as_deref() == Some(DOC));
         }

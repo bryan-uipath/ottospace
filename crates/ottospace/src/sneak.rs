@@ -25,6 +25,7 @@ use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
+use ottospace_core::viewer::RoutineTab;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::look::rgb;
@@ -795,8 +796,17 @@ impl Workspace {
             // Its `notes`, by its row's place: its memory opens.
             ("routine-notes", _) => {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
-                drawn.flatten().and_then(|name| crate::routines::view(&name, true))
+                drawn.flatten().and_then(|name| crate::routines::view(&name, RoutineTab::Memory))
             }
+            // Its `board`: the notes left for its next run.
+            ("routine-board", _) => {
+                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
+                drawn.flatten().and_then(|name| crate::routines::view(&name, RoutineTab::Board))
+            }
+            // A note's button on its routine's board, by its number: `routine-note:3:leave`, `:drop`.
+            ("routine-note", _) => name.split_once(':').and_then(|(note, act)| {
+                Some(Action::RoutineNoteAnswer { note: note.parse().ok()?, keep: act == "leave" })
+            }),
             // A routine's run's row, by its task: it opens.
             ("routine-runrow", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // Its ⋯, by its task: its menu, the keys on Discuss.
@@ -809,9 +819,9 @@ impl Workspace {
             }
             // The run that last wrote a routine's notes, over its Memory tab: it opens.
             ("notes-writer", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
-            // A routine viewer's File or Memory tab.
+            // A routine viewer's tab.
             ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
-                Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
+                Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), tab: Some(RoutineTab::named(tab)?) })
             }),
             // A machine's + New task, by its place.
             ("machine-task" | "machine-new", _) => {

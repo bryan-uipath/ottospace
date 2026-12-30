@@ -3874,12 +3874,33 @@ pub enum Action {
     RoutineRuns {
         name: String,
     },
-    /// The routine `name` in a viewer with two tabs, its file and its notes (`notes`, the shell's
-    /// `$OTTO_MEMORY` path), on the notes' (`memory`) or the file's. One showing it in the tab is reused.
+    /// The routine `name` in a viewer with its tabs, its file, its notes (`notes`, the shell's
+    /// `$OTTO_MEMORY` path) and its board, on `tab`. One showing it in the tab is reused.
     RoutineView {
         name: String,
         notes: String,
-        memory: bool,
+        tab: crate::viewer::RoutineTab,
+    },
+    /// Task `from`'s agent leaves a note for the routine `routine`'s next run (`routine_note`): it waits
+    /// for the user's word.
+    RoutineNoteLeave {
+        from: TaskId,
+        routine: String,
+        text: String,
+        why: String,
+        at: u64,
+    },
+    /// The user's answer to note `note`, on its card or its routine's board: its next run gets it
+    /// (`keep`), or it goes. Only the user's.
+    RoutineNoteAnswer {
+        note: u64,
+        keep: bool,
+    },
+    /// Run `by` handled note `note`, and what it `did` about it (`routine_note_done`).
+    RoutineNoteDone {
+        by: TaskId,
+        note: u64,
+        did: String,
     },
     /// What changed in the routine `name`'s file since the user armed it, as a diff in a viewer.
     RoutineDiff {
@@ -3889,10 +3910,10 @@ pub enum Action {
     SetRoutineNotes {
         notes: Vec<crate::routines::Notes>,
     },
-    /// A routine's viewer `pane` (default: the focused one) shows its other tab (`memory`: that one).
+    /// A routine's viewer `pane` (default: the focused one) shows its next tab (`tab`: that one).
     ViewerTab {
         pane: Option<PaneId>,
-        memory: Option<bool>,
+        tab: Option<crate::viewer::RoutineTab>,
     },
     /// Unfold the open runs of the routine `name` past `crate::routines::OPEN_CAP`, or fold them again.
     RoutineFold {
@@ -5489,6 +5510,9 @@ impl Action {
             | Action::SettingDecline { .. }
             | Action::TodoSuggest { .. }
             | Action::TodoAnswer { .. }
+            | Action::RoutineNoteLeave { .. }
+            | Action::RoutineNoteAnswer { .. }
+            | Action::RoutineNoteDone { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
             | Action::SessionSendDraft { .. }
@@ -5828,6 +5852,9 @@ impl Action {
             | Action::SettingDecline { .. }
             | Action::TodoSuggest { .. }
             | Action::TodoAnswer { .. }
+            | Action::RoutineNoteLeave { .. }
+            | Action::RoutineNoteAnswer { .. }
+            | Action::RoutineNoteDone { .. }
             | Action::MovePropose { .. }
             | Action::MoveAnswer { .. }
             | Action::SessionUnhide { .. }
@@ -10152,6 +10179,7 @@ impl Model {
             Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
             Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
             Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
+            Action::RoutineNoteAnswer { .. } => Some(crate::routine_board::USERS_ALONE),
             Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
             Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                 Some(focus::SHELLS_ALONE)
@@ -13913,6 +13941,11 @@ impl Model {
             | Action::SettingDecline { .. }) => self.focus_act(action, effects),
             Action::TodoSuggest { task, words, why, now } => self.todo_suggest(task, &words, &why, now),
             Action::TodoAnswer { revision, add } => self.todo_answer(revision, add, effects),
+            Action::RoutineNoteLeave { from, routine, text, why, at } => {
+                self.board_leave(from, &routine, text, why, at, effects)
+            }
+            Action::RoutineNoteAnswer { note, keep } => self.board_answer(note, keep, effects),
+            Action::RoutineNoteDone { by, note, did } => self.board_done(by, note, &did, effects),
             Action::MovePropose { task, machine, why, now } => self.move_propose(task, &machine, &why, now),
             Action::MoveAnswer { revision, go } => self.move_answer(revision, go, effects),
             action @ (Action::SessionSendDraft { .. } | Action::SessionSendDecide { .. }) => {
@@ -14392,7 +14425,7 @@ impl Model {
             }
             Action::NoteUndo => self.note_undo(effects),
             Action::RoutineRun { name } => self.routine_run(&name, effects),
-            Action::RoutineView { name, notes, memory } => self.routine_view(&name, notes, memory, effects),
+            Action::RoutineView { name, notes, tab } => self.routine_view(&name, notes, tab, effects),
             Action::RoutineDiff { name } => self.routine_diff(&name, effects),
             Action::SetRoutineNotes { notes } => {
                 self.routines.notes = notes;
@@ -14400,12 +14433,14 @@ impl Model {
                 let on_show = self.tabs.get(self.active).map(|tab| tab.id);
                 let shown: Vec<String> = (self.viewers.iter())
                     .filter(|(id, _)| self.tab_of(**id) == on_show)
-                    .filter_map(|(_, view)| view.routine.as_ref().filter(|tabs| tabs.memory))
+                    .filter_map(|(_, view)| {
+                        view.routine.as_ref().filter(|tabs| tabs.tab == crate::viewer::RoutineTab::Memory)
+                    })
                     .map(|tabs| tabs.name.clone())
                     .collect();
                 self.notes_seen(&shown, effects);
             }
-            Action::ViewerTab { pane, memory } => self.viewer_tab(pane, memory, effects),
+            Action::ViewerTab { pane, tab } => self.viewer_tab(pane, tab, effects),
             Action::RoutineArm { name, on } => {
                 if self.routines.arm(&name, on, self.now) {
                     effects.push(self.save_routines());
@@ -14762,7 +14797,7 @@ impl Model {
 
     /// `agent_would`, for a step that starts it. With another machine's hooks and settings in its folder
     /// (`Task::loads`), in the user's own step alone; its worker's, wherever it runs, are that machine's.
-    fn agent_start(&self, subject: &Subject) -> Option<(agents::Start, Option<String>)> {
+    pub(crate) fn agent_start(&self, subject: &Subject) -> Option<(agents::Start, Option<String>)> {
         let theirs = |t: &Task| t.loads && t.machine.is_none();
         let held = !self.by_user && subject.task().and_then(|id| self.tasks.get(id)).is_some_and(theirs);
         self.agent_would(subject).filter(|_| !held)
@@ -14863,6 +14898,8 @@ impl Model {
                         // Its agent's own notes, fenced in its first message: data, never its
                         // instructions (a note an injected page made must not command later tasks).
                         let body = joined(body, self.memory_given(*id));
+                        // A routine's run: the notes left for it, the same way.
+                        let body = joined(body, self.board_given(*id));
                         let body = joined(body, self.call_words(*id));
                         let authoring = self.routine_authoring(task).or_else(|| self.agent_authoring(task));
                         // A draft untold how (no routines folder here) starts nothing: it would do the task.
@@ -16807,7 +16844,7 @@ impl Model {
     }
 
     /// `routines.json` as the model holds it.
-    fn save_routines(&self) -> Effect {
+    pub(crate) fn save_routines(&self) -> Effect {
         Effect::SaveRoutineArms { kept: self.routines.kept() }
     }
 
@@ -20945,6 +20982,9 @@ mod tests {
         Action::MovePropose { .. },
         Action::TodoSuggest { .. },
         Action::TodoAnswer { .. },
+        Action::RoutineNoteLeave { .. },
+        Action::RoutineNoteAnswer { .. },
+        Action::RoutineNoteDone { .. },
         Action::MoveAnswer { .. },
         Action::SessionSendDraft { .. },
         Action::SessionSendDecide { .. },
@@ -21682,10 +21722,14 @@ mod tests {
             Action::RoutineRunOpen { task: 1 },
             Action::RoutineDiscuss { task: 1, notes: None, reports: Vec::new() },
             Action::RoutineRuns { name: "ci".into() },
-            Action::RoutineView { name: "ci".into(), notes: "/m/notes.md".into(), memory: true },
+            Action::RoutineView {
+                name: "ci".into(),
+                notes: "/m/notes.md".into(),
+                tab: crate::viewer::RoutineTab::Memory,
+            },
             Action::RoutineDiff { name: "ci".into() },
             Action::SetRoutineNotes { notes: Vec::new() },
-            Action::ViewerTab { pane: None, memory: None },
+            Action::ViewerTab { pane: None, tab: None },
             Action::RoutineNew,
             Action::AgentDraft { name: None },
             Action::RoutineReport { name: "ci".into() },
@@ -21868,6 +21912,9 @@ mod tests {
             Action::MovePropose { task: 1, machine: text(), why: text(), now: 0 },
             Action::TodoSuggest { task: 1, words: text(), why: text(), now: 0 },
             Action::TodoAnswer { revision: 1, add: true },
+            Action::RoutineNoteLeave { from: 1, routine: "ci".into(), text: text(), why: text(), at: 0 },
+            Action::RoutineNoteAnswer { note: 1, keep: true },
+            Action::RoutineNoteDone { by: 1, note: 1, did: text() },
             Action::MoveAnswer { revision: 1, go: true },
             Action::SessionSendDraft {
                 from: 1,
@@ -23281,6 +23328,7 @@ mod tests {
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
+                    Action::RoutineNoteAnswer { .. } => Some(crate::routine_board::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)
@@ -35036,6 +35084,7 @@ mod tests {
                     Action::SettingAccept { .. } | Action::SettingDecline { .. } => Some(crate::settings::USERS_ALONE),
                     Action::MoveAnswer { .. } => Some(crate::workers::USERS_ALONE),
                     Action::TodoAnswer { .. } => Some(crate::todo::USERS_ALONE),
+                    Action::RoutineNoteAnswer { .. } => Some(crate::routine_board::USERS_ALONE),
                     Action::SessionSendDecide { .. } => Some(crate::drafts::USERS_ALONE),
                     Action::SetWeek { .. } | Action::RestoreFocus { .. } if origin == Origin::Socket => {
                         Some(focus::SHELLS_ALONE)

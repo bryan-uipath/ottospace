@@ -774,6 +774,9 @@ pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
                 format!(r#"{}="approve""#, key("tools.review_tour.approval_mode")),
                 // Its row's Send is the user's word on it: not asked twice.
                 format!(r#"{}="approve""#, key("tools.session_send.approval_mode")),
+                format!(r#"{}="approve""#, key("tools.routine_note.approval_mode")),
+                // A run handled what the user let through: never a prompt.
+                format!(r#"{}="approve""#, key("tools.routine_note_done.approval_mode")),
                 format!(r#"{}="approve""#, key("tools.task_move.approval_mode")),
                 format!(r#"{}="approve""#, key("tools.todos.approval_mode")),
                 // A name the user asked for (by voice too): never a prompt.
@@ -1054,9 +1057,9 @@ fn has_tools(runner: RunnerId, served: bool) -> bool {
 
 /// The tools `ottospace mcp` serves, read-only but `settings_propose`, `task_move` and `todos`' `suggest` (cards: the user acts),
 /// `open_file` (a pane), `task_decision` (a question), `task_new` (a captured task),
-/// `task_handoff` (its own task's checkpoint), `task_link_pr` (its own task's pull request), `session_send` (a card, sent by the user alone), `task_evidence` (a file kept for its own task's review)
+/// `task_handoff` (its own task's checkpoint), `task_link_pr` (its own task's pull request), `session_send` and `routine_note` (cards, answered by the user alone), `routine_note_done` (a note its run handled), `task_evidence` (a file kept for its own task's review)
 /// `comment_reply` (an answer in the user's own comment), `review_tour` (kept until the user starts it) and `task_rename` (a task's name, as the user asked).
-pub const MCP_TOOLS: [&str; 37] = [
+pub const MCP_TOOLS: [&str; 39] = [
     "workspace",
     "windows",
     "window_read",
@@ -1087,6 +1090,8 @@ pub const MCP_TOOLS: [&str; 37] = [
     "session_search",
     "session_send",
     "session_drafts",
+    "routine_note",
+    "routine_note_done",
     "calendar",
     "projects",
     "todos",
@@ -1634,6 +1639,8 @@ mod tests {
                 r#"mcp_servers.ottospace_task.tools.comment_reply.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.review_tour.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.session_send.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.routine_note.approval_mode="approve""#,
+                r#"mcp_servers.ottospace_task.tools.routine_note_done.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_move.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.todos.approval_mode="approve""#,
                 r#"mcp_servers.ottospace_task.tools.task_rename.approval_mode="approve""#,
