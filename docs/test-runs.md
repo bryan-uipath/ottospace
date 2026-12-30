@@ -59,6 +59,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
 - `OTTOSPACE_BUN` (a program, by its full path) stands for the app's `bun`, which runs `config.ts`. A test run that
   names none runs the app's own (a bare cargo build has none), never the user's.
+- `OTTOSPACE_PRS_WATCH`: a test run asks its stand-in `gh` where the pull requests on show are now, every second (`gh api graphql`,
+  `prs_watch.rs`); without it, never.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
