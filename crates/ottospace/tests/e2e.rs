@@ -43001,6 +43001,27 @@ fn a_task_whose_machine_drops_mid_turn_says_so_until_it_is_back() {
     rig.otto().wait_for("no word of the link", |_| rig.chat()["working"]["away"].is_null().then_some(()));
 }
 
+/// A machine whose network dies without a word (its worker held still, its connection open) is not online for long;
+/// heard again, it is.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_machine_gone_silent_is_lost_until_it_speaks() {
+    let rig = Rig::new("machines-silent", &[]);
+    let worker = rig.run.as_ref().unwrap().0.id() as i32;
+    // SAFETY: a plain call on our own child.
+    let signal = |s| assert_eq!(unsafe { libc::kill(worker, s) }, 0);
+    let state = |o: &Otto| o.drawn()["machines"]["workers"][0]["state"].clone();
+    signal(libc::SIGSTOP);
+    // Longer than `wait_for` waits: the link gives it 40 s.
+    let until = Instant::now() + Duration::from_secs(70);
+    while state(rig.otto()) == "online" {
+        assert!(Instant::now() < until, "still online after 70 s of silence");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    signal(libc::SIGCONT);
+    rig.otto().wait_for("online again", |o| (state(o) == "online").then_some(()));
+}
+
 /// A machine's Repos open to its repositories, one to the worktree its task got, with what only it holds; once the task is done the
 /// user removes it there, after a question.
 #[test]
