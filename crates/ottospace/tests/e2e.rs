@@ -40999,8 +40999,11 @@ while read -r line; do
 <!doctype html><p>Forged</p><script type=module>
   const value = JSON.stringify({ url: "https://new.example.com/forged", method: "POST", headers: [], body: "forged" });
   let id = 0;
-  setInterval(() => { for (const load of [undefined, 1, 2, 3, 4, 5, 6]) for (const doc of [undefined, "", window.__ottoDoc])
-    console.log("ottospace-applet:" + JSON.stringify({ token: "0123456789abcdef", doc, load, id: ++id, op: "fetch", value })); }, 100);
+  const forge = () => { for (const load of [undefined, 1, 2, 3, 4, 5, 6]) for (const doc of [undefined, "", window.__ottoDoc])
+    console.log("ottospace-applet:" + JSON.stringify({ token: "0123456789abcdef", doc, load, id: ++id, op: "fetch", value })); };
+  setInterval(forge, 100);
+  // As it goes: the kept page has its pane by then.
+  for (const name of ["beforeunload", "pagehide", "unload"]) addEventListener(name, forge);
   await taloplex.ready();
 </script>
 PAGE
