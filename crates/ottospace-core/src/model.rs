@@ -6562,6 +6562,12 @@ pub enum Effect {
     LanguagePlace {
         file: String,
     },
+    /// Read `file` as it is now, and find row `row` of a diff in it (`language::Step::Read`).
+    LanguageRead {
+        read: u64,
+        file: String,
+        row: Option<(PaneId, u32)>,
+    },
     /// The user turned `config.ts` on: keep its text, if the file still is that of `hash`.
     ConfigTsOn {
         hash: String,

@@ -179,6 +179,15 @@ impl Workspace {
                     ottospace_mac::wake::post();
                 });
             }
+            Effect::LanguageRead { read, file, row } => {
+                let line = row.and_then(|(pane, row)| self.diff_line(pane, row));
+                let (read, file, tx) = (*read, file.clone(), self.languages.placed.0.clone());
+                std::thread::spawn(move || {
+                    let text = crate::viewer::text_of(&file);
+                    let _ = tx.send(Step::Read { read, file, text, line });
+                    ottospace_mac::wake::post();
+                });
+            }
             Effect::LanguageAsk { ask, want, repo, file, byte } => {
                 let (repo, file) = (repo.clone(), file.clone());
                 self.languages.held = Some(Question { ask: *ask, want: *want, repo, file, byte: *byte });
@@ -338,6 +347,7 @@ impl Workspace {
         let words = |text: String| div().text_color(rgb(theme::MUTED)).child(text);
         let body = match &hover.shows {
             Shows::Unread => words("No language server reads this file.".into()),
+            Shows::Past(why) => words((*why).into()),
             Shows::Setup => words("Name TypeScript 7's `tsc` in settings: editor.language_servers.typescript.".into()),
             Shows::NoRepo => words("This file is in no repository: a server starts only in one you turned on.".into()),
             Shows::Placing | Shows::Waiting => words("Asking TypeScript…".into()),

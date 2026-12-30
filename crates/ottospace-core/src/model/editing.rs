@@ -177,9 +177,12 @@ impl Model {
     /// True if `key` changes the focused viewer's text or saves it, or is vim's there (`editor.vim`):
     /// the user's alone.
     pub(super) fn edit_keyed(&self, key: &str) -> bool {
+        // In a diff too.
+        if self.language_key(key).is_some() {
+            return true;
+        }
         let Some(id) = self.keyboard_editor() else { return false };
         caret::edit_key(key).is_some()
-            || self.language_key(key).is_some()
             || super::cursors::adds(key).is_some()
             || super::cursors::nexts(key)
             || self.viewers.get(&id).is_some_and(|view| Self::vim_takes(view, key))

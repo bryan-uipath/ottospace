@@ -3410,7 +3410,9 @@ impl Workspace {
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
-                Effect::LanguagePlace { .. } | Effect::LanguageAsk { .. } => self.language_effect(effect),
+                Effect::LanguagePlace { .. } | Effect::LanguageRead { .. } | Effect::LanguageAsk { .. } => {
+                    self.language_effect(effect)
+                }
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
                 | Effect::ConfigTsRun { .. }

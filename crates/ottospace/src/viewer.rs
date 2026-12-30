@@ -664,6 +664,14 @@ fn lines_of(path: &str, shows: Shows, text: String, keep: bool) -> Loaded {
     }
 }
 
+/// The text of the file at `path`, as a viewer would read it.
+pub(crate) fn text_of(path: &str) -> Option<String> {
+    match read_file(Path::new(path), Shows::Code) {
+        (_, Some(Loaded::Text(text))) => Some(text),
+        _ => None,
+    }
+}
+
 /// The file at `path`: opened without waiting (a pipe would), then judged by what was opened, so
 /// a link swapped meanwhile is judged as what it now is. Only a regular file of at most
 /// `MAX_BYTES` is read.
@@ -2232,7 +2240,7 @@ impl Workspace {
         let caret = self.model.keyboard_viewer().filter(|id| self.model.viewer_mode(*id).is_some());
         let searches = caret.is_some_and(|id| self.model.viewer_search(id).is_some());
         let named = searches.then(|| crate::editing::edit_name(event).or_else(|| alt_typed(event))).flatten();
-        let named = named.or_else(|| caret.and_then(|_| arrow_name(event)));
+        let named = named.or_else(|| caret.and_then(|_| arrow_name(event).or_else(|| language_key(event))));
         // ⌘S on a Preview's unsaved text.
         let named = named.or_else(|| crate::editing::edit_name(event).filter(|key| key == "cmd-s"));
         let Some(key) = named.or_else(|| wrap_key(event, false)).or_else(|| key_name(event)) else { return false };
@@ -2295,6 +2303,11 @@ impl Workspace {
             view.motion.dragging.set(false);
         }
         cx.notify();
+    }
+
+    /// The line of its file, from 0, that row `row` of diff `id` is; none: a line removed, or no line.
+    pub(crate) fn diff_line(&self, id: PaneId, row: u32) -> Option<u32> {
+        page_line(&self.viewers.get(&id)?.body, row, false)?.checked_sub(1)
     }
 
     /// ⌘-click in viewer `id`: to where that word is defined, if a server may be asked.
