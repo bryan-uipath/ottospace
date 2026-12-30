@@ -2875,6 +2875,16 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let sides = [2, 3].map(|side| frame[side].as_f64().expect("a side"));
     assert!((f64::from(w) / f64::from(h) - sides[0] / sides[1]).abs() < 0.05, "{w}x{h} of {frame}");
     assert!(picture.pixels().any(|px| px != picture.get_pixel(0, 0)), "a blank picture");
+    // The read's own picture, in the user's audit: taken after its reply, and not blank.
+    let audited = wait_for("the read's picture in the audit", || {
+        let dir = std::fs::read_dir(home.join("audit")).ok()?.flatten().next()?.path();
+        let steps = std::fs::read_to_string(dir.join("steps.jsonl")).ok()?;
+        let mut steps = steps.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+        let step = steps.find(|step| step["what"] == "read" && step["picture"].is_string())?;
+        Some(dir.join(step["picture"].as_str()?))
+    });
+    let audited = image::open(audited).expect("its picture").to_rgba8();
+    assert!(audited.pixels().any(|px| px != audited.get_pixel(0, 0)), "a blank picture in the audit");
     assert_eq!(canary.call(json!({"cmd": "state"}))["windows"][0]["frame"], frame, "it moved");
     std::fs::write(home.join("settings.json"), settings("off").to_string()).expect("write settings");
     bring_forward(otto.child.id(), "ottospace");
