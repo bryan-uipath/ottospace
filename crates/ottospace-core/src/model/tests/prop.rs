@@ -2343,10 +2343,7 @@ const MAKERS: &[Make] = &[
     |_| Action::MachinesPairConfirm,
     |_| Action::MachinesPairCancel,
     |g| Action::MachineOpen { worker: g.worker_id() },
-    |g| Action::MachineRepos {
-        worker: g.worker_id(),
-        repo: g.rng.coin().then(|| g.rng.pick(&["app", "web", "gone"]).into()),
-    },
+    |g| Action::MachineRepos { worker: g.worker_id(), repo: g.rng.pick(&["app", "web", "gone"]).into() },
     |g| Action::MachinesReach { interface: g.rng.pick(&["en0", "utun4", "en 0"]).into(), on: g.rng.coin() },
     |g| Action::HostsRead { provider: g.rng.pick(&["lab", "lab", "gone"]).into() },
     |g| Action::HostsSaid {
@@ -9649,7 +9646,7 @@ impl Run {
                 }
                 // A worktree goes at the user's yes alone, no agent in it.
                 Effect::TreesRead { worker, gone: None } => {
-                    ensure!(m.repos_open(*worker, None), "{origin:?}'s {action:?} read {worker:?}'s, closed")
+                    ensure!(m.machines_open.contains(worker), "{origin:?}'s {action:?} read {worker:?}'s, closed")
                 }
                 Effect::TreesRead { worker, gone: Some((alias, name, _)) } => {
                     let asked = crate::hosts::Ask::Tree(*worker, alias.clone(), name.clone());

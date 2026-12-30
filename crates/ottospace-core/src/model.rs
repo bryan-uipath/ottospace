@@ -1813,11 +1813,10 @@ pub enum Action {
     MachineOpen {
         worker: crate::workers::WorkerId,
     },
-    /// The user's click on a machine's Repos (`repo` none: the repositories in it), or on one of those (its
-    /// worktrees): shown, or hidden again.
+    /// The user's click on a repository of a machine's Repos: its worktrees shown, or hidden again.
     MachineRepos {
         worker: crate::workers::WorkerId,
-        repo: Option<String>,
+        repo: String,
     },
     /// The user's check or uncheck of a network interface under Trusted networks: workers reach
     /// this Mac on it (`workers.interfaces`, written to `settings.json`).
@@ -8236,7 +8235,7 @@ pub struct Model {
     pub machines_open: Vec<crate::workers::WorkerId>,
     /// Those whose Repos are open (none), and which repositories in it are.
     #[serde(skip)]
-    pub machine_repos_open: Vec<(crate::workers::WorkerId, Option<String>)>,
+    pub machine_repos_open: Vec<(crate::workers::WorkerId, String)>,
     /// The worktrees on each, once its Repos were opened.
     #[serde(skip)]
     pub trees: std::collections::BTreeMap<crate::workers::WorkerId, trees::Trees>,
@@ -21585,7 +21584,7 @@ mod tests {
             Action::MachinesPairConfirm,
             Action::MachinesPairCancel,
             Action::MachineOpen { worker: crate::workers::WorkerId(1) },
-            Action::MachineRepos { worker: crate::workers::WorkerId(1), repo: None },
+            Action::MachineRepos { worker: crate::workers::WorkerId(1), repo: "app".into() },
             Action::MachinesReach { interface: "en0".into(), on: true },
             Action::HostsRead { provider: "p".into() },
             Action::HostsSaid { provider: "p".into(), by: Default::default(), result: Ok(Vec::new()) },

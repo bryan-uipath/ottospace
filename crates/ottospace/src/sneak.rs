@@ -559,11 +559,10 @@ impl Workspace {
                 }
                 None
             }
-            ("machine" | "machine-remove" | "machine-repos", _) => {
+            ("machine" | "machine-remove", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {
                     "machine" => Action::MachineOpen { worker },
-                    "machine-repos" => Action::MachineRepos { worker, repo: None },
                     _ => Action::HostDo { ask: Ask::Remove(worker) },
                 })
             }
@@ -611,6 +610,8 @@ impl Workspace {
                     })
                 })
             }
+            // An agent's access: a machine's place, then the agent's (`agent_nth`).
+            ("host-access", _) => number.and_then(|nth| self.access_ask(nth as usize)),
             // The level a button of the row's question names.
             ("host-access-ask" | "host-access-auto" | "host-access-full", _) => {
                 let to = kind.strip_prefix("host-access-").and_then(Access::named);
@@ -809,7 +810,7 @@ impl Workspace {
                 Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), memory: Some(tab == "memory") })
             }),
             // A machine's + New task, by its place.
-            ("machine-task", _) => {
+            ("machine-task" | "machine-new", _) => {
                 if let Some(w) = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id) {
                     self.machine_new_task(w, window, cx);
                 }
