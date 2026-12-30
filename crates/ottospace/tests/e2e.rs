@@ -40785,8 +40785,8 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     let bun = home.join("bun");
     let ran = home.join("ran");
     let script = format!(
-        "#!/bin/sh\n[ -n \"$3\" ] && echo \"$3\" >> '{}'\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' && exit\n\
-         echo '{{\"commands\":[\"One\",\"Two\"]}}'\n",
+        "#!/bin/sh\n[ -n \"$3\" ] && echo \"$3\" >> '{}'\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
+         echo '{{\"commands\":[\"One\",\"Two\"]}}' > said.json\n",
         ran.display()
     );
     std::fs::write(&bun, script).unwrap();
@@ -40817,10 +40817,7 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     is("on", 2);
     // Their rows come first; a client chooses none.
     let first = &otto.user_key("cmd-shift-p")["palette_rows"][0];
-    assert_eq!(
-        (&first["name"], &first["group"], &first["command"]),
-        (&json!("One"), &json!("config.ts"), &Value::Null)
-    );
+    assert_eq!((&first["group"], &first["name"], &first["command"]), (&json!("config.ts"), &Value::Null, &Value::Null));
     assert_eq!(otto.raw(r#"{"cmd":"key","keys":"enter"}"#)["ok"], false, "a client's");
     assert!(!ran.exists());
     otto.user_key("enter");
