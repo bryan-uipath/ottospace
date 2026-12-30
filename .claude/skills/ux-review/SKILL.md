@@ -10,7 +10,8 @@ runs, not the body's `Compared with:`. Skipped: say so in xreview's report, and 
 
 1. Save the pull request's pictures in `.shots/ux-review/` (git ignores it; a reviewer may read only the checkout).
 2. Run it on Opus at medium effort, in parallel with xreview's, by the same `cross-agent` script. Its prompt: the
-   checkout, the base, the change contract, the pull request's body, the pictures' paths, and:
+   checkout, the base, the change contract, the pull request's body, the pictures' paths (a branch with none yet: the
+   diff alone, and what only a picture can show is named as unseen), and:
 
 > You are the UX reviewer. Read `docs/ai/ui.md`: "Consistent UX", "Reviewing UX", and the rules for the kind of UI
 > changed. Look at each picture. List every UI of the same kind first (question 6), then ask each question of
