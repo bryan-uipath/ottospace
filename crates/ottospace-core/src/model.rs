@@ -6555,6 +6555,15 @@ pub enum Effect {
     ConfigTsRun {
         hash: String,
     },
+    /// Run its command `title`, as the user chose it (`config_ts::Step::Called`).
+    ConfigTsCall {
+        hash: String,
+        title: String,
+    },
+    /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
+    ConfigTsFailed {
+        text: String,
+    },
     /// The user turned a language server on in `repo`: write it in the settings' `language_repos`.
     SaveLanguageRepo {
         repo: String,
@@ -12863,9 +12872,10 @@ impl Model {
                 });
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
+                let own = self.config_ts_commands().to_vec();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None });
+                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -12938,11 +12948,15 @@ impl Model {
                     }
                     return;
                 }
-                match palette.matches().get(at) {
+                match palette.matches().into_iter().nth(at) {
                     // The command runs from where the keyboard was.
-                    Some(&command) => {
+                    Some(commands::Row::Command(command)) => {
                         self.palette_closed(effects);
                         effects.push(Effect::Run { command })
+                    }
+                    Some(commands::Row::Own(title)) => {
+                        self.palette_closed(effects);
+                        self.config_ts_call(title, effects)
                     }
                     // Nothing there: it stays open, so the query can be fixed.
                     None => self.palette = Some(palette),
@@ -14412,6 +14426,7 @@ impl Model {
         self.features = features;
         if !self.features.on(Feature::ConfigTs) {
             self.config_ts = Default::default();
+            self.palette_own();
         }
         if !self.features.on(Feature::Workers) {
             self.end_pairing(effects);
@@ -22387,7 +22402,10 @@ mod tests {
         goto_open(&mut m);
         go_type(&mut m, ">next tab");
         let palette = m.palette.as_ref().expect("open");
-        assert_eq!((palette.view(), palette.matches().first()), (commands::View::Commands, Some(&Command::NextTab)));
+        assert_eq!(
+            (palette.view(), palette.matches().first()),
+            (commands::View::Commands, Some(&commands::Row::Command(Command::NextTab)))
+        );
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
         go_type(&mut m, ">next tab");
@@ -22433,7 +22451,7 @@ mod tests {
         // Typing narrows it to its first match; ↓ wraps; ↵ runs the highlighted one and closes it.
         m.update(Action::FieldEdit { edit: Edit::Insert("next".into()) });
         let rows = m.palette.as_ref().map(Palette::matches).unwrap_or_default();
-        assert_eq!(rows[..2], [Command::FocusNext, Command::NextTab]);
+        assert_eq!(rows[..2], [Command::FocusNext, Command::NextTab].map(commands::Row::Command));
         m.update(Action::PaletteMove { delta: rows.len() as i32 + 1 });
         assert_eq!(m.update(Action::PaletteChoose { index: None }), vec![Effect::Run { command: Command::NextTab }]);
         assert_eq!((m.palette.is_none(), m.mode()), (true, Mode::Normal));

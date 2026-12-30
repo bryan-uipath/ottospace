@@ -6,7 +6,9 @@ use gpui::{
     ParentElement, SharedString, Styled, StyledText, Window, actions, div, px,
 };
 use ottospace_core::calendar::DayStep;
-use ottospace_core::commands::{Command, FeatureChoice, Palette, TaskChoice, ThemeChoice, View};
+use ottospace_core::commands::{
+    Command, FeatureChoice, OWN_ABOUT, OWN_GROUP, Palette, Row, TaskChoice, ThemeChoice, View,
+};
 use ottospace_core::features::Stage;
 use ottospace_core::goto::{FileRow, Files, GoTo, Place, PlaceRow, file_heading};
 use ottospace_core::keys::FilterKey;
@@ -369,14 +371,16 @@ impl Workspace {
         let drawn =
             |part: &str, at: usize| DRAWN.with_borrow(|drawn| drawn.get(&format!("{part}:{at}")).map(|b| rect(*b)));
         let commands = palette.view() == View::Commands;
+        let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let row = |(at, item): (usize, Item)| {
             let flag = item.flag.as_ref();
             serde_json::json!({
                 "command": item.command,
-                "name": item.name,
+                // Their own command's title is the user's words.
+                "name": (item.command.is_some() || test).then_some(item.name),
                 "group": item.group,
                 "key": item.key,
-                "description": flag.map(|choice| choice.feature.description()).or(commands.then(|| item.command.description())),
+                "description": flag.map(|choice| choice.feature.description()).or(commands.then(|| about(item.command))),
                 "stage": flag.map(|choice| choice.feature.stage().label()),
                 "on": flag.map(|choice| choice.on),
                 "rect": drawn("row", at),
@@ -442,7 +446,7 @@ impl Workspace {
                 Some(choice) => flag_row(row, i, choice),
                 // A command: what it does under its name, its group and its key each in a column.
                 None if commands => {
-                    let text = ui::two_lines(crate::cut_text(item.name), item.command.description()).flex_1();
+                    let text = ui::two_lines(crate::cut_text(item.name), about(item.command)).flex_1();
                     let group = small().relative().w(px(64.)).child(item.group).child(note("group", i));
                     let key = small().w(px(56.)).text_right().children(item.key);
                     row.h_auto()
@@ -789,9 +793,14 @@ fn stage_icon(i: usize, stage: Stage) -> Option<gpui::Stateful<gpui::Div>> {
     Some(div().id(("stage", i)).relative().child(icon).child(note("stage", i)).tooltip(tip))
 }
 
-/// A palette row: its command, group and name, its key, and the flag it turns while it lists flags.
+/// What is under a command's name; none: the user's own.
+fn about(command: Option<Command>) -> &'static str {
+    command.map_or(OWN_ABOUT, Command::description)
+}
+
+/// A palette row: its command (none: the user's own), group and name, its key, and the flag it turns while it lists flags.
 struct Item {
-    command: Command,
+    command: Option<Command>,
     group: &'static str,
     name: String,
     key: Option<String>,
@@ -803,13 +812,14 @@ struct Item {
 fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
     let item = |command, group, name, key, flag| Item { command, group, name, key, flag };
     if palette.tasks.is_some() {
-        let task = |choice: &TaskChoice| item(Command::MoveTabToTask, "Move to", choice.title.clone(), None, None);
+        let task =
+            |choice: &TaskChoice| item(Some(Command::MoveTabToTask), "Move to", choice.title.clone(), None, None);
         return palette.task_matches().into_iter().map(task).collect();
     }
     if palette.features.is_some() {
         let flag = |choice: &FeatureChoice| {
             let (title, key) = (choice.feature.title().to_string(), choice.feature.key().map(String::from));
-            item(Command::Features, "Features", title, key, Some(choice.clone()))
+            item(Some(Command::Features), "Features", title, key, Some(choice.clone()))
         };
         return palette.feature_matches().into_iter().map(flag).collect();
     }
@@ -820,11 +830,14 @@ fn palette_items(palette: &Palette, keymap: &Keymap) -> Vec<Item> {
                 _ if choice.on => Some("in use".to_string()),
                 _ => choice.from.clone(),
             };
-            item(Command::ColorTheme, "Theme", choice.name.clone(), note, None)
+            item(Some(Command::ColorTheme), "Theme", choice.name.clone(), note, None)
         };
         return palette.theme_matches().into_iter().map(theme).collect();
     }
-    let command = |c: Command| item(c, c.group().label(), c.name().to_string(), key_of(keymap, c), None);
+    let command = |row: Row| match row {
+        Row::Command(c) => item(Some(c), c.group().label(), c.name().to_string(), key_of(keymap, c), None),
+        Row::Own(title) => item(None, OWN_GROUP, title, None, None),
+    };
     palette.matches().into_iter().map(command).collect()
 }
 

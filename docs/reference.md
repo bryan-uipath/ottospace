@@ -562,8 +562,25 @@ Turn config.ts On or Off (App, also in the Taloplex menu; the `config_ts` flag) 
 (`import { command } from "taloplex"; command("Toggle Dock", async () => { … })`), run by the bun you have installed. It runs as you, so ⌘↵ or a click on Turn on
 answers, and only yours. What runs is a copy of the text you turned on: change the file and it is off, a notice says so once, until you turn it on
 again, even if you put the old text back. Keep it one file: `./other` and npm packages are not found, and a file imported by its
-full path is not watched for changes. Its commands cannot be run yet: they are read and counted
-(the state's `config_ts`). `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
+full path is not watched for changes.
+
+Each command is a row of ⌘⇧P, first in the list, under `config.ts`: only you run it, once at a time. The file runs again at each press, so
+keep nothing in a variable between two. A command has 60 seconds, and what it started ends with it (an app opened with `open` stays).
+Done, it says nothing; failed, a card says why. `shell.cmd(line, { ok, timeout, cwd })` runs a line of `sh` in your home folder and gives
+`out`, `err` and `code`; it throws on an exit code not in `ok` (`[0]`) or after `timeout` seconds (10). The Dock, shown and hidden:
+
+```ts
+import { command, shell } from "taloplex";
+
+command("Toggle Dock", async () => {
+  const read = await shell.cmd("defaults read com.apple.dock autohide", { ok: [0, 1] });
+  await shell.cmd(read.out.trim() === "1"
+    ? "defaults delete com.apple.dock autohide; defaults delete com.apple.dock autohide-delay; killall Dock"
+    : "defaults write com.apple.dock autohide -bool true; defaults write com.apple.dock autohide-delay -float 1000; killall Dock");
+});
+```
+
+Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
 See [config-ts/plan.md](ai/config-ts/plan.md).
 
 About Taloplex (App, also Taloplex ▸ About Taloplex) shows the version and build in the Mac's
@@ -2109,7 +2126,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 | `language` | Experimental | off | Language servers in the editor (⌘Y): What the word at the caret is (vim's `K` too), where it is defined (F12, `gd`, ⌘-click) and what may finish it (⌃Space), from TypeScript 7's own server, which `editor.language_servers` names. It runs as you and reads the repository's code, so it starts only in one you turned it on for, asked at the first question there (design: docs/ai/language-support/plan.md) |
 | `factories` | Experimental | off | Factories: The factory files of `~/.ottospace/factories` and of each listed repository's `.ottospace/factories`, in a Factories section: each one's routines, queues, agents and gates and where an item goes next, or what is wrong with it. They only show: nothing runs yet (design: docs/ai/factories.md) |
 | `desktop_apps` | Experimental | off | Agents read your apps' windows: A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered. It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md) |
-| `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun you have installed. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Unfinished: its commands are read and counted, none can be run yet (design: docs/ai/config-ts/plan.md) |
+| `config_ts` | Experimental | off | Your own commands (config.ts): TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun you have installed. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md) |
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
@@ -3230,7 +3247,7 @@ first brainstorm:
 - [quick-capture.md](ai/1-initial-brainstorm/quick-capture.md): quick capture and task lifecycle.
 - [screen-share-privacy.md](ai/1-initial-brainstorm/screen-share-privacy.md): hiding panes from screen sharing.
 - [scripting.md](ai/1-initial-brainstorm/scripting.md): scripting in TypeScript.
-- [config-ts/plan.md](ai/config-ts/plan.md): `config.ts`, commands and rules of your own beside `settings.json`. Commands are read, not run yet.
+- [config-ts/plan.md](ai/config-ts/plan.md): `config.ts`, commands and rules of your own beside `settings.json`. Commands run; rules are a plan.
 - [zoom-meeting.md](ai/1-initial-brainstorm/zoom-meeting.md): Zoom meeting layout and participants.
 - [zoom-ax.md](ai/1-initial-brainstorm/zoom-ax.md): what a Zoom meeting exposes through accessibility, measured.
 - [accessibility.md](ai/1-initial-brainstorm/accessibility.md): reading app accessibility trees, toward sneak mode and agent actions.

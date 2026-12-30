@@ -105,7 +105,7 @@ fn settings_path() -> Option<String> {
 
 impl Workspace {
     /// Every notice there is to show, newest and most pressing first: a meeting that started,
-    /// `line` (the last step that failed), what is not saved, starts refused, a workspace's change offered
+    /// `line` (the last step that failed), the user's `config.ts` failed, what is not saved, starts refused, a workspace's change offered
     /// back, what a step did, the settings' line, a problem found at start, a key not registered, the editor's note.
     fn notices(&self, line: Option<Notice>) -> Vec<Notice> {
         let said = |kind: Kind, text: Option<String>| text.map(|text| Notice { kind, text });
@@ -120,6 +120,7 @@ impl Workspace {
         let all = [
             said(Kind::Meeting, meeting),
             line,
+            said(Kind::ConfigTs, self.config_ts.failed.clone()),
             said(Kind::Unsaved, unsaved),
             self.model.unstarted_notice(),
             self.model.workbooks.notice(),
@@ -269,6 +270,7 @@ impl Workspace {
                 (self.error, self.error_seen, self.bar_line) = (None, (None, None), notice::Held::default());
             }
             Kind::Told => self.told = None,
+            Kind::ConfigTs => self.config_ts.failed = None,
             // Said again by the next save that fails.
             Kind::Unsaved => {
                 self.unsaved = None;

@@ -3867,10 +3867,11 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::config_ts::Step;
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(6) {
+        Action::ConfigTs(match g.rng.below(7) {
             0 | 1 => Step::Toggle,
             2 => Step::Ran { hash: hash(g), said: Err(g.text()) },
             3 => Step::Ran { hash: hash(g), said: Ok(vec![g.text()]) },
+            4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => Step::Read { file: g.rng.coin().then(|| hash(g)), on: g.rng.coin().then(|| hash(g)) },
         })
     },
@@ -6205,6 +6206,7 @@ fn check(m: &Model) -> Result<(), String> {
     // but the quit question.
     if let Some(palette) = &m.palette {
         let matches = palette.count();
+        ensure!(palette.own == m.config_ts_commands(), "the palette lists {:?} of config.ts", palette.own);
         ensure!(palette.selected < matches.max(1), "the palette selects {} of {matches}", palette.selected);
         ensure!(!boxed && !m.keys && m.visual.is_none() && m.live.is_none(), "the palette is open with {:?}", m.mode());
         ensure!(matches!(m.mode(), Mode::Palette | Mode::Confirm), "the palette is open in {:?} mode", m.mode());
@@ -10923,13 +10925,8 @@ impl Run {
                     // The user's Fetch stack failed.
                     let fetched =
                         origin != Origin::Socket && matches!(&action, Action::StackFetched { why: Some(_), .. });
-                    // The config.ts the user turned on failed.
-                    let config = matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Ran { .. }));
                     ensure!(
-                        mic_lost
-                            || fetched
-                            || config
-                            || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
+                        mic_lost || fetched || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
                         "{action:?} said {text:?}"
                     )
                 }
@@ -11111,6 +11108,16 @@ impl Run {
                     m.features.on(Feature::ConfigTs) && m.config_ts.on.as_ref() == Some(hash),
                     "{action:?} runs a config.ts the user did not turn on"
                 ),
+                // The user's own choice alone, of a command of the text they turned on.
+                Effect::ConfigTsCall { hash, title } => ensure!(
+                    user && matches!(action, Action::PaletteChoose { .. })
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && m.config_ts_commands().contains(title),
+                    "{origin:?}'s {action:?} runs {title:?} of config.ts"
+                ),
+                Effect::ConfigTsFailed { .. } => {
+                    ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
+                }
                 Effect::SaveLanguageRepo { .. } => ensure!(
                     user && matches!(action, Action::Language(_) | Action::ViewerKey { .. }),
                     "{origin:?}'s {action:?} wrote language_repos"

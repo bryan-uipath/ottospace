@@ -3385,9 +3385,11 @@ impl Workspace {
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::LanguagePlace { .. } | Effect::LanguageAsk { .. } => self.language_effect(effect),
-                Effect::ConfigTsOn { .. } | Effect::ConfigTsOff | Effect::ConfigTsRun { .. } => {
-                    self.config_ts_effect(effect)
-                }
+                Effect::ConfigTsOn { .. }
+                | Effect::ConfigTsOff
+                | Effect::ConfigTsRun { .. }
+                | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
                     self.save_list(|| config::save_language_repo(repo));
                 }

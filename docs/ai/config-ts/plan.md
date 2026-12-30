@@ -1,6 +1,6 @@
 # `config.ts`: commands and rules of your own, in TypeScript
 
-2026-12-28; reordered 2026-12-29, commands first. Slice 1 is built, behind `config_ts`. Takes over from [scripting.md](../1-initial-brainstorm/scripting.md) (2026-11-11, not agreed) on how a
+2026-12-28; reordered 2026-12-29, commands first. Slices 1 and 2 are built, behind `config_ts`. Takes over from [scripting.md](../1-initial-brainstorm/scripting.md) (2026-11-11, not agreed) on how a
 script runs and what it may do; the action deck's design stays there.
 
 Bryan: "i'd like to avoid 'baking' zoom in and making the configuration customizable"; "i'm wondering if our settings should actually
@@ -70,8 +70,8 @@ so it is not in the first slices: see question 2.
 
 **Commands: bun, started once to read the file and once for each press, then gone** (2026-12-29). About 20 ms each, warm: nothing to
 keep alive, restart or stop at rest. So the file's top level only registers: it runs again at each press, and keeps nothing between them.
-`host.ts` runs the file and says what it registered as the last line of its stdout; over 5 s, or when ottospace quits, it is
-killed with all it started.
+`host.ts` runs the file and says what it registered as the last line of its stdout; over 5 s (a command: 60 s), or when ottospace quits, it is
+killed with all it started. A press gives it the command's title.
 
 **Rules, if they come, may need the child below**: a click cannot wait for a cold start, and `when()` hears of changes. Measure first.
 
@@ -90,7 +90,8 @@ For rules, a new `Origin::Script` in the core, refused everything but the table 
 **Facts.** ottospace already reads the desktop's windows on a timer, and tells the core only when they changed. The same change is sent to
 the script: no new polling. A rule can lag by one read (2 s); a click reads afresh.
 
-**Types** (slice 2). `ottospace` writes `~/.ottospace/taloplex.d.ts`, so an editor completes and checks the file. bun does not check types: a type
+**Types.** ottospace puts `taloplex.ts` itself in `~/.ottospace/node_modules/taloplex`, where an editor looks for what the file imports: no
+second copy of the types to keep in step, and nothing runs from there. bun does not check types: a type
 error shows in the editor, not in ottospace.
 
 ## Trust
@@ -109,8 +110,8 @@ This guards against a silent change, not against a program already running as yo
 
 ## When it goes wrong
 
-The state's `config_ts` says off, on, changed or failed, and a notice that it failed, once for each failure. Why is
-`ottospace config check`'s to say: a notice is in the state, which every client reads, and an error may quote the file. A failed file is not tried again
+The state's `config_ts` says off, on, changed or failed, and a card why it failed, a command's failure too. The state, which
+every client reads, has `config.ts failed` alone: an error may quote the file. A command that worked says nothing. A failed file is not tried again
 until it changes or is turned on again. `ottospace config check [file]` runs the file by hand and prints what it registers.
 
 ## Slices
@@ -122,7 +123,8 @@ runner and the trust with the least.
 2. **Commands run.** Palette rows of your own (`Command` is a fixed enum today: a second kind of row), run by the user alone; `shell.cmd`
    (its output, exit code and a timeout; it adds no power, as the file runs as you); types for the editor. **Agents are told**: one line in
    the agents' guide and the dispatcher's prompt, only while the flag is on: "To add a command for the user, edit
-   `~/.ottospace/config.ts`, run `ottospace config check`, and ask them to turn it on." Not before, as nothing would run.
+   `~/.ottospace/config.ts`, run `ottospace config check`, and ask them to turn it on." The guide is one text for all, so its line
+   names the flag; the dispatcher's is there only while it is on. Built.
 3. **Keys** for your commands, and the diff since it was turned on.
 4. **Names for saved layouts**, then **`layout()`**: a rule picks the layout a click uses.
 5. **bun bundled.** Pinned by version and SHA-256, signed with the app. First to check: whether it needs the `allow-jit` entitlement

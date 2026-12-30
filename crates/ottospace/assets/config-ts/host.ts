@@ -1,12 +1,19 @@
-// Runs `config.ts` beside it, then says what it registered: one line of JSON, the last on stdout.
+// Runs `config.ts` beside it, then the command whose title it is given, if any. Says what the file registered, or
+// what failed: one line of JSON, the last on stdout.
 import { writeSync } from "node:fs";
 import { registered } from "taloplex";
 
 type Said = { commands: string[] } | { error: string; line?: number };
 
+const title = process.argv[2];
 let said: Said;
 try {
   await import("./config.ts");
+  if (title !== undefined) {
+    const chosen = registered.find((command) => command.title === title);
+    if (!chosen) throw new Error("config.ts did not register it this time");
+    await chosen.run();
+  }
   said = { commands: registered.map((command) => command.title) };
 } catch (thrown) {
   // A file that does not parse throws its messages together, each with its place.
