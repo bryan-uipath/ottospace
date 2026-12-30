@@ -754,27 +754,36 @@ impl Workspace {
             let what = div().w(px(56.)).flex_none().text_color(rgb(theme::MUTED)).child(what);
             div().flex().gap_2().child(what).child(div().flex_1().min_w(px(0.)).child(said))
         };
-        let (mut rows, mut told) = (Vec::new(), None);
+        let mut rows = Vec::new();
+        // A clone's words may hide or reorder text: such marks are written out.
+        let part = |what: &'static str, said: &str| {
+            let what = div().text_color(rgb(theme::MUTED)).child(what);
+            div().child(what).child(ottospace_core::transcript::clean(said))
+        };
+        let mut told: Vec<_> = station.prompt.iter().map(|said| part("Prompt", said)).collect();
         match &station.kind {
             Kind::Agent(agent) => {
                 let (who, own) = self.model.factory_agent(agent);
                 rows.extend(agent.name.clone().map(|name| row("Agent", name)));
                 rows.extend(who.runner.map(|runner| row("Runs", runner.spec().display.into())));
                 rows.push(row("On", agent.machine.clone().unwrap_or_else(|| "this Mac".into())));
-                rows.extend(who.runner.map(|_| row("Model", who.model.unwrap_or_else(|| "its default".into()))));
-                told = own;
+                rows.extend(who.runner.map(|_| {
+                    let model = who.model.unwrap_or_else(|| "its default".into());
+                    row("Model", who.effort.map_or(model.clone(), |effort| format!("{model} · {effort}")))
+                }));
+                told.extend(own.map(|own| part("Instructions", own)));
             }
             Kind::Routine { name, .. } => rows.push(row("Routine", name.clone())),
             _ => {}
         }
+        rows.extend((!station.output.is_empty()).then(|| {
+            let (some, more) = station.output.split_at(station.output.len().min(4));
+            let more = if more.is_empty() { String::new() } else { format!(" and {} more", more.len()) };
+            row("Output", format!("{}{more}", some.join(", ")))
+        }));
         rows.extend(
             station.to.iter().map(|(answer, to)| row(answer.map_or("Then", |answer| answer.name()), to.clone())),
         );
-        rows.extend((!station.output.is_empty()).then(|| row("Gives", station.output.join(", "))));
-        // What it is told here, then what its agent is told everywhere.
-        let here = station.prompt.clone().map(|here| div().child(here));
-        let told = told.map(|own| div().text_color(rgb(theme::MUTED)).child(own.to_string()));
-        let told: Vec<_> = here.into_iter().chain(told).collect();
         let told = (!told.is_empty()).then(|| {
             let told = div()
                 .id(ElementId::Name(format!("factory-told:{id}").into()))

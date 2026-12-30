@@ -3,11 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use ottospace_core::agents::{Agent as Runs, Saved};
 use ottospace_core::factories::{
     Agent, Answer, Factory, IN_REPO, Kind, Known, Limits, MAX_FACTORIES, MAX_STATIONS, Station, Worktree,
 };
-use ottospace_core::runner::RunnerId;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_norway::{Mapping, Value};
@@ -121,7 +119,7 @@ enum Gate {
 }
 
 /// The most `[` and `{` a file has, those of its prompts and outputs too.
-const MAX_OPEN: usize = 1000;
+const MAX_OPEN: usize = 300;
 /// Stands for `*` while the YAML is read: private to us, no character of any script.
 const STAR: char = '\u{E000}';
 
@@ -239,27 +237,17 @@ fn station(id: &str, value: Value) -> Result<Station, String> {
     if kind != "agent" && value.get("machine").is_some() {
         return Err("machine: only an agent's station runs on another".into());
     }
-    // Left blank it would be this Mac, unsaid.
-    if value.get("machine").is_some_and(Value::is_null) {
-        return Err("machine: name one of Machines, or leave it out".into());
-    }
-    // Left blank it would be none, unsaid.
-    for key in ["model", "prompt", "output"] {
-        let blank = |value: &Value| value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty());
-        if value.get(key).is_some_and(blank) {
-            return Err(format!("{key}: say it, or leave it out"));
-        }
+    if let Some(key) = blank(&value) {
+        return Err(format!("{key}: left blank: say it, or leave it out"));
     }
     let auto = |release: Release| matches!(release, Release::Auto);
     let (mut prompt, mut output) = (None, None);
     let (kind, to) = match kind {
         "routine" => {
-            let RoutineOf { routine, trust, to, .. } = {
-                let mut routine: RoutineOf = of(value)?;
-                (prompt, output) = (routine.prompt.take(), routine.output.take());
-                routine
-            };
-            (Kind::Routine { name: routine, external: matches!(trust, Trust::External) }, vec![(None, to)])
+            let station: RoutineOf = of(value)?;
+            (prompt, output) = (station.prompt, station.output);
+            let external = matches!(station.trust, Trust::External);
+            (Kind::Routine { name: station.routine, external }, vec![(None, station.to)])
         }
         "queue" => {
             let queue: QueueOf = of(value)?;
@@ -275,7 +263,7 @@ fn station(id: &str, value: Value) -> Result<Station, String> {
             agent(station)?
         }
     };
-    let output = output.map(|output| fields(&output)).transpose()?.unwrap_or_default();
+    let output = output.map(fields).transpose()?.unwrap_or_default();
     let prompt = prompt.map(|prompt| prompt.trim_end().to_string());
     Ok(Station { id: id.into(), kind, to, prompt, output, lines: None })
 }
@@ -284,12 +272,26 @@ fn starred(text: &str) -> String {
     text.replace(STAR, "*")
 }
 
-/// `value` with each `*` back in its texts.
+/// The first key at or under `value` with nothing after it: read as if it were not there, unsaid.
+fn blank(value: &Value) -> Option<String> {
+    let none = |value: &Value| value.is_null() || value.as_str().is_some_and(|text| text.trim().is_empty());
+    match value {
+        Value::Mapping(all) => all.iter().find_map(|(key, value)| match none(value) {
+            true => Some(key.as_str().unwrap_or("a key").to_string()),
+            false => blank(value),
+        }),
+        Value::Sequence(all) => all.iter().find_map(blank),
+        _ => None,
+    }
+}
+
+/// `value` with each `*` back in its texts, and no tag (`!x`): none means anything here.
 fn stars(value: Value) -> Value {
     match value {
         Value::String(text) => Value::String(starred(&text)),
         Value::Sequence(all) => Value::Sequence(all.into_iter().map(stars).collect()),
         Value::Mapping(all) => Value::Mapping(all.into_iter().map(|(key, value)| (stars(key), stars(value))).collect()),
+        Value::Tagged(tagged) => stars(tagged.value),
         other => other,
     }
 }
@@ -314,7 +316,7 @@ struct Schema {
     max_items: Option<u32>,
 }
 
-#[derive(Debug, Deserialize, PartialEq)]
+#[derive(Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Type {
     Object,
@@ -326,17 +328,17 @@ enum Type {
 }
 
 /// The names of `output:`'s fields. A tool's result is an object, so a list is a field of one.
-fn fields(output: &Value) -> Result<Vec<String>, String> {
-    let (kind, fields) = schema(output, "output")?;
-    if kind != Type::Object || fields.is_empty() {
+fn fields(output: Value) -> Result<Vec<String>, String> {
+    let fields = schema(output, "output")?;
+    if fields.is_empty() {
         return Err("output: needs type: object and its properties (a list goes in one of them)".into());
     }
     Ok(fields)
 }
 
-/// Checks the schema at `at` and all in it: its type, and its properties' names.
-fn schema(value: &Value, at: &str) -> Result<(Type, Vec<String>), String> {
-    let read: Schema = serde_norway::from_value(value.clone()).map_err(|why| format!("{at}: {why}"))?;
+/// Checks the schema at `at` and all in it: its properties' names.
+fn schema(value: Value, at: &str) -> Result<Vec<String>, String> {
+    let read: Schema = serde_norway::from_value(value).map_err(|why| format!("{at}: {why}"))?;
     let wrong = |why: &str| Err(format!("{at}: {why}"));
     let list = read.items.is_some() || read.min_items.is_some() || read.max_items.is_some();
     if list && read.kind != Type::Array {
@@ -348,21 +350,34 @@ fn schema(value: &Value, at: &str) -> Result<(Type, Vec<String>), String> {
     if read.min_items.zip(read.max_items).is_some_and(|(min, max)| min > max) {
         return wrong("minItems is over maxItems");
     }
-    if read.one_of.is_some_and(|all| all.is_empty()) {
-        return wrong("enum: nothing would do");
+    let fits = |value: &Value| match read.kind {
+        Type::String => value.is_string(),
+        Type::Boolean => value.is_bool(),
+        Type::Number => value.is_number(),
+        Type::Integer => value.is_i64() || value.is_u64(),
+        Type::Object | Type::Array => false,
+    };
+    // `enum: [1]` of strings: every result would be refused.
+    if read.one_of.is_some_and(|all| all.is_empty() || !all.iter().all(fits)) {
+        return wrong("enum: needs values, each of its type (a string's in quotes: \"1\")");
     }
-    if let Some(items) = &read.items {
+    if let Some(items) = read.items {
         schema(items, &format!("{at}.items"))?;
     }
     let mut names = Vec::new();
-    for (name, value) in read.properties.iter().flatten() {
-        let Some(name) = name.as_str() else { return wrong(&format!("{name:?} is not a field's name")) };
+    for (name, value) in read.properties.into_iter().flatten() {
+        let plain =
+            |name: &&str| name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c));
+        let Some(name) = name.as_str().filter(plain) else {
+            return wrong(&format!("{name:?} is not a field's name: letters, digits, - and _"));
+        };
         schema(value, &format!("{at}.{name}"))?;
         names.push(name.to_string());
     }
-    match read.required.iter().find(|name| !names.contains(name)) {
-        Some(name) => wrong(&format!("required: no property {name:?}")),
-        None => Ok((read.kind, names)),
+    let mut required = std::collections::BTreeSet::new();
+    match read.required.iter().find(|name| !names.contains(name) || !required.insert(*name)) {
+        Some(name) => wrong(&format!("required: {name:?} is no property, or there twice")),
+        None => Ok(names),
     }
 }
 
@@ -411,7 +426,7 @@ fn agent(agent: AgentOf) -> Result<(Kind, To), String> {
         }
     }
     let model = match &agent.model {
-        Some(text) => Some(model(text).ok_or_else(|| {
+        Some(text) => Some(ottospace_core::agents::model(text).ok_or_else(|| {
             format!("model: {text:?} is none a runner has, e.g. claude/opus@high, codex/gpt-6.3-astra, claude")
         })?),
         None => None,
@@ -431,18 +446,11 @@ fn agent(agent: AgentOf) -> Result<(Kind, To), String> {
     Ok((kind, to))
 }
 
-/// A station's `model:`, as a saved agent's is written. None: it would run a runner's default, unsaid.
-fn model(text: &str) -> Option<Runs> {
-    let Saved { runner, model, effort, .. } = Saved::new(String::new(), None, Some(text), "");
-    let first = text.split(['|', '@']).next()?.trim();
-    let whole = model.is_some() || RunnerId::named(first).is_some();
-    (whole && effort.is_some() == text.contains('@')).then_some(Runs { runner, model, effort })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::tests::{link, temp};
+    use ottospace_core::runner::RunnerId;
 
     const APP: &str = "\
 version: 1
@@ -504,7 +512,7 @@ stations:
     }
 
     #[test]
-    fn an_alias_is_refused_before_it_is_expanded() {
+    fn an_alias_is_text_never_expanded() {
         // 100 of 100 of 100…: 10^16 values, were it expanded.
         let level = |n: usize| format!("  n{n}: &n{n} [{}]\n", vec![format!("*n{}", n - 1); 100].join(","));
         let bomb: String = (1..9).map(level).collect();
@@ -547,6 +555,13 @@ stations:
         let last = APP.replace("    rounds: 2\n", "    rounds: 2\n    prompt: |\n      a\n      # b\n");
         assert_eq!(parse(&last, None, &known()).stations[3].lines, Some([24, 32]));
 
+        let tagged = parse(
+            &APP.replacen("    agent: fixer\n", "    agent: fixer\n    prompt: !md \"*a*\"\n", 1),
+            None,
+            &known(),
+        );
+        assert_eq!(tagged.stations[2].prompt.as_deref(), Some("*a*"));
+
         // No saved agent: a model and a prompt. A routine takes a prompt too.
         let own = APP.replacen("    agent: fixer\n", "    model: claude\n    prompt: Fix it.\n", 1);
         let own = own.replacen("    trust: internal\n", "    trust: internal\n    prompt: Main alone.\n", 1);
@@ -565,10 +580,13 @@ stations:
         };
         assert!(fix("    model: claude\n").contains("needs a prompt"));
         assert!(fix("    prompt: Fix it.\n").contains("needs exactly one of"));
-        assert!(fix("    agent: fixer\n    prompt:\n").contains("prompt: say it"));
-        assert!(fix("    agent: fixer\n    prompt: ' '\n").contains("prompt: say it"));
+        assert!(fix("    agent: fixer\n    prompt:\n").contains("prompt: left blank"));
+        assert!(fix("    agent: fixer\n    prompt: ' '\n").contains("prompt: left blank"));
+        assert!(fix("    agent:\n    prompt: Fix it.\n").contains("agent: left blank"));
         // `claude/-x` would run Claude's default, `@` its default effort.
-        for model in ["claude/-x", "gpt", "claude/claude-opus-5-6@"] {
+        for model in
+            ["claude/-x", "gpt", "claude/claude-opus-5-6@", "claude/opus@typo@high", "'claude @high'", "claude | codex"]
+        {
             assert!(
                 fix(&format!("    agent: fixer\n    model: {model}\n")).contains("is none a runner has"),
                 "{model}"
@@ -579,6 +597,12 @@ stations:
         assert!(output("{ type: object }").contains("needs type: object"));
         assert!(output("{ type: object, properties: { a: { type: text } } }").contains("output.a: "));
         assert!(output("{ type: object, properties: { a: { type: string, pattern: x } } }").contains("`pattern`"));
+        assert!(output("{ type: object, properties: { a: { type: string, enum: } } }").contains("enum: left blank"));
+        assert!(
+            output("{ type: object, properties: { a: { type: string, enum: [1] } } }").contains("each of its type")
+        );
+        assert!(output("{ type: object, properties: { \"*\": { type: string } } }").contains("not a field's name"));
+        assert!(output("{ type: object, required: [a, a], properties: { a: { type: string } } }").contains("twice"));
         assert!(output("{ type: object, required: [b], properties: { a: { type: string } } }").contains("\"b\""));
         assert!(
             output("{ type: object, properties: { a: { type: string, items: { type: string } } } }")
@@ -592,7 +616,7 @@ stations:
     #[test]
     fn deep_nesting_is_refused_before_it_is_scanned() {
         let problems = parse(&"{a: ".repeat(60_000), None, &known()).problems;
-        assert!(problems.len() == 1 && problems[0].starts_with("over 1000 [ and {"), "{problems:?}");
+        assert!(problems.len() == 1 && problems[0].starts_with("over 300 [ and {"), "{problems:?}");
     }
 
     #[test]
@@ -656,7 +680,7 @@ stations:
         let there = parse(&APP.replace("worktree: ", "machine: atlas\n    worktree: "), None, &known());
         assert_eq!((there.problems.len(), there.stations[2].machine()), (0, Some("atlas")));
         let blank = wrong("    worktree: new", "    machine:\n    worktree: new");
-        assert_eq!(blank, ["fix: machine: name one of Machines, or leave it out"]);
+        assert_eq!(blank, ["fix: machine: left blank: say it, or leave it out"]);
         let two = APP.replace("attempts: 2", "attempts: 0").replace("trust: internal", "trust: mine");
         let said = parse(&two, None, &known()).problems;
         assert!(said.len() == 2 && said[0].starts_with("e2e: ") && said[1].starts_with("fix: "), "{said:?}");

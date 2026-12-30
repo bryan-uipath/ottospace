@@ -2478,7 +2478,7 @@ onward, red sent back, green landing). It never changes a file or starts anythin
 
 A station is a saved agent (`agent:`), and may say more: `prompt:` what to do there, beside what the agent's own file
 says; `output:` what it must hand on, a JSON Schema; `model:` another model for it. With no agent, a `model:` and a
-`prompt:` are enough; a `routine:` takes a `prompt:` and an `output:` too. Its card shows them, the prompt first.
+`prompt:` are enough; a `routine:` takes a `prompt:` and an `output:` too. Its card shows them, the prompt above the agent's instructions.
 
 Read while the section or a factory's file is open (on opening, as that file changes, then every 10 s): no link is followed, at most 50 files a folder, 30 stations and
 256 KB a file. The state's `factories_bar` gives counts alone, never a name or path. The format and its rules:

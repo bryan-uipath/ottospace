@@ -161,7 +161,7 @@ impl Station {
             Kind::Gate { auto } => format!("ready-to-land · {}", release(*auto)),
             Kind::Agent(agent) => {
                 let mut said: Vec<String> = agent.name.iter().map(|name| format!("agent {name}")).collect();
-                said.extend(agent.model.as_ref().and_then(Runs::said));
+                said.extend(agent.model.as_ref().map(Runs::said));
                 said.push(match &agent.worktree {
                     Worktree::New => "new worktree".into(),
                     Worktree::Of(station) => format!("{station}'s worktree"),
@@ -272,20 +272,14 @@ impl Factory {
             }
             Kind::Agent(agent) => {
                 let own = agent.model.as_ref().and_then(|model| model.runner);
-                let runner = match &agent.name {
-                    None => own,
-                    Some(name) => match known.agents.iter().find(|(known, _)| known.eq_ignore_ascii_case(name)) {
-                        None => {
-                            wrong.push(format!("{id}: no saved agent {name:?}"));
-                            None
-                        }
-                        Some((_, runner)) => {
-                            let runner = own.or(*runner);
-                            wrong.extend(runner.is_none().then(|| format!("{id}: agent {name} names no runner")));
-                            runner
-                        }
-                    },
-                };
+                let find = |name| known.agents.iter().find(|(known, _)| known.eq_ignore_ascii_case(name));
+                let saved = agent.name.as_ref().map(|name| (name, find(name)));
+                let runner = own.or(saved.and_then(|(_, found)| found?.1));
+                match saved {
+                    Some((name, None)) => wrong.push(format!("{id}: no saved agent {name:?}")),
+                    Some((name, _)) if runner.is_none() => wrong.push(format!("{id}: agent {name} names no runner")),
+                    _ => {}
+                }
                 // Codex's read-only sandbox is not one yet: the user's rules run past it.
                 if agent.read && runner == Some(RunnerId::Codex) {
                     wrong.push(format!("{id}: access: read runs Claude Code only, this one is Codex"));
@@ -460,14 +454,7 @@ mod tests {
                 station("e2e", Kind::Routine { name: "nightly".into(), external: false }, &["backlog"]),
                 station("backlog", Kind::Queue { auto: false }, &["fix"]),
                 station("fix", Kind::Agent(agent("fixer")), &["review"]),
-                Station {
-                    id: "review".into(),
-                    kind: Kind::Agent(review),
-                    to: answers,
-                    prompt: None,
-                    output: Vec::new(),
-                    lines: None,
-                },
+                Station { to: answers, ..station("review", Kind::Agent(review), &[]) },
                 station("land", Kind::Gate { auto: false }, &[]),
             ],
             ..Factory::default()

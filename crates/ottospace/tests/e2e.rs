@@ -41333,10 +41333,10 @@ fn a_factorys_file_is_its_city() {
     let ground = at(rect(&otto.call(json!({"cmd": "state"}))["bounds"]["2"]), 0.9, 0.95);
     // On empty floor: every station's lines, so "add one here" says which file.
     let said = comment([ground[0], ground[1]], "AXButton", 1);
-    assert!(said.contains("a.yml:5-7") && said.contains("a.yml:8-11") && said.contains("The way from todo"), "{said}");
+    assert!(said.contains("a.yml:5-7") && said.contains("a.yml:8-15") && said.contains("The way from todo"), "{said}");
     otto.call(json!({"cmd": "focus", "pane": 2}));
     let said = comment([name[0], name[1] - 30.], "AXGroup", 2);
-    assert!(said.contains("a.yml:8-11") && said.contains("agent: made-up-fixer"), "its lines: {said}");
+    assert!(said.contains("a.yml:8-15") && said.contains("agent: made-up-fixer"), "its lines: {said}");
     assert!(!said.contains("queue: priority"), "its own alone: {said}");
 
     drop(otto);

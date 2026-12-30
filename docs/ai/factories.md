@@ -73,15 +73,17 @@ stations:
 When factories run: `output:` becomes the input schema of the tool the agent hands its result to, which refuses
 another shape and says why, so the agent corrects it in the same turn. Never JSON in its last message.
 
+A YAML alias (`*fix`) is that text, never what it names: a few could make gigabytes of a small file from a clone.
+
 ## What is refused
 
 All of a file's problems are said at once, each with its station.
 
-- A YAML alias: `*fix` is read as that text. One could make gigabytes of a small file from a clone.
-- Over 1,000 `[` and `{`: how long deep nesting takes to parse grows with its square.
+- Over 300 `[` and `{`: how long deep nesting takes to parse grows with its square.
 - A key it does not know: never ignored, so a typo is no silent default.
 - A station that is not exactly one of `routine`, `queue`, `agent`, `gate` (or `model` with `prompt`); an agent without exactly one of `to`, `on`.
-- A `prompt`, `model` or `output` left blank, a model no runner has, a word of `output` it does not know.
+- A key of a station left blank, a model not wholly understood (one alone, no list), a word of `output` it does not know,
+  an `enum` of another type.
 - A name that is not there: a station, a routine, a saved agent, an agent with no runner.
 - A station nothing leads to. A queue is a start: the user can add items by hand.
 - A loop no station of which has `rounds`.
