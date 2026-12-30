@@ -104,7 +104,7 @@ mod tests {
         assert!(m.audits_over().is_empty(), "its agent runs: asked first");
         m.update(Action::QuitConfirm.sent_by(Origin::User));
         let moved = crate::tasks::Moved::Cleared;
-        m.undo_offer = Some(crate::model::Notice { moved, until: 9 });
+        m.undo_offer = Some(crate::tasks::Notice { moved, until: 9 });
         assert!(m.audits_over().is_empty(), "its Undo is offered: it may come back");
         m.undo_offer = None;
         assert_eq!(m.audits_over(), BTreeSet::from([id]));
