@@ -992,6 +992,7 @@ enum Mark {
     StatusMode,
     StatusResting,
     StatusPlace,
+    StatusLanguage,
     StatusMeeting,
     StatusAgents,
     StatusUsage,
@@ -12662,6 +12663,7 @@ impl Workspace {
             )
             // Where you are: the focused pane's folder and branch, or its app.
             .children(segments.place)
+            .children(segments.language)
             // Its conversation's usage limits.
             .children(segments.limits)
             // The middle: what the mode says, and short messages. Its hover names the build.
@@ -13861,6 +13863,7 @@ impl Render for Workspace {
                     | Mark::StatusMode
                     | Mark::StatusResting
                     | Mark::StatusPlace
+                    | Mark::StatusLanguage
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
                     | Mark::StatusUsage
