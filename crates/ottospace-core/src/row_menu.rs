@@ -113,7 +113,7 @@ pub enum Item {
     DeleteNote,
     /// An app's ⋯, the user's own: moved to the Trash, after a question.
     DeleteApplet,
-    /// An app's row: the user's answer at this place in `Apps::answered`, taken back.
+    /// An app's row, or its pane's ⋯: the user's answer at this place in `Apps::answered`, taken back.
     AppletLine(u8),
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
@@ -638,7 +638,7 @@ impl Model {
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             // A repository's is a file of its checkout: git's to remove.
             MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => {
-                let lines = (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8));
+                let lines = self.applet_items(id);
                 let delete = self.applets.owns(id).then_some(Item::DeleteApplet);
                 return std::iter::once(Item::Discuss).chain(lines).chain(delete).collect();
             }
@@ -802,7 +802,10 @@ impl Model {
                 Some(Kind::Web { .. }) => {
                     &[Item::Devtools(Axis::Right), Item::Devtools(Axis::Down), Item::CookieImport, Item::ProfileRules]
                 }
-                _ => &[],
+                _ => {
+                    let lines = self.menu_applet(of).into_iter().flat_map(|id| self.applet_items(id));
+                    return lines.chain(self.stage_item(*id)).collect();
+                }
             },
             MenuOf::Crumb(pane, at) => return self.crumb_items(*pane, *at),
             // Its file's path copied or shown in Finder; a page or a picture also opened in the browser.
@@ -820,6 +823,22 @@ impl Model {
             items.extend(self.stage_item(*id));
         }
         items
+    }
+
+    /// The app a menu lists the answers of: its row's, or its pane's.
+    fn menu_applet<'a>(&'a self, of: &'a MenuOf) -> Option<&'a str> {
+        match of {
+            MenuOf::Row(ListRow::Applet(id)) => Some(id),
+            MenuOf::Pane(pane) => match &self.pane(*pane)?.kind {
+                Kind::Page { page: crate::model::web::Page::App { id } } => Some(id),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn applet_items(&self, id: &str) -> impl Iterator<Item = Item> + use<> {
+        (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8))
     }
 
     /// A slot's menu: Edit slot…, Offer again (while it passed over any), Give back the window
@@ -1022,7 +1041,7 @@ impl Model {
             }
             // e.g. `Take back: read api.example.com`; one refused: `Ask again: …`.
             Item::AppletLine(at) => {
-                let MenuOf::Row(ListRow::Applet(id)) = &menu.row else { return String::new() };
+                let Some(id) = self.menu_applet(&menu.row) else { return String::new() };
                 let Some(answer) = self.applets.answered(id).get(usize::from(at)) else { return String::new() };
                 format!("{}: {}", if answer.allowed { "Take back" } else { "Ask again" }, answer.line.words())
             }
@@ -1483,10 +1502,11 @@ impl Model {
         {
             return self.applet_delete_ask(id.clone(), effects);
         }
-        if let Some(RowMenu { row: MenuOf::Row(ListRow::Applet(id)), selected, items, .. }) = &menu
+        if let Some(RowMenu { row, selected, items, .. }) = &menu
             && let Some(Item::AppletLine(at)) = index.or(*selected).and_then(|at| items.get(at))
+            && let Some(id) = self.menu_applet(row).map(String::from)
         {
-            return self.applet_take_back(id, usize::from(*at), effects);
+            return self.applet_take_back(&id, usize::from(*at), effects);
         }
         if let Some(RowMenu { row: MenuOf::Row(row), selected, items, .. }) = &menu
             && let ListRow::ProjectEntry(path) | ListRow::ProjectFile(path) = row

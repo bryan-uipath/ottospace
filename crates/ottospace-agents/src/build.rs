@@ -26,7 +26,7 @@ nothing from outside: images and fonts only as data: URLs. Only if a change need
 app.json beside it, {\"name\": …, \"uses\": {\"network\": {\"api.example.com\": {\"access\": \"read\"}}}} (\"write\" to send or \
 change anything there; whole public host names, no login, the fewest that do), then call taloplex.fetch. The user is asked at the first \
 call: draw and call taloplex.ready() before it, and show what to do when it fails with code not_approved or \
-unavailable. A redirect is not followed. A change that sends anything fails as unavailable until it is kept. All it may call of Taloplex is the global taloplex, \
+unavailable; try again on a click, never in a loop. A redirect is not followed. A change that sends anything fails as unavailable until it is kept. All it may call of Taloplex is the global taloplex, \
 an App of these types (what they say of config.ts is not for an app):\n\n";
 
 /// The builder on `model`, run in the draft's folder. No settings files are read: a user's allow rule

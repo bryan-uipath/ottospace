@@ -277,8 +277,20 @@ impl Workspace {
         };
         let seen = self.applets.network.seen.borrow().get(&(pane, n)).copied();
         if seen.is_some_and(|since| since.elapsed() >= ARMED) {
-            self.dispatch(Action::AppletAnswer { pane, n, allowed: name == "allow" }, self.input, window, cx);
+            let allowed = match name {
+                "allow" => Some(true),
+                "block" => Some(false),
+                _ => None,
+            };
+            self.dispatch(Action::AppletAnswer { pane, n, allowed }, self.input, window, cx);
             cx.notify();
+        }
+    }
+
+    /// The user's press in `pane`'s page, before the page hears it: an app may ask again for what they put off.
+    pub(crate) fn applet_pressed(&mut self, pane: PaneId, window: &Window, cx: &mut Context<Self>) {
+        if self.input == Origin::User && self.model.applets.put_off(pane) {
+            self.dispatch(Action::AppletClicked { pane }, self.input, window, cx);
         }
     }
 
@@ -290,19 +302,23 @@ impl Workspace {
         let mut seen = self.applets.network.seen.borrow_mut();
         seen.retain(|(of, n), _| cards.iter().any(|card| card.pane == *of && card.calls.first() == Some(n)));
         seen.entry((pane, n)).or_insert_with(Instant::now);
-        let button = |name: &'static str, look: ui::Button| {
-            ui::dialog::action(("applet-card", usize::from(name == "allow")), look, &[], ui::State::Rest)
-                .child(self.controls.mark(format!("applet-{name}:{pane}")))
-                .on_click(cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
-                    this.click_applet_card(name, pane, window, cx);
-                }))
-                .into_any_element()
+        let mark = |name: &str| self.controls.mark(format!("applet-{name}:{pane}"));
+        let click = |name: &'static str| {
+            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                this.click_applet_card(name, pane, window, cx);
+            })
         };
-        let (no, yes) = (ui::Button::Secondary("Don't allow".into()), ui::Button::Primary("Allow".into()));
-        let actions = ui::dialog::actions(None, None, vec![button("deny", no), button("allow", yes)]);
+        let button = |id: &'static str, name: &'static str, look: ui::Button| {
+            let action = ui::dialog::action(id, look, &[], ui::State::Rest);
+            action.child(mark(name)).on_click(click(name)).into_any_element()
+        };
+        let close = ui::dialog::close("applet-later", ui::State::Rest).child(mark("later")).on_click(click("later"));
+        let block = button("applet-block", "block", ui::Button::Secondary("Block".into()));
+        let allow = button("applet-allow", "allow", ui::Button::Primary("Allow".into()));
+        let actions = ui::dialog::actions(None, None, vec![block, allow]);
         let title = card.title(self.model.applets.name(&card.app));
         let words = card.consequence();
-        let card = ui::dialog::frame(ui::dialog::QUESTION, title, Some(words.into()), div(), None, actions);
+        let card = ui::dialog::frame(ui::dialog::QUESTION, title, Some(words.into()), close, None, actions);
         let place = div().absolute().top_0().left_0().w_full().p(px(theme::SPACE_2)).flex();
         Some(place.child(card.max_w_full().occlude()))
     }

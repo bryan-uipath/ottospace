@@ -1038,7 +1038,7 @@ impl Workspace {
                     ("local-allow" | "local-block" | "local-later", Some(pane)) => {
                         self.click_local(kind.trim_start_matches("local-"), pane, window, cx)
                     }
-                    ("applet-allow" | "applet-deny", Some(pane)) => {
+                    ("applet-allow" | "applet-block" | "applet-later", Some(pane)) => {
                         self.click_applet_card(kind.trim_start_matches("applet-"), pane, window, cx)
                     }
                     ("fit", Some(pane)) => self.fit_pane(pane, window, cx),

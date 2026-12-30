@@ -218,6 +218,8 @@ pub struct Apps {
     pub kept: grants::Kept,
     /// What is asked of them now, oldest first.
     pub cards: Vec<grants::Card>,
+    /// Lines the user put off (×), by pane: not asked there again until they click in the app, or open it anew.
+    pub(crate) put_off: Vec<(crate::PaneId, grants::Line)>,
 }
 
 impl Apps {
@@ -253,6 +255,11 @@ impl Apps {
         self.kept.grants.get(id).map_or(&[], |answers| answers.lines())
     }
 
+    /// Whether the user put a card of `pane`'s off.
+    pub fn put_off(&self, pane: crate::PaneId) -> bool {
+        self.put_off.iter().any(|(of, _)| *of == pane)
+    }
+
     /// The model that builds app `id`.
     pub(crate) fn builder(&self, id: &str) -> String {
         self.models.get(id).cloned().flatten().unwrap_or_else(|| BUILDS.into())
@@ -275,7 +282,8 @@ pub fn is_id(id: &str) -> bool {
 pub enum Refused {
     BadInput,
     TooBig,
-    /// What it keeps could not be read or written; or a call not to be made here or now, or that did not go through.
+    /// What it keeps could not be read or written; or a call not to be made here or now (the user's × too), or that
+    /// did not go through.
     Unavailable,
     /// It does not list it in `uses`, or the user said no.
     NotApproved,

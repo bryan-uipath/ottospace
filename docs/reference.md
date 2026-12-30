@@ -2531,9 +2531,10 @@ pane's (design: [apps/plan.md](ai/apps/plan.md)).
 
 <a id="an-apps-network"></a>**An app's network.** An app lists each host in its `app.json`: `"uses": {"network": {"api.example.com":
 {"access": "read"}}}`; `read` is `GET` and `HEAD`, `write` every method. A list with a word it does not know makes the app say so
-and stay shut. Listing only asks: the first call to a host puts a card over the app, **Allow** or **Don't allow**, for that line alone.
-Only you answer, with a click or its sneak letter, never ↵, a client or an agent. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
-app's folder; the row's ⋯ lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
+and stay shut. Listing only asks: the first call to a host puts a card over the app, **Allow** or **Block**, for that line alone.
+Only you answer, with a click or its sneak letter, never ↵, a client or an agent; it stays until you do. The answer is kept in `~/.ottospace/apps.json` (0600), outside the
+app's folder; the ⋯ of its row and of its pane lists each (**Take back**, or **Ask again** for a no), at once: a call on its way ends.
+× is not now: nothing is kept, the call fails (`unavailable`), and that line is not asked in that pane again until you click in the app or open it anew.
 
 | | |
 |---|---|
@@ -2544,7 +2545,7 @@ app's folder; the row's ⋯ lists each (**Take back**, or **Ask again** for a no
 | A draft in Design | Reads by the app's answers and may ask for a line of its own; it writes nowhere (`unavailable`) |
 
 Taloplex makes the call (`/usr/bin/curl`), never the page. What an app reads or keeps can leave by any host you allow it, so the card
-names all it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
+names every other it lists. A `GET` that changes something at its host is not stopped, and behind an `https_proxy` it is the proxy that
 looks the host up. A repository's app that lists a host keeps its data by checkout, not one for all.
 
 **Make one.** + in the section's header (with none yet, its one row, + New app) opens the new-task box, for an app: say what it should do, ↵ (⌃G writes it in your editor, Esc leaves). Its pickers:

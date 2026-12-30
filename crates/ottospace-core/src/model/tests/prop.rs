@@ -2011,8 +2011,9 @@ const MAKERS: &[Make] = &[
     |g| {
         let up: Vec<_> = g.m.applets.cards.iter().filter_map(|card| Some((card.pane, *card.calls.first()?))).collect();
         let (pane, n) = if up.is_empty() { (g.pane(), 1) } else { up[g.rng.below(up.len())] };
-        Action::AppletAnswer { pane, n, allowed: g.rng.coin() }
+        Action::AppletAnswer { pane, n, allowed: g.rng.coin().then(|| g.rng.coin()) }
     },
+    |g| Action::AppletClicked { pane: g.pane() },
     |g| Action::AppletGone { pane: g.pane() },
     |g| {
         let (was, now) = (g.name(&["one", "two"]), g.name(&["one", "two"]));
@@ -11465,7 +11466,7 @@ impl Run {
                 // An app calls out by the user's word alone: their Allow now, or one kept for the very line it lists.
                 Effect::AppletMay { n, may: Ok(()) } => {
                     let allowed = match &action {
-                        Action::AppletAnswer { allowed, .. } => user && *allowed,
+                        Action::AppletAnswer { allowed, .. } => user && *allowed == Some(true),
                         Action::AppletUse(asks) => {
                             let line = asks.uses.iter().find(|line| line.host == asks.host);
                             let read = line.is_some_and(|line| line.access == crate::applets::grants::Access::Read);

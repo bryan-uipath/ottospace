@@ -8540,7 +8540,8 @@ impl Workspace {
             body = body
                 .on_mouse_down(
                     button,
-                    cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        this.applet_pressed(id, window, cx);
                         send(this, e.position, Pointer::Press { button: e.button, clicks: e.click_count }, e.modifiers)
                     }),
                 )

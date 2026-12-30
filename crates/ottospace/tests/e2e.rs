@@ -41941,6 +41941,86 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
     assert_eq!(kept()["got"], want);
 }
 
+/// An app's card put off by × (`apps` flag), the user's alone to press: a page that asks in a loop gets it back only by
+/// their click in it. Blocked, its pane's own ⋯ lets it ask again.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_puts_a_question_off_until_the_user_clicks_in_the_app() {
+    let temp = support::temp(&format!("ottospace-e2e-app-later-{}", std::process::id()));
+    let home = temp.join("home");
+    let dir = home.join("apps/loop");
+    std::fs::create_dir_all(&dir).unwrap();
+    let curl = applet_curl(&temp);
+    let about = r#"{"name": "Made-up loop", "uses": {"network": {"api.example.com": {"access": "read"}}}}"#;
+    std::fs::write(dir.join("app.json"), about).unwrap();
+    let page = r##"<!doctype html><h1>Made up</h1><script type=module>
+        await taloplex.ready();
+        for (let n = 1; ; n++) {
+            let got; try { got = (await taloplex.fetch("https://api.example.com/")).status; } catch (e) { got = e.code; }
+            await taloplex.store.set("got", [n, got]);
+            await new Promise(go => setTimeout(go, 50));
+        }
+    </script>"##;
+    std::fs::write(dir.join("index.html"), page).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_CURL", curl.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("app-later", &env);
+    let cards = |o: &Otto| o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array().map_or(0, Vec::len);
+    let got = || -> (u64, Value) {
+        let text = std::fs::read_to_string(home.join("app-data/loop/store.json")).unwrap_or_default();
+        let kept: Value = serde_json::from_str(&text).unwrap_or_default();
+        (kept["got"][0].as_u64().unwrap_or(0), kept["got"][1].clone())
+    };
+    let card = || {
+        let pane = otto.wait_for("the card", |o| {
+            let card = o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array()?.first()?.clone();
+            (!card["allow"].is_null()).then(|| card["pane"].as_u64())?
+        });
+        // Past the time it takes no click.
+        std::thread::sleep(Duration::from_millis(700));
+        pane
+    };
+    let press = |name: &str, pane: u64| otto.user_click(at(otto.control(&format!("applet-{name}:{pane}")), 0.5, 0.5));
+    otto.call(json!({"cmd": "section", "section": "apps"}));
+    let row = otto.wait_for("the app's row, at rest", |o| {
+        let drawn = o.drawn();
+        drawn["overlays"]["sidebar"].as_array()?;
+        let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+        let row = &drawn["apps_bar"]["rows"][0]["row"];
+        (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
+    });
+    otto.user_click(row);
+    let pane = card();
+    // Typed for the app, or a client's: neither puts it off.
+    otto.click(at(otto.control(&format!("applet-later:{pane}")), 0.5, 0.5), 1);
+    for key in ["enter", "escape", "space", "x"] {
+        otto.user_key(key);
+    }
+    assert_eq!((cards(&otto), got().0), (1, 0), "only the user's click on it");
+    press("later", pane);
+    otto.wait_for("it asks on and on", |_| (got().0 > 5).then_some(()));
+    assert_eq!((cards(&otto), got().1), (0, json!("unavailable")));
+    assert!(!home.join("apps.json").exists(), "× is no answer");
+    let head = otto.control(&format!("header:{pane}"));
+    let body = [head[0] + 200., head[1] + head[3] + 300.];
+    otto.click(body, 1);
+    let n = got().0;
+    otto.wait_for("asked since", |_| (got().0 > n + 5).then_some(()));
+    assert_eq!(cards(&otto), 0, "a client's click is not the user's");
+    otto.user_click(body);
+    card();
+    press("block", pane);
+    otto.wait_for("the no", |_| (got().1 == "not_approved").then_some(()));
+    otto.user_click(at(otto.control(&format!("slot-dots:{pane}")), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    card();
+    press("allow", pane);
+    otto.wait_for("the answer", |_| (got().1 == 200).then_some(()));
+}
+
 /// A repository's app (`apps` flag): any of its files changed, the page that shows reaches nothing and the next is asked
 /// anew; what it keeps is its checkout's. In Design a draft asks for its own new line, and Keep keeps both files.
 #[test]
