@@ -3,7 +3,6 @@
 {"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_FEATURES":"apps"}}
 {"section":"apps"}
 {"until":"apps_bar.rows","len":1}
-{"cmd":"key","keys":"down","as":"user"}
 {"cmd":"key","keys":"enter","as":"user"}
 {"until":"apps_bar.ready","len":1}
 {"settle":1500}

@@ -34,9 +34,13 @@ h1 { font-size: 18px; }
 h2 { font-size: 16px; }
 a { color: var(--taloplex-accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
-table { border-collapse: collapse; font-size: var(--taloplex-text-xs); }
-th, td { padding: var(--taloplex-space-1-5) var(--taloplex-space-2); border-bottom: 1px solid var(--taloplex-border); }
-th { text-align: inherit; color: var(--taloplex-muted); font-weight: 400; }
+/* Not over a table's own attributes (`align="right"`, `cellpadding`), which lose to any rule, a layer's too. */
+table { font-size: var(--taloplex-text-xs); }
+table:not([cellspacing]) { border-collapse: collapse; }
+:where(table:not([cellpadding]) > * > tr > *) { padding: var(--taloplex-space-1-5) var(--taloplex-space-2); }
+th, td { border-bottom: 1px solid var(--taloplex-border); }
+th { color: var(--taloplex-muted); font-weight: 400; }
+th:not([align]) { text-align: inherit; }
 
 /* The keys are on it. */
 :focus-visible { outline: 2px solid var(--taloplex-focus); outline-offset: -2px; }
