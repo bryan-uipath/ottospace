@@ -25,6 +25,8 @@ struct Job {
     checkouts: Vec<(String, String)>,
     /// Each pull request's files and who opened it too (its city shows them).
     files: bool,
+    /// The user asked (↻): gh is looked for again, had it failed.
+    pressed: bool,
 }
 
 /// What a read came to.
@@ -33,6 +35,8 @@ pub struct Read {
     pub result: Result<(Vec<Pr>, Vec<Branch>), &'static str>,
     /// Their files came too.
     filed: bool,
+    /// The answer to the user's ↻ (`Reader::refresh`).
+    pub pressed: bool,
 }
 
 /// The reader thread, and when each repository was last asked for.
@@ -50,6 +54,8 @@ pub struct Reader {
     reviewed: Vec<String>,
     /// When each one's files were last asked for, and whether they came; none since a read without.
     filed: HashMap<String, (u64, bool)>,
+    /// When each one's last good answer came.
+    came: HashMap<String, u64>,
 }
 
 impl Reader {
@@ -63,7 +69,7 @@ impl Reader {
             // And their checks.
             let mut checked: HashMap<String, Vec<Pr>> = HashMap::new();
             for job in inbox {
-                if ready.as_ref().is_none_or(|(gh, at)| gh.is_err() && at.elapsed() >= RECHECK) {
+                if ready.as_ref().is_none_or(|(gh, at)| gh.is_err() && (job.pressed || at.elapsed() >= RECHECK)) {
                     ready = Some((gh(), Instant::now()));
                 }
                 let result = match ready.as_ref().map(|(gh, _)| gh.clone()) {
@@ -81,19 +87,20 @@ impl Reader {
                     known.extend(came.map(|files| (job.repo.clone(), files)));
                     prs::with_files(open, known.get(&job.repo).map_or(&[], Vec::as_slice));
                 }
-                if done.send(Read { repo: job.repo, result, filed }).is_err() {
+                if done.send(Read { repo: job.repo, result, filed, pressed: job.pressed }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        let (last, seen, filed) = Default::default();
-        Self { jobs, reads, last, seen, open: false, chat: None, reviewed: Vec::new(), filed }
+        let (last, seen, filed, came) = Default::default();
+        Self { jobs, reads, last, seen, open: false, chat: None, reviewed: Vec::new(), filed, came }
     }
 
     /// What was read since the last look.
-    pub fn take(&mut self) -> Vec<Read> {
+    pub fn take(&mut self, now: u64) -> Vec<Read> {
         let reads: Vec<Read> = self.reads.try_iter().collect();
+        self.came.extend(reads.iter().filter(|read| read.result.is_ok()).map(|read| (read.repo.clone(), now)));
         for read in reads.iter().filter(|read| read.filed) {
             self.filed.entry(read.repo.clone()).and_modify(|(_, came)| *came = true);
         }
@@ -125,18 +132,33 @@ impl Reader {
             if !prs::due(true, opened, changed, self.last.get(&repo).copied(), now) {
                 continue;
             }
-            self.last.insert(repo.clone(), now);
-            self.seen.insert(repo.clone(), checkouts.clone());
-            match files {
-                true => self.filed.insert(repo.clone(), (now, false)),
-                false => self.filed.remove(&repo),
-            };
-            if crate::repos::small_text(&Path::new(&repo).join(".git/config"), 64 * 1024)
-                .is_some_and(|config| prs::on_github(&config))
-            {
-                let _ = self.jobs.send(Job { repo, checkouts, files });
-            }
+            self.send(Job { repo, checkouts, files, pressed: false }, now);
         }
+    }
+
+    /// Reads `repo` now, however lately it was (the user's ↻), its files too if last read with them. False: it
+    /// cannot be, and no answer comes.
+    pub fn refresh(&mut self, repo: String, checkouts: Vec<(String, String)>, now: u64) -> bool {
+        let files = self.filed.contains_key(&repo);
+        self.send(Job { repo, checkouts, files, pressed: true }, now)
+    }
+
+    /// When `repo`'s last good answer came.
+    pub fn came(&self, repo: &str) -> Option<u64> {
+        self.came.get(repo).copied()
+    }
+
+    /// Hands `job` to the reader, if it is on github.com.
+    fn send(&mut self, job: Job, now: u64) -> bool {
+        self.last.insert(job.repo.clone(), now);
+        self.seen.insert(job.repo.clone(), job.checkouts.clone());
+        match job.files {
+            true => self.filed.insert(job.repo.clone(), (now, false)),
+            false => self.filed.remove(&job.repo),
+        };
+        crate::repos::small_text(&Path::new(&job.repo).join(".git/config"), 64 * 1024)
+            .is_some_and(|config| prs::on_github(&config))
+            && self.jobs.send(job).is_ok()
     }
 }
 

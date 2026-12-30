@@ -326,6 +326,7 @@ impl Workspace {
                 }
                 _ => None,
             }).collect::<Vec<_>>(),
+            "refreshing": self.model.empty_folder(At::Rail).is_some_and(|root| self.model.prs_refreshing(root)),
             "checks": self.model.empty_folder(At::Rail).and_then(|root| self.model.shown_pr(root)?.checks_word()),
             "last": self.model.rail_is_last(),
             "kept": self.model.rail_pick_kept(),
@@ -559,7 +560,9 @@ impl Workspace {
         };
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center().gap_2();
         let line = line.text_xs().text_color(rgb(theme::MUTED)).child(cut_text(says).flex_1());
-        line.children(self.tour_button(RAIL, cx)).children(self.rail_pr_mark(dir, cx))
+        line.children(self.tour_button(RAIL, cx))
+            .children(self.rail_pr_mark(dir, cx))
+            .children(self.rail_refresh(dir, cx))
     }
 
     /// How far the change is read, over its files (`progress_bar`).
@@ -599,6 +602,34 @@ impl Workspace {
         Some(mark.on_click(cx.listener(|this, e: &gpui::ClickEvent, window, cx| {
             this.rail_pr_open(e.modifiers().platform, window, cx);
         })))
+    }
+
+    /// `↻` after the pull request: GitHub asked again now, for its checks and new pushes; lit while it is.
+    fn rail_refresh(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        self.model.shown_pr(dir)?;
+        let asking = self.model.prs_refreshing(dir);
+        let came = self.model.prs_repo(dir).and_then(|repo| self.prs.came(repo));
+        let tip = match came.map(|at| ottospace_core::activity::ago(at, crate::now_ms())) {
+            _ if asking => "Checking GitHub…".to_string(),
+            Some(ago) => format!("Check GitHub for new pushes · checked {ago}"),
+            None => "Check GitHub for new pushes".into(),
+        };
+        let button =
+            div().id("side-rail-refresh").relative().flex_none().w(px(18.)).flex().justify_center().rounded_sm();
+        let button = button
+            .text_color(rgb(if asking { theme::PRIMARY } else { theme::MUTED }))
+            .when(!asking, |button| button.cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER_STRONG))))
+            .child("↻")
+            .child(self.rail_mark("refresh".into()))
+            .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(tip.clone().into()))));
+        Some(button.on_click(cx.listener(|this, _, window, cx| this.rail_refresh_press(window, cx))))
+    }
+
+    pub(super) fn rail_refresh_press(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(root) = self.model.empty_folder(At::Rail).map(String::from) {
+            self.dispatch(Action::PrsRefresh { root }, self.input, window, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn rail_pr_open(&mut self, browser: bool, window: &Window, cx: &mut Context<Self>) {

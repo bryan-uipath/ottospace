@@ -3790,6 +3790,13 @@ impl Workspace {
                     let roots = self.model.checkout_roots();
                     self.stack_fetcher.fetch(root.clone(), stack.clone(), keep.clone(), roots)
                 }
+                Effect::PrsRefresh { repo } => {
+                    let of = self.model.repos.iter().find(|of| of.path == *repo);
+                    let checkouts = of.map(|of| of.checkouts().into_iter().map(|c| (c.path, c.branch)).collect());
+                    if !checkouts.is_some_and(|checkouts| self.prs.refresh(repo.clone(), checkouts, now_ms())) {
+                        agents.push(Action::PrsRefreshed { repo: repo.clone(), why: Some("it is not on github.com") });
+                    }
+                }
                 Effect::ReviewPost { submission, left } => self.pr_threads.post(submission.clone(), left.clone()),
                 Effect::ViewerScroll { pane, top } => self.viewer_scroll(*pane, *top, cx),
                 Effect::MenuOpen { row } => {
@@ -9793,8 +9800,12 @@ impl Workspace {
         let repos = self.model.repos.iter().filter(wanted).map(|repo| (repo.path.clone(), checkouts(repo))).collect();
         let chat = chat.map(String::from);
         self.prs.ask(listed, chat.as_deref(), reviewed, &cities, repos, now_ms());
-        for prs::Read { repo, result, .. } in self.prs.take() {
+        for prs::Read { repo, result, pressed, .. } in self.prs.take(now_ms()) {
+            let ended =
+                pressed.then(|| Action::PrsRefreshed { repo: repo.clone(), why: result.as_ref().err().copied() });
             match result {
+                // The user's ↻ failed: said, and what was known stays.
+                Err(_) if pressed => {}
                 Ok((prs, branches)) => {
                     self.pr_note = None;
                     self.dispatch(Action::SetPrs { repo, prs, branches }, Origin::System, window, cx);
@@ -9805,6 +9816,9 @@ impl Workspace {
                     let none = Action::SetPrs { repo, prs: Vec::new(), branches: Vec::new() };
                     self.dispatch(none, Origin::System, window, cx);
                 }
+            }
+            if let Some(ended) = ended {
+                self.dispatch(ended, Origin::System, window, cx);
             }
             cx.notify();
         }

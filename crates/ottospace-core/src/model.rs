@@ -2888,6 +2888,15 @@ pub enum Action {
         root: String,
         why: Option<stack_fetch::Why>,
     },
+    /// ↻ on a stack: the open pull requests of the checkout at `root`'s repository, read again now. Only the user's.
+    PrsRefresh {
+        root: String,
+    },
+    /// `Effect::PrsRefresh` ended; `why` it failed, in words of ours. The shell's alone.
+    PrsRefreshed {
+        repo: String,
+        why: Option<&'static str>,
+    },
     /// The shell's quote of viewer `pane`'s `rows` (`Effect::CommentQuote`): each row as drawn and
     /// the file's lines they are, for the comment being written on them. The shell's alone.
     DiffCommentQuote {
@@ -5393,6 +5402,8 @@ impl Action {
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
+            | Action::PrsRefresh { .. }
+            | Action::PrsRefreshed { .. }
             | Action::DiffCommentQuote { .. }
             | Action::DiffCommentsAnchored { .. }
             | Action::SetPrThreads { .. }
@@ -5726,6 +5737,8 @@ impl Action {
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
+            | Action::PrsRefresh { .. }
+            | Action::PrsRefreshed { .. }
             | Action::ProjectOpen { .. }
             | Action::IdeaOpen { .. } | Action::ProjectLink { .. }
             | Action::ProjectAdd { .. }
@@ -6783,6 +6796,10 @@ pub enum Effect {
         root: String,
         stack: stack_fetch::Stack,
         keep: Option<Vec<String>>,
+    },
+    /// Read `repo`'s open pull requests now, however lately they were: `Action::PrsRefreshed`.
+    PrsRefresh {
+        repo: String,
     },
     /// Post `submission` to GitHub as one review under the user's account: `Action::ReviewPosted`.
     /// `left`: ours GitHub may hold from before, settled first.
@@ -8512,6 +8529,9 @@ pub struct Model {
     pub(crate) stacks_held: std::collections::BTreeMap<String, stack_fetch::Held>,
     #[serde(skip)]
     pub(crate) stacks_fetching: std::collections::BTreeSet<String>,
+    /// The repositories the user's ↻ is reading again.
+    #[serde(skip)]
+    pub(crate) prs_refreshing: std::collections::BTreeSet<String>,
     /// The changed files the user ticked, in review lists and the Changes section.
     #[serde(skip)]
     pub done: std::collections::BTreeSet<crate::changes::Done>,
@@ -9007,6 +9027,7 @@ impl Default for Model {
             picks: Default::default(),
             stacks_held: Default::default(),
             stacks_fetching: Default::default(),
+            prs_refreshing: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
@@ -9930,6 +9951,8 @@ impl Model {
             }
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
             Action::StackFetch { .. } if origin != Origin::User => Some(stack_fetch::USERS_ALONE),
+            Action::PrsRefresh { .. } if origin != Origin::User => Some(stack_fetch::REFRESH_USERS),
+            Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
             Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
             }
@@ -13556,6 +13579,8 @@ impl Model {
                 self.stack_seen(root, stack, missing, refs, behind, effects)
             }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
+            Action::PrsRefresh { root } => self.prs_refresh(&root, effects),
+            Action::PrsRefreshed { repo, why } => self.prs_refreshed(&repo, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
                 self.comment_quote(pane, rows, quote, lines, on)
             }
@@ -20505,6 +20530,8 @@ mod tests {
         Action::StackFetch { .. },
         Action::StackSeen { .. },
         Action::StackFetched { .. },
+        Action::PrsRefresh { .. },
+        Action::PrsRefreshed { .. },
         Action::DiffCommentQuote { .. },
         Action::DiffCommentsAnchored { .. },
         Action::SetPrThreads { .. },
@@ -21330,6 +21357,8 @@ mod tests {
                 behind: Vec::new(),
             },
             Action::StackFetched { root: text(), why: None },
+            Action::PrsRefresh { root: text() },
+            Action::PrsRefreshed { repo: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
             Action::DiffCommentsAnchored { pane: 1, moved: Vec::new() },
             Action::SetPrThreads {
@@ -23110,6 +23139,8 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::PrsRefresh { .. } => Some(stack_fetch::REFRESH_USERS),
+                    Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
@@ -34856,6 +34887,8 @@ mod tests {
                     }
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
+                    Action::PrsRefresh { .. } => Some(stack_fetch::REFRESH_USERS),
+                    Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
