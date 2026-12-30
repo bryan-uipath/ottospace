@@ -276,6 +276,7 @@ fn station(id: &str, value: Value) -> Result<Station, String> {
         }
     };
     let output = output.map(|output| fields(&output)).transpose()?.unwrap_or_default();
+    let prompt = prompt.map(|prompt| prompt.trim_end().to_string());
     Ok(Station { id: id.into(), kind, to, prompt, output, lines: None })
 }
 
@@ -535,7 +536,7 @@ stations:
         let app = parse(&APP.replacen("    agent: fixer\n", EXPERT, 1), None, &known());
         assert_eq!(app.problems, [""; 0]);
         let fix = &app.stations[2];
-        let told = "# Look at every screen\n* **Spacing**: `[a]` and {b}, *not* &c\n\n## Then\n";
+        let told = "# Look at every screen\n* **Spacing**: `[a]` and {b}, *not* &c\n\n## Then";
         assert_eq!((fix.prompt.as_deref(), fix.lines), (Some(told), Some([17, 38])));
         assert_eq!(fix.output, ["findings", "note"]);
         let Kind::Agent(agent) = &fix.kind else { panic!("{fix:?}") };
