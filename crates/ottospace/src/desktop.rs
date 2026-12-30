@@ -60,6 +60,14 @@ fn shown(moves: &[desktop::Move]) -> bool {
     moves.iter().all(|m| windows.iter().any(|w| w.id == m.window && desktop::near(w.frame, m.frame)))
 }
 
+/// Window `id`, at `frame`, for the user's audit: never brings up macOS's Screen Recording prompt.
+fn audit_shot(id: u32, frame: Frame, real: bool) -> crate::audit::Shot {
+    if real && !ottospace_mac::capture::allowed() {
+        return Err("Taloplex has no Screen Recording".to_string());
+    }
+    crate::agent_mode::window_png(id, frame, real)
+}
+
 /// Where window `id` is in `listed` (front to back), and what is over it.
 fn seen_in(listed: &[(u32, Frame)], id: u32) -> Option<desktop::Seen> {
     let at = listed.iter().position(|(of, _)| *of == id)?;
@@ -306,9 +314,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (at, caller) = (crate::now_ms(), self.caller(pass.as_ref()));
-        let may = pick
-            .check()
-            .and_then(|()| self.model.window_turn(caller, (id, AppUse::Read), self.seen(id, false, Some(window)).as_ref(), at));
+        let may = pick.check().and_then(|()| {
+            self.model.window_turn(caller, (id, AppUse::Read), self.seen(id, false, Some(window)).as_ref(), at)
+        });
         let task = match may {
             Ok(task) => task,
             Err(why) => {
@@ -326,14 +334,10 @@ impl Workspace {
         let only = movable(self.host_only);
         let (pick, (depth, nodes)) = picked(pick, limits);
         let real = listed.is_some_and(|(pid, _)| only.is_some_and(|only| only.is_none_or(|only| only == pid)));
-        // The window about as it was read, for the user's audit alone: the agent does not wait for it, and a
-        // read never brings up macOS's Screen Recording prompt.
+        // The window about as it was read, for the user's audit alone: the agent does not wait for it.
         let picture = cx.background_executor().spawn(async move {
             let (_, frame) = listed.ok_or(desktop::NO_WINDOW)?;
-            if real && !ottospace_mac::capture::allowed() {
-                return Err("Taloplex has no Screen Recording".to_string());
-            }
-            crate::agent_mode::window_png(id, frame, real)
+            audit_shot(id, frame, real)
         });
         let read = cx.background_executor().spawn(async move {
             let (pid, frame) = listed.ok_or(desktop::NO_WINDOW)?;
@@ -385,8 +389,7 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> u64 {
-        let at = crate::now_ms().max(self.looks.window_used + 1);
-        self.looks.window_used = at;
+        let at = self.looks.window_at();
         // A refusal is in the user's audit from here; what is served, from where its picture is.
         if let UseStep::Refused(why) = &step {
             let name = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| w.name.clone());
@@ -401,7 +404,8 @@ impl Workspace {
     /// `window_press` (`value` none) and `window_set`: a control of the task's last `window_read` of desktop
     /// window `id`, found again and checked off this thread, then pressed or its value set, if the
     /// core lets it (`Model::window_act_may`) as it is asked and, by what is on screen, right before. One act a
-    /// window at a time; no focus, no key, nothing raised.
+    /// window at a time; no focus, no key, nothing raised. The user's audit has the window right before and after it,
+    /// which the reply waits for: the agent's next act is not in this one's picture.
     pub(crate) fn serve_window_act(
         &mut self,
         id: u32,
@@ -446,6 +450,7 @@ impl Workspace {
         let (at, typed) = (target.at, value.clone());
         let (usable, displays) = (self.usable_displays(), self.model.display_areas());
         let (skip, _) = self.desktop_skip_titled();
+        let step = self.audit_act(task, (id, what), &target, value.clone());
         let acted = cx.background_executor().spawn(async move {
             let act = value.as_deref().map_or(ax_press::Act::Press, ax_press::Act::Set);
             // Finding the control took a moment: the screen is asked again, last.
@@ -458,7 +463,13 @@ impl Workspace {
                 };
                 seen_on_screen(id, None, &usable, true).is_some_and(shows) && gate.load(Ordering::SeqCst)
             };
-            ax_press::act(pid, id, &target.path, (target.role.as_str(), at), act, still)
+            // Its size may have changed since the list was read.
+            let shot = || {
+                let now = ottospace_mac::on_screen::windows().into_iter().find(|w| w.id == id);
+                audit_shot(id, now.ok_or(desktop::NO_WINDOW)?.frame, true)
+            };
+            let press = || ax_press::act(pid, id, &target.path, (target.role.as_str(), at), act, still);
+            crate::audit::around(step, shot, press, || !gate.load(Ordering::SeqCst))
         });
         cx.spawn_in(window, async move |this, cx| {
             let failed = acted.await.err().map(str::to_string);

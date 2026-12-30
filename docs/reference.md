@@ -954,8 +954,9 @@ Design: [capture.md](ai/capture.md).
 ## Audit
 
 With the `desktop_apps` flag, Taloplex keeps what a task's agent did in the desktop's windows, for you to go
-over: each `window_read` and `window_look`, when, in which app, why if refused, and a picture of the window
-as it was (none of a refused one, or without Screen Recording).
+over: each `window_read`, `window_look`, `window_press` and `window_set`, when, in which app, why if refused, and a
+picture of the window as it was (none of a refused one, or without Screen Recording). A press or a field filled has
+one right before it (`before`) and one right after (`picture`), the control and where it was, and the text put there.
 
 - **Where**: `~/.ottospace/audit/<task>-<its start>/`: `steps.jsonl`, a step a line (its picture may come in a second line of the
   same `at`), and the pictures, readable by your

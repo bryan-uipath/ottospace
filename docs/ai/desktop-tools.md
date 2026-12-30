@@ -428,9 +428,11 @@ come first.
    first answer after a long time in the background took over a second: a first read may find no window.
    Asked for its fuller tree (`AXManualAccessibility`, `AXEnhancedUserInterface`) it refuses both, and the
    tree stays as it was: `window_look` is the way to see its designer.
-   **Audit (owner, 2026-12-30).** Every read and look is kept with its picture for the user to go over
+   **Audit (owner, 2026-12-30).** Every read, look and act is kept with its picture for the user to go over
    (`ottospace-core::audit`, the shell's `audit.rs`): 7 days, gone sooner with the task; one picture while the
-   window does not change. Next: a picture before and after each act (stage 3), and a view that steps through them.
+   window does not change. An act has two, right before and 0.4 s after it; its step is on disk before it is done, and
+   its reply waits for the second, so the agent's next act is not in it. Next: acts behind the Curtain, only with
+   the first picture kept (owner, 2026-12-30), and a view that steps through them.
 
 2. **Point**: `window_read` (built) and `window_point` at See, drawn with comment-anywhere's overlay
    (click-through, Esc clears, gone when the window moves or closes).

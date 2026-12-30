@@ -2917,6 +2917,17 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let inside = |at: usize| tip[at].as_f64().is_some_and(|v| v >= target[at] && v <= target[at] + target[at + 2]);
     assert!(inside(0) && inside(1) && ghost["number"] == "T1", "{ghost}");
     wait_for("the canary's checkbox on", || canary.call(json!({"cmd": "state"}))["pressed"].as_bool().filter(|on| *on));
+    // The user's audit has that press between two pictures of the window, which it changed.
+    let audit = std::fs::read_dir(home.join("audit")).expect("the audits").flatten().next().expect("the task's").path();
+    let steps = std::fs::read_to_string(audit.join("steps.jsonl")).expect("its steps");
+    let mut steps = steps.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
+    let step = steps.find(|s| s["what"] == "press" && s["picture"].is_string()).expect("the press, pictured");
+    assert_eq!(step["control"]["name"], "Canary press", "{step}");
+    let shot = |which: &str| {
+        let name = step[which].as_str().unwrap_or_else(|| panic!("no {which}: {step}"));
+        image::open(audit.join(name)).expect("its picture").to_rgba8()
+    };
+    assert!(shot("before") != shot("picture"), "{step}");
     // Its own panel over the window does not count as covering it: pressed again, off.
     let again = press();
     assert_eq!(again["done"], "press", "{again}");

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::ax::Frame;
 use crate::model::Model;
 use crate::tasks::TaskId;
 
@@ -15,8 +16,8 @@ pub const KEEP_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const MOST_STEPS: usize = 5_000;
 pub const MOST_PICTURES: usize = 1_000;
 
-/// One read or look, as it ended.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// One read, look, press or field filled, as it ended.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Step {
     /// ms since 1970; no two of a run share one. A later line with the same time is the same step, pictured.
     pub at: u64,
@@ -27,12 +28,34 @@ pub struct Step {
     pub what: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// What an act was on, and the text it put there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<Control>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed: Option<String>,
+    /// An act's window right before it, as `picture`; then `picture` is it right after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// Why an act has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_before: Option<String>,
     /// Its picture's file, named by what it shows: a window that did not change has the one before's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
     /// Why a served step has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_picture: Option<String>,
+}
+
+/// The control an act was on: outlined on its pictures by who shows them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Control {
+    pub role: String,
+    /// What the app calls it, on one line.
+    pub name: String,
+    /// Where it was in its window, in points, and the window's size.
+    pub at: Frame,
+    pub of: [f64; 2],
 }
 
 /// `lines`, as written, without those let go at `now`: each step once, oldest first. Past the most, refusals go
@@ -56,11 +79,13 @@ pub fn kept(lines: Vec<Step>, now: u64) -> Vec<Step> {
     let mut steps: Vec<Step> = steps.into_values().collect();
     let mut pictures = BTreeSet::new();
     for step in steps.iter_mut().rev() {
-        let Some(picture) = &step.picture else { continue };
-        if pictures.contains(picture) || pictures.len() < MOST_PICTURES {
-            pictures.insert(picture.clone());
-        } else {
-            (step.picture, step.no_picture) = (None, Some("let go: the task has too many".into()));
+        for (picture, none) in [(&mut step.picture, &mut step.no_picture), (&mut step.before, &mut step.no_before)] {
+            let Some(name) = picture.as_ref() else { continue };
+            if pictures.contains(name) || pictures.len() < MOST_PICTURES {
+                pictures.insert(name.clone());
+            } else {
+                (*picture, *none) = (None, Some("let go: the task has too many".into()));
+            }
         }
     }
     steps
@@ -88,7 +113,7 @@ mod tests {
 
     fn step(at: u64, picture: &str) -> Step {
         let picture = Some(picture.to_string());
-        Step { at, window: 1, app: "Notes".into(), what: "read".into(), refused: None, picture, no_picture: None }
+        Step { at, window: 1, app: "Notes".into(), what: "read".into(), picture, ..Step::default() }
     }
 
     fn refused(at: u64) -> Step {
@@ -109,6 +134,21 @@ mod tests {
         let bare = Step { picture: None, ..step(5, "") };
         assert_eq!(kept(vec![bare.clone(), step(5, "a"), step(3, "b")], 9), [step(3, "b"), step(5, "a")]);
         assert_eq!(kept(vec![step(5, "a"), bare], 9), [step(5, "a")]);
+    }
+
+    /// An act is written before it is done; its line after it is the one kept, pictured or not.
+    #[test]
+    fn an_act_keeps_its_picture_before_and_what_came_of_it() {
+        let act = Step { before: Some("a".into()), ..step(5, "b") };
+        let begun = Step { picture: None, no_picture: Some("not yet".into()), ..act.clone() };
+        assert_eq!(kept(vec![begun.clone(), act.clone()], 9), [act]);
+        let gone = Step { no_picture: Some("the window is gone".into()), ..begun.clone() };
+        assert_eq!(kept(vec![begun, gone.clone()], 9), [gone]);
+        // Two pictures a step: both count, the after kept first.
+        let many = (0..MOST_PICTURES as u64).map(|n| Step { before: Some(format!("{n}-")), ..step(n, &n.to_string()) });
+        let left = kept(many.collect(), 10);
+        let pictures = left.iter().flat_map(|s| [&s.before, &s.picture]).flatten().count();
+        assert_eq!((pictures, left[0].no_before.is_some()), (MOST_PICTURES, true));
     }
 
     #[test]

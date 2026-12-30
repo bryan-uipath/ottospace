@@ -221,11 +221,28 @@ impl Default for Looks {
         let (folders, refs, acting) = (HashMap::new(), HashMap::new(), HashMap::new());
         let (window_refs, window_acting) = (HashMap::new(), HashMap::new());
         let (line, next_ticket) = (Vec::new(), 0);
-        Self { folders, robot: None, refs, next_ref: 1, acting, window_refs, window_acting, line, next_ticket, window_used: 0 }
+        Self {
+            folders,
+            robot: None,
+            refs,
+            next_ref: 1,
+            acting,
+            window_refs,
+            window_acting,
+            line,
+            next_ticket,
+            window_used: 0,
+        }
     }
 }
 
 impl Looks {
+    /// The time a use of a desktop window has: now, and no other's.
+    pub(crate) fn window_at(&mut self) -> u64 {
+        self.window_used = now_ms().max(self.window_used + 1);
+        self.window_used
+    }
+
     /// Each control of window `id` (of `pid`) that `task` may act on gets a new `ref`, kept as its last read.
     pub(crate) fn window_read(&mut self, id: u32, task: TaskId, pid: i32, frame: Frame, tree: &mut Tree) {
         let refs = agent_mode::app_refs(&mut tree.root, frame, self.next_ref);

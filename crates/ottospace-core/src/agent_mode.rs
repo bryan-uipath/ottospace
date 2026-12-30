@@ -529,6 +529,8 @@ pub struct AppTarget {
     /// Child indices from the window, as the reader counted them.
     pub path: Vec<usize>,
     pub role: String,
+    /// What the app calls it, on one line: its title, else its description.
+    pub name: String,
     /// Its frame in its window, as read.
     pub at: crate::ax::Frame,
     /// A text field whose value is set (`app_set`); else a control pressed (`app_press`).
@@ -564,7 +566,9 @@ pub fn app_refs(root: &mut crate::ax::Node, window: crate::ax::Frame, first: u64
             let reference = first + out.len() as u64;
             node.reference = Some(reference);
             let at = crate::ax::Frame { x: f.x - window.x, y: f.y - window.y, ..f };
-            out.push(AppTarget { reference, path: path.clone(), role: node.role.clone(), at, field });
+            let name = [&node.title, &node.description].into_iter().flatten().map(|s| crate::capture::plain(s, 60));
+            let name = name.into_iter().find(|name| !name.is_empty()).unwrap_or_default();
+            out.push(AppTarget { reference, path: path.clone(), role: node.role.clone(), name, at, field });
         }
         for (i, child) in node.children.iter_mut().enumerate() {
             path.push(i);
