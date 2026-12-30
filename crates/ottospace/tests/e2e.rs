@@ -17567,8 +17567,13 @@ fn a_btw_question_for_a_brief_fills_the_new_task_box() {
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     otto.wait_for("the turn running", |o| (!chat(o)["transcript"]["turn"].is_null()).then_some(()));
-    // The header's `P3 ▾`: P1 picked there is the task's.
-    otto.user_click(at(otto.control("talk:talk-priority"), 0.5, 0.5));
+    // The header's `P3 ▾`: P1 picked there is the task's. Once Stop is drawn: it moves the button.
+    otto.wait_for("Stop drawn", |o| o.control_opt("talk:chat-stop"));
+    otto.wait_for("the priority menu", |o| {
+        o.user_click(at(o.control("talk:talk-priority"), 0.5, 0.5));
+        std::thread::sleep(Duration::from_millis(200));
+        (o.drawn()["row_menu"]["items"][0]["label"] == "P1 · urgent").then_some(())
+    });
     otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
     otto.wait_for("P1", |o| {
         let state = o.call(json!({"cmd": "state"}));

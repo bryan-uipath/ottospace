@@ -64,7 +64,7 @@ impl Workspace {
         Some(above.child(body.child(done).child(line).child(undo)).into_any_element())
     }
 
-    /// Snooze, or Cancel, then ✓ Done, at the header's right, as the core says for its agent now.
+    /// Its priority, Snooze, or Cancel, then ✓ Done, at the header's right, as the core says for its agent now.
     pub(crate) fn finish_buttons(&self, subject: &Subject, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         let (Some(buttons), Some(id)) = (self.model.finish(subject), subject.task()) else { return Vec::new() };
         let mut out = Vec::new();

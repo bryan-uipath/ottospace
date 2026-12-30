@@ -652,8 +652,8 @@ impl Model {
                     .chain(matches!(of, MenuOf::Task(_)).then(|| self.stage_talk(*id)).flatten())
                     .collect();
             }
-            MenuOf::HeadPriority(id) if let Some(task) = self.tasks.get(*id) => {
-                return priority_items(task.priority).collect();
+            MenuOf::HeadPriority(id) => {
+                return self.tasks.get(*id).into_iter().flat_map(|task| priority_items(task.priority)).collect();
             }
             // None first, then each.
             MenuOf::TaskProject(_) | MenuOf::HeadProject(_) => {
@@ -663,7 +663,7 @@ impl Model {
                 return (0..=u16::MAX).zip(rows).map(|(at, key)| Item::Project(at, key)).collect();
             }
             MenuOf::Row(ListRow::Agent(_)) => return (0..crate::tasks::COLOURS).map(Item::AgentColour).collect(),
-            MenuOf::Row(_) | MenuOf::Task(_) | MenuOf::HeadPriority(_) => &[],
+            MenuOf::Row(_) | MenuOf::Task(_) => &[],
             // On the top row: Rename.
             MenuOf::Space(_) => &[Item::Rename],
             MenuOf::Tab(_) => &[Item::Rename, Item::Close],

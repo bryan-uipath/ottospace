@@ -1,0 +1,16 @@
+# The native header (Terminal view) in a narrow pane: `P3 ▾` and the rest wrap, ✓ Done never cut.
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"cmd":"split","kind":"empty"}
+{"cmd":"task_new","line":"plan the week >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"until":"drawer.native.chats.1.replies","len":1}
+{"settle":500}
+{"click":"talk:view-terminal"}
+{"settle":1500}
+{"shot":"wide"}
+{"cmd":"split","axis":"right"}
+{"cmd":"split","axis":"right"}
+{"settle":500}
+{"shot":"narrow"}
