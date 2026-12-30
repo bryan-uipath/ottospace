@@ -1,4 +1,4 @@
-# Run slower: a P1 task slowed by the user from its row's menu, the Mac not busy; a P4 slowed
+# Run slower: a P2 task slowed by the user from its row's menu, the Mac not busy; a P4 slowed
 # with no pick.
 {"env":{"OTTOSPACE_FEATURES":"full_speed","OTTOSPACE_SYSTEM_USAGE":"{\"cpu\":41,\"gpu\":8,\"memory\":61}"}}
 {"cmd":"task_add","title":"Fix the retry loop","priority":1,"state":"running"}
@@ -11,7 +11,7 @@
 {"section":"tasks"}
 {"until":"status_bar.call","exists":true}
 {"shot":"p4"}
-{"click":"task:1","button":"right"}
+{"click":"task:2","button":"right"}
 {"until":"row_menu.items","exists":true}
 {"shot":"menu"}
 {"click":"row-menu:6"}
