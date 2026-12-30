@@ -4387,6 +4387,7 @@ const MAKERS: &[Make] = &[
                 resumed: g.time(),
                 seen: Default::default(),
                 board: Vec::new(),
+                board_next: g.rng.below(9) as u64,
             },
         }
     },
@@ -13113,6 +13114,21 @@ fn random_actions_keep_the_model_sound_for_long() {
 
 // Regressions: failures the run above found, shrunk as `sequence` printed them, then tidied by
 // hand (a helper for a long action, `.into()` for the user's). Each says what was wrong.
+
+/// A call read back whose members get no worktree is over in the step that finds nothing to answer
+/// it, not at whatever comes next (seed 869).
+#[test]
+fn a_call_nothing_answers_is_over_in_its_own_step() {
+    let tasks = r#"[{"board":{"members":[{"effort":"--x","name":"claude","seat":"working","task":1}],"phase":"filed",
+        "shared":true},"id":51,"loads":true,"state":"needs_you","title":"deploy"}]"#;
+    replay(&[
+        restore_tasks(tasks, 0).sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::QueueEdit { id: 5 }.sent_by(Origin::System),
+    ])
+    .unwrap();
+}
 
 /// An idea not written waits in a task: the user's Send there keeps it.
 #[test]
