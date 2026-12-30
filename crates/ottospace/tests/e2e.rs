@@ -43189,14 +43189,11 @@ fn a_new_task_with_no_room_here_starts_on_the_machine_its_box_offers() {
     // ⌘↵, or a click on Start now, starts it here over the limit; the one in line stays there.
     for (n, click) in [(5, false), (6, true)] {
         otto.user_key("cmd-n");
-        otto.user_key("a t space o n c e space > a p p space");
+        // In its checkout, as the first.
+        otto.user_key("a t space o n c e space > a p p space cmd-alt-n");
         otto.wait_for("no room", |o| says(o).contains("⌘↵ start now").then_some(()));
         if click {
-            let button = otto.wait_for("its button", |o| {
-                let at = o.call(json!({"cmd": "state"}))["compose_rects"]["compose-now"].clone();
-                at.is_array().then_some(at)
-            });
-            otto.user_click(at(rect(&button), 0.5, 0.5));
+            otto.user_click(at(otto.box_control("compose-now"), 0.5, 0.5));
         } else {
             otto.user_key("cmd-enter");
         }
