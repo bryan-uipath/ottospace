@@ -347,8 +347,9 @@ impl Workspace {
 
     /// Opens (or shuts) the menu of `pane`, default the focused one. `keys`: by a key or a label.
     pub(crate) fn agent_open(&mut self, pane: Option<PaneId>, keys: bool, window: &Window, cx: &mut Context<Self>) {
+        // Read first: from a moved pane's window the menu is still to open.
+        let robot = pane.or(self.model.focused).and_then(|pane| self.controls.bounds(&robot_control(pane)));
         self.agent_send(Action::AgentMenu { pane, keys }, window, cx);
-        let robot = self.model.agent.menu.and_then(|menu| self.controls.bounds(&robot_control(menu.pane)));
         self.looks.robot = robot.map(rect);
     }
 
@@ -571,7 +572,7 @@ impl Workspace {
     /// How `pane`'s page is seen now, as its browser is told.
     pub(crate) fn web_seen(&self, pane: PaneId) -> crate::web::Seen {
         crate::web::Seen {
-            shown: self.model.drawn_panes().contains(&pane),
+            shown: self.model.seen(pane),
             drawn: self.model.web_drawn(pane),
             live: self.model.web_paints(pane),
         }

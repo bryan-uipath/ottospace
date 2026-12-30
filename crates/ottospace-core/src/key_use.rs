@@ -61,6 +61,8 @@ pub enum Binding {
     ShowChanges,
     /// ⌃⌘C, the code view (`side_rail`).
     ShowCode,
+    /// ⌃⌘O, a pane to the second display and back (`side_rail`).
+    MovePane,
     DialToggle,
     NextChat,
     HideSpace,
@@ -120,6 +122,7 @@ pub const ALL: &[Binding] = &[
     Binding::SidebarToggle,
     Binding::ShowChanges,
     Binding::ShowCode,
+    Binding::MovePane,
     Binding::DialToggle,
     Binding::NextChat,
     Binding::HideSpace,
@@ -177,6 +180,7 @@ impl Binding {
             Binding::SidebarToggle => &[C::SidebarToggle],
             Binding::ShowChanges => &[C::ShowChanges],
             Binding::ShowCode => &[C::ShowCode],
+            Binding::MovePane => &[C::MovePane],
             Binding::DialToggle => &[C::DialToggle],
             Binding::NextChat => &[C::NextChat, C::PrevChat],
             Binding::HideSpace => &[C::HideSpace],
@@ -231,7 +235,8 @@ impl Binding {
             | B::MoveToTab
             | B::SidebarToggle
             | B::ShowChanges
-            | B::ShowCode => Group::Panes,
+            | B::ShowCode
+            | B::MovePane => Group::Panes,
             B::NextChat
             | B::HideSpace
             | B::GoBack
@@ -302,6 +307,7 @@ impl Binding {
             B::SidebarToggle => "Collapse / open sidebar",
             B::ShowChanges => "Open / close the Changes section",
             B::ShowCode => "The city and its changes, over the panes / back",
+            B::MovePane => "This pane to the second display / back",
             B::DialToggle => "Open / close agent dial",
             B::NextChat => "Next / previous in the drawer's rail",
             B::HideSpace => "Hide tab group",
@@ -781,6 +787,7 @@ mod tests {
                 "sidebar_toggle",
                 "show_changes",
                 "show_code",
+                "move_pane",
                 "split_down 0.2",
                 "close_pane 0.4",
                 "Drag a header",

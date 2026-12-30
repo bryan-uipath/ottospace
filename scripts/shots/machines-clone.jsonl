@@ -12,15 +12,20 @@
 {"settle": 1500}
 {"click": "host-list:0"}
 {"until": "machines.hosts.providers.0.list", "len": 4}
+{"click": "machine:0"}
+{"settle": 300}
+{"hover": "host-clone:0"}
 {"click": "host-clone:0"}
 {"settle": 600}
 {"cmd": "key", "keys": "o c t o / w e b enter", "as": "user"}
 {"settle": 600}
 {"shot": "picked"}
+{"hover": "host-clone:0"}
 {"click": "host-clone:0"}
 {"settle": 300}
 {"cmd": "key", "keys": "o c t o / a p p enter", "as": "user"}
 {"settle": 300}
+{"hover": "host-clone:0"}
 {"click": "host-clone:0"}
 {"settle": 300}
 {"cmd": "key", "keys": "o c t o / a p i enter", "as": "user"}

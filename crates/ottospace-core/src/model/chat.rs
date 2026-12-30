@@ -2827,6 +2827,9 @@ impl Model {
     /// The new-task box's agent, as its line has it now, takes images: it is drawn natively and
     /// its runner takes them. Asked at the paste, and again when the box files.
     pub(super) fn box_takes_images(&self) -> bool {
+        if self.compose_applet.is_some() {
+            return false;
+        }
         let agent = self.compose_plan().map(|plan| plan.agent).unwrap_or_default();
         self.agent(&agent).runner.is_some_and(|runner| {
             let structured = &runner.spec().structured;

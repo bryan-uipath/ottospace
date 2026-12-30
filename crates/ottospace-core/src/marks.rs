@@ -267,8 +267,8 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
-    /// What a new app should do is being typed in the Apps section (`applets`). The user's alone; its words
-    /// are never in the state.
+    /// A new app's name is being typed, over its box (`Model::compose_applet`). The user's alone; its words are never
+    /// in the state.
     Applet {
         #[serde(skip)]
         text: crate::edit::Field,
@@ -1633,7 +1633,7 @@ impl Model {
                 self.comments_anchor_all(effects);
             }
             Some(MarkInput::Design { .. }) => self.design_submit(effects),
-            Some(MarkInput::Applet { .. }) => self.applet_submit(effects),
+            Some(MarkInput::Applet { .. }) => self.applet_named(),
             _ => {}
         }
     }

@@ -939,7 +939,7 @@ impl Workspace {
                         crate::event_log::event(name, fields);
                         continue;
                     }
-                    Said::Unknown { ref kind } if !ottospace_agents::is_quiet(kind) => log_unknown(&task, kind),
+                    Said::Unknown { ref kind } => log_unknown(&task, kind),
                     _ => {}
                 }
                 let mut kept = false;
@@ -1365,12 +1365,14 @@ impl Workspace {
     }
 
     /// A dot before the first message for what ottospace added to the agent's run beside the
-    /// user's words (`agents::Added`); a click lists it. Nothing of the list is built while shut.
+    /// user's words (`agents::Added`); a click lists it, at most `room` points tall. Nothing of the list is
+    /// built while shut.
     pub(crate) fn context_dot(
         &self,
         subject: &Subject,
         key: &str,
         added: &agents::Added,
+        room: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.drawer.looks.get(subject).is_some_and(|look| look.context);
@@ -1419,10 +1421,19 @@ impl Workspace {
             let routine = added
                 .authoring
                 .then(|| crate::ui::dialog::row("Routine", small("how to write one, in its instructions".into())));
-            let rows = div().flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
-            rows.children(brief).children(skills).children(folder).children(routine)
+            // Past its room it scrolls: it never covers the message box.
+            let rows = div().id("chat-context-rows").max_h(px(room.clamp(0., 240.))).overflow_y_scroll();
+            let rows = rows.flex().flex_col().gap_1().pl_3().child(sent).children(guidance).children(tools);
+            let rows = rows.children(brief).children(skills).children(folder).children(routine);
+            let id = format!("chat-context-list:{key}");
+            // Marked only in a test run: a mark is a sneak target, and the list does nothing.
+            let test_run = std::env::var_os("OTTOSPACE_E2E").is_some();
+            let list = div().relative().child(self.bars.area(&id, rows, theme::BACKGROUND));
+            list.when(test_run, |d| d.child(self.controls.mark(id)))
         });
-        div().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
+        // The dot as wide as its words: the strip beside it opens nothing.
+        let dot = div().flex().child(dot);
+        div().w_full().min_w_0().flex().flex_col().gap_1().child(dot).children(list).into_any_element()
     }
 
     pub(crate) fn toggle_row(&mut self, subject: &Subject, id: u64, cx: &mut Context<Self>) {
@@ -1443,6 +1454,10 @@ impl Workspace {
         }
         // A kept Terminal-view one's: the transcript its page draws (`kept_transcript`).
         let Some(transcript) = self.model.kept_transcript(subject) else { return };
+        // What the runner did: no item's, a row by itself.
+        if transcript.did().iter().any(|did| did.id == id) {
+            return self.toggle_row(subject, id, cx);
+        }
         let all = ottospace_core::transcript::drawn(transcript.items().collect());
         let look = self.drawer.looks.entry(subject.clone()).or_default();
         let groups = ottospace_core::transcript::groups(&all, |id| look.opened(id));
@@ -1503,8 +1518,11 @@ impl Workspace {
             });
             let watching = watching(cx);
             let drilled = chat.drilled().is_some() || self.chat_page_heads(subject);
-            let context =
-                chat.added.as_ref().filter(|_| !drilled).map(|added| self.context_dot(subject, &key, added, cx));
+            let context = chat
+                .added
+                .as_ref()
+                .filter(|_| !drilled)
+                .map(|added| self.context_dot(subject, &key, added, f32::MAX, cx));
             return div()
                 .relative()
                 .flex_1()
@@ -2565,7 +2583,9 @@ pub(crate) fn event_of(said: Said, details: bool) -> Option<Event> {
         Said::Exited { code, signal, .. } => Event::Exited { code, signal, details },
         // A hook of the user's that starts: the dial's Hooks station. Its other lines are quiet.
         Said::Unknown { kind } if kind == "system.hook_started" => Event::Hook,
-        Said::Unknown { kind } if ottospace_agents::is_quiet(&kind) => return None,
+        Said::Unknown { kind } if ottospace_agents::is_quiet(&kind) => {
+            return ottospace_agents::activity(&kind).map(|what| Event::Did { what: what.into() });
+        }
         Said::Unknown { kind } => Event::Unknown { kind },
         Said::Started { .. } | Said::Permission { .. } | Said::PermissionClosed { .. } | Said::Race(_) => return None,
     })
@@ -2585,15 +2605,21 @@ fn race_fields(subject: &Subject, race: Race) -> (&'static str, serde_json::Valu
     (name, whose)
 }
 
-/// Logs a line no rule reads, for the owner to teach the app its kind: by its kind alone, at that
+/// Logs a line that is no row of its own (`quiet_output`), or that no rule reads (`unknown_output`),
+/// for the owner to teach the app its kind: by its kind alone, at that
 /// kind's 1st, 2nd, 4th, 8th.. time, so one that comes every 30 s does not fill the log.
 fn log_unknown(subject: &Subject, kind: &str) {
     static SEEN: Mutex<BTreeMap<String, u64>> = Mutex::new(BTreeMap::new());
     let n = crate::event_log::nth(&mut SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()), kind);
     if let Some(n) = n {
         let mut fields = ottospace_core::drafts::whom(subject);
-        (fields["level"], fields["kind"], fields["n"]) = ("WARN".into(), kind.into(), n.into());
-        crate::event_log::event("unknown_output", fields);
+        (fields["kind"], fields["n"]) = (kind.into(), n.into());
+        // One known and quiet is no warning.
+        let quiet = ottospace_agents::is_quiet(kind);
+        if !quiet {
+            fields["level"] = "WARN".into();
+        }
+        crate::event_log::event(if quiet { "quiet_output" } else { "unknown_output" }, fields);
     }
 }
 

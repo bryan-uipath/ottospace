@@ -354,6 +354,25 @@ pub(crate) fn fold_mark(open: bool) -> Svg {
     svg().path(if open { "icons/fold-open.svg" } else { "icons/fold-closed.svg" }).flex_none().size(px(8.))
 }
 
+/// How far each level of a nested list is set in: about a chevron and its gap.
+pub(crate) const NEST: f32 = 14.;
+
+/// A tree row's left padding `depth` levels down.
+pub(crate) fn indent(depth: usize) -> f32 {
+    theme::SPACE_2 + NEST * depth as f32
+}
+
+/// A row `depth` levels down in a nested list (0: not set in). Its fill still spans the list. A leaf takes its
+/// heading's depth: its mark is under the chevron. e.g. a machine's Repos (1), `app` (2), a worktree of it (2).
+pub(crate) fn nested(row: Stateful<Div>, depth: usize) -> Stateful<Div> {
+    row.pl(px(indent(depth)))
+}
+
+/// A row's chevron in its column, so names line up.
+pub(crate) fn fold_cell(open: bool) -> Div {
+    div().flex_none().w(px(10.)).child(fold_mark(open).text_color(rgb(theme::MUTED)))
+}
+
 /// A group's heading in a list: a chevron (`open`: ▾), its name and how many it holds (none: not known), a `mark`
 /// after it if any (a folded repository's dot), then room for its actions. A dim row's hover and
 /// selection, a row's height; a click anywhere folds it.
@@ -373,7 +392,7 @@ pub(crate) fn section_heading(
         .flex()
         .items_center()
         .gap(px(theme::SPACE_1_5))
-        .child(div().flex_none().w(px(10.)).child(fold_mark(open).text_color(rgb(theme::MUTED))))
+        .child(fold_cell(open))
         .child(cut_text(name).flex_shrink().text_size(px(theme::TEXT_XS)))
         .children(count.into().map(|count| muted(div()).child(format!("· {count}"))))
         .children(mark)

@@ -401,7 +401,7 @@ impl Workspace {
                             .id(ElementId::Name(control.clone().into()))
                             .relative()
                             .h(px(ROW))
-                            .pl(px(indent(row.depth)))
+                            .pl(px(crate::ui::indent(row.depth)))
                             .pr_2()
                             .flex()
                             .items_center()
@@ -508,11 +508,6 @@ pub(crate) fn icon(name: &str, dir: bool, open: bool, link: bool) -> &'static st
             ottospace_core::viewer::Shows::Text => "icons/codicons/file.svg",
         },
     }
-}
-
-/// A tree row's left padding at `depth`: one step a level. Also the Changes section's.
-pub(crate) fn indent(depth: usize) -> f32 {
-    8. + 14. * depth as f32
 }
 
 /// A row's Codicon drawn, muted. Also the Changes section's.

@@ -106,6 +106,7 @@ commands! {
     ReviewChanges: "Review Changes", Panes, "This checkout's changes from its base branch, file by file";
     ShowChanges: "Show Changes", View, "Show or hide the sidebar's list of this checkout's changed files";
     ShowCode: "Show Code", View, "This checkout's city and changes, over the panes or on display two";
+    MovePane: "Move Pane to Display Two", Panes, "This pane to the second display, or back";
     ZoomOut: "Zoom Out or In", View, "Every tab of this workspace as tiles, or back to one";
     NewTask: "New Task", Tasks, "Say what needs doing and start an agent on it";
     QuickNote: "Quick Note", Tasks, "File a thought with what is in front: the meeting, the task";
