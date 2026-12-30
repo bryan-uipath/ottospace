@@ -42712,8 +42712,7 @@ echo $! > "$D/run"
     machines();
     // One named, one picked from this Mac's while it goes: each closes the list, one after another.
     std::fs::write(vm.0.join("gh-hold"), "").unwrap();
-    press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
+    press("host-clone:0");
     let rows = |o: &Otto| o.drawn()["clone"]["dialog"]["rows"].clone();
     otto.wait_for("this Mac's repositories", |o| (rows(o) == json!(["octo/hello"])).then_some(()));
     otto.user_key("m i s s i n g / x");
@@ -42796,7 +42795,7 @@ echo $! > "$D/run"
     otto.wait_for("its command ended", |o| (hosts(o)["opening"] == false).then_some(()));
     // Variables: what is copied goes there if it is NAME=value lines, and no state has a value.
     press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
     let vars = |o: &Otto| hosts(o)["vars"].clone();
     let settled = |what: &str, names: Value| {
         otto.wait_for(what, |o| (vars(o)["busy"] == false && vars(o)["names"] == names).then_some(()));
@@ -42813,7 +42812,7 @@ echo $! > "$D/run"
     machines();
     if vars(&otto).is_null() {
         press("host-more:0");
-        otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
+        otto.user_click(at(otto.control("row-menu:4"), 0.5, 0.5));
         settled("open again", json!([]));
     }
     let paste = otto.control("host-var-paste:0");
@@ -42828,10 +42827,15 @@ echo $! > "$D/run"
     settled("removed", json!([]));
     press("host-var-done:0");
     assert_eq!(vars(&otto), Value::Null);
-    // All of it given to its agents: the user's menu asks, then its worker says so itself.
-    press("host-more:0");
-    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
-    let yes = otto.control("host-access-full:0");
+    // All of it given to an agent: its menu's Full access… asks, then its worker says so itself.
+    press("host-access:0");
+    let labels = |o: &Otto| -> Vec<Value> {
+        let items = o.drawn()["row_menu"]["items"].as_array().cloned().unwrap_or_default();
+        items.iter().map(|item| item["label"].clone()).collect()
+    };
+    assert_eq!(labels(&otto), ["✓ Ask first", "Auto", "Full access…"]);
+    otto.user_click(at(otto.control("row-menu:2"), 0.5, 0.5));
+    let yes = otto.control("host-access-yes:0");
     otto.click(at(yes, 0.5, 0.5), 1);
     assert_eq!(hosts(&otto)["asked"], "access", "a client's click gives nothing");
     otto.user_click(at(yes, 0.5, 0.5));
@@ -42841,11 +42845,12 @@ echo $! > "$D/run"
     });
     assert!(std::fs::read_to_string(vm.0.join("w/worker/policy.json")).unwrap().contains("\"~\""));
     machines();
-    // Auto in its place: its row under Coding agents asks again, and offers what it has not.
+    // Auto in its place: less than it has, so asked too.
     otto.wait_for("its link back", online);
     press("host-access:0");
-    assert_eq!(otto.control_opt("host-access-full:0"), None, "it has that");
-    otto.user_click(at(otto.control("host-access-auto:0"), 0.5, 0.5));
+    assert_eq!(labels(&otto), ["Ask first…", "Auto…", "✓ Full access"]);
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.user_click(at(otto.control("host-access-yes:0"), 0.5, 0.5));
     otto.wait_for("auto", |o| {
         let listed = o.call(json!({"cmd": "machines"}))["machines"][1].clone();
         (listed["access"] == json!({"claude": "auto", "codex": "ask"}) && listed["full_access"].is_null()).then_some(())
@@ -42861,14 +42866,14 @@ echo $! > "$D/run"
     otto.wait_for("its link back", online);
     // Set up again, in its one row's menu: the same worker.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:5"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     let m = otto.wait_for("online again", online);
     assert_eq!(m["workers"].as_array().unwrap().len(), 1, "{m}");
     assert_eq!(std::fs::read_to_string(vm.0.join("installs")).unwrap(), "x\n", "the same build: installed once");
     // Removed: told over its link.
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:9"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:6"), 0.5, 0.5));
     otto.user_click(at(otto.control("machine-remove:0"), 0.5, 0.5));
     otto.wait_for("removed", |o| (o.drawn()["machines"]["listening"] == false).then_some(()));
     otto.wait_for("the worker told", |_| {
@@ -42892,9 +42897,9 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: Open desktop, Open terminal, Open editor, Add repo…, Variables…, Set up again…, Claude's and Codex's access…, Remove…, then Delete….
+    // Its menu's last: Delete machine….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
-    otto.user_click(at(otto.control("row-menu:10"), 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);
     assert_eq!(acts(), "create\n", "a client's click deletes none");
     otto.user_click(at(otto.control("host-delete:0"), 0.5, 0.5));

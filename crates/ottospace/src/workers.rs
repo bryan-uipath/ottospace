@@ -1592,7 +1592,7 @@ impl Workspace {
                 Ask::Connect(_) => "connect",
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
-                Ask::Levels(..) | Ask::Access(..) => "access",
+                Ask::Access(..) => "access",
                 Ask::Editor(_) => "editor",
                 Ask::Remove(_) => "remove",
                 Ask::Tree(..) => "tree",
