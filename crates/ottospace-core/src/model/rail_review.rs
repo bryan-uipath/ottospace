@@ -153,6 +153,8 @@ pub(super) struct Reading {
     pub(super) rows: super::rail_rows::Rows,
     /// What was on show of each diff opened, by what its tick would be.
     seen: HashMap<Done, Seen>,
+    /// The tours of the changes it showed, by workspace and checkout.
+    pub(super) tours: HashMap<(super::spaces::Owner, String), super::tour::Tour>,
     /// The pull requests whose commits are folded, each with its checkout; none: those of none.
     pub(super) prs_shut: BTreeSet<(String, Option<u32>)>,
 }
@@ -176,6 +178,7 @@ impl Default for Reading {
             commits_shut: false,
             rows: Default::default(),
             seen: HashMap::new(),
+            tours: HashMap::new(),
             prs_shut: BTreeSet::new(),
         }
     }

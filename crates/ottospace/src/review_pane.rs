@@ -52,12 +52,12 @@ fn filled(share: f32, colour: theme::Token) -> gpui::Div {
 }
 
 /// What Space does in a review's diff, `next` the page after it; all read: what the `tour` does.
-fn space_hint(done: bool, next: Option<&str>, unseen: usize, tour: Option<&str>) -> String {
+fn space_hint(done: bool, next: Option<&str>, unseen: usize, tour: &str) -> String {
     let next = next.map(file_name);
     if done {
         return match next {
             Some(next) => format!("space goes on to {next}"),
-            None => tour.map_or("all read".into(), |tour| format!("all read · {tour}")),
+            None => format!("all read · {tour}"),
         };
     }
     let next = next.map(|next| format!(", on to {next}")).unwrap_or_default();
@@ -67,6 +67,34 @@ fn space_hint(done: bool, next: Option<&str>, unseen: usize, tour: Option<&str>)
         n => format!(" · {n} changes not seen yet"),
     };
     format!("space marks it read{next}{unseen}")
+}
+
+/// What the keys do on a tour's stop.
+fn on_tour(touring: Touring) -> Option<String> {
+    let Touring::At(at, of) = touring else { return None };
+    let next = if at == of { "ends it" } else { "next" };
+    Some(format!("tour {at} of {of} · ]t {next} · r asks · esc ends"))
+}
+
+/// A tour as the state has it.
+pub(crate) fn tour_state(touring: Touring) -> Option<serde_json::Value> {
+    let (stops, at) = match touring {
+        Touring::None => return None,
+        Touring::Asked => (0, None),
+        Touring::Ready(n) => (n, None),
+        Touring::At(at, of) => (of, Some(at)),
+    };
+    Some(serde_json::json!({ "asked": touring == Touring::Asked, "stops": stops, "at": at }))
+}
+
+fn tour_does(touring: Touring) -> String {
+    match touring {
+        Touring::None => "gt asks for a tour".into(),
+        Touring::Asked => "the tour is on its way".into(),
+        Touring::Ready(n) | Touring::At(_, n) => {
+            format!("gt takes the tour, {n} stop{}", if n == 1 { "" } else { "s" })
+        }
+    }
 }
 
 pub struct Job {
@@ -461,28 +489,31 @@ impl Workspace {
             let (marks, next) = (self.model.rail_marks(), self.model.rail_next_page());
             let seen = self.model.rail_seen_changes();
             let unseen = seen.iter().filter(|seen| !**seen).count();
+            let touring = self.model.touring(RAIL)?;
+            if let Some(on) = on_tour(touring) {
+                return Some(on);
+            }
             // One it does not mark: only on, if there is another.
             let done = self.model.rail_shown_done() || !marks;
-            return (marks || next.is_some()).then(|| space_hint(done, next, unseen, None));
+            return (marks || next.is_some()).then(|| space_hint(done, next, unseen, &tour_does(touring)));
         }
         let (list, page, next) = self.model.review_page(id)?;
-        let tour = match self.model.review(list)?.tour.touring() {
-            Touring::At(at, of) => {
-                let next = if at == of { "ends it" } else { "next" };
-                return Some(format!("tour {at} of {of} · ]t {next} · r asks · esc ends"));
-            }
-            Touring::None => "gt asks for a tour".into(),
-            Touring::Asked => "the tour is on its way".into(),
-            Touring::Ready(n) => format!("gt takes the tour, {n} stop{}", if n == 1 { "" } else { "s" }),
-        };
+        let touring = self.model.touring(list)?;
+        if let Some(on) = on_tour(touring) {
+            return Some(on);
+        }
+        let tour = tour_does(touring);
         let next = next.as_ref().map(Page::name);
-        Some(space_hint(page.done, next, page.seen.len() - page.seen(), Some(&tour)))
+        Some(space_hint(page.done, next, page.seen.len() - page.seen(), &tour))
     }
 
     /// The tour of review `id`: a click asks the agent for it, starts it, or goes on to its next stop.
-    fn tour_button(&self, id: PaneId, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let review = self.model.review(id).filter(|review| !review.files().is_empty())?;
-        let (said, tip): (gpui::SharedString, _) = match review.tour.touring() {
+    pub(crate) fn tour_button(&self, id: PaneId, cx: &Context<Self>) -> Option<impl IntoElement> {
+        if id != RAIL {
+            self.model.review(id).filter(|review| !review.files().is_empty())?;
+        }
+        let touring = self.model.touring(id)?;
+        let (said, tip): (gpui::SharedString, _) = match touring {
             Touring::None => ("Tour".into(), "Ask the agent for a tour of the changes that matter most (gt)"),
             Touring::Asked => ("Tour asked".into(), "The agent is making the tour"),
             Touring::Ready(n) => (format!("Tour · {n}").into(), "Take the tour (gt)"),
@@ -490,8 +521,8 @@ impl Workspace {
                 (format!("Tour {at} of {of} ›").into(), "The next stop (]t); past the last, it ends")
             }
         };
-        let lit = matches!(review.tour.touring(), Touring::Ready(_) | Touring::At(..));
-        let control = format!("review-tour:{id}");
+        let lit = matches!(touring, Touring::Ready(_) | Touring::At(..));
+        let control = if id == RAIL { "side-rail:tour".into() } else { format!("review-tour:{id}") };
         Some(
             crate::ui::button(
                 ElementId::Name(control.clone().into()),
@@ -504,6 +535,10 @@ impl Workspace {
             .child(self.controls.mark(control))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.dispatch(Action::ReviewTour { pane: id }, this.input, window, cx);
+                // At a stop, its keys are the diff's.
+                if id == RAIL && matches!(this.model.touring(RAIL), Some(Touring::At(..))) {
+                    this.rail_take(window, cx);
+                }
                 cx.notify();
             })),
         )
@@ -722,9 +757,7 @@ impl Workspace {
                     Some(ottospace_core::Kind::Review { root }) => self.stack_json(root, At::Pane(id)),
                     _ => serde_json::Value::Null,
                 },
-                "tour": (review.tour.touring() != Touring::None).then(|| serde_json::json!({
-                    "asked": review.tour.asked, "stops": review.tour.stops.len(), "at": review.tour.at.map(|at| at + 1),
-                })),
+                "tour": tour_state(review.tour.touring()),
             })
         };
         let all: serde_json::Map<String, serde_json::Value> = (self.model.panes.iter())

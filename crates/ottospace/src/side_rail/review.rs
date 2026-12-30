@@ -341,6 +341,7 @@ impl Workspace {
             })),
             "diff": view.map(|view| &view.read),
             "seen": self.model.rail_seen_changes(),
+            "tour": self.model.touring(RAIL).and_then(crate::review_pane::tour_state),
             "keys": self.model.rail_keys(),
             "row": self.model.rail_row(&self.model.rail_lines()),
             "stack": self.model.empty_folder(At::Rail).map(|root| self.stack_json(root, At::Rail)),
@@ -557,7 +558,7 @@ impl Workspace {
         };
         let line = div().flex_none().h(px(HEAD)).px_3().flex().items_center().gap_2();
         let line = line.text_xs().text_color(rgb(theme::MUTED)).child(cut_text(says).flex_1());
-        line.children(self.rail_pr_mark(dir, cx))
+        line.children(self.tour_button(RAIL, cx)).children(self.rail_pr_mark(dir, cx))
     }
 
     /// How far the change is read, over its files (`progress_bar`).
