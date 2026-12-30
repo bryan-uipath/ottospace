@@ -475,15 +475,15 @@ impl Workspace {
         let (skip, _) = self.desktop_skip_titled();
         let mut audit = self.audit_act(task, (id, what), &target, value.clone());
         let acted = cx.background_executor().spawn(async move {
-            let act = value.as_deref().map_or(ax_press::Act::Press, ax_press::Act::Set);
             // The screen now, not as last polled.
-            let user_in = |frame: Frame| {
+            let user_in = move |frame: Frame| {
                 let front = ottospace_mac::on_screen::front_window(&skip);
                 front.is_some_and(|front| desktop::users((front.id, front.pid, front.frame), (id, pid, frame)))
             };
-            let listed = || ottospace_mac::on_screen::windows().into_iter().find(|w| w.id == id).map(|w| w.frame);
+            let listed = move || ottospace_mac::on_screen::windows().into_iter().find(|w| w.id == id).map(|w| w.frame);
+            let (user_in_after, gate_after) = (user_in.clone(), gate.clone());
             // Finding the control took a moment: the screen is asked again, last.
-            let still = |now: Frame| {
+            let still = move |now: Frame| {
                 let shows = |seen: desktop::Seen| {
                     let at = Frame { x: now.x - seen.frame.x, y: now.y - seen.frame.y, ..now };
                     !user_in(seen.frame) && desktop::act_shows(&seen, at, &displays)
@@ -494,24 +494,34 @@ impl Workspace {
             if let (Some((_, step)), Some(now)) = (&mut audit, listed()) {
                 step.control.iter_mut().for_each(|control| control.of = [now.w, now.h]);
             }
-            let shot = || audit_shot(id, listed().ok_or(desktop::NO_WINDOW)?, true);
+            let shot = move || audit_shot(id, listed().ok_or(desktop::NO_WINDOW)?, true);
             // An act may close its window: that is not the user's doing.
-            let taken = || {
+            let taken = move || {
                 let Some(frame) = listed() else { return Some(desktop::NO_WINDOW.to_string()) };
-                let theirs = user_in(frame) || !gate.load(Ordering::SeqCst) || ottospace_mac::auth::system_in_front();
+                let theirs = user_in_after(frame)
+                    || !gate_after.load(Ordering::SeqCst)
+                    || ottospace_mac::auth::system_in_front();
                 theirs.then(|| "the user is in the window, or its app's level changed".into())
             };
-            let press = || ax_press::act(pid, id, &target.path, (target.role.as_str(), at), act, still);
+            let press = move || {
+                let act = value.as_deref().map_or(ax_press::Act::Press, ax_press::Act::Set);
+                ax_press::act(pid, id, &target.path, (target.role.as_str(), at), act, still)
+            };
             crate::audit::around(audit, shot, press, taken)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let failed = acted.await.err().map(str::to_string);
+            let (done, rest) = acted.await;
+            let failed = done.err().map(str::to_string);
+            // Its cursor as it acts, as on a pane; the reply after the second picture.
             let _ = this.update_in(cx, |this, window, cx| {
-                this.looks.window_acting.remove(&id);
                 let [x, y, w, h] = [at.x, at.y, at.w, at.h].map(|v| v as f32);
                 let target = Some(ottospace_core::Rect { x, y, w, h });
                 let step = UseStep::Acted { target, typed, status, failed: failed.clone() };
                 this.window_used(task, (id, what), step, window, cx);
+            });
+            cx.background_executor().spawn(async move { rest() }).await;
+            let _ = this.update_in(cx, |this, _, _| {
+                this.looks.window_acting.remove(&id);
                 let done = if what == AppUse::Set { "set" } else { "press" };
                 let answer = match failed {
                     None => serde_json::json!({ "ok": true, "id": id, "task": task, "done": done }).to_string(),

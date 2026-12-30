@@ -627,10 +627,14 @@ impl Model {
             UseStep::Started => {
                 self.desktop.read.retain(|_, last| at.saturating_sub(*last) < what.every_ms());
                 self.desktop.read.insert((window, what), at);
+                self.window_acted(window, task, what, (None, None, None), true, at);
                 return;
             }
             UseStep::Served => {
-                self.window_acted(window, task, what, (None, None, None), true, at);
+                // Outlined as it started; it stays from its end.
+                if let Some(act) = self.window_acts.get_mut(&window).filter(|act| act.task == task) {
+                    act.touch(at);
+                }
                 None
             }
             UseStep::Refused(why) => Some(why),
@@ -1228,7 +1232,7 @@ mod tests {
         assert!(may(&m, 2, &[], 1_100).is_err_and(|why| why.contains("another task")));
         // Its read for a ref takes the cursor, not the turn.
         m.update(
-            Action::WindowUsed { task: 2, window: 1, what: AppUse::Read, step: UseStep::Served, at: 1_050 }
+            Action::WindowUsed { task: 2, window: 1, what: AppUse::Read, step: UseStep::Started, at: 1_050 }
                 .sent_by(Origin::System),
         );
         assert_eq!(m.window_acts.get(&1).map(|act| act.task), Some(2));
@@ -1303,18 +1307,28 @@ mod tests {
         let used = |what, step, at| Action::WindowUsed { task: 1, window: 1, what, step, at }.sent_by(Origin::System);
         let kind = |m: &Model| m.window_acts.get(&1).map(|act| act.kind);
         m.update(used(AppUse::Read, UseStep::Started, 900));
-        assert_eq!(kind(&m), None);
-        m.update(used(AppUse::Read, UseStep::Served, 1_000));
-        assert_eq!(kind(&m), Some(AppUse::Read));
+        assert_eq!(kind(&m), Some(AppUse::Read), "as it starts");
+        let leaves = |m: &Model| m.window_acts[&1].leaves();
+        let was = leaves(&m);
+        m.update(used(AppUse::Read, UseStep::Served, 2_900));
+        assert!(leaves(&m) > was, "it stays from its end");
         let failed = Some("the control moved".to_string());
         let step = UseStep::Acted { target: None, typed: Some("secret".into()), status: None, failed };
         m.update(used(AppUse::Set, step, 3_000));
         let act = m.window_acts[&1].clone();
         assert_eq!((act.doing("window").as_str(), act.typed), ("filling in failed", None));
-        m.update(used(AppUse::Read, UseStep::Served, 3_100));
+        m.update(used(AppUse::Read, UseStep::Started, 3_100));
         assert_eq!(kind(&m), Some(AppUse::Set), "its mark still shows");
-        m.update(used(AppUse::Read, UseStep::Served, 9_000));
+        m.update(used(AppUse::Read, UseStep::Started, 9_000));
         assert_eq!(m.window_acts[&1].doing("window"), "read this window");
+        // Hello once a task: two taking turns wave once each.
+        assert!(m.windows_met.contains(&(1, 1)));
+        let turn = |task, at| Action::WindowUsed { task, window: 1, what: AppUse::Read, step: UseStep::Started, at };
+        m.update(turn(2, 20_000).sent_by(Origin::System));
+        let waves = |m: &Model| m.window_acts[&1].floats.iter().any(|(float, _)| *float == crate::act::Float::Hello);
+        let waved = waves(&m);
+        m.update(turn(1, 40_000).sent_by(Origin::System));
+        assert_eq!((waved, waves(&m)), (true, false));
     }
 
     /// Each read is a row in the task's conversation, as it ended, and one a second a window; one refused at its start counts for none.

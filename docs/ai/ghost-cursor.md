@@ -63,7 +63,7 @@ id), drawn by the same `Workspace::cursor` in a click-through `float_panel` over
 (`Model::window_part`: the largest that holds the act's control), so never over another window.
 
 - It comes in from the window's top right, there being no robot, and rests on its title bar with no target.
-- A read outlines the window; an act rings or washes its control. The tag says `window` for `pane`.
+- A read outlines the window as it starts; an act rings or washes its control. The tag says `window` for `pane`.
 - While a cursor shows, the window is looked for ten times a second (`WINDOW_TICK`): moved, the panel follows;
   its control or most of it covered, on another Space or under the Curtain, the cursor hides. None shows: no timer, no frames.
 - The panel is one level over what counts as covering a window (`block::TOP_LAYER`), so an agent's own

@@ -55,23 +55,29 @@ fn add(dir: &Path, mut step: Step, before: Option<Shot>, picture: Option<Shot>) 
 const SETTLES: std::time::Duration = std::time::Duration::from_millis(400);
 
 /// Carries out `act` on a window between two pictures of it (`shot`). Its step is written before it is done, so
-/// a quit in between loses none. `taken`, asked around the second picture: why there is none (the user is in there).
+/// a quit in between loses none. How it went, at once, and what is left to run: the second picture, `taken` asked
+/// around it: why there is none (the user is in there).
 pub(crate) fn around(
     audit: Option<(PathBuf, Step)>,
     shot: impl Fn() -> Shot,
     act: impl FnOnce() -> Result<(), &'static str>,
     taken: impl Fn() -> Option<String>,
-) -> Result<(), &'static str> {
-    let Some((dir, step)) = audit else { return act() };
+) -> (Result<(), &'static str>, impl FnOnce()) {
     let tell = |why: std::io::Error| eprintln!("audit: a step was not kept: {why}");
-    let step = add(&dir, step.clone(), Some(shot()), None).map_err(tell).unwrap_or(step);
+    let audit = audit.map(|(dir, step)| {
+        let step = add(&dir, step.clone(), Some(shot()), None).map_err(tell).unwrap_or(step);
+        (dir, step)
+    });
     let done = act();
-    std::thread::sleep(SETTLES);
-    let after = taken().map_or_else(&shot, Err);
-    let after = taken().map_or(after, Err);
-    let step = Step { refused: done.err().map(str::to_string), ..step };
-    let _ = add(&dir, step, None, Some(after)).map_err(tell);
-    done
+    let rest = move || {
+        let Some((dir, step)) = audit else { return };
+        std::thread::sleep(SETTLES);
+        let after = taken().map_or_else(&shot, Err);
+        let after = taken().map_or(after, Err);
+        let step = Step { refused: done.err().map(str::to_string), ..step };
+        let _ = add(&dir, step, None, Some(after)).map_err(tell);
+    };
+    (done, rest)
 }
 
 /// Lets go what is over in `root`: the audits named in `over` whole, and each other's old steps and the
@@ -254,6 +260,10 @@ mod tests {
     /// Written before it is done, then as it ended: pictured before and after, never once the user took the window.
     #[test]
     fn an_act_is_between_two_pictures() {
+        fn run<R: FnOnce()>((done, rest): (Result<(), &'static str>, R)) -> Result<(), &'static str> {
+            rest();
+            done
+        }
         let root = crate::scratch::Scratch::path(&format!("ottospace-audit-act-{}", std::process::id()));
         let dir = root.join("1-70");
         let last = || {
@@ -270,17 +280,17 @@ mod tests {
             shows.set(b"on.");
             Ok(())
         };
-        assert_eq!(around(act(1), shot, press, || None), Ok(()));
+        assert_eq!(run(around(act(1), shot, press, || None)), Ok(()));
         let step = last();
         assert!(step.before.is_some() && step.picture.is_some() && step.before != step.picture, "{step:?}");
-        assert_eq!(around(act(2), shot, || Err("it moved"), || Some("the user took it".into())), Err("it moved"));
+        assert_eq!(run(around(act(2), shot, || Err("it moved"), || Some("the user took it".into()))), Err("it moved"));
         let step = last();
         assert_eq!((step.refused.as_deref(), step.before.is_some(), step.picture), (Some("it moved"), true, None));
         assert!(step.no_picture.is_some_and(|why| why.contains("the user took")));
         // Taken while it was pictured: that picture goes.
         let asked = std::cell::Cell::new(0);
         let taken = || (asked.replace(asked.get() + 1) > 0).then(|| "the user took it".to_string());
-        assert_eq!(around(act(3), shot, || Ok(()), taken), Ok(()));
+        assert_eq!(run(around(act(3), shot, || Ok(()), taken)), Ok(()));
         assert_eq!((last().picture, asked.get()), (None, 2));
         // Both pictures of a step stay with it.
         sweep(&root, &BTreeSet::new(), 9);

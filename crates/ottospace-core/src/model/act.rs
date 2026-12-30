@@ -68,8 +68,8 @@ impl Model {
         self.acts.insert(pane, act);
     }
 
-    /// `task`'s use of desktop window `window` in no pane, over by now (`WindowUsed`): its cursor
-    /// there, as on a pane. Hello as it takes the window's.
+    /// `task`'s use of desktop window `window` in no pane (`WindowUsed`), a read as it starts, an act once done:
+    /// its cursor there, as on a pane. Hello at its first there.
     pub(super) fn window_acted(
         &mut self,
         window: u32,
@@ -85,7 +85,7 @@ impl Model {
             return last.touch(at);
         }
         let last = self.window_acts.remove(&window);
-        let hello = last.as_ref().is_none_or(|last| last.task != task);
+        let hello = self.windows_met.insert((window, task));
         let mut act = next(last, hello, (0, task), (what, false), (target, typed), status, at);
         act.end(ok, at);
         self.window_acts.insert(window, act);
@@ -132,6 +132,9 @@ impl Model {
             app.is_some_and(|app| self.desktop_level(app) >= Level::See) && self.features.on(Feature::DesktopApps)
         });
         self.window_acts = acts;
+        let mut met = std::mem::take(&mut self.windows_met);
+        met.retain(|(id, _)| self.desktop.windows.iter().any(|w| w.id == *id));
+        self.windows_met = met;
     }
 }
 

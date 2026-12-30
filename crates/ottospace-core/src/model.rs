@@ -8353,6 +8353,8 @@ pub struct Model {
     /// Each open pane's tasks whose cursor has been there: it says hello once.
     #[serde(skip)]
     pub(crate) acts_met: std::collections::BTreeSet<(PaneId, TaskId)>,
+    /// The same, of desktop windows by id.
+    pub(crate) windows_met: std::collections::BTreeSet<(u32, TaskId)>,
     #[serde(skip)]
     cookie_import_asks: u64,
     /// The clone on its way, the dialog open or not; and the last clone's id.
@@ -9025,6 +9027,7 @@ impl Default for Model {
             acts: std::collections::BTreeMap::new(),
             window_acts: std::collections::BTreeMap::new(),
             acts_met: std::collections::BTreeSet::new(),
+            windows_met: std::collections::BTreeSet::new(),
             cookie_import_asks: 0,
             cloning: None,
             clone_asks: 0,
