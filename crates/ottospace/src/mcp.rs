@@ -470,7 +470,7 @@ const TOPICS: [(&str, &str); 3] = [("rules", "Rules"), ("tools", "Tools"), ("rec
 /// `ottospace mcp`: serves stdin and stdout until stdin ends.
 pub(crate) fn main() -> ! {
     let (input, mut output) = (std::io::stdin().lock(), std::io::stdout());
-    let dev_repo = std::env::var(ottospace_core::agents::DEV_REPO_VAR).ok().filter(|repo| !repo.is_empty());
+    let dev_repo = std::env::var(ottospace_core::agents::DEV_REPO_VAR).ok();
     serve(&control::path(), &pass::from_env, dev_repo.as_deref(), input, &mut output);
     std::process::exit(0);
 }

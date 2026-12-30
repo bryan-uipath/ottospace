@@ -1121,15 +1121,12 @@ pub const MCP_ACTS: [&str; 18] = [
 /// improve ottospace. Last: Codex promises to keep only the first 512 characters in view.
 pub fn mcp_instructions(dev_repo: Option<&str>) -> String {
     let told = guidance(true);
-    match dev_repo {
-        Some(repo) => format!(
-            "{told} You may improve Taloplex itself (its repository: `{}`) when a bug in it blocked or slowed your \
-            task, or a missing feature would have streamlined it: fix it in a new worktree there, or file it with \
-            `task_new`, saying what you saw.",
-            plain(repo)
-        ),
-        None => told,
-    }
+    let Some(repo) = dev_repo.map(plain) else { return told };
+    format!(
+        "{told} You may improve Taloplex itself when a bug in it blocked or slowed your task, or a missing feature \
+        would have streamlined it: fix it in a new worktree of `{repo}`, or file it with `task_new` (`>{repo}` in \
+        its `line`), saying what you saw."
+    )
 }
 
 /// The body a task's agent is asked when another task's agent filed it: who wrote its words
@@ -1687,7 +1684,7 @@ mod tests {
         // With the user's checkout of ottospace: the same, then the offer to improve it.
         let dev = mcp_instructions(Some("/code/ottospace"));
         let offer = dev.strip_prefix(&told).expect("the guidance first");
-        assert!(offer.contains("`/code/ottospace`") && offer.contains("`task_new`"), "{offer}");
+        assert!(offer.contains("`/code/ottospace`") && offer.contains("`task_new` (`>/code/ottospace`"), "{offer}");
     }
 
     /// Whatever a title holds, argv is the table's flags, a model that is a name, the session's
