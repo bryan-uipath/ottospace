@@ -2136,6 +2136,7 @@ impl Workspace {
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
                     this.take_floors(cx);
+                    this.end_demos(window, cx);
                     this.city_card_glide(window, cx);
                     this.city_stop_go(window, cx);
                     this.read_status_usage(cx);
@@ -2316,6 +2317,7 @@ impl Workspace {
                         this.take_curtain_answers(window, cx);
                         this.sync_curtain_covers(cx);
                         this.sync_curtain_guard(window);
+                        this.sync_behind(window);
                         this.watch_curtain_front(window, cx);
                         this.take_cookie_news(window, cx);
                         this.tell_day(window, cx);
@@ -7093,6 +7095,11 @@ impl Workspace {
             // Test runs only: what the Curtain draws besides the counts and prompt: its first-use
             // `note`, the `low_battery` line, its words' `drift` from the middle. Null while it is down.
             "curtain_drawn": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_drawn_state()),
+            // Test runs only: the main window's alpha, just under 1 while what it covers draws on.
+            "window_alpha": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
+                // SAFETY: GPUI's own view, on the main thread.
+                ns_view(window).and_then(|view| unsafe { ottospace_mac::window::alpha(view) })
+            }),
             "curtain_face": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_face_state()),
             "curtain_covers": std::env::var_os("OTTOSPACE_E2E").map(|_| {
                 let blur = curtain::blurred();

@@ -1802,8 +1802,10 @@ impl Workspace {
             self.diff_again(id);
             cx.notify();
         }
+        // Under the Curtain nothing is seen, though macOS may call the window visible (`Model::keeps_behind`).
         // SAFETY: GPUI's own view, on the main thread.
-        let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
+        let visible = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
+        let seen = visible && self.model.curtain.is_none();
         let rail_seen = self.rail_diff_seen(cx).unwrap_or(seen);
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let mut drawn = self.model.drawn_panes();

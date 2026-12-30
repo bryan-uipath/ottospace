@@ -15323,7 +15323,8 @@ impl Model {
                 let task = subject.task().and_then(|id| self.tasks.get(id));
                 let authoring =
                     task.and_then(|task| self.routine_authoring(task).or_else(|| self.agent_authoring(task))).is_some();
-                Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone()) })
+                let dev_repo = self.bug_repo.as_deref();
+                Some(agents::Added { authoring, ..agents::added(launch, true, brief.is_some(), cwd.clone(), dev_repo) })
             }
             _ => None,
         };
@@ -17730,9 +17731,16 @@ impl Model {
             None if waiting => Some("waiting on a background task".to_string()),
             None => live,
         };
+        // Its machine's link is down: that, never the call it last heard of. The row names the machine.
+        let away = self.away_worker(&subject).filter(|_| running);
+        let (live, thinking) = match away {
+            Some(worker) => (Some(worker.state_text(now)), None),
+            None => (live, thinking),
+        };
         // As the drawer's while a native turn runs: still while a card waits.
         let sweeps = turn.is_none() || self.working_sweeps(&subject);
-        let shimmer = running && sweeps && !waiting && nap.is_none() && (live.is_some() || thinking.is_some());
+        let still = waiting || nap.is_some() || away.is_some();
+        let shimmer = running && sweeps && !still && (live.is_some() || thinking.is_some());
         // Its pull request says more than an age: `#877 ✓` in place of `6h`, beside `wakes in 12m`.
         let (pr, glyph) = self.task_where(task);
         let fact = tasks::fact(task, group, now).filter(|_| pr.is_none() || group == tasks::Group::Sleeping);

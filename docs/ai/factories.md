@@ -85,6 +85,7 @@ If a station does not read, the graph's rules wait for it: they would report its
 | Reading | `ottospace-routines/src/factories.rs` |
 | Section | `ottospace/src/factories.rs` |
 | City: where each thing stands, what is under the pointer | `ottospace-core/src/factory_city.rs` |
+| City: the work in it, the demo | `ottospace-core/src/factory_work.rs` |
 | City: its picture, names, cards | `ottospace/src/factory_floor.rs` |
 
 ## City
@@ -92,4 +93,17 @@ If a station does not read, the graph's rules wait for it: they would report its
 A factory's file is shown as a city in its viewer. The stations on the longest way from a routine stand in front, left to
 right; the others behind. A way back (`changes: fix`) runs behind the row. It is drawn by the code city's renderer
 (`boxes_gpu`), and its repository's own code city, the same plan and boxes, stands where the gate's belt ends. A station
-clicked opens its card, and the file's text at its lines at the right. It is still: nothing runs, so no work is drawn. When it does, a station grows a floor for each item that waits there.
+clicked opens its card, and the file's text at its lines at the right.
+
+## Work in the city
+
+`factory_work.rs` says what work a city shows (`Work`: items on belts, what each station holds, which run); the shell only
+draws it. Two sources:
+
+- **Now** (`Work::now`): a routine that runs lights its station. Nothing else runs yet, so nothing else is drawn.
+- **Demo** (`Demo`): made-up work through the file's own stations, belts and `runs_at_once`, the same each time, on the
+  shared clock (`Anim::FactoryDemo`). Labelled as made up. It ends when its file
+  changes.
+
+A pile is a floor for each item, so the tallest station is the bottleneck. Amber only where the user is waited for (a queue or
+gate with `release: ask`): a tall slate tower is a slow station, a tall amber one is the user's to answer.

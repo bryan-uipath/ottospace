@@ -347,6 +347,7 @@ By one gate (`control::test_refusal`).
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,
   `function` (the line that names the caret's function, once it is in one), `function-close`, `links-both`, `links-callers`, `links-uses`. Null outside a test run: a path is the user's data.
+- State field `window_alpha`: the main window's alpha: just under 1 while what it covers draws on for an agent, else 1.
 - State field `curtain_face`: the Curtain's face while it is up or its lift plays: its `phase`
   (`hidden`, `peek`, `prompt` (squinting), `out`, `wink`, `look`: the user's pointer moved, a
   `mouse` `move` with `"as":"user"`), how much of it shows (`alpha`) and of the curtain (`veil`,
@@ -437,7 +438,8 @@ By one gate (`control::test_refusal`).
   `after` the line). Absent outside a test run: only `editor` says one is open.
 - State field `viewers[n].factory`: a factory's file shown as its city: `flat` (2D), `picked` (a station's card is open),
   `moved`, and once its picture is made `stations` and `broken` (how many) and `code` (its repository's city stands in it).
-  Null otherwise.
+  Of its work: `demo` (made-up work plays), `moving` (items on belts), `held` (each station's count) and `running` (stations a
+  routine or an agent works at). Null otherwise.
 - State field `viewers[n].numbers`: each of a viewer's lines on show, from 0, and the number drawn beside it. Null outside a test run.
 - State fields `viewers[n].caret_rect` and `lines_rect` (drawn): where a viewer's
   caret bar lands (its glide's end, the view at rest) and where its lines are drawn;

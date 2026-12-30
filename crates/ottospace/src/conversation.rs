@@ -636,7 +636,7 @@ impl Workspace {
         // Its own, for its tool shells' `ottospace ctl` and its MCP server: the user's shells in the
         // task's tab have none.
         let pass = subject.task().map(|_| crate::pass::Live::mint()).transpose()?;
-        let server = pass.as_ref().and_then(crate::talk::mcp_server);
+        let server = pass.as_ref().and_then(|pass| crate::talk::mcp_server(pass, self.model.bug_repo.clone()));
         // The box's images, with the first message of a new session.
         let images = match start {
             Start::New(launch) => self.images_of(&launch.images),
@@ -2237,13 +2237,14 @@ impl Workspace {
     }
 
     /// What the state says of the working line: the verb it shows (null: what it waits on, the
-    /// turn's), and whether it sweeps. Null with no turn.
+    /// turn's), whether it sweeps, and its machine's link while it is down (`away`). Null with no turn.
     fn working_snapshot(&self, subject: &Subject, chat: &chat::Chat) -> serde_json::Value {
         let Some(turn) = chat.transcript.turn.as_ref() else { return serde_json::Value::Null };
         let verb = working::waits_on(turn.tool.as_deref())
             .is_none()
             .then(|| working::verb(turn.since, crate::now_ms(), crate::dial::calm()));
-        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject), "tokens": turn.tokens })
+        let away = self.model.away_worker(subject).map(|worker| worker.state_text(crate::now_ms()));
+        serde_json::json!({ "verb": verb, "shimmer": !self.working_still(subject), "tokens": turn.tokens, "away": away })
     }
 
     /// A working line drawn still: Reduce Motion, or something waits on the user (`working_sweeps`).
@@ -2268,6 +2269,13 @@ impl Workspace {
             _ if ending => ("Stopping…", ""),
             _ if card && chat.deny => ("Why deny it?", "↵ denies with this message · esc back to the request"),
             _ if card => ("", ""),
+            // Its machine away: ↵ still queues for the turn's end, ⌘↵ waits for the link alone.
+            _ if chat.transcript.live && self.model.away_worker(subject).is_some() => {
+                match chat.transcript.turn.is_some() {
+                    true => ("Write the next message", "↵ queues · ⌘↵ goes once its machine reconnects"),
+                    false => ("Message", "its machine is offline"),
+                }
+            }
             // No task keeps a queue: ↵ goes into the turn.
             _ if chat.transcript.turn.is_some() && subject.task().is_none() => {
                 ("Write the next message", "↵ sends into the turn · esc stops")

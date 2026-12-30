@@ -27258,6 +27258,50 @@ fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
     });
 }
 
+/// Behind the Curtain, or ottospace filling the display, a granted app's window is read, and ottospace's window is
+/// a hair clear while the agent works, so macOS does not stop what it covers; else at 1.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_reads_behind_the_curtain_and_what_is_there_keeps_drawing() {
+    // Its turn never ends: at work throughout.
+    let turn = r#"{"type":"assistant","session_id":"8f14e45f-ceea-467f-a8d3-0242ac130003","message":{"content":[{"type":"text","text":"Reading."}]}}"#;
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps,curtain")];
+    let (root, record, env) = native_setup("read-behind", &[("turn1.jsonl", turn.into())], &extra);
+    let settings = root.join("home/settings.json");
+    let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
+    kept["desktop_grants"] = json!({"com.example.notes": "see"});
+    std::fs::write(&settings, kept.to_string()).unwrap();
+    let otto = launch_env("read-behind", &env);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        let text = std::fs::read_to_string(record.join("pass")).ok()?;
+        text.ends_with('\n').then(|| text.trim().to_string())
+    });
+    let display = json!({"uid": "a", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "a"}));
+    let notes = json!({"id": 1, "pid": 10, "app": "com.example.notes", "name": "Notes", "title": "", "front": false,
+        "frame": {"x": 0.0, "y": 100.0, "w": 600.0, "h": 400.0}});
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [notes]}));
+    let alpha = |o: &Otto| o.call(json!({"cmd": "state"}))["window_alpha"].as_f64();
+    let clear = |o: &Otto| alpha(o).filter(|a| (0.99..1.).contains(a));
+    let whole = |o: &Otto| alpha(o).filter(|a| *a == 1.);
+    otto.wait_for("opaque at rest", whole);
+    otto.user_key("cmd-ctrl-f");
+    otto.wait_for("a hair clear, filling the display", clear);
+    otto.user_key("cmd-ctrl-f");
+    otto.wait_for("opaque again", whole);
+    let up = otto.user_key("cmd-shift-p d r a w space t h e space c u r t a i n enter");
+    assert!(up["state"]["curtain"].is_object(), "{}", up["state"]["curtain"]);
+    otto.wait_for("a hair clear under the Curtain", clear);
+    let tree: Value = otto.raw(&json!({"cmd": "window_read", "window": 1, "pass": pass}).to_string());
+    assert_eq!((&tree["ok"], &tree["id"]), (&json!(true), &json!(1)), "{tree}");
+    // No window of an app it may see: nothing is kept awake.
+    otto.call(json!({"cmd": "desktop_fixture", "windows": []}));
+    otto.wait_for("opaque with nothing to see", whole);
+}
+
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
 /// `rect` clamped to it; `layout_undo` puts it back; the window the user is in is refused.
 /// `displays` says where ottospace's own window is.
@@ -41206,6 +41250,16 @@ fn a_factorys_file_is_its_city() {
     otto.user_click(at(otto.control("factory-2d:2"), 0.5, 0.5));
     city("from above, all of it in view", &|c| c["flat"] == true && c["moved"] == false && c["stations"] == 3);
 
+    // Made-up work: it moves, piles up where the user is waited for, and is gone once stopped.
+    let held = |c: &Value| c["held"][0].as_u64().unwrap_or(0);
+    let state = city("still, no work", &|c| c["demo"] == false && c["moving"] == 0 && held(c) == 0);
+    assert_eq!(state["viewers"]["2"]["factory"]["running"], 0);
+    otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
+    city("work in its queue", &|c| c["demo"] == true && held(c) > 0);
+    city("an item on a belt", &|c| c["moving"].as_u64() > Some(0));
+    otto.user_click(at(otto.control("factory-demo:2"), 0.5, 0.5));
+    city("no work again", &|c| c["demo"] == false && c["moving"] == 0 && held(c) == 0);
+
     std::fs::write(&file, text("fxi")).unwrap();
     city("a mistyped way", &|c| c["broken"].as_u64() > Some(0));
     otto.user_key("ctrl-g");
@@ -42871,6 +42925,30 @@ fn a_task_tagged_for_a_paired_worker_runs_there_and_its_reply_shows_here() {
         row["ram"]["used"].as_u64() > Some(0) && row["ram"]["used"].as_u64() <= row["ram"]["total"].as_u64(),
         "{row}"
     );
+}
+
+/// A task whose machine drops mid-turn says the link is down, still, in its row and its conversation, never that
+/// it works; the machine back, it no longer does.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_task_whose_machine_drops_mid_turn_says_so_until_it_is_back() {
+    // No result: its turn goes on.
+    let mut rig = Rig::new("machines-away", &[("turn1.jsonl", vec![rig_init(), rig_text("Hello from atlas.")])]);
+    rig.file("s a y space h i space % a t l a s space > a p p");
+    rig.otto().wait_for("its turn", |_| {
+        let c = rig.chat();
+        (c["working"].is_object() && c["replies"].as_array()?.len() == 1).then_some(())
+    });
+    assert_eq!(rig.chat()["working"]["away"], Value::Null, "its link is up");
+    rig.stop();
+    let working = rig.chat()["working"].clone();
+    assert_eq!((&working["away"], &working["shimmer"]), (&json!("reconnecting"), &json!(false)), "{working}");
+    rig.otto().call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    let row = rig.otto().drawn()["tasks_bar"]["sections"][0]["rows"][0].clone();
+    assert_eq!((&row["live"], &row["shimmer"]), (&json!("reconnecting"), &json!(false)), "{row}");
+    rig.start();
+    // Its worker started again, so its run is over there: no word of the link is left.
+    rig.otto().wait_for("no word of the link", |_| rig.chat()["working"]["away"].is_null().then_some(()));
 }
 
 /// A machine's Repos open to its repositories, one to the worktree its task got, with what only it holds; once the task is done the

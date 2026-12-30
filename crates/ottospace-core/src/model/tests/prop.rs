@@ -4276,12 +4276,13 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::factory_city::Step;
-        let step = match g.rng.below(6) {
+        let step = match g.rng.below(7) {
             0 => Step::Pick(g.rng.coin().then(|| g.text())),
             1 => Step::Flat(g.rng.coin()),
             2 => Step::Orbit { yaw: g.rng.below(90) as f32, pitch: g.rng.below(90) as f32 - 45. },
             3 => Step::Pan { dx: g.rng.below(5) as f32 - 2., dz: g.rng.below(5) as f32 - 2., up: 0.1 },
             4 => Step::Zoom { factor: 0.5 + g.rng.below(3) as f32 / 2., about: [0.1, 0., 0.2] },
+            5 => Step::Demo(g.rng.coin()),
             _ => Step::Reset,
         };
         Action::FactoryStep { pane: g.file_pane(), step }
@@ -5115,8 +5116,8 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
 }
 
 /// A brief is kept only with `task_summaries` on, of a reply it was asked for, its links among
-/// those its input held; a suggestion shows only in an empty composer, a recommended choice one
-/// it has.
+/// those its input held; a suggestion shows only in an empty composer with no answer queued, a
+/// recommended choice one it has.
 fn check_briefs(m: &Model) -> Result<(), String> {
     for (task, item, brief) in &m.briefs {
         ensure!(m.briefing.briefs, "task {task}'s brief with the setting off");
@@ -5127,6 +5128,8 @@ fn check_briefs(m: &Model) -> Result<(), String> {
         if m.suggestion(*task).is_some() {
             let chat = m.chat(&crate::talk::Subject::Task(*task));
             ensure!(chat.is_some_and(|chat| chat.draft.text().is_empty()), "task {task}'s suggestion over a draft");
+            let mut queue = m.queue_of(&crate::talk::Subject::Task(*task)).iter();
+            ensure!(queue.all(|queued| queued.draft.is_some()), "task {task}'s suggestion beside a queued answer");
         }
         let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
         let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
