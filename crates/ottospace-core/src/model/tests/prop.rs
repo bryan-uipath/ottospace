@@ -3904,6 +3904,17 @@ const MAKERS: &[Make] = &[
             crate::agent_mode::Level::Act,
         ]),
     },
+    |g| Action::WindowUsed {
+        task: g.task(),
+        window: g.window_id(),
+        what: AppUse::Read,
+        step: g.rng.pick(&[
+            crate::model::desktop::UseStep::Started,
+            crate::model::desktop::UseStep::Served,
+            crate::model::desktop::UseStep::Refused("covered".into()),
+        ]),
+        at: g.time(),
+    },
     |g| Action::WindowPlace {
         window: g.window_id(),
         display: g.rng.pick(&[None, Some(0), Some(1), Some(5)]),
@@ -8451,6 +8462,7 @@ impl Run {
         let moves = matches!(
             action,
             Action::AgentEvents { .. }
+                | Action::WindowUsed { .. }
                 | Action::AppUsed { .. }
                 | Action::TalkSend
                 | Action::TalkSendNow

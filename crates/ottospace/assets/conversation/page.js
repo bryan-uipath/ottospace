@@ -315,7 +315,7 @@
   }
 
   // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
-  // the pane; refused, why.
+  // the pane (0: a window in none); refused, why.
   function uses(r) {
     const d = el("div", "uses" + (r.refused == null ? "" : " refused"));
     d.appendChild(icon("robot", "ic"));
@@ -323,7 +323,7 @@
     const steps = el("span", "steps");
     for (const [said, acts] of r.steps) steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
     d.appendChild(steps);
-    d.appendChild(el("span", "pane", "pane " + r.pane));
+    d.appendChild(el("span", "pane", r.pane ? "pane " + r.pane : "its own window"));
     if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
     // Its looks' pictures, each by its own entry's id.
     if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }

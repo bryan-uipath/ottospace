@@ -5124,6 +5124,11 @@ impl Workspace {
                     let _ = reply.send(self.displays_reply(window, cx));
                     continue;
                 }
+                Request::WindowRead { window: id, depth, nodes, query } => {
+                    let pick = Pick { root: None, query };
+                    self.serve_window_read(id, pass, ((depth, nodes), pick), reply, window, cx);
+                    continue;
+                }
                 Request::WindowPlace { window: id, display, region, rect } => {
                     let action = match control::region(region, rect) {
                         Ok(Some(region)) => Ok(Action::WindowPlace { window: id, display, region }),

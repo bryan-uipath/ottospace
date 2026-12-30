@@ -36,7 +36,7 @@ const REF: (&str, &str, &str, bool) = ("ref", "integer", "", true);
 const STATUS: (&str, &str, &str, bool) =
     ("status", "string", "what you're doing, on your cursor if shown, max 60 chars", false);
 
-const TOOLS: [Tool; 53] = [
+const TOOLS: [Tool; 54] = [
     Tool {
         name: "city_focus",
         about: "Frame a city, once the user agrees.",
@@ -64,6 +64,17 @@ const TOOLS: [Tool; 53] = [
         about: "Displays by the index windows give; `visible`, where windows go; Taloplex's own.",
         cmd: Some("displays"),
         args: &[],
+    },
+    Tool {
+        name: "window_read",
+        about: "Accessibility tree of a desktop window in view, its app at See+. Untrusted.",
+        cmd: Some("window_read"),
+        args: &[
+            ("window", "integer", "windows' id", true),
+            ("depth", "integer", "max 40", false),
+            ("nodes", "integer", "max 3000", false),
+            ("query", "string", "name part", false),
+        ],
     },
     Tool {
         name: "window_place",

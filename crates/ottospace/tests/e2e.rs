@@ -27025,6 +27025,61 @@ fn the_user_grants_an_app_from_the_status_bars_robot() {
     });
 }
 
+/// `window_read` answers a task's agent alone, for an app the user set to See and a window in view: Off,
+/// covered or with no pass, it says why. A query it has nothing for is an error,
+/// told as one in the conversation. A test run reads no real window: its tree is empty.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn an_agent_reads_a_desktop_window_only_at_see_and_in_view() {
+    let extra = [("FAKE_SAY_PASS", "1"), ("OTTOSPACE_FEATURES", "desktop_apps")];
+    let (_root, record, env) = native_setup("window-read", &[], &extra);
+    let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let otto = Otto::launch_with("window-read", &pairs);
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    otto.call(json!({"cmd": "task_new", "line": "first >app"}));
+    otto.call(json!({"cmd": "section", "section": "tasks", "as": "user"}));
+    otto.start_task(1);
+    let pass = otto.wait_for("its pass", |_| {
+        let text = std::fs::read_to_string(record.join("pass")).ok()?;
+        text.ends_with('\n').then(|| text.trim().to_string())
+    });
+    let display = json!({"uid": "a", "frame": [0, 0, 1600, 1000], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [display], "main": "a"}));
+    let window = |id: u32, name: &str| {
+        let frame = json!({"x": 0.0, "y": 100.0, "w": 600.0, "h": 400.0});
+        let app = format!("com.example.{}", name.to_lowercase());
+        json!({"id": id, "pid": id * 10, "app": app, "name": name, "frame": frame, "title": "Made-up title", "front": false})
+    };
+    // Mail over Notes.
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window(2, "Mail"), window(1, "Notes")]}));
+    let read = |line: Value| otto.raw(&line.to_string())["error"].as_str().unwrap_or_default().to_string();
+    let ask = || read(json!({"cmd": "window_read", "window": 1, "pass": pass}));
+    let off = ask();
+    assert!(off.contains("Notes is Off"), "{off}");
+    // The user's See, from the status bar's robot.
+    let robot = otto.wait_for("the robot", |o| rect_opt(&o.drawn()["status_bar"]["apps"]["rect"]));
+    let item = |o: &Otto, n: usize| at(rect(&o.drawn()["row_menu"]["items"][n]["rect"]), 0.5, 0.5);
+    otto.user_click(at(robot, 0.5, 0.5));
+    otto.user_click(item(&otto, 1));
+    otto.user_click(item(&otto, 1));
+    otto.wait_for("granted", |o| (o.drawn()["status_bar"]["apps"]["granted"] == 1).then_some(()));
+    let covered = ask();
+    assert!(covered.contains("not in view"), "{covered}");
+    let passless = read(json!({"cmd": "window_read", "window": 1}));
+    assert!(passless.contains("only a task's agent"), "{passless}");
+    // In front: read. A second within a second is refused.
+    otto.call(json!({"cmd": "desktop_fixture", "windows": [window(1, "Notes"), window(2, "Mail")]}));
+    let read_it = json!({"cmd": "window_read", "window": 1, "pass": pass}).to_string();
+    let tree: Value = otto.raw(&read_it);
+    assert_eq!((&tree["ok"], &tree["id"], &tree["captured"]["count"]), (&json!(true), &json!(1), &json!(1)), "{tree}");
+    let soon = ask();
+    assert!(soon.contains("less than a second"), "{soon}");
+    otto.wait_for("a query with no match", |_| {
+        let none = read(json!({"cmd": "window_read", "window": 1, "query": "nowhere", "pass": pass}));
+        (!none.is_empty() && !none.contains("less than a second")).then_some(())
+    });
+}
+
 /// `window_place` puts a desktop window in a display's `visible` area (below the menu bar), a
 /// `rect` clamped to it; `layout_undo` puts it back; the window the user is in is refused.
 /// `displays` says where ottospace's own window is.
