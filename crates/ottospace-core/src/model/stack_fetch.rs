@@ -190,10 +190,16 @@ impl Model {
         self.prs_refreshing.contains(repo)
     }
 
+    /// Why the last ↻ at `root` failed: said where it was pressed, as the toast is on the main window.
+    pub fn prs_unread(&self, root: &str) -> Option<&'static str> {
+        self.prs_unread.get(self.pr_repo(root)?).copied()
+    }
+
     /// The user pressed ↻ at `root`: one read of a repository at a time.
     pub(super) fn prs_refresh(&mut self, root: &str, effects: &mut Vec<Effect>) {
         let Some(repo) = self.pr_repo(root).map(String::from) else { return };
         if self.prs_refreshing.insert(repo.clone()) {
+            self.prs_unread.remove(&repo);
             effects.push(Effect::PrsRefresh { repo });
         }
     }
@@ -201,6 +207,7 @@ impl Model {
     /// It ended. Failed, what was known stays on show.
     pub(super) fn prs_refreshed(&mut self, repo: &str, why: Option<&'static str>, effects: &mut Vec<Effect>) {
         if let (true, Some(why)) = (self.prs_refreshing.remove(repo), why) {
+            self.prs_unread.insert(repo.to_string(), why);
             effects.push(Effect::Failed { text: format!("Checking GitHub failed: {why}") });
         }
     }
@@ -254,8 +261,9 @@ mod tests {
         let failed = m.update(ended(Some("gh did not answer")));
         assert_eq!(failed, [Effect::Failed { text: "Checking GitHub failed: gh did not answer".into() }]);
         assert_eq!((m.prs_refreshing(ROOT), m.stack_strip(ROOT)), (false, strip));
+        assert_eq!(m.prs_unread(ROOT), Some("gh did not answer"));
         assert_eq!(m.update(ended(Some("gh did not answer"))), [], "none was asked for");
-        assert_eq!(reads(&press(&mut m, Origin::User)), 1, "again");
+        assert_eq!((reads(&press(&mut m, Origin::User)), m.prs_unread(ROOT)), (1, None), "again");
         assert_eq!(m.update(ended(None)), []);
     }
 

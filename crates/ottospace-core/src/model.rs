@@ -8532,6 +8532,9 @@ pub struct Model {
     /// The repositories the user's ↻ is reading again.
     #[serde(skip)]
     pub(crate) prs_refreshing: std::collections::BTreeSet<String>,
+    /// Those whose last ↻ failed, and why, till they are read.
+    #[serde(skip)]
+    pub(crate) prs_unread: std::collections::BTreeMap<String, &'static str>,
     /// The changed files the user ticked, in review lists and the Changes section.
     #[serde(skip)]
     pub done: std::collections::BTreeSet<crate::changes::Done>,
@@ -9028,6 +9031,7 @@ impl Default for Model {
             stacks_held: Default::default(),
             stacks_fetching: Default::default(),
             prs_refreshing: Default::default(),
+            prs_unread: Default::default(),
             done: Default::default(),
             evidence: crate::evidence::Evidence::default(),
             recordings: Default::default(),
@@ -11480,6 +11484,7 @@ impl Model {
             Action::SetPrs { repo, prs, branches } => {
                 // None to match (gh off, or a failed read): the repository has no marks.
                 self.prs.retain(|(of, ..)| *of != repo);
+                self.prs_unread.remove(&repo);
                 if !branches.is_empty() {
                     self.prs.push((repo, prs, branches));
                 }

@@ -326,6 +326,7 @@ impl Workspace {
                 }
                 _ => None,
             }).collect::<Vec<_>>(),
+            "unread": self.model.empty_folder(At::Rail).is_some_and(|root| self.model.prs_unread(root).is_some()),
             "refreshing": self.model.empty_folder(At::Rail).is_some_and(|root| self.model.prs_refreshing(root)),
             "checks": self.model.empty_folder(At::Rail).and_then(|root| self.model.shown_pr(root)?.checks_word()),
             "last": self.model.rail_is_last(),
@@ -608,16 +609,22 @@ impl Workspace {
     fn rail_refresh(&self, dir: &str, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         self.model.shown_pr(dir)?;
         let asking = self.model.prs_refreshing(dir);
+        let failed = self.model.prs_unread(dir);
         let came = self.model.pr_repo(dir).and_then(|repo| self.prs.came(repo));
         let tip = match came.map(|at| ottospace_core::activity::ago(at, crate::now_ms())) {
             _ if asking => "Checking GitHub…".to_string(),
+            _ if let Some(why) = failed => format!("Checking GitHub failed: {why}. Click to try again"),
             Some(ago) => format!("Check GitHub for new pushes · checked {ago}"),
             None => "Check GitHub for new pushes".into(),
         };
         let button =
             div().id("side-rail-refresh").relative().flex_none().w(px(18.)).flex().justify_center().rounded_sm();
         let button = button
-            .text_color(rgb(if asking { theme::PRIMARY } else { theme::MUTED }))
+            .text_color(rgb(match (asking, failed) {
+                (true, _) => theme::PRIMARY,
+                (_, Some(_)) => theme::WARNING,
+                _ => theme::MUTED,
+            }))
             .when(!asking, |button| button.cursor_pointer().hover(|s| s.bg(rgb(theme::BORDER_STRONG))))
             .child("↻")
             .child(self.rail_mark("refresh".into()))

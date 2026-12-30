@@ -43889,7 +43889,7 @@ fn a_stack_is_stepped_in_a_diff_and_every_view_of_the_checkout_follows() {
     let said = |o: &Otto| o.drawn()["toast"].to_string().contains("Checking GitHub failed").then_some(());
     otto.wait_for("why", said);
     otto.wait_for("ended", still);
-    assert_eq!(chips(&otto), Some(4));
+    assert_eq!((chips(&otto), &otto.drawn()["rail_review"]["unread"]), (Some(4), &json!(true)));
 }
 
 /// A comment on the whole stack goes to the pull request that last changed its line, or by ⇥ to another that shows
