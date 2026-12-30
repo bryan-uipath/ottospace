@@ -285,6 +285,8 @@ fn the_code_lapses_on_the_worker_too() {
 fn worker_hello(pin: &Pin) -> Hello {
     Hello {
         full: false,
+        access: Default::default(),
+        raises: false,
         pairing: pin.pairing,
         pin: pin.state,
         version: 1,

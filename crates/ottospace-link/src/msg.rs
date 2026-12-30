@@ -3,6 +3,8 @@
 //! a new variant there fails to compile until it is carried here. Changes only by adding, and a
 //! peer that reads a message it does not know ends the session: a new message needs `Hello.version`.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Key;
@@ -67,7 +69,7 @@ pub enum PairToWorker {
 }
 
 /// `Hello.version` of a worker built now.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 9;
 /// The first version whose `Start` takes `effort` and `told`: an older worker drops them unsaid.
 pub const TELLS: u32 = 2;
 /// The first version that takes a task's work (`Offer`, `Part`, `Start.work`).
@@ -80,6 +82,10 @@ pub const GIVES: u32 = 5;
 pub const OWNS: u32 = 6;
 /// The first version that lists its worktrees and removes one (`ReadTrees`, `DropTree`).
 pub const TREES: u32 = 7;
+/// The first version whose user gives each runner a level (`Hello.access`).
+pub const LEVELS: u32 = 8;
+/// The first version whose `Start` takes a level for its job alone (`mode`: `ask`, `auto`, `full`).
+pub const TASKS: u32 = 9;
 /// The most worktrees a `Trees` lists.
 pub const MAX_TREES: usize = 200;
 /// The most bytes of a moved task's pack, and of one `Part` of it (before base64).
@@ -134,6 +140,12 @@ pub struct Hello {
     /// Agents there may do anything its user can, in its home folder too (`HOME_ALIAS`).
     #[serde(default)]
     pub full: bool,
+    /// What each runner, by its name, does unasked (`auto`, `full`); one not in it asks. From `LEVELS` on.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub access: BTreeMap<String, String>,
+    /// A job may be given more than its runner's level (`Start.mode`). From `TASKS` on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raises: bool,
 }
 
 /// A user's answer to a pending approval. Bound to the request: a stale one is refused.

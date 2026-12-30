@@ -165,13 +165,6 @@ impl Workspace {
         if self.paste_files(window, cx) {
             return true;
         }
-        // One copied in Finder goes into a new app's line, by its path.
-        if matches!(self.model.field(), Some(("applet", _)))
-            && let Some(file) = self.clipboard.files().first()
-        {
-            self.edit(Edit::Paste(file.to_string_lossy().into_owned()), window, cx);
-            return true;
-        }
         // An image and no text (a screenshot copied): attached to the message being written.
         let writing = self.model.field().is_some_and(|(of, _)| matches!(of, "compose" | "talk"));
         if writing && self.clipboard.text(cx).is_none() && self.paste_image(window, cx) {
@@ -396,7 +389,6 @@ impl Workspace {
                     "btw" => ROWS,
                     "comment" => crate::viewer::comment_rows(&self.model)[1],
                     "compose" => ROWS,
-                    "applet" => 3,
                     _ => 1,
                 },
             })

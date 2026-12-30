@@ -112,7 +112,7 @@ What follows:
 
 **bun for `config.ts`, Node for language servers.** They look like one need and are not:
 
-- `config.ts` is our contract: a small API we choose. bun fits (runs TypeScript, 58 MB), as its plan says (`docs/ai/config-ts/plan.md`, on the local branch `config-ts-plan`).
+- `config.ts` is our contract: a small API we choose. bun fits (runs TypeScript, 58 MB), as its plan says (`docs/ai/config-ts/plan.md`).
 - Extensions are written and tested for Node. bun already fails on the first one tried. The cause is not known.
 - Node is 141 MB. Do not bundle it: use the one on `PATH`, else say which server needs it. Later, fetch a pinned one
   the first time something needs it, if people lack it. C needs Node for certain, so decide by C1.

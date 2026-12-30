@@ -8,7 +8,7 @@ use ottospace_core::hosts::{Ask, HostId, Login, Vars, VarsDo};
 use ottospace_core::load::{cores_text, ram_text};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::status_bar::bytes_text;
-use ottospace_core::workers::{Os, Pairing, Peer, State, Worker, WorkerId};
+use ottospace_core::workers::{Access, Os, Pairing, Peer, State, Worker, WorkerId};
 use ottospace_core::{Action, PaneId, progress, theme};
 use ottospace_worker_core::policy::folds;
 
@@ -627,7 +627,7 @@ impl Workspace {
         let asked = hosts.asked.as_ref() == Some(&connect);
         let ending = hosts.asked.as_ref() == Some(&delete);
         let access = match &hosts.asked {
-            Some(Ask::Access(of, full)) if of == id => Some(*full),
+            Some(Ask::Levels(of, runner)) if of == id => Some(*runner),
             _ => None,
         };
         let going = hosts.deleting.as_ref() == Some(id);
@@ -647,17 +647,8 @@ impl Workspace {
                 button("host-delete", ui::Button::Danger("Delete".into()), Action::HostDo { ask: delete }, cx),
                 button("host-cancel", ghost_label("Keep"), Action::HostAsk { ask: None }, cx),
             ],
-            _ if let Some(full) = access => {
-                let look = match full {
-                    true => ui::Button::Danger("Give full access".into()),
-                    false => ui::Button::Primary("Ask first".into()),
-                };
-                let ask = Ask::Access(id.clone(), full);
-                vec![
-                    button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx),
-                    button("host-access", look, Action::HostDo { ask }, cx),
-                ]
-            }
+            // Under its words: three do not fit beside its name.
+            _ if access.is_some() => Vec::new(),
             (None, true) => vec![
                 button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx),
                 button(
@@ -688,15 +679,7 @@ impl Workspace {
                 "Installs the Taloplex worker on {name} over SSH and shares the repositories in its home folder. \
                  Tasks run there as you, with the sign-ins it holds."
             )),
-            _ if access == Some(true) => Some(format!(
-                "Agents on {name} then run any command, change any file and use its sign-ins, without asking you. \
-                 A task needs no repository. For a machine kept for agents."
-            )),
-            _ if access.is_some() => Some(
-                "Agents there ask you before each command and change, and work in shared folders alone. \
-                 Tasks running there stop."
-                    .into(),
-            ),
+            _ if let Some(runner) = access => worker.map(|w| w.levels_words(runner)),
             (None, false) if hosts.granting.as_ref() == Some(id) => {
                 Some("Changing what agents there may do…".to_string())
             }
@@ -747,6 +730,18 @@ impl Workspace {
                 Login::GitHub => ui::Button::Ghost(ui::Face::Label(label.into())),
             };
             acts.push(button("host-sign-in", look, Action::HostSignIn { host: id.clone(), login }, cx));
+        }
+        if let (Some(runner), Some(worker)) = (access, worker) {
+            let mut acts = vec![button("host-cancel", ghost_label("Cancel"), Action::HostAsk { ask: None }, cx)];
+            for to in worker.offers(runner) {
+                let (kind, look) = match to {
+                    Access::Ask => ("host-access-ask", ui::Button::Primary("Ask first".into())),
+                    Access::Auto => ("host-access-auto", ui::Button::Primary("Auto".into())),
+                    Access::Full => ("host-access-full", ui::Button::Danger("Give full access".into())),
+                };
+                acts.push(button(kind, look, Action::HostDo { ask: Ask::Access(id.clone(), runner, to) }, cx));
+            }
+            rows.push(div().flex().flex_wrap().justify_end().gap_1().px_2().pb_1().children(acts).into_any_element());
         }
         let vars = hosts.vars.as_ref().filter(|v| free && v.host == *id);
         if let Some(vars) = vars {
@@ -1057,7 +1052,7 @@ impl Workspace {
             };
             // A click opens all of it under it, or closes it: a heading, as a repository's name in Repos.
             let open = self.model.machines_open.contains(&id);
-            let tip = SharedString::from(match worker.full {
+            let tip = SharedString::from(match worker.full() {
                 true => format!("{} · full access: a task tagged %{0} runs there unasked", worker.name),
                 false => format!("{} · a task tagged %{0} runs there", worker.name),
             });
@@ -1092,6 +1087,7 @@ impl Workspace {
                 rows.push(hint(detail_line(worker, now)));
             }
             rows.extend(load_line(worker).filter(|_| open));
+            rows.extend(worker.runners_line().filter(|_| open).map(hint));
             // Its SSH forward down: why, not only that it is offline.
             let down = worker.host.as_ref().filter(|_| worker.link != ottospace_core::workers::Link::Up);
             let port = self.model.workers_reach.port();
