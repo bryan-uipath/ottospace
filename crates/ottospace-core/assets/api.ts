@@ -9,7 +9,7 @@ export type Failure = Error & {
   code:
     | "bad_input" // Not as the call takes it: a key that is empty or over 200 bytes of UTF-8, a value that holds itself, an event there is none of.
     | "too_big" // A value over 1 MB as JSON, or 16 MB kept in all.
-    | "unavailable" // It could not be read or written now; in `config.ts`, or no command runs (its top level).
+    | "unavailable" // It could not be read or written now; in `config.ts`, or asked at its top level, not in a command.
     | "failed" // `shell.cmd` alone, in `config.ts`: the line did not run, or ended with another exit code.
     | "timeout"; // `shell.cmd` alone: it took too long.
 };
@@ -28,7 +28,7 @@ export type AppWindow = {
   id: number;
   /** macOS's own name for it, the same each time it opens, e.g. `zm.meeting.window.main`; null: its app gives none. */
   identifier: string | null;
-  /** Its app's bundle id, e.g. `us.zoom.xos`. */
+  /** Its app's bundle id, e.g. `us.zoom.xos`; its name if it has none. */
   app: string;
   /** Empty: it has none, or its app did not answer. */
   title: string;

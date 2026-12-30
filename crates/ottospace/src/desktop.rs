@@ -260,9 +260,12 @@ impl Workspace {
     /// Reads the desktop's windows with their titles, off this thread, for a command of the user's `config.ts`; in a
     /// test run the made-up ones, but in an app-window run the canary's.
     pub(crate) fn windows_lister(&self) -> Box<dyn Fn() -> Vec<desktop::Listed> + Send> {
-        let (skip, _) = self.desktop_skip_titled();
+        let hosted = self.config_ts.hosted.clone();
         match movable(self.host_only) {
-            Some(only) => Box::new(move || ottospace_mac::on_screen::listed(&skip, only)),
+            Some(only) => Box::new(move || {
+                let skip = hosted.lock().unwrap_or_else(|held| held.into_inner()).clone();
+                ottospace_mac::on_screen::listed(&skip, only)
+            }),
             None => {
                 let made_up: Vec<desktop::Listed> =
                     self.model.desktop().windows().iter().cloned().map(Into::into).collect();

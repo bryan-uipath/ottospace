@@ -1,7 +1,7 @@
 // Runs `config.ts` beside it, then the command whose title it is given, if any. Says what the file registered, or
 // what failed, in `said.json`.
 import { writeFileSync } from "node:fs";
-import { idle, registered } from "taloplex";
+import { begin, idle, registered } from "taloplex";
 
 type Said = { commands: string[] } | { error: string; line?: number };
 
@@ -28,6 +28,7 @@ try {
   if (title !== undefined) {
     const chosen = registered.find((command) => command.title === title);
     if (!chosen) throw new Error("config.ts did not register it this time");
+    begin();
     await chosen.run();
     await idle();
   }

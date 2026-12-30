@@ -18,7 +18,7 @@ The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts),
 ## Who has what
 
 `config.ts` here is a command you ran, or an offered action you pressed. A rule (`layout`, `when`) has `windows.list` alone.
-The file's top level has `command` and `shell.cmd` alone: it also runs where no command was chosen, as a client's `ottospace config check` does.
+The file's top level has `command` and `shell.cmd` alone: it also runs where no command was chosen, by a client's `ottospace config check` too.
 
 | Call | An app | `config.ts` | Built |
 |---|---|---|---|
@@ -55,8 +55,8 @@ The file's top level has `command` and `shell.cmd` alone: it also runs where no 
 
 1. **One file of types** for both (`api.ts`), told to the apps' builder in place of its prompt's own list, and an e2e test in which the app's
    bun checks the page's script against it. A `code` on `shell.cmd`'s errors. No new power. Built.
-2. **The pipe, with the first call `config.ts` cannot do for itself**, `windows.list`, and `store`. The pipe is bun's stdin, a socket used both
-   ways: a line asks, a line answers, one at a time, while a command runs. What it keeps: `~/.ottospace/config-data`. An app's
+2. **The pipe, with the first call `config.ts` cannot do for itself**, `windows.list`, and `store`. The pipe is a socket used both ways, bun's
+   alone: what a command starts has no end of it, and its stdin is empty. A line asks, a line answers, one at a time, while a command runs. What it keeps: `~/.ottospace/config-data`. An app's
    `windows.list` waits for its permissions (`uses`). Built.
 3. **The rest**, each once apps have it.
 

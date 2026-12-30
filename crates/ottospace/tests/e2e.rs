@@ -41410,8 +41410,8 @@ fn config_ts_runs_only_the_text_the_user_turned_on() {
     let bun = home.join("bun");
     let ran = home.join("ran");
     let script = format!(
-        "#!/bin/sh\n[ \"$3\" = One ] && echo '{{\"op\":\"windows\"}}' >&0 && read -r said && echo \"$said\" > '{ran}.said'\n\
-         [ \"$3\" = One ] && echo '{{\"op\":\"set\",\"key\":\"k\",\"value\":\"[1]\"}}' >&0 && read -r said\n\
+        "#!/bin/sh\n[ \"$3\" = One ] && echo '{{\"op\":\"windows\"}}' >&3 && read -r said <&3 && echo \"$said\" > '{ran}.said'\n\
+         [ \"$3\" = One ] && echo '{{\"op\":\"set\",\"key\":\"k\",\"value\":\"[1]\"}}' >&3 && read -r said <&3\n\
          [ -n \"$3\" ] && echo \"$3\" >> '{ran}'\n\
          grep -q 'Toggle Dock' config.ts && echo '{{\"commands\":[\"Toggle Dock\"]}}' > said.json && exit\n[ \"$3\" = Two ] && echo '{{\"error\":\"made up\"}}' > said.json && exit\n\
          echo '{{\"commands\":[\"One\",\"Two\"]}}' > said.json\n",

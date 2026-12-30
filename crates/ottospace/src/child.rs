@@ -34,15 +34,8 @@ pub fn run_until(mut command: Command, timeout: Duration, most: u64, stop: &dyn 
 }
 
 /// `run_until` in a process group of its own, killed whole as it ends: what it started goes too.
-/// `stdin`: what it reads there.
-pub fn run_group(
-    mut command: Command,
-    stdin: Stdio,
-    timeout: Duration,
-    most: u64,
-    stop: &dyn Fn() -> bool,
-) -> Result<Said, String> {
-    command.stdin(stdin);
+/// Its stdin is as the caller set it.
+pub fn run_group(mut command: Command, timeout: Duration, most: u64, stop: &dyn Fn() -> bool) -> Result<Said, String> {
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
     run_fed(command, None, timeout, most, stop, true)
 }
