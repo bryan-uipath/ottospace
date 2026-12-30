@@ -6326,6 +6326,16 @@ fn check(m: &Model) -> Result<(), String> {
         );
         ensure!(queue.iter().all(|q| q.draft != Some(draft.id) || q.text == draft.message()), "its words changed");
     }
+    // A reply waits in line only while there is one, for an open task: under Later, never what ⌘J opens.
+    for chat in m.chats.iter().filter(|chat| chat.lined) {
+        let open = chat.subject.task().and_then(|id| m.tasks.live(id)).is_some_and(|t| t.undone());
+        ensure!(
+            open && !chat.held && !m.queue_of(&chat.subject).is_empty(),
+            "{:?} is in line for nothing",
+            chat.subject
+        );
+    }
+    ensure!(m.next_task().is_none_or(|id| !m.replies().contains(&id)), "⌘J opens a task whose reply waits");
     // A queued message is never empty, and a queue stays small enough for its task's file.
     for task in &m.tasks.list {
         ensure!(task.queued.iter().all(|q| !q.text.trim().is_empty()), "an empty message queued in task {}", task.id);
@@ -10482,8 +10492,11 @@ impl Run {
                     let resumed = origin == Origin::System
                         && matches!(effect, Effect::AgentSend { text, .. } if text == "continue")
                         && matches!(action, Action::Tick { now } if chats_before.iter().any(|c| c.subject == *task && c.resume_at.is_some_and(|at| at <= now)));
+                    // Or their reply that waited in line: room came, or their Start now.
+                    let lined = chats_before.iter().any(|c| c.subject == *task && c.lined)
+                        && (user || origin == Origin::System && matches!(action, Action::Tick { .. }));
                     ensure!(
-                        (user && (shown || decided) || device || held || resumed) && m.agent_runs(task),
+                        (user && (shown || decided) || device || held || resumed || lined) && m.agent_runs(task),
                         "{origin:?} reached {task:?}: not the user, or not shown"
                     );
                 }

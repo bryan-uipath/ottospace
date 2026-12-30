@@ -11,12 +11,16 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
 | The limit | `working` (5); `curtain` (10) while the Curtain is up, a call apart. `0`: none |
 | Counts | a task whose agent starts or works on this Mac, a routine's too; a call of several is one |
 | Does not count | one that waits for you or on a background command (a build, a CI watch; a sub-agent there counts), sleeps or is done; a worker's (it counts on that machine); a session of your own in a terminal |
-| Waits | your ⌘↵ (new task, quick note), Ask's start, a timed start whose time came |
-| Never waits | a message or Resume, Start in a conversation, a routine, a phone's start |
-| Order | priority, then oldest; a new start does not pass those in line |
+| Waits | your ⌘↵ (new task, quick note), Ask's start, a timed start whose time came, your ↵ to a task whose agent idles or ended (a review's comments sent to it too) |
+| Never waits | ⌘↵ or Resume in a conversation, an answer to a card, a message to an agent at work, in a call or to a done task, Start in a conversation, a routine, a phone's start or message |
+| Order | priority, then oldest, replies and starts in one line; a new one does not pass those in line |
 
 - **Seen**: under Later, first, `next in line`. The word is not "queued": that is a message waiting for an agent.
 - **Pushed**: Start now in the task's menu, the user's alone.
+- **A reply in line** (`Chat::lined`) is the task's queued message: Edit and × take it back, more join it. Its task counts as
+  snoozed until it goes: under Later, not ⌘J's. A turn its agent starts by itself, or a question, shows it as usual meanwhile.
+  Your stop (the turn, the agent) takes it out: its message waits for your ↵.
+  Not kept: after a restart it waits for your ↵ under Needs you, as any queued message (a task file is no consent).
 - **Sent away**: Start on `<machine>` in the same menu (`start_there.rs`), the user's alone: it leaves the line.
 - **Offered before it waits**: the new-task box says the place it would have, and offers a machine (`box_waits.rs`), ⌃↵.
   It only offers: ↵ always waits here, and no line goes elsewhere by itself.

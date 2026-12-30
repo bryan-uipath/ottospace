@@ -746,6 +746,10 @@ impl Model {
                 }
                 let subject = Subject::Task(task);
                 let before: Vec<u64> = self.queue_of(&subject).iter().map(|queued| queued.id).collect();
+                // A device's never waits for room: what waits goes before it, unless it may not start its agent.
+                if grants.control || self.talk_live(&subject) || !self.starts_unasked(&subject) {
+                    self.unline(&subject);
+                }
                 self.send_or_queue(&subject, text.clone(), effects);
                 // Queued without `control`: marked, so it is not sent once its agent asks nothing.
                 if !grants.control

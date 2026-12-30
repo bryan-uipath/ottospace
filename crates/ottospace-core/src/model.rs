@@ -10558,6 +10558,7 @@ impl Model {
         self.settle_verdicts(&states, &mut effects);
         self.tasks.finished(&states, self.now);
         self.settle_finish();
+        self.settle_replies();
         self.repo_unhold();
         // Only the user's own undo links a dismissed task's tabs again.
         let was_done = |id: &TaskId| states.iter().any(|(task, state)| task == id && *state == State::Done);
@@ -11541,8 +11542,14 @@ impl Model {
             },
             Action::HandoffContinue { id, agent } => self.handoff_continue(id, agent, effects),
             Action::TaskSetState { id, state } => self.tasks.set_state(id, state),
-            Action::TaskSnooze { id, until } => self.tasks.snooze(id, until),
-            Action::TaskHold { id } => self.tasks.hold(id),
+            Action::TaskSnooze { id, until } => {
+                self.reply_off(&Subject::Task(id));
+                self.tasks.snooze(id, until)
+            }
+            Action::TaskHold { id } => {
+                self.reply_off(&Subject::Task(id));
+                self.tasks.hold(id)
+            }
             Action::TaskDismiss { id } => self.dismiss(id, None, effects),
             Action::TaskName { id, name } => self.task_rename(id, &name),
             Action::TaskUndo => self.later_undo(),
@@ -13659,6 +13666,8 @@ impl Model {
                     return self.chat_act(Action::TalkSend, effects);
                 }
                 if let Some(subject) = self.talk_lane() {
+                    // The user's Resume: its messages in line go with it.
+                    self.unline(&subject);
                     self.talk_to(subject, true, effects);
                 }
             }
@@ -13847,6 +13856,7 @@ impl Model {
                 let auto: Vec<Subject> = auto.into_iter().filter(|subject| self.session_of(subject) == key).collect();
                 self.resume_reads.retain(|task| !auto.contains(&Subject::Task(*task)));
                 let auto = auto.into_iter().filter(|_| idle);
+                let asked = answered.clone();
                 for subject in answered.into_iter().filter(|_| !busy).chain(auto) {
                     let start = Some(&subject).filter(|s| !self.agent_runs(s)).and_then(|s| self.agent_start(s));
                     if let Some((start @ agents::Start::Resume { .. }, cwd)) = start {
@@ -13856,8 +13866,15 @@ impl Model {
                         effects.push(self.start_effect(subject, start, cwd, None));
                     }
                 }
+                // Not started: a reply that waited for it is the user's to send again.
+                for subject in asked {
+                    if !self.agent_runs(&subject) {
+                        self.reply_holds(&subject);
+                    }
+                }
             }
             Action::TaskStop { id } => {
+                self.reply_off(&id);
                 if let Some(task) = id.task() {
                     self.move_drop(task);
                     self.back_drop(task, effects);
@@ -17001,6 +17018,7 @@ impl Model {
     /// A move made with the mouse: if it changed the task, a notice offers to take it back.
     fn row_move(&mut self, id: TaskId, moved: Moved, change: impl FnOnce(&mut Tasks)) {
         let before = self.tasks.get(id).cloned();
+        self.reply_off(&Subject::Task(id));
         change(&mut self.tasks);
         if before.is_some() && self.tasks.get(id) != before.as_ref() {
             self.undo_offer = Some(Notice { moved, until: self.now.saturating_add(NOTICE_MS) });
@@ -18107,7 +18125,7 @@ impl Model {
     /// Tasks under Needs you by state that the user snoozed in their header: listed under Later.
     pub(crate) fn snoozed_needing(&self) -> usize {
         let needs = |id| self.tasks.get(id).is_some_and(|t| t.group() == Some(tasks::Group::NeedsYou));
-        self.finish.snoozed.iter().filter(|s| needs(s.task)).count()
+        self.tasks.list.iter().filter(|task| self.snoozed(task.id) && needs(task.id)).count()
     }
 
     /// The pane a session runs in, as found there, in any tab.
