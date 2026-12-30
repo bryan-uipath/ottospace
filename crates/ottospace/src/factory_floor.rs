@@ -726,7 +726,7 @@ impl Workspace {
             }))
             .tooltip(move |_, cx| gpui::AnyView::from(cx.new(|_| crate::Tooltip(hover.clone().into()))));
         let runner = match &station.kind {
-            Kind::Agent(agent) => self.model.factory_agent(&agent.name).0.runner,
+            Kind::Agent(agent) => self.model.factory_agent(agent).0.runner,
             _ => None,
         };
         // Clear of the roof's sign: over it, or from above at the pad's corner.
@@ -757,20 +757,12 @@ impl Workspace {
         let (mut rows, mut told) = (Vec::new(), None);
         match &station.kind {
             Kind::Agent(agent) => {
-                let (who, prompt) = self.model.factory_agent(&agent.name);
-                rows.push(row("Agent", agent.name.clone()));
+                let (who, own) = self.model.factory_agent(agent);
+                rows.extend(agent.name.clone().map(|name| row("Agent", name)));
                 rows.extend(who.runner.map(|runner| row("Runs", runner.spec().display.into())));
                 rows.push(row("On", agent.machine.clone().unwrap_or_else(|| "this Mac".into())));
                 rows.extend(who.runner.map(|_| row("Model", who.model.unwrap_or_else(|| "its default".into()))));
-                told = prompt.map(|prompt| {
-                    let prompt = div()
-                        .id(ElementId::Name(format!("factory-told:{id}").into()))
-                        .max_h(px(160.))
-                        .overflow_y_scroll()
-                        .text_color(rgb(theme::MUTED))
-                        .child(prompt.to_string());
-                    div().pt_1().border_t_1().border_color(rgb(theme::BORDER)).child(prompt)
-                });
+                told = own;
             }
             Kind::Routine { name, .. } => rows.push(row("Routine", name.clone())),
             _ => {}
@@ -778,6 +770,22 @@ impl Workspace {
         rows.extend(
             station.to.iter().map(|(answer, to)| row(answer.map_or("Then", |answer| answer.name()), to.clone())),
         );
+        rows.extend((!station.output.is_empty()).then(|| row("Gives", station.output.join(", "))));
+        // What it is told here, then what its agent is told everywhere.
+        let here = station.prompt.clone().map(|here| div().child(here));
+        let told = told.map(|own| div().text_color(rgb(theme::MUTED)).child(own.to_string()));
+        let told: Vec<_> = here.into_iter().chain(told).collect();
+        let told = (!told.is_empty()).then(|| {
+            let told = div()
+                .id(ElementId::Name(format!("factory-told:{id}").into()))
+                .max_h(px(160.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(told);
+            div().pt_1().border_t_1().border_color(rgb(theme::BORDER)).child(told)
+        });
         let wrong = factory.wrong_at(&station.id);
         let wrong = wrong.map(|said| div().text_color(rgb(theme::ERROR)).child(said.to_string()));
         let own = format!("factory-card:{id}");

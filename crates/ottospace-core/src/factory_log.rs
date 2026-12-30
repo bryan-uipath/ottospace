@@ -239,6 +239,8 @@ mod tests {
             id: id.to_string(),
             kind: Kind::Queue { auto: false },
             to: Vec::new(),
+            prompt: None,
+            output: Vec::new(),
             lines: None,
         };
         Factory {

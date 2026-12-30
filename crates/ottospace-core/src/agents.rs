@@ -269,6 +269,16 @@ pub struct Agent {
     pub effort: Option<String>,
 }
 
+impl Agent {
+    /// It in a few words: `Claude Code claude-opus-5-5 @high`. None: it names nothing.
+    pub fn said(&self) -> Option<String> {
+        let effort = self.effort.as_ref().map(|effort| format!("@{effort}"));
+        let words = [self.runner.map(|runner| runner.spec().display.to_string()), self.model.clone(), effort];
+        let words: Vec<String> = words.into_iter().flatten().collect();
+        (!words.is_empty()).then(|| words.join(" "))
+    }
+}
+
 /// A runner and a model typed outright, listed or not: `codex-gpt-7` → (`codex`, `gpt-7`).
 /// The runner's name in small letters, then `-`, then a name (`is_name`).
 pub fn typed(name: &str) -> Option<(RunnerId, &str)> {

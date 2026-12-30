@@ -41233,7 +41233,8 @@ fn a_factorys_file_is_its_city() {
     let text = |to: &str| {
         format!(
             "version: 1\nname: made-up\nrepo: {}\nstations:\n  todo:\n    queue: priority\n    to: {to}\n  fix:\n    \
-             agent: made-up-fixer\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n",
+             agent: made-up-fixer\n    prompt: |\n      # Here\n      * the *whole* of it\n    output: {{ type: object, \
+             properties: {{ note: {{ type: string }} }} }}\n    worktree: new\n    to: land\n  land:\n    gate: ready-to-land\n",
             app.display()
         )
     };

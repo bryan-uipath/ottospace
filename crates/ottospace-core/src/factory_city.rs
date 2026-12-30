@@ -395,7 +395,8 @@ mod tests {
 
     fn agent(read: bool) -> Kind {
         Kind::Agent(Agent {
-            name: "a".into(),
+            name: Some("a".into()),
+            model: None,
             read,
             worktree: Worktree::New,
             machine: None,
@@ -407,7 +408,14 @@ mod tests {
     }
 
     fn station(id: &str, kind: Kind, to: &[&str]) -> Station {
-        Station { id: id.into(), kind, to: to.iter().map(|to| (None, to.to_string())).collect(), lines: None }
+        Station {
+            id: id.into(),
+            kind,
+            to: to.iter().map(|to| (None, to.to_string())).collect(),
+            prompt: None,
+            output: Vec::new(),
+            lines: None,
+        }
     }
 
     /// Two sources, one queue, a fix its review sends back, and a gate.

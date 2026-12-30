@@ -129,9 +129,11 @@ impl Model {
         shown.collect()
     }
 
-    /// Who a station's agent `name` is: what runs it, its model, and what its file tells it.
-    pub fn factory_agent(&self, name: &str) -> (crate::agents::Agent, Option<&str>) {
-        (self.agent(name), crate::agents::instructions(name, &self.models, &self.saved_agents))
+    /// Who a station's agent is: what runs it, its model (the station's own first), and what its file tells it.
+    pub fn factory_agent(&self, agent: &crate::factories::Agent) -> (crate::agents::Agent, Option<&str>) {
+        let name = agent.name.as_deref();
+        let who = agent.model.clone().or_else(|| name.map(|name| self.agent(name))).unwrap_or_default();
+        (who, name.and_then(|name| crate::agents::instructions(name, &self.models, &self.saved_agents)))
     }
 
     /// `factory_at`, while its city shows: not turned to its text, opened at a line of it, or typed into.
@@ -1865,7 +1867,14 @@ mod tests {
         let id = m.focused.unwrap_or_default();
         read(&mut m, id, FILE, 9);
         assert!(m.factory_shown(id).is_none() && !m.viewer_edit_shown(id), "not listed: a file as any");
-        let todo = Station { id: "todo".into(), kind: Of::Queue { auto: false }, to: Vec::new(), lines: Some([5, 6]) };
+        let todo = Station {
+            id: "todo".into(),
+            kind: Of::Queue { auto: false },
+            to: Vec::new(),
+            prompt: None,
+            output: Vec::new(),
+            lines: Some([5, 6]),
+        };
         let listed = vec![Factory { file: FILE.into(), stations: vec![todo], ..Factory::default() }];
         m.update(Action::SetFactories { on: true, listed }.sent_by(Origin::System));
         assert!(m.factory_shown(id).is_some() && m.viewer_edit_shown(id));
@@ -1938,7 +1947,7 @@ mod tests {
         let set = Action::SetRoutines { dir: Some("/r".into()), listed: vec![ci], broken: Vec::new() };
         m.update(set.sent_by(Origin::System));
         let kind = Of::Routine { name: "CI".into(), external: false };
-        let station = Station { id: "ci".into(), kind, to: Vec::new(), lines: None };
+        let station = Station { id: "ci".into(), kind, to: Vec::new(), prompt: None, output: Vec::new(), lines: None };
         let factory =
             |repo: &str| Factory { repo: Some(repo.into()), stations: vec![station.clone()], ..Factory::default() };
         let lit = |m: &Model, repo| m.factory_work(&factory(repo)).held(0).running.is_some();
@@ -1964,6 +1973,8 @@ mod tests {
             id: id.into(),
             kind: Of::Queue { auto: false },
             to: Vec::new(),
+            prompt: None,
+            output: Vec::new(),
             lines: Some(lines),
         };
         let stations = vec![station("todo", [5, 6]), station("next", [7, 8])];
