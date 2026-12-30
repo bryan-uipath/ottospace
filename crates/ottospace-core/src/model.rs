@@ -8233,10 +8233,10 @@ pub struct Model {
     /// The workers whose rows show their tasks: the user's clicks.
     #[serde(skip)]
     pub machines_open: Vec<crate::workers::WorkerId>,
-    /// Those whose Repos are open (none), and which repositories in it are.
+    /// The repositories open in each one's Repos.
     #[serde(skip)]
     pub machine_repos_open: Vec<(crate::workers::WorkerId, String)>,
-    /// The worktrees on each, once its Repos were opened.
+    /// The worktrees on each, once its row was opened.
     #[serde(skip)]
     pub trees: std::collections::BTreeMap<crate::workers::WorkerId, trees::Trees>,
     /// The dispatcher's tasks on their way to be filed for Ask (`Effect::AskFile`, `AskRouted`): the

@@ -94,11 +94,7 @@ impl Model {
             Action::HostAsk { ask } => {
                 self.hosts.asked = ask.filter(|ask| self.host_asks(ask) && self.host_may(ask));
             }
-            Action::HostDo { ask } if !self.host_asks(&ask) => {
-                if self.host_may(&ask) {
-                    self.host_do(ask, effects);
-                }
-            }
+            Action::HostDo { ask } if !self.host_asks(&ask) && self.host_may(&ask) => self.host_do(ask, effects),
             // Only what the confirm on show says.
             Action::HostDo { ask } => {
                 if self.hosts.asked.as_ref() == Some(&ask) && self.host_may(&ask) {
@@ -693,7 +689,9 @@ impl Model {
                     && !(busy || connecting || self.hosts.deleting.is_some())
             }
             HostAsk::Access(id, runner, access) => {
-                let offered = self.host_worker(id).is_some_and(|w| w.offers(*runner).contains(access));
+                let offered = self
+                    .host_worker(id)
+                    .is_some_and(|w| w.access(*runner) != *access && w.offers(*runner).contains(access));
                 offered && self.host_levels(id, *runner)
             }
             HostAsk::Editor(id) => {
@@ -707,7 +705,7 @@ impl Model {
     }
 
     /// Whether the user can change what `runner` may do on `id` now.
-    pub fn host_levels(&self, id: &HostId, runner: RunnerId) -> bool {
+    pub(crate) fn host_levels(&self, id: &HostId, runner: RunnerId) -> bool {
         let worker = self.host_worker(id).filter(|w| w.link == Link::Up && workers::unrun(w, runner).is_none());
         // As a clone: it changes the same policy.
         worker.is_some() && self.host_clones(id)
@@ -769,7 +767,8 @@ impl Model {
             self.hosts.vars = None;
         }
         let Some(ask) = &self.hosts.asked else { return };
-        if !shows || !self.host_may(ask) {
+        // One that no longer asks has no words to show, nor a Cancel.
+        if !shows || !self.host_may(ask) || !self.host_asks(ask) {
             self.hosts.asked = None;
         }
     }
@@ -1485,7 +1484,7 @@ pub(super) mod tests {
         }
     }
 
-    /// The user's Remove… and its yes: the yes's effects.
+    /// The user's Unpair… and its yes: the yes's effects.
     fn remove(m: &mut Model, worker: WorkerId) -> Vec<Effect> {
         show_machines(m);
         let ask = HostAsk::Remove(worker);
@@ -3415,6 +3414,12 @@ pub(super) mod tests {
         assert!(levels(&mut m, 0).1.is_empty());
         assert_eq!(m.hosts.asked.take(), Some(to(Access::Ask)));
         m.update(hello(Access::Full));
+        // Lowered there while the question of less shows: it is more now, so the question goes.
+        m.update(Action::HostAsk { ask: Some(to(Access::Auto)) }.sent_by(Origin::User));
+        assert_eq!(m.hosts.asked, Some(to(Access::Auto)));
+        m.update(hello(Access::Ask));
+        assert_eq!(m.hosts.asked, None);
+        m.update(hello(Access::Full));
         let codex = crate::workers::Ask { runner: Some(RunnerId::Codex), ..Default::default() };
         m.workers[0].runners.push(RunnerId::Codex);
         assert!(workers::unfit(&m.workers[0], &codex).is_some(), "one runner's home is not another's");
@@ -3632,7 +3637,7 @@ pub(super) mod tests {
         assert_eq!((m.tasks.list.len(), m.tasks.list[0].machine), (1, None), "this Mac, as the user picked");
     }
 
-    /// ⋯ on a machine's row is a menu as every row's: Remove… and Delete… ask, and only their yes does it.
+    /// ⋯ on a machine's row is a menu as every row's: Unpair… and Delete machine… ask, and only their yes does it.
     #[test]
     fn a_machines_menu_asks_before_it_removes_or_deletes() {
         let mut m = paired();

@@ -6,7 +6,7 @@
 //! row of the Repos section (a right click: Delete worktree…, Lock or Unlock worktree), and the Repos section's + (Local
 //! folder…, From GitHub…), and an app pane's or a slot's ⋯ (`slots` on: Create slot…, or Edit
 //! slot…, Offer again, Give back the window and Clear slot), and the conversation's model (its
-//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss), and a machine's row in Machines (Remove…, or Delete…); another row gets one by naming its
+//! runner's models, `Model::talk_models`), and the left rail's … (its folded tools), and a routine's ⋯ (Open file, Delete routine…) and its run's (Discuss), and a machine's row in Machines (Unpair…, or Delete machine…) and its agent's level (Ask first, Auto, Full access…); another row gets one by naming its
 //! items in `row_items`.
 
 use crate::agent_mode::Level;
@@ -685,7 +685,7 @@ impl Model {
                 return first.into_iter().flatten().chain(acts).collect();
             }
             MenuOf::Access(id, runner) if !self.hosts.asks_of(id) && self.host_levels(id, *runner) => {
-                let levels = self.host_worker(id).map(|w| w.levels_of(*runner));
+                let levels = self.host_worker(id).map(|w| w.offers(*runner));
                 return levels.into_iter().flatten().map(Item::Level).collect();
             }
             MenuOf::Machine(_) | MenuOf::Host(_) | MenuOf::Access(..) => &[],

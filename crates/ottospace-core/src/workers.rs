@@ -271,11 +271,12 @@ impl Worker {
         self.access.get(&runner).copied().unwrap_or_default()
     }
 
-    /// The levels the user may change `runner` to there: never the one it has.
+    /// The levels on `runner`'s menu there: the one it has, and those it may be changed to. A worker an older
+    /// ottospace installed has no Auto.
     pub fn offers(&self, runner: RunnerId) -> Vec<Access> {
         let auto = self.levels && runner.spec().confined.is_some_and(|c| c.has_auto());
         let had = self.access(runner);
-        Access::ALL.into_iter().filter(|a| *a != had && (*a != Access::Auto || auto)).collect()
+        Access::ALL.into_iter().filter(|a| *a == had || *a != Access::Auto || auto).collect()
     }
 
     /// The levels a task of `runner` may be started with there, for itself alone.
@@ -284,12 +285,6 @@ impl Worker {
         let auto = runner.spec().confined.is_some_and(|c| c.has_auto());
         let most = if raises { Access::Full } else { self.access(runner) };
         Access::ALL.into_iter().filter(|a| *a <= most && (*a != Access::Auto || auto)).collect()
-    }
-
-    /// The levels on `runner`'s menu there: the one it has, and those it may be changed to.
-    pub fn levels_of(&self, runner: RunnerId) -> Vec<Access> {
-        let (had, offers) = (self.access(runner), self.offers(runner));
-        Access::ALL.into_iter().filter(|a| *a == had || offers.contains(a)).collect()
     }
 
     /// What `runner` changed to `to` there is asked first: all of the machine given, or less than now, which stops
@@ -509,7 +504,7 @@ impl Access {
     pub fn says(self, runner: RunnerId) -> &'static str {
         match self {
             Access::Ask => "You approve each command and change",
-            Access::Auto if runner == RunnerId::Codex => "Writes in its task's folder; no network",
+            Access::Auto if runner == RunnerId::Codex => "Reads any file, writes in its task's folder; no network",
             Access::Auto => "Runs what it judges safe, in any folder",
             Access::Full => "Any command, any file, never asks",
         }
