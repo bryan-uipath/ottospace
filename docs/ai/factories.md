@@ -3,8 +3,8 @@
 A factory is a file that connects routines, agents, queues and gates: a routine finds work, each finding
 is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
-Built (`factories` flag): files are read, checked, listed and drawn as a city. **Nothing runs.** Next: a kept backlog,
-then arming and runs, each a pull request of its own.
+Built (`factories` flag): files are read, checked, listed and drawn as a city; the user adds work to its queues, kept in
+its log. **Nothing runs.** Next: arming and runs, each a pull request of its own.
 
 ## Files
 

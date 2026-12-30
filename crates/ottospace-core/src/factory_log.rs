@@ -49,8 +49,7 @@ pub struct Packet {
     pub title: String,
     pub station: String,
     pub urgent: bool,
-    pub added: u64,
-    pub rejected: Option<u64>,
+    pub rejected: bool,
 }
 
 /// What a log replays to.
@@ -79,8 +78,8 @@ impl State {
 
     /// A new packet, last in queue `station`. None: a blank title.
     pub fn add(&self, station: &str, title: &str, at: u64) -> Option<Entry> {
-        let title: String = title.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(MAX_TITLE).collect();
-        let packet = self.packets.last_key_value().map_or(1, |(last, _)| last + 1);
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        let packet = self.packets.len() as PacketId + 1;
         (!title.is_empty()).then(|| self.next(Event::Added { packet, station: station.into(), title }, at))?
     }
 
@@ -91,22 +90,22 @@ impl State {
         let lost = |packet: &PacketId| format!("entry {}: no packet {packet}", entry.n);
         match &entry.event {
             Event::Added { packet, station, title } => {
-                if self.packets.contains_key(packet) {
-                    return Err(format!("entry {}: packet {packet} is there already", entry.n));
+                // Numbered with no gap either: none goes from `packets`.
+                if *packet != self.packets.len() as PacketId + 1 {
+                    return Err(format!("entry {}: packet {packet} is out of turn", entry.n));
                 }
                 let new = Packet {
                     id: *packet,
                     title: title.clone(),
                     station: station.clone(),
                     urgent: false,
-                    added: entry.at,
-                    rejected: None,
+                    rejected: false,
                 };
                 self.packets.insert(*packet, new);
             }
             Event::Urgent { packet, on } => self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.urgent = *on,
             Event::Rejected { packet } => {
-                self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.rejected.get_or_insert(entry.at);
+                self.packets.get_mut(packet).ok_or_else(|| lost(packet))?.rejected = true;
             }
         }
         self.last = entry.n;
@@ -120,7 +119,7 @@ impl State {
         let first = factory.stations.iter().find(|s| matches!(s.kind, Kind::Queue { .. }));
         let first = first.is_some_and(|s| s.id == station);
         let here = |packet: &&Packet| packet.station == station || first && !queue(&packet.station);
-        let open = self.packets.values().filter(|packet| packet.rejected.is_none());
+        let open = self.packets.values().filter(|packet| !packet.rejected);
         let mut here: Vec<&Packet> = open.filter(here).collect();
         here.sort_by_key(|packet| (!packet.urgent, packet.id));
         here
@@ -162,14 +161,15 @@ impl Model {
         self.mark_input = Some(MarkInput::Packet { pane, station, text: Field::new("", MAX_TITLE) });
     }
 
-    /// ↵ on a packet: written, and the field waits for the next. An empty one ends it.
+    /// ↵ on a packet: to be written; its words stay until it is (`factory_logged`). An empty one ends it.
     pub(crate) fn packet_submit(&mut self, effects: &mut Vec<Effect>) {
-        let Some(MarkInput::Packet { pane, station, text }) = self.mark_input.take() else { return };
-        let Some(factory) = self.factory_shown(pane) else { return };
-        let entry = self.factory_log(factory).and_then(|log| log.add(&station, text.text(), self.now));
-        let Some(entry) = entry else { return };
-        effects.push(Effect::FactoryLog { file: factory.file.clone(), entry });
-        self.packet_write(pane, station);
+        let Some(MarkInput::Packet { pane, station, text }) = &self.mark_input else { return };
+        // The file does not read at the moment: the words wait.
+        let Some(factory) = self.factory_shown(*pane) else { return };
+        match self.factory_log(factory).and_then(|log| log.add(station, text.text(), self.now)) {
+            Some(entry) => effects.push(Effect::FactoryLog { file: factory.file.clone(), entry }),
+            None => self.mark_input = None,
+        }
     }
 
     pub(crate) fn factory_logged(&mut self, file: &str, entry: &Entry) {
@@ -179,13 +179,36 @@ impl Model {
         {
             *log = Err(why);
         }
+        // The one typed is kept: the field waits for the next.
+        if let Event::Added { station: to, .. } = &entry.event
+            && let Some(MarkInput::Packet { pane, station, .. }) = &self.mark_input
+            && station == to
+            && self.factory_shown(*pane).is_some_and(|factory| factory.file == file)
+        {
+            self.packet_write(*pane, to.clone());
+        }
+    }
+
+    /// Whether a packet for `station` may be typed in `pane`: its queue's card is open. So it is too while the
+    /// file, being edited, does not read: the user's next keys must not go into it.
+    pub(crate) fn packet_typed_in(&self, pane: PaneId, station: &str) -> bool {
+        let Some(canvas) = self.factories.canvases.get(&pane) else { return false };
+        let Some(factory) = self.factories.listed.iter().find(|factory| factory.file == canvas.file) else {
+            return false;
+        };
+        let shows = |path: &str| path == canvas.file && !canvas.text;
+        let here = matches!(self.pane(pane).map(|pane| &pane.kind), Some(crate::Kind::File { path }) if shows(path));
+        let torn = factory.stations.is_empty();
+        let queue = factory.stations.iter().any(|s| s.id == station && matches!(s.kind, Kind::Queue { .. }));
+        let open = torn || queue && self.factory_shown(pane).is_some();
+        here && open && canvas.picked.as_deref() == Some(station) && self.factory_log(factory).is_some()
     }
 
     /// A packet being typed goes with its card.
     pub(crate) fn settle_packet(&mut self) {
-        let Some(MarkInput::Packet { pane, station, .. }) = &self.mark_input else { return };
-        let shown = self.factory_shown(*pane).is_some() && self.factory_canvas(*pane).picked.as_ref() == Some(station);
-        if !shown {
+        if let Some(MarkInput::Packet { pane, station, .. }) = &self.mark_input
+            && !self.packet_typed_in(*pane, station)
+        {
             self.mark_input = None;
         }
     }
@@ -285,8 +308,9 @@ mod tests {
         assert!(m.field_hidden() && !state().contains("Made up"), "a title is never in the state");
         let logged = asked(&m.update(Action::MarkSubmit)).expect("to be written");
         assert_eq!(waiting(&m), 0, "not yet on disk");
-        assert!(m.field().is_some_and(|(_, text)| text.text().is_empty()), "the next is typed at once");
+        assert!(m.field().is_some_and(|(_, text)| text.text() == "Made up"), "not lost if the write fails");
         m.update(logged.sent_by(Origin::System));
+        assert!(m.field().is_some_and(|(_, text)| text.text().is_empty()), "the next is typed at once");
         let factory = m.factories.listed[0].clone();
         assert!(waiting(&m) == 1 && m.factory_work(&factory).held(0).yours);
         assert!(!serde_json::to_string(&m).unwrap().contains("Made up"));
@@ -298,6 +322,25 @@ mod tests {
         let gone = asked(&m.update(reject)).unwrap();
         m.update(gone.sent_by(Origin::System));
         assert_eq!(waiting(&m), 0);
+    }
+
+    #[test]
+    fn a_packet_typed_is_kept_while_the_view_moves_or_the_file_does_not_read() {
+        let (mut m, pane) = city();
+        m.update(Action::FactoryStep { pane, step: Step::Write("backlog".into()) });
+        m.update(Action::FieldEdit { edit: crate::edit::Edit::Insert("a".into()) });
+        m.update(Action::FactoryStep { pane, step: Step::Orbit { yaw: 5., pitch: 0. } });
+        let typed = |m: &Model| m.field().map(|(_, text)| text.text().to_string());
+        let read = |m: &mut Model, factory| {
+            m.update(Action::SetFactories { on: true, listed: vec![factory] }.sent_by(Origin::System));
+        };
+        read(&mut m, factory(&[]));
+        assert_eq!(typed(&m).as_deref(), Some("a"), "its keys never go into the file");
+        assert_eq!(asked(&m.update(Action::MarkSubmit)), None);
+        read(&mut m, factory(&["backlog"]));
+        assert_eq!(typed(&m).as_deref(), Some("a"));
+        read(&mut m, factory(&["todo"]));
+        assert!(m.mark_input.is_none(), "its queue went, and its card");
     }
 
     #[test]
@@ -355,8 +398,6 @@ mod tests {
         ] {
             assert_eq!(state.next(event, 60), None);
         }
-        let long = state.add("backlog", &"é".repeat(MAX_TITLE + 9), 60).unwrap();
-        assert!(matches!(&long.event, Event::Added { packet: 4, title, .. } if title.chars().count() == MAX_TITLE));
     }
 
     #[test]

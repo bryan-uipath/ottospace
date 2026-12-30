@@ -10950,6 +10950,10 @@ impl Model {
                             ..
                         }
                 ));
+        // Moving the city, or another packet, leaves the one typed.
+        let own_mark = own_mark
+            || (matches!(self.mark_input, Some(MarkInput::Packet { .. }))
+                && matches!(action, Action::FactoryStep { .. } | Action::FactoryLogged { .. }));
         // Or it is typed in the editor.
         let own_mark = own_mark || (self.editor_keys() && action.edits_comment());
         // Right ⌥ leaves what is typed; the mic's button too, in the editor: it takes the words.

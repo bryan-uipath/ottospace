@@ -1,5 +1,6 @@
 //! Work in a factory's city (`factory_city`): what rides its belts, what each station holds, who is at
-//! work. Nothing runs a factory yet: a routine's own run lights its station, and `Demo` plays made-up items.
+//! work. Nothing runs a factory yet: a routine's own run lights its station,
+//! a queue holds what its log says, and `Demo` plays made-up items.
 
 use crate::factories::{Answer, Factory, Kind, Station};
 use crate::factory_city::Plan;

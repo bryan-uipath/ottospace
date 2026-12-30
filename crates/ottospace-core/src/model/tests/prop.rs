@@ -6565,8 +6565,7 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
         }
         Some(MarkInput::Packet { pane, station, .. }) => {
-            let card = m.factory_shown(*pane).is_some() && m.factory_canvas(*pane).picked.as_ref() == Some(station);
-            ensure!(card, "a packet is typed for {station}, whose card is closed");
+            ensure!(m.packet_typed_in(*pane, station), "a packet is typed for {station}, whose card is closed");
         }
         Some(MarkInput::Name { text }) => {
             ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
@@ -9343,8 +9342,7 @@ impl Run {
                 || matches!(&mark_input, Some(MarkInput::Address { pane, .. }) if !m.panes.iter().any(|p| p.id == *pane));
             // A packet being typed goes with its card (`settle_packet`).
             let gone = gone
-                || matches!(&mark_input, Some(MarkInput::Packet { pane, station, .. }) if m.factory_shown(*pane).is_none()
-                    || m.factory_canvas(*pane).picked.as_ref() != Some(station));
+                || matches!(&mark_input, Some(MarkInput::Packet { pane, station, .. }) if !m.packet_typed_in(*pane, station));
             // The user's + (or `c`, `r`) ends it too, and starts the typing of a comment (seed 35268).
             let starts = matches!(
                 action,
