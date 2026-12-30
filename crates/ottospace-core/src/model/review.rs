@@ -6,15 +6,12 @@
 use super::city::At;
 use super::{Effect, Kind, Mode, Model, PaneId};
 use crate::changes::{Area, Done};
-use crate::insets::Shown;
 use crate::layout::Axis;
-use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review, Seen};
+use crate::review::{BRIEF, Base, Entry, File, Listing, Page, Pick, Review};
 use crate::viewer::Read;
 
 /// Why a client's report of a change is refused: only the shell reads it.
 pub(crate) const SHELLS_ALONE: &str = "only Taloplex reads a checkout's change";
-/// The brief's piece of the progress bar is as wide as a change of this many lines.
-const BRIEF_SIZE: u32 = 20;
 /// Said when Review finds no checkout to show.
 pub(crate) const NO_CHECKOUT: &str = "No checkout on show: open one from Repos or ⌘P, then Review";
 
@@ -225,21 +222,14 @@ impl Model {
         let page = |(row, entry)| {
             let at = match entry {
                 Entry::Brief => {
-                    let done = self.review_brief_done(pane);
-                    return Some(Page { row, pick: Pick::Brief, size: BRIEF_SIZE, done, seen: Vec::new() });
+                    return Some(Page::brief(row, self.review_brief_done(pane)));
                 }
                 Entry::File { at, .. } => at,
                 _ => return None,
             };
             let file = files.get(at)?;
             let seen = review.seen.get(&file.path).filter(|seen| seen.of == file.seen);
-            Some(Page {
-                row,
-                pick: Pick::File(file.path.clone()),
-                size: file.added.saturating_add(file.removed).max(1),
-                done: done.contains(&file.path),
-                seen: seen.map(Seen::whole).unwrap_or_default(),
-            })
+            Some(Page::file(row, file, done.contains(&file.path), seen))
         };
         review.rows().into_iter().enumerate().filter_map(page).collect()
     }
@@ -342,26 +332,17 @@ impl Model {
 
     /// Diff `id`'s view was still for a moment: the changed rows on show in it were seen.
     pub(super) fn viewer_rested(&mut self, id: PaneId) {
+        if id == super::rail_review::RAIL {
+            return self.rail_rested();
+        }
         let Some((list, Pick::File(path))) = self.review_diff(id) else { return };
         let Some(view) = self.viewers.get(&id).filter(|view| !view.again) else { return };
-        let changes = view.changes();
-        let on = (view.top..view.top.saturating_add(view.page)).flat_map(|at| match view.insets.at(at) {
-            Shown::Line(row) => row..row + 1,
-            // Moved code folded: its one row says all of it.
-            Shown::Fold { first, last } => first..last + 1,
-            Shown::Wrap { .. } | Shown::Inset { .. } => 0..0,
-        });
-        let on: Vec<u32> = on.collect();
+        let (changes, on) = (view.changes(), view.rows_shown());
         let Some(review) = self.reviews.get_mut(&list) else { return };
         let Some(of) = review.files().iter().find(|file| file.path == path).map(|file| file.seen.clone()) else {
             return;
         };
-        let seen = review.seen.entry(path).or_default();
-        // Other changes (white space hidden, a commit since): from none seen.
-        if seen.of != of || seen.changes != changes {
-            *seen = Seen { of, changes, rows: Default::default() };
-        }
-        seen.rows.extend(on);
+        review.seen.entry(path).or_default().rest(of, changes, on);
     }
 
     /// File `path` of review `pane`'s change, picked from elsewhere (its building in the city):
