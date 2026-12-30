@@ -2467,8 +2467,8 @@ task's agent leaves one with `routine_note` ("closed on purpose; raise it again 
 on"). It asks you first, at its conversation's foot (⌘J goes there) or on the Board: Leave it, or
 Dismiss. Each run is then given the notes in its first message, as data, until one says what it did
 (`routine_note_done`); the Board keeps the last ten so handled. The routine's row counts the open ones
-(amber: one waits for you), and `board` on its hover opens them. Delete takes any away. Kept in
-`routines.json`.
+(amber: one waits for you), and `board` on its hover opens them, in place of `notes`. Delete takes any
+away, as deleting the routine does. Kept in `routines.json`.
 
 ### Factories
 

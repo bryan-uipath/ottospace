@@ -27,3 +27,6 @@
 {"click":"routine-note:3:leave"}
 {"settle":600}
 {"shot":"left"}
+{"cmd":"key","keys":"shift-g"}
+{"settle":800}
+{"shot":"end"}

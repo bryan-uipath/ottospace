@@ -13520,6 +13520,9 @@ impl Model {
                 self.confirm = None;
                 if self.routine_listed(&name, &file) {
                     effects.push(Effect::TrashRoutine { file });
+                    if self.routines.board_forget(&name) {
+                        effects.push(self.save_routines());
+                    }
                 }
             }
             // Yes to "Delete it?": a file or folder of the notes, to the Trash.

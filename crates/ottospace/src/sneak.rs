@@ -793,15 +793,11 @@ impl Workspace {
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
                 drawn.flatten().map(|name| Action::RoutineDiff { name })
             }
-            // Its `notes`, by its row's place: its memory opens.
-            ("routine-notes", _) => {
+            // Its `notes` or `board`, by its row's place: its memory opens, or the notes left for its next run.
+            ("routine-notes" | "routine-board", _) => {
+                let tab = if kind == "routine-board" { RoutineTab::Board } else { RoutineTab::Memory };
                 let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
-                drawn.flatten().and_then(|name| crate::routines::view(&name, RoutineTab::Memory))
-            }
-            // Its `board`: the notes left for its next run.
-            ("routine-board", _) => {
-                let drawn = name.parse::<usize>().ok().and_then(|at| self.routines.drawn.borrow().get(at).cloned());
-                drawn.flatten().and_then(|name| crate::routines::view(&name, RoutineTab::Board))
+                drawn.flatten().and_then(|name| crate::routines::view(&name, tab))
             }
             // A note's button on its routine's board, by its number: `routine-note:3:leave`, `:drop`.
             ("routine-note", _) => name.split_once(':').and_then(|(note, act)| {
@@ -817,8 +813,8 @@ impl Workspace {
                 }
                 None
             }
-            // The run that last wrote a routine's notes, over its Memory tab: it opens.
-            ("notes-writer", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
+            // The run that last wrote a routine's notes, over its Memory tab, or handled one on its Board: it opens.
+            ("notes-writer" | "note-run", _) => number.map(|id| Action::RoutineRunOpen { task: id }),
             // A routine viewer's tab.
             ("viewer-tab", _) => name.split_once(':').and_then(|(pane, tab)| {
                 Some(Action::ViewerTab { pane: Some(pane.parse().ok()?), tab: Some(RoutineTab::named(tab)?) })

@@ -45399,7 +45399,7 @@ fn a_routines_run_is_given_the_notes_the_user_let_through() {
     let (mut note, mut other) = (note.clone(), note);
     (note["pass"], other["pass"], other["routine"]) = (json!(first), json!(first), json!("made-up-other"));
     assert_eq!(ask(other)["ok"], false, "no such routine");
-    // Nothing had read the folder yet: that refusal does.
+    // Nothing had read the folder yet: that refusal does, and asks for another try.
     let left = otto.wait_for("its note left", |_| Some(ask(note.clone())).filter(|said| said["ok"] == true));
     assert_eq!(left, json!({"ok": true, "status": "asked", "note": 1}));
     otto.wait_for("its row in its conversation", |o| o.control_opt("chat-note:1:1:leave"));

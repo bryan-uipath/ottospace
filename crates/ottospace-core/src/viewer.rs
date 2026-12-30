@@ -428,11 +428,7 @@ impl RoutineTab {
 
     /// Tab's next one, round.
     pub(crate) fn next(self) -> RoutineTab {
-        match self {
-            RoutineTab::File => RoutineTab::Memory,
-            RoutineTab::Memory => RoutineTab::Board,
-            RoutineTab::Board => RoutineTab::File,
-        }
+        Self::ALL[(self as usize + 1) % Self::ALL.len()]
     }
 }
 

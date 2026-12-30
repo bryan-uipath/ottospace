@@ -465,7 +465,7 @@ States: `captured` (default), `triaged`, `running`, `needs_you`, `review`, `stal
   `agent` and `section`, never the words. A new session of that agent is given its general notes and the
   task's repository's, fenced in `<memory>`; the user may edit or delete any note.
 - `routine_note` (a task's agent alone, its pass) leaves a note for a listed routine's next run:
-  `routine` (its name; a repository's also as `app/ci`), `text` (up to 1000 characters), `why` (one line for the user, up to 280).
+  `routine` (its name; a repository's also as `app/ci`, if only one is called that), `text` (up to 1000 characters), `why` (one line for the user, up to 280).
   It replies `asked` and its number at once: only the user lets it through, on its row in your
   conversation or on the routine's Board tab. Three of a task may wait, ten a routine. Each new run is
   given the routine's queued notes in its first message, fenced in `<routine-notes>` as data, until one

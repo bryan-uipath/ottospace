@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Effect;
 use crate::model::Model;
-use crate::routines::{Kept, Routines};
+use crate::routines::{Routine, Routines, same};
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 
@@ -17,7 +17,7 @@ pub const MAX_TEXT: usize = 1_000;
 pub const MAX_DID: usize = 280;
 /// How many notes of one task may wait for the user at once.
 const MAX_ASKED: usize = 3;
-/// How many notes one routine may have open, and all of them together: `routines.json` stays small.
+/// How many notes one routine may have open, and all listed ones together: `routines.json` stays small.
 const MAX_OPEN: usize = 10;
 const MAX_ALL: usize = 50;
 /// How many handled notes a routine keeps, the last handled.
@@ -27,6 +27,9 @@ const KEPT: usize = 10;
 pub const USERS_ALONE: &str = "only the user lets a note reach a routine, or deletes one";
 const FENCE: &str = "routine-notes";
 const NOT_YOURS: &str = "no note of that number waits for your run";
+
+/// What letting a note through does, on its card and its board.
+pub const ADVICE: &str = "Leave it: the routine's next run reads it, and says what it did about it.";
 
 /// Where a note is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,30 +66,61 @@ pub struct Note {
 impl Routines {
     /// The routine `name`'s notes, those that need the user first, then queued, then handled, newest first.
     pub fn board_of(&self, name: &str) -> Vec<&Note> {
-        let mut notes: Vec<&Note> = self.board.iter().filter(|note| note.routine == name).collect();
+        let mut notes: Vec<&Note> = self.board.iter().filter(|note| same(&note.routine, name)).collect();
         notes.sort_by_key(|note| (note.stage as u8, std::cmp::Reverse(note.id)));
         notes
     }
 
     /// How many of the routine `name`'s notes are at `stage`.
     pub fn board_count(&self, name: &str, stage: Stage) -> usize {
-        self.board.iter().filter(|note| note.routine == name && note.stage == stage).count()
+        self.board.iter().filter(|note| same(&note.routine, name) && note.stage == stage).count()
     }
 
-    /// The listed routine an agent names: as listed, as its run's title says it (`app/ci`), or by
-    /// its row's name if only one has it.
-    fn called(&self, name: &str) -> Option<&crate::routines::Routine> {
-        let is = |said: &str| said.to_lowercase() == name.trim().to_lowercase();
-        let whole = self.listed.iter().find(|r| is(&r.name) || is(&r.title()));
-        let mut short = self.listed.iter().filter(|r| is(r.label()));
-        whole.or_else(|| short.next().filter(|_| short.next().is_none()))
+    /// The listed routine an agent names: as listed; else as its run's title says it (`app/ci`), else
+    /// by its row's name, where only one has it.
+    fn called(&self, name: &str) -> Result<&Routine, String> {
+        if self.listed.is_empty() {
+            return Err("routine: none read yet; call this once more in a few seconds".into());
+        }
+        let ways: [fn(&Routine) -> String; 3] = [|r| r.name.clone(), Routine::title, |r| r.label().to_string()];
+        for way in ways {
+            let found: Vec<&Routine> = self.listed.iter().filter(|r| same(&way(r), name.trim())).collect();
+            match found[..] {
+                [] => {}
+                [one] => return Ok(one),
+                _ => {
+                    let names: Vec<&str> = found.iter().map(|r| r.name.as_str()).collect();
+                    return Err(format!("routine: more than one is called that; give one of: {}", names.join(", ")));
+                }
+            }
+        }
+        Err("routine: none listed by that name; give it as its file's `name`".into())
+    }
+
+    /// The routine `name` as a note's card says it: `app/ci`, or whole where another's title is the same.
+    pub(crate) fn board_named(&self, name: &str) -> String {
+        let said = crate::routines::shown(name);
+        let twice = self.listed.iter().filter(|r| same(&r.title(), &said)).count() > 1;
+        if twice { name.to_string() } else { said }
+    }
+
+    fn lists(&self, note: &Note) -> bool {
+        self.listed.iter().any(|r| same(&r.name, &note.routine))
+    }
+
+    /// The routine `name` is deleted: its notes go with it, or another of its name would get them.
+    pub(crate) fn board_forget(&mut self, name: &str) -> bool {
+        let had = self.board.len();
+        self.board.retain(|note| !same(&note.routine, name));
+        self.board.len() != had
     }
 
     /// The board as read from `routines.json`, which anything of the user's may edit: each note
     /// within a new one's limits.
-    pub(crate) fn board_restore(&mut self, kept: &mut Kept) {
+    pub(crate) fn board_restore(&mut self, board: Vec<Note>, next: u64) {
         let mut ids = std::collections::BTreeSet::new();
-        self.board = std::mem::take(&mut kept.board);
+        self.board = board;
+        self.board_next = next.min(crate::drafts::MAX_ID);
         self.board.retain_mut(|note| {
             note.name = crate::drafts::shown(&note.name);
             note.did = crate::capture::plain(&note.did, MAX_DID);
@@ -95,11 +129,16 @@ impl Routines {
                 && ids.insert(note.id)
         });
         self.board_trim();
-        let open = |note: &Note| note.stage != Stage::Handled;
-        let mut left = MAX_ALL;
+        let mut open: Vec<Note> = Vec::new();
         self.board.retain(|note| {
-            let keep = !open(note) || left > 0;
-            left -= usize::from(open(note) && keep);
+            if note.stage == Stage::Handled {
+                return true;
+            }
+            let of = open.iter().filter(|n| same(&n.routine, &note.routine)).count();
+            let asked = |n: &&Note| n.from == note.from && n.stage == Stage::Asked;
+            let full = note.stage == Stage::Asked && open.iter().filter(asked).count() >= MAX_ASKED;
+            let keep = open.len() < MAX_ALL && of < MAX_OPEN && !full;
+            open.extend(keep.then(|| note.clone()));
             keep
         });
     }
@@ -132,17 +171,16 @@ impl Model {
         if !self.tasks.open(from) {
             return Err(format!("no open task {from} to ask the user in"));
         }
-        let Some(name) = self.routines.called(routine).map(|r| r.name.clone()) else {
-            return Err("routine: none listed by that name; give it as its file's `name`".into());
-        };
+        let name = self.routines.called(routine)?.name.clone();
         if let Some(wrong) = crate::drafts::wrong(text, why, MAX_TEXT) {
             return Err(wrong);
         }
-        let open = || self.routines.board.iter().filter(|note| note.stage != Stage::Handled);
-        if open().filter(|note| note.from == from && note.stage == Stage::Asked).count() >= MAX_ASKED {
+        // One of a routine listed no more fills nothing: it makes room (`board_leave`).
+        let open = || self.routines.board.iter().filter(|n| n.stage != Stage::Handled && self.routines.lists(n));
+        if self.board_asks(from).count() >= MAX_ASKED {
             return Err(format!("{MAX_ASKED} of your notes wait for the user already"));
         }
-        if open().filter(|note| note.routine == name).count() >= MAX_OPEN || open().count() >= MAX_ALL {
+        if open().filter(|note| same(&note.routine, &name)).count() >= MAX_OPEN || open().count() >= MAX_ALL {
             return Err("its board is full: its next run, or the user, clears it".into());
         }
         Ok(name)
@@ -166,6 +204,12 @@ impl Model {
         self.routines.board_next = id + 1;
         let (stage, run, did) = (Stage::Asked, None, String::new());
         self.routines.board.push(Note { id, routine, from, name, text, why, at, stage, run, did });
+        // Past the most in all, the oldest of a routine listed no more goes.
+        let open = self.routines.board.iter().filter(|note| note.stage != Stage::Handled).count();
+        let gone = |note: &Note| note.stage != Stage::Handled && !self.routines.lists(note);
+        if let Some(at) = self.routines.board.iter().position(gone).filter(|_| open > MAX_ALL) {
+            self.routines.board.remove(at);
+        }
         effects.push(self.save_routines());
     }
 
@@ -190,15 +234,14 @@ impl Model {
         effects.push(self.save_routines());
         if stage == Stage::Asked {
             self.end_snooze(&Subject::Task(from));
+            self.verdict_waited(from, effects);
         }
     }
 
     /// What run `by` says it did about note `id`, as kept, or why it may not say so: only a run of the
-    /// note's routine, of one queued.
+    /// note's routine, of one queued, not its own: that is for the next run.
     pub fn board_done_refusal(&self, by: TaskId, id: u64, did: &str) -> Result<String, String> {
-        let routine = self.tasks.get(by).and_then(|task| task.routine.as_deref());
-        let mine = |note: &&Note| Some(note.routine.as_str()) == routine && note.stage == Stage::Queued;
-        if self.routines.board.iter().filter(mine).all(|note| note.id != id) {
+        if self.board_queued(by).all(|note| note.id != id) {
             return Err(NOT_YOURS.into());
         }
         let did = crate::spoken::one_line(did);
@@ -223,18 +266,21 @@ impl Model {
         self.routines.board.iter().filter(move |note| note.from == task && note.stage == Stage::Asked)
     }
 
+    /// The queued notes run `id` is given: its routine's, but any it left itself.
+    fn board_queued(&self, id: TaskId) -> impl Iterator<Item = &Note> {
+        let routine = self.tasks.get(id).and_then(|task| task.routine.as_deref()).unwrap_or_default();
+        let mine = move |note: &&Note| same(&note.routine, routine) && note.stage == Stage::Queued && note.from != id;
+        self.routines.board.iter().filter(mine)
+    }
+
     /// What run `id`'s new session is told of its routine's queued notes, fenced in its first message.
     /// None to one on another machine: it has no tool to say it handled them.
     pub(crate) fn board_given(&self, id: TaskId) -> Option<String> {
-        let task = self.tasks.get(id).filter(|task| task.machine.is_none())?;
-        let routine = task.routine.as_deref()?;
-        let queued = self.routines.board.iter().filter(|note| note.routine == routine && note.stage == Stage::Queued);
-        let notes: Vec<String> = queued
+        self.tasks.get(id).filter(|task| task.machine.is_none())?;
+        let notes: Vec<String> = self
+            .board_queued(id)
             .map(|note| {
-                let age = match crate::tasks::age(note.at, self.now) {
-                    now if now == "now" => now,
-                    age => format!("{age} ago"),
-                };
+                let age = crate::tasks::ago(crate::tasks::age(note.at, self.now));
                 format!(
                     "[note {}] from task {} ({}), left {age}:\n{}\n",
                     note.id,
@@ -261,6 +307,7 @@ impl Model {
 mod tests {
     use super::*;
     use crate::model::{Action, Origin};
+    use crate::routines::Kept;
     use crate::routines::tests::cron;
     use crate::tasks::State;
     use crate::viewer::RoutineTab;
@@ -346,7 +393,9 @@ mod tests {
         let pane = m.focused.unwrap();
         m.update(Action::ViewerEdit { pane: None });
         assert!(!m.viewer_edit_shown(pane) && !m.viewer(pane).unwrap().types());
-        assert!(m.viewer_takes("tab") && ["j", "i", "e", "ctrl-g"].iter().all(|key| !m.viewer_takes(key)));
+        assert!(
+            m.viewer_takes("tab") && m.viewer_takes("j") && ["i", "e", "ctrl-g"].iter().all(|key| !m.viewer_takes(key))
+        );
         m.update(Action::ViewerKey { key: "tab".into() });
         assert!(answer(&mut m, 1, false).is_empty(), "its board no longer shows");
         m.update(Action::ViewerTab { pane: None, tab: Some(RoutineTab::Board) });
@@ -380,7 +429,68 @@ mod tests {
         edited.board.push(Note { id: 2, text: "a\u{202e}b".into(), ..note.clone() });
         edited.board.extend((3..30).map(|id| Note { id, stage: Stage::Handled, ..note.clone() }));
         m.routines.restore(edited);
+        let ids = |m: &Model| m.routines.board.iter().map(|note| note.id).collect::<Vec<_>>();
+        assert_eq!(ids(&m), [vec![1], (20..30).collect()].concat());
+        // No more of one task waiting, nor of one routine open, than new ones may be.
+        let mut edited = kept.clone();
+        edited.board = (1..30).map(|id| Note { id, ..note.clone() }).collect();
+        m.routines.restore(edited.clone());
+        assert_eq!(ids(&m), [1, 2, 3]);
+        edited.board.iter_mut().for_each(|note| note.stage = Stage::Queued);
+        m.routines.restore(edited);
+        assert_eq!(m.routines.board.len(), MAX_OPEN);
+        // A deleted note's number is not used again after a restart: a run may still hold it.
+        let mut m = Model::in_workspace();
+        m.routines.restore(Kept { board: Vec::new(), ..kept });
+        assert_eq!(m.routines.board_next, 2);
+    }
+
+    /// Two repositories of one folder name: an agent's `app/ci` names neither, and a card says which.
+    #[test]
+    fn a_name_two_routines_share_is_refused_until_it_says_which() {
+        let (mut m, from) = model();
+        assert!(Model::in_workspace().routines.called("ci").unwrap_err().contains("once more"), "none read yet");
+        let of = |repo: &str| Routine { repo: Some(repo.into()), ..cron("ci", None) };
+        let listed = vec![of("/work/app"), of("/oss/app")];
+        m.update(Action::SetRoutines { dir: Some("/r".into()), listed, broken: Vec::new() }.sent_by(Origin::System));
+        for short in ["app/ci", "ci"] {
+            let why = m.board_refusal(from, short, "x", "w").unwrap_err();
+            assert!(why.contains("/work/app/ci, /oss/app/ci"), "{why}");
+        }
+        assert_eq!(m.board_refusal(from, "/oss/app/CI", "x", "w").as_deref(), Ok("/oss/app/ci"));
+        assert_eq!(m.routines.board_named("/oss/app/ci"), "/oss/app/ci");
+    }
+
+    /// A routine listed no more fills no board, and one deleted takes its notes with it.
+    #[test]
+    fn notes_of_a_routine_that_is_gone_make_room() {
+        let (mut m, from) = model();
+        leave(&mut m, from, "one");
+        let note = m.routines.board[0].clone();
+        let gone = |id| Note { id, routine: format!("old-{}", id % 5), stage: Stage::Queued, ..note.clone() };
+        m.routines.board = (1..=MAX_ALL as u64).map(gone).collect();
+        leave(&mut m, from, "new");
         let ids: Vec<u64> = m.routines.board.iter().map(|note| note.id).collect();
-        assert_eq!(ids, [vec![1], (20..30).collect()].concat());
+        assert_eq!((ids.len(), ids[0], ids[MAX_ALL - 1]), (MAX_ALL, 2, MAX_ALL as u64 + 1));
+        assert!(m.routines.board_forget("CI") && !m.routines.board_forget("ci"));
+        assert_eq!(m.routines.board.len(), MAX_ALL - 1);
+    }
+
+    /// A run that leaves a note and says `normal` waits for the user's word on it, then is done.
+    /// Its own note is for the run after it.
+    #[test]
+    fn a_run_whose_note_waits_is_not_done_until_it_is_answered() {
+        let (mut m, _) = model();
+        let id = m.tasks.add("ci".into(), 3, State::NeedsYou);
+        m.tasks.set_routine(id, "ci");
+        leave(&mut m, id, "for the next one");
+        let text = Some(r#"{"level":"normal","headline":"fine"}"#.to_string());
+        m.update(Action::RoutineVerdict { task: id, text, report: None }.sent_by(Origin::System));
+        assert_eq!((m.tasks.get(id).unwrap().state, m.asks_user(id)), (State::NeedsYou, true));
+        let (name, notes) = ("ci".to_string(), "/m/ci/notes.md".to_string());
+        m.update(Action::RoutineView { name, notes, tab: RoutineTab::Board });
+        answer(&mut m, 1, true);
+        assert_eq!((stages(&m), m.tasks.get(id).unwrap().state), (vec![(1, Stage::Queued)], State::Done));
+        assert!(m.board_given(id).is_none() && m.board_done_refusal(id, 1, "x").is_err());
     }
 }

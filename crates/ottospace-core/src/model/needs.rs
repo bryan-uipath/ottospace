@@ -124,8 +124,7 @@ impl Model {
         asks.extend(self.setting_asks.pending.iter().map(|p| p.task));
         asks.extend(self.move_asks.pending.iter().map(|ask| ask.task));
         asks.extend(self.todo_asks.pending.iter().map(|ask| ask.task));
-        let asked = |note: &&crate::routine_board::Note| note.stage == crate::routine_board::Stage::Asked;
-        asks.extend(self.routines.board.iter().filter(asked).map(|note| note.from));
+        asks.extend(self.routines.board.iter().map(|note| note.from));
         asks.retain(|task| self.foot_asks(*task));
         for task in self.tasks.all_mut() {
             task.asks = asks.contains(&task.id);

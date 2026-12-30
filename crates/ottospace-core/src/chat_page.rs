@@ -1510,7 +1510,7 @@ pub(crate) fn agent_rows(m: &crate::model::Model, subject: &crate::talk::Subject
         },
     }));
     rows.extend(m.board_asks(task).map(|note| FootRow {
-        who: format!("Leaves a note for the routine {}", crate::routines::shown(&note.routine)),
+        who: format!("Suggests a note for the routine {}", m.routines.board_named(&note.routine)),
         colour: task_colour(m, Some(task)),
         reply: None,
         text: clean(&note.text),
@@ -1519,7 +1519,7 @@ pub(crate) fn agent_rows(m: &crate::model::Model, subject: &crate::talk::Subject
             of: "note",
             id: note.id,
             why: clean(&note.why),
-            advice: "Leave it: the routine's next run reads it, and says what it did about it.".into(),
+            advice: crate::routine_board::ADVICE.into(),
             act: RowAct::Leave,
             ready: true,
             refuse: RowAct::Drop,

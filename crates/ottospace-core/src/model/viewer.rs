@@ -196,8 +196,8 @@ impl Model {
 
     /// True if `key` is the focused viewer's: a count, a move, or ⌃G. Else it is a shortcut's.
     pub fn viewer_takes(&self, key: &str) -> bool {
-        if self.keyboard_viewer().is_some_and(|id| self.boards(id)) {
-            return key == "tab";
+        if let Some(view) = self.keyboard_viewer().filter(|id| self.boards(*id)).and_then(|id| self.viewer(id)) {
+            return key == "tab" || view.pending.takes(key);
         }
         if self.keyboard_city(key).is_some() {
             return true;
@@ -526,7 +526,7 @@ impl Model {
             return self.focus(id, effects);
         }
         let path = tabs.path().to_string();
-        // Drawn: Memory is read only, and Tab goes between the two.
+        // Drawn: Memory is read only, and Tab goes round the three.
         let shows = viewer::shows(&path);
         self.open_file(path.clone(), Axis::Right, None, false, None, false, effects);
         let opened = self.focused.filter(|id| self.pane(*id).is_some_and(|pane| pane.kind == Kind::File { path }));
@@ -553,8 +553,7 @@ impl Model {
         let path = tabs.path().to_string();
         let (name, memory) = (tabs.name.clone(), tabs.tab == RoutineTab::Memory);
         // To or from the board is anew though the path is one: nothing typed or marked goes on under it.
-        let was = self.viewers.get(&id).and_then(|view| view.routine.as_ref()).map(|tabs| tabs.tab);
-        let turns = was != Some(tabs.tab) && [was, Some(tabs.tab)].contains(&Some(RoutineTab::Board));
+        let turns = self.boards(id) != (tabs.tab == RoutineTab::Board);
         let same = !turns && self.pane(id).is_some_and(|pane| pane.kind == Kind::File { path: path.clone() });
         if !same && self.viewer_unsaved(id) {
             return effects.push(Effect::Notice { text: super::editing::KEEP_FIRST.into() });
@@ -719,9 +718,19 @@ impl Model {
         }
         let Some(id) = self.keyboard_viewer() else { return };
         if self.boards(id) {
-            return if key == "tab" {
-                self.viewer_tab(Some(id), None, effects)
-            };
+            if key == "tab" {
+                return self.viewer_tab(Some(id), None, effects);
+            }
+            // Its cards scroll by the same keys as a file.
+            let Some(view) = self.viewers.get_mut(&id) else { return };
+            if let Press::Move { motion, count } = view.pending.press(key) {
+                let top = vim::moved(motion, count, view.top, view.most.unwrap_or(0), view.page);
+                if top != view.top {
+                    view.top = top;
+                    effects.push(Effect::ViewerScroll { pane: id, top });
+                }
+            }
+            return;
         }
         // A message's: ⌃G and ⌘S put it back, whatever vim waits for.
         if id == super::editor::DRAFT && matches!(key, "ctrl-g" | "cmd-s") {

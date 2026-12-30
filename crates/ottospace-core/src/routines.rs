@@ -119,6 +119,9 @@ pub struct Kept {
     /// The notes left for routines' next runs (`routine_board`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub board: Vec<crate::routine_board::Note>,
+    /// The next note's number: never one used before.
+    #[serde(default)]
+    pub board_next: u64,
 }
 
 /// The most a routine's notes should be, as its run is told.
@@ -770,12 +773,12 @@ impl Routines {
     /// `routines.json` as held.
     pub fn kept(&self) -> Kept {
         let (arms, seen, board) = (self.arms.clone(), self.seen.clone(), self.board.clone());
-        Kept { paused: self.paused, resumed: self.resumed, arms, seen, board }
+        Kept { paused: self.paused, resumed: self.resumed, arms, seen, board, board_next: self.board_next }
     }
 
     /// `routines.json` as read at start.
-    pub fn restore(&mut self, mut kept: Kept) {
-        self.board_restore(&mut kept);
+    pub fn restore(&mut self, kept: Kept) {
+        self.board_restore(kept.board, kept.board_next);
         self.set_arms(kept.arms);
         (self.paused, self.resumed, self.seen) = (kept.paused, kept.resumed, kept.seen);
     }
@@ -998,7 +1001,7 @@ pub fn shown(name: &str) -> String {
 }
 
 /// One routine's name, in any case: the list keeps one routine a name so (`Routines::set`).
-fn same(a: &str, b: &str) -> bool {
+pub(crate) fn same(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
 

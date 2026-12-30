@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Styled, div, prelude::*, px};
+use ottospace_core::chat_page::RowAct;
+use ottospace_core::drafts::Status;
 use ottospace_core::list::ListRow;
 use ottospace_core::routine_board::{Note, Stage};
 use ottospace_core::routines::{Armed, Broken, Entry, Kept, Level, Notes, Report, Routine, Trigger, Verdict};
@@ -393,16 +395,17 @@ impl Workspace {
                                 }
                             }))
                     });
-                    // Notes left for its next run: how many at rest (said on hover), the user's word waiting in
-                    // the warning's colour; `board` on hover opens them.
+                    // Notes left for its next run: how many at rest (said on hover), in needs-you's colour while one
+                    // waits for the user; `board` on hover opens them, in the place of `notes` (its next tab).
                     let count = |stage| self.model.routines.board_count(&routine.name, stage);
                     let (asked, queued) = (count(Stage::Asked), count(Stage::Queued));
-                    let left = (asked + queued > 0).then(|| {
-                        let color = if asked > 0 { theme::WARNING } else { theme::PRIMARY };
+                    let noted = asked + queued > 0;
+                    let color = if asked > 0 { theme::NEEDS_YOU } else { theme::MUTED };
+                    let left = noted.then(|| {
                         let count = div().flex_none().text_xs().text_color(rgb(color));
                         count.child((asked + queued).to_string()).group_hover("routine-row", |s| s.invisible())
                     });
-                    let board = (asked + queued > 0).then(|| {
+                    let board = noted.then(|| {
                         let name = routine.name.clone();
                         div()
                             .id(("routine-board", at))
@@ -411,7 +414,7 @@ impl Workspace {
                             .px_1()
                             .rounded_sm()
                             .text_xs()
-                            .text_color(rgb(if asked > 0 { theme::WARNING } else { theme::PRIMARY }))
+                            .text_color(rgb(color))
                             .hover(|s| s.bg(rgb(theme::BACKGROUND)))
                             .child("board")
                             .child(self.controls.mark(format!("routine-board:{at}")))
@@ -453,7 +456,7 @@ impl Workspace {
                         .px_1()
                         .children(diff)
                         .children(board)
-                        .children(notes)
+                        .children(notes.filter(|_| !noted))
                         .child(dots);
                     let meta = meta.group_hover("routine-row", |s| s.invisible());
                     // ▤ keeps its room when absent, so ▶ and the time line up.
@@ -471,12 +474,8 @@ impl Workspace {
                         this.dispatch(Action::RoutineRuns { name: open.clone() }, this.input, window, cx);
                     }));
                     let runs = if shown { self.routine_run_rows(&runs, &mut listed, now, cx) } else { Vec::new() };
-                    let said = tip(routine, &self.model.routine_runner(routine), armed, paused, last, &home);
-                    (
-                        row,
-                        [board_said(asked, queued), Some(said)].into_iter().flatten().collect::<Vec<_>>().join("\n"),
-                        runs,
-                    )
+                    let left = board_said(asked, queued);
+                    (row, tip(routine, left, &self.model.routine_runner(routine), armed, paused, last, &home), runs)
                 }
             };
             // No tooltip while its menu is open: it would cover the menu.
@@ -850,6 +849,7 @@ fn arm_said(armed: Armed, paused: bool) -> &'static str {
 /// permission and file.
 fn tip(
     routine: &Routine,
+    left: Option<String>,
     runs: &str,
     armed: Armed,
     paused: bool,
@@ -875,7 +875,7 @@ fn tip(
     let armed = armed.map(String::from);
     // Its last run's state at work, else its verdict, the agent's words as plain text.
     let last = last.map(|run| format!("last run: {}", run_said(run)));
-    [last, armed, Some(trigger), model, Some(runs.to_string()), Some(mode), Some(short(&routine.file, home))]
+    [left, last, armed, Some(trigger), model, Some(runs.to_string()), Some(mode), Some(short(&routine.file, home))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -927,9 +927,9 @@ impl Workspace {
             let on = tabs.tab == tab;
             let dot = (tab == RoutineTab::Memory && unseen)
                 .then(|| div().size(px(5.)).rounded_full().bg(rgb(theme::PRIMARY)));
-            // The board's open notes, counted: the user's word waiting in the warning's colour.
+            // The board's open notes, counted: one waiting for the user in needs-you's colour.
             let open = (tab == RoutineTab::Board && asked + queued > 0).then(|| {
-                let color = if asked > 0 { theme::WARNING } else { theme::MUTED };
+                let color = if asked > 0 { theme::NEEDS_YOU } else { theme::MUTED };
                 div().text_color(rgb(color)).child((asked + queued).to_string())
             });
             div()
@@ -988,22 +988,8 @@ impl Workspace {
     fn notes_head(&self, name: &str, notes: &Notes, cx: &mut Context<Self>) -> gpui::AnyElement {
         let age = ottospace_core::tasks::age(notes.modified, now_ms());
         let writer = self.model.routine_notes_writer(name);
-        // A run a click opens is a link; one dismissed with nothing to open, its words alone.
-        let plain = writer.filter(|task| !self.model.routine_run_opens(*task)).map(|task| format!("run #{task}"));
-        let writer = writer.filter(|task| self.model.routine_run_opens(*task)).map(|task| {
-            div()
-                .id(("notes-writer", task))
-                .relative()
-                .cursor_pointer()
-                .text_color(rgb(theme::PRIMARY))
-                .hover(|s| s.underline())
-                .child(format!("run #{task}"))
-                .child(self.controls.mark(format!("notes-writer:{task}")))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(Action::RoutineRunOpen { task }, this.input, window, cx);
-                }))
-        });
-        let by = (writer.is_some() || plain.is_some()).then_some("by");
+        let by = writer.map(|_| "by");
+        let writer = writer.map(|task| self.run_link("notes-writer", 0, task, cx));
         let size = format!("{:.1} KB of {} KB", notes.bytes as f64 / 1024., routines::NOTES_MOST >> 10);
         div()
             .flex_none()
@@ -1019,10 +1005,26 @@ impl Workspace {
             .child(format!("Updated {age}"))
             .children(by)
             .children(writer)
-            .children(plain)
             .child(div().ml_2().px_1().rounded_md().border_1().border_color(rgb(theme::BORDER)).child(size))
             .child(div().flex_1())
             .child("read-only · written by its runs")
+            .into_any_element()
+    }
+
+    /// `run #6`, a link that opens it, labelled `<of>:<task>`; one with nothing to open, its words alone.
+    /// `at`: which of the pane's links it is.
+    fn run_link(&self, of: &'static str, at: u64, task: TaskId, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let link = div().id((of, at)).relative().flex_none().child(format!("run #{task}"));
+        if !self.model.routine_run_opens(task) {
+            return link.into_any_element();
+        }
+        link.cursor_pointer()
+            .text_color(rgb(theme::PRIMARY))
+            .hover(|s| s.underline())
+            .child(self.controls.mark(format!("{of}:{task}")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(Action::RoutineRunOpen { task }, this.input, window, cx);
+            }))
             .into_any_element()
     }
 
@@ -1031,34 +1033,39 @@ impl Workspace {
     fn board_body(&self, id: ottospace_core::PaneId, name: &str, cx: &mut Context<Self>) -> gpui::AnyElement {
         let notes = self.model.routines.board_of(name);
         if notes.is_empty() {
-            let said = "What you or your agents want its next run to know: ask a task's agent to leave a note \
-                (routine_note), and let it through here or in its conversation.";
+            let said = "A task's agent can leave one: ask it to. You let it through here or in its conversation.";
             let title = div().text_base().text_color(rgb(theme::TEXT)).child("No notes for its next run");
             let said = div().text_sm().max_w(px(380.)).text_center().child(said);
             let none = div().size_full().flex().flex_col().items_center().justify_center().gap_2().px_6();
             return none.text_color(rgb(theme::MUTED)).child(title).child(said).into_any_element();
         }
         let now = now_ms();
-        let cards: Vec<_> = notes.into_iter().map(|note| self.board_card(note, now, cx)).collect();
+        // One filled button a pane: the first note's that waits (they come first).
+        let cards: Vec<_> = notes.into_iter().enumerate().map(|(at, n)| self.board_card(n, at == 0, now, cx)).collect();
         let list = div().id(("routine-board-list", id)).size_full().overflow_y_scroll().p_3();
+        let list = list.when_some(self.board_scroll(id, cx), |list, handle| list.track_scroll(&handle));
         list.child(div().flex().flex_col().gap_2().children(cards)).into_any_element()
     }
 
     /// One note on a routine's board: where it stands, its words as plain text, who left it, and what
     /// the user may do with it.
-    fn board_card(&self, note: &Note, now: u64, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn board_card(&self, note: &Note, first: bool, now: u64, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (stands, color) = match note.stage {
-            Stage::Asked => ("Waiting for you".to_string(), theme::WARNING),
-            Stage::Queued => ("For its next run".to_string(), theme::PRIMARY),
-            Stage::Handled => (note.run.map_or("Handled".into(), |run| format!("Handled by run #{run}")), theme::DONE),
+            Stage::Asked => (Status::Pending.said(), theme::NEEDS_YOU),
+            Stage::Queued => ("For its next run", theme::MUTED),
+            Stage::Handled => (if note.run.is_some() { "Handled by" } else { "Handled" }, theme::DONE),
         };
+        let run = note.run.map(|run| self.run_link("note-run", note.id, run, cx));
         let from = format!("task {} · {} · {}", note.from, note.name, ottospace_core::tasks::age(note.at, now));
         let head = div()
             .flex()
-            .gap_2()
+            .gap_1()
             .text_xs()
+            .text_color(rgb(theme::MUTED))
             .child(div().flex_none().text_color(rgb(color)).child(stands))
-            .child(div().min_w_0().truncate().text_color(rgb(theme::MUTED)).child(from));
+            .children(run)
+            .child(div().flex_none().w_1())
+            .child(div().min_w_0().truncate().child(from));
         let muted = |text: String| div().text_xs().text_color(rgb(theme::MUTED)).child(text);
         let act = |act: &'static str, kind: crate::ui::Button, keep: bool, cx: &mut Context<Self>| {
             let note = note.id;
@@ -1068,17 +1075,19 @@ impl Workspace {
                     this.dispatch(Action::RoutineNoteAnswer { note, keep }, this.input, window, cx);
                 }))
         };
-        let label = |text: &'static str| gpui::SharedString::from(text);
         let acts = div().flex().gap_2().pt_1();
         let acts = match note.stage {
-            Stage::Asked => acts.child(act("leave", ui::Button::Primary(label("Leave it")), true, cx)).child(act(
-                "drop",
-                ui::Button::Secondary(label("Dismiss")),
-                false,
-                cx,
-            )),
-            _ => acts.child(act("drop", ui::Button::Ghost(ui::Face::Label(label("Delete"))), false, cx)),
+            Stage::Asked => {
+                let leave = if first { ui::Button::Primary } else { ui::Button::Secondary };
+                let drop = ui::Button::Secondary(RowAct::Drop.label().into());
+                acts.child(act("leave", leave(RowAct::Leave.label().into()), true, cx))
+                    .child(act("drop", drop, false, cx))
+            }
+            _ => acts.child(act("drop", ui::Button::Danger("Delete".into()), false, cx)),
         };
+        // An agent's words: quoted, as its card in the conversation has them.
+        let why = (note.stage == Stage::Asked).then(|| format!("Why: “{}”", note.why));
+        let advice = (note.stage == Stage::Asked).then(|| ottospace_core::routine_board::ADVICE.to_string());
         let clean = ottospace_core::transcript::clean;
         let words = div().text_sm().child(clean(&note.text));
         let words = if note.stage == Stage::Handled { words.text_color(rgb(theme::MUTED)) } else { words };
@@ -1093,8 +1102,8 @@ impl Workspace {
             .bg(rgb(theme::RAISED))
             .child(head)
             .child(words)
-            .children((note.stage == Stage::Asked).then(|| muted(format!("Why: {}", clean(&note.why)))))
-            .children((!note.did.is_empty()).then(|| div().text_sm().child(format!("→ {}", clean(&note.did)))))
+            .children(why.into_iter().chain(advice).map(muted))
+            .children((!note.did.is_empty()).then(|| div().text_sm().child(format!("→ “{}”", note.did))))
             .child(acts)
             .into_any_element()
     }
@@ -1113,7 +1122,7 @@ impl Workspace {
             return crate::control::error("routine_note requires a live task pass: the user answers it there");
         };
         if let Err(why) = self.model.board_refusal(from, &routine, &text, &why) {
-            // Its folder may not have been read since the start: it is, for another try.
+            // Its folder may not have been read since the start: it is, for the try the refusal asks for.
             self.routines.wanted = true;
             return crate::control::error(&why);
         }
