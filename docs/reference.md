@@ -577,6 +577,21 @@ command("Open Today's Note", async () => {
 });
 ```
 
+A command can also ask Taloplex, as it runs: `windows.list()` gives the windows on screen, front to back, each with its `app` (a bundle id), `title`,
+`identifier` (macOS's own name for it, or null), `frame`, `front` and `id`; not Taloplex's own, nor one in a pane of it. `store.get(key)` and
+`store.set(key, value)` keep JSON from one run to the next, in `~/.ottospace/config-data` (a value to 1 MB, 16 MB in all; null takes it out). For example:
+
+```ts
+import { command, shell, store, windows } from "taloplex";
+
+command("Back to the Last Meeting App", async () => {
+  const meeting = (await windows.list()).find((w) => ["us.zoom.xos", "com.microsoft.teams2"].includes(w.app));
+  if (meeting) await store.set("meeting", meeting.app);
+  const app = meeting?.app ?? (await store.get("meeting"));
+  if (typeof app === "string") await shell.cmd(`open -b ${app}`);
+});
+```
+
 Commands that come with Taloplex, in its own `config.builtins.ts`, need no turning on, only the flag: they are rows of the App group. A command of yours with
 the same title is run in its place. Toggle Dock hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.

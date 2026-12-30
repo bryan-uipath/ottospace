@@ -127,6 +127,22 @@ pub fn desktop(
     desktop
 }
 
+/// `desktop`, each with its title and `AXIdentifier` as its app says, briefly: floating ones too.
+pub fn listed(skip: &[u32], only: Option<i32>) -> Vec<ottospace_core::model::desktop::Listed> {
+    let mut said = std::collections::HashMap::new();
+    let windows = desktop(skip, only, |_| false).into_iter().map(|window| {
+        let of = said.entry(window.pid).or_insert_with(|| {
+            let named = |w: crate::ax::Window| Some((w.id()?, (w.title(), w.identifier())));
+            let all = crate::ax::Window::all_quick(window.pid).into_iter().filter_map(named);
+            all.collect::<std::collections::HashMap<_, _>>()
+        });
+        let (title, identifier) = of.remove(&window.id).unwrap_or_default();
+        let listed = ottospace_core::model::desktop::Listed::from(window);
+        ottospace_core::model::desktop::Listed { title: title.unwrap_or_default(), identifier, ..listed }
+    });
+    windows.collect()
+}
+
 /// The window the user is in now, as `desktop` marks `front`: the front app's frontmost window,
 /// none while ottospace is in front. No app is asked anything: the window server's list alone.
 pub fn front_window(skip: &[u32]) -> Option<u32> {

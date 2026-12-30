@@ -305,7 +305,8 @@ esac
             (key("autohide"), key("autohide-delay"))
         };
         let toggle = || {
-            let said = crate::config_ts::run(&bun, &text, Some("Toggle Dock"), None);
+            let answers = crate::config_ts::Answers::with_no_windows(bin.join("data"));
+            let said = crate::config_ts::run(&bun, &text, Some(("Toggle Dock", answers)), Some(&false.into()));
             (said.is_ok(), now())
         };
         let is = |autohide: Option<&str>, delay: Option<&str>| (autohide.map(String::from), delay.map(String::from));

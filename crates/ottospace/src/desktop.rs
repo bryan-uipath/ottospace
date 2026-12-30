@@ -257,6 +257,20 @@ impl Workspace {
         view.map_or_else(control::error, |v| serde_json::json!({ "ok": true, "windows": v }).to_string())
     }
 
+    /// Reads the desktop's windows with their titles, off this thread, for a command of the user's `config.ts`; in a
+    /// test run the made-up ones, but in an app-window run the canary's.
+    pub(crate) fn windows_lister(&self) -> Box<dyn Fn() -> Vec<desktop::Listed> + Send> {
+        let (skip, _) = self.desktop_skip_titled();
+        match movable(self.host_only) {
+            Some(only) => Box::new(move || ottospace_mac::on_screen::listed(&skip, only)),
+            None => {
+                let made_up: Vec<desktop::Listed> =
+                    self.model.desktop().windows().iter().cloned().map(Into::into).collect();
+                Box::new(move || made_up.clone())
+            }
+        }
+    }
+
     /// Where window `id` is now and what is over it, front to back; in a test run by its made-up windows, but
     /// the canary's in an app-window run. None: not on screen, or the screen is locked.
     fn seen(&self, id: u32, window: &Window) -> Option<desktop::Seen> {

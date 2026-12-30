@@ -1,10 +1,12 @@
 // What `~/.ottospace/config.ts` imports as "taloplex". Taloplex keeps a copy in
 // `~/.ottospace/node_modules/taloplex` for your editor alone; what runs is its own.
 import { type ChildProcess, execFile } from "node:child_process";
+import { read, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import type { Failure } from "./api";
+import { promisify } from "node:util";
+import type { AppWindow, Failure, Json, Store, Windows } from "./api";
 
-export type { Failure };
+export type { AppWindow, Failure, Json, Store };
 
 export type Command = { title: string; run: () => unknown };
 
@@ -24,10 +26,10 @@ export function command(title: string, run: () => unknown): void {
   registered.push({ title, run });
 }
 
-/** The lines of `shell.cmd` that run now. */
+/** The calls that go on now. */
 let running = 0;
 
-/** Once no line runs: `host.ts` waits for those a command did not await. */
+/** Once none goes on: `host.ts` waits for those a command did not await. */
 export async function idle(): Promise<void> {
   const tick = () => new Promise((next) => setTimeout(next, 5));
   while (running > 0) await tick();
@@ -86,3 +88,62 @@ export const shell = {
     }).finally(() => running--);
   },
 };
+
+type Answer = { value: string } | { code: Failure["code"] };
+
+const hear = promisify(read);
+
+/** A line to Taloplex and its answer. Its end of the pipe is our stdin, both ways. */
+async function exchange(line: string): Promise<Answer> {
+  writeFileSync(0, `${line}\n`);
+  const [bytes, decoder] = [new Uint8Array(1 << 16), new TextDecoder()];
+  let text = "";
+  while (!text.endsWith("\n")) {
+    const { bytesRead } = await hear(0, bytes, 0, bytes.length, null);
+    if (!bytesRead) throw new Error("it ended");
+    text += decoder.decode(bytes.subarray(0, bytesRead), { stream: true });
+  }
+  return JSON.parse(text);
+}
+
+/** The exchange before: one at a time, as two long lines at once, one each way, would wait for each other for good. */
+let last: Promise<unknown> = Promise.resolve();
+
+function ask<T>(call: string, line: () => object): Promise<T> {
+  // Made here, so it holds the line of config.ts that asked.
+  const failure: Failure = Object.assign(new Error(), { code: "unavailable" as const });
+  const fail = (code: Failure["code"], why: string): never => {
+    failure.code = code;
+    failure.message = `${call}: ${why}`;
+    throw failure;
+  };
+  const answered = async (): Promise<T> => {
+    // No command was chosen: the file is only read, e.g. by `ottospace config check`.
+    if (process.argv[2] === undefined) fail("unavailable", "only in a command, as it runs");
+    let said: string;
+    try {
+      said = JSON.stringify(line());
+    } catch {
+      return fail("bad_input", "it has no JSON");
+    }
+    const turn = last.then(() => exchange(said));
+    last = turn.catch(() => {});
+    const answer = await turn.catch((): Answer => ({ code: "unavailable" }));
+    return "code" in answer ? fail(answer.code, answer.code) : JSON.parse(answer.value);
+  };
+  running++;
+  return answered().finally(() => running--);
+}
+
+/** Keeps JSON from one run to the next, for `config.ts` alone. */
+export const store: Store = {
+  // Half an emoji is no text: Taloplex could not read the line.
+  get: (key) => ask("store.get", () => ({ op: "get", key: String(key).toWellFormed() === key ? key : null })),
+  set: (key, value) =>
+    ask("store.set", () => {
+      const kept = JSON.stringify(value) ?? "null";
+      return { op: "set", key: String(key).toWellFormed() === key ? key : null, value: kept };
+    }),
+};
+
+export const windows: Windows = { list: () => ask("windows.list", () => ({ op: "windows" })) };
