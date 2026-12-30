@@ -3933,8 +3933,8 @@ fn deferred_picks(otto: &Otto) {
     otto.click(chip("talk:start-agent"), 1);
     assert!(otto.drawn()["row_menu"].is_null(), "a client opens no menu");
     let pick = |name: &str, label: &str| {
-        let open = otto.user_click(chip(name));
-        let items = open["row_menu"]["items"].as_array().unwrap_or_else(|| panic!("no menu: {open}")).clone();
+        let menu = otto.user_menu(chip(name));
+        let items = menu["items"].as_array().unwrap_or_else(|| panic!("no items: {menu}"));
         let row = items.iter().position(|item| item["label"] == label).unwrap_or_else(|| panic!("{label}: {items:?}"));
         otto.user_click(chip(&format!("row-menu:{row}")))
     };
@@ -11277,6 +11277,13 @@ impl Otto {
         self.call(event("up"))
     }
 
+    /// The user's click on a page's control that opens a menu: the menu. The page passes the click on
+    /// after the release's reply, so it is waited for (#1844).
+    fn user_menu(&self, p: [f64; 2]) -> Value {
+        self.user_click(p);
+        self.wait_for("the menu", |o| Some(o.drawn()["row_menu"].clone()).filter(|menu| !menu.is_null()))
+    }
+
     /// The user's click on the top toast card's ×: the state after it, the next notice in its place.
     fn dismiss_notice(&self) -> Value {
         let close = rect(&top_card(&self.drawn())["close"]);
@@ -17745,7 +17752,7 @@ fn a_running_agents_model_switches_from_the_foot() {
     let reply = otto.click(at(button, 0.5, 0.5), 1);
     assert!(reply["row_menu"].is_null(), "{}", reply["row_menu"]);
 
-    let menu = otto.user_click(at(button, 0.5, 0.5))["row_menu"].clone();
+    let menu = otto.user_menu(at(button, 0.5, 0.5));
     let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
     // The worker first, then Claude's models, each named with its runner.
     let want = ["✓ worker", "claude · fable-5.2", "✓ claude · opus-5.5", "claude · sonnet-5.5", "claude · haiku-5.5"];
@@ -17820,7 +17827,7 @@ fn a_permission_mode_is_picked_in_the_box_and_switched_from_the_foot() {
     otto.wait_for("the CLI's mode", |o| (said(o) == "plan").then_some(()));
     let chip = otto.wait_for("the foot's mode", |o| o.control_opt("talk:talk-mode"));
     assert!(otto.click(at(chip, 0.5, 0.5), 1)["row_menu"].is_null(), "a client opens no menu");
-    let menu = otto.user_click(at(chip, 0.5, 0.5))["row_menu"].clone();
+    let menu = otto.user_menu(at(chip, 0.5, 0.5));
     let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
     assert_eq!(labels, ["manual", "accept edits", "✓ plan", "auto"], "{menu}");
     otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
@@ -17857,7 +17864,7 @@ fn the_foots_effort_chip_picks_the_level_of_its_next_start() {
     let button = otto.wait_for("the foot's effort", |o| o.control_opt("talk:talk-effort"));
     // A client's click: no menu.
     assert!(otto.click(at(button, 0.5, 0.5), 1)["row_menu"].is_null());
-    let menu = otto.user_click(at(button, 0.5, 0.5))["row_menu"].clone();
+    let menu = otto.user_menu(at(button, 0.5, 0.5));
     let labels: Vec<&str> = menu["items"].as_array().unwrap().iter().filter_map(|i| i["label"].as_str()).collect();
     assert_eq!(labels, ["✓ Default · the CLI's", "low", "medium", "high", "xhigh", "max"], "{menu}");
     otto.user_click(at(otto.control("row-menu:3"), 0.5, 0.5));
@@ -17982,13 +17989,15 @@ fn several_questions_go_tab_by_tab_to_review_and_send() {
     assert_eq!(review["cursor"], json!([3, 0]), "{review}");
     let answered: Vec<&Value> = review["questions"].as_array().unwrap().iter().map(|q| &q["answered"]).collect();
     assert_eq!(answered, [&json!(true), &json!(false), &json!(true)]);
-    // A Review row goes back to its question; ⇧⇥ and a tab click go between.
+    // A Review row goes back to its question; ⇧⇥ and a tab click go between. The page passes a
+    // click on after its reply: its cursor is waited for.
+    let moved = |to: Value| otto.wait_for("the card's cursor moved", |o| (cursor(o) == to).then_some(()));
     otto.user_click(at(otto.control("talk:chat-ask:3:1"), 0.5, 0.5));
-    assert_eq!(cursor(&otto), json!([1, 0]));
+    moved(json!([1, 0]));
     otto.user_key("shift-tab");
     assert_eq!(cursor(&otto), json!([0, 1]), "on its pick");
     otto.user_click(at(otto.control("talk:chat-ask-tab:3"), 0.5, 0.5));
-    assert_eq!(cursor(&otto), json!([3, 0]));
+    moved(json!([3, 0]));
     assert_eq!(ask_reply(&record), None, "nothing goes before Send");
     otto.user_key("enter");
     let reply = otto.wait_for("the answers", |_| ask_reply(&record));
