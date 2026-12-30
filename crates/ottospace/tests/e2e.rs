@@ -40854,6 +40854,9 @@ fn a_factorys_file_is_its_city() {
     otto.user_click(at(otto.control("factory-station:2:fix"), 0.5, 0.5));
     city("its card", &|c| c["picked"] == true);
     otto.control("factory-card:2");
+    // The click on its name gave the pane the keyboard.
+    otto.user_key("escape");
+    city("its card closed", &|c| c["picked"] == false);
     otto.user_drag(at(b, 0.2, 0.85), at(b, 0.4, 0.85));
     city("turned", &|c| c["moved"] == true);
     otto.user_click(at(otto.control("factory-2d:2"), 0.5, 0.5));
