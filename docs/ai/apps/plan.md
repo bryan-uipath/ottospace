@@ -104,6 +104,23 @@ let go to try one, on a copy of its data. "Use this version" adds a new version 
 Going back never takes your data back; when the data's shape changed between the two, it offers the
 copy kept from then.
 
+**Comments on an app.** Bryan, 2026-12-30: "more like the artifact experience in claude", "a general mechanism on top of the
+apps", "the same interface for every app". One layer over every app, in place of the bar at the pane's foot.
+
+- **It is a web page of ottospace's own**, so it can change quickly, as the conversation's is
+  ([web-conversation.md](../web-conversation.md)). It is never inside the app's document: an app can neither read a comment
+  nor make one.
+- **The part you picked keeps an outline**, and the outline scrolls with it. Today only the part under the pointer has one.
+- **The box opens beside that part.** ⌃G opens your words in the editor, as in the composer. Undo, Before, Discard and Keep
+  stay in a slim bar.
+- **A runner and model for each comment.** It starts from the app's own `model`.
+- **A comment is a thread**, with a pin on its part: reply, or start another.
+- **A new thread's agent may touch the draft's files alone**, as today. It is the default.
+- **Or send it to a conversation you have** (decided 2026-12-30). It is told to edit only the draft, and keeps the access it
+  already has, so nothing holds it to that. The picker says so. You still see the draft before you Keep it.
+- To settle in the build: a runner other than Claude held to the draft's files as `claude -p` is. Until one is, it is not
+  offered for a new thread.
+
 **Home.** Bryan, 2026-12-29: "a 'Home Screen' where apps could contribute dashboards". It is Welcome, grown, not a second
 screen (decided). It still holds no pane ([spaces.md](../spaces.md), "Home"). From the top:
 
@@ -222,7 +239,10 @@ widget. Bryan: "streamline how i find PRs to review and my open PRs".
 
 - **The repositories are edited in the app** and kept in its store, each shown or hidden on every tab. They are a part of the
   query, so no command or file is needed.
-- Select a pull request for its details, **Review** and **Open in GitHub**.
+- Select a pull request for its details, **Open for review**, **Review** and its link: a click opens it beside, a ⌘click in
+  your browser.
+- **Open for review** (Bryan, 2026-12-30: "open the pr in a new worktree, so that the code city shows it, so i can review
+  there") is the worktree, its code city and its changes, with no agent (`taloplex.reviews.open`).
 - **Review** proposes a task at its head, with `xreview`. That skill fixes what it confirms on your own, and on another's
   only reports; the words say so too: no edit, commit, push or comment. Another's branch has no upstream here.
 - Words from GitHub (a title, a name) are drawn as text and never put in the proposal: the number is enough.
@@ -322,9 +342,13 @@ drop rows that are rooms. ottospace's own reader has not been run on Zoom yet.
 3. **The design system**: the variables, plain HTML, the classes, the prompt, the gallery.
 4. **Permissions, and `taloplex.fetch`**, the first to need one. PR Dashboard starts here: its three tabs, the filter, its
    repositories.
-5. **`taloplex.open`**: Open in GitHub.
+5. In this order (decided 2026-12-30), each its own pull request:
+   - **`taloplex.open`**: a pull request's link, beside or in your browser;
+   - what an app may do, shown in the Apps section;
+   - **Comments on an app**: the outline, the box in place, the model and ⌃G; then threads and your conversations;
+   - **`taloplex.reviews.open`**: Open for review. Another's head runs nothing first ([api.md](api.md)).
 6. **`taloplex.tasks.propose`** with a pull request: Review; then its findings, kept aside until you open them. PR Dashboard
-   is whole. Another's head runs nothing first ([api.md](api.md)).
+   is whole.
 7. **Widgets on Home**, PR review trends first.
 8. The rest of the team review stats, on `taloplex.fetch`; then `taloplex.source`, and `ff-matrix` as an app.
 9. `taloplex.windows`: the spinner reads Zoom.

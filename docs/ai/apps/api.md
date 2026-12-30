@@ -42,6 +42,7 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 | `network` | `taloplex.fetch` | by host: `read`, or `write` (reads too); with a `login` or none |
 | `links` | `taloplex.open` | by site |
 | `tasks` | `taloplex.tasks.propose` | `"propose"` alone |
+| `reviews` | `taloplex.reviews.open` | yes or no |
 | `ai` | `taloplex.ai.ask` | yes or no |
 | `sources`, `run` | `taloplex.source`, ▶ | by command |
 | `windows` | `taloplex.windows` | by app, read only |
@@ -59,7 +60,9 @@ Bryan, 2026-12-29: "a set of permissions for apps too (network, agent, etc)".
 - **What it reads can leave** by a host or a site it lists. So a card for `network`, `links`, `windows` or `sources`
   names all of those the app has, and says if it already keeps what it read.
 - **A card takes no ↵ from typing already under way**, nor does the new-task box a proposal opens.
-- **The row's ⋯** lists what an app may do; each can be taken back, at once.
+- **The Apps section shows it** (Bryan, 2026-12-30: "in the apps pane, i should see the allowed permissions needed for the
+  app"): under an app's row, each line it lists, and whether you allowed it, refused it or were not asked yet.
+- **The row's ⋯** takes each back, at once.
 - **A draft** reads with the grants the app has, and asks for a new line as the app would. It cannot write over the network or
   propose a task (`unavailable`), and `taloplex.source` gives it the last output, running nothing: a command may write.
 
@@ -80,7 +83,7 @@ taloplex.store.set(key, value): Promise<void>
 
 // The network, only the hosts listed
 taloplex.fetch(url, { method?, headers?, body? }): Promise<{ status: number, body: string }>
-taloplex.open(url): Promise<void>                    // in your browser; only the sites listed, only as you click
+taloplex.open(url): Promise<void>                    // a web pane beside; ⌘click: your browser. Only the sites listed, only as you click
 
 // Data from a command you approved
 taloplex.source(name, choices?): Promise<{ data: Json, at: string, stale: boolean }>
@@ -93,6 +96,7 @@ taloplex.windows.read(id): Promise<{ role, title, value, description, children }
 // Agents
 taloplex.ai.ask({ prompt, data, schema }): Promise<Json>       // one answer, no tools
 taloplex.tasks.propose({ title, body, repo?, pr?, skill? }): Promise<{ task: number } | null>  // fills the new-task box; null: you closed it
+taloplex.reviews.open({ repo, pr }): Promise<void>             // its worktree, code city and changes; no agent
 
 // The native editor
 taloplex.editor.open(file, { starter? }): Promise<void>        // beside the app; the app's own files only
@@ -127,11 +131,13 @@ call that would write over the network, open a link, propose a task or raise a p
   not reach it.
 - 1 MB out, 5 MB back, 30 s, 4 at a time; only while the app shows.
 
-**`taloplex.open`.** An app's links open nothing today. This opens a site listed in `links`, in your browser, `https:` only.
+**`taloplex.open`.** An app's links open nothing today. This opens a site listed in `links`, `https:` only: a click in a web
+pane beside the app, a ⌘click in your browser (decided 2026-12-30), as links in a conversation do.
 
 - Only as you click or press ↵ in the page, by ottospace's own record of your input, never the page's word nor an
   agent's click. One opening a click.
 - An `<a href>` to a listed site does the same. Any other link still opens nothing.
+- ottospace reads ⌘ from its own record of the click too. The app does not choose where it opens.
 - An address can carry data out, and the site may send your browser on to another. The list holds the first step alone.
 
 **`taloplex.tasks.propose`.** `pr` is a pull request's number in `repo` (`owner/name`): the task's worktree is made at
@@ -146,6 +152,7 @@ its head. Only as you click, as `taloplex.open`.
   it is made, and its agent loads no settings, hooks or MCP servers from it. Until that is built, another's pull request
   fails with `unavailable`.
 - What an `xreview` it starts finds, and when you see it: [plan.md](plan.md), "The review itself".
+- `taloplex.reviews.open` makes the same worktree by the same rules, and starts no agent.
 - `repo` is one the Repos section lists; else it fails with `unavailable`, and the app says so.
 - The app's words fill the box as text: a `$skill`, `/path` or `>repo` in them is no tag. `skill` names one to load, shown as
   its chip, for you to take out. The box says which app wrote it.
