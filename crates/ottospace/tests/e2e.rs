@@ -41313,6 +41313,7 @@ fn the_apps_own_bun_reads_config_ts() {
 }
 
 /// What an app's page is given is what its types say (`api.ts`), no more and no less: the app's own bun checks it.
+/// Not what a call answers: that is `any` here, and the page of `apps_section_…` reads it.
 #[test]
 #[cfg(target_arch = "aarch64")]
 #[ignore = "runs the web bundle; run with `cargo e2e`"]
@@ -41462,6 +41463,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
                 const s = new WebSocket("ws://127.0.0.1:PORT/"); s.onopen = yes; s.onerror = no; })),
             local: await tried(() => { localStorage.setItem("a", "b"); }),
             empty: await tried(() => taloplex.store.set("", 1)),
+            loop: await tried(() => { const own = {}; own.own = own; return taloplex.store.set("own", own); }),
             big: await tried(() => taloplex.store.set("big", "x".repeat(3 << 20))),
             wide: await tried(() => taloplex.store.set("wide", "界".repeat(800000))),
             half: await tried(async () => { await taloplex.store.set("half", "🎡".slice(0, 1)); if (await taloplex.store.get("half") !== "🎡".slice(0, 1)) throw 0; }),
@@ -41538,7 +41540,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
         let kept = kept();
         assert_eq!(kept["opens"], opens, "{kept}");
         let want = json!({
-            "opens": opens, "fetched": "refused", "socket": "refused", "local": "went", "empty": "bad_input",
+            "opens": opens, "fetched": "refused", "socket": "refused", "local": "went", "empty": "bad_input", "loop": "bad_input",
             "big": "too_big", "wide": "too_big", "half": "went", "halfKey": "bad_input", "exact": "went", "large": "went", "same": 900000, "many": 200, "proto": true,
             "ground": ground, "kind": [kind, kind], "origin": "ottospace://app-made-up-wheel",
             "button": [22, "9px"], "raised": true, "hidden": "none",

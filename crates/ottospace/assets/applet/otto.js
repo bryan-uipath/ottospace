@@ -145,7 +145,12 @@
     store: Object.freeze(/** @satisfies {import("./api").Store} */ ({
       get: key => ask("get", key),
       // Its JSON, kept as written. `undefined` takes the key out, as `null`.
-      set: async (key, value) => ask("set", key, JSON.stringify(value) ?? "null"),
+      set: async (key, value) => {
+        let json;
+        // One that holds itself has none.
+        try { json = JSON.stringify(value) ?? "null"; } catch { throw failed("bad_input"); }
+        return ask("set", key, json);
+      },
     })),
     theme: Object.freeze({
       // As the colours given last say.
