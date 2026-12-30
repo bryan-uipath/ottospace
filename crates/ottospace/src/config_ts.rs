@@ -28,7 +28,7 @@ const MAX_SAID: u64 = 1 << 20;
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// The most a command may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(60);
-const NO_BUN: &str = "bun is not installed (https://bun.sh)";
+const NO_BUN: &str = "this build of Taloplex carries no bun, and none is installed (https://bun.sh)";
 
 type Stamps = (Option<Stamp>, Option<Stamp>);
 
@@ -101,15 +101,18 @@ fn put_types(home: &Path) {
     }
 }
 
-/// bun; a test run uses only `OTTOSPACE_BUN`, never the user's.
+/// The app's own bun (`scripts/web-bundle`); a bare cargo build, which has none, uses the user's. A test run:
+/// `OTTOSPACE_BUN`, else the app's, never the user's.
 fn bun() -> Result<PathBuf, String> {
-    let found = match std::env::var_os("OTTOSPACE_E2E") {
-        Some(_) => {
-            std::env::var_os("OTTOSPACE_BUN").map(PathBuf::from).filter(|bun| bun.is_absolute() && bun.is_file())
-        }
-        None => child::installed("bun", &[Path::new(&config::user_home()).join(".bun/bin")]),
-    };
-    found.ok_or_else(|| NO_BUN.into())
+    let test = std::env::var_os("OTTOSPACE_E2E").is_some();
+    if let Some(bun) = std::env::var_os("OTTOSPACE_BUN").filter(|_| test) {
+        return Some(PathBuf::from(bun)).filter(|bun| bun.is_absolute() && bun.is_file()).ok_or(NO_BUN.into());
+    }
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize()).ok();
+    // `ottospace.app/Contents/MacOS/ottospace`: beside `MacOS`.
+    let ours = exe.and_then(|exe| Some(exe.ancestors().nth(2)?.join("Helpers/bun"))).filter(|bun| bun.is_file());
+    let theirs = || child::installed("bun", &[Path::new(&config::user_home()).join(".bun/bin")]).filter(|_| !test);
+    ours.or_else(theirs).ok_or(NO_BUN.into())
 }
 
 /// A folder of one run's, gone on drop.
@@ -325,7 +328,12 @@ mod tests {
         let twice = format!("{import}command(\"A\", () => {{}});\ncommand(\"A\", () => {{}});");
         assert_eq!(said(&twice), Err("line 3: command \"A\" is there twice".into()));
         assert!(said("const a = ;").is_err_and(|why| why.starts_with("line 1: ")));
-        assert_eq!(said("import x from \"./x\";\nx();"), Err("Cannot find module './x' from 'config.ts'".into()));
+        // The rest is each bun's own words; the folder it ran in is never among them.
+        let missing = said("import x from \"./x\";\nx();").unwrap_err();
+        assert!(
+            missing.starts_with("Cannot find module './x' ") && !missing.contains("ottospace-config-"),
+            "{missing}"
+        );
         assert!(said("import x from \"left-pad\";\nx();").is_err_and(|why| why.contains("left-pad")));
         assert_eq!(said("process.exit(0)"), Err("it ended before it was done".into()));
         // A command: run alone, from the home folder, its failure at the line that asked.
