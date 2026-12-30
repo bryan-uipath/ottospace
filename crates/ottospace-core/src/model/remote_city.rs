@@ -232,6 +232,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let files = vec![file("src/main.rs", Status::Modified), file("README.md", Status::Added)];
         let read = Action::ReviewListed {

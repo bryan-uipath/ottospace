@@ -633,6 +633,7 @@ pub(crate) mod tests {
             commits: 1,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         scene.changes = ottospace_core::review::block_changes(&plan, &scene.blocks, std::slice::from_ref(&file));
         let changes = crate::city::Changes::of(&[file], None);
@@ -667,6 +668,7 @@ pub(crate) mod tests {
             commits: 1,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let moved = crate::city::Changes::of(&[file("a/b.rs", Some("c/b.rs"))], None);
         assert_eq!([moved.kept("a/", Rest::Outlines), moved.kept("c/", Rest::Outlines)], [1., 1.], "left, too");

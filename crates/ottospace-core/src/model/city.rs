@@ -3911,6 +3911,7 @@ src/main.rs:9:loop
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let files = vec![
             file("src/a.rs", Status::Modified),

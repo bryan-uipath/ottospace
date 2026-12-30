@@ -620,6 +620,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let files = Some(vec![file("src/a.rs"), file("src/b.rs")]);
         let (root, asked, base) = (ROOT.to_string(), bases(None), Some("main".into()));
@@ -1100,6 +1101,7 @@ mod tests {
             commits: 0,
             seen: "1".into(),
             binary: false,
+            kept: false,
         };
         let asked = m.changes_asked().iter().find(|(of, ..)| *of == ROOT).map(|(_, bases, _)| bases.to_vec());
         let head = Action::ReviewHead { root: ROOT.into(), head: Some("1".into()), listed: true };

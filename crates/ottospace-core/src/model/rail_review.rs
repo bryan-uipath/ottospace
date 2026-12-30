@@ -432,9 +432,17 @@ impl Model {
 
     /// A file's change now, as listed.
     fn rail_seen(&self, area: Area, path: &str) -> String {
-        let files = self.rail_change().into_iter().flat_map(|(_, files)| files);
-        let file = files.into_iter().find(|(of, file)| *of == area && file.path == path);
-        file.map(|(_, file)| file.seen.clone()).unwrap_or_default()
+        self.rail_listed(area, path).map(|file| file.seen.clone()).unwrap_or_default()
+    }
+
+    fn rail_listed(&self, area: Area, path: &str) -> Option<&File> {
+        let (_, files) = self.rail_change()?;
+        files.into_iter().find(|(of, file)| *of == area && file.path == path).map(|(_, file)| file)
+    }
+
+    /// The open diff's file as listed: its uncommitted change and its branch's may differ.
+    pub fn rail_shown_file(&self) -> Option<&File> {
+        self.rail_open().filter(|open| !open.brief).and_then(|open| self.rail_listed(open.area, &open.path))
     }
 
     /// What the shell is to read for that diff: another once the change moved, and it is read again.
@@ -1024,7 +1032,17 @@ mod tests {
 
     fn file(path: &str) -> File {
         let (path, from) = (path.to_string(), None);
-        File { path, from, status: Status::Modified, added: 3, removed: 1, commits: 0, seen: "1".into(), binary: false }
+        File {
+            path,
+            from,
+            status: Status::Modified,
+            added: 3,
+            removed: 1,
+            commits: 0,
+            seen: "1".into(),
+            binary: false,
+            kept: false,
+        }
     }
 
     fn listed(m: &mut Model, files: Vec<File>) {
@@ -2181,6 +2199,23 @@ mod tests {
             lines(&m),
             ["uncommitted 2 8", "0 new.rs", "0 src/a.rs ✓", "committed 2 6", "0 z.md", "0 src/a.rs ✓"]
         );
+    }
+
+    /// Renamed on the branch, deleted since: each of its two changes says its own.
+    #[test]
+    fn the_open_files_fate_is_that_of_the_change_shown() {
+        let mut m = reading();
+        listed(&mut m, vec![File { status: Status::Renamed, from: Some("old.rs".into()), ..file("a.rs") }]);
+        local(&mut m, "1", vec![File { status: Status::Removed, seen: "w1".into(), ..file("a.rs") }]);
+        let fate = |m: &Model| m.rail_shown_file().and_then(|file| file.fate(80));
+        assert_eq!(fate(&m), None);
+        step(&mut m, Step::File { path: "a.rs".into(), local: true });
+        assert_eq!(fate(&m).as_deref(), Some("This file was deleted"));
+        let kept = File { status: Status::Removed, seen: "w1".into(), kept: true, ..file("a.rs") };
+        local(&mut m, "1", vec![kept]);
+        assert_eq!(fate(&m).as_deref(), Some("Git no longer tracks this file"));
+        step(&mut m, Step::File { path: "a.rs".into(), local: false });
+        assert_eq!(fate(&m).as_deref(), Some("Renamed from old.rs"));
     }
 
     #[test]

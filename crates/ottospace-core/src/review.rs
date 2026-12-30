@@ -332,9 +332,23 @@ pub struct File {
     /// change is. What the user's tick is of (`changes::Done`).
     #[serde(default)]
     pub seen: String,
+    /// Removed from git alone (`git rm --cached`): the file is still there.
+    #[serde(default)]
+    pub kept: bool,
 }
 
 impl File {
+    /// What became of the file as a whole, where its lines do not say it: deleted, or renamed from where (that
+    /// path cut to `max` letters).
+    pub fn fate(&self, max: usize) -> Option<String> {
+        match (self.status, &self.from) {
+            (Status::Removed, _) if self.kept => Some("Git no longer tracks this file".into()),
+            (Status::Removed, _) => Some("This file was deleted".into()),
+            (Status::Renamed, Some(from)) => Some(format!("Renamed from {}", crate::changes::short_path(from, max))),
+            _ => None,
+        }
+    }
+
     /// Side and height fractions. Count replacements once and keep tiny edits visible.
     pub fn inset(&self, lines: u32, levels: usize) -> (f32, f32) {
         let changed = self.added.max(self.removed);
@@ -380,6 +394,7 @@ pub fn parse_change(out: &str) -> (Vec<File>, bool) {
                 commits: 0,
                 seen,
                 binary: false,
+                kept: false,
             });
         } else if let [added, removed, path] = part.splitn(3, '\t').collect::<Vec<_>>()[..] {
             // A rename's paths follow, its new one last.
@@ -1104,6 +1119,7 @@ index 1111111..2222222 100644
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         }
     }
 
@@ -1140,6 +1156,9 @@ index 1111111..2222222 100644
             ]
         );
         assert_eq!((files[3].from.as_deref(), cut), (Some("old.txt"), false));
+        let fates: Vec<Option<String>> = files.iter().map(|file| file.fate(80)).collect();
+        let says = |text: &str| Some(text.to_string());
+        assert_eq!(fates, [None, says("This file was deleted"), None, says("Renamed from old.txt")]);
         assert_eq!(parse_change(""), (vec![], false));
     }
 
