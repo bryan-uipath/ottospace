@@ -7,7 +7,7 @@ use std::io::{BufRead, Read};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
-use ottospace_core::workers::HOME_ALIAS;
+use ottospace_core::workers::{Access, HOME_ALIAS};
 use ottospace_link::Key;
 use ottospace_link::pairing::{Pin, PinState};
 use ottospace_worker_core::policy::{Folder, Policy, alias_for};
@@ -113,19 +113,20 @@ pub(crate) fn whole() -> Result<Folder, String> {
     Ok(Folder { alias: HOME_ALIAS.into(), path, write: true, bypass: false })
 }
 
-/// `full`: agents here do what this user can, unasked. `ask`: as before it.
-pub(crate) fn access(home: &Home, to: &str) -> Result<(), String> {
-    let full = match to {
-        "full" => Some(whole()?),
-        "ask" => None,
-        _ => return Err("access is full or ask".into()),
-    };
+/// What the runner `name` does here unasked: `ask` (nothing), `auto` (what it judges safe) or `full` (what this
+/// user can).
+pub(crate) fn access(home: &Home, to: &str, name: &str) -> Result<(), String> {
+    let level = Access::named(to).ok_or("access is ask, auto or full")?;
+    let runner = crate::run::runner(name).ok_or_else(|| format!("{name}: not a runner the worker can confine"))?;
+    if level == Access::Auto && runner.spec().confined.is_none_or(|c| c.auto.is_none()) {
+        return Err(format!("{name} has no auto mode here"));
+    }
     let mut policy = control::current(home)?;
-    if policy.full.is_some() == full.is_some() {
+    if policy.level(name) == level {
         return Ok(());
     }
     let rev = policy.rev;
-    policy.full = full;
+    policy.set_level(name, level, whole()?);
     control::replace(home, policy, Some(rev)).map(drop)
 }
 

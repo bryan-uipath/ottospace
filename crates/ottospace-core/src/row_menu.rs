@@ -190,9 +190,8 @@ pub enum Item {
     Terminal,
     /// The user's editor on a machine, by its provider's command.
     Editor,
-    /// Let its agents do anything there, or ask again: its row confirms.
-    FullAccess,
-    AskFirst,
+    /// What a runner may do there unasked: its row asks which.
+    Access(crate::runner::RunnerId),
     /// A choice of a task not started: its place in `Model::start_rows`, and that row's key (another
     /// row at its place closes the menu).
     Start(u16, u64),
@@ -242,8 +241,7 @@ impl Item {
             Item::Desktop => "desktop",
             Item::Terminal => "terminal",
             Item::Editor => "editor",
-            Item::FullAccess => "full_access",
-            Item::AskFirst => "ask_first",
+            Item::Access(_) => "access",
             Item::LockWorktree => "lock_worktree",
             Item::UnlockWorktree => "unlock_worktree",
             Item::LocalFolder => "local_folder",
@@ -345,8 +343,8 @@ impl Item {
             Item::Desktop => "Open desktop",
             Item::Terminal => "Open terminal",
             Item::Editor => "Open editor",
-            Item::FullAccess => "Full access…",
-            Item::AskFirst => "Ask before acts…",
+            Item::Access(crate::runner::RunnerId::Claude) => "Claude's access…",
+            Item::Access(crate::runner::RunnerId::Codex) => "Codex's access…",
             Item::LockWorktree => "Lock worktree",
             Item::UnlockWorktree => "Unlock worktree",
             Item::LocalFolder => "Local folder…",
@@ -674,10 +672,12 @@ impl Model {
                 if worker.is_some_and(|w| self.hosts.asked == Some(Ask::Remove(w))) {
                     return Vec::new();
                 }
+                let access = |r| Some((Item::Access(r), Ask::Levels(id.clone(), r)));
+                let [claude, codex] = crate::runner::RunnerId::ALL.map(access);
                 let acts = [
                     worker.map(|_| (Item::SetUpAgain, Ask::Connect(id.clone()))),
-                    Some((Item::FullAccess, Ask::Access(id.clone(), true))),
-                    Some((Item::AskFirst, Ask::Access(id.clone(), false))),
+                    claude,
+                    codex,
                     worker.map(|w| (Item::RemoveMachine, Ask::Remove(w))),
                     Some((Item::DeleteMachine, Ask::Delete(id.clone()))),
                 ];
@@ -1295,7 +1295,7 @@ impl Model {
             }
             (MenuOf::Host(id), _) => {
                 let ask = match item {
-                    Item::FullAccess | Item::AskFirst => Ask::Access(id.clone(), *item == Item::FullAccess),
+                    Item::Access(runner) => Ask::Levels(id.clone(), *runner),
                     Item::SetUpAgain => Ask::Connect(id.clone()),
                     Item::RemoveMachine => Ask::Remove(self.host_worker(id)?.id),
                     _ => Ask::Delete(id.clone()),

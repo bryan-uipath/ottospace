@@ -41799,7 +41799,7 @@ echo $! > "$D/run"
     // All of it given to its agents: the user's menu asks, then its worker says so itself.
     press("host-more:0");
     otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
-    let yes = otto.control("host-access:0");
+    let yes = otto.control("host-access-full:0");
     otto.click(at(yes, 0.5, 0.5), 1);
     assert_eq!(hosts(&otto)["asked"], "access", "a client's click gives nothing");
     otto.user_click(at(yes, 0.5, 0.5));
@@ -41808,6 +41808,18 @@ echo $! > "$D/run"
         (o.call(json!({"cmd": "machines"}))["machines"][1]["full_access"] == true).then_some(())
     });
     assert!(std::fs::read_to_string(vm.0.join("w/worker/policy.json")).unwrap().contains("\"~\""));
+    machines();
+    // Auto in its place: its menu asks again, and offers what it has not.
+    otto.wait_for("its link back", online);
+    press("host-more:0");
+    otto.user_click(at(otto.control("row-menu:7"), 0.5, 0.5));
+    assert_eq!(otto.control_opt("host-access-full:0"), None, "it has that");
+    otto.user_click(at(otto.control("host-access-auto:0"), 0.5, 0.5));
+    otto.wait_for("auto", |o| {
+        let listed = o.call(json!({"cmd": "machines"}))["machines"][1].clone();
+        (listed["access"] == json!({"claude": "auto"}) && listed["full_access"].is_null()).then_some(())
+    });
+    otto.wait_for("its link back once more", online);
     machines();
     // The SSH session gone: another, from another port.
     let first = otto.wait_for("a forward", |_| forwards().first().cloned());
@@ -41849,7 +41861,7 @@ echo $! > "$D/run"
     otto.user_click(at(otto.control("host-ask:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("host-connect:0"), 0.5, 0.5));
     otto.wait_for("online once more", online);
-    // Its menu: Open desktop, Open terminal, Open editor, Add repo…, Variables…, Set up again…, ask first again, Remove…, then Delete….
+    // Its menu: Open desktop, Open terminal, Open editor, Add repo…, Variables…, Set up again…, Claude's access…, Remove…, then Delete….
     otto.user_click(at(otto.control("host-more:0"), 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:9"), 0.5, 0.5));
     otto.click(at(otto.control("host-delete:0"), 0.5, 0.5), 1);

@@ -2524,7 +2524,7 @@ worker is paired or a pairing is open. A
 worker's row says online, busy, paired · connecting (until it first dials in), reconnecting or
 offline. It is a heading, as a repository's name in Repos: a click opens what is on it, another closes it. Closed, it says
 only what is wrong or under way, and its tasks, counted (`1 needs you · 2 running`). Open, it shows its CPU, how many cores and a dot for each (as the status bar's), memory used of all it has and free disk (its shared folders' volume with the least free; none shared: none) while up;
-the agents found there and whether each asks first (`claude · asks first`, `claude · full access`);
+the agents found there and whether each asks first (`claude · asks first`, `claude · auto`, `claude · full access`);
 lost with jobs running, how long they go on before it stops them (its offline limit); then its tasks not done, in the Tasks section's rows and
 order (a click opens one, a right click its menu). **Repos** under it (**Folders** on one paired by hand) opens to the
 repositories it shares, and each of those to the worktrees tasks got there: each one's branch, who has it (an agent `at
@@ -2594,12 +2594,20 @@ into `~/workspace` (none there: its home folder), by its own `gh` where that is 
 and shares it: a task there can name it at once. What this Mac has not pushed does not go. Never over a folder already there. It cannot be stopped from here, and a
 branch is the task's to check out. A worker an older Taloplex installed clones, but does not say how far: Set up again….
 
-**Full access…**, in the menu (⋯) of a machine set up, is for one kept for agents. Once you confirm, agents there run any
-command, change any file and use its sign-ins without asking you: they can install tools and clone what they need.
-A question an agent has is still asked. A task there needs no repository: `%atlas check the disk` starts in the
-machine's home folder, `%atlas fix it >app` in `app`. Only you turn it on, here or there (`ottospace-worker access full`),
-never an agent; **Ask before acts…** turns it back, and stops the tasks running there. An agent there can read all that machine holds, the worker's own key too, so
-keep nothing on it that agents may not have. A worker an older Taloplex installed: Set up again… first.
+**Claude's access…**, in the menu (⋯) of a machine set up, is what Claude does there without asking you, its default for
+every task there. The row then asks which, and says what each means:
+
+| | |
+|---|---|
+| Ask first | the default: you approve each command and change, in shared folders alone |
+| Auto | Claude's own auto mode: it runs what it judges safe; what it still asks comes to you. No folder holds it: such a command reaches all the account can |
+| Full access | any command, any file and the machine's sign-ins, unasked: it can install tools and clone what it needs. For a machine kept for agents |
+
+A question an agent has is still asked. With full access a task needs no repository: `%atlas check the disk` starts in the
+machine's home folder, `%atlas fix it >app` in `app`. Only you change it, here or there (`ottospace-worker access
+ask|auto|full`), never an agent; less than it had stops the tasks running there. With Auto or Full access an agent can read all that machine
+holds, the worker's own key too, so keep nothing on it that agents may not have. A worker an older Taloplex installed
+has no Auto: Set up again… first.
 
 **Open desktop**, in the menu (⋯) of a machine set up and connected whose provider has `desktop`: its screen in a
 pane, to click and type in, over SSH. The pane says so while it connects, and tries again by itself. The page
