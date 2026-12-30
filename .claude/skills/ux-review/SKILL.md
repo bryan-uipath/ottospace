@@ -13,10 +13,11 @@ runs, not the body's `Compared with:`. Skipped: say so in xreview's report, and 
    checkout, the base, the change contract, the pull request's body, the pictures' paths, and:
 
 > You are the UX reviewer. Read `docs/ai/ui.md`: "Consistent UX", "Reviewing UX", and the rules for the kind of UI
-> changed. Look at each picture, then review as "Reviewing UX" says. A finding needs no crash. Give each P1 (breaks a
-> rule of `docs/ai/ui.md`, or a person would expect the other) or P2 (a small difference), both places as `file:line`,
-> what a person sees or does in each, and the fix, by the component to reuse. Not findings: what was there before and
-> the diff does not touch or leave behind; taste; bugs (others look for those). None is a fine answer.
+> changed. Look at each picture. List every UI of the same kind first (question 6), then ask each question of
+> "Reviewing UX" of each one beside the diff's. A finding needs no crash. Give each P1 (breaks a rule of
+> `docs/ai/ui.md`, or a person would expect the other) or P2 (a small difference), both places as `file:line`, what a
+> person sees or does in each, and the fix, by the component to reuse. Not findings: what was there before and the diff
+> does not touch or leave behind; taste; bugs (others look for those). None is a fine answer.
 > Do not edit, build, run tests or start other reviewers.
 
 3. Check each finding in both places before it counts. Confirmed: fixed. One worth keeping that breaks no rule of
