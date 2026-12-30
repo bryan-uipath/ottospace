@@ -7105,7 +7105,7 @@ impl Workspace {
             // `note`, the `low_battery` line, its words' `drift` from the middle. Null while it is down.
             "curtain_drawn": std::env::var_os("OTTOSPACE_E2E").map(|_| self.curtain_drawn_state()),
             // Test runs only: the main window's alpha, just under 1 while what it covers draws on.
-            "window_alpha": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
+            "window_opacity": std::env::var_os("OTTOSPACE_E2E").and_then(|_| {
                 // SAFETY: GPUI's own view, on the main thread.
                 ns_view(window).and_then(|view| unsafe { ottospace_mac::window::alpha(view) })
             }),
