@@ -42,7 +42,8 @@ impl Model {
         if self.factory_shown(pane).is_some() {
             return true;
         }
-        self.viewer_editable(pane) && !self.viewer(pane).is_some_and(super::caret::typed_in_place)
+        // A routine's board: the file under it is not on show.
+        self.viewer_editable(pane) && !self.viewer(pane).is_some_and(super::caret::typed_in_place) && !self.boards(pane)
     }
 
     /// True if viewer `pane` draws its Preview: a markdown file's source. None while a comment is typed

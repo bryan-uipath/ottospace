@@ -343,6 +343,9 @@ mod tests {
         answer(&mut m, 2, false);
         assert_eq!(stages(&m), [(1, Stage::Queued)]);
         // The board types nothing in the file under it; Tab goes on to the next tab.
+        let pane = m.focused.unwrap();
+        m.update(Action::ViewerEdit { pane: None });
+        assert!(!m.viewer_edit_shown(pane) && !m.viewer(pane).unwrap().types());
         assert!(m.viewer_takes("tab") && ["j", "i", "e", "ctrl-g"].iter().all(|key| !m.viewer_takes(key)));
         m.update(Action::ViewerKey { key: "tab".into() });
         assert!(answer(&mut m, 1, false).is_empty(), "its board no longer shows");
