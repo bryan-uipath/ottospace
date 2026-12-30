@@ -775,6 +775,62 @@ fn full_access_asks_nothing_and_needs_no_repository() {
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
 }
 
+/// Auto: the runner starts in its own auto mode, no ask rule over it; what it still asks is the main's. No home
+/// folder with it, and taken back, what runs under it stops.
+#[test]
+fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
+    let (mut w, conn) = World::started("auto", 3_600_000, false);
+    let access = |w: &World, args: &[&str]| w.command(&[&["access"], args].concat()).output().unwrap().status.success();
+    assert!(!access(&w, &["auto", "codex"]) && !access(&w, &["auto", "nobody"]));
+    assert!(access(&w, &["auto", "claude"]));
+    drop(conn);
+    let mut conn = w.accept();
+    let start = |job: &str, alias: &str, rev| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: alias.into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: rev,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    conn.send(&start("j0", "~", 2));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
+    conn.send(&start("j1", "app", 2));
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
+    assert!(argv.contains("--permission-mode\nauto\n") && !argv.contains("\"ask\""), "{argv}");
+    assert!(argv.contains("--setting-sources\n\n"), "confined as ever: {argv}");
+    assert!(access(&w, &["ask"]));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j1"), 10);
+    conn.send(&start("j2", "app", 3));
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
+    assert!(argv.contains("--permission-mode\ndefault\n") && argv.contains("\"ask\""), "{argv}");
+    // The main no longer allows commands, nor does anyone here: what runs them unasked ends.
+    assert!(access(&w, &["auto"]));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.send(&start("j3", "app", 4));
+    conn.until(|m| matches!(m, ToMain::Accepted { job } if job.0 == "j3"), 10);
+    let mut policy: serde_json::Value =
+        serde_json::from_slice(&w.command(&["policy"]).output().unwrap().stdout).unwrap();
+    policy["main_approves_shell"] = false.into();
+    let file = w.dir.0.join("shut.json");
+    std::fs::write(&file, policy.to_string()).unwrap();
+    let out = w.command(&["policy", file.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j3"), 10);
+}
+
 /// The user's variables reach a task begun after them, by its environment alone: never a listing or the log.
 #[test]
 fn a_task_gets_the_variables_its_machines_user_set() {

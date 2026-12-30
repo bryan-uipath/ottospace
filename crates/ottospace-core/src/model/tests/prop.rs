@@ -637,7 +637,8 @@ impl Gen<'_> {
                 moves,
                 gives: self.rng.coin(),
                 limits: self.rng.coin(),
-                full: self.rng.coin(),
+                access: [(RunnerId::Claude, self.rng.pick(&crate::workers::Access::ALL))].into(),
+                levels: self.rng.coin(),
             }
         } else {
             let (cpu, memory, at) = (self.rng.pick(&[0, 50, 100, 255]), self.rng.pick(&[0, 90]), self.time());
@@ -675,7 +676,8 @@ impl Gen<'_> {
             6 => Ask::Editor(self.host_id()),
             0 => Ask::Connect(self.host_id()),
             5 => Ask::Tree(self.worker_id(), "app".into(), self.rng.pick(&["one", "two"]).into()),
-            4 => Ask::Access(self.host_id(), self.rng.coin()),
+            4 if self.rng.coin() => Ask::Levels(self.host_id(), RunnerId::Claude),
+            4 => Ask::Access(self.host_id(), RunnerId::Claude, self.rng.pick(&crate::workers::Access::ALL)),
             1 => Ask::Create(self.rng.pick(&["lab", "gone"]).into()),
             2 => Ask::Remove(self.worker_id()),
             _ => Ask::Delete(self.host_id()),
@@ -722,15 +724,27 @@ impl Gen<'_> {
             host: self.rng.coin().then(|| self.host_id()),
             moves: false,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
         };
-        if let WorkerSays::Hello { os, arch, runners, aliases, policy_rev, offline_limit, moves, gives, limits, full } =
-            self.said()
+        if let WorkerSays::Hello {
+            os,
+            arch,
+            runners,
+            aliases,
+            policy_rev,
+            offline_limit,
+            moves,
+            gives,
+            limits,
+            access,
+            levels,
+        } = self.said()
         {
             worker.moves = moves;
             (worker.os, worker.arch, worker.runners, worker.aliases, worker.policy_rev, worker.offline_limit) =
                 (os, arch, runners, aliases, policy_rev, offline_limit);
-            (worker.gives, worker.limits, worker.full) = (gives, limits, full);
+            (worker.gives, worker.limits, worker.access, worker.levels) = (gives, limits, access, levels);
         }
         worker
     }
@@ -12350,8 +12364,19 @@ fn code(sent: &Envelope) -> String {
         };
         let token: String = text[at..end].iter().collect();
         let is_field = text.get(end) == Some(&':');
+        // A worker's levels: a map, `{Claude: Auto}`.
+        let in_access = outer.last() == Some(&Some("access".into()));
         match c {
             '"' => out += &format!("{token}.into()"),
+            '{' if field.as_deref() == Some("access") => {
+                out.push('[');
+                outer.push(field.clone());
+            }
+            '}' if in_access => {
+                field = outer.pop().flatten();
+                out += "].into()";
+            }
+            ':' if in_access => out.push(','),
             '[' | '{' | '(' => {
                 let sizes = matches!(
                     field.as_deref(),
@@ -12363,6 +12388,15 @@ fn code(sent: &Envelope) -> String {
             ']' | '}' | ')' => {
                 field = outer.pop().flatten();
                 out.push(c);
+            }
+            _ if in_access && is_field => out += &format!("(RunnerId::{token}"),
+            _ if in_access && c.is_uppercase() => out += &format!("crate::workers::Access::{token})"),
+            // A runner and its level, inside `ask`.
+            _ if field.as_deref() == Some("ask") && matches!(token.as_str(), "Claude" | "Codex") => {
+                out += &format!("RunnerId::{token}")
+            }
+            _ if field.as_deref() == Some("ask") && matches!(token.as_str(), "Ask" | "Auto" | "Full") => {
+                out += &format!("crate::workers::Access::{token}")
             }
             _ if is_field => {
                 out += &token;
@@ -12756,6 +12790,18 @@ fn every_action_can_be_written_as_code() {
         code(&open.sent_by(Origin::User)),
         "Action::OpenPicker { axis: Axis::Down, new_tab: true, items: vec![PickItem::App { name: \"a\\\"b\".into() }, \
          PickItem::Terminal] }.sent_by(Origin::User)"
+    );
+    let levels = Action::HostAsk {
+        ask: Some(crate::hosts::Ask::Access(
+            crate::hosts::HostId { provider: "lab".into(), id: "a".into() },
+            RunnerId::Claude,
+            crate::workers::Access::Ask,
+        )),
+    };
+    assert_eq!(
+        code(&levels.sent_by(Origin::User)),
+        "Action::HostAsk { ask: Some(crate::hosts::Ask::Access(HostId { provider: \"lab\".into(), \
+         id: \"a\".into() }, RunnerId::Claude, crate::workers::Access::Ask)) }.sent_by(Origin::User)"
     );
     // A file's stamp and an input's range are arrays, not lists.
     let idea = Action::IdeaOpen { path: "/a".into(), stamp: Some([1, 0, 1]), axis: Axis::Right, workspace: None };

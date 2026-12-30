@@ -6371,7 +6371,8 @@ pub enum Effect {
     /// `host`'s worker told what agents there may do (`Ask::Access`); `HostDone` says how it went.
     HostAccess {
         host: crate::hosts::HostId,
-        full: bool,
+        runner: crate::runner::RunnerId,
+        access: crate::workers::Access,
     },
     /// The user's Open editor: the provider's `editor` run (`Action::HostDone`).
     HostEditor {
@@ -15414,7 +15415,7 @@ impl Model {
         // With no folder named, the one the machine would take; a `>web` neither has was still asked for.
         let asked = |word: &str| word.strip_prefix('>').is_some_and(|name| name.starts_with(char::is_alphabetic));
         if draft.repo.is_none() && !draft.title.split_whitespace().any(asked) {
-            draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w));
+            draft.repo = self.box_machine(draft).and_then(|w| self.machine_folder(w, draft.agent.as_deref()));
         }
         // A checkout picked here is no folder there: its repository.
         let path = draft.repo.as_deref().filter(|at| draft.machine.is_some() && self.repo_listed(at));
@@ -16293,7 +16294,7 @@ impl Model {
                 let worker = self.workers.iter().find(|w| w.id == id);
                 worker.and_then(|w| match draft.repo.as_deref() {
                     Some(name) => Some(self.alias_there(w, name).to_string()),
-                    None => w.full.then(|| crate::workers::HOME_ALIAS.to_string()),
+                    None => self.gives_home(w, draft.agent.as_deref()).then(|| crate::workers::HOME_ALIAS.to_string()),
                 })
             }
             None => draft.repo.clone().filter(|_| path.is_none()),
@@ -20671,7 +20672,8 @@ mod tests {
             offline_limit: 0,
             moves: true,
             gives: true,
-            full: false,
+            access: Default::default(),
+            levels: true,
             limits: false,
             host: None,
         }
