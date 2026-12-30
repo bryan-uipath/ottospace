@@ -1605,7 +1605,8 @@ impl Workspace {
             Ok(may) => may,
             Err(why) => {
                 if let Caller::Task(task) = caller {
-                    self.window_used(task, of, UseStep::Refused(why.clone()), window, cx);
+                    let at = self.window_used(task, of, UseStep::Refused(why.clone()), window, cx);
+                    self.audit(task, (id, AppUse::Look, at), Some(why.clone()), None, cx);
                 }
                 return drop(reply.send(control::error(&why)));
             }
@@ -1614,16 +1615,7 @@ impl Workspace {
         // A test run pictures no app of the user's, only its canary: a made-up window's is blank.
         let real = crate::desktop::movable(self.host_only).is_some_and(|only| only.is_none_or(|only| only == pid));
         let (folder, path) = (dir.clone(), dir.join(format!("look-{count}.png")));
-        let work = cx.background_executor().spawn(async move {
-            let scale = (LOOK_MOST as f64 / frame.w.max(frame.h)).min(2.);
-            let [w, h] = [frame.w, frame.h].map(|side| ((side * scale) as usize).max(1));
-            let rgba = match real {
-                true => ottospace_mac::capture::window_rgba(id, w, h)
-                    .map_err(|why| format!("no picture of that window (Screen Recording?): {why}"))?,
-                false => vec![255; w * h * 4],
-            };
-            ottospace_mac::image::png_from_rgba(w, h, &rgba).ok_or("the picture could not be made".to_string())
-        });
+        let work = cx.background_executor().spawn(async move { window_png(id, frame, real) });
         cx.spawn_in(window, async move |this, cx| {
             let may = |this: &Self| this.model.window_may(this.caller(pass.as_ref()), id, this.seen(id).as_ref());
             let mut made = work.await;
@@ -1645,6 +1637,8 @@ impl Workspace {
                 }
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
                 let at = this.window_used(task, of, step, window, cx);
+                let (refused, picture) = (answer.as_ref().err().cloned(), answer.as_ref().ok().cloned().map(Ok));
+                this.audit(task, (id, AppUse::Look, at), refused, picture, cx);
                 let text = match &answer {
                     Ok(_) => {
                         let warning = ottospace_core::capture::WARNING;
@@ -1708,6 +1702,18 @@ impl Workspace {
             }
         }
     }
+}
+
+/// A picture of desktop window `id` alone, at `frame`'s shape, as a PNG. Not `real` (a test run's made-up window): blank.
+pub(crate) fn window_png(id: u32, frame: Frame, real: bool) -> Result<Vec<u8>, String> {
+    let scale = (LOOK_MOST as f64 / frame.w.max(frame.h)).min(2.);
+    let [w, h] = [frame.w, frame.h].map(|side| ((side * scale) as usize).max(1));
+    let rgba = match real {
+        true => ottospace_mac::capture::window_rgba(id, w, h)
+            .map_err(|why| format!("no picture of that window (Screen Recording?): {why}"))?,
+        false => vec![255; w * h * 4],
+    };
+    ottospace_mac::image::png_from_rgba(w, h, &rgba).ok_or("the picture could not be made".to_string())
 }
 
 /// The user's copy of the picture `task` looked at in `pane` at `at`: on that look's row in its conversation.

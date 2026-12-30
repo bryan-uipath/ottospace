@@ -276,7 +276,8 @@ impl Workspace {
             Ok(task) => task,
             Err(why) => {
                 if let Caller::Task(task) = caller {
-                    self.window_used(task, (id, AppUse::Read), UseStep::Refused(why.clone()), window, cx);
+                    let at = self.window_used(task, (id, AppUse::Read), UseStep::Refused(why.clone()), window, cx);
+                    self.audit(task, (id, AppUse::Read, at), Some(why.clone()), None, cx);
                 }
                 return drop(reply.send(control::error(&why)));
             }
@@ -286,6 +287,12 @@ impl Workspace {
         // A test run asks no app of the user's, only its canary: a made-up window's tree is empty.
         let only = movable(self.host_only);
         let (pick, (depth, nodes)) = picked(pick, limits);
+        // What the window showed as it was read, for the user's audit alone: the agent does not wait for it.
+        let picture = cx.background_executor().spawn(async move {
+            let (pid, frame) = listed.ok_or(desktop::NO_WINDOW)?;
+            let real = only.is_some_and(|only| only.is_none_or(|only| only == pid));
+            crate::agent_mode::window_png(id, frame, real)
+        });
         let read = cx.background_executor().spawn(async move {
             let (pid, frame) = listed.ok_or(desktop::NO_WINDOW)?;
             match only {
@@ -297,7 +304,7 @@ impl Workspace {
         });
         cx.spawn_in(window, async move |this, cx| {
             let read = read.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let ended = this.update_in(cx, |this, window, cx| {
                 let caller = this.caller(pass.as_ref());
                 let still = this.model.window_may(caller, id, this.seen(id).as_ref());
                 let answer = still.and(read).and_then(|read| {
@@ -305,9 +312,15 @@ impl Workspace {
                     answered(head, Some(task), read, (None, None), pick)
                 });
                 let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
-                this.window_used(task, (id, AppUse::Read), step, window, cx);
+                let at = this.window_used(task, (id, AppUse::Read), step, window, cx);
+                let refused = answer.as_ref().err().cloned();
                 let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
+                (at, refused)
             });
+            let Ok((at, refused)) = ended else { return };
+            // Refused as it ended: the window may be another's to see now, so its picture is not kept.
+            let picture = if refused.is_none() { Some(picture.await) } else { None };
+            let _ = this.update(cx, |this, cx| this.audit(task, (id, AppUse::Read, at), refused, picture, cx));
         })
         .detach();
     }

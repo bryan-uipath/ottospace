@@ -358,6 +358,12 @@ pub fn materials_dir() -> Option<PathBuf> {
     Some(get().home.as_ref()?.join("materials"))
 }
 
+/// Where what agents did in the desktop's windows is kept for the user (`audit`): `audit` in the user's folder,
+/// private. `None`: none is kept (a test run that named no folder).
+pub fn audit_dir() -> Option<PathBuf> {
+    Some(get().home.as_ref()?.join("audit"))
+}
+
 /// Where tasks' evidence is kept: `evidence/<task>/` in the user's folder, private, each a copy
 /// and `index.json`. Not in the tasks folder, which may be shared. `None`: none is kept (a test
 /// run that named no folder), so none is attached.

@@ -9,6 +9,7 @@ pub mod app_wheel;
 pub mod applets;
 pub mod ask;
 pub mod atlas;
+pub mod audit;
 pub mod awake;
 pub mod ax;
 pub mod ax_mode;
