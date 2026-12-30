@@ -34216,7 +34216,7 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
         git(&repo, &["add", "-A"]);
         git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
     };
-    std::fs::write(repo.join("quay.ts"), "const sail = 1;\nconst boat = 2;\n").unwrap();
+    std::fs::write(repo.join("wharf.ts"), "const sail = 1;\nconst boat = 2;\n").unwrap();
     commit("tide;\n");
     git(&repo, &["checkout", "-q", "-b", "feature"]);
     commit("tide;\nboat;\ntide;\n");
