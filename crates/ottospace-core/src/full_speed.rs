@@ -28,7 +28,7 @@ const BUSY: u8 = 90;
 const CALM: u8 = 50;
 const BUSY_LOOKS: u8 = 2;
 const CALM_LOOKS: u8 = 5;
-/// From this priority on (P4, P5) work never has full speed while the user works, the Mac busy or not.
+/// From this priority on (P4, P5) work has no full speed on a busy Mac while the user works, a place free or not.
 const LOW: u8 = 4;
 /// The priority of work of no task: a task's default.
 const NO_TASK: u8 = 3;
@@ -186,10 +186,10 @@ impl Model {
         }
     }
 
-    /// Whether a task's menu offers `Run slower`: begun, on this Mac, and not low, which is slowed anyway.
+    /// Whether a task's menu offers `Run slower`: begun, and on this Mac.
     pub(crate) fn slowable(&self, id: TaskId) -> bool {
         let begun = |task: &Task| task.undone() && !matches!(task.shown(), State::Captured | State::Triaged);
-        let here = |task: &Task| task.machine.is_none() && task.member_of.is_none() && task.priority < LOW;
+        let here = |task: &Task| task.machine.is_none() && task.member_of.is_none();
         let on = self.features.on(Feature::FullSpeed);
         on && (self.slower(id) || self.tasks.get(id).is_some_and(|task| begun(task) && here(task)))
     }
@@ -199,9 +199,14 @@ impl Model {
         self.features.on(Feature::FullSpeed) && self.full_speed.slower.contains(&id)
     }
 
-    /// Slowed whatever the Mac's load: by the user, or low while the user works (no Curtain).
+    /// Whether priority decides who has full speed: the Mac is busy while the user works (no Curtain).
+    fn ranks(&self) -> bool {
+        self.features.on(Feature::FullSpeed) && self.full_speed.busy && self.curtain.is_none()
+    }
+
+    /// Slowed whatever else runs: by the user, or low on a busy Mac while the user works (no Curtain).
     fn held_back(&self, of: &Owner) -> bool {
-        let low = || self.features.on(Feature::FullSpeed) && self.curtain.is_none() && self.work_priority(of) >= LOW;
+        let low = || self.ranks() && self.work_priority(of) >= LOW;
         of.task().is_some_and(|id| self.slower(id)) || low()
     }
 
@@ -213,10 +218,9 @@ impl Model {
             return Some(Pace::Pushed);
         }
         // A call slows all, as a hold does its task; else only while the user works (no Curtain) and the Mac is busy.
-        let ranked = self.features.on(Feature::FullSpeed) && self.full_speed.busy && self.curtain.is_none();
         let rank = |work: &Work| (self.work_priority(&work.of), work.id);
         let before = || works.iter().filter(|w| !w.pushed && !self.held_back(&w.of) && rank(w) < rank(work)).count();
-        (self.call_mode.on() || self.held_back(&work.of) || ranked && before() >= FULL).then_some(Pace::Slowed)
+        (self.call_mode.on() || self.held_back(&work.of) || self.ranks() && before() >= FULL).then_some(Pace::Slowed)
     }
 
     /// Whether what agents run for `of` runs slower now: light work too, in a call or held back.
@@ -408,15 +412,19 @@ mod tests {
     }
 
     #[test]
-    fn low_work_never_has_full_speed_while_the_user_works() {
+    fn low_work_is_slowed_once_the_mac_is_busy_and_back_once_it_is_not() {
         let (mut m, ids) = busy(&[4, 5, 3]);
-        assert_eq!(slowed(&m, &ids), [true, true, false]);
-        hear(&mut m, &[], false);
-        assert_eq!(slowed(&m, &ids), [true, true, false], "light work, the Mac not busy");
+        assert_eq!(slowed(&m, &ids), [true, true, false], "though a place is free");
+        hear(&mut m, &ids, false);
+        assert_eq!(slowed(&m, &ids), [false; 3], "the Mac not busy");
+        assert_eq!(m.row_pace(ids[0]), None);
+        hear(&mut m, &ids, true);
+        assert_eq!(slowed(&m, &ids), [true, true, false], "at full speed as the Mac became busy");
+        hear(&mut m, &[], true);
+        assert_eq!(slowed(&m, &ids), [true, true, false], "light work");
         assert_eq!(m.row_pace(ids[0]), Some(Pace::Slowed), "and its row says so");
         m.tasks.set_state(ids[0], State::NeedsYou);
         assert_eq!(m.row_pace(ids[0]), None, "nothing runs");
-        assert!(!m.slowable(ids[0]) && m.slowable(ids[2]));
         m.tasks.set_priority(ids[0], 3);
         assert_eq!(slowed(&m, &ids), [false, true, false], "at once");
         m.update(Action::CurtainDraw { now: 0, seed: 0 }.sent_by(Origin::User));
@@ -472,7 +480,7 @@ mod tests {
     #[test]
     fn a_calls_host_is_slowed_while_its_members_work() {
         let (mut m, ids) = busy(&[4, 3]);
-        hear(&mut m, &[], false);
+        hear(&mut m, &[], true);
         for id in &ids {
             let task = m.tasks.get_mut(*id).unwrap();
             (task.state, task.call) = (State::Captured, Some(State::Running));
