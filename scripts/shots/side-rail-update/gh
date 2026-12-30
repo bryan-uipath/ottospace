@@ -26,7 +26,10 @@ if [ -e "$root/stage" ] && mkdir "$root/did-$(cat "$root/stage")" 2>/dev/null; t
     down) rm "$root/remote" ;;
     up) ln -s far "$root/remote" ;;
   esac
+  touch "$root/done-$(cat "$root/stage")"
 fi
+# Two are asked at once: neither answers from between two pushes.
+while [ -e "$root/stage" ] && [ ! -e "$root/done-$(cat "$root/stage")" ]; do sleep 0.1; done
 [ "$1" = auth ] && exit 0
 pr() {
   printf '%s{"number":%s,"title":"%s","headRefName":"%s","baseRefName":"%s","headRefOid":"%s","isDraft":false,' \
