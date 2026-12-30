@@ -91,8 +91,8 @@ For rules, a new `Origin::Script` in the core, refused everything but the table 
 **Facts.** ottospace already reads the desktop's windows on a timer, and tells the core only when they changed. The same change is sent to
 the script: no new polling. A rule can lag by one read (2 s); a click reads afresh.
 
-**Types.** ottospace puts `taloplex.ts` itself in `~/.ottospace/node_modules/taloplex`, where an editor looks for what the file imports: no
-second copy of the types to keep in step, and nothing runs from there. bun does not check types: a type
+**Types.** ottospace puts `taloplex.ts` itself in `~/.ottospace/node_modules/taloplex`, where an editor looks for what the file imports, and beside it
+`api.ts`, the types it shares with apps ([taloplex-api.md](../taloplex-api.md)): no second copy to keep in step, and nothing runs from there. bun does not check types: a type
 error shows in the editor, not in ottospace.
 
 ## Trust

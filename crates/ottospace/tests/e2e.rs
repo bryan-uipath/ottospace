@@ -41354,6 +41354,42 @@ fn the_apps_own_bun_reads_config_ts() {
     assert!(said.ends_with("1 command\n  Toggle Dock\n"), "{said}");
 }
 
+/// What an app's page is given is what its types say (`api.ts`), no more and no less: the app's own bun checks it.
+/// Not what a call answers: that is `any` here, and the page of `apps_section_…` reads it.
+#[test]
+#[cfg(target_arch = "aarch64")]
+#[ignore = "runs the web bundle; run with `cargo e2e`"]
+fn an_apps_page_has_the_calls_its_types_say() {
+    let dir = support::temp(&format!("ottospace-e2e-api-types-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("api.ts"), ottospace_core::applets::API).unwrap();
+    // Where the page's script does not keep to the types: from the object on, but for what it asks of the page's own
+    // `window` and `document`.
+    let off = |script: &str| -> Vec<String> {
+        std::fs::write(dir.join("otto.js"), script).unwrap();
+        let mut check = Command::new(support::app().ancestors().nth(2).unwrap().join("Helpers/bun"));
+        check.args(["check", "--no-script", "--no-pretty", "--all", "--allowJs", "--checkJs", "--noEmit"]);
+        let said = check.args(["--target", "esnext", "--lib", "esnext,dom,dom.iterable", "otto.js"]).current_dir(&dir);
+        let said = said.output().unwrap();
+        let said = String::from_utf8([said.stdout, said.stderr].concat()).unwrap();
+        assert!(said.contains("error TS2339: Property '__ottoLoad'"), "it was checked: {said}");
+        let from = script.lines().position(|line| line.contains("window.taloplex = ")).unwrap() + 1;
+        let line = |said: &str| said.strip_prefix("otto.js(")?.split(',').next()?.parse::<usize>().ok();
+        let off = said.lines().filter(|said| line(said).is_some_and(|at| at >= from));
+        let off = off.filter(|said| !["on type 'Window", "TS2531"].iter().any(|own| said.contains(own)));
+        off.map(String::from).collect()
+    };
+    let script = include_str!("../assets/applet/otto.js");
+    assert_eq!(off(script), Vec::<String>::new());
+    let ready = "\n    ready: async";
+    assert!(script.contains(ready));
+    for (now, why) in
+        [("\n    fetch: 1, ready: async", "a call with no type"), ("\n    redy: async", "a type with no call")]
+    {
+        assert!(!off(&script.replace(ready, now)).is_empty(), "{why}");
+    }
+}
+
 /// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once
 /// it changes; its commands are rows of the palette, run by the user alone. A stand-in for bun says the file
 /// registers two commands, notes the one it is asked to run, and fails the second; Taloplex's own file has its own.
@@ -41469,6 +41505,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
                 const s = new WebSocket("ws://127.0.0.1:PORT/"); s.onopen = yes; s.onerror = no; })),
             local: await tried(() => { localStorage.setItem("a", "b"); }),
             empty: await tried(() => taloplex.store.set("", 1)),
+            loop: await tried(() => { const own = {}; own.own = own; return taloplex.store.set("own", own); }),
             big: await tried(() => taloplex.store.set("big", "x".repeat(3 << 20))),
             wide: await tried(() => taloplex.store.set("wide", "界".repeat(800000))),
             half: await tried(async () => { await taloplex.store.set("half", "🎡".slice(0, 1)); if (await taloplex.store.get("half") !== "🎡".slice(0, 1)) throw 0; }),
@@ -41545,7 +41582,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
         let kept = kept();
         assert_eq!(kept["opens"], opens, "{kept}");
         let want = json!({
-            "opens": opens, "fetched": "refused", "socket": "refused", "local": "went", "empty": "bad_input",
+            "opens": opens, "fetched": "refused", "socket": "refused", "local": "went", "empty": "bad_input", "loop": "bad_input",
             "big": "too_big", "wide": "too_big", "half": "went", "halfKey": "bad_input", "exact": "went", "large": "went", "same": 900000, "many": 200, "proto": true,
             "ground": ground, "kind": [kind, kind], "origin": "ottospace://app-made-up-wheel",
             "button": [22, "9px"], "raised": true, "hidden": "none",
