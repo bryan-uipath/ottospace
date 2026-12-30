@@ -3924,28 +3924,50 @@ const MAKERS: &[Make] = &[
     },
     |g| g.desktop_windows(),
     |g| {
-        use crate::model::config_ts::Step;
+        use crate::model::config_ts::{Own, Step};
+        let own = |g: &mut Gen| {
+            let key = g.name(&["cmd-ctrl-d", "cmd-ctrl-t", "d"]).to_string();
+            Own { title: g.text(), key: g.rng.coin().then_some(key) }
+        };
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(8) {
-            7 => Step::BuiltIn { said: Ok(vec![g.text()]) },
+        Action::ConfigTs(match g.rng.below(9) {
+            8 => {
+                let known = g.m.config_ts_keys();
+                let (title, built_in) = match known.first() {
+                    Some((_, title, built_in)) => (title.clone(), *built_in),
+                    None => (g.text(), g.rng.coin()),
+                };
+                Step::Key { title, built_in }
+            }
+            7 => Step::BuiltIn { said: Ok(vec![own(g)]) },
             0 | 1 => Step::Toggle,
-            2 => Step::Ran { hash: hash(g), said: Err(g.text()) },
-            3 => Step::Ran { hash: hash(g), said: Ok(vec![g.text()]) },
+            2 => Step::Ran { hash: hash(g), said: Err(g.text()), taken: vec![] },
+            3 => Step::Ran { hash: hash(g), said: Ok(vec![own(g)]), taken: vec![("cmd-ctrl-t".into(), g.text())] },
             4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => Step::Read { file: g.rng.coin().then(|| hash(g)), on: g.rng.coin().then(|| hash(g)) },
         })
     },
     |g| {
         use crate::model::completion::Offer;
-        use crate::model::language::{Doing, Place, Spot, Step, Use};
+        use crate::model::language::{Doing, Edit, Place, Spot, Step, Use};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(19) {
+        Action::Language(match g.rng.below(20) {
             0 | 1 => Step::Hover,
             15 => Step::Start,
             18 => Step::Rest { now: g.m.now.saturating_add(g.rng.below(400) as u64) },
+            19 => {
+                let mut spot = || {
+                    let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
+                    Spot { file: file.clone(), line, column, utf16: true }
+                };
+                let mut edit = || Edit { from: spot(), to: spot(), text: "import é\n".into() };
+                let edits = vec![edit(), edit()];
+                let revision = g.m.revision_now(&file).unwrap_or_default();
+                Step::Added { ask, revision, said: Ok(edits) }
+            }
             17 => {
                 let used = Use { line: g.rng.below(6), columns: [g.rng.below(9), g.rng.below(9)] };
                 Step::Used { ask, uses: vec![used; 2], utf16: g.rng.coin() }
@@ -3975,10 +3997,14 @@ const MAKERS: &[Make] = &[
                     text: format!("{label}é"),
                     from,
                     past: 1,
+                    adds: None,
                 };
                 let (line, column) = (g.rng.below(6) as u32, g.rng.below(9) as u32);
                 let spot = Spot { file: file.clone(), line, column, utf16: g.rng.coin() };
-                Step::Offered { ask, said: Ok(vec![offer("a", None), offer("let", Some(spot))]) }
+                Step::Offered {
+                    ask,
+                    said: Ok(vec![offer("a", None), Offer { adds: Some(0), ..offer("let", Some(spot)) }]),
+                }
             }
             13 => Step::At { repo, at: if g.rng.coin() { Doing::Ready } else { Doing::Working("Indexing".into()) } },
             _ => Step::Answer { ask, said: Ok(g.rng.coin().then(|| "text".into())) },
@@ -11258,6 +11284,9 @@ impl Run {
                 Effect::LanguageAsk { repo, .. } => {
                     ensure!(m.language_on(repo), "{action:?} asked a server of {repo}, not turned on")
                 }
+                Effect::LanguageAdds { repo, .. } => {
+                    ensure!(user && m.language_on(repo), "{origin:?}'s {action:?} took an offer of {repo}'s server")
+                }
                 // A repository is turned on by the user's own word, and asked of only then.
                 Effect::ConfigTsOn { .. } => ensure!(user, "{action:?} turned config.ts on, not the user"),
                 Effect::ConfigTsOff => ensure!(
@@ -11270,14 +11299,18 @@ impl Run {
                 ),
                 // The user's own choice alone, of a command of the text they turned on.
                 Effect::ConfigTsCall { hash, title } => ensure!(
-                    user && matches!(action, Action::PaletteChoose { .. })
-                        && match hash {
-                            Some(_) => m.config_ts.on == *hash && m.config_ts_commands().contains(title),
-                            None => m.config_ts_built_in().contains(title),
-                        },
+                    user && matches!(
+                        action,
+                        Action::PaletteChoose { .. } | Action::ConfigTs(crate::model::config_ts::Step::Key { .. })
+                    ) && match hash {
+                        Some(_) => {
+                            m.config_ts.on == *hash && m.config_ts_commands().iter().any(|own| own.title == *title)
+                        }
+                        None => m.config_ts_built_in().any(|own| own.title == *title),
+                    },
                     "{origin:?}'s {action:?} runs {title:?} of config.ts"
                 ),
-                Effect::ConfigTsFailed { .. } => {
+                Effect::ConfigTsFailed { .. } | Effect::ConfigTsKeyTaken { .. } => {
                     ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
                 }
                 Effect::SaveLanguageRepo { .. } => ensure!(
@@ -12650,7 +12683,7 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
-            _ if token == "Use" => out += "crate::model::language::Use",
+            _ if matches!(token.as_str(), "Use" | "Edit") => out += &format!("crate::model::language::{token}"),
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.

@@ -574,8 +574,12 @@ import { command, shell } from "taloplex";
 
 command("Open Today's Note", async () => {
   await shell.cmd("mkdir -p ~/notes && touch ~/notes/$(date +%F).md && open ~/notes/$(date +%F).md");
-});
+}, { key: "cmd-ctrl-y" });
 ```
+
+`key` runs it with no palette, while Taloplex has the keyboard (not while an app's window in a pane has it): `cmd-ctrl-` and a letter, or `cmd-ctrl-shift-` and a letter.
+Its row in ⌘⇧P shows it. A key that is Taloplex's own, or macOS's (⌘⌃D looks a word up, ⌘⌃Q locks the screen), stays so: the command has none, and a card and
+`ottospace config check` say whose it is.
 
 A command can also ask Taloplex, as it runs: `windows.list()` gives the windows on screen, front to back, each with its `app` (a bundle id), `title`,
 `identifier` (macOS's own name for it, or null), `frame`, `front` and `id`; not Taloplex's own, nor one in a pane of it. `store.get(key)` and
@@ -593,7 +597,7 @@ command("Back to the Last Meeting App", async () => {
 ```
 
 Commands that come with Taloplex, in its own `config.builtins.ts`, need no turning on, only the flag: they are rows of the App group. A command of yours with
-the same title is run in its place. Toggle Dock hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
+the same title is run in its place, and one with its key takes the key. Toggle Dock (⌘⌃⇧D) hides the Dock, then puts your own Dock settings back; so does the next start of Taloplex, unless
 `hide_dock` is on.
 
 Taloplex puts the types in `~/.ottospace/node_modules/taloplex`, so an editor completes and checks the file. `config.builtins.ts` is there too, to read and copy from. `ottospace config check [file]` runs the file by hand and prints its commands, or the line it fails at.
@@ -1558,7 +1562,8 @@ else the first pane there showing a file or page. An agent's several summaries s
   server is ready (`editor.suggest_as_you_type`: `false`, at ⌃Space alone). A list that came so offers only what begins with your first letter, leaves ↵ a line break until you
   typed part of what it would finish, says nothing with nothing to offer, and goes with vim's Esc. ⌃Space lists it anywhere
   (⌥Esc too: macOS may keep ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
-  Insert only, and with one cursor. What would add an import is not listed yet.
+  Insert only, and with one cursor. One of another file or package says which on its right, and taking it adds
+  the import: one undo with the word, or, if you typed on before the server answered, one of its own.
 - **Programs that open `$EDITOR`** (`terminal_editor` flag; off by default): `git commit`, `git rebase -i`,
   `crontab -e`, or ⌃G in an agent's CLI, run in one of Taloplex's terminals. A terminal opened with the flag on
   has `$EDITOR` and `$VISUAL` set at its first prompt, after your profile, in zsh, bash and fish; none of your
@@ -2201,7 +2206,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   the dark and back into it. On the power adapter it turns slowly, never under Reduce Motion. Under it its `owner/name` (its folder's name with no GitHub remote) and its
   agents' counts, the name typed as its turn comes and taken back as it goes; no file, folder, task,
   change or pull request is named, and no agent says in words what it does or asks (its icon shows its tool). Every other display lists each repository with an agent, as a terminal
-  would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows, and `no repository` last for the agents in none Repos lists. An agent is `working`, `waiting` (its turn over, a background task or a wake to come: a hollow block; dimmed on the city over the file it was last at, if any) or needs you, so the rows add up to the status bar's. A key or click dims it with the prompt. While macOS
+  would: `agents --all` typed, then a row each with its counts, a blinking cursor at the one whose city shows, and `no repository` last for the agents in none Repos lists. An agent is `working`, `waiting` (its turn over, a background task or a wake to come: a hollow block; dimmed on the city over the file it was last at, if any) or needs you, so the rows add up to the status bar's. With the `workers` flag, `machines --all` is typed under them: this Mac, then each paired machine by name, a dot a core coloured by its load (12 at most, neighbours together), its CPU and memory in percent and its agents; one that is not up says so instead. Those that do not fit are the last line, `2 more`, never one with agents while another can go. A key or click dims it with the prompt. While macOS
   asks, its sheet's app is in front: the covers go just under its sheet, still over the Dock and
   menu bar when the sheet is above them (its level is logged, `curtain_sheet`); a sheet not found
   within a second, under it whatever its level. A click on it brings Taloplex forward, so keys go

@@ -133,3 +133,6 @@ Where the sections below disagree, **Decided** (at the end) wins, then **Slices*
    command's while it types, then the row's whose city shows.
 11. **Its numbers add up** (2026-12-28). An agent between turns that goes on by itself is `waiting`, not left
    out; those in no listed repository get a last row, `no repository`.
+12. **The machines under them** (2026-12-30; `workers` flag). `machines --all`, typed once the rows are in: this
+   Mac and each paired machine, its cores as the status bar's dots (a block is an agent), CPU, memory, and its agents, which add up to the rows'.
+   Nine rows in all: a long list leaves the other its share, the machines left out on one line.

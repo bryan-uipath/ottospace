@@ -49,4 +49,4 @@ command("Toggle Dock", async () => {
     await autohide(true);
     await shell.cmd("killall Dock");
   }
-});
+}, { key: "cmd-ctrl-shift-d" });

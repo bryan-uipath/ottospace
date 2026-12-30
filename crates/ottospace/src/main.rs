@@ -3422,13 +3422,15 @@ impl Workspace {
                 Effect::SaveCityLayers { layers } => self.save_city_layers(*layers),
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
-                Effect::LanguagePlace { .. } | Effect::LanguageRead { .. } | Effect::LanguageAsk { .. } => {
-                    self.language_effect(effect)
-                }
+                Effect::LanguagePlace { .. }
+                | Effect::LanguageRead { .. }
+                | Effect::LanguageAsk { .. }
+                | Effect::LanguageAdds { .. } => self.language_effect(effect),
                 Effect::ConfigTsOn { .. }
                 | Effect::ConfigTsOff
                 | Effect::ConfigTsRun { .. }
                 | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsKeyTaken { .. }
                 | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
                     self.save_list(|| config::save_language_repo(repo));

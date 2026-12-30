@@ -1,4 +1,4 @@
-# Turn config.ts On or Off (`config_ts` flag): a command that comes with Taloplex, its palette row, its question, its commands' rows, and one that failed.
+# Turn config.ts On or Off (`config_ts` flag): a command that comes with Taloplex, its palette row, its question, its commands' rows with a key taken, and one that failed.
 {"env":{"OTTOSPACE_BUN":"{ROOT}/bun","OTTOSPACE_FEATURES":"config_ts"}}
 {"cmd":"split","kind":"empty"}
 {"sleep_ms":1200}
@@ -19,6 +19,6 @@
 {"settle":300}
 {"shot":"commands"}
 {"cmd":"key","keys":"enter","as":"user"}
-{"until":"toast.cards","len":2}
+{"until":"toast.cards","len":3}
 {"settle":300}
 {"shot":"failed"}

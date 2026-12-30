@@ -6683,6 +6683,10 @@ pub enum Effect {
         hash: Option<String>,
         title: String,
     },
+    /// A key a command asked for is Taloplex's or macOS's: said as a warning, the command is there without it.
+    ConfigTsKeyTaken {
+        text: String,
+    },
     /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
     /// `title`: the command's, none for the file.
     ConfigTsFailed {
@@ -6701,6 +6705,14 @@ pub enum Effect {
         repo: String,
         file: String,
         byte: usize,
+    },
+    /// Offer `item` of question `ask`'s answer was taken: ask what else it changes in `file`, as its text is then, and
+    /// again if that changes meanwhile (`language::Step::Added`).
+    LanguageAdds {
+        ask: u64,
+        item: usize,
+        repo: String,
+        file: String,
     },
     /// The user set `app`'s level: write it in the settings' `desktop_grants` (Off: removed).
     SaveDesktopGrant {
@@ -7834,7 +7846,7 @@ pub struct Model {
     config_ts_calls: Vec<String>,
     /// What `config.builtins.ts` registered. Ask `config_ts_built_in()`.
     #[serde(skip)]
-    config_ts_built_in: Vec<String>,
+    config_ts_built_in: Vec<config_ts::Own>,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -13129,8 +13141,8 @@ impl Model {
                 });
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
-                let own = self.config_ts_commands().to_vec();
-                let built_in = self.config_ts_built_in().iter().filter(|title| !own.contains(title)).cloned().collect();
+                let own = self.config_ts_commands().iter().map(|own| own.title.clone()).collect();
+                let built_in = self.config_ts_built_in().map(|own| own.title.clone()).collect();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
                 self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own, built_in });
