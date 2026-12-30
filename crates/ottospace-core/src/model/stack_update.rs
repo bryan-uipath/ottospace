@@ -96,15 +96,18 @@ impl Model {
         }
         let own = self.own_head(root)?;
         let (_, how) = self.owns.get(root).filter(|(oid, _)| *oid == own.oid)?;
-        let failed = self.owns_failed.get(root).filter(|failed| failed.oid == own.oid).map(|failed| failed.why);
+        let failed = self.owns_failed.get(root).filter(|failed| failed.oid == own.oid);
         let update = match *how {
             Own::Has => return None,
             Own::Parted { here, there } => Update::Parted { here, there },
-            Own::Uncommitted if failed == Some(Why::Half) => Update::Half,
+            Own::Uncommitted if failed.is_some_and(|failed| failed.why == Why::Half) => Update::Half,
             Own::Uncommitted => Update::Uncommitted,
             Own::Programs => Update::Programs,
             Own::Newer if self.agent_in(root) => Update::Working,
-            Own::Newer => failed.map_or(Update::Offered, |why| Update::Failed(why.brief())),
+            Own::Newer => failed.map_or(Update::Offered, |failed| {
+                // Nothing of git's to open: the whole of it.
+                Update::Failed(if failed.words.is_empty() { failed.why.said() } else { failed.why.brief() })
+            }),
         };
         Some((own.number, update))
     }
@@ -147,8 +150,8 @@ impl Model {
             Err(Why::Parted | Why::Uncommitted | Why::Away | Why::Programs) => return,
             Err(why) => {
                 let oid = self.own_head(root).map(|own| own.oid).unwrap_or_default();
-                let plain = words.trim().chars().filter(|c| !c.is_control() || *c == '\n');
-                let words = plain.take(WORDS).collect();
+                // Cleaned, a credential in it hidden.
+                let words = crate::transcript::details(words).chars().take(WORDS).collect();
                 self.owns_failed.insert(root.to_string(), Failure { oid, why, words, open: false });
                 return;
             }
@@ -200,14 +203,16 @@ mod tests {
         assert_eq!(Some(head), m.checkout_pr(ROOT).and_then(|pr| pr.head_ref_name.as_ref()));
         assert_eq!(m.own_update(ROOT), Some((685, Update::Updating)));
         assert_eq!(press(&mut m, Origin::User), [], "one at a time");
-        let words = "fatal: made up\u{1b}\n".to_string();
+        let words = "fatal: \u{1b}[31mhttps://me:hush@made.up/x\n".to_string();
         let ended =
             |came| Action::StackUpdated { root: ROOT.into(), came, words: words.clone() }.sent_by(Origin::System);
         assert_eq!(m.update(ended(Err(Why::Unreachable))), []);
         assert_eq!(m.own_update(ROOT), Some((685, Update::Failed("origin did not answer"))), "said there, and again");
-        assert_eq!(m.own_words(ROOT), Some(("fatal: made up", false)));
+        let said = &crate::transcript::details(&words);
+        assert!(said.starts_with("fatal: https://") && !said.contains("hush"), "{said}");
+        assert_eq!(m.own_words(ROOT), Some((said.as_str(), false)));
         m.update(Action::StackUpdateWhy { root: ROOT.into() });
-        assert_eq!(m.own_words(ROOT), Some(("fatal: made up", true)));
+        assert_eq!(m.own_words(ROOT), Some((said.as_str(), true)));
         press(&mut m, Origin::User);
         assert!(m.update(ended(Ok(2))).contains(&Effect::Told { text: "Updated #685: 2 new commits".into() }));
         assert_eq!((m.own_update(ROOT), m.own_words(ROOT)), (None, None));

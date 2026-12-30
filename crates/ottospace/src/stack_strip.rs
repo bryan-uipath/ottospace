@@ -342,7 +342,7 @@ impl Workspace {
             .gap_1()
             .cursor_pointer()
             .hover(|s| s.text_color(rgb(theme::TEXT)))
-            .child(if open { "▾" } else { "▸" })
+            .child(crate::ui::fold_mark(open).text_color(rgb(theme::MUTED)))
             .child(under)
             .child(self.controls.mark(id.clone()))
             .on_click(cx.listener(move |this, _, window, cx| {
