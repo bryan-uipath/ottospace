@@ -377,6 +377,10 @@ Design note: `docs/ai/attention/plan.md`.
 - **New or changed UX names what it was compared with**: a `Compared with:` line in the body, the nearest
   existing UI, each deliberate difference with why, and a picture of both side by side. A change to nothing a person
   sees or does (look, word, key, click, order) says `Compared with: none, <why>`. Its xreview applies the check in `docs/ai/ui.md`, "Reviewing UX".
+- **To let the user try a pull request, build it here** and give the command that runs it beside their own app, with a
+  home and socket of its own: `OTTOSPACE_HOME=<dir> OTTOSPACE_SOCKET=<dir>/sock
+  <app>/Contents/MacOS/ottospace`, `<app>` as `scripts/web-bundle` prints it. Not `osi install pr <n>`: it takes a
+  macOS runner, which are scarce. Only if they ask for it.
 - Pictures come from a private test instance (`OTTOSPACE_E2E`, its own `OTTOSPACE_HOME` and
   `OTTOSPACE_SOCKET` under `$TMPDIR`, made-up content), by window id only (`screencapture -l <id>`),
   never a screen region, never the user's own windows. Look at each one before it is uploaded.

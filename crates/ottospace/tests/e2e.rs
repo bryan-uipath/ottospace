@@ -41044,11 +41044,19 @@ fn a_factorys_file_is_its_city() {
     };
     let state = city("its stations and its repository's city drawn", &|c| c["stations"] == 3 && c["code"] == true);
     assert_eq!(state["viewers"]["2"]["factory"]["broken"], 0);
-    let b = rect(&state["bounds"]["2"]);
 
     otto.user_click(at(otto.control("factory-station:2:fix"), 0.5, 0.5));
     city("its card", &|c| c["picked"] == true);
     otto.control("factory-card:2");
+    // Its lines beside the city, which narrows for them and keeps the keyboard.
+    let state = otto.wait_for("the file's text at its right", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        let marked = !state["viewers"]["3"]["marked_rect"].is_null();
+        (marked && state["viewers"]["2"]["factory"]["stations"] == 3).then_some(state)
+    });
+    assert!(state["viewers"]["3"]["factory"].is_null() && state["focus"]["pane"] == 2, "{}", state["viewers"]);
+    let (b, beside) = (rect(&state["bounds"]["2"]), rect(&state["bounds"]["3"]));
+    assert!(beside[0] >= b[0] + b[2] - 1., "{beside:?} right of {b:?}");
     // The click on its name gave the pane the keyboard.
     otto.user_key("escape");
     city("its card closed", &|c| c["picked"] == false);

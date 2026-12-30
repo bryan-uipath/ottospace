@@ -2434,8 +2434,9 @@ something wrong is red and says how many problems; its hover says them all. A cl
 
 A factory's file opens as its city: a building for each station (violet finds work, slate holds it, pink works on it or
 lands it, blue checks it), its agent's runner over its roof, belts the way work goes, and the repository's own code city
-where it ends. Point at a name for what the station is; click it or its building for its card: the agent, its model and
-instructions, where its work goes, what is wrong with it; Esc closes it. 3D or 2D, top left. A drag turns it (in 2D, moves it), a wheel
+where it ends. Point at a name for what the station is; click it or its building for its card: the agent, the
+machine it runs on, its model and instructions, where its work goes, what is wrong with it. Its lines of the file open at
+the right; Esc closes the card. 3D or 2D, top left. A drag turns it (in 2D, moves it), a wheel
 or ⌘ with a scroll zooms, a scroll moves it, ⌥ with a scroll turns it. Comment (💬) takes a station or a belt with its
 lines of the file. Edit in its header, or ⌃G, shows the file's text, and Preview the city again.
 

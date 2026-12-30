@@ -19,8 +19,7 @@ use ottospace_core::factories::{Factory, Kind, Role, Station};
 use ottospace_core::factory_city::{Belt, Canvas, FLAT, Plan, Site, Step};
 use ottospace_core::space::{Camera, Solid, View, WIDE};
 use ottospace_core::theme::Token;
-use ottospace_core::viewer::Lines;
-use ottospace_core::{Action, Axis, Origin, PaneId, city_kinds, lod, scene, theme};
+use ottospace_core::{Action, Origin, PaneId, city_kinds, lod, scene, theme};
 
 use crate::boxes_gpu::{Gpu, Instance, Look, Shown, Standing};
 use crate::city::{
@@ -498,7 +497,7 @@ impl Workspace {
         let tools = div().absolute().top_2().left_2().flex().items_center().gap_2().child(ways).children(reset);
         let open = factory.stations.iter().find(|station| picked.picked.as_deref() == Some(&station.id));
         let card = match open {
-            Some(station) => Some(self.station_card(id, factory, station, cx)),
+            Some(station) => Some(self.station_card(id, factory, station)),
             None => (!factory.problems.is_empty()).then(|| wrong(factory)),
         };
         div()
@@ -548,6 +547,8 @@ impl Workspace {
         let name = div()
             .id(ElementId::Name(mark.clone().into()))
             .relative()
+            .flex()
+            .gap_1()
             .mt_1()
             .px_1p5()
             .rounded(px(theme::RADIUS_SM))
@@ -555,6 +556,9 @@ impl Workspace {
             .text_xs()
             .text_color(rgb(theme::TEXT))
             .child(station.id.clone())
+            .children(
+                station.machine().map(|machine| div().text_color(rgb(theme::MUTED)).child(format!("on {machine}"))),
+            )
             .child(self.controls.mark(mark))
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -582,7 +586,7 @@ impl Workspace {
     }
 
     /// What the picked station is: who works there and what they are told, where its work goes, what is wrong.
-    fn station_card(&self, id: PaneId, factory: &Factory, station: &Station, cx: &Context<Self>) -> AnyElement {
+    fn station_card(&self, id: PaneId, factory: &Factory, station: &Station) -> AnyElement {
         let row = |what: &'static str, said: String| {
             let what = div().w(px(56.)).flex_none().text_color(rgb(theme::MUTED)).child(what);
             div().flex().gap_2().child(what).child(div().flex_1().min_w(px(0.)).child(said))
@@ -593,6 +597,7 @@ impl Workspace {
                 let (who, prompt) = self.model.factory_agent(&agent.name);
                 rows.push(row("Agent", agent.name.clone()));
                 rows.extend(who.runner.map(|runner| row("Runs", runner.spec().display.into())));
+                rows.push(row("On", agent.machine.clone().unwrap_or_else(|| "this Mac".into())));
                 rows.extend(who.runner.map(|_| row("Model", who.model.unwrap_or_else(|| "its default".into()))));
                 told = prompt.map(|prompt| {
                     let prompt = div()
@@ -612,25 +617,6 @@ impl Workspace {
         );
         let wrong = factory.wrong_at(&station.id);
         let wrong = wrong.map(|said| div().text_color(rgb(theme::ERROR)).child(said.to_string()));
-        let mark = format!("factory-lines:{id}");
-        let lines = station.lines.map(|[first, last]| {
-            let label = ui::Button::Secondary("Show in file".into());
-            let path = factory.file.clone();
-            ui::button(ElementId::Name(mark.clone().into()), label, ui::State::Rest)
-                .child(self.controls.mark(mark))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let open = Action::OpenFile {
-                        path: path.clone(),
-                        axis: Axis::Right,
-                        beside: Some(id),
-                        reuse: true,
-                        at: Some(Lines { first, last }),
-                        owner: None,
-                        tab: false,
-                    };
-                    this.dispatch(open, this.input, window, cx);
-                }))
-        });
         let own = format!("factory-card:{id}");
         card(own.clone())
             .child(self.controls.mark(own))
@@ -639,7 +625,6 @@ impl Workspace {
             .children(wrong)
             .children(rows)
             .children(told)
-            .children(lines.map(|lines| div().flex().pt_1().child(lines)))
             .into_any_element()
     }
 
