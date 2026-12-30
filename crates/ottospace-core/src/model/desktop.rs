@@ -75,6 +75,24 @@ pub struct Window {
     pub floats: bool,
 }
 
+/// A window as `taloplex.windows.list` gives it (`AppWindow` in `api.ts`): to whom the user let see titles.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Listed {
+    pub id: u32,
+    /// macOS's own name for it (`AXIdentifier`).
+    pub identifier: Option<String>,
+    pub app: String,
+    pub title: String,
+    pub frame: Frame,
+    pub front: bool,
+}
+
+impl From<Window> for Listed {
+    fn from(w: Window) -> Self {
+        Self { id: w.id, identifier: None, app: w.app, title: w.title, frame: w.frame, front: w.front }
+    }
+}
+
 /// Where on a display's usable area (`Display::usable`) a window goes: a half, all of it, or a
 /// rect from its top left, clamped to it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
