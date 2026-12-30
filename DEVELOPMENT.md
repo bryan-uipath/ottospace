@@ -20,7 +20,7 @@ Build and run:
 git clone https://github.com/bryan-uipath/taloplex
 cd taloplex
 brew install cmake ninja
-scripts/web-bundle   # first run downloads CEF 158 (~135 MB)
+scripts/web-bundle   # first run downloads CEF 158 (~135 MB) and bun (~40 MB)
 open target/web/ottospace.app
 ```
 
@@ -61,13 +61,13 @@ Apple silicon's); one whose `include/cef_version.h` names no or another version 
 installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
 Chromium (CEF) draws web panes. Its framework
-and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
+and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~750 MB); a bare binary
 cannot load them, so `cargo run` has no browser. Chromium starts with the app,
 its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
 
 bun, which runs the user's `config.ts`, is `Contents/Helpers/bun` (~90 MB): one version, its SHA-256 in
-`scripts/web-bundle`, signed again as the rest of the app. Dependabot does not see it: watch its security advisories,
-and to move it change the version, the checksum and `scripts/bun-LICENSE.md`. A bare binary runs the bun you have installed.
+`scripts/web-bundle`, signed again as the rest of the app. Dependabot does not see it: watch its security advisories;
+what a move changes is said there. A bare binary runs the bun you have installed.
 
 `build-web.yml` builds it in release (`scripts/package.sh`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build

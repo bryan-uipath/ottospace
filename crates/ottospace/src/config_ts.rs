@@ -328,7 +328,12 @@ mod tests {
         let twice = format!("{import}command(\"A\", () => {{}});\ncommand(\"A\", () => {{}});");
         assert_eq!(said(&twice), Err("line 3: command \"A\" is there twice".into()));
         assert!(said("const a = ;").is_err_and(|why| why.starts_with("line 1: ")));
-        assert_eq!(said("import x from \"./x\";\nx();"), Err("Cannot find module './x' from 'config.ts'".into()));
+        // The rest is each bun's own words; the folder it ran in is never among them.
+        let missing = said("import x from \"./x\";\nx();").unwrap_err();
+        assert!(
+            missing.starts_with("Cannot find module './x' ") && !missing.contains("ottospace-config-"),
+            "{missing}"
+        );
         assert!(said("import x from \"left-pad\";\nx();").is_err_and(|why| why.contains("left-pad")));
         assert_eq!(said("process.exit(0)"), Err("it ended before it was done".into()));
         // A command: run alone, from the home folder, its failure at the line that asked.

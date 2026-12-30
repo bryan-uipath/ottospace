@@ -31,6 +31,7 @@ if [ -z "${CEF_PATH:-}" ]; then
     mkdir -p "$(dirname "$CEF_PATH")"
     rm -rf "$CEF_PATH"
     mv "$tmp/$name" "$CEF_PATH"
+    rm -rf "$tmp"
   fi
 fi
 got="$(cef_version "$CEF_PATH")"
@@ -56,26 +57,6 @@ cargo build --locked $([ $profile = release ] && echo --release) -p ottospace --
 if [ $profile = release ]; then
   rustup target add x86_64-unknown-linux-musl >&2
   cargo build --release --locked -p ottospace-worker --bin ottospace-worker --target x86_64-unknown-linux-musl
-fi
-# bun, pinned: a new version changes both lines here, and `scripts/bun-LICENSE.md` (its LICENSE.md at that tag).
-bun_version=1.4.5
-bun_sha256=b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10
-bun="$HOME/.cache/ottospace/bun-$bun_version/bun"
-# Another Mac than Apple silicon carries none: it runs the bun installed there.
-if [ "$(uname -m)" != arm64 ]; then
-  bun=""
-elif [ ! -x "$bun" ]; then
-  got_bun="$(mktemp -d)"
-  trap 'rm -rf "${tmp:-}" "$got_bun"' EXIT
-  echo "Downloading bun $bun_version into $(dirname "$bun")" >&2
-  curl -fL --retry 3 --proto =https -o "$got_bun/bun.zip" \
-    "https://github.com/oven-sh/bun/releases/download/bun-v$bun_version/bun-darwin-aarch64.zip"
-  echo "$bun_sha256  $got_bun/bun.zip" | shasum -a 256 -c - >/dev/null
-  ditto -x -k "$got_bun/bun.zip" "$got_bun"
-  mkdir -p "$(dirname "$bun")"
-  # Whole or not there: another checkout may be bundling too.
-  cp "$got_bun/bun-darwin-aarch64/bun" "$bun.$$"
-  mv "$bun.$$" "$bun"
 fi
 # The package id ends in the version, e.g. "path+file:///.../crates/ottospace#0.1.0".
 version="$(cargo pkgid -p ottospace)"
@@ -140,9 +121,27 @@ cp crates/ottospace/assets/ottospace.icns "$app/Contents/Resources/"
 if [ $profile = release ]; then
   cp "$target/x86_64-unknown-linux-musl/release/ottospace-worker" "$app/Contents/Resources/ottospace-worker-x86_64-linux"
 fi
-if [ -n "$bun" ]; then
+# bun, pinned: a new version changes both lines here, and `scripts/bun-LICENSE.md` (its LICENSE.md at that tag).
+bun_version=1.4.5
+bun_sha256=b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10
+# Another Mac than Apple silicon carries none: it runs the bun installed there.
+if [ "$(uname -m)" = arm64 ]; then
+  bun_zip="$HOME/.cache/ottospace/bun-$bun_version.zip"
+  # Checked at each use, the cached one too: what ships is the pinned one.
+  bun_ok() { echo "$bun_sha256  $1" | shasum -a 256 -c - >/dev/null 2>&1; }
+  tmp="$(mktemp -d)"
+  trap 'rm -rf "$tmp"' EXIT
+  if ! bun_ok "$bun_zip"; then
+    echo "Downloading bun $bun_version to $bun_zip" >&2
+    curl -fL --retry 3 --proto =https -o "$tmp/bun.zip" \
+      "https://github.com/oven-sh/bun/releases/download/bun-v$bun_version/bun-darwin-aarch64.zip"
+    bun_ok "$tmp/bun.zip" || { echo "web-bundle: bun's download is not the pinned one" >&2; exit 1; }
+    mkdir -p "$(dirname "$bun_zip")"
+    mv "$tmp/bun.zip" "$bun_zip"
+  fi
+  ditto -x -k "$bun_zip" "$tmp"
   mkdir -p "$app/Contents/Helpers"
-  cp "$bun" "$app/Contents/Helpers/bun"
+  mv "$tmp/bun-darwin-aarch64/bun" "$app/Contents/Helpers/bun"
   cp scripts/bun-LICENSE.md "$app/Contents/Resources/"
   # Ours in place of its own signature: no entitlement, as without the hardened runtime its JIT needs none.
   codesign --force --sign - "$app/Contents/Helpers/bun"

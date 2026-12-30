@@ -119,13 +119,13 @@ until it changes or is turned on again. `ottospace config check [file]` runs the
 Each ships alone, behind a `config_ts` flag. Commands first (Bryan, 2026-12-29): they need no facts about windows, so they prove the
 runner and the trust with the least.
 
-1. **`command()` read.** The runner, turning on by hash, `ottospace config check`, the state's `config_ts`. It ran the user's installed bun until 3. Built.
+1. **`command()` read.** The runner, turning on by hash, `ottospace config check`, the state's `config_ts`. Built.
 2. **Commands run.** Palette rows of your own (`Command` is a fixed enum today: a second kind of row), run by the user alone; `shell.cmd`
    (its output, exit code and a timeout; it adds no power, as the file runs as you); types for the editor. **Agents are told**: one line in
    the agents' guide and the dispatcher's prompt, only while the flag is on: "To add a command for the user, edit
    `~/.ottospace/config.ts`, run `ottospace config check`, and ask them to turn it on." The guide is one text for all, so its line
    names the flag; the dispatcher's is there only while it is on. Built.
-3. **bun bundled** (next, Bryan, 2026-12-29: commands that ship need it). `Contents/Helpers/bun`, pinned by version and SHA-256, signed with
+3. **bun bundled** (Bryan, 2026-12-29: commands that ship need it). `Contents/Helpers/bun`, pinned by version and SHA-256, signed with
    the app. It needs no entitlement under our signing (no hardened runtime): its JIT runs. 1.4.5, not 1.5.0: 89 MB against 139, starts in
    20 ms against 40 to 70, and no published advisory is open on it. Notarizing would need the hardened runtime: check its entitlements then. Built.
 4. **Commands that ship: `config.builtins.ts`**, in the app, Toggle Dock the first. Reviewed as the rest of the app, so nobody turns it on.
