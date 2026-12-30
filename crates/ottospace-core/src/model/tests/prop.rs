@@ -6989,10 +6989,10 @@ fn check_viewers(m: &Model) -> Result<(), String> {
         if let Some([a, b]) = view.select {
             ensure!(view.selectable() && a.max(b) < view.rows(), "viewer {id} selects {a}..{b} of {}", view.rows());
         }
-        // A caret only with the editor on and a text to be in, on its boundaries.
+        // A caret only with the editor on and a text to be in, on its boundaries; a Preview's text has none.
         let buffer = m.viewer_buffer(*id);
         ensure!(
-            view.caret.is_some() == buffer.is_some(),
+            view.caret.is_some() == buffer.is_some() || (view.drawn() && view.caret.is_none()),
             "viewer {id}: a caret {:?}, a text {}",
             view.caret,
             buffer.is_some()

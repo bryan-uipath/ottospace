@@ -109,7 +109,7 @@ open_file {"path":"/Users/me/code/app/notes.md","tab":true}
 - `pane_snapshot` is a PNG; `pane_record_start` films to an mp4 until the stop, the cap or the user's
   ■. Copy either elsewhere to keep it.
 - `open_file` shows the user a file in a pane beside your conversation, the keyboard left where it
-  was: HTML as a page, markdown drawn, code, a picture. Open an HTML file again after a change: it
+  was: HTML as a page, markdown as its source (the user's Preview draws it), code, a picture. Open an HTML file again after a change: it
   reloads. Show HTML this way, never in a browser. `tab` puts several in one pane. Encode a video
   VP9 or AV1: H.264 and HEVC stay blank.
 
