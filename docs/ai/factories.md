@@ -91,5 +91,5 @@ If a station does not read, the graph's rules wait for it: they would report its
 
 A factory's file is shown as a city in its viewer. The stations on the longest way from a routine stand in front, left to
 right; the others behind. A way back (`changes: fix`) runs behind the row. It is drawn by the code city's renderer
-(`boxes_gpu`), and its repository's own code city, the same plan and boxes, stands where the gate's belt ends. It is still:
-nothing runs, so no work is drawn. A station clicked opens its card, and the file's text at its lines at the right. When it does, a station grows a floor for each item that waits there.
+(`boxes_gpu`), and its repository's own code city, the same plan and boxes, stands where the gate's belt ends. A station
+clicked opens its card, and the file's text at its lines at the right. It is still: nothing runs, so no work is drawn. When it does, a station grows a floor for each item that waits there.

@@ -227,6 +227,10 @@ fn station(id: &str, value: Value) -> Result<Station, String> {
     if kind != "agent" && value.get("machine").is_some() {
         return Err("machine: only an agent's station runs on another".into());
     }
+    // Left blank it would be this Mac, unsaid.
+    if value.get("machine").is_some_and(Value::is_null) {
+        return Err("machine: name one of Machines, or leave it out".into());
+    }
     let auto = |release: Release| matches!(release, Release::Auto);
     let (kind, to) = match kind {
         "routine" => {
@@ -439,8 +443,8 @@ stations:
         );
         let there = parse(&APP.replace("worktree: ", "machine: atlas\n    worktree: "), None, &known());
         assert_eq!((there.problems.len(), there.stations[2].machine()), (0, Some("atlas")));
-        let gone = wrong("    worktree: new", "    machine: 7\n    worktree: new");
-        assert!(gone.len() == 1 && gone[0].starts_with("fix: "), "a name, no number: {gone:?}");
+        let blank = wrong("    worktree: new", "    machine:\n    worktree: new");
+        assert_eq!(blank, ["fix: machine: name one of Machines, or leave it out"]);
         let two = APP.replace("attempts: 2", "attempts: 0").replace("trust: internal", "trust: mine");
         let said = parse(&two, None, &known()).problems;
         assert!(said.len() == 2 && said[0].starts_with("e2e: ") && said[1].starts_with("fix: "), "{said:?}");

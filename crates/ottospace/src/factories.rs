@@ -36,7 +36,7 @@ pub struct Reader {
 
 /// The routines and saved agents a factory may name: those their own lists take, so a repository's routine
 /// that is refused there, or a file named as a runner's model (`codex-reviewer`), is none here.
-fn known(repos: &[String], machines: &[String]) -> Known {
+fn known(Of { repos, machines, .. }: &Of) -> Known {
     let mut routines = Routines::default();
     if let Some(dir) = config::routine_files() {
         let (listed, broken) = ottospace_routines::read(&dir, repos, now_ms());
@@ -52,7 +52,7 @@ fn known(repos: &[String], machines: &[String]) -> Known {
     let saved = |agent: &Saved| ottospace_core::agents::kind(&agent.name) == "saved agent";
     Known {
         routines: routines.listed.into_iter().map(named).collect(),
-        machines: machines.to_vec(),
+        machines: machines.clone(),
         agents: agents.into_iter().flatten().filter(saved).map(|agent| (agent.name, agent.runner)).collect(),
     }
 }
@@ -67,7 +67,7 @@ impl Reader {
                 while let Ok(newer) = inbox.try_recv() {
                     of = newer;
                 }
-                let read = ottospace_routines::factories::read(&of.dir, &of.repos, &known(&of.repos, &of.machines));
+                let read = ottospace_routines::factories::read(&of.dir, &of.repos, &known(&of));
                 if done.send((of, read)).is_err() {
                     return;
                 }
@@ -115,10 +115,11 @@ impl Workspace {
     /// repositories change, then every 10 s (`projects::due`).
     pub(crate) fn tick_factories(&mut self, window: &Window, cx: &mut Context<Self>) {
         let dir = config::factories_dir().filter(|_| self.model.features.on(Feature::Factories));
+        let workers = self.model.features.on(Feature::Workers);
         let of = dir.map(|dir| Of {
             dir,
             repos: self.model.repos.iter().map(|repo| repo.path.clone()).collect(),
-            machines: self.model.workers.iter().map(|worker| worker.name.clone()).collect(),
+            machines: self.model.workers.iter().filter(|_| workers).map(|worker| worker.name.clone()).collect(),
         });
         if of.is_some() != self.model.factories.on {
             let set = Action::SetFactories { on: of.is_some(), listed: Vec::new() };

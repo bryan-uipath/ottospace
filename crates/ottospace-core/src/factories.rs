@@ -281,17 +281,16 @@ impl Factory {
                 {
                     wrong.push(format!("{id}: no machine {machine:?} is paired, see Machines"));
                 }
-                if let Worktree::Of(of) = &agent.worktree
-                    && let Some(maker) = self.station(of).filter(|station| makes(station))
-                    && !same_machine(maker.machine(), station.machine())
-                {
-                    let there = maker.machine().unwrap_or("this Mac");
-                    wrong.push(format!("{id}: {of}'s worktree is on {there}: it must run there too"));
-                }
-                if let Worktree::Of(of) = &agent.worktree
-                    && !self.station(of).is_some_and(makes)
-                {
-                    wrong.push(format!("{id}: worktree: {of:?} is no agent with worktree: new"));
+                if let Worktree::Of(of) = &agent.worktree {
+                    let on = |station: &Station| station.machine().map(str::to_lowercase);
+                    match self.station(of).filter(|station| makes(station)) {
+                        None => wrong.push(format!("{id}: worktree: {of:?} is no agent with worktree: new")),
+                        Some(maker) if on(maker) != on(station) => {
+                            let there = maker.machine().unwrap_or("this Mac");
+                            wrong.push(format!("{id}: {of}'s worktree is on {there}: it must run there too"));
+                        }
+                        Some(_) => {}
+                    }
                 }
             }
             Kind::Queue { .. } | Kind::Gate { .. } => {}
@@ -352,10 +351,6 @@ impl Factory {
 }
 
 /// It is an agent with a worktree of its own.
-fn same_machine(a: Option<&str>, b: Option<&str>) -> bool {
-    a.map(str::to_lowercase) == b.map(str::to_lowercase)
-}
-
 fn makes(station: &Station) -> bool {
     station.agent().is_some_and(|agent| agent.worktree == Worktree::New)
 }
