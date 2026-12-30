@@ -7,7 +7,7 @@ const DEEP: usize = 64;
 
 /// `text` as one line, comments and commas gone, if it is a document of queries and fragments alone. Else why not:
 /// it holds another operation, or it does not parse. A `"""` string is not read.
-pub fn reads(text: &str) -> Result<String, Refusal> {
+pub(super) fn reads(text: &str) -> Result<String, Refusal> {
     let tokens = tokens(text).ok_or(Refusal::Unreadable)?;
     let mut at = Reader { left: &tokens, deep: 0 };
     let mut queries = 0;
@@ -33,7 +33,7 @@ pub fn reads(text: &str) -> Result<String, Refusal> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refusal {
+pub(super) enum Refusal {
     /// A mutation or a subscription is in it.
     Writes,
     Unreadable,

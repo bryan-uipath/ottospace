@@ -97,6 +97,8 @@ struct Shown {
     id: u64,
     pane: PaneId,
     kept: Vec<u8>,
+    /// The app's page as the user last saw it kept: a repository's may be pulled meanwhile (`network::Call::look`).
+    seen: Option<Arc<[u8]>>,
     /// The last draft that drew.
     draft: Vec<u8>,
     /// The last one tried: the same again is not.
@@ -509,8 +511,9 @@ impl Workspace {
         match job {
             DesignJob::Open { pane, .. } => {
                 let (kept, draft, tried) = Default::default();
+                let seen = self.web.served(*pane);
                 self.applets.designs.shown =
-                    Some(Shown { id, pane: *pane, kept, draft, tried, up: Vec::new(), turn: 0 });
+                    Some(Shown { id, pane: *pane, kept, seen, draft, tried, up: Vec::new(), turn: 0 });
             }
             DesignJob::Show { kept } => {
                 if let Some(shown) = &self.applets.designs.shown {
@@ -621,6 +624,11 @@ impl Workspace {
         self.applets.designs.shown.as_ref().is_some_and(|shown| shown.pane == pane)
     }
 
+    /// The page the app in Design was as the user saw it.
+    pub(super) fn applet_seen(&self) -> Option<Arc<[u8]>> {
+        self.applets.designs.shown.as_ref()?.seen.clone()
+    }
+
     /// The app quits: its builder ends first, or it would write on.
     pub(crate) fn design_quit(&mut self) {
         let designs = &mut self.applets.designs;
@@ -692,6 +700,7 @@ impl Workspace {
                 }
                 Told::Kept(stamps) => {
                     shown.kept = shown.draft.clone();
+                    shown.seen = Some(Arc::from(&shown.kept[..]));
                     let app = self.model.design.as_ref().filter(|design| design.id == id).map(|d| d.app.clone());
                     if let Some((app, (was, now))) = app.zip(stamps) {
                         self.dispatch(Action::AppletKept { id: app, was, now }, Origin::System, window, cx);

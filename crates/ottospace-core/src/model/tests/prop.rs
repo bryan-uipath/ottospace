@@ -987,7 +987,6 @@ impl Gen<'_> {
         self.one_of(&Vec::from_iter(on), |g| g.name(DICTATE_IDS))
     }
 
-    /// A plain name from `pool`, else hostile text.
     /// What an app lists in `uses`: a few hosts.
     fn applet_uses(&mut self) -> Vec<crate::applets::grants::Line> {
         use crate::applets::grants::{Access, Line};
@@ -998,6 +997,7 @@ impl Gen<'_> {
         hosts.into_iter().map(|host| Line { host: host.into(), login, access }).collect()
     }
 
+    /// A plain name from `pool`, else hostile text.
     fn name(&mut self, pool: &[&str]) -> String {
         if self.rng.one_in(4) { self.text() } else { self.rng.pick(pool).to_string() }
     }
@@ -1981,6 +1981,7 @@ const MAKERS: &[Make] = &[
             stamp: g.name(&["one", "two"]),
             draft: g.rng.coin(),
             keeps: g.rng.coin(),
+            repo: g.rng.coin().then(|| "a".to_string()),
         })
     },
     |g| {

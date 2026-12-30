@@ -798,10 +798,13 @@ pub fn read_applet_grants() -> Option<ottospace_core::applets::grants::Kept> {
 pub fn save_applet_grants(kept: &ottospace_core::applets::grants::Kept) -> io::Result<()> {
     let Some(home) = get().home.as_ref().filter(|home| routines_locked(home)) else { return Ok(()) };
     let text = serde_json::to_string_pretty(kept).map_err(io::Error::other)? + "\n";
+    if text.len() as u64 > LATER_MOST {
+        return Err(io::Error::other("too large"));
+    }
     write_mode(home, "apps.json", text.as_bytes(), Some(0o600))
 }
 
-/// `later.json`'s largest size, read or written: a bigger one is refused, never written to be lost.
+/// `later.json`'s and `apps.json`'s largest size, read or written: a bigger one is refused, never written to be lost.
 const LATER_MOST: u64 = 16 * 1024 * 1024;
 
 /// Writes `later.json` (0600), whole or not at all. Nothing in a test run that named no folder, or

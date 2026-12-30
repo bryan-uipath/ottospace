@@ -99,15 +99,8 @@ pub fn curl_config(asked: &Request, url: &str, host: &str, pins: &[IpAddr], body
         quoted(url)
     );
     let mut set = |key: &str, value: &str| config.push_str(&format!("{key} = {}\n", quoted(value)));
-    if !pins.is_empty() {
-        let ips: Vec<String> = pins
-            .iter()
-            .map(|ip| match ip {
-                IpAddr::V6(ip) => format!("[{ip}]"),
-                IpAddr::V4(ip) => ip.to_string(),
-            })
-            .collect();
-        set("resolve", &format!("{host}:443:{}", ips.join(",")));
+    if let Some(to) = crate::calendar::resolved(host, 443, pins) {
+        set("resolve", &to);
     }
     for (name, value) in &asked.headers {
         // `Name:` would take curl's own away; `Name;` sends it empty.

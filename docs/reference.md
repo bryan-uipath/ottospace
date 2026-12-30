@@ -2465,7 +2465,7 @@ Only you make an app, never a client.
 **A repository's apps** are the folders of its `.ottospace/apps`, made as yours are, and shared as its files are: move an app's
 folder there and commit it. In a workspace of a listed repository they are listed first, under its name, then **Yours**;
 two of one name are both listed. Each checkout's is its own: its page, its draft and its versions
-(`~/.ottospace/app-history/<id>`). What one keeps is on this Mac (`app-data`), one for all the repository's checkouts, never in it.
+(`~/.ottospace/app-history/<id>`). What one keeps is on this Mac (`app-data`), never in it: one for all the repository's checkouts, but each checkout's own for one that lists a host.
 Keep writes the file in the checkout and commits nothing there. It is someone else's page perhaps, in the same box: no file, no network you did not allow.
 
 A row's hover says where its file is, when it changed, its size, how much it keeps and whether a draft waits. Its ⋯, **Discuss**,

@@ -20862,6 +20862,7 @@ mod tests {
                 stamp: "a".into(),
                 draft: false,
                 keeps: false,
+                repo: None,
             }),
             Action::AppletAnswer { pane: 1, n: 1, allowed: true },
             Action::AppletGone { pane: 1 },

@@ -58,15 +58,8 @@ pub fn asked(request: &Request, url: &str) -> Result<Asked, Refused> {
 /// Whether `at` (a path and its query) leads to GraphQL, however it is written.
 fn is_graphql(at: &str) -> bool {
     let path = at.split(['?', '#']).next().unwrap_or_default();
-    let (mut plain, bytes, mut n) = (Vec::new(), path.as_bytes(), 0);
-    while n < bytes.len() {
-        let coded = (bytes[n] == b'%').then(|| path.get(n + 1..n + 3)).flatten();
-        match coded.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
-            Some(b) => (plain.push(b), n += 3).1,
-            None => (plain.push(bytes[n]), n += 1).1,
-        }
-    }
-    let plain = String::from_utf8_lossy(&plain).to_ascii_lowercase();
+    // No text once decoded: nothing of GitHub's is.
+    let Some(plain) = crate::links::decode(path).map(|path| path.to_ascii_lowercase()) else { return true };
     // Coded twice is refused with it: nothing of GitHub's is.
     plain.contains('%') || plain.split('/').any(|part| part.trim() == "graphql")
 }
