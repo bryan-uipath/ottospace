@@ -580,6 +580,8 @@ impl Model {
             });
             let mut hasher = DefaultHasher::new();
             chat.hash(&mut hasher);
+            // Its line names the machine while that is away (`remote_doing`).
+            self.away_worker(&Subject::Task(task.id)).is_some().hash(&mut hasher);
             hash(&self.remote_waiting(self.chat(&Subject::Task(task.id)), task.id)).hash(&mut hasher);
             topics.push((format!("conversation/{}", task.id), hasher.finish()));
             topics.push((format!("workspace/{}", task.id), hash(&self.remote_workspace(task.id))));

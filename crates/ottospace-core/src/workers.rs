@@ -344,7 +344,7 @@ impl Worker {
     }
 
     /// What a running task's working line says while its machine's link is down, and since when: its last call
-    /// may be long over. `there`: the machine has its job. E.g. `atlas is offline · agent stops in 35m unless it reconnects`.
+    /// may be long over. `there`: the machine has its job. E.g. `atlas is offline · agent stops in ~35m unless it reconnects`.
     pub fn away(&self, now: u64, there: bool) -> Option<(String, u64)> {
         let (Link::Lost { since } | Link::New { since }) = self.link else { return None };
         let state = self.state(now);
@@ -353,14 +353,14 @@ impl Worker {
             State::Connecting => format!("Connecting to {}", self.name),
             _ => format!("Reconnecting to {}", self.name),
         };
-        // From the link alone: the last vitals may be from before its turn.
+        // `~`: from when this Mac saw it go, the worker counts from its last renewal. From the link alone: the last vitals may be from before its turn.
         let lease = there && self.offline_limit > 0 && matches!(self.link, Link::Lost { .. });
         let left = lease.then(|| since.saturating_add(self.offline_limit).saturating_sub(now));
         let words = match (left, state) {
             _ if !there => format!("{is} · starts once it connects"),
             (Some(0), _) => format!("{is} · past its limit, its agent should have stopped"),
             (Some(ms), State::Offline { .. }) => {
-                format!("{is} · agent stops in {} unless it reconnects", crate::progress::duration(ms))
+                format!("{is} · agent stops in ~{} unless it reconnects", crate::progress::duration(ms))
             }
             (None, State::Offline { .. }) => format!("{is} · followed again once it reconnects"),
             _ => format!("{is}…"),
@@ -967,7 +967,7 @@ mod tests {
         let lost = Worker { link: Link::Lost { since: 0 }, ..up };
         let said = |w: &Worker, now| w.away(now, true).map(|(words, _)| words).unwrap_or_default();
         assert_eq!((said(&lost, 5_000).as_str(), lost.back(5_000)), ("Reconnecting to atlas…", None), "a short drop");
-        let stops = "atlas is offline · agent stops in 35m unless it reconnects";
+        let stops = "atlas is offline · agent stops in ~35m unless it reconnects";
         assert_eq!(said(&lost, 25 * 60_000), stops);
         let stale = Worker { vitals: None, ..lost.clone() };
         assert_eq!(said(&stale, 25 * 60_000), stops, "its last vitals from before the turn");

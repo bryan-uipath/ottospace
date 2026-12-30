@@ -5710,11 +5710,14 @@ pub(in crate::model) mod tests {
         m.workers[0].link = Link::Lost { since: 0 };
         assert!(m.working_sweeps(&one), "it runs here");
         m.tasks.set_machine(id, Some(WorkerId(9)));
+        let topic = |m: &Model| m.remote_digest().into_iter().find(|(t, _)| *t == format!("conversation/{id}"));
+        let phone = topic(&m);
         let away = row(&m);
         assert_eq!((away.live.as_deref(), away.thinking, away.shimmer), (Some("offline · 2m"), None, false));
         assert!(!m.working_sweeps(&one));
         assert_eq!(m.agent_chip().map(|c| (c.state, c.line)), Some((Pulse::Idle, "Waiting for atlas".into())));
         m.workers[0].link = Link::Up;
+        assert_ne!(topic(&m), phone, "an open phone reads it again");
         assert_eq!((row(&m).thinking, row(&m).shimmer), (was.thinking, true));
     }
 
