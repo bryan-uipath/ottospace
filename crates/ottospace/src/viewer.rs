@@ -75,7 +75,7 @@ const SPIN_DELAY: Duration = Duration::from_millis(300);
 const SPIN_FADE: Duration = Duration::from_millis(200);
 
 /// What a file was when it was read: a change to any of these reads it again.
-type Stamp = Option<(SystemTime, u64, u64)>;
+pub(crate) type Stamp = Option<(SystemTime, u64, u64)>;
 
 pub(crate) fn source_line(line: String, runs: Vec<Mark>) -> StyledText {
     let styles: Vec<_> = runs
@@ -1497,6 +1497,12 @@ impl Workspace {
         told
     }
 
+    /// The rail's diff was drawn narrower than `least`.
+    pub(crate) fn rail_diff_under(&self, least: f32) -> bool {
+        let width = self.viewers.get(&RAIL).map_or(0., |view| f32::from(view.handle().bounds().size.width));
+        width > 1. && width < least
+    }
+
     /// Where the rail's diff is scrolled.
     pub(crate) fn rail_list(&self) -> UniformListScrollHandle {
         self.viewers.get(&RAIL).map(|view| view.lines.clone()).unwrap_or_default()
@@ -1790,12 +1796,14 @@ impl Workspace {
         }
         // SAFETY: GPUI's own view, on the main thread.
         let seen = crate::ns_view(window).is_none_or(|view| unsafe { ottospace_mac::window::visible(view) });
+        let rail_seen = self.rail_diff_seen(cx).unwrap_or(seen);
         // Where each drawn view is, once laid out: put at the core's line after a read, then told.
         let mut drawn = self.model.drawn_panes();
         drawn.extend(self.model.editor_drawn().then_some(DRAFT));
         drawn.extend((self.rail_diff_drawn() || self.model.rail_brief_shown()).then_some(RAIL));
         // Out of sight, no view is still: its moment starts when it is on show again.
         for (id, view) in &mut self.viewers {
+            let seen = if *id == RAIL { rail_seen } else { seen };
             if view.still.is_some() && (!seen || !drawn.contains(id)) {
                 view.still = Some(Instant::now());
             }
@@ -2417,6 +2425,11 @@ impl Workspace {
         let view = self.viewers.get(&id);
         if let Some(view) = view {
             self.viewer_motion(id, view, cx);
+        }
+        if matches!(read, Read::Shown { .. })
+            && let Some(factory) = self.model.factory_shown(id)
+        {
+            return self.factory_floor(id, factory, cx);
         }
         let from = self.model.viewer(id).and_then(|v| v.base.as_ref()).map(|b| b.base.as_str());
         let shown = match read {
@@ -3346,10 +3359,19 @@ impl Workspace {
         }
     }
 
+    /// What viewer `id`'s file was when it was last read.
+    pub(crate) fn viewer_stamp(&self, id: PaneId) -> Stamp {
+        self.viewers.get(&id).and_then(|view| view.stamp)
+    }
+
     /// Viewer `id`'s scrolled list and the rows or markdown blocks on show in it, in window points,
     /// each with its text: what comment mode picks over ottospace's own window.
     pub(crate) fn viewer_parts(&self, id: PaneId) -> Vec<(&'static str, Bounds<Pixels>, String)> {
         let Some(view) = self.viewers.get(&id) else { return Vec::new() };
+        if let Some(factory) = self.model.factory_shown(id) {
+            let lines: &[String] = if let Body::Lines(lines, ..) = &view.body { lines } else { &[] };
+            return self.floor_parts(id, factory, lines);
+        }
         let handle = view.handle();
         let (shown, offset) = (handle.bounds(), handle.offset());
         let on_show = |b: Bounds<Pixels>| Some(b.intersect(&shown)).filter(|b| b.size.height > px(1.));
@@ -3723,6 +3745,9 @@ impl Workspace {
                 let mut shape = drawn(*id, view);
                 shape["tray"] = serde_json::json!(tray(*id));
                 shape["threads"] = serde_json::json!(threads(*id));
+                // A factory's file shown as its city.
+                let city = self.model.factory_shown(*id).map(|_| self.floor_state(*id));
+                shape["factory"] = serde_json::json!(city);
                 (id.to_string(), shape)
             })
             .collect();

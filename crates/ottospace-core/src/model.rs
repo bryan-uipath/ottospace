@@ -1638,7 +1638,7 @@ pub enum Action {
         comment: u32,
         text: String,
     },
-    /// Task `task`'s agent gives a tour of the review open in its workspace (`review_tour`, checked by
+    /// Task `task`'s agent gives a tour of the review open in its workspace, or of the code view's (`review_tour`, checked by
     /// `Model::tour_refused`): kept until the user starts it. Only a client's, with the task's pass.
     TourOffered {
         task: TaskId,
@@ -2803,7 +2803,7 @@ pub enum Action {
         lines: Vec<(String, u32, u32)>,
     },
     /// The palette or a Repos row's menu (`review`): the change of `root` (default: the
-    /// checkout on show) from its base, in a list beside the focused pane.
+    /// checkout on show) from its base, in the code view, else in a list beside the focused pane.
     ReviewOpen {
         root: Option<String>,
     },
@@ -2840,7 +2840,7 @@ pub enum Action {
         pane: PaneId,
         row: usize,
     },
-    /// The tour's button of review list `pane`: asked for, started, or on to its next stop.
+    /// The tour's button of review list `pane`, or of the code view (`RAIL`): asked for, started, or on to its next stop.
     ReviewTour {
         pane: PaneId,
     },
@@ -3753,6 +3753,11 @@ pub enum Action {
     SetFactories {
         on: bool,
         listed: Vec<crate::factories::Factory>,
+    },
+    /// What the user did on the city of the factory pane `pane` shows (`factory_city`).
+    FactoryStep {
+        pane: PaneId,
+        step: crate::factory_city::Step,
     },
     /// The user's apps as last read (`applets`); `on`: the flag is on and there is a home.
     SetApplets {
@@ -5363,6 +5368,7 @@ impl Action {
             | Action::ViewerComment { .. }
             | Action::ViewerZoom { .. }
             | Action::ViewerPan { .. }
+            | Action::FactoryStep { .. }
             | Action::ViewerPlay { .. }
             | Action::ExplorerOpen { .. }
             | Action::CityPane { .. }
@@ -5498,6 +5504,7 @@ impl Action {
     pub fn feature(&self) -> Option<Feature> {
         match self {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
+            Action::FactoryStep { .. } => Some(Feature::Factories),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
             // One's end is heard with the flag off too.
@@ -7295,6 +7302,8 @@ pub enum Effect {
     },
     /// Start Fresh: remove `layout.json`, and write none this run.
     ForgetLayout,
+    /// Review Changes opened the code view: its window takes the keyboard, its files' row in sight.
+    CodeKeys,
     /// Read the Repos list again (`SetRepos`): an agent moved into a folder it does not hold yet.
     ReadRepos,
     /// Show a workbook's saved history in terminal `pane`, just opened (`Opened`), above its
@@ -10163,6 +10172,7 @@ impl Model {
             // Only the shell's display watcher says what the displays are.
             Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
             Action::SideRail(act) => self.side_rail_refusal(act, origin),
+            Action::ReviewOpen { .. } if self.reviews_in_code() => Some(code_flip::USERS_ALONE),
             Action::Language(step) => Self::language_refusal(step, origin),
             Action::ConfigTs(step) => Self::config_ts_refusal(step, origin),
             // The editor writes what ↵ will send, and has the keyboard: only the user opens it,
@@ -14146,6 +14156,7 @@ impl Model {
                 let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.factories.set(on, listed);
+                self.factories_read();
                 self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());
@@ -14154,6 +14165,7 @@ impl Model {
                     self.section_gone(Section::Factories);
                 }
             }
+            Action::FactoryStep { pane, step } => self.factory_step(pane, step, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
@@ -20453,6 +20465,7 @@ mod tests {
         Action::ViewerComment { .. },
         Action::ViewerZoom { .. },
         Action::ViewerPan { .. },
+        Action::FactoryStep { .. },
         Action::ViewerPlay { .. },
         Action::ExplorerOpen { .. },
         Action::CityPane { .. },
@@ -21271,6 +21284,7 @@ mod tests {
             Action::ViewerComment { pane: 1, line: 0 },
             Action::ViewerZoom { pane: None, step: crate::viewer::ZoomStep::In, fit: 1. },
             Action::ViewerPan { pane: 1, by: [4., 0.] },
+            Action::FactoryStep { pane: 1, step: crate::factory_city::Step::Reset },
             Action::ViewerPlay { pane: None, play: false },
             Action::ExplorerOpen { root: None, axis: Axis::Right },
             Action::CityPane { axis: Axis::Right },
@@ -22829,6 +22843,7 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
                     Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {
@@ -34574,6 +34589,7 @@ mod tests {
                     Action::Zen => Some(zen::USERS_ALONE),
                     Action::SetDisplays { .. } if origin == Origin::Socket => Some(displays::SHELLS_ALONE),
                     Action::SideRail(_) => Some(side_rail::USERS_ALONE),
+                    Action::ReviewOpen { .. } => Some(code_flip::USERS_ALONE),
                     Action::Language(_) => Some(language::USERS_ALONE),
                     Action::ConfigTs(_) => Some(config_ts::USERS_ALONE),
                     Action::DesktopWindows { .. } | Action::WindowUsed { .. } if origin == Origin::Socket => {

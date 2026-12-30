@@ -1,6 +1,6 @@
-# The whole stack as one change, `ga`: each changed line's pull request beside it. One, whole, then the second display.
+# The whole stack as one change, `ga`: each changed line's pull request beside it. One, then whole.
 # Made-up content.
-{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "side_rail"}}
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "-side_rail"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
 {"write": "repos/notes/Cargo.lock", "text": "# made up\nversion = 3\n"}
@@ -32,16 +32,3 @@
 {"cmd": "key", "keys": "g a", "as": "user"}
 {"settle": 2500}
 {"shot": "whole"}
-{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
-{"until":"side_rail.side","is":"right"}
-{"cmd":"side_rail","at":[3519,500],"now":1000}
-{"cmd":"side_rail","at":[3519,500],"now":1200}
-{"until":"side_rail.out","is":true}
-{"settle":500}
-{"click":"side-rail:code"}
-{"until":"city.picture"}
-{"settle":2000}
-{"click":"side-rail:file-1"}
-{"until":"rail_review.drawn","is":true}
-{"settle":2000}
-{"shot":"rail"}

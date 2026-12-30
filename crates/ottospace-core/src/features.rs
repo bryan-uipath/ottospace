@@ -181,13 +181,7 @@ impl Feature {
             | Feature::Remote
             | Feature::NativeEditing
             | Feature::WebDevtools
-            | Feature::Workers
-            | Feature::ChangeDots
-            | Feature::PrThreads
-            | Feature::PrPost
             | Feature::SideRail
-            | Feature::Calls
-            | Feature::Apps
             | Feature::TerminalEditor
             | Feature::NetworkUsage
             | Feature::FullSpeed
@@ -196,6 +190,12 @@ impl Feature {
             | Feature::DesktopApps
             | Feature::DesktopAct
             | Feature::ConfigTs => Stage::Experimental,
+            Feature::Workers
+            | Feature::ChangeDots
+            | Feature::PrThreads
+            | Feature::PrPost
+            | Feature::Calls
+            | Feature::Apps => Stage::Preview,
         }
     }
 
@@ -258,7 +258,7 @@ impl Feature {
                 "A task's agent reads a web pane's console errors and warnings at See and act (design: docs/ai/web-agent-tools.md)"
             }
             Feature::Workers => {
-                "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here. Unfinished: no Run here yet (design: docs/ai/remote-workers/plan.md)"
+                "Other machines paired with this Mac run its tasks; a %name tag picks one. Machines pairs a worker by its code and shows it online; a task tagged for it runs there, its approvals answered here (design: docs/ai/remote-workers/plan.md)"
             }
             Feature::ChangeDots => {
                 "In a review's code city, a changed file too small to see, or in a closed folder, is a dot at its own footprint, the same at every zoom; large enough, its building shows it at its base, its footprint glowing. Off: a closed folder glows whole for the change under it"
@@ -457,13 +457,7 @@ mod tests {
             Feature::Remote,
             Feature::NativeEditing,
             Feature::WebDevtools,
-            Feature::Workers,
-            Feature::ChangeDots,
-            Feature::PrThreads,
-            Feature::PrPost,
             Feature::SideRail,
-            Feature::Calls,
-            Feature::Apps,
             Feature::TerminalEditor,
             Feature::NetworkUsage,
             Feature::FullSpeed,
@@ -519,13 +513,7 @@ mod tests {
                 .with(Feature::Remote, true)
                 .with(Feature::NativeEditing, true)
                 .with(Feature::WebDevtools, true)
-                .with(Feature::Workers, true)
-                .with(Feature::ChangeDots, true)
-                .with(Feature::PrThreads, true)
-                .with(Feature::PrPost, true)
                 .with(Feature::SideRail, true)
-                .with(Feature::Calls, true)
-                .with(Feature::Apps, true)
                 .with(Feature::TerminalEditor, true)
                 .with(Feature::NetworkUsage, true)
                 .with(Feature::FullSpeed, true)
@@ -579,13 +567,13 @@ mod tests {
                     ("remote", false),
                     ("native_editing", false),
                     ("web_devtools", false),
-                    ("workers", false),
-                    ("change_dots", false),
-                    ("pr_threads", false),
-                    ("pr_post", false),
+                    ("workers", true),
+                    ("change_dots", true),
+                    ("pr_threads", true),
+                    ("pr_post", true),
                     ("side_rail", false),
-                    ("calls", false),
-                    ("apps", false),
+                    ("calls", true),
+                    ("apps", true),
                     ("terminal_editor", false),
                     ("network_usage", false),
                     ("full_speed", false),

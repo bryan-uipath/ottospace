@@ -558,17 +558,7 @@ impl Workspace {
                 self.side_rail.drawn.clear();
             }
             Press::Code => {
-                self.side_rail.map = None;
-                self.side_rail.code_bars = Bars::default();
-                self.side_rail.code_list = UniformListScrollHandle::default();
-                self.side_rail.diff.listed = None;
-                // Whether an app is over it, and which is in front, may be news.
-                if !self.desktop_moving() {
-                    self.read_desktop_now(window, cx);
-                }
-                self.side_rail_covered(window, cx);
-                // Put where it belongs again: an app may be over it since.
-                self.side_rail.front = None;
+                self.code_opens(window, cx);
                 self.dispatch(Action::SideRail(Act::Code), Origin::User, window, cx);
                 self.side_rail.code_take = true;
             }

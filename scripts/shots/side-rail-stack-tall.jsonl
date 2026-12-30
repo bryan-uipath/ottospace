@@ -1,0 +1,66 @@
+# A stack of 14 pull requests on one row, in the code view on the second display: its ends, the one that shows and its
+# neighbours, a `…` for the rest with its menu. Made-up content.
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "side_rail"}}
+{"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
+{"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n"}
+{"write": "repos/notes/src/part_1.rs", "text": "pub const PART: u32 = 1;\n"}
+{"commit": "repos/notes", "branch": "store-01"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n"}
+{"write": "repos/notes/src/part_2.rs", "text": "pub const PART: u32 = 2;\n"}
+{"commit": "repos/notes", "branch": "store-02"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n"}
+{"write": "repos/notes/src/part_3.rs", "text": "pub const PART: u32 = 3;\n"}
+{"commit": "repos/notes", "branch": "store-03"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n"}
+{"write": "repos/notes/src/part_4.rs", "text": "pub const PART: u32 = 4;\n"}
+{"commit": "repos/notes", "branch": "store-04"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n"}
+{"write": "repos/notes/src/part_5.rs", "text": "pub const PART: u32 = 5;\n"}
+{"commit": "repos/notes", "branch": "store-05"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n\npub fn step_6() -> u32 {\n    6\n}\n"}
+{"write": "repos/notes/src/part_6.rs", "text": "pub const PART: u32 = 6;\n"}
+{"commit": "repos/notes", "branch": "store-06"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n\npub fn step_6() -> u32 {\n    6\n}\n\npub fn step_7() -> u32 {\n    7\n}\n"}
+{"write": "repos/notes/src/part_7.rs", "text": "pub const PART: u32 = 7;\n"}
+{"commit": "repos/notes", "branch": "store-07"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n\npub fn step_6() -> u32 {\n    6\n}\n\npub fn step_7() -> u32 {\n    7\n}\n\npub fn step_8() -> u32 {\n    8\n}\n"}
+{"write": "repos/notes/src/part_8.rs", "text": "pub const PART: u32 = 8;\n"}
+{"commit": "repos/notes", "branch": "store-08"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n\npub fn step_6() -> u32 {\n    6\n}\n\npub fn step_7() -> u32 {\n    7\n}\n\npub fn step_8() -> u32 {\n    8\n}\n\npub fn step_9() -> u32 {\n    9\n}\n"}
+{"write": "repos/notes/src/part_9.rs", "text": "pub const PART: u32 = 9;\n"}
+{"commit": "repos/notes", "branch": "store-09"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n\npub fn step_6() -> u32 {\n    6\n}\n\npub fn step_7() -> u32 {\n    7\n}\n\npub fn step_8() -> u32 {\n    8\n}\n\npub fn step_9() -> u32 {\n    9\n}\n\npub fn step_10() -> u32 {\n    10\n}\n"}
+{"write": "repos/notes/src/part_10.rs", "text": "pub const PART: u32 = 10;\n"}
+{"commit": "repos/notes", "branch": "store-10"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n\npub fn step_6() -> u32 {\n    6\n}\n\npub fn step_7() -> u32 {\n    7\n}\n\npub fn step_8() -> u32 {\n    8\n}\n\npub fn step_9() -> u32 {\n    9\n}\n\npub fn step_10() -> u32 {\n    10\n}\n\npub fn step_11() -> u32 {\n    11\n}\n"}
+{"write": "repos/notes/src/part_11.rs", "text": "pub const PART: u32 = 11;\n"}
+{"commit": "repos/notes", "branch": "store-11"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n\npub fn step_6() -> u32 {\n    6\n}\n\npub fn step_7() -> u32 {\n    7\n}\n\npub fn step_8() -> u32 {\n    8\n}\n\npub fn step_9() -> u32 {\n    9\n}\n\npub fn step_10() -> u32 {\n    10\n}\n\npub fn step_11() -> u32 {\n    11\n}\n\npub fn step_12() -> u32 {\n    12\n}\n"}
+{"write": "repos/notes/src/part_12.rs", "text": "pub const PART: u32 = 12;\n"}
+{"commit": "repos/notes", "branch": "store-12"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n\npub fn step_6() -> u32 {\n    6\n}\n\npub fn step_7() -> u32 {\n    7\n}\n\npub fn step_8() -> u32 {\n    8\n}\n\npub fn step_9() -> u32 {\n    9\n}\n\npub fn step_10() -> u32 {\n    10\n}\n\npub fn step_11() -> u32 {\n    11\n}\n\npub fn step_12() -> u32 {\n    12\n}\n\npub fn step_13() -> u32 {\n    13\n}\n"}
+{"write": "repos/notes/src/part_13.rs", "text": "pub const PART: u32 = 13;\n"}
+{"commit": "repos/notes", "branch": "store-13"}
+{"write": "repos/notes/src/store.rs", "text": "//! A made-up store of notes.\n\npub fn step_1() -> u32 {\n    1\n}\n\npub fn step_2() -> u32 {\n    2\n}\n\npub fn step_3() -> u32 {\n    3\n}\n\npub fn step_4() -> u32 {\n    4\n}\n\npub fn step_5() -> u32 {\n    5\n}\n\npub fn step_6() -> u32 {\n    6\n}\n\npub fn step_7() -> u32 {\n    7\n}\n\npub fn step_8() -> u32 {\n    8\n}\n\npub fn step_9() -> u32 {\n    9\n}\n\npub fn step_10() -> u32 {\n    10\n}\n\npub fn step_11() -> u32 {\n    11\n}\n\npub fn step_12() -> u32 {\n    12\n}\n\npub fn step_13() -> u32 {\n    13\n}\n\npub fn step_14() -> u32 {\n    14\n}\n"}
+{"write": "repos/notes/src/part_14.rs", "text": "pub const PART: u32 = 14;\n"}
+{"commit": "repos/notes", "branch": "store-14"}
+{"cmd": "repo_add", "path": "{ROOT}/repos/notes"}
+{"cmd": "section", "section": "repos"}
+{"until": "repos_bar.0"}
+{"settle": 1500}
+{"cmd": "open_repo", "path": "{ROOT}/repos/notes"}
+{"cmd": "close"}
+{"cmd":"displays_set","displays":[{"uid":"built-in","frame":[0,0,1600,1000],"scale":2},{"uid":"right","frame":[1600,0,1920,1080],"scale":1}],"main":"built-in"}
+{"until":"side_rail.side","is":"right"}
+{"cmd":"side_rail","at":[3519,500],"now":1000}
+{"cmd":"side_rail","at":[3519,500],"now":1200}
+{"until":"side_rail.out","is":true}
+{"settle":500}
+{"click":"side-rail:code"}
+{"until":"city.picture"}
+{"settle":2000}
+{"shot":"rail"}
+{"click":"side-rail:stack:fold:0:12"}
+{"settle":800}
+{"shot":"rail-fold"}
