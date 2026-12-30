@@ -363,7 +363,7 @@ pub(crate) fn indent(depth: usize) -> f32 {
 }
 
 /// A row `depth` levels down in a nested list (0: not set in). Its fill still spans the list. A leaf takes its
-/// heading's depth: its mark is under the chevron. e.g. a machine's Repos (1), `app` (2), a worktree of it (2).
+/// heading's depth: its mark is under the chevron. e.g. a repository on a machine (0), a worktree of it (1).
 pub(crate) fn nested(row: Stateful<Div>, depth: usize) -> Stateful<Div> {
     row.pl(px(indent(depth)))
 }
