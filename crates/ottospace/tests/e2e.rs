@@ -42131,8 +42131,10 @@ done
     assert!(read(&tea).contains("once you keep it"), "the starter, until Keep");
     otto.user_key("cmd-enter");
     otto.wait_for("the app kept, and called as it was named", |o| {
-        let titles = o.call(json!({"cmd": "state"}))["titles"].to_string();
-        (read(&tea).contains("3:00") && titles.contains("Tea time\"")).then_some(())
+        let state = o.call(json!({"cmd": "state"}));
+        let kept = read(&tea).contains("3:00") && state["titles"].to_string().contains("Tea time\"");
+        // The file is there before Keep is done: until then the next app would wait in the section.
+        (kept && state["apps_bar"]["design"]["steps"] == 0).then_some(())
     });
 
     let file = temp.join("wheel.html");
