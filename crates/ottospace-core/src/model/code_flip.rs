@@ -10,7 +10,6 @@ use super::{Action, Effect, Envelope, Mode, Model, Origin};
 use crate::Node;
 use crate::features::Feature;
 use crate::marks::MarkInput;
-use crate::talk::Subject;
 
 /// Why a client's step that would take the keyboard to a hidden app waits.
 pub const IN_CODE: &str = "the user is reading the code view";
@@ -63,8 +62,8 @@ impl Model {
         if !self.features.on(Feature::SideRail) {
             return None;
         }
-        // A task on a machine: the checkout here is not what its agent changes.
-        let there = self.space().task().is_some_and(|id| self.on_worker(&Subject::Task(id)));
+        // A task on a machine, the `workers` flag on or off: the checkout here is not what its agent changes.
+        let there = self.space().task().and_then(|id| self.tasks.get(id)).is_some_and(|t| t.machine.is_some());
         let change = self.own_folder(At::Rail).filter(|_| !there).and_then(|root| self.changes.get(root));
         let files = change.map_or(&[][..], |change| &change.lit);
         let lines = (files.iter().map(|f| f.added).sum(), files.iter().map(|f| f.removed).sum());
@@ -337,6 +336,9 @@ mod tests {
         assert_eq!(m.code_button().unwrap().lines, Some((6, 2)), "a task here");
         m.tasks.set_machine(id, Some(crate::workers::WorkerId(9)));
         assert_eq!(m.code_button(), Some(CodeButton { on: false, lines: None }));
+        let off = m.features.clone().with(Feature::Workers, false);
+        m.update(Action::SetFeatures { features: off }.sent_by(Origin::System));
+        assert_eq!(m.code_button(), Some(CodeButton { on: false, lines: None }), "the flag off");
     }
 
     fn code_has_keys(m: &mut Model, on: bool) {
