@@ -19,7 +19,7 @@ use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{
-    self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
+    self as core_workers, Access, AccessMap, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
 };
 use ottospace_core::{Action, Origin};
 use ottospace_link::code::PairingCode;
@@ -724,7 +724,9 @@ impl Workspace {
                             arch: hello.arch,
                             runners: hello.runners.iter().filter_map(|r| RunnerId::named(r)).collect(),
                             aliases: hello.aliases,
-                            full: hello.full,
+                            levels: hello.version >= ottospace_link::msg::LEVELS,
+                            raises: (hello.version >= ottospace_link::msg::TASKS).then_some(hello.raises),
+                            access: access_said(&hello.access, hello.full),
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
                             moves: hello.version >= ottospace_link::msg::MOVES,
@@ -1563,7 +1565,7 @@ impl Workspace {
                 Ask::Connect(_) => "connect",
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
-                Ask::Access(..) => "access",
+                Ask::Levels(..) | Ask::Access(..) => "access",
                 Ask::Editor(_) => "editor",
                 Ask::Remove(_) => "remove",
                 Ask::Tree(..) => "tree",
@@ -1631,9 +1633,19 @@ fn restored(p: &Paired, now: u64) -> Worker {
         moves: false,
         limits: false,
         gives: false,
-        full: false,
+        access: Default::default(),
+        levels: false,
+        raises: None,
         host: p.host.clone(),
     }
+}
+
+/// What each runner does there unasked, as its hello says. `full`: an older worker's one word, for the one runner it runs.
+fn access_said(said: &std::collections::BTreeMap<String, String>, full: bool) -> AccessMap {
+    if said.is_empty() && full {
+        return AccessMap::from([(RunnerId::Claude, Access::Full)]);
+    }
+    said.iter().filter_map(|(name, access)| Some((RunnerId::named(name)?, Access::named(access)?))).collect()
 }
 
 /// What the pane says of a pairing that failed.

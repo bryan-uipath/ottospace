@@ -2145,6 +2145,7 @@ mod tests {
             frame: Frame::new(100., 100., 500., 400.),
             title: String::new(),
             front,
+            floats: false,
         };
         let windows = vec![window(1, "Slack", false), window(2, "Zoom", true)];
         m.update(Action::DesktopWindows { windows }.sent_by(Origin::System));

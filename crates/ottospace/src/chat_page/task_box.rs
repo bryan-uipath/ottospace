@@ -184,7 +184,9 @@ impl Workspace {
             text: self.attached_text(&attached),
             crop: if let Attached::Snapshot(n) = attached { self.snapshot_crop(n) } else { None },
         });
-        let goes = m.compose_space().filter(|_| m.compose_elsewhere()).map(|of| {
+        // A new app is made in no workspace, and no picture goes to it.
+        let applet = m.compose_applet.is_some();
+        let goes = m.compose_space().filter(|_| m.compose_elsewhere() && !applet).map(|of| {
             let name = read.compose_joined().map_or_else(|| "a new workspace".into(), |_| m.space_title(&of));
             (format!("This task goes to {name}"), format!("Switch to {}", m.space_title(m.space())))
         });
@@ -202,9 +204,11 @@ impl Workspace {
             images: images.iter().map(|image| image.id().to_string()).collect(),
             comments: images.iter().filter(|image| image.is_comment()).map(|image| image.id().to_string()).collect(),
             mic: self.dictate_mic_state(Spot::Compose),
-            comment: true,
+            comment: !applet,
             start: Some(
-                if quick {
+                if applet {
+                    "Create app ↵"
+                } else if quick {
                     "File ↵"
                 } else if waits.is_some() {
                     "Wait in line ↵"
@@ -480,6 +484,9 @@ impl Workspace {
         // The lists are native, over the page: the tag's dropdown at the field, a
         // picker's at its dropdown, or (none drawn) the field.
         let at = |[x, y, w, h]: [f32; 4]| div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h));
+        // Rightward from its picker, else leftward, clear of the box's edge.
+        let right =
+            |anchor: [f32; 4]| whole.is_some_and(|[x, _, w, _]| anchor[0] + crate::new_task::PICKER_WIDTH > x + w);
         let dropdown = (self.model.dropdown().zip(field)).map(|(menu, r)| at(r).child(self.render_dropdown(&menu, cx)));
         let picker = self.model.picker_menu().and_then(|menu| {
             let own = match menu.mark {
@@ -490,10 +497,10 @@ impl Workspace {
             let other =
                 if menu.mark == ATTACHED_MENU { "compose-attach".into() } else { format!("picker:{MORE_MENU}") };
             let anchor = own.or_else(|| rect(&other)).or(field)?;
-            // Rightward from its picker, else leftward, clear of the box's edge.
-            let right = whole.is_some_and(|[x, _, w, _]| anchor[0] + crate::new_task::PICKER_WIDTH > x + w);
-            Some(at(anchor).child(self.picker_list(&menu, right, cx)))
+            Some(at(anchor).child(self.picker_list(&menu, right(anchor), cx)))
         });
+        let named = rect("picker:=").or_else(|| rect(&format!("picker:{MORE_MENU}"))).or(field);
+        let named = named.and_then(|r| Some(at(r).child(self.render_app_name(right(r), cx)?)));
         // Dictation's ring round the field, and its strip over the row under it.
         // The field's border: its text, out by the padding its bottom row says, and that row.
         let edge = rect("compose-edge");
@@ -551,6 +558,7 @@ impl Workspace {
                 .children(ring)
                 .children(dropdown)
                 .children(picker)
+                .children(named)
                 .into_any_element()
         } else {
             body.child(self.page_input("compose", field, caret, true, cx))
@@ -558,6 +566,7 @@ impl Workspace {
                 .children(ring)
                 .children(dropdown)
                 .children(picker)
+                .children(named)
                 .into_any_element()
         };
         // Painted: as tall as the page's box. Before: laid out unseen (a frame or two), never its last picture.

@@ -377,21 +377,30 @@ mod tests {
         assert_eq!((first.part, &*first.path, first.dot.activity), (Part::Agents, "/w/b", Activity::NeedsYou));
     }
 
-    /// A new task's city is there for the user, so none opens beside it; another checkout pinned there, one does.
+    /// With a second display a new task opens no city beside it: its code view open, closed or pinned to another
+    /// checkout. With none (the display gone), one opens.
     #[test]
-    fn a_new_task_opens_its_city_while_another_checkout_is_pinned() {
-        let cities = |kept: Option<bool>| {
+    fn a_new_task_opens_no_city_beside_it_while_there_is_a_side_rail() {
+        let cities = |set: &dyn Fn(&mut Model)| {
             let mut m = backdrop();
             m.update(Action::RepoClick { path: "/code/app".into(), axis: crate::Axis::Right });
-            if let Some(on) = kept {
-                step(&mut m, Step::Show { path: "/code/web".into() });
-                step(&mut m, Step::Keep { on });
-            }
+            set(&mut m);
             m.update(Action::OpenCompose { text: "fix it".into() });
             m.update(Action::ComposeEnter);
             m.panes.iter().filter(|pane| pane.kind == crate::Kind::City).count()
         };
-        assert_eq!([None, Some(false), Some(true)].map(cities), [0, 0, 1]);
+        assert_eq!(cities(&|_| {}), 0);
+        assert_eq!(cities(&|m| drop(m.update(Action::SideRail(Act::Code).sent_by(Origin::User)))), 0);
+        let pinned = |m: &mut Model| {
+            step(m, Step::Show { path: "/code/web".into() });
+            step(m, Step::Keep { on: true });
+        };
+        assert_eq!(cities(&pinned), 0);
+        let alone = |m: &mut Model| {
+            let displays = m.displays[1..].to_vec();
+            m.update(Action::SetDisplays { displays, main: Some("b".into()) }.sent_by(Origin::System));
+        };
+        assert_eq!(cities(&alone), 1);
     }
 
     /// Its agent moved the front workspace's own checkout: the pick stays. A workspace of the same one is another.

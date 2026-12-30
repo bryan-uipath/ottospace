@@ -315,7 +315,7 @@
   }
 
   // A run of the task's uses of an app pane: the robot, the app, each step a chip (`Clicked ×2`),
-  // the pane; refused, why.
+  // the pane (0: a window in none); refused, why.
   function uses(r) {
     const d = el("div", "uses" + (r.refused == null ? "" : " refused"));
     d.appendChild(icon("robot", "ic"));
@@ -323,7 +323,7 @@
     const steps = el("span", "steps");
     for (const [said, acts] of r.steps) steps.appendChild(el("span", "step" + (acts ? " acts" : ""), said));
     d.appendChild(steps);
-    d.appendChild(el("span", "pane", "pane " + r.pane));
+    d.appendChild(el("span", "pane", r.pane ? "pane " + r.pane : "its own window"));
     if (r.refused != null) d.appendChild(el("span", "why", "Refused: " + r.refused));
     // Its looks' pictures, each by its own entry's id.
     if (r.looks.length) { const looks = el("span", "looks"); for (const l of r.looks) looks.appendChild(shots({ id: l.id, pics: [lookPics.get(String(l.id))] })); d.appendChild(looks); }
@@ -1345,7 +1345,7 @@
   // The new-task box (`TaskBox`): closed, one line; open, the field in its inset with one row (+, the mic,
   // comment, what it points at, Start), then the dropdowns and the hint. Each control by its native id.
   const TAG = { "#": "t-proj", ">": "t-repo", "@": "t-agent", "%": "t-mach", "+": "t-agent", "^": "t-ref" };
-  const PICK_TIP = { ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
+  const PICK_TIP = { "=": "Its name; none: its page's title", ">": "Where · type > · ⌥⌘N this checkout or its own", "@": "Who · type @", "#": "Project · type #", "~": "When it starts", "!": "Effort · type @agent@high", "?": "Permission mode", "%": "Machine · type %" };
   const BOX_CHIPS = 2; // as `chat_page::BOX_CHIPS`
   function boxEl(f) {
     const t = f.task;

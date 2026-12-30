@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 use ottospace_core::capture::plain;
 use ottospace_core::clone::{AT, RAN, Remote};
 use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
+use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::{Provider, expand_home};
+use ottospace_core::workers::Access;
 use ottospace_link::Key;
 use ottospace_worker_core::variables;
 
@@ -66,8 +68,11 @@ const SIGN_IN: &str = r#""$b" login claude"#;
 const SIGN_IN_GITHUB: &str = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web && { gh auth setup-git --hostname github.com || { echo; echo 'Signed in, but git there cannot use it. Press return to close.'; read -r _; }; }";
 const CLONE: &str = r#""$b" clone"#;
 /// What agents there may do: its own worker changes its policy, as its user, whom SSH proved.
-const FULL: &str = r#""$b" access full"#;
-const ASK: &str = r#""$b" access ask"#;
+/// Claude is not named: a worker from before levels takes `full` and `ask` alone, and means it.
+fn access_script(runner: RunnerId, access: Access) -> String {
+    let named = if runner == RunnerId::Claude { String::new() } else { format!(" {}", runner.name()) };
+    format!(r#""$b" access {}{named}"#, access.id())
+}
 /// What every task there gets in its environment: `.env` text on stdin, never in an argument. Each answers
 /// with the names, a line each: `variable:NAME`.
 const VARS: &str = r#""$b" variables"#;
@@ -171,7 +176,7 @@ impl Machines {
                 Ask::Create(_) => (provider.create.clone(), MAKE),
                 Ask::Delete(host) => (provider.delete_argv(&host.id), DELETE),
                 Ask::Editor(host) => (provider.editor_argv(&host.id), EDITOR),
-                Ask::Connect(_) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
+                Ask::Connect(_) | Ask::Levels(..) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
             };
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
             let done = done.map(|mut run| {
@@ -233,13 +238,13 @@ impl Machines {
         });
     }
 
-    /// `host`'s worker told whether agents there may do anything.
-    pub(crate) fn access(&self, host: HostId, full: bool, provider: Provider) {
+    /// `host`'s worker told what `runner` may do there unasked.
+    pub(crate) fn access(&self, (host, runner, access): (HostId, RunnerId, Access), provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let done = unattended(&provider, &host, &[], if full { FULL } else { ASK });
+            let done = unattended(&provider, &host, &[], &access_script(runner, access));
             let done = done.and_then(|run_it| run(run_it, &[], TIMEOUT)).map(drop).map_err(worker_said);
-            let _ = tx.send(News::Done(Ask::Access(host, full), done));
+            let _ = tx.send(News::Done(Ask::Access(host, runner, access), done));
             ottospace_mac::wake::post();
         });
     }
