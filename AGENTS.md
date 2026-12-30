@@ -135,8 +135,7 @@ Design note: `docs/ai/comment-anywhere.md`.
 
 - Before new UX, find the nearest one there is and reuse its component, words, keys and order. The rules, and
   which to start from: `docs/ai/ui.md`.
-- A deliberate difference is stated in the pull request, with why. One that should be the rule changes
-  `docs/ai/ui.md` in the same pull request.
+- A difference that should be the rule changes `docs/ai/ui.md` in the same pull request.
 
 When they conflict (wording proposed): ottospace offers and waits. It may show that something
 needs you; it never acts on your screen, focus or keyboard to make you look.
@@ -356,8 +355,8 @@ Design note: `docs/ai/attention/plan.md`.
   locally (`scripts/shot --compare`) before it is opened or marked ready. A tool, CLI, parser or CI change has
   the command's output, before and after where there is a before. No evidence, no merge.
 - **New or changed UX names what it was compared with**: a `Compared with:` line in the body, the nearest
-  existing UI and how the two differ, with a picture of both side by side. A fix that changes no look, word, key
-  or order says `Compared with: none, <why>`. Its xreview applies the check in `docs/ai/ui.md`, "Reviewing UX".
+  existing UI, each deliberate difference with why, and a picture of both side by side. A change to nothing a person
+  sees or does (look, word, key, click, order) says `Compared with: none, <why>`. Its xreview applies the check in `docs/ai/ui.md`, "Reviewing UX".
 - Pictures come from a private test instance (`OTTOSPACE_E2E`, its own `OTTOSPACE_HOME` and
   `OTTOSPACE_SOCKET` under `$TMPDIR`, made-up content), by window id only (`screencapture -l <id>`),
   never a screen region, never the user's own windows. Look at each one before it is uploaded.
@@ -380,7 +379,7 @@ Design note: `docs/ai/attention/plan.md`.
   ready and squash-merges when all four hold, on its latest commit, and main is not red:
   1. Its smoke run (`scripts/e2e-for --smoke --run --wait --ci-size`) is green, its summary in the
      body. Not run again after `main` is merged in.
-  2. Its evidence (before and after pictures, or the command's output) is in the body.
+  2. Its evidence (before and after pictures and, for UX, `Compared with:`; or the command's output) is in the body.
   3. Its checks are green. A job no runner took up ("not acquired", a macOS queue) is not red: the
      body pastes that job's own test run locally instead.
   4. Its xreview is done: every confirmed finding fixed and pushed, the rest (refuted, judgment

@@ -148,31 +148,30 @@ Before you build, find the nearest UI there is and start from it:
 
 | New | Start from |
 |---|---|
-| a sidebar section, its heading, rows, + or empty state | "Sidebar sections", then Routines |
+| a sidebar section, its heading, rows, + or empty state | "Sidebar sections", then Routines; where they differ, the rules win |
 | adding a thing an agent makes | the new-task box and its pickers (`model/pickers.rs`) |
 | a question or a form | `ui::dialog` ("Dialogs") |
 | a list to pick from | a picker's list (`picker_list`), or the palette |
 | an action on a row | `words.rs`, and the row's menu (`row_menu.rs`) |
 | commenting | the comment mode (`model/comment.rs`) |
 
-Reuse its component, words, keys and order. When it does not fit, change it for both; a second one beside it is the
-last resort, and the pull request says why.
+When it does not fit, change it for both; a second one beside it is the last resort.
 
 ### Reviewing UX
 
-For a diff that touches anything on screen. The reviewer opens the UI named in `Compared with:` and its code, looks
-for a nearer one, then asks:
+For a diff that touches anything on screen. The reviewer opens the UI named in `Compared with:` and its code (`none`:
+checks the why), looks for a nearer one, then asks, of it and of this page's rules:
 
 1. **Component**: is one drawn by hand that `ui/`, or the nearest UI, has?
-2. **Words**: is the same thing called by another name, or a button's verb of another form? e.g. `Create app` beside
-   `Start` for a routine; `Global` beside `Yours`.
+2. **Words**: is the same thing called by another name, or a button's verb of another form? e.g. `Create app`
+   beside `Start` for a routine.
 3. **Keys and clicks**: do ↵, Esc, ⇧, a click, a right click and the list's keys do what they do there?
 4. **Order**: are groups, pickers, menu items and buttons in the same order?
 5. **States**: are empty, broken, folded, selected and hovered drawn as there?
 6. **Siblings**: does the change leave another UI of the same kind behind? Fixed here, or named in the pull request.
 
 A difference the pull request does not state is a finding: it names both places (`file:line`) and what a person sees
-differ. One it states, with why, is a judgment call.
+differ. One it states, with why, is none, unless it breaks a rule of this page the pull request does not change.
 
 ## Rules
 
