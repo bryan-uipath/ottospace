@@ -14,7 +14,7 @@ use gpui::{Context, IntoElement, ParentElement, Styled, Window, div, prelude::*,
 use ottospace_core::applets::fetch::{self, Request};
 use ottospace_core::applets::gh::{self, Asked};
 use ottospace_core::applets::grants::{Line, Use};
-use ottospace_core::applets::log::{Did, Said, Who};
+use ottospace_core::applets::log::{Did, SLOW_MS, Said, Who};
 use ottospace_core::applets::{self, Ask, Refused};
 use ottospace_core::{Action, Origin, PaneId, calendar, theme};
 
@@ -71,6 +71,12 @@ impl Answer {
         let text = serde_json::json!({ "status": status, "body": body }).to_string();
         Self { text, status, bytes: body.len() }
     }
+}
+
+/// How a request ended, and how long it took (ms), read as it ends: the window may be late to hear.
+pub(super) struct Came {
+    answer: Result<Answer, Refused>,
+    ms: u64,
 }
 
 #[derive(Default)]
@@ -297,7 +303,7 @@ impl Workspace {
     /// `Effect::AppletMay`: the request is made, or its page told why not.
     pub(crate) fn applet_may(&mut self, n: u64, may: Result<(), Refused>) {
         let Some((app, call)) = self.applets.network.waiting.remove(&n) else { return };
-        self.applet_calls_gone();
+        self.applets_fetched();
         let running = &mut self.applets.network.running;
         let full = running.values().filter(|one| one.app == app).count() >= fetch::AT_ONCE;
         if let Err(why) = may.and(if full { Err(Refused::Busy) } else { Ok(()) }) {
@@ -308,33 +314,42 @@ impl Workspace {
         running.insert(n, Running { app, call, since: Instant::now(), stop: stop.clone() });
         let done = self.applets.fetched.0.clone();
         std::thread::spawn(move || {
+            let began = Instant::now();
             let answer = match gh {
                 Some(asked) => by_gh(asked, &stop),
                 None => made(&request, &url, &host, &stop),
             };
-            let _ = done.send((n, answer));
+            let _ = done.send((n, Came { answer, ms: began.elapsed().as_millis() as u64 }));
             web::PAINTED.ring();
         });
     }
 
-    /// The requests of a document no longer there end: they are nobody's, and none of the next one's four.
+    /// The requests of a document no longer there end: they are nobody's, and none of the next one's four. One that hung
+    /// until then is told as slow.
     fn applet_calls_gone(&mut self) {
         let web = &self.web;
         let gone = |_: &u64, one: &mut Running| web.applet_doc(one.call.pane, &one.call.ask.doc).is_none();
-        self.applets.network.running.extract_if(gone).for_each(|(_, one)| one.stop.store(true, SeqCst));
+        let ended: Vec<Running> = self.applets.network.running.extract_if(gone).map(|(_, one)| one).collect();
+        for Running { call, since, stop, .. } in ended {
+            stop.store(true, SeqCst);
+            let ms = since.elapsed().as_millis() as u64;
+            if ms >= SLOW_MS {
+                self.applet_fetched(&call, Err(Refused::Unavailable), ms, 0);
+            }
+        }
     }
 
-    /// The requests that are over, to their pages.
+    /// The requests that are over, to their pages; the log is told of one whose page went meanwhile too.
     pub(super) fn applets_fetched(&mut self) {
-        self.applet_calls_gone();
-        while let Ok((n, answer)) = self.applets.fetched.1.try_recv() {
-            if let Some(Running { call, since, .. }) = self.applets.network.running.remove(&n) {
+        while let Ok((n, Came { answer, ms })) = self.applets.fetched.1.try_recv() {
+            if let Some(Running { call, .. }) = self.applets.network.running.remove(&n) {
                 let came = answer.as_ref().map(|answer| answer.status).map_err(|why| *why);
                 let bytes = answer.as_ref().map_or(0, |answer| answer.bytes);
-                self.applet_fetched(&call, came, since.elapsed().as_millis() as u64, bytes);
+                self.applet_fetched(&call, came, ms, bytes);
                 self.web.applet_run(call.pane, &script(&call.ask, answer.map(|answer| answer.text)));
             }
         }
+        self.applet_calls_gone();
     }
 
     /// `Effect::AppletStop`: `app`'s requests to `host` end now, unanswered by it.

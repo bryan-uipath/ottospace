@@ -44,9 +44,15 @@ pub(crate) fn drain() -> bool {
     FILE.get().is_none_or(|writer| writer.drain(Duration::from_secs(1)))
 }
 
-fn prepare(event: &str, fields: Value) -> String {
+/// Seconds since 1970, and the zone's offset then.
+fn clock() -> (i64, i64) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
-    let line = line(now, ottospace_mac::time::utc_offset(now), event, fields);
+    (now, ottospace_mac::time::utc_offset(now))
+}
+
+fn prepare(event: &str, fields: Value) -> String {
+    let (now, offset) = clock();
+    let line = line(now, offset, event, fields);
     // Unit tests write only their own folder.
     if !cfg!(test) && std::env::var_os("OTTOSPACE_E2E").is_none() {
         ottospace_mac::oslog::write(&line);
@@ -63,13 +69,19 @@ fn write(event: &str, fields: Value, home: Option<&Path>) {
 }
 
 /// The log's last `most` lines as written (`log.1`'s before `log`'s), for a bug report's brief,
-/// which keeps their names and numbers only. None kept (a test run with no folder): none.
+/// which keeps their names and numbers only: none of the user's apps', which would leave no room. None kept (a test run with no folder): none.
 pub(crate) fn last_lines(most: usize) -> Vec<String> {
     let Some(home) = config::get().home.clone() else { return Vec::new() };
     let read = |name: &str| crate::collect::read_plain(&home.join(name), LIMIT * 2).unwrap_or_default();
     let text = String::from_utf8_lossy(&[read(OLD), read(NAME)].concat()).into_owned();
-    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
+    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty() && !of_an_app(line)).collect();
     lines[lines.len().saturating_sub(most)..].iter().map(|line| line.to_string()).collect()
+}
+
+/// Whether `line` is of one of the user's apps (`applets::log`). Not `app_open_failed`, an app of the Mac's.
+fn of_an_app(line: &str) -> bool {
+    let events = ["error", "log", "fetch", "permission", "store", "not_ready", "dropped"];
+    events.iter().any(|event| line.contains(&format!(r#""ev":"app_{event}""#)))
 }
 
 /// Every panic, where it happened (`crate/src/file.rs:line`) and on which thread; never its
@@ -382,8 +394,8 @@ impl Streak {
 
 /// Now, as a line's `at`.
 pub(crate) fn now() -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
-    local_time(now, ottospace_mac::time::utc_offset(now))
+    let (now, offset) = clock();
+    local_time(now, offset)
 }
 
 /// `2026-11-16T17:51:03-08:00`.
@@ -540,7 +552,9 @@ mod tests {
             for name in fields.as_object().unwrap().keys() {
                 assert!(fields_of(event).contains(&name.as_str()), "{event}: {name}");
             }
+            assert!(of_an_app(&line(0, 0, event, fields)), "{event} is in no bug report");
         }
+        assert!(!of_an_app(&line(0, 0, "app_open_failed", json!({ "by": "-a" }))));
     }
 
     /// Every `event("name", ..)` in the shell's source names an event on the list, and each field

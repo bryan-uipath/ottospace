@@ -149,7 +149,7 @@ pub struct Reader {
     last: Option<u64>,
     open: bool,
     calls: Sender<Work>,
-    answers: Receiver<(PaneId, String, Option<Failed>)>,
+    answers: Receiver<(PaneId, String, Option<(Who, Said)>)>,
     ready: BTreeSet<PaneId>,
     designs: design::Designs,
     looked: Receiver<network::Looked>,
@@ -159,10 +159,7 @@ pub struct Reader {
 }
 
 /// A request's number, and what came of it.
-type Fetched = (u64, Result<network::Answer, Refused>);
-
-/// A `get`, `set` or `fetch` refused: whose, which, why.
-type Failed = (Who, &'static str, Refused);
+type Fetched = (u64, network::Came);
 
 impl Reader {
     pub fn new() -> Self {
@@ -221,7 +218,8 @@ impl Reader {
                     }
                 };
                 let came = ask.call.clone().and_then(|call| answered(&dir, call));
-                let failed = came.as_ref().err().zip(ask.op).map(|(why, op)| (who, op, *why));
+                let failed =
+                    came.as_ref().err().zip(ask.op).and_then(|(why, op)| Some((who, Said::refused(op, *why)?)));
                 if answer.send((pane, script(&ask, came), failed)).is_err() {
                     return;
                 }
@@ -280,7 +278,9 @@ impl Render for Card {
 /// `call` carried out in data folder `dir`: its value as JSON text. A set is on disk before it is answered.
 fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
     match call {
-        Call::Ready | Call::Broke { .. } | Call::Error(_) | Call::Log(_) | Call::Parts { .. } => Ok("null".into()),
+        Call::Ready | Call::Broke { .. } | Call::Error(_) | Call::Log(_) | Call::Unsent(_) | Call::Parts { .. } => {
+            Ok("null".into())
+        }
         // Made apart (`network`): never here.
         Call::Fetch(_) => Err(Refused::Unavailable),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
@@ -517,6 +517,7 @@ impl Workspace {
             let who = self.applet_who(&id, Some(pane));
             match &ask.call {
                 Ok(Call::Error(failure)) => self.applet_erred(&id, &who, failure),
+                Ok(Call::Unsent(said)) => _ = self.applet_said(&who, said),
                 Ok(Call::Log(entry)) => _ = self.applet_said(&who, &Said::Entry(entry.clone())),
                 _ => {}
             }
@@ -545,13 +546,8 @@ impl Workspace {
         self.applets_fetched();
         while let Ok((pane, script, failed)) = self.applets.answers.try_recv() {
             self.web.applet_run(pane, &script);
-            match failed {
-                // Refused as it was read: its host is the page's words.
-                Some((who, "fetch", why)) => {
-                    Said::fetch(None, false, Err(why), 0, 0).map(|said| self.applet_said(&who, &said));
-                }
-                Some((who, op, code)) => _ = self.applet_said(&who, &Said::Store { op, code }),
-                None => {}
+            if let Some((who, said)) = failed {
+                self.applet_said(&who, &said);
             }
         }
     }
@@ -559,7 +555,7 @@ impl Workspace {
     /// Pane `pane`'s page is opened anew: what it said is another document's.
     pub(crate) fn applet_reopened(&mut self, pane: PaneId, window: &gpui::Window, cx: &mut Context<Self>) {
         self.applets.ready.remove(&pane);
-        self.applets.log.opened(pane);
+        self.applets.log.waits.remove(&pane);
         self.dispatch(Action::AppletGone { pane }, Origin::System, window, cx);
     }
 

@@ -4,11 +4,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::Refused;
-use super::grants::{Access, Line};
+use super::grants::Line;
 
 /// For each app and event: this many lines, then none until the hour is over.
 const LINES: usize = 20;
@@ -58,12 +58,15 @@ pub struct Failure {
     /// How many this stands for: a page in a loop holds them back.
     #[serde(default)]
     times: u32,
+    /// Others it could not hold, told of by their number alone.
+    #[serde(default)]
+    lost: u32,
     /// Its message and stack: content, for its own file alone.
     #[serde(default)]
     text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Kind {
     Error,
@@ -72,17 +75,6 @@ enum Kind {
     Load,
     /// Its policy refused one.
     Refused,
-}
-
-impl Kind {
-    fn word(self) -> &'static str {
-        match self {
-            Kind::Error => "error",
-            Kind::Rejection => "rejection",
-            Kind::Load => "load",
-            Kind::Refused => "refused",
-        }
-    }
 }
 
 impl Failure {
@@ -109,15 +101,14 @@ impl Failure {
     }
 
     fn refusal(&self) -> Option<&'static str> {
-        const ALL: [Refused; 5] =
-            [Refused::BadInput, Refused::TooBig, Refused::Unavailable, Refused::NotApproved, Refused::Busy];
-        ALL.iter().map(|refused| refused.code()).find(|code| self.code.as_deref() == Some(*code))
+        self.code.as_deref().and_then(Refused::of).map(Refused::code)
     }
 
     /// The app's file of errors with this one first, the oldest gone past `MAX_FILE`. Its text is indented: none of it
     /// reads as another entry.
     pub fn kept(&self, before: &str, at: &str, draft: bool) -> String {
-        let (kind, class) = (self.kind.word(), self.class());
+        let (kind, class) = (json!(self.kind), self.class());
+        let kind = kind.as_str().unwrap_or_default();
         let place = if self.line > 0 { format!(", line {}:{}", self.line, self.col) } else { String::new() };
         let of = if draft { " (draft)" } else { "" };
         let mut text = format!("{at} {kind} {class}{place}{of}\n");
@@ -167,7 +158,8 @@ fn is_word(word: &str) -> bool {
 }
 
 /// What became of a line of `uses`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Did {
     Asked,
     Allowed,
@@ -212,6 +204,16 @@ impl Said {
         (!fine).then_some(Said::Fetch { host, gh, came, ms, bytes })
     }
 
+    /// A `get`, `set` or `fetch` (`op`) refused as it was read, or in the page: its host is then the page's words.
+    pub fn refused(op: &str, code: Refused) -> Option<Self> {
+        match op {
+            "fetch" => Self::fetch(None, false, Err(code), 0, 0),
+            "get" => Some(Said::Store { op: "get", code }),
+            "set" => Some(Said::Store { op: "set", code }),
+            _ => None,
+        }
+    }
+
     fn event(&self) -> &'static str {
         match self {
             Said::Error(_) => "app_error",
@@ -227,7 +229,7 @@ impl Said {
     fn told(&self) -> (Value, Option<String>) {
         match self {
             Said::Error(of) => {
-                let (kind, class, code) = (of.kind.word(), of.class(), of.refusal());
+                let (kind, class, code) = (of.kind, of.class(), of.refusal());
                 let fields = json!({ "kind": kind, "class": class, "code": code, "line": of.line, "col": of.col });
                 let key = fields.to_string();
                 (fields, Some(key))
@@ -241,13 +243,7 @@ impl Said {
                 (fields, Some(key))
             }
             Said::Permission { host, line, did } => {
-                let did = match did {
-                    Did::Asked => "asked",
-                    Did::Allowed => "allowed",
-                    Did::Refused => "refused",
-                    Did::TakenBack => "taken_back",
-                };
-                let access = line.as_ref().map(|line| if line.access == Access::Read { "read" } else { "write" });
+                let access = line.as_ref().map(|line| line.access);
                 let gh = line.as_ref().map(|line| line.login.is_some());
                 (json!({ "host": host, "access": access, "gh": gh, "did": did }), None)
             }
@@ -270,39 +266,46 @@ struct Hour {
     dropped: u64,
     /// Each that may come again: its fields as first told, and how many came.
     again: BTreeMap<String, (Value, u64)>,
+    /// The texts of errors kept, by hash: two of one place and class may say different things.
+    texts: BTreeSet<u64>,
 }
 
 /// What was told of each app lately: the limits.
 #[derive(Debug, Default)]
 pub struct Log {
     hours: BTreeMap<(Who, &'static str), Hour>,
-    words: BTreeMap<String, BTreeSet<String>>,
+    words: BTreeMap<Who, BTreeSet<String>>,
 }
 
 impl Log {
-    /// `who` says, or is seen to do, `said` at `now` (ms): the lines to write, and whether this one is among them
-    /// (an error's text is then kept).
-    pub fn hear(&mut self, who: &Who, said: &Said, now: u64) -> (Vec<Told>, bool) {
-        let mut lines = self.over(now, false);
+    /// `who` says, or is seen to do, `said` at `now` (ms): its line, if it is one to write now, and whether an error's
+    /// text is one to keep.
+    pub fn hear(&mut self, who: &Who, said: &Said, now: u64) -> (Option<Told>, bool) {
         let event = said.event();
         let known = self.knows(who, said);
         let hour = self.hours.entry((who.clone(), event)).or_insert_with(|| Hour { since: now, ..Default::default() });
-        let times = if let Said::Error(of) = said { u64::from(of.times) } else { 1 };
+        let (mut times, mut keep) = (1, false);
+        if let Said::Error(of) = said {
+            times = u64::from(of.times);
+            hour.dropped += u64::from(of.lost);
+            keep = hour.texts.len() < LINES && hour.texts.insert(hash(&of.text));
+        }
+        // The user's answers are theirs to make: no asking of the app's keeps one out.
+        let capped = !matches!(said, Said::Permission { did: Did::Allowed | Did::Refused | Did::TakenBack, .. });
         let (fields, key) = said.told();
         if let Some((_, n)) = key.as_ref().and_then(|key| hour.again.get_mut(key)) {
             *n += times;
-            return (lines, false);
+            return (None, keep);
         }
-        if hour.lines >= LINES || !known {
+        if capped && hour.lines >= LINES || !known {
             hour.dropped += times;
-            return (lines, false);
+            return (None, keep);
         }
-        hour.lines += 1;
+        hour.lines += usize::from(capped);
         if let Some(key) = key {
             hour.again.insert(key, (fields.clone(), times));
         }
-        lines.push((event, about(who, fields)));
-        (lines, true)
+        (Some((event, about(who, fields))), keep)
     }
 
     /// The hours that are over (`all`: every one, as ottospace quits): how often each came in all, and what was dropped.
@@ -329,7 +332,7 @@ impl Log {
     /// Whether an entry's words are among the app's few.
     fn knows(&mut self, who: &Who, said: &Said) -> bool {
         let Said::Entry(of) = said else { return true };
-        let words = self.words.entry(who.app.clone()).or_default();
+        let words = self.words.entry(who.clone()).or_default();
         let new: BTreeSet<String> =
             of.fields.keys().chain([&of.name]).filter(|word| !words.contains(*word)).cloned().collect();
         let fits = words.len() + new.len() <= WORDS;
@@ -338,6 +341,13 @@ impl Log {
         }
         fits
     }
+}
+
+fn hash(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn about(who: &Who, mut fields: Value) -> Value {
@@ -451,23 +461,29 @@ mod tests {
     fn one_that_comes_again_is_counted_once_the_hour_is_over() {
         let (mut log, who) = (Log::default(), who());
         let said = Said::Error(failure("TypeError", 3, "a"));
-        assert!(log.hear(&who, &said, 0).1);
-        // Another text at the same place is the same error.
+        assert_eq!(log.hear(&who, &said, 0).0.unwrap().0, "app_error");
+        // Another text at the same place is the same error to the log, and one more of the few kept.
+        let mut kept = 1;
         for at in 1..500 {
-            let again = log.hear(&who, &Said::Error(failure("TypeError", 3, &format!("pr {at}"))), at);
-            assert_eq!(again, (vec![], false));
+            let (line, keep) = log.hear(&who, &Said::Error(failure("TypeError", 3, &format!("pr {at}"))), at);
+            assert_eq!(line, None);
+            kept += usize::from(keep);
         }
+        assert_eq!((kept, log.hear(&who, &said, 500)), (LINES, (None, false)));
         assert!(log.over(HOUR - 1, false).is_empty());
         let told = log.over(HOUR, false);
-        assert_eq!((told.len(), told[0].0, &told[0].1["n"]), (1, "app_error", &json!(500)));
+        assert_eq!((told.len(), told[0].0, &told[0].1["n"]), (1, "app_error", &json!(501)));
         assert!(log.over(HOUR, true).is_empty(), "told once");
-        assert!(log.hear(&who, &said, HOUR).1, "told again in the next hour");
+        assert!(log.hear(&who, &said, HOUR).0.is_some(), "told again in the next hour");
         // A clock set back does not hold it for ever.
-        assert!(log.hear(&who, &said, 5).1);
-        // A page's own count of those it held back.
-        let many = Failure::read(r#"{"kind":"error","times":40}"#).unwrap();
+        log.over(5, false);
+        assert!(log.hear(&who, &said, 5).0.is_some());
+        // A page's own count of those it held back, and of those it could not.
+        let many = Failure::read(r#"{"kind":"error","times":40,"lost":7}"#).unwrap();
         log.hear(&who, &Said::Error(many), 6);
-        assert!(log.over(6, true).iter().any(|(_, fields)| fields["n"] == 40));
+        let told = log.over(6, true);
+        assert!(told.iter().any(|(_, fields)| fields["n"] == 40), "{told:?}");
+        assert!(told.iter().any(|(event, fields)| *event == "app_dropped" && fields["dropped"] == 7), "{told:?}");
     }
 
     #[test]
@@ -476,14 +492,21 @@ mod tests {
         let entry = Entry::read("tick", r#"{"n":1}"#).unwrap();
         let mut lines = 0;
         for at in 0..100_000 {
-            lines += log.hear(&who, &Said::Entry(entry.clone()), at / 100).0.len();
-            lines += log.hear(&who, &Said::Error(failure("Error", at as u32 + 1, "")), at / 100).0.len();
+            lines += usize::from(log.hear(&who, &Said::Entry(entry.clone()), at / 100).0.is_some());
+            let error = Said::Error(failure("Error", at as u32 + 1, ""));
+            lines += usize::from(log.hear(&who, &error, at / 100).0.is_some());
         }
         assert_eq!(lines, 2 * LINES);
         let fetch = Said::fetch(None, false, Err(Refused::NotApproved), 0, 0).unwrap();
-        assert!(log.hear(&who, &fetch, 1_000).1);
-        assert!(log.hear(&Who { draft: true, ..who.clone() }, &Said::Entry(entry.clone()), 1_000).1, "its draft apart");
-        assert!(log.hear(&Who { app: "2".into(), ..who.clone() }, &Said::Entry(entry), 1_000).1, "another app's");
+        assert!(log.hear(&who, &fetch, 1_000).0.is_some());
+        assert!(
+            log.hear(&Who { draft: true, ..who.clone() }, &Said::Entry(entry.clone()), 1_000).0.is_some(),
+            "its draft apart"
+        );
+        assert!(
+            log.hear(&Who { app: "2".into(), ..who.clone() }, &Said::Entry(entry), 1_000).0.is_some(),
+            "another app's"
+        );
         let told = log.over(1_000, true);
         let dropped: Vec<_> = told.iter().filter(|(event, _)| *event == "app_dropped").map(|(_, f)| f).collect();
         assert_eq!(dropped.len(), 2);
@@ -496,9 +519,23 @@ mod tests {
         let (mut log, who) = (Log::default(), who());
         let said = |n: usize| Said::Entry(Entry::read(&format!("w{n}"), "{}").unwrap());
         // An hour each: the lines are not what runs out.
-        let told = |log: &mut Log, n: usize, at: usize| log.hear(&who, &said(n), at as u64 * HOUR).1;
-        assert!((0..WORDS).all(|n| told(&mut log, n, n)));
-        assert!(!told(&mut log, WORDS, WORDS) && told(&mut log, 0, WORDS + 1));
+        let told = |log: &mut Log, who: &Who, n: usize, at: usize| {
+            log.over(at as u64 * HOUR, false);
+            log.hear(who, &said(n), at as u64 * HOUR).0.is_some()
+        };
+        assert!((0..WORDS).all(|n| told(&mut log, &who, n, n)));
+        assert!(!told(&mut log, &who, WORDS, WORDS) && told(&mut log, &who, 0, WORDS + 1));
+        assert!(told(&mut log, &Who { draft: true, ..who.clone() }, WORDS, WORDS), "a draft's are its own");
+    }
+
+    /// An app that asks for all it lists leaves room for what the user answers.
+    #[test]
+    fn the_users_answers_are_always_told() {
+        let (mut log, who) = (Log::default(), who());
+        let said = |did| Said::Permission { host: "a.example.com".into(), line: None, did };
+        let told = |log: &mut Log, did| (0..30).filter(|_| log.hear(&who, &said(did), 0).0.is_some()).count();
+        assert_eq!(told(&mut log, Did::Asked), LINES);
+        assert_eq!([Did::Allowed, Did::Refused, Did::TakenBack].map(|did| told(&mut log, did)), [30; 3]);
     }
 
     #[test]

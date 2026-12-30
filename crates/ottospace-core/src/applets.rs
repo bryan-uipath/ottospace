@@ -242,6 +242,13 @@ pub enum Refused {
 }
 
 impl Refused {
+    /// The one a page names by its `code`.
+    fn of(code: &str) -> Option<Self> {
+        const ALL: [Refused; 5] =
+            [Refused::BadInput, Refused::TooBig, Refused::Unavailable, Refused::NotApproved, Refused::Busy];
+        ALL.into_iter().find(|refused| refused.code() == code)
+    }
+
     pub fn code(self) -> &'static str {
         match self {
             Refused::BadInput => "bad_input",
@@ -352,6 +359,8 @@ pub enum Call {
     Error(log::Failure),
     /// `taloplex.log`.
     Log(log::Entry),
+    /// A `get`, `set` or `fetch` the page's side refused, so never sent: for the log.
+    Unsent(log::Said),
     /// What is under comment mode's pointer in it, the outermost first.
     Parts {
         parts: Vec<Part>,
@@ -398,6 +407,10 @@ pub fn ask(line: &str) -> Option<Ask> {
         Some("ready") => Ok(Call::Ready),
         Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
         Some("error") => line["value"].as_str().ok_or(Refused::BadInput).and_then(log::Failure::read).map(Call::Error),
+        Some("unsent") => key().and_then(|op| {
+            let code = line["value"].as_str().and_then(Refused::of);
+            code.and_then(|code| log::Said::refused(&op, code)).map(Call::Unsent).ok_or(Refused::BadInput)
+        }),
         Some("log") => key().and_then(|name| {
             let value = line["value"].as_str().ok_or(Refused::BadInput)?;
             log::Entry::read(&name, value).map(Call::Log)

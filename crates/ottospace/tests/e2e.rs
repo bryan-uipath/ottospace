@@ -41011,6 +41011,8 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
     got.fine = await tried(() => taloplex.log("refresh", { ms: 5200, full: true }));
     got.bare = await tried(() => taloplex.log("opened"));
     got.kept = await tried(() => taloplex.store.set("", "Secret value"));
+    got.large = await tried(() => taloplex.store.set("large", "Secret".repeat(200000)));
+    got.odd = await tried(() => taloplex.fetch("https://api.example.com/", { body: 1 }));
     got.unlisted = await tried(() => taloplex.fetch("https://secret-host.example.com/?secret"));
     got.bad = await tried(() => taloplex.fetch("http://secret-host.example.com/?secret"));
     // As ottospace, as another app, as a document of before.
@@ -41031,7 +41033,10 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
     ];
     let otto = Otto::launch_with("app-log", &env);
     let row = || {
-        otto.call(json!({"cmd": "section", "section": "apps"}));
+        // It toggles: one left open stays.
+        if otto.drawn()["overlays"]["sidebar"].is_null() {
+            otto.call(json!({"cmd": "section", "section": "apps"}));
+        }
         otto.wait_for("the app's row, at rest", |o| {
             let drawn = o.drawn();
             drawn["overlays"]["sidebar"].as_array()?;
@@ -41055,7 +41060,7 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
     otto.wait_for("the app is done", |_| (kept()["done"] == true).then_some(()));
     let bad = "bad_input";
     let want = json!({ "word": bad, "text": bad, "key": bad, "nan": bad, "huge": "too_big", "none": bad, "fine": "went",
-        "bare": "went", "kept": bad, "unlisted": "not_approved", "bad": bad });
+        "bare": "went", "kept": bad, "large": "too_big", "odd": bad, "unlisted": "not_approved", "bad": bad });
     assert_eq!(kept()["got"], want);
     let lines = || -> Vec<Value> {
         let text = std::fs::read_to_string(home.join("log")).unwrap_or_default();
@@ -41081,11 +41086,11 @@ fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
     assert_eq!(did, [json!(["api.example.com", "read", "asked"]), json!(["api.example.com", "read", "allowed"])]);
     let fetched: Vec<Value> =
         of("app_fetch").iter().map(|l| json!([l["host"], l["status"], l["code"], l["bytes"]])).collect();
-    let refused = [json!([null, null, "not_approved", 0]), json!([null, null, bad, 0])];
-    assert_eq!(fetched[..2], refused);
+    let refused = [json!([null, null, bad, 0]), json!([null, null, "not_approved", 0])];
+    assert_eq!(fetched[..2], refused, "the bad address is the odd body again");
     assert_eq!(fetched[2..], [json!(["api.example.com", 404, null, 13])]);
     let stored: Vec<Value> = of("app_store").iter().map(|l| json!([l["op"], l["code"]])).collect();
-    assert_eq!(stored, [json!(["set", bad])]);
+    assert_eq!(stored, [json!(["set", bad]), json!(["set", "too_big"])]);
     let logged = of("app_log");
     assert_eq!(
         (logged.len(), &logged[0]["name"], &logged[0]["fields"]),
