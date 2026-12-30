@@ -5474,6 +5474,9 @@ pub(in crate::model) mod tests {
         m.update(Action::TaskFromLine { line, known, open: false, body: None, by: None });
         let task = m.tasks.list[0].id;
         assert_eq!(m.tasks.list[0].title, "plan my week ~/notes folder");
+        // The user's checkout of ottospace: the guidance names it.
+        let facts = crate::bug::RepoFacts { path: "/code/ottospace".into(), exists: true, git: true };
+        m.update(Action::BugRepo { facts: Some(facts) }.sent_by(Origin::System));
         let effects = started(&mut m, Action::TaskTalk { id: task });
         let launch = effects.iter().find_map(|effect| match effect {
             Effect::StartAgent { start: crate::agents::Start::New(launch), .. } => Some(launch),
@@ -5493,7 +5496,7 @@ pub(in crate::model) mod tests {
             (added.via, added.tools.len(), added.briefed),
             (crate::agents::Via::Server, crate::agents::MCP_TOOLS.len(), false)
         );
-        assert!(added.guidance.is_some_and(|text| text.starts_with("You run inside Taloplex")));
+        assert_eq!(added.guidance, Some(crate::agents::mcp_instructions(Some("/code/ottospace"))));
     }
 
     /// The bug of 0.1.0: each click on an ended task started it again, its prompt and "ended"
