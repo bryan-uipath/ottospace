@@ -26298,7 +26298,7 @@ fn the_side_rails_code_backdrop_is_the_front_workspaces_city_and_its_changed_fil
     assert!(first["on"] == "rail");
     // Longer than the view: seen once each part of it was on show at rest.
     otto.wait_for("its change seen", |o| {
-        for keys in ["g g", "shift-g"] {
+        for keys in ["g g", "ctrl-d", "ctrl-d", "shift-g"] {
             o.user_key(keys);
             std::thread::sleep(Duration::from_millis(800));
         }
