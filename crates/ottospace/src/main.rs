@@ -3793,6 +3793,10 @@ impl Workspace {
                     let roots = self.model.checkout_roots();
                     self.stack_fetcher.fetch(root.clone(), stack.clone(), keep.clone(), roots)
                 }
+                Effect::StackUpdate { root, branch, oid, head } => {
+                    let roots = self.model.checkout_roots();
+                    self.stack_fetcher.update(root.clone(), branch.clone(), oid.clone(), head.clone(), roots)
+                }
                 Effect::PrsRefresh { repo } => {
                     let of = self.model.repos.iter().find(|of| of.path == *repo);
                     let checkouts = of.map(|of| of.checkouts().into_iter().map(|c| (c.path, c.branch)).collect());

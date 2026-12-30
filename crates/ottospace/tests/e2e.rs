@@ -44453,6 +44453,87 @@ fn fetch_stack_brings_the_commits_that_are_not_here_and_moves_nothing_else() {
     );
 }
 
+/// Pushed to from elsewhere, the branch checked out moves forward by the user's press alone, its files with it; with a
+/// change not committed it only says so.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn update_moves_a_branch_behind_its_pull_request_forward() {
+    let root = support::temp(&format!("ottospace-e2e-stack-update-{}", std::process::id()));
+    let notes = root.join("repos/notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    let gh = root.join("gh");
+    let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/side-rail-update/gh");
+    std::fs::copy(stand_in, &gh).unwrap();
+    git(&notes, &["init", "-q", "-b", "main"]);
+    git(&notes, &["remote", "add", "origin", "git@github.com:o/notes.git"]);
+    for (branch, file) in [("main", "a.md"), ("store", "b.md"), ("store-new", "c.md"), ("store-docs", "d.md")] {
+        if branch != "main" {
+            git(&notes, &["checkout", "-q", "-b", branch]);
+        }
+        std::fs::write(notes.join(file), "made-up\n").unwrap();
+        git(&notes, &["add", "-A"]);
+        git(&notes, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+    }
+    let notes = notes.canonicalize().unwrap();
+    let env = [
+        ("OTTOSPACE_REPOS", notes.to_str().unwrap()),
+        ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+    ];
+    let otto = Otto::launch_with("stack-update", &env);
+    otto.call(json!({"cmd": "open_repo", "path": notes}));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1600, 1000], "scale": 2});
+    let right = json!({"uid": "right", "frame": [1600, 0, 1920, 1080], "scale": 1});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in, right], "main": "built-in"}));
+    for now in [1000, 1200] {
+        otto.call(json!({"cmd": "side_rail", "at": [3519.0, 500.0], "now": now}));
+    }
+    let middle = |id: &str| {
+        let [x, y, w, h] = otto.wait_for(id, |o| o.controls().into_iter().find(|(c, _)| c == id)).1;
+        [x + w / 2., y + h / 2.]
+    };
+    let press = |id: &str| click_with(&otto, middle(id), &[], true);
+    let says = |what: &'static str, says: Value| {
+        let stack =
+            |o: &Otto| Some(o.drawn()["rail_review"]["stack"].clone()).filter(|stack| stack["chips"].is_array());
+        otto.wait_for(what, |o| stack(o).filter(|stack| stack["update"] == says))
+    };
+    press("side-rail:code");
+    says("up to date", Value::Null);
+    std::fs::write(root.join("stage"), "own").unwrap();
+    press("side-rail:refresh");
+    says("behind", json!("offered"));
+    // An agent's click moves nothing.
+    otto.click(middle("side-rail:stack:update"), 1);
+    says("still behind", json!("offered"));
+    assert!(!notes.join("docs/new.md").exists());
+    // Origin gone: it says so there, git's own words a click away.
+    std::fs::write(root.join("stage"), "down").unwrap();
+    press("side-rail:refresh");
+    otto.wait_for("asked", |o| (o.drawn()["rail_review"]["refreshing"] == false).then_some(()));
+    press("side-rail:stack:update");
+    assert_eq!(says("failed", json!("failed"))["update_why"], false);
+    press("side-rail:stack:update:why");
+    otto.wait_for("open", |o| (o.drawn()["rail_review"]["stack"]["update_why"] == true).then_some(()));
+    std::fs::write(root.join("stage"), "up").unwrap();
+    press("side-rail:refresh");
+    otto.wait_for("asked", |o| (o.drawn()["rail_review"]["refreshing"] == false).then_some(()));
+    press("side-rail:stack:update");
+    says("updated", Value::Null);
+    assert!(notes.join("docs/take.md").exists() && notes.join("docs/new.md").exists());
+    middle("side-rail:piece-2"); // Its third file: the diff is read again.
+    // A change of the user's in the way: no button.
+    std::fs::write(notes.join("a.md"), "mine\n").unwrap();
+    std::fs::write(root.join("stage"), "both").unwrap();
+    press("side-rail:refresh");
+    let stack = says("in the way", json!("uncommitted"));
+    assert_eq!((&stack["update_button"], &stack["missing"]), (&Value::Null, &json!(2)));
+    assert!(!notes.join("docs/save.md").exists());
+}
+
 /// Fourteen pull requests on one row: the ends, the one that shows, and a `…` whose menu picks one it stands for.
 #[test]
 #[ignore = "opens a window; run with `cargo e2e`"]

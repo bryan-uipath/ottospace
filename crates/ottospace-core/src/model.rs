@@ -2888,6 +2888,27 @@ pub enum Action {
         root: String,
         why: Option<stack_fetch::Why>,
     },
+    /// Update: the branch checked out at `root` moves forward to its pull request's commit. Only the user's.
+    StackUpdate {
+        root: String,
+    },
+    /// How the checkout at `root` stands to its pull request's commit `oid` (`Model::own_asks`). The shell's alone.
+    OwnSeen {
+        root: String,
+        oid: String,
+        how: stack_update::Own,
+    },
+    /// `Effect::StackUpdate` ended: how many commits came, or why none. The shell's alone.
+    StackUpdated {
+        root: String,
+        came: Result<u32, stack_fetch::Why>,
+        /// What git said where it failed; else empty.
+        words: String,
+    },
+    /// Git's words under a failed Update at `root` open, or fold.
+    StackUpdateWhy {
+        root: String,
+    },
     /// ↻ in the Code view: the open pull requests of the checkout at `root`'s repository, read again now. Only the user's.
     PrsRefresh {
         root: String,
@@ -5414,6 +5435,10 @@ impl Action {
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
+            | Action::StackUpdate { .. }
+            | Action::OwnSeen { .. }
+            | Action::StackUpdated { .. }
+            | Action::StackUpdateWhy { .. }
             | Action::PrsRefresh { .. }
             | Action::PrsRefreshed { .. }
             | Action::DiffCommentQuote { .. }
@@ -5749,6 +5774,10 @@ impl Action {
             | Action::StackFetch { .. }
             | Action::StackSeen { .. }
             | Action::StackFetched { .. }
+            | Action::StackUpdate { .. }
+            | Action::OwnSeen { .. }
+            | Action::StackUpdated { .. }
+            | Action::StackUpdateWhy { .. }
             | Action::PrsRefresh { .. }
             | Action::PrsRefreshed { .. }
             | Action::ProjectOpen { .. }
@@ -6817,6 +6846,14 @@ pub enum Effect {
         stack: stack_fetch::Stack,
         keep: Option<Vec<String>>,
     },
+    /// Move `branch`, checked out at `root`, forward to `oid`, the commit of its pull request's branch `head`; fetched
+    /// first if it is not here: `Action::StackUpdated`.
+    StackUpdate {
+        root: String,
+        branch: String,
+        oid: String,
+        head: String,
+    },
     /// Read `repo`'s open pull requests now, however lately they were: `Action::PrsRefreshed`.
     PrsRefresh {
         repo: String,
@@ -7615,6 +7652,7 @@ mod space_history;
 pub mod spaces;
 pub mod stack;
 pub mod stack_fetch;
+pub mod stack_update;
 pub mod stacks;
 pub mod start_picks;
 mod start_there;
@@ -8552,6 +8590,14 @@ pub struct Model {
     pub(crate) stacks_held: std::collections::BTreeMap<String, stack_fetch::Held>,
     #[serde(skip)]
     pub(crate) stacks_fetching: std::collections::BTreeSet<String>,
+    /// How each checkout stands to its pull request's commit, as last checked; and those being updated, each its number.
+    #[serde(skip)]
+    pub(crate) owns: std::collections::BTreeMap<String, (String, stack_update::Own)>,
+    #[serde(skip)]
+    pub(crate) owns_updating: std::collections::BTreeMap<String, u32>,
+    /// Those whose last Update moved nothing: to which commit, and why.
+    #[serde(skip)]
+    pub(crate) owns_failed: std::collections::BTreeMap<String, stack_update::Failure>,
     /// The repositories the user's ↻ is reading again.
     #[serde(skip)]
     pub(crate) prs_refreshing: std::collections::BTreeSet<String>,
@@ -9054,6 +9100,9 @@ impl Default for Model {
             picks: Default::default(),
             stacks_held: Default::default(),
             stacks_fetching: Default::default(),
+            owns: Default::default(),
+            owns_updating: Default::default(),
+            owns_failed: Default::default(),
             prs_refreshing: Default::default(),
             prs_unread: Default::default(),
             done: Default::default(),
@@ -9992,6 +10041,10 @@ impl Model {
             Action::ReviewSubmit | Action::ReviewDiscard if origin != Origin::User => Some(pr_post::USERS_ALONE),
             Action::StackFetch { .. } if origin != Origin::User => Some(stack_fetch::USERS_ALONE),
             Action::PrsRefresh { .. } if origin != Origin::User => Some(stack_fetch::REFRESH_USERS),
+            Action::StackUpdate { .. } if origin != Origin::User => Some(stack_update::USERS_ALONE),
+            Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
+                Some(stack_fetch::SHELLS_ALONE)
+            }
             Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
             Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                 Some(stack_fetch::SHELLS_ALONE)
@@ -13629,6 +13682,10 @@ impl Model {
                 self.stack_seen(root, stack, missing, refs, behind, effects)
             }
             Action::StackFetched { root, why } => self.stack_fetched(&root, why, effects),
+            Action::StackUpdate { root } => self.stack_update(root, effects),
+            Action::OwnSeen { root, oid, how } => self.own_seen(root, oid, how),
+            Action::StackUpdated { root, came, words } => self.stack_updated(&root, came, &words, effects),
+            Action::StackUpdateWhy { root } => self.own_words_fold(&root),
             Action::PrsRefresh { root } => self.prs_refresh(&root, effects),
             Action::PrsRefreshed { repo, why } => self.prs_refreshed(&repo, why, effects),
             Action::DiffCommentQuote { pane, rows, quote, lines, on } => {
@@ -20599,6 +20656,10 @@ mod tests {
         Action::StackFetch { .. },
         Action::StackSeen { .. },
         Action::StackFetched { .. },
+        Action::StackUpdate { .. },
+        Action::OwnSeen { .. },
+        Action::StackUpdated { .. },
+        Action::StackUpdateWhy { .. },
         Action::PrsRefresh { .. },
         Action::PrsRefreshed { .. },
         Action::DiffCommentQuote { .. },
@@ -21428,6 +21489,10 @@ mod tests {
                 behind: Vec::new(),
             },
             Action::StackFetched { root: text(), why: None },
+            Action::StackUpdate { root: text() },
+            Action::OwnSeen { root: text(), oid: text(), how: stack_update::Own::Has },
+            Action::StackUpdated { root: text(), came: Ok(1), words: text() },
+            Action::StackUpdateWhy { root: text() },
             Action::PrsRefresh { root: text() },
             Action::PrsRefreshed { repo: text(), why: None },
             Action::DiffCommentQuote { pane: 1, rows: [0, 0], quote: vec![" a".into()], lines: Some([1, 1]), on: None },
@@ -23216,6 +23281,10 @@ mod tests {
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
                     Action::PrsRefresh { .. } => Some(stack_fetch::REFRESH_USERS),
+                    Action::StackUpdate { .. } => Some(stack_update::USERS_ALONE),
+                    Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
                     Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
@@ -34964,6 +35033,10 @@ mod tests {
                     Action::ReviewSubmit | Action::ReviewDiscard => Some(pr_post::USERS_ALONE),
                     Action::StackFetch { .. } => Some(stack_fetch::USERS_ALONE),
                     Action::PrsRefresh { .. } => Some(stack_fetch::REFRESH_USERS),
+                    Action::StackUpdate { .. } => Some(stack_update::USERS_ALONE),
+                    Action::OwnSeen { .. } | Action::StackUpdated { .. } if origin == Origin::Socket => {
+                        Some(stack_fetch::SHELLS_ALONE)
+                    }
                     Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)

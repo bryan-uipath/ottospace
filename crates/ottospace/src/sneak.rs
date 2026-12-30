@@ -477,6 +477,12 @@ impl Workspace {
             ("city-card", "close") => Some(Action::CityCard { step: CardStep::Close }),
             ("done-undo", _) => number.map(|pane| Action::DoneBack { pane }),
             ("changes", "fetch") => self.model.changes_root().map(|root| Action::StackFetch { root: root.to_string() }),
+            ("changes", "update") => {
+                self.model.changes_root().map(|root| Action::StackUpdate { root: root.to_string() })
+            }
+            ("changes", "update:why") => {
+                self.model.changes_root().map(|root| Action::StackUpdateWhy { root: root.to_string() })
+            }
             ("changes", "base") => {
                 return self.open_row_menu(ottospace_core::row_menu::MenuOf::ChangesBase, true, window, cx);
             }

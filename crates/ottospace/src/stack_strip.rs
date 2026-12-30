@@ -5,6 +5,7 @@ use gpui::{AnyElement, Context, ElementId, MouseDownEvent, Window, canvas, div, 
 use ottospace_core::changes::{Bit, Chip, Place, fold};
 use ottospace_core::model::city::At;
 use ottospace_core::model::stack_fetch::Fetch;
+use ottospace_core::model::stack_update::Update;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, theme};
 
@@ -38,6 +39,12 @@ fn chip_wide(chip: &Chip) -> f32 {
     (letters as f32 * LETTER + 14.).min(NAME) + SEP
 }
 
+/// A line under a strip and, muted under it, what it means or what to do.
+fn note(head: gpui::Div, under: &str) -> gpui::Div {
+    let under = (!under.is_empty()).then(|| div().child(under.to_string()));
+    div().w_full().pt_1().child(head).children(under)
+}
+
 impl Workspace {
     /// The strip at `at` as it fits on its row: its chips, those folded, and whether its buttons take a row of
     /// their own: too narrow for the one that shows, a `…` either side, beside them.
@@ -61,13 +68,21 @@ impl Workspace {
     }
 
     /// What a click on a strip's `part` does, by its label: `pr:2` (by place), `fold:1:5`, `base`, `base:0` (its
-    /// open menu's row), `fetch`.
+    /// open menu's row), `fetch`, `update`, `update:why`.
     pub(crate) fn stack_click(&mut self, root: String, at: At, part: &str, window: &Window, cx: &mut Context<Self>) {
         let menu = match part.split_once(':') {
             None if part == "base" => MenuOf::ReviewBase(at),
             None if part == "others" => MenuOf::ReviewOthers(at),
             None if part == "fetch" => {
                 self.dispatch(Action::StackFetch { root }, self.input, window, cx);
+                return;
+            }
+            None if part == "update" => {
+                self.dispatch(Action::StackUpdate { root }, self.input, window, cx);
+                return;
+            }
+            Some(("update", _)) => {
+                self.dispatch(Action::StackUpdateWhy { root }, self.input, window, cx);
                 return;
             }
             Some(("base", row)) => return self.row_menu_choose(row.parse().ok(), window, cx),
@@ -88,13 +103,14 @@ impl Workspace {
         self.open_row_menu(menu, true, window, cx);
     }
 
-    /// The strip of the checkout at `root`; none unless its pull request is stacked, its tasks have others, or what
+    /// The strip of the checkout at `root`; none unless its pull request is stacked or pushed to, its tasks have others, or what
     /// was picked there went (its note, and the base to leave it by).
     pub(crate) fn stack_strip(&self, root: &str, at: At, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (chips, bits, apart) = self.stack_bits(root, at);
         let gone = self.model.change_pick(root).is_some_and(|pick| pick.gone);
         let others = self.model.strip_others(root).len();
-        if chips.is_empty() && !gone && others == 0 {
+        let update = self.own_row(root, control(at, "update"), cx);
+        if chips.is_empty() && !gone && others == 0 && update.is_none() {
             return None;
         }
         let sep = |n: usize| (n > 0).then(|| div().flex_none().text_color(rgb(theme::BORDER_STRONG)).child("›"));
@@ -219,6 +235,7 @@ impl Workspace {
                 .children(under)
                 .children(gone)
                 .children(behind)
+                .children(update)
                 .children(fetch)
                 .children(self.rail_stack_menu(at, cx)),
         )
@@ -284,20 +301,79 @@ impl Workspace {
     pub(crate) fn behind_row(&self, root: &str) -> Option<gpui::Div> {
         let behind = self.model.prs_behind(root);
         let said: Vec<String> = behind.iter().map(|(over, under)| format!("#{over} is behind #{under}")).collect();
-        let said = format!("{}: a line with no number is in no pull request", said.join(", "));
-        (!behind.is_empty()).then(|| div().w_full().pt_1().text_color(rgb(theme::WARNING)).child(said))
+        let head = div().text_color(rgb(theme::WARNING)).child(said.join(", "));
+        (!behind.is_empty()).then(|| note(head, "Lines with no number are in no pull request"))
     }
 
-    /// Under a strip whose commits are not all on this Mac: how many, and the button that fetches them.
-    pub(crate) fn fetch_row(&self, root: &str, id: String, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let row = div().w_full().pt_1().flex().items_center().gap_2();
-        let missing = match self.model.stack_fetch(root)? {
-            Fetch::Fetching => return Some(row.child("Fetching the stack…")),
-            Fetch::Missing(1) => "1 pull request is not on this Mac".to_string(),
-            Fetch::Missing(n) => format!("{n} pull requests are not on this Mac"),
+    /// Under the strip of a checkout behind its own pull request: so it says, and Update or what is in its way under it.
+    pub(crate) fn own_row(&self, root: &str, id: String, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let (number, update) = self.model.own_update(root)?;
+        let newer = format!("#{number} has newer commits on GitHub");
+        let failed = format!("#{number} was not updated");
+        let (head, under) = match update {
+            Update::Updating => return Some(div().w_full().pt_1().child(format!("Updating #{number}…"))),
+            Update::Offered => (newer, String::new()),
+            Update::Failed(why) => (failed, why.to_string()),
+            Update::Half => (failed, "Git changed some files. See git status".into()),
+            Update::Uncommitted => (newer, "Commit or stash your changes to update".into()),
+            Update::Programs => (newer, "Its git config runs programs: use git pull".into()),
+            Update::Working => (newer, "Wait for the agent working here to update".into()),
+            Update::Parted { here, there } => {
+                let commits = if here == 1 { "commit" } else { "commits" };
+                let under = format!("{here} {commits} only here, {there} only on GitHub");
+                (format!("#{number} and your branch have parted"), under)
+            }
         };
-        let root = root.to_string();
-        let button = div()
+        let button = matches!(update, Update::Offered | Update::Failed(_)).then(|| {
+            let press = Action::StackUpdate { root: root.to_string() };
+            self.line_button(id.clone(), "Update", press, cx)
+        });
+        let head = div().text_color(rgb(theme::WARNING)).child(head);
+        let head = div().flex().items_center().gap_2().child(head).children(button);
+        let Some((words, open)) = self.model.own_words(root) else { return Some(note(head, &under)) };
+        // Git's own words, under a line that opens them.
+        let id = format!("{id}:why");
+        let why = Action::StackUpdateWhy { root: root.to_string() };
+        let fold = div()
+            .id(ElementId::Name(id.clone().into()))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_1()
+            .cursor_pointer()
+            .hover(|s| s.text_color(rgb(theme::TEXT)))
+            .child(crate::ui::fold_mark(open).text_color(rgb(theme::MUTED)))
+            .child(under)
+            .child(self.controls.mark(id.clone()))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.dispatch(why.clone(), this.input, window, cx);
+                cx.notify();
+            }));
+        let words = open.then(|| {
+            div()
+                .id(ElementId::Name(format!("{id}:words").into()))
+                .mt_1()
+                .px_2()
+                .py_1()
+                .max_h(px(120.))
+                .overflow_y_scroll()
+                .rounded_sm()
+                .bg(rgb(theme::BACKGROUND))
+                .font_family(crate::terminal::font_family())
+                .child(words.to_string())
+        });
+        Some(div().w_full().pt_1().child(head).child(fold).children(words))
+    }
+
+    /// A button at the end of a line under a strip.
+    fn line_button(
+        &self,
+        id: String,
+        name: &'static str,
+        press: Action,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        div()
             .id(ElementId::Name(id.clone().into()))
             .relative()
             .flex_none()
@@ -308,12 +384,30 @@ impl Workspace {
             .text_color(rgb(theme::PRIMARY))
             .cursor_pointer()
             .hover(|s| s.bg(rgb(theme::SELECTED)))
-            .child("Fetch stack")
+            .child(name)
             .child(self.controls.mark(id))
             .on_click(cx.listener(move |this, _, window, cx| {
-                this.dispatch(Action::StackFetch { root: root.clone() }, this.input, window, cx);
+                this.dispatch(press.clone(), this.input, window, cx);
                 cx.notify();
-            }));
+            }))
+    }
+
+    /// Under a strip whose commits are not all on this Mac: how many, and the button that fetches them.
+    pub(crate) fn fetch_row(&self, root: &str, id: String, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        let row = div().w_full().pt_1().flex().items_center().gap_2();
+        let missing = match self.model.stack_fetch(root)? {
+            Fetch::Fetching => return Some(row.child("Fetching the stack…")),
+            Fetch::Missing(n) => {
+                // Beside the checkout's own (`own_row`).
+                let other = if self.model.own_brings(root) { "other " } else { "" };
+                if n == 1 {
+                    format!("1 {other}pull request is not on this Mac")
+                } else {
+                    format!("{n} {other}pull requests are not on this Mac")
+                }
+            }
+        };
+        let button = self.line_button(id, "Fetch stack", Action::StackFetch { root: root.to_string() }, cx);
         Some(row.child(div().flex_none().child(missing)).child(button))
     }
 
@@ -386,6 +480,19 @@ impl Workspace {
         serde_json::json!({
             "chips": chips, "folds": folds, "base": { "picked": picked, "button": bounds("base") },
             "missing": missing, "fetch": bounds("fetch"),
+            "update": self.model.own_update(root).map(|(_, update)| match update {
+                Update::Offered => "offered",
+                Update::Failed(_) => "failed",
+                Update::Updating => "updating",
+                Update::Uncommitted => "uncommitted",
+                Update::Half => "half",
+                Update::Programs => "programs",
+                Update::Working => "working",
+                Update::Parted { .. } => "parted",
+            }),
+            "update_button": bounds("update"),
+            // Whether git's words are open; null: it said none.
+            "update_why": self.model.own_words(root).map(|(_, open)| open),
             "whole": self.model.whole_at(root).is_some(), "behind": self.model.prs_behind(root).len(),
         })
     }
