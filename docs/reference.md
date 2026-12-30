@@ -1254,7 +1254,7 @@ the way.
   through `/usr/bin/curl`: `https:` only, no redirects (a feed that has moved is not read: a
   toast asks for its final address), only from a host on the internet (looked up once,
   checked, and curl pinned to that address), at most 5 MB, 30 seconds. A proxy set in your
-  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and their review threads and description (`pr_threads`), for a review you submit and a thread you resolve (`pr_post`), for a clone you start (From GitHub…), with `git` for a stack you fetch (Fetch stack), and a Whisper or Parakeet model your start downloads (`speech`), it is Taloplex's only network access. The link is handed to curl on its standard input, not in
+  environment (`https_proxy`) applies. With `gh` for pull requests (`repos_prs`) and their review threads and description (`pr_threads`), for a review you submit and a thread you resolve (`pr_post`), for a clone you start (From GitHub…), with `git` for a stack you fetch (Fetch stack), a Whisper or Parakeet model your start downloads (`speech`) and the machines you paired (`workers`), it is Taloplex's only network access. The link is handed to curl on its standard input, not in
   its arguments, and is never shown, logged or put in the state. A read that fails keeps the
   events of the last one, and is tried again 15 seconds later, then 30, doubling up to
   `calendar_refresh_minutes`. Each fetch is in the app's log (`<home>/log`): its try, then its
