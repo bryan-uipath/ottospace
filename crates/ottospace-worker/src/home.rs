@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use ottospace_link::pairing::Pin;
+use ottospace_worker_core::policy::hex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -241,10 +242,6 @@ pub(crate) fn random<const N: usize>() -> [u8; N] {
     #[cfg(windows)]
     crate::win::random(&mut bytes);
     bytes
-}
-
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A fresh UUID (v4), for a job's session.

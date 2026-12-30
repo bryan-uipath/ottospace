@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use ottospace_core::workers::{Access, HOME_ALIAS};
 use ottospace_link::Key;
 use ottospace_link::pairing::{Pin, PinState};
-use ottospace_worker_core::policy::{Folder, Policy, alias_for, main_id};
+use ottospace_worker_core::policy::{Folder, Policy, alias_for, hex};
 use serde::Deserialize;
 
 use crate::control;
@@ -56,7 +56,7 @@ pub(crate) fn join(home: &Home) -> Result<(), String> {
     share(home)?;
     // This user's own SSH: this main may start a task with more than its runner has here. Said not to: still not.
     raise(home, |raises| {
-        raises.entry(main_id(&ask.main)).or_insert(true);
+        raises.entry(hex(&ask.main)).or_insert(true);
     })?;
     let mut pairing = ask.pairing;
     home.edit_mains(|mains| {
@@ -141,7 +141,7 @@ pub(crate) fn tasks(home: &Home, on: bool) -> Result<(), String> {
     if mains.is_empty() {
         return Err("no Mac is paired here".into());
     }
-    raise(home, |raises| raises.extend(mains.iter().map(|main| (main_id(main), on))))
+    raise(home, |raises| raises.extend(mains.iter().map(|main| (hex(main), on))))
 }
 
 /// `Policy::raises` changed.

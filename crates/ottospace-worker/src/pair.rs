@@ -12,7 +12,7 @@ use ottospace_link::frame::Decoder;
 use ottospace_link::msg::WorkerHello;
 use ottospace_link::pairing::{Notice, PinState, Step, WINDOW_MS, WorkerPairing};
 
-use ottospace_worker_core::policy::{SHELL_BY_MAIN, SHELL_HERE, main_id};
+use ottospace_worker_core::policy::{SHELL_BY_MAIN, SHELL_HERE, hex};
 
 use crate::home::{self, Home, Main};
 use crate::keys::Store;
@@ -140,7 +140,7 @@ fn talk(
                     }
                     Some(Notice::Commit(pin)) => {
                         // By a code: what it was let as a machine set up over SSH, or before a forget, is not kept.
-                        let main = main_id(&pin.peer);
+                        let main = hex(&pin.peer);
                         if let Err(e) = crate::join::raise(home, |raises| raises.retain(|of, _| *of != main)) {
                             let _ = stream.write_all(&pairing.reject());
                             return Err(format!("{e}; the code is spent"));

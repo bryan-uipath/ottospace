@@ -35,7 +35,7 @@ use ottospace_worker_core::Origin;
 use ottospace_worker_core::approvals::{self, Approvals, Pending, Who};
 use ottospace_worker_core::jobs::{Bind, Job, Jobs, Record, Spec, Start, State};
 use ottospace_worker_core::lease::{Due, Lease};
-use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why};
+use ottospace_worker_core::policy::{Decision, Host, Policy, Request, Tool, Why, hex};
 
 use crate::control::{self, Reply, Req};
 use crate::convert::{self, Carried};
@@ -1243,7 +1243,7 @@ impl Worker<'_> {
 
     /// Journals a new job: whether it is one, to run now.
     fn accept(&mut self, main: Key, job: JobId, spec: Spec, path: String, dir: Option<String>) -> bool {
-        let bind = Bind { path, dir, session: home::uuid(), token: home::hex(&home::random::<16>()) };
+        let bind = Bind { path, dir, session: home::uuid(), token: hex(&home::random::<16>()) };
         match self.jobs.start(main, job.clone(), spec, bind, home::now()) {
             Start::Conflict => self.reject(main, job, Rejection::Conflict),
             Start::Again(state) => self.again(main, job, state),
@@ -1956,7 +1956,7 @@ impl Worker<'_> {
                     .map(|(k, m)| MainRow {
                         name: m.name.clone(),
                         fingerprint: home::fingerprint(k),
-                        key: home::hex(k),
+                        key: hex(k),
                         addr: m.addr.clone(),
                         connected: self.conns.contains_key(k),
                         refused: s.refused.get(k) == Some(&m.pin.pairing),
@@ -1970,7 +1970,7 @@ impl Worker<'_> {
                     .map(|((main, job), live)| JobRow {
                         id: job.0.clone(),
                         main: s.mains.get(main).map_or_else(|| "?".into(), |m| m.name.clone()),
-                        main_key: home::hex(main),
+                        main_key: hex(main),
                         alias: self.jobs.get(main, job).map(|j| j.spec.alias.clone()).unwrap_or_default(),
                         running: live.driver.is_some(),
                         lease_left: live.driver.is_some().then(|| live.lease.left(now, self.policy.offline_limit)),

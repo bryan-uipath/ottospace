@@ -35,9 +35,9 @@ pub const RAISES: &str = "TASKS: a Mac set up over your SSH may give a task more
 /// The one runner a worker had before levels: a policy saved with `full` alone gave it to that one.
 const FIRST: &str = "claude";
 
-/// A main as `Policy::raises` names it: its key, in hex.
-pub fn main_id(main: &[u8; 32]) -> String {
-    main.iter().map(|b| format!("{b:02x}")).collect()
+/// As `Policy::raises` names a main by its key.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The one permission mode a job may name: `bypassPermissions`.
@@ -107,7 +107,7 @@ pub struct Policy {
     /// command or address. For a machine kept for agents, and only this machine's user's to give.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub access: BTreeMap<String, Access>,
-    /// The mains (`main_id`) whose user may give a job more than that as they start it: one that is this user
+    /// The mains (`hex`) whose user may give a job more than that as they start it: one that is this user
     /// already (it set this machine up over their SSH), or that this machine's user says. `false`: said not to, and
     /// a set-up again keeps it so. Less always may.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -278,7 +278,7 @@ impl Policy {
 
     /// Whether `by`'s user may give a job more than its runner's level. With the shell off, as `check` has it: none.
     pub fn raised(&self, by: Origin) -> bool {
-        self.shell != Shell::Off && matches!(by, Origin::Main(main) if self.raises.get(&main_id(&main)) == Some(&true))
+        self.shell != Shell::Off && matches!(by, Origin::Main(main) if self.raises.get(&hex(&main)) == Some(&true))
     }
 
     /// What a job of `runner` may do unasked, started with `mode`: a level of its own, else its runner's.
@@ -777,7 +777,7 @@ mod tests {
             of.decide(&request, main, Host::default())
         };
         assert_eq!(shell(&p, Some("full")), Decision::AskMain, "not let: it asks");
-        p.raises.insert(main_id(&[1; 32]), true);
+        p.raises.insert(hex(&[1; 32]), true);
         assert_eq!(p.job_level("claude", Some("full"), Origin::Main([2; 32])), None, "that main's alone");
         assert_eq!((level(&p, Some("full")), shell(&p, Some("full"))), (Some(Access::Full), Decision::Allow));
         assert_eq!(shell(&p, None), Decision::AskMain, "its own alone");

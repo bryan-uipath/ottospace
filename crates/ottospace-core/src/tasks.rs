@@ -1800,19 +1800,19 @@ pub(crate) mod stricter {
     use super::*;
     use crate::workers::Access;
 
-    pub fn kept(access: Option<Access>) -> Option<Access> {
+    pub(crate) fn kept(access: Option<Access>) -> Option<Access> {
         access.filter(|a| *a != Access::Full).map(|_| Access::Ask)
     }
 
-    pub fn none(access: &Option<Access>) -> bool {
+    pub(crate) fn none(access: &Option<Access>) -> bool {
         kept(*access).is_none()
     }
 
-    pub fn serialize<S: serde::Serializer>(_: &Option<Access>, to: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: serde::Serializer>(_: &Option<Access>, to: S) -> Result<S::Ok, S::Error> {
         Access::Ask.serialize(to)
     }
 
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Access>, D::Error> {
+    pub(crate) fn deserialize<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Access>, D::Error> {
         Ok(Option::<String>::deserialize(from)?.map(|_| Access::Ask))
     }
 }
