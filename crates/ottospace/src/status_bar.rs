@@ -481,6 +481,7 @@ impl Workspace {
     fn language_segment(&self, status: Status, cx: &mut Context<Self>) -> Stateful<Div> {
         let (color, tip) = match &status {
             Status::Off(why) => (theme::MUTED, format!("TypeScript's language server is off: {why}")),
+            Status::Placing => (theme::MUTED, "Looking for this file's repository".into()),
             Status::Runs(Doing::Ready) => (theme::MUTED, "TypeScript's language server is ready".into()),
             Status::Runs(_) => (theme::WARNING, "TypeScript's language server: answers may take a while".into()),
             Status::Stopped(why) => (theme::ERROR, format!("TypeScript's language server stopped: {}", clean(why))),
@@ -883,6 +884,7 @@ impl Workspace {
             // Its words only in a test run: some are the server's own.
             "language": self.model.language_status().map(|status| serde_json::json!({
                 "state": match status {
+                    Status::Placing => "placing",
                     Status::Off(_) => "off",
                     Status::Runs(Doing::Starting) => "starting",
                     Status::Runs(Doing::Working(_)) => "working",

@@ -144,6 +144,8 @@ pub enum Doing {
 /// The server of the file the user is in, as the status bar says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
+    /// Its repository is being looked for: for a moment, as a file opens.
+    Placing,
     /// None runs, and why.
     Off(&'static str),
     Runs(Doing),
@@ -155,7 +157,7 @@ impl Status {
     /// `TypeScript`, once it only waits to be asked; else what it is at too.
     pub fn text(&self) -> String {
         let at = match self {
-            Status::Runs(Doing::Ready) => return "TypeScript".into(),
+            Status::Placing | Status::Runs(Doing::Ready) => return "TypeScript".into(),
             Status::Off(_) => "off",
             Status::Runs(Doing::Starting) => "starting…",
             Status::Runs(Doing::Working(what)) => what,
@@ -395,15 +397,17 @@ impl Model {
         self.language.servers.iter().find(|server| server.repo == repo).map(|server| &server.at)
     }
 
-    /// The server of the focused file, if one reads such a file and where it is, is known.
+    /// The server of the focused file, if one reads such a file.
     pub fn language_status(&self) -> Option<Status> {
         let file = read(self.viewer(self.status_pane()?.id)?).filter(|_| self.features.on(Feature::Language))?;
         let language = &self.language;
         if language.typescript.is_none() {
             return Some(Status::Off("no server is named in editor.language_servers"));
         }
-        let Some(place) = language.places.get(file)?.as_ref()? else {
-            return Some(Status::Off("this file is in no repository"));
+        let place = match language.places.get(file) {
+            Some(Some(Some(place))) => place,
+            Some(Some(None)) => return Some(Status::Off("this file is in no repository")),
+            _ => return Some(Status::Placing),
         };
         if !language.repos.contains(&place.repo) {
             return Some(Status::Off("not turned on in this repository"));
@@ -868,7 +872,7 @@ mod tests {
         let mut m = with(&[]);
         let file = "/code/app/a.ts";
         open(&mut m, file);
-        assert_eq!(says(&m), None, "until it is placed");
+        assert_eq!(says(&m), said("TypeScript", false), "never gone while it is placed");
         placed(&mut m, file, APP, APP);
         assert_eq!(m.language_status(), Some(Status::Off("not turned on in this repository")));
         key(&mut m, "cmd-y", Origin::User);
