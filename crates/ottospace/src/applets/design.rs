@@ -705,7 +705,7 @@ impl Workspace {
                     if shown.tried == both {
                         continue;
                     }
-                    let gone = both.about.is_none() && shown.tried.about.is_some();
+                    let gone = both.about.is_none() && shown.draft.about.is_some();
                     let wrong = both.wrong().or_else(|| gone.then(|| "its app.json is gone".into()));
                     shown.tried = both.clone();
                     self.design_load(pane, both, true, false, window, cx);
