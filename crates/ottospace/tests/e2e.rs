@@ -42189,8 +42189,9 @@ done
     delete(&otto, true);
     otto.user_key("cmd-enter");
     otto.wait_for("its row gone", |o| (o.drawn()["apps_bar"]["rows"].as_array()?.len() == 1).then_some(()));
-    let left = ["apps/wheel", "app-data/wheel", "app-drafts/wheel"].map(|dir| home.join(dir).exists());
-    assert_eq!(left, [false; 3]);
+    // Its files after its row: they go to the Trash off the main thread.
+    let left = || ["apps/wheel", "app-data/wheel", "app-drafts/wheel"].map(|dir| home.join(dir).exists());
+    otto.wait_for("all of it in the Trash", |_| (left() == [false; 3]).then_some(()));
     assert!(tea.is_dir() && file.is_file(), "the other app and the user's file stay");
 }
 
