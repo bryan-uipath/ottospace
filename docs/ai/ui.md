@@ -166,8 +166,8 @@ When it does not fit, change it for both; a second one beside it is the last res
 
 ### Reviewing UX
 
-For a diff that touches anything on screen. The reviewer opens the UI named in `Compared with:` and its code (`none`:
-checks the why), looks for a nearer one, then asks, of it and of this page's rules:
+For a diff that changes what a person sees or does (look, word, key, click, order). The reviewer opens the UI named in
+`Compared with:` and its code (`none`: checks the why), looks for a nearer one, then asks, of it and of this page's rules:
 
 1. **Component**: is one drawn by hand that `ui/`, or the nearest UI, has?
 2. **Words**: is the same thing called by another name, or a button's verb of another form? e.g. `Create app`
@@ -175,7 +175,9 @@ checks the why), looks for a nearer one, then asks, of it and of this page's rul
 3. **Keys and clicks**: do ↵, Esc, ⇧, a click, a right click and the list's keys do what they do there?
 4. **Order**: are groups, pickers, menu items and buttons in the same order?
 5. **States**: are empty, broken, folded, selected and hovered drawn as there?
-6. **Siblings**: does the change leave another UI of the same kind behind? Fixed here, or named in the pull request.
+6. **Siblings**: list every UI of the same kind (e.g. each section with a +, each kind the new-task box makes), not
+   only the one named. Does one have a control, word, order or empty state another lacks or does otherwise? Fixed here,
+   or named in the pull request.
 
 A difference the pull request does not state is a finding: it names both places (`file:line`) and what a person sees
 differ. One it states, with why, is none, unless it breaks a rule of this page the pull request does not change.

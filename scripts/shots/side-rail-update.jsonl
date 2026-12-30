@@ -1,6 +1,6 @@
 # The second display's code view while its stack is pushed to on GitHub, each case and its line: ↻ asks, Update moves the
 # branch checked out, Fetch stack brings the others. `stage` says what the stand-in gh pushes. Made-up content.
-{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "side_rail"}}
+{"env": {"OTTOSPACE_GH": "{ROOT}/gh", "OTTOSPACE_FEATURES": "side_rail", "OTTOSPACE_PRS_WATCH": "1"}}
 {"write": "repos/notes/src/lib.rs", "text": "pub mod store;\n"}
 {"write": "repos/notes/README.md", "text": "# Notes\n"}
 {"commit": "repos/notes", "remote": "git@github.com:o/notes.git"}
@@ -21,8 +21,15 @@
 {"settle":500}
 {"click":"side-rail:code"}
 {"until":"city.picture"}
+{"until":"rail_review.stack.fresh","is":"current"}
 {"settle":4000}
 {"shot":"current"}
+{"write":"gh-down","text":"x"}
+{"until":"rail_review.stack.fresh","is":"unread"}
+{"settle":800}
+{"shot":"unread"}
+{"remove":"gh-down"}
+{"until":"rail_review.stack.fresh","is":"current"}
 {"write":"stage","text":"own"}
 {"click":"side-rail:refresh"}
 {"until":"rail_review.stack.update","is":"offered"}

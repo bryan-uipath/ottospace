@@ -26,7 +26,10 @@ if [ -e "$root/stage" ] && mkdir "$root/did-$(cat "$root/stage")" 2>/dev/null; t
     down) rm "$root/remote" ;;
     up) ln -s far "$root/remote" ;;
   esac
+  touch "$root/done-$(cat "$root/stage")"
 fi
+# Two are asked at once: neither answers from between two pushes.
+while [ -e "$root/stage" ] && [ ! -e "$root/done-$(cat "$root/stage")" ]; do sleep 0.1; done
 [ "$1" = auth ] && exit 0
 pr() {
   printf '%s{"number":%s,"title":"%s","headRefName":"%s","baseRefName":"%s","headRefOid":"%s","isDraft":false,' \
@@ -35,6 +38,15 @@ pr() {
   printf '"statusCheckRollup":[{"__typename":"CheckRun","name":"tests","status":"COMPLETED","conclusion":"SUCCESS"}],'
   printf '"url":"https://github.com/o/notes/pull/%s"}' "$1"
 }
+[ -e "$root/gh-down" ] && exit 1
+if [ "$1" = api ]; then
+  # The small read of what is on show.
+  one() { printf '%s"p%s":{"state":"OPEN","headRefOid":"%s","baseRefName":"%s"}' "$4" "$1" "$(git -C "$far" rev-parse "$2")" "$3"; }
+  printf '{"data":{"repository":{'
+  one 683 store main; one 684 store-new store ,; one 685 store-docs store-new ,
+  printf '}}}'
+  exit 0
+fi
 printf '['
 pr 683 "store: a made-up store" store main
 pr 684 "store: next is pub" store-new store ,

@@ -17567,6 +17567,18 @@ fn a_btw_question_for_a_brief_fills_the_new_task_box() {
     let chat = |o: &Otto| o.call(json!({"cmd": "state"}))["drawer"]["native"]["chats"]["1"].clone();
     otto.start_task(1);
     otto.wait_for("the turn running", |o| (!chat(o)["transcript"]["turn"].is_null()).then_some(()));
+    // The header's `P3 ▾`: P1 picked there is the task's. Once Stop is drawn: it moves the button.
+    otto.wait_for("Stop drawn", |o| o.control_opt("talk:chat-stop"));
+    otto.wait_for("the priority menu", |o| {
+        o.user_click(at(o.control("talk:talk-priority"), 0.5, 0.5));
+        std::thread::sleep(Duration::from_millis(200));
+        (o.drawn()["row_menu"]["items"][0]["label"] == "P1 · urgent").then_some(())
+    });
+    otto.user_click(at(otto.control("row-menu:0"), 0.5, 0.5));
+    otto.wait_for("P1", |o| {
+        let state = o.call(json!({"cmd": "state"}));
+        (state["state"]["tasks"]["list"][0]["priority"] == 1).then_some(())
+    });
     // The header's ⋯, then its Brief another agent…: the box, the brief asked for beside the turn.
     otto.user_click(at(otto.control("talk:talk-more"), 0.5, 0.5));
     otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
@@ -23537,7 +23549,11 @@ fn the_page_header_reads_out_the_turn_and_its_matrix_says_where_the_time_went() 
     assert_eq!((&head["state"], &head["on"], &head["wait"]), (&json!("run"), &json!(["skills"]), &json!([])), "{head}");
     // You: the brief the start sent.
     assert_eq!(head["used"], json!(["you", "model", "files", "shell"]), "{head}");
-    assert_eq!(head["controls"], json!(["talk-snooze", "chat-stop", "talk-done", "talk-more"]), "{head}");
+    assert_eq!(
+        head["controls"],
+        json!(["talk-priority", "talk-snooze", "chat-stop", "talk-done", "talk-more"]),
+        "{head}"
+    );
     // The conversation is a pane: no drawer to pull out or fold.
     assert_eq!(head["drawer"], false, "{head}");
     // Read once: each read takes requests, and the skill runs for 6 s.
@@ -42295,8 +42311,9 @@ done
     delete(&otto, true);
     otto.user_key("cmd-enter");
     otto.wait_for("its row gone", |o| (o.drawn()["apps_bar"]["rows"].as_array()?.len() == 1).then_some(()));
-    let left = ["apps/wheel", "app-data/wheel", "app-drafts/wheel"].map(|dir| home.join(dir).exists());
-    assert_eq!(left, [false; 3]);
+    // Its files after its row: they go to the Trash off the main thread.
+    let left = || ["apps/wheel", "app-data/wheel", "app-drafts/wheel"].map(|dir| home.join(dir).exists());
+    otto.wait_for("all of it in the Trash", |_| (left() == [false; 3]).then_some(()));
     assert!(tea.is_dir() && file.is_file(), "the other app and the user's file stay");
 }
 
@@ -43533,6 +43550,24 @@ fn a_task_whose_machine_drops_mid_turn_says_so_until_it_is_back() {
     rig.start();
     // Its worker started again, so its run is over there: no word of the link is left.
     rig.otto().wait_for("no word of the link", |_| rig.chat()["working"]["away"].is_null().then_some(()));
+}
+
+/// A machine whose network dies without a word (its worker held still, its connection open) is not online for long;
+/// heard again, it is.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_machine_gone_silent_is_lost_until_it_speaks() {
+    let rig = Rig::new("machines-silent", &[]);
+    let worker = rig.run.as_ref().unwrap().0.id() as i32;
+    // SAFETY: a plain call on our own child.
+    let signal = |s| assert_eq!(unsafe { libc::kill(worker, s) }, 0);
+    let state = |o: &Otto| o.drawn()["machines"]["workers"][0]["state"].clone();
+    signal(libc::SIGSTOP);
+    // The link gives it 40 s, as long as `wait_for` waits.
+    std::thread::sleep(Duration::from_secs(30));
+    rig.otto().wait_for("lost", |o| (state(o) != "online").then_some(()));
+    signal(libc::SIGCONT);
+    rig.otto().wait_for("online again", |o| (state(o) == "online").then_some(()));
 }
 
 /// A machine's Repos open to its repositories, one to the worktree its task got, with what only it holds; once the task is done the
@@ -44946,6 +44981,7 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
     let env = [
         ("OTTOSPACE_REPOS", notes.to_str().unwrap()),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_PRS_WATCH", "1"),
         ("OTTOSPACE_FEATURES", "side_rail"),
         ("OTTOSPACE_REDUCE_MOTION", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -44970,10 +45006,13 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
         otto.wait_for(what, |o| stack(o).filter(|stack| stack["update"] == says))
     };
     press("side-rail:code");
-    says("up to date", Value::Null);
+    let fresh = |is: &'static str| {
+        otto.wait_for(is, |o| (o.drawn()["rail_review"]["stack"]["fresh"] == is).then_some(()));
+    };
+    fresh("current");
+    // Pushed to: noticed with no press.
     std::fs::write(root.join("stage"), "own").unwrap();
-    press("side-rail:refresh");
-    says("behind", json!("offered"));
+    assert_eq!(says("behind", json!("offered"))["fresh"], Value::Null);
     // An agent's click moves nothing.
     otto.click(middle("side-rail:stack:update"), 1);
     says("still behind", json!("offered"));
@@ -44991,6 +45030,11 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
     otto.wait_for("asked", |o| (o.drawn()["rail_review"]["refreshing"] == false).then_some(()));
     press("side-rail:stack:update");
     says("updated", Value::Null);
+    fresh("current");
+    std::fs::write(root.join("gh-down"), "").unwrap();
+    fresh("unread");
+    std::fs::remove_file(root.join("gh-down")).unwrap();
+    fresh("current");
     assert!(notes.join("docs/take.md").exists() && notes.join("docs/new.md").exists());
     middle("side-rail:piece-2"); // Its third file: the diff is read again.
     // A change of the user's in the way: no button.

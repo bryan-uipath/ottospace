@@ -6,6 +6,7 @@ use ottospace_core::changes::{Bit, Chip, Place, fold};
 use ottospace_core::model::city::At;
 use ottospace_core::model::stack_fetch::Fetch;
 use ottospace_core::model::stack_update::Update;
+use ottospace_core::model::stack_watch::Fresh;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, theme};
 
@@ -37,6 +38,18 @@ const OTHERS: f32 = 36. + 4.;
 fn chip_wide(chip: &Chip) -> f32 {
     let letters = chip.number.map_or(chip.name.chars().count(), |n| n.to_string().len() + 1);
     (letters as f32 * LETTER + 14.).min(NAME) + SEP
+}
+
+/// Under the strip: that it is up to date, being checked, or could not be.
+fn fresh_row(fresh: Fresh) -> gpui::Div {
+    let (colour, said, under) = match fresh {
+        Fresh::Current => (theme::DONE, "✓ Up to date with GitHub", ""),
+        Fresh::NothingNewer => (theme::MUTED, "Nothing newer on GitHub", ""),
+        Fresh::Checking => (theme::MUTED, "Checking GitHub…", ""),
+        Fresh::Comparing => (theme::MUTED, "Comparing your checkout…", ""),
+        Fresh::Unread(why) => (theme::WARNING, "GitHub could not be checked", why),
+    };
+    note(div().text_color(rgb(colour)).child(said), under)
 }
 
 /// A line under a strip and, muted under it, what it means or what to do.
@@ -205,6 +218,9 @@ impl Workspace {
         let whole = (!chips.is_empty()).then(|| self.whole_turn(root, at, cx));
         let behind = self.behind_row(root);
         let fetch = self.fetch_row(root, control(at, "fetch"), cx);
+        // That GitHub does not answer, beside what was newer too.
+        let fresh = self.stack_fresh(root).filter(|fresh| update.is_none() || matches!(fresh, Fresh::Unread(_)));
+        let fresh = fresh.map(fresh_row);
         let strip = div().relative().flex_none().w_full().px_2().py_1();
         let strip = strip.border_b_1().border_color(rgb(theme::BORDER)).text_xs().text_color(rgb(theme::MUTED));
         // Its width as laid out: another, and what fits is told again.
@@ -236,6 +252,7 @@ impl Workspace {
                 .children(gone)
                 .children(behind)
                 .children(update)
+                .children(fresh)
                 .children(fetch)
                 .children(self.rail_stack_menu(at, cx)),
         )
@@ -491,6 +508,13 @@ impl Workspace {
                 Update::Parted { .. } => "parted",
             }),
             "update_button": bounds("update"),
+            "fresh": self.stack_fresh(root).map(|fresh| match fresh {
+                Fresh::Current => "current",
+                Fresh::Checking => "checking",
+                Fresh::Comparing => "comparing",
+                Fresh::NothingNewer => "nothing_newer",
+                Fresh::Unread(_) => "unread",
+            }),
             // Whether git's words are open; null: it said none.
             "update_why": self.model.own_words(root).map(|(_, open)| open),
             "whole": self.model.whole_at(root).is_some(), "behind": self.model.prs_behind(root).len(),
