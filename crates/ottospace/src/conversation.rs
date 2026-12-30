@@ -422,7 +422,7 @@ fn watched(event: &ottospace_sessions::Event, keep: bool) -> Vec<Event> {
         }
         What::Compaction { .. } => vec![Event::Compaction],
         What::ModelChange { to, .. } => vec![Event::Started { session: None, model: Some(to.clone()), mode: None }],
-        What::Cwd { .. } => Vec::new(),
+        What::Cwd { .. } | What::Prs { .. } => Vec::new(),
     };
     // Each record is timed by its own time, not by when the file was read (0: it has no time): a
     // prompt timed at the read made a month-old session's hover say 620h.

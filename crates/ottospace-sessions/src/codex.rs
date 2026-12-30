@@ -66,6 +66,17 @@ impl Codex {
         Self { home, max_files: 1000, heads: Cache::default(), names: Cache::default(), models: Cache::default() }
     }
 
+    /// Session `id`'s rollout, of any day: `rollout-2026-01-02T03-04-05-<id>.jsonl`.
+    fn rollout(&self, id: &str) -> Option<PathBuf> {
+        let mut rollouts = Vec::new();
+        if self.home.is_absolute() {
+            newest_first(&self.home.join("sessions"), 3, usize::MAX, &mut rollouts);
+        }
+        let ends = format!("-{id}.jsonl");
+        let named = |path: &PathBuf| path.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.ends_with(&ends));
+        rollouts.into_iter().find(|path| named(path) && head(path).is_some_and(|head| head.id == id))
+    }
+
     fn name(&self, id: &str) -> Option<String> {
         let index = Some(self.home.join("session_index.jsonl")).filter(|_| self.home.is_absolute())?;
         let (names, ..) = self.names.get(&index, || Some(Arc::new(thread_names(&index))))?;
@@ -129,13 +140,12 @@ impl SessionReader for Codex {
 
     /// `rollout-<time>-<id>.jsonl`, of any day: not the newest `max_files` alone.
     fn titled(&self, id: &str) -> Option<Option<String>> {
-        let mut rollouts = Vec::new();
-        if self.home.is_absolute() {
-            newest_first(&self.home.join("sessions"), 3, usize::MAX, &mut rollouts);
-        }
-        let ends = format!("-{id}.jsonl");
-        let named = |path: &&PathBuf| path.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.ends_with(&ends));
-        rollouts.iter().filter(named).any(|path| head(path).is_some_and(|head| head.id == id)).then(|| self.name(id))
+        self.rollout(id).map(|_| self.name(id))
+    }
+
+    /// By its id alone: its rollout, of any day, says its folder itself.
+    fn path_of(&self, _cwd: &Path, id: &str) -> Option<PathBuf> {
+        self.rollout(id)
     }
 
     /// The rollouts whose `parent_thread_id` is this session's: its sub-agents. Among the
@@ -363,6 +373,9 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
                 ))
             });
             emit(What::ToolStart { id: id.clone(), tool: label, station, summary, detail, diff, gist: None });
+            if station == Station::Shell {
+                crate::asked_prs(cursor, &id, &script(payload)).map(&mut emit);
+            }
             if kind == "web_search_call" {
                 // A web search is written once, when it is over.
                 emit(What::ToolEnd { id, failed: false, station: None, summary: None, output: None });
@@ -387,7 +400,9 @@ fn record_events(record: &Value, cursor: &mut Cursor, events: &mut Vec<Event>) {
             let failed = failed || refused;
             // A proof call's reply, which names its piece.
             let output = cursor.proofs.remove(&id).then(|| ottospace_core::gist::output(&payload["output"]));
+            let opened = crate::opened_prs(cursor, &id, &payload["output"]);
             emit(What::ToolEnd { id, failed, station, summary, output });
+            opened.map(&mut emit);
         }
         _ => {}
     }
@@ -412,6 +427,33 @@ fn command(command: &Value) -> Option<(Station, String)> {
     }
     let words: Vec<&str> = command.as_array()?.iter().filter_map(Value::as_str).collect();
     Some((Station::Shell, station::argv_label(&words)))
+}
+
+/// `function_call` arguments: a JSON string.
+fn arguments(payload: &Value) -> Value {
+    payload["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null)
+}
+
+/// What a shell call runs: its script (`custom_tool_call`), its command, or what its shell is given
+/// (`["bash", "-lc", "gh pr create"]`).
+fn script(payload: &Value) -> String {
+    if let Some(input) = payload["input"].as_str() {
+        return input.into();
+    }
+    let arguments = arguments(payload);
+    let ran = [&arguments["cmd"], &arguments["command"], &payload["action"]["command"]];
+    let words = |ran: &Value| match ran {
+        Value::String(line) => Some(line.clone()),
+        Value::Array(words) => {
+            let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
+            Some(match words[..] {
+                [_, flag, line, ..] if flag.starts_with('-') && flag.ends_with('c') => line.into(),
+                _ => words.join(" "),
+            })
+        }
+        _ => None,
+    };
+    ran.into_iter().find_map(words).unwrap_or_default()
 }
 
 fn subagent(activity: &Value, emit: &mut impl FnMut(What)) {
@@ -443,9 +485,7 @@ fn describe(tool: &str, payload: &Value) -> (Station, String) {
         // The one table decides: MCP, as for any `mcp__` tool.
         return (station::classify("mcp__", None), label);
     }
-    // `function_call` arguments are a JSON string; a `custom_tool_call` input is plain text.
-    let arguments: Value =
-        payload["arguments"].as_str().and_then(|a| serde_json::from_str(a).ok()).unwrap_or(Value::Null);
+    let arguments = arguments(payload);
     let ran = [&arguments["cmd"], &arguments["command"], &payload["action"]["command"]].into_iter().find_map(command);
     let shell = station::classify(tool, None) == Station::Shell;
     match (ran, tool) {
