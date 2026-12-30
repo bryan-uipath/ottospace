@@ -2060,7 +2060,7 @@ A change is read when the file is saved: what is wrong in it is said in a toast 
 | `awake` | Stay awake: `auto` (while an agent works or a run is due within 12 hours, on the adapter) or `off`. A timed On is not kept | `auto` |
 | `awake_unlocked` | Stay awake keeps the display on and the screen from locking while it holds; `false`: only sleep is stopped, the screen free to lock | `false` |
 | `call_mode` | [Call mode](#status-bar): `auto` (what agents run gives way while another app uses a microphone) or `off`. An On is not kept | `auto` |
-| `max_running_tasks` | The most tasks whose agents work at once on this Mac: `{"working": 5, "curtain": 10}`, `curtain` while the Curtain is up, `working` otherwise and in a call. One you start over it [waits for room](#status-bar) under Later. `0`: no limit | 5 and 10 |
+| `max_running_tasks` | The most tasks whose agents work at once on this Mac: `{"working": 5, "curtain": 10}`, `curtain` while the Curtain is up, `working` otherwise and in a call. One you start over it with ↵ [waits for room](#status-bar) under Later; ⌘↵ starts it at once. `0`: no limit | 5 and 10 |
 | `curtain_noted` | The Curtain's one-time note (it is not a lock: Force Quit gets past it, ⌃⌘Q locks your Mac) was shown. Written when the first Curtain is drawn; `false` shows it again | `false` |
 | `sessions_range` | Which sessions Elsewhere lists: `today`, `week` (7 days), `month` (30 days) or `all`. Set by hand: nothing on screen picks it | `week` |
 | `capture_key` | The key that captures the pane in use, from any app: modifiers (`ctrl`, `alt`, `cmd`, `shift`) and a key, with `-` between them. `"off"`: no key. `OTTOSPACE_CAPTURE_KEY` wins over it. Not `ctrl-alt-space`: macOS uses it to change the input source | `ctrl-alt-cmd-space` |

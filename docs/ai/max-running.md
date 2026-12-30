@@ -26,7 +26,7 @@ Rules: `crates/ottospace-core/src/model/room.rs`.
   It only offers: ↵ always waits here, and no line goes elsewhere by itself.
 - **Which machine**: the one with the most room (`machine_room.rs`): the lowest load (CPU or memory, whichever is
   higher), and of those within 10 points the fewest tasks at work. None at 70% or more, or at `workers.max_running_tasks` (by name).
-- **A machine's own line**: your `%atlas`, or Start on atlas, over its limit waits as a start here does, in a line of
+- **A machine's own line**: your `%atlas` (↵, not ⌘↵), or Start on atlas, over its limit waits as a start here does, in a line of
   its own: neither line takes the other's place. Its load holds nothing back: a machine you name is your choice.
   After a restart the line waits until the machines are read; with the `workers` flag off it waits too, never here.
   Its machine removed, a task in line is missed, and says so.
