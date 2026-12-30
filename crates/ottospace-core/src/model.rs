@@ -11342,6 +11342,9 @@ impl Model {
         let own_move = own_move || matches!(action, Action::CloneDone { .. }) && self.clone.is_some();
         // A to-do's row is its line, another's once lines moved: `todos_read` finds it again.
         let own_move = own_move || matches!(action, Action::SetTodos { .. });
+        // The first files into Changes: `changes_first` starts on one, not on the lone heading.
+        let reads = matches!(action, Action::SetChanges { .. } | Action::ReviewListed { .. });
+        let own_move = own_move || reads && self.sidebar() == Some(Section::Changes) && self.changes_files().is_empty();
         let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at)).filter(|_| !own_move);
         // The notice offers back one move. Another move, by key or socket, is not the one it names.
         let moves = matches!(
@@ -12983,7 +12986,7 @@ impl Model {
                 }
                 // ↵ on a changed file opens it as a click does.
                 Some(ListRow::Change(..)) => {
-                    if let Some(row) = self.list {
+                    if let Some(row) = self.changes_selected() {
                         self.changes_open(row, effects);
                     }
                 }
@@ -13768,7 +13771,7 @@ impl Model {
             Action::ReviewOpen { root } => self.review_open(root, effects),
             Action::ReviewHead { root, head, listed } => self.review_head(&root, head, listed),
             Action::ReviewListed { root, asked, base, files, cut, head } => {
-                self.review_listed(root, asked, base, files, cut, head, effects)
+                self.changes_first(|m| m.review_listed(root, asked, base, files, cut, head, effects))
             }
             Action::ReviewKey { key } => self.review_key(&key, effects),
             Action::ReviewClick { pane, row } => self.review_click(pane, row, effects),
@@ -13810,7 +13813,7 @@ impl Model {
             Action::DiffCommentsDiscard => self.comments_discard(),
             Action::DiffCommentsUndo => self.comments_undo(effects),
             Action::Thread { pane, thread, act } => self.thread_act(pane, thread, act, effects),
-            Action::SetChanges { root, locals } => self.changes_read(root, locals),
+            Action::SetChanges { root, locals } => self.changes_first(|m| m.changes_read(root, locals)),
             Action::SettingsRead { text, written } => self.settings_read(&text, written, effects),
             Action::ThemeRead { of, theme } => self.theme_read(of, theme, effects),
             Action::ThemesListed { themes } => self.themes_listed(themes),
@@ -17402,7 +17405,7 @@ impl Model {
         (waits || takes).then_some(takes)
     }
 
-    fn first_row(&self) -> usize {
+    pub(crate) fn first_row(&self) -> usize {
         // The Calendar: the meeting that runs or comes next (`Calendar::first_row`); the shell
         // passes the time in a `Tick` before entering list mode.
         if self.sidebar() == Some(Section::Calendar) {
@@ -18920,7 +18923,14 @@ impl Model {
             }
             Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
             Some(Section::Changes) => {
-                self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
+                let row = |((area, path), _): &(crate::changes::Row, _)| vec![ListRow::Change(*area, path.clone())];
+                let mut rows = self.group_rows(&self.changes_files(), |((area, _), _)| ListGroup::Changes(*area), row);
+                // The branch's heading holds its base: drawn with no file too.
+                let branch = ListRow::Group(ListGroup::Changes(crate::changes::Area::Branch));
+                if self.changes_root().is_some() && !rows.contains(&branch) {
+                    rows.push(branch);
+                }
+                rows
             }
             Some(Section::Machines) | None => Vec::new(),
         }

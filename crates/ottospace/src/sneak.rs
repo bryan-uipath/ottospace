@@ -893,6 +893,10 @@ impl Workspace {
             ("skill-group", "workspace") => Some(Action::SkillGroupFold { scope: Scope::Workspace }),
             ("agent-group", "built-in") => Some(Action::GroupFold { group: ListGroup::BuiltIn }),
             ("agent-group", _) => Some(Action::GroupFold { group: ListGroup::Saved }),
+            ("change-group", _) => {
+                let area = serde_json::from_value(serde_json::json!(name)).ok();
+                area.map(|area| Action::GroupFold { group: ListGroup::Changes(area) })
+            }
             // By its repository (none: global).
             ("applet-group" | "factory-group", _) => {
                 let repo = Some(name.to_string()).filter(|name| !name.is_empty());

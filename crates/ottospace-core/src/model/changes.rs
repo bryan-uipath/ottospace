@@ -39,6 +39,21 @@ impl Model {
             .collect()
     }
 
+    /// The file list mode is on, by its place in `changes_files` (`None`: on a heading).
+    pub fn changes_selected(&self) -> Option<usize> {
+        let Some(crate::list::ListRow::Change(area, path)) = self.list_row() else { return None };
+        self.changes_files().iter().position(|(row, _)| *row == (area, path.clone()))
+    }
+
+    /// The first files `read` brings start list mode on one, past their heading.
+    pub(super) fn changes_first(&mut self, read: impl FnOnce(&mut Self)) {
+        let none = self.sidebar() == Some(super::Section::Changes) && self.changes_files().is_empty();
+        read(self);
+        if none && self.list.is_some() && !self.changes_files().is_empty() {
+            self.list = Some(self.first_row());
+        }
+    }
+
     /// The path a renamed row was renamed from: the hover of its row says it. A copy (`C`, added)
     /// keeps its source for its diff, but was not renamed: none.
     pub fn changes_from(&self, row: &Row) -> Option<&str> {
@@ -462,10 +477,32 @@ pub(super) mod tests {
         if m.list.is_none() {
             m.update(Action::FocusList);
         }
-        m.update(Action::ListMove { delta: 1 });
-        assert_eq!((m.sidebar(), m.list, m.list_rows().len()), (Some(Section::Changes), Some(1), 5));
+        // Past the next area's heading.
+        m.update(Action::ListMove { delta: 2 });
+        assert_eq!((m.sidebar(), m.changes_selected()), (Some(Section::Changes), Some(1)));
         let effects = m.update(Action::ListChoose { axis: Axis::Right });
         assert!(effects.iter().any(|e| matches!(e, Effect::ViewFile { .. })), "{effects:?}");
+    }
+
+    /// Each area folds under its heading, by ↵ on it; the branch's is there with no file. A folded area's files
+    /// keep their places, so a click on one below still opens it.
+    #[test]
+    fn enter_on_an_areas_heading_folds_its_files() {
+        use crate::list::{ListGroup, ListRow};
+        let mut m = opened();
+        let heads = |m: &Model| m.list_rows().into_iter().filter(|r| matches!(r, ListRow::Group(_))).count();
+        assert_eq!((heads(&m), m.list_rows().len()), (4, 9), "four areas over five files");
+        assert_eq!(m.changes_selected(), Some(0), "on the first file, not its heading");
+        m.update(Action::ListMove { delta: -1 });
+        assert_eq!(m.changes_selected(), None, "on the heading");
+        m.update(Action::ListChoose { axis: Axis::Right });
+        assert!(m.is_folded(&ListGroup::Changes(Area::Staged)));
+        assert_eq!((m.list, m.changes_files().len()), (Some(0), 5));
+        m.update(Action::ListMove { delta: 2 });
+        assert_eq!(m.changes_selected(), Some(1), "past the next heading, on the second area's file");
+        m.update(Action::SetChanges { root: ROOT.into(), locals: Some(vec![]) }.sent_by(Origin::System));
+        m.changes.clear();
+        assert_eq!(m.list_rows(), [ListRow::Group(ListGroup::Changes(Area::Branch))]);
     }
 
     /// A row the user chose closes the overlay, as any pick does, also into the viewer it reuses.

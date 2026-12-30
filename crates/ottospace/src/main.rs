@@ -1014,8 +1014,6 @@ enum Mark {
     ToastDispatch(usize),
     /// The key reference's `Known · n`.
     KeysKnown,
-    /// A Tasks heading's fold mark (0), name (1) and count (2): a test run's `heading_rects`.
-    Heading(Heading, u8),
     /// A draft's row of the quit question, by its place in `Confirm::unsent`.
     QuitRow(usize),
     /// A question's buttons: its way out (0), its yes (1), its × (2).
@@ -7231,18 +7229,6 @@ impl Workspace {
                 let drawn = |pane: &PaneId| Some((pane.to_string(), rect(self.controls.bounds(&format!("ax-mode:{pane}"))?)));
                 self.model.ax_mode.facts.keys().filter_map(drawn).collect::<BTreeMap<_, _>>()
             }),
-            // Test runs only: where each Tasks heading's fold mark, name and count were drawn
-            // (`done:fold`, `done:label`, `done:count`). Null outside a test run.
-            "heading_rects": std::env::var_os("OTTOSPACE_E2E").map(|_| {
-                let parts = ["fold", "label", "count"];
-                let named = |(mark, bounds): (&Mark, &Bounds<Pixels>)| match mark {
-                    Mark::Heading(heading, at) => {
-                        Some((format!("{}:{}", heading_name(*heading), parts[*at as usize]), rect(*bounds)))
-                    }
-                    _ => None,
-                };
-                marks.iter().filter_map(named).collect::<BTreeMap<_, _>>()
-            }),
             // While the key reference shows, in a test run: its groups' binding ids in order, the
             // known ones and whether they are open, and where `Known · n` is drawn. Else null.
             "key_reference": std::env::var_os("OTTOSPACE_E2E").filter(|_| self.model.keys).map(|_| {
@@ -8765,7 +8751,7 @@ impl Workspace {
             && !key.modifiers.alt
             && self.model.sidebar() == Some(Section::Changes)
             && self.model.rail_focus.is_none()
-            && let Some(row) = self.model.list
+            && let Some(row) = self.model.changes_selected()
         {
             self.dispatch(Action::ChangesDone { row }, self.input, window, cx);
             return cx.notify();
@@ -10323,42 +10309,19 @@ impl Workspace {
         cx.notify();
     }
 
-    /// A heading of the Tasks section, the Sessions one too: a fold mark, its name and how many
-    /// it holds. A click folds it. `selected`: list mode is on it, and ↵ or space folds it.
+    /// A heading of the Tasks section, the Sessions one too. `listed`: its place among the list's rows.
     fn heading_row(
         &self,
         heading: Heading,
         count: usize,
         collapsed: bool,
-        selected: bool,
+        listed: usize,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let color = match heading {
-            Heading::NeedsYou => theme::task(Group::NeedsYou),
-            _ => theme::MUTED,
-        };
-        // Each part noted where it is drawn, for a test run (`heading_rects`).
-        let part = |at: u8| mark(&self.marks, Mark::Heading(heading, at));
-        let fold = ui::fold_mark(!collapsed).size_full().text_color(rgb(theme::MUTED));
-        div()
-            .id(("task-heading", heading as usize))
-            .px_2()
-            .pt_2()
-            .flex()
-            .items_center()
-            .gap_1p5()
-            .text_xs()
-            .text_color(rgb(color))
-            .cursor_pointer()
-            .hover(|s| s.text_color(rgb(theme::TEXT)))
-            .when(selected, |d| d.pb_0p5().rounded_md().bg(rgb(theme::SELECTED)))
-            .children(ui::focus_probe(selected))
-            .child(div().flex_none().size(px(8.)).relative().child(fold).child(part(0)))
-            .child(div().relative().child(heading.title()).child(part(1)))
-            .child(div().relative().text_color(rgb(theme::MUTED)).child(format!("· {count}")).child(part(2)))
-            .relative()
-            .child(self.controls.mark(format!("task-heading:{}", heading_name(heading))))
-            .on_click(cx.listener(move |this, _, window, cx| this.click_heading(heading, window, cx)))
+        let control = format!("task-heading:{}", heading_name(heading));
+        let name = (heading.title().to_string(), count);
+        self.group_heading(control, (!collapsed, listed), name, None, Action::ToggleGroup { heading }, cx)
+            .when(heading == Heading::NeedsYou, |d| d.text_color(rgb(theme::task(Group::NeedsYou))))
     }
 
     /// The Elsewhere group: agent sessions found for the listed repositories that are no
@@ -10369,9 +10332,8 @@ impl Workspace {
         if bar.total == 0 {
             return Vec::new();
         }
-        let selected = self.model.list == Some(listed);
         // Its count is of those in range (7 days unless the settings say otherwise).
-        let heading = self.heading_row(Heading::Sessions, bar.count, bar.collapsed, selected, cx);
+        let heading = self.heading_row(Heading::Sessions, bar.count, bar.collapsed, listed, cx);
         let total = SharedString::from(format!("{} in all", bar.total));
         let heading = heading.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(total.clone()))));
         let mut rows = vec![heading.into_any_element()];
@@ -10481,9 +10443,8 @@ impl Workspace {
             rows = self.render_projects(self.model.project_groups(now_ms()), &mut listed, cx);
         }
         for section in self.model.task_sections(now_ms()).into_iter().filter(|_| by_state) {
-            let selected = self.model.list == Some(listed);
             rows.push(
-                self.heading_row(section.heading, section.count, section.collapsed, selected, cx).into_any_element(),
+                self.heading_row(section.heading, section.count, section.collapsed, listed, cx).into_any_element(),
             );
             listed += 1;
             let mut group = Vec::new();
@@ -14027,7 +13988,6 @@ impl Render for Workspace {
                     | Mark::ToastDispatch(_)
                     | Mark::Space(_)
                     | Mark::KeysKnown
-                    | Mark::Heading(..)
                     | Mark::StatusMode
                     | Mark::StatusResting
                     | Mark::StatusPlace

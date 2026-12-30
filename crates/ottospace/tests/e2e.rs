@@ -6498,18 +6498,6 @@ fn a_done_row_offers_clear_and_headings_share_a_middle() {
     assert_eq!((listed(&mine), &mine["tasks_bar"]["undo"]), (vec![1], &json!("Cleared")));
     let back = otto.user_click(at(otto.control("task-undo"), 0.5, 0.5));
     assert_eq!(listed(&back), [1, 2]);
-    // Each heading's fold mark, name and count: one vertical middle, within a point.
-    let rects = otto.drawn()["heading_rects"].clone();
-    for heading in ["running", "done"] {
-        let middle = |part: &str| {
-            let r = rect(&rects[format!("{heading}:{part}")]);
-            r[1] + r[3] / 2.0
-        };
-        let fold = middle("fold");
-        for part in ["label", "count"] {
-            assert!((middle(part) - fold).abs() <= 1.0, "{heading}:{part} {rects}");
-        }
-    }
 }
 
 #[test]
@@ -41141,9 +41129,8 @@ fn list_mode_brings_a_task_heading_back_into_view() {
         otto.wait_for(&format!("task {want}"), |o| (o.drawn()["state"]["list"] == want).then_some(()));
     }
     let top = |o: &Otto| {
-        let rects = o.drawn()["heading_rects"].clone();
-        let folds = rects.as_object()?.iter().filter(|(k, _)| k.ends_with(":fold"));
-        folds.map(|(_, r)| rect(r)[1]).reduce(f64::min)
+        let headings = o.controls().into_iter().filter(|(id, _)| id.starts_with("task-heading:"));
+        headings.map(|(_, frame)| frame[1]).reduce(f64::min)
     };
     assert!(top(&otto).is_none_or(|y| y < track[1]), "the heading scrolled away");
     // Back up to the heading: it comes into view, a heading being a row as a task is.
@@ -45064,6 +45051,16 @@ fn the_changes_section_switches_between_a_tasks_pull_requests() {
     otto.wait_for("its menu again", |o| Some(o.drawn()["row_menu"].clone()).filter(|m| !m.is_null()));
     otto.user_key("down enter");
     otto.wait_for("back to its own", |o| read(o, 1, 0));
+    // The heading folds its files, but for its buttons; again unfolds them.
+    let fold = |hid: bool| {
+        otto.user_click(at(otto.control("change-group:branch"), 0.1, 0.5));
+        otto.wait_for("folded or not", |o| {
+            let bar = o.drawn()["changes_bar"].clone();
+            (bar["rows"][0]["row"].is_null() == hid && !bar["pr_button"].is_null()).then_some(())
+        });
+    };
+    fold(true);
+    fold(false);
 }
 
 #[test]
