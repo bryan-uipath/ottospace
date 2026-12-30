@@ -3301,6 +3301,13 @@ const MAKERS: &[Make] = &[
     |g| Action::PrsRefresh { root: g.name(DIRS) },
     |g| Action::PrsRefreshed { repo: g.repo_path(), why: g.rng.coin().then_some("gh did not answer") },
     |g| {
+        // Closed, or pushed to.
+        let at = g.rng.coin().then(|| ("7".repeat(40), "main".to_string()));
+        let (repo, numbers) = g.m.prs_watched().pop().unwrap_or_else(|| (g.repo_path(), vec![7]));
+        let heads = numbers.into_iter().map(|n| (n, at.clone())).collect();
+        Action::PrsWatched { repo, heads: g.rng.coin().then_some(heads) }
+    },
+    |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
         // The section's checkout, or another; plain paths and ones that are not.
@@ -10021,7 +10028,8 @@ impl Run {
                     "{origin:?}'s {action:?} moved the user's branch"
                 ),
                 Effect::PrsRefresh { .. } => ensure!(
-                    user && matches!(action, Action::PrsRefresh { .. }),
+                    user && matches!(action, Action::PrsRefresh { .. })
+                        || origin == Origin::System && matches!(action, Action::PrsWatched { .. }),
                     "{origin:?}'s {action:?} read pull requests again"
                 ),
                 Effect::ThreadResolve { .. } => ensure!(

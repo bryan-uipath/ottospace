@@ -109,6 +109,12 @@ never a timer, an agent or a client.
 it would fold one more of the stack away) reads the repository's open pull requests now, not at
 the next 5 minutes. One read at a time. Failed, it says why and the strip stays as it was.
 
+**Up to date** (`model/stack_watch.rs`, the shell's `prs_watch.rs`): a line under the strip always says how it stands with
+GitHub: `✓ Up to date with GitHub`, `Checking GitHub…`, or what is newer. No press is needed: every 20 seconds one small
+request (1 of GitHub's 5000 points an hour) asks where the pull requests on show are. One that moved, closed or changed base has the
+list read again, once for each answer, with no toast if that fails. Two small reads missed in a row are said; what was
+known stays on show. A small read that finds nothing new changes nothing on screen: ↻'s tip says when it was.
+
 A diff's base is then ours while it is here, before `origin/<branch>`, so it is GitHub's; the root's only until the
 user's own fetch passes it.
 

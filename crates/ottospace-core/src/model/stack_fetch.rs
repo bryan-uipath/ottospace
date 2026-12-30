@@ -166,6 +166,12 @@ impl Model {
         line.into_iter().map(here).collect()
     }
 
+    /// How many of the stack's commits at `root` are not here; none: not checked as it is now. Not stacked: 0.
+    pub(super) fn stack_missing(&self, root: &str) -> Option<usize> {
+        let Some(stack) = self.pr_stack(root) else { return Some(0) };
+        self.stacks_held.get(root).filter(|held| held.stack == stack).map(|held| held.missing.len())
+    }
+
     /// What the strip at `root` offers.
     pub fn stack_fetch(&self, root: &str) -> Option<Fetch> {
         let held = self.stacks_held.get(root).filter(|held| self.pr_stack(root).as_ref() == Some(&held.stack))?;
@@ -218,7 +224,7 @@ impl Model {
 
     /// The same, by the repository.
     pub fn repo_refreshing(&self, repo: &str) -> bool {
-        self.prs_refreshing.contains(repo)
+        self.prs_refreshing.contains_key(repo)
     }
 
     /// Why the last ↻ at `root` failed: said where it was pressed, as the toast is on the main window.
@@ -229,7 +235,8 @@ impl Model {
     /// The user pressed ↻ at `root`: one read of a repository at a time.
     pub(super) fn prs_refresh(&mut self, root: &str, effects: &mut Vec<Effect>) {
         let Some(repo) = self.pr_repo(root).map(String::from) else { return };
-        if self.prs_refreshing.insert(repo.clone()) {
+        // One already on its way is theirs now: what it comes to is told.
+        if self.prs_refreshing.insert(repo.clone(), true).is_none() {
             self.prs_unread.remove(&repo);
             effects.push(Effect::PrsRefresh { repo });
         }
@@ -237,9 +244,11 @@ impl Model {
 
     /// It ended. Failed, what was known stays on show.
     pub(super) fn prs_refreshed(&mut self, repo: &str, why: Option<&'static str>, effects: &mut Vec<Effect>) {
-        if let (true, Some(why)) = (self.prs_refreshing.remove(repo), why) {
+        if let (Some(users), Some(why)) = (self.prs_refreshing.remove(repo), why) {
             self.prs_unread.insert(repo.to_string(), why);
-            effects.push(Effect::Failed { text: format!("Checking GitHub failed: {why}") });
+            if users {
+                effects.push(Effect::Failed { text: format!("Checking GitHub failed: {why}") });
+            }
         }
     }
 

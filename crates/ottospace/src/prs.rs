@@ -145,6 +145,11 @@ impl Reader {
         self.send(Job { repo, checkouts, files, pressed: true }, now)
     }
 
+    /// GitHub said at `now` that what is known of `repo` is all there is, or that more is to be read.
+    pub fn checked(&mut self, repo: &str, now: u64) {
+        self.came.insert(repo.to_string(), now);
+    }
+
     /// When `repo`'s last good answer came.
     pub fn came(&self, repo: &str) -> Option<u64> {
         self.came.get(repo).copied()

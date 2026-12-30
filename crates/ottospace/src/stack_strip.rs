@@ -6,6 +6,7 @@ use ottospace_core::changes::{Bit, Chip, Place, fold};
 use ottospace_core::model::city::At;
 use ottospace_core::model::stack_fetch::Fetch;
 use ottospace_core::model::stack_update::Update;
+use ottospace_core::model::stack_watch::Fresh;
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::{Action, theme};
 
@@ -109,7 +110,7 @@ impl Workspace {
         let (chips, bits, apart) = self.stack_bits(root, at);
         let gone = self.model.change_pick(root).is_some_and(|pick| pick.gone);
         let others = self.model.strip_others(root).len();
-        let update = self.own_row(root, control(at, "update"), cx);
+        let update = self.own_row(root, control(at, "update"), cx).or_else(|| self.fresh_row(root));
         if chips.is_empty() && !gone && others == 0 && update.is_none() {
             return None;
         }
@@ -305,6 +306,18 @@ impl Workspace {
         (!behind.is_empty()).then(|| note(head, "Lines with no number are in no pull request"))
     }
 
+    /// Under the strip while nothing newer is known: that it is up to date, or being checked.
+    fn fresh_row(&self, root: &str) -> Option<gpui::Div> {
+        let (colour, said) = match self.model.stack_fresh(root)? {
+            Fresh::Current => (theme::DONE, "✓ Up to date with GitHub"),
+            Fresh::Checking => (theme::MUTED, "Checking GitHub…"),
+            Fresh::Unread(why) => {
+                return Some(note(div().text_color(rgb(theme::WARNING)).child("GitHub could not be checked"), why));
+            }
+        };
+        Some(note(div().text_color(rgb(colour)).child(said), ""))
+    }
+
     /// Under the strip of a checkout behind its own pull request: so it says, and Update or what is in its way under it.
     pub(crate) fn own_row(&self, root: &str, id: String, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let (number, update) = self.model.own_update(root)?;
@@ -491,6 +504,11 @@ impl Workspace {
                 Update::Parted { .. } => "parted",
             }),
             "update_button": bounds("update"),
+            "fresh": self.model.stack_fresh(root).map(|fresh| match fresh {
+                Fresh::Current => "current",
+                Fresh::Checking => "checking",
+                Fresh::Unread(_) => "unread",
+            }),
             // Whether git's words are open; null: it said none.
             "update_why": self.model.own_words(root).map(|(_, open)| open),
             "whole": self.model.whole_at(root).is_some(), "behind": self.model.prs_behind(root).len(),

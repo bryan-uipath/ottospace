@@ -331,6 +331,44 @@ pub fn parse(text: &str) -> Result<Vec<Pr>, String> {
     Ok(prs)
 }
 
+/// Pull requests as a small read has them: each open one's commit and base; none: closed, or not there.
+pub type Heads = Vec<(u32, Option<(String, String)>)>;
+
+/// The most of one repository asked for in a small read.
+pub const MOST_WATCHED: usize = 50;
+
+/// The query of `numbers`' commits and bases, for `gh api graphql`: numbers alone go in it.
+pub fn heads_query(numbers: &[u32]) -> String {
+    let one = |n: &u32| format!("p{n}:pullRequest(number:{n}){{state headRefOid baseRefName}}");
+    let all: Vec<String> = numbers.iter().map(one).collect();
+    format!("query($owner:String!,$name:String!){{repository(owner:$owner,name:$name){{{}}}}}", all.join(" "))
+}
+
+/// Its answer; none: it does not read, or lacks one.
+pub fn heads(text: &str, numbers: &[u32]) -> Option<Heads> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct One {
+        state: String,
+        head_ref_oid: String,
+        base_ref_name: String,
+    }
+    #[derive(Deserialize)]
+    struct Repository {
+        repository: std::collections::HashMap<String, One>,
+    }
+    #[derive(Deserialize)]
+    struct Said {
+        data: Repository,
+    }
+    let mut said: Said = serde_json::from_str(text).ok()?;
+    let one = |n: &u32| {
+        let pr = said.data.repository.remove(&format!("p{n}"))?;
+        Some((*n, (pr.state == "OPEN").then_some((pr.head_ref_oid, pr.base_ref_name))))
+    };
+    numbers.iter().map(one).collect()
+}
+
 /// `open` with each one's checks, review and merge, from a read of those (`checked`), by number.
 pub fn with_checks(open: &mut [Pr], checked: &[Pr]) {
     for read in checked {
@@ -939,6 +977,15 @@ mod tests {
         assert_eq!(push_slug("fix", config), (Some("me/app".into()), true));
         assert_eq!(push_slug("a.b", config), (Some("org/app".into()), true));
         assert_eq!(push_slug("other", config), (Some("org/app".into()), false));
+    }
+
+    #[test]
+    fn a_small_read_says_where_each_is() {
+        assert!(heads_query(&[7, 8]).contains("{p7:pullRequest(number:7){state headRefOid baseRefName} p8:"));
+        let one = |state| format!(r#"{{"state":"{state}","headRefOid":"a","baseRefName":"main"}}"#);
+        let said = format!(r#"{{"data":{{"repository":{{"p7":{},"p8":{}}}}}}}"#, one("OPEN"), one("MERGED"));
+        assert_eq!(heads(&said, &[7, 8]), Some(vec![(7, Some(("a".into(), "main".into()))), (8, None)]));
+        assert_eq!((heads(&said, &[7, 9]), heads("[]", &[7])), (None, None));
     }
 
     #[test]

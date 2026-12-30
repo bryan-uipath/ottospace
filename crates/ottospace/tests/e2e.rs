@@ -44515,6 +44515,7 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
     let env = [
         ("OTTOSPACE_REPOS", notes.to_str().unwrap()),
         ("OTTOSPACE_GH", gh.to_str().unwrap()),
+        ("OTTOSPACE_PRS_WATCH", "1"),
         ("OTTOSPACE_FEATURES", "side_rail"),
         ("OTTOSPACE_REDUCE_MOTION", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
@@ -44539,10 +44540,13 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
         otto.wait_for(what, |o| stack(o).filter(|stack| stack["update"] == says))
     };
     press("side-rail:code");
-    says("up to date", Value::Null);
+    let fresh = |is: &'static str| {
+        otto.wait_for(is, |o| (o.drawn()["rail_review"]["stack"]["fresh"] == is).then_some(()));
+    };
+    fresh("current");
+    // Pushed to: noticed with no press.
     std::fs::write(root.join("stage"), "own").unwrap();
-    press("side-rail:refresh");
-    says("behind", json!("offered"));
+    assert_eq!(says("behind", json!("offered"))["fresh"], Value::Null);
     // An agent's click moves nothing.
     otto.click(middle("side-rail:stack:update"), 1);
     says("still behind", json!("offered"));
@@ -44560,6 +44564,11 @@ fn update_moves_a_branch_behind_its_pull_request_forward() {
     otto.wait_for("asked", |o| (o.drawn()["rail_review"]["refreshing"] == false).then_some(()));
     press("side-rail:stack:update");
     says("updated", Value::Null);
+    fresh("current");
+    std::fs::write(root.join("gh-down"), "").unwrap();
+    fresh("unread");
+    std::fs::remove_file(root.join("gh-down")).unwrap();
+    fresh("current");
     assert!(notes.join("docs/take.md").exists() && notes.join("docs/new.md").exists());
     middle("side-rail:piece-2"); // Its third file: the diff is read again.
     // A change of the user's in the way: no button.
