@@ -2269,8 +2269,12 @@ impl Workspace {
             _ if ending => ("Stopping…", ""),
             _ if card && chat.deny => ("Why deny it?", "↵ denies with this message · esc back to the request"),
             _ if card => ("", ""),
+            // Its machine away: ↵ still queues for the turn's end, ⌘↵ waits for the link alone.
             _ if chat.transcript.live && self.model.away_worker(subject).is_some() => {
-                ("Write the next message", "goes once its machine reconnects")
+                match chat.transcript.turn.is_some() {
+                    true => ("Write the next message", "↵ queues · ⌘↵ goes once its machine reconnects"),
+                    false => ("Message", "its machine is offline"),
+                }
             }
             // No task keeps a queue: ↵ goes into the turn.
             _ if chat.transcript.turn.is_some() && subject.task().is_none() => {

@@ -1028,7 +1028,7 @@
   // The thinking line: a ticking glyph, the word under a light sweep, the time, how to stop it.
   function think(w) {
     if (w.wakes != null) return asleep(w);
-    // Waiting on a background task, no turn: a breathing ● (`breathe`), its words, its clock; nothing to stop.
+    // Waiting on a background task, or its machine away: a breathing ● (`breathe`), its words, its clock; nothing to stop.
     const d = el("div", w.waits ? "think waits" : "think");
     const g = el("span", "glyph", spun("think", w.waits || reduced()));
     if (!w.waits) g.dataset.spin = "think";
@@ -1718,14 +1718,18 @@
     });
   }
 
+  // The machine it runs on: its link's dot, its name and state.
+  function machine(m) {
+    const d = el("span", "machine " + m.link);
+    d.appendChild(el("i", "dot"));
+    d.appendChild(document.createTextNode(m.name + " · " + m.said));
+    return d;
+  }
+
   // Where it runs: the place cut to fit, the pull request after it never cut (it is a button).
   function placeLine(h) {
     const p = h.place, line = el("span", "place");
-    if (h.machine) {
-      const m = line.appendChild(el("span", "machine " + h.machine.link));
-      m.appendChild(el("i", "dot"));
-      m.appendChild(document.createTextNode(h.machine.name + " · " + h.machine.said));
-    }
+    if (h.machine) line.appendChild(machine(h.machine));
     if (!p) return line;
     const where = line.appendChild(el("span", "where"));
     where.title = p.full;
@@ -1764,6 +1768,7 @@
     const row = ctl(el("div", "compact"), "talk:head");
     row.appendChild(el("span", LED[h.state]));
     const t = row.appendChild(el("b", null, h.title)); t.title = h.tip; number(h, t);
+    if (h.machine) row.appendChild(machine(h.machine));
     const s = h.status;
     row.appendChild(icon(s.act || STATION_ICON[s.icon] || "tool", "sic" + (s.tone === "wait" ? " wait" : s.tone === "idle" ? " idle" : "")));
     if (s.time) row.appendChild(el("span", null, s.time));

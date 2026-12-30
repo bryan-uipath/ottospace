@@ -1372,7 +1372,7 @@ impl Workspace {
         let verb = turn.as_ref().map(|(since, tool, _)| {
             ottospace_core::working::line(tool.as_deref(), *since, crate::now_ms(), crate::dial::calm())
         });
-        self.model.away_worker(subject).and_then(|worker| worker.away(now)).hash(&mut hasher);
+        self.model.away_words(subject, now).hash(&mut hasher);
         ticking.then_some(now / 1000).hash(&mut hasher);
         let all = self.drawer.thumbs.values().chain(self.drawer.page_thumbs.values());
         let read = all.filter(|thumb| matches!(thumb, crate::conversation::Thumb::Ready(_)));
@@ -1451,7 +1451,7 @@ impl Workspace {
         let drilled = chat.and_then(|chat| chat.drilled()).map(|face| face.id.clone());
         let (group_open, row_open) =
             (|id: u64| look.is_some_and(|look| look.opened(id)), |id: u64| look.is_some_and(|look| look.row_open(id)));
-        let away = self.model.away_worker(subject).and_then(|worker| worker.away(crate::now_ms()));
+        let away = self.model.away_words(subject, crate::now_ms());
         let seen = chat_page::Look {
             group_open: &group_open,
             row_open: &row_open,

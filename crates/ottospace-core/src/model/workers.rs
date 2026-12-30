@@ -1188,6 +1188,12 @@ impl Model {
         self.worker_of(subject).filter(|w| w.link != Link::Up)
     }
 
+    /// What its working line says then, and since when (`Worker::away`).
+    pub fn away_words(&self, subject: &Subject, now: u64) -> Option<(String, u64)> {
+        let job = self.tasks.get(subject.task()?)?.job.as_ref();
+        self.away_worker(subject)?.away(now, !job.is_some_and(|job| job.stage.not_there()))
+    }
+
     /// Whether a task's agent ever started, or is starting (its worktree being made): it is never
     /// re-routed.
     pub(crate) fn task_started(&self, id: TaskId) -> bool {

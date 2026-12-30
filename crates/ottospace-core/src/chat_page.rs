@@ -455,7 +455,7 @@ pub struct Working {
     pub label: String,
     pub elapsed_ms: u64,
     pub tokens: Option<String>,
-    /// No turn runs: it waits on a background task (`Transcript::waiting`). Its ● breathes; nothing to stop.
+    /// It waits on a background task (`Transcript::waiting`) with no turn, or its machine is away. Its ● breathes; nothing to stop.
     pub waits: bool,
     /// No turn runs: it sleeps, and wakes itself then (ms since 1970; the page counts down).
     /// `label` is why. Its Wake now is `TalkWake`.
@@ -2239,7 +2239,7 @@ pub struct Head {
     /// The title's hover: the title whole, then the agent's facts.
     pub tip: String,
     pub place: Option<Place>,
-    /// The machine it runs on, its link's state beside it; none: this Mac.
+    /// The machine it runs on, its link's state beside it; none: this Mac, or one removed.
     pub machine: Option<Machine>,
     /// The controls row's buttons, in order: Track, Hide, Snooze, Stop, Done.
     pub controls: Vec<Control>,

@@ -242,10 +242,10 @@ body.calm * { transition: none !important; }
 .hdr .ttl > span.place { display: flex; min-width: 0; }
 .hdr .ttl > span.prompt { font: 12px var(--sans); color: var(--muted); } /* a named task's prompt, as natively */
 .hdr .ttl > span.place .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hdr .ttl > span.place .machine { flex: none; margin-right: 10px; } /* the machine it runs on: its link's dot, name and state */
-.hdr .ttl > span.place .machine .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: var(--muted); }
-.hdr .ttl > span.place .machine.up .dot { background: var(--ok); }
-.hdr .ttl > span.place .machine.soon .dot { background: var(--warn); }
+.hdr .machine, .compact .machine { min-width: 0; margin-right: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* the machine it runs on: its link's dot, name and state */
+.machine .dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; vertical-align: 1px; background: var(--muted); }
+.machine.up .dot { background: var(--ok); }
+.machine.soon .dot { background: var(--warn); }
 .hdr .ttl > span.place .pr { flex: none; margin-left: .3em; }
 /* A narrow drawer: the buttons take a second row, never cut. */
 .hdr .r3, .hdr .acts { flex-wrap: wrap; row-gap: 6px; }

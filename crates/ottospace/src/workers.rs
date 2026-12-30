@@ -735,8 +735,8 @@ impl Workspace {
                         };
                         // Back after it was offline: its tasks' conversations say so.
                         let back = self.model.workers.iter().find(|w| w.id == worker).and_then(|w| w.back(now));
-                        for job in back.iter().flat_map(|_| self.workers.jobs.of(worker)) {
-                            self.workers.jobs.note(&job, back.as_deref().unwrap_or_default());
+                        if let Some(back) = back {
+                            self.workers.jobs.note_all(worker, &back);
                         }
                         // Its jobs: an unanswered `Start` again; answers bound to its policy now.
                         self.workers.jobs.hello(worker, rev, version);

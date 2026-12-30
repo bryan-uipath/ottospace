@@ -85,11 +85,6 @@ fn failed(why: &str) -> gpui::AnyElement {
     div().px_2().pb_1().text_xs().text_color(rgb(theme::ERROR)).child(why.to_string()).into_any_element()
 }
 
-/// `online`, `busy`, `paired · connecting`, `reconnecting`, `offline · 3h`.
-pub(crate) fn state_text(worker: &Worker, now: u64) -> String {
-    worker.state_text(now)
-}
-
 /// What it is (`Windows PC · x86_64 · 8 cores`), or how long its jobs go on without this Mac. Its load is `load_line`'s.
 fn detail_line(worker: &Worker, now: u64) -> String {
     let os = format!("{} · {}", machine_kind(worker.os), worker.arch);
@@ -1061,7 +1056,7 @@ impl Workspace {
                 .child(crate::home::dot(state_colour(worker, now)))
                 .child(cut_text(worker.name.clone()).flex_1())
                 // Confirming, the state gives way so the name and both buttons fit.
-                .when(!asks, |r| r.child(row_meta(state_text(worker, now))))
+                .when(!asks, |r| r.child(row_meta(worker.state_text(now))))
                 .children(ends)
                 .children(new)
                 .tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone()))))
