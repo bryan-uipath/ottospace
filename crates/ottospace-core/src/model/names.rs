@@ -278,19 +278,14 @@ impl Model {
 
     /// A bare `#N` pull request of a task with no repository (a routine's folder): the one pull
     /// request of that number gh read in the listed repositories. Two or none: no link.
-    fn known_pr<'a>(&'a self, artifact: &crate::summary::Artifact) -> Option<String> {
+    fn known_pr(&self, artifact: &crate::summary::Artifact) -> Option<String> {
         let digits = artifact.label.strip_prefix('#')?;
         let bare = !digits.is_empty() && !digits.starts_with('0') && digits.bytes().all(|b| b.is_ascii_digit());
         if artifact.kind != crate::summary::Kind::Pr || !bare {
             return None;
         }
         let number: u32 = digits.parse().ok()?;
-        let read = |branch: &'a crate::prs::Branch| branch.prs.as_deref().unwrap_or_default();
-        // Only repositories listed now: an unlisted one's read is kept until its next.
-        let listed = |repo: &&String| self.repos.iter().any(|listed| listed.path == **repo);
-        let mut urls: Vec<&str> = (self.prs.iter())
-            .filter(|(repo, ..)| listed(&repo))
-            .flat_map(|(_, open, branches)| open.iter().chain(branches.iter().flat_map(read)))
+        let mut urls: Vec<&str> = (self.read_prs())
             .filter(|pr| pr.number == number)
             .filter_map(crate::prs::Pr::link)
             .filter(|url| url.rsplit('/').next() == Some(digits))

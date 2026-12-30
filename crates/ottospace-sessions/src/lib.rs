@@ -25,6 +25,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use ottospace_core::activity::Station;
+use ottospace_core::pr_links::{self, Link};
 use ottospace_core::runner::RunnerId;
 use ottospace_core::sessions::WaitsFor;
 
@@ -113,6 +114,9 @@ pub struct Cursor {
     /// Codex calls whose row leads somewhere (`call_rows::go`), with no output yet: only their reply
     /// says one was refused. At most `MAX_OPEN`.
     goes: BTreeSet<String>,
+    /// Calls that open a pull request (`pr_links::opens`) with no output yet, by opaque call id:
+    /// their output links it. At most `MAX_OPEN`.
+    opening: BTreeSet<String>,
     /// Edit calls carry their change (`What::ToolStart.diff`), every call its gist and a call's
     /// end its output (`gist`, `output`).
     edits: bool,
@@ -295,6 +299,10 @@ pub enum What {
     Cwd {
         cwd: PathBuf,
     },
+    /// The pull requests a command named, or opened (`Link::own`): numbers and repositories.
+    Prs {
+        links: Vec<Link>,
+    },
 }
 
 /// What one `SessionReader::read` call returned.
@@ -337,8 +345,7 @@ pub trait SessionReader: Send + Sync {
     /// Events after `after`, stopping at the first line boundary past `budget` bytes. A half-written
     /// last line is left for the next call; unknown records are skipped.
     fn read(&self, session: &SessionRef, after: Cursor, budget: u64) -> io::Result<Batch>;
-    /// Where the session `id` started in `cwd` keeps its file, when that follows from the two
-    /// alone, with no listing. `None`: it does not, or there is no such file.
+    /// Where the session `id` started in `cwd` keeps its file, of a folder that is gone too. `None`: it does not, or there is no such file.
     fn path_of(&self, _cwd: &Path, _id: &str) -> Option<PathBuf> {
         None
     }
@@ -440,6 +447,20 @@ pub fn opaque(id: &str) -> Option<String> {
 /// A call, message or thread id, made opaque. `None` if it is missing or empty.
 fn id_of(value: &serde_json::Value) -> Option<String> {
     value.as_str().and_then(opaque)
+}
+
+/// The pull requests call `id`'s `command` names; one that opens some is waited on (`Cursor::opening`).
+fn asked_prs(cursor: &mut Cursor, id: &str, command: &str) -> Option<What> {
+    if pr_links::opens(command) {
+        track(&mut cursor.opening, id.to_string());
+    }
+    Some(pr_links::named(command)).filter(|links| !links.is_empty()).map(|links| What::Prs { links })
+}
+
+/// The pull requests call `id` opened, by its `output`.
+fn opened_prs(cursor: &mut Cursor, id: &str, output: &serde_json::Value) -> Option<What> {
+    let links = cursor.opening.remove(id).then(|| pr_links::opened(&output.to_string()))?;
+    (!links.is_empty()).then_some(What::Prs { links })
 }
 
 /// Adds `id` to a bounded set of open things. True if it was not there.
