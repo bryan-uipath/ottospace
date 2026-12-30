@@ -16,14 +16,16 @@ use ottospace_core::atlas::Atlas;
 use ottospace_core::city_colours::{self, FolderColours};
 use ottospace_core::city_layers::Rest;
 use ottospace_core::factories::{Factory, Kind, Role, Station};
-use ottospace_core::factory_city::{Belt, Canvas, FLAT, Plan, Site, Step, Under};
+use ottospace_core::factory_city::{Belt, Canvas, FLAT, Plan, Site, Step};
 use ottospace_core::space::{Camera, Solid, View, WIDE};
 use ottospace_core::theme::Token;
 use ottospace_core::viewer::Lines;
 use ottospace_core::{Action, Axis, Origin, PaneId, city_kinds, lod, scene, theme};
 
 use crate::boxes_gpu::{Gpu, Instance, Look, Shown, Standing};
-use crate::city::{CLICK_SLOP, ORBIT_PER_POINT, SharedGpu, ZOOM_PER_LINE, ZOOM_PER_POINT, latest_each, synthwave};
+use crate::city::{
+    CLICK_SLOP, ORBIT_PER_POINT, SharedGpu, ZOOM_PER_LINE, ZOOM_PER_POINT, latest_each, shares, synthwave,
+};
 use crate::city_gpu::Boxes;
 use crate::look::{hex, rgb};
 use crate::{Workspace, ui};
@@ -95,19 +97,13 @@ pub struct Floors {
 
 fn painter(gpu: SharedGpu, bell: Arc<ottospace_mac::wake::Bell>) -> Painter {
     // Its repository's city as last laid out: a turn of the camera lays out none.
-    let mut town: Option<(Key, Town)> = None;
+    let mut town = None;
     let make = move |job: &Job| {
         gpu.with(|gpu| {
             let key = &job.key;
-            let same = |was: &Key| {
-                (was.code, was.glass, &was.folders, was.theme) == (key.code, key.glass, &key.folders, key.theme)
-            };
-            match &job.code {
-                Some(atlas) if !town.as_ref().is_some_and(|(was, _)| same(was)) => {
-                    town = Some((key.clone(), Town::of(atlas, key)));
-                }
-                None => town = None,
-                _ => {}
+            let of = (key.code, key.glass, key.theme, key.folders.clone());
+            if town.as_ref().is_none_or(|(was, _)| *was != of) {
+                town = job.code.as_ref().map(|atlas| (of, Town::of(atlas, key)));
             }
             let town = town.as_ref().map(|(_, town)| town);
             picture(gpu, key, town)
@@ -145,14 +141,7 @@ impl Town {
     }
 
     /// Its boxes standing on `site`, as `camera` sees them from there: how many are solid, and all.
-    fn on(
-        &self,
-        site: &Solid,
-        camera: &Camera,
-        flat: bool,
-        look: &Look,
-        height: u32,
-    ) -> Option<(usize, Vec<Instance>)> {
+    fn on(&self, site: &Solid, camera: &Camera, flat: bool, look: &Look, height: u32) -> (usize, Vec<Instance>) {
         // The city's own plan is `WIDE` by 1: as large as fits, in the site's middle.
         let (wide, deep) = (site.max[0] - site.min[0], site.max[2] - site.min[2]);
         let scale = (wide / WIDE).min(deep) * 0.94;
@@ -171,7 +160,7 @@ impl Town {
         // Boxes too small to see here stand for what is in them, as in its own pane.
         let (detail, _) = self.tree.select(&seen, height as f32, 0, None);
         (scene.shown, scene.glow) = self.tree.apply(&mut scene.blocks, &detail, 0, 0);
-        let shown = self.boxes.shown(&scene, &Look { camera: seen, labels: &[], ..*look }, height);
+        let shown = self.boxes.shown(&scene, &Look { camera: seen, ..*look }, height);
         let tall = scale * if flat { FLAT } else { 1. };
         let mut all = shown.instances;
         for one in &mut all {
@@ -183,7 +172,7 @@ impl Town {
             one[16] = foot[1] + one[16] * tall;
             one[20] *= tall;
         }
-        Some((shown.solid as usize, all))
+        (shown.solid as usize, all)
     }
 }
 
@@ -313,7 +302,7 @@ fn picture(gpu: &Gpu, key: &Key, town: Option<&Town>) -> Result<Arc<RenderImage>
             plan.code.map(|site| slab(&site, hex(Token::FactoryPad), hex(Token::FactoryBeltEdge), 0.9, 0., None)),
         );
         let mut solid = instances.len();
-        let code = plan.code.zip(town).and_then(|(site, town)| town.on(&site, &camera, key.canvas.flat, &look, height));
+        let code = plan.code.zip(town).map(|(site, town)| town.on(&site, &camera, key.canvas.flat, &look, height));
         if let Some((standing, city)) = code {
             solid += standing;
             instances.extend(city);
@@ -351,8 +340,7 @@ fn named_at(camera: &Camera, p: [f32; 3]) -> Option<gpui::Div> {
 
 /// The stations of `factory` something is wrong with: a problem starts with its station's name.
 fn broken(factory: &Factory) -> Vec<usize> {
-    let named = |id: &str| factory.problems.iter().any(|said| said.split_once(": ").is_some_and(|(of, _)| of == id));
-    (0..factory.stations.len()).filter(|i| named(&factory.stations[*i].id)).collect()
+    (0..factory.stations.len()).filter(|i| factory.wrong_at(&factory.stations[*i].id).next().is_some()).collect()
 }
 
 /// What a station does, in a word or two.
@@ -373,7 +361,7 @@ impl Workspace {
     fn floor_ask(&self, id: PaneId, size: (u32, u32)) {
         let Some(factory) = self.model.factory_shown(id).filter(|_| size.0 > 0 && size.1 > 0) else { return };
         let Some(plan) = Plan::of(factory) else { return };
-        let code = plan.code.and(factory.repo.as_deref()).and_then(|repo| self.city.plan(repo)).cloned();
+        let code = factory.repo.as_deref().and_then(|repo| self.city.plan(repo)).cloned();
         let canvas = self.model.factory_canvas(id);
         let picked = |station: &Station| canvas.picked.as_deref() == Some(&station.id);
         let settings = crate::config::live();
@@ -464,7 +452,11 @@ impl Workspace {
             let code = key.plan.code.zip(factory.repo.as_deref()).and_then(|(site, repo)| {
                 let there = named_at(camera, [site.top()[0], 0., site.min[2]])?;
                 let name = div().mt_1().text_xs().text_color(rgb(theme::MUTED));
-                Some(there.child(name.child(ottospace_core::repos::name_of(repo))).into_any_element())
+                // Only a listed repository's files are read.
+                let listed = self.model.repos.iter().any(|listed| listed.path == repo);
+                let said = ottospace_core::repos::name_of(repo);
+                let said = if listed { said } else { format!("{said}: add it in Repos to see its code") };
+                Some(there.child(name.child(said)).into_any_element())
             });
             sites.into_iter().zip(&factory.stations).flat_map(name).chain(code).collect::<Vec<_>>()
         });
@@ -579,7 +571,7 @@ impl Workspace {
             true => [top[0], top[1] + cell * 0.3, top[2]],
             false => [site.pad.min[0], 0., site.pad.max[2]],
         };
-        // Someone works here: seen over its roof, dim, as nothing runs yet.
+        // Someone works here: seen over its roof, still, as nothing runs yet.
         let icon = runner.zip(at(over)).map(|(runner, there)| {
             let icon = svg().path(runner.spec().icon).size(px(16.)).text_color(rgb(theme::TEXT));
             let disc = div().mt(px(-13.)).size(px(26.)).flex().items_center().justify_center().rounded_full();
@@ -603,8 +595,12 @@ impl Workspace {
                 rows.extend(who.runner.map(|runner| row("Runs", runner.spec().display.into())));
                 rows.extend(who.runner.map(|_| row("Model", who.model.unwrap_or_else(|| "its default".into()))));
                 told = prompt.map(|prompt| {
-                    let prompt =
-                        div().max_h(px(110.)).overflow_hidden().text_color(rgb(theme::MUTED)).child(prompt.to_string());
+                    let prompt = div()
+                        .id(ElementId::Name(format!("factory-told:{id}").into()))
+                        .max_h(px(160.))
+                        .overflow_y_scroll()
+                        .text_color(rgb(theme::MUTED))
+                        .child(prompt.to_string());
                     div().pt_1().border_t_1().border_color(rgb(theme::BORDER)).child(prompt)
                 });
             }
@@ -614,9 +610,8 @@ impl Workspace {
         rows.extend(
             station.to.iter().map(|(answer, to)| row(answer.map_or("Then", |answer| answer.name()), to.clone())),
         );
-        let own = |said: &&String| said.split_once(": ").is_some_and(|(of, _)| of == station.id);
-        let wrong = factory.problems.iter().filter(own).filter_map(|said| said.split_once(": "));
-        let wrong = wrong.map(|(_, said)| div().text_color(rgb(theme::ERROR)).child(said.to_string()));
+        let wrong = factory.wrong_at(&station.id);
+        let wrong = wrong.map(|said| div().text_color(rgb(theme::ERROR)).child(said.to_string()));
         let mark = format!("factory-lines:{id}");
         let lines = station.lines.map(|[first, last]| {
             let label = ui::Button::Secondary("Show in file".into());
@@ -624,7 +619,6 @@ impl Workspace {
             ui::button(ElementId::Name(mark.clone().into()), label, ui::State::Rest)
                 .child(self.controls.mark(mark))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.dispatch(Action::ViewerEdit { pane: Some(id) }, this.input, window, cx);
                     let open = Action::OpenFile {
                         path: path.clone(),
                         axis: Axis::Right,
@@ -649,27 +643,60 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The camera `id`'s city is seen by now, and where it is drawn.
-    fn floor_camera(&self, id: PaneId) -> Option<(Camera, Bounds<Pixels>, Plan)> {
-        let bounds = self.floors.drawn.borrow().get(&id)?.bounds;
-        let plan = Plan::of(self.model.factory_shown(id)?)?;
-        let canvas = self.model.factory_canvas(id);
-        let camera = plan.camera(&canvas, bounds.size.width / bounds.size.height)?;
-        Some((camera, bounds, if canvas.flat { plan.flat() } else { plan }))
+    /// `id`'s city as last drawn: its camera, where it is, its plan and how it was seen.
+    fn floor_camera(&self, id: PaneId) -> Option<(Camera, Bounds<Pixels>, Plan, View)> {
+        let drawn = self.floors.drawn.borrow();
+        let floor = drawn.get(&id)?;
+        let (_, key, camera) = floor.shown.as_ref()?;
+        let plan = if key.canvas.flat { key.plan.clone().flat() } else { key.plan.clone() };
+        Some((*camera, floor.bounds, plan, key.canvas.view))
     }
 
-    fn floor_step(&mut self, pane: PaneId, step: Step, window: &mut Window, cx: &mut Context<Self>) {
+    fn floor_step(&mut self, pane: PaneId, step: Step, window: &Window, cx: &mut Context<Self>) {
         self.dispatch(Action::FactoryStep { pane, step }, self.input, window, cx);
         cx.notify();
     }
 
-    /// The ground under the pointer follows it from `from` by `by`.
+    /// As over the code city: across, the ground under the pointer follows it; up and down, the picture slides.
     fn floor_pan(&self, id: PaneId, from: Point<Pixels>, by: Point<Pixels>) -> Option<Step> {
-        let (camera, b, _) = self.floor_camera(id)?;
-        let on =
-            |p: Point<Pixels>| camera.ground((p.x - b.origin.x) / b.size.width, (p.y - b.origin.y) / b.size.height);
-        let (a, b) = (on(from)?, on(from + by)?);
-        Some(Step::Pan { dx: a[0] - b[0], dz: a[1] - b[1] })
+        let (camera, b, ..) = self.floor_camera(id)?;
+        let on = |p| {
+            let [x, y] = shares(b, p);
+            camera.ground(x, y)
+        };
+        let [dx, dz] =
+            on(from).zip(on(from + point(by.x, px(0.)))).map_or([0.; 2], |(a, b)| [a[0] - b[0], a[1] - b[1]]);
+        Some(Step::Pan { dx, dz, up: -f32::from(by.y) / f32::from(b.size.height) })
+    }
+
+    /// Zoomed about what is under `at`; over the horizon, about what it looks at.
+    fn floor_zoom(&self, id: PaneId, at: Point<Pixels>, factor: f32) -> Option<Step> {
+        let (camera, b, _, view) = self.floor_camera(id)?;
+        let [x, y] = shares(b, at);
+        let [x, z] = camera.ground(x, y).unwrap_or([camera.target[0], camera.target[2]]);
+        // From what the fitted view looks at.
+        let about = [x - camera.target[0] + view.pan[0], 0., z - camera.target[2] + view.pan[1]];
+        Some(Step::Zoom { factor, about })
+    }
+
+    /// A pinch at `at` over a factory's city, `nearer` times nearer: whether it was on one.
+    pub(crate) fn floor_pinch(
+        &mut self,
+        at: Point<Pixels>,
+        nearer: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let over = |id: &PaneId| {
+            self.model.factory_shown(*id).is_some() && self.floor_camera(*id).is_some_and(|(_, b, ..)| b.contains(&at))
+        };
+        let Some(id) = self.model.drawn_panes().into_iter().find(over) else { return false };
+        if self.input == Origin::User
+            && let Some(step) = self.floor_zoom(id, at, nearer.recip())
+        {
+            self.floor_step(id, step, window, cx);
+        }
+        true
     }
 
     /// The pointer moved with a city's press held: past a click, a left drag turns it (from above: moves
@@ -699,14 +726,10 @@ impl Workspace {
         let Some(drag) = self.floors.drag.take().filter(|drag| !drag.moving && drag.button == MouseButton::Left) else {
             return;
         };
-        let Some((camera, b, plan)) = self.floor_camera(drag.pane) else { return };
-        let (x, y) = ((drag.from.x - b.origin.x) / b.size.width, (drag.from.y - b.origin.y) / b.size.height);
-        let station = match plan.under(&camera, x, y) {
-            Some(Under::Station(i)) => {
-                self.model.factory_shown(drag.pane).and_then(|f| Some(f.stations.get(i)?.id.clone()))
-            }
-            _ => None,
-        };
+        let Some((camera, b, plan, _)) = self.floor_camera(drag.pane) else { return };
+        let [x, y] = shares(b, drag.from);
+        let stations = self.model.factory_shown(drag.pane).map(|factory| &factory.stations);
+        let station = plan.under(&camera, x, y).and_then(|i| Some(stations?.get(i)?.id.clone()));
         self.floor_step(drag.pane, Step::Pick(station), window, cx);
     }
 
@@ -715,14 +738,7 @@ impl Workspace {
         if self.input != Origin::User {
             return;
         }
-        let zoom = |factor: f32| {
-            let (camera, b, _) = self.floor_camera(id)?;
-            let (x, y) = ((e.position.x - b.origin.x) / b.size.width, (e.position.y - b.origin.y) / b.size.height);
-            let [x, z] = camera.ground(x, y)?;
-            // From what the fitted view looks at.
-            let pan = self.model.factory_canvas(id).view.pan;
-            Some(Step::Zoom { factor, about: [x - camera.target[0] + pan[0], 0., z - camera.target[2] + pan[1]] })
-        };
+        let zoom = |factor: f32| self.floor_zoom(id, e.position, factor);
         let step = match e.delta {
             ScrollDelta::Lines(d) => zoom(ZOOM_PER_LINE.powf(-d.y)),
             ScrollDelta::Pixels(d) if e.modifiers.alt => {
@@ -745,7 +761,7 @@ impl Workspace {
         factory: &Factory,
         text: &[String],
     ) -> Vec<(&'static str, Bounds<Pixels>, String)> {
-        let Some((camera, b, plan)) = self.floor_camera(id) else { return Vec::new() };
+        let Some((camera, b, plan, _)) = self.floor_camera(id) else { return Vec::new() };
         let part = |solids: &[Solid], said: String| {
             let all = solids
                 .iter()
@@ -760,11 +776,14 @@ impl Workspace {
                 None => format!("{}, station {}", factory.file, station.id),
             }
         };
+        // A stretch at a time: round a bend there is ground, not belt.
         let belts = plan.belts.iter().filter_map(|belt| {
             let from = factory.stations.get(belt.from)?;
             let to = belt.to.map_or(Some("the repository"), |to| Some(&factory.stations.get(to)?.id))?;
-            part(&belt.laid, format!("The way from {} to {to}, {}", from.id, lines(from)))
+            let said = format!("The way from {} to {to}, {}", from.id, lines(from));
+            Some(belt.laid.iter().filter_map(move |laid| part(std::slice::from_ref(laid), said.clone())))
         });
+        let belts = belts.flatten();
         let stations = plan.sites.iter().zip(&factory.stations);
         let stations = stations.filter_map(|(site, station)| part(&[site.pad, site.body], lines(station)));
         std::iter::once(("AXList", b, String::new())).chain(belts).chain(stations).collect()
@@ -810,13 +829,8 @@ fn card(id: String) -> gpui::Stateful<gpui::Div> {
 
 /// What is wrong with a factory, while no station's own card is open.
 fn wrong(factory: &Factory) -> AnyElement {
-    let count = factory.problems.len() + factory.more;
     card("factory-wrong".into())
-        .child(div().text_color(rgb(theme::ERROR)).child(if count == 1 {
-            "1 problem".into()
-        } else {
-            format!("{count} problems")
-        }))
+        .child(div().text_color(rgb(theme::ERROR)).child(crate::factories::said(factory)))
         .children(factory.problems.iter().map(|said| div().child(said.clone())))
         .children((factory.more > 0).then(|| div().child(format!("and {} more", factory.more))))
         .into_any_element()

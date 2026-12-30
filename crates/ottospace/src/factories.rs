@@ -100,7 +100,7 @@ impl Render for Card {
 }
 
 /// A row's fact: `5 stations`, or `2 problems`.
-fn said(factory: &Factory) -> String {
+pub(crate) fn said(factory: &Factory) -> String {
     let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
     match factory.problems.len() {
         0 => count(factory.stations.len(), "station"),

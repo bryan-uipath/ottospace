@@ -48,7 +48,10 @@ impl Model {
     /// True if viewer `pane` draws its Preview: a markdown file's source. None while a comment is typed
     /// there, or a program waits for the file.
     pub fn viewer_preview_shown(&self, pane: PaneId) -> bool {
-        let markdown = |path: &str| viewer::shows(path) == Shows::Markdown || self.factory_at(pane).is_some();
+        let markdown = |path: &str| {
+            viewer::shows(path) == Shows::Markdown
+                || self.factory_at(pane).is_some() && !self.viewer_unsaved(pane) && self.program_edit(pane).is_none()
+        };
         self.viewer_editable(pane)
             && matches!(self.pane(pane).map(|p| &p.kind), Some(Kind::File { path }) if markdown(path))
             && self.viewer(pane).is_some_and(super::caret::typed_in_place)
@@ -65,9 +68,35 @@ impl Model {
         })
     }
 
-    /// How pane `pane` shows its factory's city, as the user left it.
+    /// How pane `pane` shows its factory's city, as the user left it: another file there starts anew.
     pub fn factory_canvas(&self, pane: PaneId) -> crate::factory_city::Canvas {
-        self.factories.canvases.get(&pane).cloned().unwrap_or_default()
+        let own = |canvas: &&crate::factory_city::Canvas| self.factory_at(pane).is_some_and(|f| f.file == canvas.file);
+        self.factories.canvases.get(&pane).filter(own).cloned().unwrap_or_default()
+    }
+
+    fn factory_canvas_mut(&mut self, pane: PaneId) -> Option<&mut crate::factory_city::Canvas> {
+        let file = self.factory_at(pane)?.file.clone();
+        let canvas = crate::factory_city::Canvas { file, ..self.factory_canvas(pane) };
+        self.factories.canvases.insert(pane, canvas);
+        self.factories.canvases.get_mut(&pane)
+    }
+
+    /// The factories were read: a file the user reads at a line or types into stays its text.
+    pub(super) fn factories_read(&mut self) {
+        let typed = |id: PaneId| self.viewer_buffer(id).is_some_and(|buffer| buffer.version() > 0);
+        let at_text = |(id, view): (&PaneId, &Viewer)| {
+            let new = self.factory_at(*id).is_some_and(|f| self.factory_canvas(*id).file != f.file);
+            (new && (view.marked.is_some() || typed(*id))).then_some(*id)
+        };
+        for id in self.viewers.iter().filter_map(at_text).collect::<Vec<_>>() {
+            self.factory_text(id);
+        }
+    }
+
+    fn factory_text(&mut self, pane: PaneId) {
+        if let Some(canvas) = self.factory_canvas_mut(pane) {
+            canvas.text = true;
+        }
     }
 
     /// The repositories of the factories whose cities are drawn: their own cities stand in them.
@@ -81,23 +110,26 @@ impl Model {
         (self.agent(name), crate::agents::instructions(name, &self.models, &self.saved_agents))
     }
 
-    /// `factory_at`, while its city shows: not once turned to its text, nor opened at a line of it.
+    /// `factory_at`, while its city shows: not turned to its text, opened at a line of it, or typed into.
     pub fn factory_shown(&self, pane: PaneId) -> Option<&crate::factories::Factory> {
-        let text = self.factories.canvases.get(&pane).map(|canvas| canvas.text);
-        let lines = text.unwrap_or_else(|| self.viewer(pane).is_some_and(|view| view.marked.is_some()));
-        // One with nothing to draw is its text, with its problems beside.
-        self.factory_at(pane).filter(|_| !lines && !self.viewer_unsaved(pane))
+        let factory = self.factory_at(pane)?;
+        let canvas = self.factory_canvas(pane);
+        let text = canvas.text || canvas.file.is_empty() && self.viewer(pane).is_some_and(|view| view.marked.is_some());
+        // A program waiting for its file edited (`$EDITOR`) has the text.
+        let edited = self.viewer_unsaved(pane) || self.program_edit(pane).is_some();
+        (!text && !edited).then_some(factory)
     }
 
-    /// Its city to its text, or back.
-    fn factory_turn(&mut self, pane: PaneId) {
-        let text = self.factory_shown(pane).is_some();
-        self.factories.canvases.entry(pane).or_default().text = text;
-    }
-
-    pub(super) fn factory_step(&mut self, pane: PaneId, step: crate::factory_city::Step) {
-        if self.factory_shown(pane).is_some() {
-            self.factories.canvases.entry(pane).or_default().step(step);
+    pub(super) fn factory_step(&mut self, pane: PaneId, step: crate::factory_city::Step, effects: &mut Vec<Effect>) {
+        if self.factory_shown(pane).is_none() {
+            return;
+        }
+        if let Some(canvas) = self.factory_canvas_mut(pane) {
+            canvas.step(step);
+        }
+        // The user's press there gives it the keyboard, on a name or a button too.
+        if self.by_user {
+            self.focus(pane, effects);
         }
     }
 
@@ -116,12 +148,17 @@ impl Model {
         (matches!(self.pane(id)?.kind, Kind::File { .. }) && self.factory_shown(id).is_none()).then_some(id)
     }
 
+    /// Whether the focused factory's city takes `key`.
+    pub fn city_takes(&self, key: &str) -> bool {
+        self.keyboard_city(key).is_some()
+    }
+
     /// The focused factory's city, while ottospace has the keyboard: ⌃G is its text, Esc closes its card.
     fn keyboard_city(&self, key: &str) -> Option<PaneId> {
         let id =
             self.focused.filter(|_| self.mode() == Mode::Normal && !self.keys && self.keyboard_viewer().is_none())?;
         self.factory_shown(id)?;
-        let card = self.factories.canvases.get(&id).is_some_and(|canvas| canvas.picked.is_some());
+        let card = self.factory_canvas(id).picked.is_some();
         (key == "ctrl-g" || key == "escape" && card).then_some(id)
     }
 
@@ -238,6 +275,7 @@ impl Model {
         if !drawn {
             effects.push(Effect::ViewerScroll { pane: id, top: view.top });
         }
+        self.factory_text(id);
     }
 
     /// `OpenFile`: the file in the viewer `from` opened before (`reuse`), else in a new one beside
@@ -586,7 +624,7 @@ impl Model {
     pub(super) fn viewer_key(&mut self, key: &str, effects: &mut Vec<Effect>) {
         if let Some(id) = self.keyboard_city(key) {
             return match key {
-                "escape" => self.factory_step(id, crate::factory_city::Step::Pick(None)),
+                "escape" => self.factory_step(id, crate::factory_city::Step::Pick(None), effects),
                 _ => self.viewer_edit(Some(id), effects),
             };
         }
@@ -1396,7 +1434,14 @@ impl Model {
     pub(super) fn viewer_edit(&mut self, pane: Option<PaneId>, effects: &mut Vec<Effect>) {
         let Some(id) = pane.or(self.focused) else { return };
         if self.by_user && self.factory_at(id).is_some() {
-            self.factory_turn(id);
+            // Text not saved stays on show: the city is of the file.
+            if self.factory_shown(id).is_some() {
+                self.factory_text(id);
+            } else if self.viewer_preview_shown(id)
+                && let Some(canvas) = self.factory_canvas_mut(id)
+            {
+                canvas.text = false;
+            }
             return self.focus(id, effects);
         }
         if self.by_user && self.viewer_preview_shown(id) {
@@ -1765,6 +1810,29 @@ mod tests {
         assert_eq!(m.keyboard_viewer(), Some(id));
         keys(&mut m, &["ctrl-g"]);
         assert!(m.factory_shown(id).is_some(), "and back");
+        // At a line of it: its text, after Esc too; and another file in its pane starts as its city.
+        let at = |path: &str, at| Action::OpenFile {
+            path: path.into(),
+            axis: Axis::Right,
+            beside: Some(id),
+            reuse: false,
+            at,
+            owner: None,
+            tab: false,
+        };
+        m.update(Action::FactoryStep { pane: id, step: Step::Flat(true) });
+        m.update(at(FILE, Some(Lines { first: 5, last: 6 })));
+        assert!(m.factory_shown(id).is_none());
+        keys(&mut m, &["escape"]);
+        assert!(m.factory_shown(id).is_none(), "not turned under the reader");
+        let mut other = m.factories.listed.clone();
+        other[0].file = "/w/factories/b.yml".into();
+        let listed = m.factories.listed.clone();
+        m.panes.iter_mut().filter(|p| p.id == id).for_each(|p| p.kind = Kind::File { path: other[0].file.clone() });
+        m.update(Action::SetFactories { on: true, listed: other }.sent_by(Origin::System));
+        assert!(m.factory_shown(id).is_some() && !m.factory_canvas(id).flat);
+        m.panes.iter_mut().filter(|p| p.id == id).for_each(|p| p.kind = Kind::File { path: FILE.into() });
+        m.update(Action::SetFactories { on: true, listed }.sent_by(Origin::System));
         let mut many = m.factories.listed.clone();
         many[0].stations = vec![many[0].stations[0].clone(); crate::factories::MAX_STATIONS + 1];
         m.update(Action::SetFactories { on: true, listed: many }.sent_by(Origin::System));

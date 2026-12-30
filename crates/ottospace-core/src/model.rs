@@ -14149,6 +14149,7 @@ impl Model {
                 let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.factories.set(on, listed);
+                self.factories_read();
                 self.list_back(kept);
                 if was_empty && self.list.is_some() {
                     self.list = Some(self.first_row());
@@ -14157,7 +14158,7 @@ impl Model {
                     self.section_gone(Section::Factories);
                 }
             }
-            Action::FactoryStep { pane, step } => self.factory_step(pane, step),
+            Action::FactoryStep { pane, step } => self.factory_step(pane, step, effects),
             Action::SetApplets { on, listed } => {
                 // A read may reorder rows: list mode stays on its app; a first one, past its heading.
                 let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();

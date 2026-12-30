@@ -3325,6 +3325,7 @@ impl Workspace {
     /// The button went up: the drag ends where it is. A left click that never moved on a
     /// building asks for its diff (`review`: the core opens it if the file is in the change).
     pub(crate) fn city_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.floor_release(window, cx);
         match self.city_drag.take() {
             Some(drag) if drag.moving => self.city_step(drag.at, CameraStep::Let, window, cx),
             Some(drag) if drag.button == MouseButton::Left => {
@@ -3469,6 +3470,9 @@ impl Workspace {
     /// A pinch at `position`, `nearer` times nearer (the native hook's: GPUI has none), over the
     /// city of this window it is on, not over its hints. The user's alone.
     pub(crate) fn city_pinch(&mut self, position: Point<Pixels>, nearer: f32, window: &Window, cx: &mut Context<Self>) {
+        if self.floor_pinch(position, nearer, window, cx) {
+            return;
+        }
         let id = window.window_handle().window_id();
         let found = {
             let drawn = self.city_drawn.borrow();
@@ -4177,7 +4181,7 @@ fn ground(camera: &Camera, b: Bounds<Pixels>, p: Point<Pixels>) -> Option<[f32; 
 }
 
 /// `p` as shares of `b`, from its top left.
-fn shares(b: Bounds<Pixels>, p: Point<Pixels>) -> [f32; 2] {
+pub(crate) fn shares(b: Bounds<Pixels>, p: Point<Pixels>) -> [f32; 2] {
     let share = |v: Pixels, from: Pixels, size: Pixels| f32::from(v - from) / f32::from(size);
     [share(p.x, b.left(), b.size.width), share(p.y, b.top(), b.size.height)]
 }

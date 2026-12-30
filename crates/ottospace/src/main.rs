@@ -2123,6 +2123,7 @@ impl Workspace {
                     }
                     // Each step: a read or picture made wakes the loop, and shows at once.
                     this.read_city(cx);
+                    this.take_floors(cx);
                     this.city_card_glide(window, cx);
                     this.city_stop_go(window, cx);
                     this.read_status_usage(cx);
@@ -8141,7 +8142,9 @@ impl Workspace {
         }
         let elsewhere =
             !ask_panel::test_run() && self.model.keyboard_viewer() == Some(ottospace_core::model::rail_review::RAIL);
-        if self.model.keyboard_viewer().is_some() && !elsewhere && self.viewer_key(event, window, cx) {
+        let keyed = self.model.keyboard_viewer().is_some()
+            || viewer::key_name(event).is_some_and(|key| self.model.city_takes(&key));
+        if keyed && !elsewhere && self.viewer_key(event, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -13358,7 +13361,6 @@ impl Workspace {
                     this.annotate_release(e.position, window, cx);
                     this.bug_release(e.position, window, cx);
                     this.city_release(window, cx);
-                    this.floor_release(window, cx);
                 }),
             )
             .on_mouse_up(
@@ -13373,27 +13375,14 @@ impl Workspace {
                     this.terminal_release(Button::Middle, Some(e.position), e.modifiers)
                 }),
             )
-            .on_mouse_up(
-                MouseButton::Middle,
-                cx.listener(|this, _, window, cx| {
-                    this.city_release(window, cx);
-                    this.floor_release(window, cx);
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Middle,
-                cx.listener(|this, _, window, cx| {
-                    this.city_release(window, cx);
-                    this.floor_release(window, cx);
-                }),
-            )
+            .on_mouse_up(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _, window, cx| this.city_release(window, cx)))
             // Released outside the window: a reorder is put back too, and a program hears its release.
             .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, e: &gpui::MouseUpEvent, window, cx| {
                     this.terminal_release(Button::Left, None, e.modifiers);
                     this.city_release(window, cx);
-                    this.floor_release(window, cx);
                     this.reorder_cancel(window, cx)
                 }),
             )

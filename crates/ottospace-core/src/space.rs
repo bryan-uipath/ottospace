@@ -277,14 +277,14 @@ impl Fit {
     }
 
     /// The fitted view from straight above of what `all` bounds, in a picture `aspect` wide to 1 tall.
-    pub(crate) fn above(all: Solid, aspect: f32, lower: f32) -> Option<Fit> {
+    pub(crate) fn above(all: Solid, aspect: f32) -> Option<Fit> {
         if aspect.is_nan() || aspect <= 0. {
             return None;
         }
         let (lo, hi) = (all.min, all.max);
         let half = ((hi[2] - lo[2]) / 2.).max((hi[0] - lo[0]) / 2. / aspect);
         let distance = hi[1] + half / (1. - 2. * MARGIN) / (FOV.to_radians() / 2.).tan();
-        Some(Fit { distance, target: [(lo[0] + hi[0]) / 2., 0., (lo[2] + hi[2]) / 2.], lower })
+        Some(Fit { distance, target: [(lo[0] + hi[0]) / 2., 0., (lo[2] + hi[2]) / 2.], lower: 0. })
     }
 
     /// `self` at the least distance from which every one of `corners` is inside its margins, at each of

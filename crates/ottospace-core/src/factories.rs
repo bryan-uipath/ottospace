@@ -7,7 +7,10 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::factory_city::Canvases;
+use std::collections::BTreeMap;
+
+use crate::PaneId;
+use crate::factory_city::Canvas;
 use crate::runner::RunnerId;
 use crate::skills::clean;
 
@@ -180,6 +183,12 @@ impl Factory {
         self.repo.as_deref().filter(|_| self.own)
     }
 
+    /// What is wrong with station `id`: a problem starts with its station, or each of a loop's.
+    pub fn wrong_at<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {
+        let own = move |said: &'a String| said.split_once(": ").filter(|(of, _)| of.split(", ").any(|of| of == id));
+        self.problems.iter().filter_map(own).map(|(_, said)| said)
+    }
+
     fn station(&self, id: &str) -> Option<&Station> {
         self.stations.iter().find(|station| station.id == id)
     }
@@ -332,7 +341,7 @@ pub struct Factories {
     /// Each repository's own, then the user's; by name.
     pub listed: Vec<Factory>,
     /// How each pane shows its factory's file, once the user moved or turned it.
-    pub canvases: Canvases,
+    pub canvases: BTreeMap<PaneId, Canvas>,
 }
 
 impl Factories {
@@ -522,6 +531,10 @@ mod tests {
             ["fix, review: a loop with no rounds never ends"],
             "not the stations before it"
         );
+        let problems = vec!["fix, review: a loop".into(), "fix: no agent".into(), "name: missing".into()];
+        let f = Factory { problems, ..Factory::default() };
+        assert_eq!(f.wrong_at("fix").collect::<Vec<_>>(), ["a loop", "no agent"]);
+        assert_eq!(f.wrong_at("review").count(), 1);
         assert_eq!(wrong(|f| f.stations[1].to[0].1 = "backlog".into())[0], "fix: nothing leads to it");
         let own = wrong(|f| f.stations[1].to.push((None, "backlog".into())));
         assert_eq!(own, ["backlog: a loop with no rounds never ends"], "itself");

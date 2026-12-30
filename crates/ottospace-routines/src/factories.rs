@@ -252,7 +252,8 @@ fn lines_of(text: &str, id: &str) -> Option<[u32; 2]> {
     let within = lines[head + 1..].iter().take_while(|line| !said(line) || deep(line) > 0).count();
     let within = &lines[head + 1..head + 1 + within];
     let step = within.iter().find(|line| said(line)).map(|line| deep(line))?;
-    let key = |line: &str| line.trim_start().split_once(':').is_some_and(|(key, _)| key == id);
+    let key =
+        |line: &str| line.trim_start().split_once(':').is_some_and(|(key, _)| key.trim_matches(['"', '\'']) == id);
     let first = within.iter().position(|line| said(line) && deep(line) == step && key(line))?;
     let after = within[first + 1..].iter().take_while(|line| !said(line) || deep(line) > step);
     // Not the blank lines or comments before the next.
@@ -356,6 +357,7 @@ stations:
         // A comment before the next is not this one's.
         let said = APP.replace("  backlog:\n    queue", "\n  # where it waits\n  backlog:\n    queue");
         assert_eq!(lines(&said)[..2], [of(9, 12), of(15, 18)]);
+        assert_eq!(lines(&APP.replace("  fix:\n", "  \"fix\":\n"))[2], of(17, 23));
         assert_eq!(lines_of("stations: { a: { queue: priority } }", "a"), None);
     }
 
