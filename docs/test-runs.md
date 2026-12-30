@@ -57,6 +57,8 @@ long. The rules every test follows are in [AGENTS.md](../AGENTS.md), "Tests". On
   test run: a machine's name is the user's data. No provider's name or commands are in the code: they are settings.
 - `OTTOSPACE_HEADS_HOLD` (a file's path) is a slow disk under the Repos section's read of the `HEAD` logs:
   a read ends only once that file is gone. Read only under `OTTOSPACE_E2E`.
+- `OTTOSPACE_BUN` (a program, by its full path) stands for the user's `bun`, which runs their `config.ts`. A test run that
+  names none has none, and never runs the user's.
 - `OTTOSPACE_GH` (a program) stands for `gh` in a test run: a stand-in script with fixture JSON. A test run
   that names none runs no gh, and never the user's. The state's `counts.pr_opens` (test runs only) counts
   the pull requests the user's click opened; a test run opens none. `counts.link_opens` (test runs only) counts the
