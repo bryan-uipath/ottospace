@@ -618,6 +618,7 @@ impl Model {
         let (splices, steps) = (doc.buffer.take_splices(), [doc.step, doc.buffer.top()]);
         self.comments_moved(file, &splices);
         self.additions_moved(file, &splices);
+        self.stops_moved(file, &splices);
         let Some(doc) = self.buffers.get(file) else { return };
         let buffer = &doc.buffer;
         for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_deref() == Some(file)) {

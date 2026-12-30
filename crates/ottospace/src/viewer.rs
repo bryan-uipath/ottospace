@@ -1409,10 +1409,10 @@ fn wrap_key(event: &KeyDownEvent, types: bool) -> Option<String> {
     (name == "alt-z" && !letter && !event.is_held).then_some(name)
 }
 
-/// ⌘Y, F12, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
+/// ⌘Y, F12, ⇧⇥ in a snippet, and ⌥Esc for ⌃Space, where macOS keeps that for its input sources.
 fn language_key(event: &KeyDownEvent) -> Option<String> {
     let name = with_mods(&event.keystroke);
-    (matches!(name.as_str(), "cmd-y" | "f12" | "alt-escape") && !event.is_held).then_some(name)
+    (matches!(name.as_str(), "cmd-y" | "f12" | "alt-escape" | "shift-tab") && !event.is_held).then_some(name)
 }
 
 /// A character ⌥ types (`ä`, `€`), for vim's search: `None` with ⌘ or ⌃, or when it types none.
@@ -2628,6 +2628,16 @@ impl Workspace {
                                 let mut lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
                                 let uses = this.model.language_uses(id, at, Some(at as u32));
                                 lit.uses = uses_on(uses, from_line, row.len());
+                                let stops = this.model.language_stops(id, at).into_iter();
+                                let on = |at: std::ops::Range<usize>| {
+                                    // At the end of a row that goes on, it is the next one's.
+                                    let shows =
+                                        at.end >= from_line && at.start <= from_line + row.len() - usize::from(goes_on);
+                                    shows.then(|| {
+                                        at.start.saturating_sub(from_line)..(at.end - from_line).min(row.len())
+                                    })
+                                };
+                                lit.stops = stops.filter_map(on).collect();
                                 (lit, Rc::<str>::from(line.as_str()))
                             });
                             // The other cursors on it.
@@ -3810,6 +3820,8 @@ struct Lit {
     visual: Option<Visual>,
     /// The uses on it of the word the caret rests on (`language`).
     uses: Vec<std::ops::Range<usize>>,
+    /// A snippet's stops on it: one with nothing in it yet is a bar.
+    stops: Vec<std::ops::Range<usize>>,
 }
 
 impl Lit {
@@ -3860,6 +3872,7 @@ fn lit_row(
             Visual { selected, broken, lines: *lines }
         }),
         uses: Vec::new(),
+        stops: Vec::new(),
     }
 }
 
@@ -3948,6 +3961,14 @@ fn lit_canvas(
             let used = Bounds::from_corners(point(from, row.top() + px(1.)), point(to, row.bottom() - px(1.)));
             let colour = gpui::Hsla::from(rgb(theme::TEXT)).opacity(0.14);
             window.paint_quad(gpui::fill(used, colour).corner_radii(px(2.)));
+        }
+        for (from, to) in lit.stops.iter().filter_map(|at| x(at.start).zip(x(at.end))) {
+            let stop = Bounds::from_corners(
+                point(from, row.top() + px(1.)),
+                point(to.max(from + px(2.)), row.bottom() - px(1.)),
+            );
+            let colour = gpui::Hsla::from(rgb(theme::TEXT)).opacity(if from == to { 0.4 } else { 0.2 });
+            window.paint_quad(gpui::fill(stop, colour).corner_radii(px(1.)));
         }
         // Visual mode's selection (`editor.vim`): still while the caret glides.
         if let Some(visual) = &lit.visual {

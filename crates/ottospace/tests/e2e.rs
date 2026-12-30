@@ -34506,9 +34506,13 @@ fn a_word_is_finished_from_the_language_servers_list() {
     });
     std::fs::write(home.join("settings.json"), settings.to_string()).unwrap();
     let file = repo.join("sail.ts");
-    std::fs::write(&file, "\nconst tide = 1;\nconst timid = 2;\nfunction sail() {}\n").unwrap();
+    std::fs::write(
+        &file,
+        "\nconst tide = 1;\nconst timid = 2;\nfunction sail() {}\ntype Flag = \"a\" | \"b\" | \"c\";\nswitch (0) {}\n",
+    )
+    .unwrap();
     let env = [("OTTOSPACE_HOME", home.to_str().unwrap()), ("OTTOSPACE_FEATURES", "language")];
-    let (otto, _) = editor_viewer_with("completion", &file, 4, &env);
+    let (otto, _) = editor_viewer_with("completion", &file, 6, &env);
     let offers = |o: &Otto, want: &[&str]| {
         let drawn = o.drawn();
         let language = &drawn["language"];
@@ -34555,6 +34559,17 @@ fn a_word_is_finished_from_the_language_servers_list() {
     otto.wait_for("both saved", |_| std::fs::read_to_string(&file).unwrap().starts_with(&typed).then_some(()));
     otto.user_key("cmd-z");
     assert_eq!(cursor(), "timid sail tide.tide\nha".len() as u64);
+    // A snippet: ⇥ and ⇧⇥ go between its places, in the line's indent.
+    otto.user_key("backspace backspace space space c a");
+    otto.wait_for("the cases", |o| offers(o, &["case \"a\": ..."]));
+    let stops = |keys: &str| otto.user_key(keys)["language"]["stops"].clone();
+    assert_eq!(stops("tab"), json!([[1, 11, 11], [2, 11, 11], [3, 11, 11]]));
+    let first = cursor();
+    assert_eq!(stops("x"), json!([[1, 11, 12], [2, 11, 11], [3, 11, 11]]));
+    stops("tab");
+    assert_eq!(cursor(), first + "x\n  case \"b\":".len() as u64);
+    stops("shift-tab y");
+    assert_eq!((stops("tab tab"), cursor()), (json!([]), first + "y\n  case \"b\":\n  case \"c\":".len() as u64));
 }
 
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with

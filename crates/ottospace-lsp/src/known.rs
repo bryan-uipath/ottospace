@@ -12,12 +12,18 @@ pub struct Known {
     /// A file's extension and the protocol's name for its language.
     languages: &'static [(&'static str, &'static str)],
     options: fn() -> Value,
+    settings: fn() -> Value,
 }
 
 impl Known {
     /// Its own settings, sent as it starts.
     pub fn options(&self) -> Value {
         (self.options)()
+    }
+
+    /// Its user's settings by section, for it to ask for (`workspace/configuration`).
+    pub fn settings(&self) -> Value {
+        (self.settings)()
     }
 
     /// The protocol's name for `file`'s language; none for one it does not read.
@@ -42,6 +48,16 @@ pub const TYPESCRIPT: Known = Known {
         ("jsx", "javascriptreact"),
     ],
     options: || Value::Null,
+    // The snippets VS Code shows with nothing set: a method with its body, a JSX attribute with its quotes.
+    settings: || {
+        json!({ "js/ts": {
+            "suggest": {
+                "classMemberSnippets": { "enabled": true },
+                "objectLiteralMethodSnippets": { "enabled": true },
+            },
+            "preferences": { "jsxAttributeCompletionStyle": "auto" },
+        } })
+    },
 };
 
 /// Build scripts and proc macros off, nothing indexed ahead: a third of the memory (the plan's A0).
@@ -59,6 +75,7 @@ pub const RUST: Known = Known {
             "procMacro": { "enable": false },
         })
     },
+    settings: || Value::Null,
 };
 
 #[cfg(test)]

@@ -7682,6 +7682,7 @@ pub mod stack_watch;
 pub mod stacks;
 pub mod start_picks;
 mod start_there;
+mod stops;
 mod tab_name;
 pub mod talk_panes;
 mod task_name;
