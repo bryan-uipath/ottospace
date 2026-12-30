@@ -36,7 +36,7 @@ impl Model {
 
     /// The box's line is a task's, not a routine's, an agent's or an app's.
     pub(super) fn box_tasks(&self) -> bool {
-        !self.compose_routine && self.compose_agent.is_none() && self.compose_applet.is_none()
+        !self.compose_routine && self.compose_agent.is_none() && !self.compose_applet
     }
 
     fn box_may_call(&self) -> bool {

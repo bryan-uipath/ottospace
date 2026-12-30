@@ -6775,8 +6775,7 @@ impl Workspace {
             // The box's line is a new routine's (the Routines section's +).
             "compose_routine": self.model.compose_routine,
             "compose_agent": self.model.compose_agent,
-            // Whether, never the name typed.
-            "compose_applet": self.model.compose_applet.is_some(),
+            "compose_applet": self.model.compose_applet,
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
             "quick_pills": self.model.quick_pills().map(|pills| pills.iter().map(|pill| pill.kind()).collect::<Vec<_>>()),
@@ -12587,7 +12586,7 @@ impl Workspace {
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
-                Some(MarkInput::Applet { .. }) => ("", "↵ name it · esc cancels"),
+                Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")

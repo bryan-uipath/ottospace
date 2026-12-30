@@ -185,7 +185,7 @@ impl Workspace {
             crop: if let Attached::Snapshot(n) = attached { self.snapshot_crop(n) } else { None },
         });
         // A new app is made in no workspace, and no picture goes to it.
-        let applet = m.compose_applet.is_some();
+        let applet = m.compose_applet;
         let goes = m.compose_space().filter(|_| m.compose_elsewhere() && !applet).map(|of| {
             let name = read.compose_joined().map_or_else(|| "a new workspace".into(), |_| m.space_title(&of));
             (format!("This task goes to {name}"), format!("Switch to {}", m.space_title(m.space())))
@@ -205,18 +205,13 @@ impl Workspace {
             comments: images.iter().filter(|image| image.is_comment()).map(|image| image.id().to_string()).collect(),
             mic: self.dictate_mic_state(Spot::Compose),
             comment: !applet,
-            start: Some(
-                if applet {
-                    "Create app ↵"
-                } else if quick {
-                    "File ↵"
-                } else if waits.is_some() {
-                    "Wait in line ↵"
-                } else {
-                    crate::new_task::start_label(when.as_deref(), call.is_some())
-                }
-                .into(),
-            ),
+            start: Some(if quick {
+                "File ↵".to_string()
+            } else if waits.is_some() {
+                "Wait in line ↵".to_string()
+            } else {
+                crate::new_task::start_label(when.as_deref(), call.is_some(), m.box_does())
+            }),
             task: Some(TaskBox {
                 idle: false,
                 native_height: native.then(|| self.drawer.task_field_height.get().max(LINE)),
@@ -500,7 +495,7 @@ impl Workspace {
             Some(at(anchor).child(self.picker_list(&menu, right(anchor), cx)))
         });
         let named = rect("picker:=").or_else(|| rect(&format!("picker:{MORE_MENU}"))).or(field);
-        let named = named.and_then(|r| Some(at(r).child(self.render_app_name(right(r), cx)?)));
+        let named = named.and_then(|r| Some(at(r).child(self.render_box_name(right(r), cx)?)));
         // Dictation's ring round the field, and its strip over the row under it.
         // The field's border: its text, out by the padding its bottom row says, and that row.
         let edge = rect("compose-edge");

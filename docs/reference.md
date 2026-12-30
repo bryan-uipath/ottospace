@@ -2117,7 +2117,7 @@ then does nothing (a toast says so). A preference is a normal setting.
   then the undone tasks it works (the dispatcher: its latest jobs that ran a tool, done tasks of their own Dispatcher group in Tasks, each its call's conversation, which goes on as any task's): a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
   is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
   The header's + (New agent) opens the new-task box: what you type files a task in `~/.ottospace/agents`
-  whose agent writes a new agent's file and changes nothing else (so the box has no repository picker). A row's ✎ (on hover: Customize) opens
+  whose agent writes a new agent's file and changes nothing else (so the box has no repository picker). `name`, the first picker, is its file's (`Deep reviewer`: `deep-reviewer`), not one a tag reads as another. A row's ✎ (on hover: Customize) opens
   that agent's file beside, as its source (the dispatcher's or briefer's written first, as it runs now;
   the worker's is a saved default's, else the box): comments on its lines and ⌘↵
   open the box for its change, the comments its line; or type in it. Deleting a built-in's file restores it.
@@ -2316,8 +2316,9 @@ row in Tasks' Done. ⋯ on a run's hover, Discuss: a new task in a workspace of 
 last five others' and its notes are; it is no run of the routine. Only you start one. ⋯ on a row's hover opens its menu: Open file (in the viewer; Edit there opens your editor), Open diff once its file changed since armed, or Delete routine…, which asks, then moves the file to the Trash.
 
 **New routine.** + in the section's header (with none yet, its one row, + New routine) opens the
-new-task box as a routine's line (`NEW ROUTINE`, its placeholder asking when and what): `weekdays
-9am: check CI on main $gh-triage`. ↵ files a task whose agent writes the file: it runs in the
+new-task box as a routine's line (its placeholder asking when and what): `weekdays
+9am: check CI on main $gh-triage`. Its first pickers are a new app's: `name` (its file's: `CI check` is `ci-check`, not one of its
+group's; none, its agent picks one) and where, Global or a repository. ↵ files a task whose agent writes the file: it runs in the
 routines folder (a `>repo` or folder in the line: there, and a listed repository's routine is
 written in its folder in `~/.ottospace/routines`), and its instructions say how (the
 frontmatter, a cron, its body for an unattended run, a name not taken, the `$skill`s named as the

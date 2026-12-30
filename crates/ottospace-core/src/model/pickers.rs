@@ -14,6 +14,7 @@ use crate::agents;
 use crate::complete::{self, Dropdown, Row};
 use crate::compose;
 use crate::later::{CLOCKS, Clock};
+use crate::marks::MarkInput;
 use crate::runner::RunnerId;
 use crate::workers::Access;
 
@@ -121,7 +122,7 @@ fn place_key(row: &Row) -> String {
     format!("\n{}", row.name)
 }
 
-/// A new app's box: its name's mark, a field and no list; and where an app of the user's own is.
+/// What a new app, routine or agent is called: its mark, a field and no list (`box_name`). And the user's own scope, everywhere.
 pub const NAME: char = '=';
 pub(super) const GLOBAL: &str = "Global";
 
@@ -233,7 +234,7 @@ impl Model {
 
     /// The heading over row `at` of the open list: the user's agents, then the runners alone.
     pub fn picker_heading(&self, menu: &Dropdown, at: usize) -> Option<String> {
-        let row = menu.rows.get(at).filter(|_| self.compose_applet.is_none())?;
+        let row = menu.rows.get(at).filter(|_| !self.compose_applet)?;
         let before = at.checked_sub(1).and_then(|at| menu.rows.get(at));
         match menu.mark {
             '@' => {
@@ -368,7 +369,7 @@ impl Model {
             '%' => draft.and_then(|draft| draft.machine.clone()),
             // None picked or typed is the none row.
             '!' => draft.and_then(|draft| draft.effort.clone()),
-            '@' if self.compose_applet.is_some() => draft.and_then(|draft| draft.agent.clone()),
+            '@' if self.compose_applet => draft.and_then(|draft| draft.agent.clone()),
             '?' if self.box_sends() => self.compose_picked.access.map(|access| access.label().into()),
             '?' => self.compose_picked.permission.map(|mode| mode.label().into()),
             ADD_MENU | ATTACHED_MENU | MORE_MENU => None,
@@ -384,6 +385,7 @@ impl Model {
     pub(super) fn picker_rows(&self, mark: char) -> Vec<Row> {
         let row = |kind: &'static str, name: String, detail: String| Row { name, kind, detail, matched: Vec::new() };
         let none = |name: &str| row(NONE, name.into(), String::new());
+        let global = || row(NONE, GLOBAL.into(), "in any workspace".into());
         let home = self.home.as_deref();
         let named = |kind| self.candidates(mark).into_iter().map(move |c| row(kind, c.name, c.detail));
         match mark {
@@ -403,12 +405,11 @@ impl Model {
             '>' if self.compose_draft().is_some_and(|draft| self.box_machine(&draft).is_some()) => {
                 named("repo").collect()
             }
-            '>' if self.compose_applet.is_some() => {
-                let yours = row(NONE, GLOBAL.into(), "in any workspace".into());
+            '>' if self.compose_applet => {
                 // By path where two have one name: the app is written there.
                 let repos =
                     self.repos.iter().map(|r| row("repo", self.place_key(&r.path), super::short(home, &r.path)));
-                std::iter::once(yours).chain(repos).collect()
+                std::iter::once(global()).chain(repos).collect()
             }
             '>' if self.where_tab().is_some() => self.tab_rows().into_iter().map(|(_, row)| row).collect(),
             // With no branch to choose: its own workspace or this one, the one it is marked (⌥⌘N goes to the
@@ -421,13 +422,14 @@ impl Model {
                 if self.compose_agent.is_some() {
                     return rows;
                 }
+                rows.extend(self.compose_routine.then(global));
                 rows.extend(self.repos.iter().map(|r| row("repo", r.name.clone(), super::short(home, &r.path))));
                 let typed = self.picker_current('>');
                 let listed = |row: &Row| row.kind == "repo" && row.name.eq_ignore_ascii_case(&typed);
                 if !typed.is_empty() && !rows.iter().any(listed) {
                     rows.push(row("repo", typed, "worktree".into()));
                 }
-                rows.push(none("no repository"));
+                rows.extend((!self.compose_routine).then(|| none("no repository")));
                 rows
             }
             // Its own first (the saved agent's or the worker's, or the CLI's), then each level.
@@ -456,7 +458,7 @@ impl Model {
                 let times = CLOCKS.into_iter().filter_map(|clock| Some(row("time", clock.name().into(), at(clock)?)));
                 std::iter::once(none(Clock::Now.name())).chain(times).collect()
             }
-            '@' if self.compose_applet.is_some() => {
+            '@' if self.compose_applet => {
                 let names = agents::names(&self.models, Vec::new()).into_iter().filter(|name| self.builds_apps(name));
                 let names = names.map(|name| row("agent", name, String::new()));
                 std::iter::once(row(NONE, crate::applets::BUILDS.into(), "default".into())).chain(names).collect()
@@ -487,8 +489,7 @@ impl Model {
             ADD_MENU => {
                 let keys = ["", "⌘⇧M", "⌃G"];
                 // A picture does not go to a new app.
-                let rows =
-                    ADD.into_iter().zip(keys).filter(|(name, _)| self.compose_applet.is_none() || *name != ADD[1]);
+                let rows = ADD.into_iter().zip(keys).filter(|(name, _)| !self.compose_applet || *name != ADD[1]);
                 rows.map(|(name, key)| row("add", name.into(), key.into())).collect()
             }
             ATTACHED_MENU => self.compose_attached().iter().map(|a| row("attached", a.id(), String::new())).collect(),
@@ -579,7 +580,7 @@ impl Model {
         self.compose_repos = false;
         if mark == Some(NAME) {
             self.compose_picker = None;
-            return self.applet_name();
+            return self.name_type();
         }
         self.compose_picker = match mark {
             Some(mark) if self.composing() && self.picker_offered(mark) && open != Some(mark) => Some((mark, None)),
@@ -590,11 +591,18 @@ impl Model {
     /// Tab (`delta` 1) or ⇧Tab (-1) with no tag to finish: the next picker's list, and after the
     /// last none (back to typing). One step, whatever the size of `delta`.
     pub(super) fn picker_step(&mut self, delta: i32) {
+        // From the name's field: what is typed is kept.
+        let naming = matches!(self.mark_input, Some(MarkInput::Name { .. }));
+        if naming && !self.by_user {
+            return;
+        }
+        self.name_typed();
         let order = self.compose_pickers();
         if !self.composing() || order.is_empty() {
             return;
         }
-        let at = self.compose_picker.as_ref().and_then(|(open, _)| order.iter().position(|mark| mark == open));
+        let open = self.compose_picker.as_ref().map(|(open, _)| *open).or(naming.then_some(NAME));
+        let at = open.and_then(|open| order.iter().position(|mark| *mark == open));
         // Positions 0..len are the pickers, len is the line.
         let len = order.len() as i32 + 1;
         let from = at.map_or(len - 1, |at| at as i32);
@@ -684,7 +692,7 @@ impl Model {
     /// Whether ⌥↵ would make the agent highlighted in the open list the default: a runner, or a
     /// runner and a model (a saved agent is never `default_agent`). Its name.
     pub fn picker_default(&self) -> Option<String> {
-        let menu = self.picker_menu().filter(|menu| menu.mark == '@' && self.compose_applet.is_none())?;
+        let menu = self.picker_menu().filter(|menu| menu.mark == '@' && !self.compose_applet)?;
         let name = &menu.rows.get(menu.selected?)?.name;
         // A saved agent too, once its file names a runner: a default must start something.
         let built_in = RunnerId::named(name).is_some() || agents::typed(name).is_some();

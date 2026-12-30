@@ -181,6 +181,8 @@ pub struct Runs {
     pub note: Option<String>,
     pub routine: Option<String>,
     pub routine_draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_name: Option<String>,
     pub title_generated: bool,
     pub later: Option<Later>,
     /// Its worker and the folder there: a start moved off this Mac, or back, is not the one armed.
@@ -284,6 +286,7 @@ impl Runs {
             note: task.note.clone(),
             routine: task.routine.clone(),
             routine_draft: task.routine_draft,
+            draft_name: task.draft_name.clone(),
             title_generated: task.title_generated,
             later: task.later.clone(),
             machine: task.machine,
