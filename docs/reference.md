@@ -3273,6 +3273,7 @@ first brainstorm:
 - [quick-capture.md](ai/1-initial-brainstorm/quick-capture.md): quick capture and task lifecycle.
 - [screen-share-privacy.md](ai/1-initial-brainstorm/screen-share-privacy.md): hiding panes from screen sharing.
 - [scripting.md](ai/1-initial-brainstorm/scripting.md): scripting in TypeScript.
+- [taloplex-api.md](ai/taloplex-api.md): one API, `taloplex`, for apps and `config.ts`: who may call what. A plan.
 - [config-ts/plan.md](ai/config-ts/plan.md): `config.ts`, commands and rules of your own beside `settings.json`. Commands run; rules are a plan.
 - [zoom-meeting.md](ai/1-initial-brainstorm/zoom-meeting.md): Zoom meeting layout and participants.
 - [zoom-ax.md](ai/1-initial-brainstorm/zoom-ax.md): what a Zoom meeting exposes through accessibility, measured.
