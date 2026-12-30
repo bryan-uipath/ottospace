@@ -636,7 +636,7 @@ impl Workspace {
         // Its own, for its tool shells' `ottospace ctl` and its MCP server: the user's shells in the
         // task's tab have none.
         let pass = subject.task().map(|_| crate::pass::Live::mint()).transpose()?;
-        let server = pass.as_ref().and_then(crate::talk::mcp_server);
+        let server = pass.as_ref().and_then(|pass| crate::talk::mcp_server(pass, self.model.bug_repo.clone()));
         // The box's images, with the first message of a new session.
         let images = match start {
             Start::New(launch) => self.images_of(&launch.images),

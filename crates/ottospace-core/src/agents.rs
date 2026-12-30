@@ -717,6 +717,8 @@ pub struct McpServer {
     pub program: String,
     pub socket: String,
     pub pass_file: String,
+    /// The user's checkout of ottospace (`developer.ottospace_repo`): its agents may improve it.
+    pub dev_repo: Option<String>,
 }
 
 /// The server's name in a runner's config, its tools `mcp__ottospace_task__<tool>` to Claude Code.
@@ -725,16 +727,19 @@ pub struct McpServer {
 /// stdio", probed with 0.171.0).
 const MCP_NAME: &str = "ottospace_task";
 
-/// The variables `ottospace mcp` reads: the socket, and the file of the task's agent's pass.
+/// The variables `ottospace mcp` reads: the socket, the file of the task's agent's pass, and the
+/// user's checkout of ottospace, if set.
 pub const SOCKET_VAR: &str = "OTTOSPACE_SOCKET";
 pub const PASS_FILE_VAR: &str = "OTTOSPACE_TASK_PASS_FILE";
+pub const DEV_REPO_VAR: &str = "OTTOSPACE_DEV_REPO";
 
 /// The arguments that give `runner` ottospace's MCP server for this run (`RunnerSpec::mcp`): its
 /// command, `ottospace mcp`, with the socket and the pass file in its environment (a runner may
 /// pass its own on filtered), and its read-only tools let run unasked. Nothing else is allowed.
 /// None for a runner that takes none. The user's config files are never touched.
 pub fn mcp_args(runner: RunnerId, server: &McpServer) -> Vec<String> {
-    let env = [(SOCKET_VAR, &server.socket), (PASS_FILE_VAR, &server.pass_file)];
+    let mut env = vec![(SOCKET_VAR, &server.socket), (PASS_FILE_VAR, &server.pass_file)];
+    env.extend(server.dev_repo.iter().map(|repo| (DEV_REPO_VAR, repo)));
     match runner.spec().mcp {
         None => Vec::new(),
         Some(McpAttach::ConfigJson) => {
@@ -990,7 +995,8 @@ impl Added {
 /// What `run_args` and `prompt` add for `launch`'s run: `served`, its MCP server was given
 /// (`has_tools`); `briefed`, the first message names a brief; `folder`, where it runs. The
 /// guidance is the text that went: the server's instructions are the same whatever the flag.
-pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String>) -> Added {
+/// `dev_repo`: as `McpServer`'s.
+pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String>, dev_repo: Option<&str>) -> Added {
     let runner = launch.runner;
     let tools = has_tools(runner, served);
     let via = match (tools, runner.spec().introduced) {
@@ -999,7 +1005,7 @@ pub fn added(launch: &Launch, served: bool, briefed: bool, folder: Option<String
         (false, Introduced::ServerOnly) => Via::Nowhere,
     };
     let guidance = match via {
-        Via::Server => Some(mcp_instructions()),
+        Via::Server => Some(mcp_instructions(dev_repo)),
         Via::SystemPrompt => Some(guidance(false)),
         Via::Nowhere => None,
     };
@@ -1111,9 +1117,19 @@ pub const MCP_ACTS: [&str; 18] = [
 ];
 
 /// What ottospace's MCP server tells an agent at its start (`initialize`'s `instructions`): the
-/// guidance with its tools.
-pub fn mcp_instructions() -> String {
-    guidance(true)
+/// guidance with its tools, then, with the user's checkout of ottospace (`dev_repo`), that it may
+/// improve ottospace. Last: Codex promises to keep only the first 512 characters in view.
+pub fn mcp_instructions(dev_repo: Option<&str>) -> String {
+    let told = guidance(true);
+    match dev_repo {
+        Some(repo) => format!(
+            "{told} You may improve Taloplex itself (its repository: `{}`) when a bug in it blocked or slowed your \
+            task, or a missing feature would have streamlined it: fix it in a new worktree there, or file it with \
+            `task_new`, saying what you saw.",
+            plain(repo)
+        ),
+        None => told,
+    }
 }
 
 /// The body a task's agent is asked when another task's agent filed it: who wrote its words
@@ -1565,7 +1581,7 @@ mod tests {
         let skills = ["xreview".to_string(), "code-review".to_string()];
         assert_eq!(prompt("this pr pls", None, None, &skills[..1]), "Task: this pr pls\n\nUse the skill `xreview`.");
         assert_eq!(prompt("x", None, None, &skills), "Task: x\n\nUse the skills `xreview`, `code-review`.");
-        assert_eq!(mcp_instructions(), guidance(true));
+        assert_eq!(mcp_instructions(None), guidance(true));
     }
 
     /// A task's agent is given ottospace's MCP server for its run in argv, before anything of its
@@ -1578,6 +1594,7 @@ mod tests {
             program: "/Applications/otto space.app/ottospace".into(),
             socket: "/tmp/a\"b/ottospace.sock".into(),
             pass_file: "/tmp/ottospace.sock.passes/7".into(),
+            dev_repo: None,
         };
         let claude = mcp_args(RunnerId::Claude, &server);
         assert_eq!((claude.len(), claude[0].as_str(), claude[2].as_str()), (4, "--mcp-config", "--allowedTools"));
@@ -1623,6 +1640,13 @@ mod tests {
                 r#"mcp_servers.ottospace_task.env.OTTOSPACE_TASK_PASS_FILE="/tmp/ottospace.sock.passes/7""#,
             ]
         );
+        // The user's checkout of ottospace, only when there is one.
+        assert!(one["env"].get(DEV_REPO_VAR).is_none(), "{one}");
+        let dev = McpServer { dev_repo: Some("/code/otto \"dev\"".into()), ..server.clone() };
+        let config: serde_json::Value = serde_json::from_str(&mcp_args(RunnerId::Claude, &dev)[1]).unwrap();
+        assert_eq!(config["mcpServers"]["ottospace_task"]["env"][DEV_REPO_VAR], "/code/otto \"dev\"");
+        let set = r#"mcp_servers.ottospace_task.env.OTTOSPACE_DEV_REPO="/code/otto \"dev\"""#;
+        assert_eq!(mcp_args(RunnerId::Codex, &dev).last().map(String::as_str), Some(set));
         // After the runner's own flags; the prompt still last, after `--`.
         let launch = launch(Some("claude"), "claude", &Models::default(), &[], "fix it".into()).unwrap();
         let args = launch.command(uuid, None, Some(&server)).unwrap().args;
@@ -1656,10 +1680,14 @@ mod tests {
     /// Codex promises to keep in view.
     #[test]
     fn the_servers_instructions_are_the_guidance_with_its_tools() {
-        let told = mcp_instructions();
+        let told = mcp_instructions(None);
         assert!(told.chars().count() <= 512, "{} characters", told.chars().count());
         assert!(told.contains("`workspace`") && told.contains("`guide`") && !told.contains("ottospace ctl"), "{told}");
         assert!(told.contains("⌘⌃V") && told.ends_with(SHOW), "{told}");
+        // With the user's checkout of ottospace: the same, then the offer to improve it.
+        let dev = mcp_instructions(Some("/code/ottospace"));
+        let offer = dev.strip_prefix(&told).expect("the guidance first");
+        assert!(offer.contains("`/code/ottospace`") && offer.contains("`task_new`"), "{offer}");
     }
 
     /// Whatever a title holds, argv is the table's flags, a model that is a name, the session's
@@ -1785,7 +1813,7 @@ mod tests {
             args.len() == 2 && args[0] == "--append-system-prompt" && args[1].ends_with("\n\n-Be Bob."),
             "{args:?}"
         );
-        let server = McpServer { program: "/o".into(), socket: "/s".into(), pass_file: "/p".into() };
+        let server = McpServer { program: "/o".into(), socket: "/s".into(), pass_file: "/p".into(), dev_repo: None };
         let args = run_args(RunnerId::Claude, Some(&server), Some("-Be Bob."));
         assert_eq!(
             args.iter().filter(|arg| arg.contains("Be Bob")).collect::<Vec<_>>(),
