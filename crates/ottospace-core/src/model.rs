@@ -10857,6 +10857,7 @@ impl Model {
         }
         self.settle_place_box(origin, placed, &mut effects);
         self.settle_keys_on_show(&mut effects);
+        self.settle_slower();
         self.settle_row_menu();
         self.settle_tab_name();
         self.settle_task_name();

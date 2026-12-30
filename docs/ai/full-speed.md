@@ -12,13 +12,14 @@ Heavy work is a task whose agent's commands use 10% of the Mac or more. Each is 
 
 | | Full speed |
 |---|---|
-| Slowed by the user (`Run slower`) | never, until undone, pushed, done or a restart |
+| Slowed by the user (`Run slower`) | never, until undone, pushed, done, moved to a machine or a restart |
 | In a call | none (without the flag too) |
 | P4 and lower | under the Curtain alone |
 | The Mac busy | the 2 most urgent; among equals, the first to be heavy |
 | The Mac not busy, or the Curtain up | all |
 
-- **Seen**: `slowed` or `full speed` on the task's row; the phone in the status bar lit, its menu a list.
+- **Seen**: `slowed` or `full speed` on the task's row; the phone in the status bar lit, its menu a list
+  (of heavy work: a P4's row says `slowed` while its work is light, which the phone leaves out).
 - **Pushed**: a pick there, or in the task's menu. Over every rule, a call too; it takes none of the 2
   places; it ends with that work, or picked again. The user's alone: an agent's work is what is slowed.
 - **P4 and lower** (the owner, 2026-12-30: "p4 or p5 get the economy cores"): slowed though the Mac is not
@@ -38,8 +39,9 @@ These numbers and the 2 are first guesses.
 
 - Work whose slowed builds leave the Mac under 50% goes back to full speed, and may be slowed again 4 s on.
 - Several agents in one workspace's terminals count as one, that workspace's task.
-- Light work is slowed only in a call, at P4 or lower, or by `Run slower`; never listed by the phone.
-- Work listed at 2% in a call may take one of the 2 places after it, until it rests.
+- Light work is slowed only in a call, at P4 or lower, or by `Run slower`; under 2% the phone does not list it.
+- Work listed at 2% while slowed may take one of the 2 places after it, until it rests.
+- A command has its agent's full speed until the next look, 2 s at most; what it starts then is slowed with it.
 - What an agent left running when it closed is no task's: slowed in a call, else at full speed, never listed.
 
 ## Next

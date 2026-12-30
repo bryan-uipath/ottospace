@@ -1102,8 +1102,7 @@ impl Model {
         }
         self.full_speed.listed = match &row {
             MenuOf::CallMode => self.paced().into_iter().map(|(id, _)| id).collect(),
-            // One the user slowed: its checked `Run slower` is the way back.
-            MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if !self.slower(*id) => {
+            MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) => {
                 self.task_pace(*id).map(|(work, _)| work).into_iter().collect()
             }
             _ => Vec::new(),
