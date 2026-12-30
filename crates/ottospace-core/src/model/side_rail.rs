@@ -46,6 +46,8 @@ pub const MENU_PAD: f64 = 8.;
 /// each one's line, and the most lines.
 pub const MENU_MAP: f64 = 140.;
 pub const MENU_GAP: f64 = 8.;
+/// The line between what it says and its rows, with the room round it.
+pub const MENU_RULE: f64 = 17.;
 pub const MENU_WINDOW: f64 = 30.;
 pub const MENU_HEAD: f64 = 24.;
 pub const MENU_LEFT: f64 = 20.;
@@ -383,7 +385,7 @@ impl Model {
             0 => 0.,
             lines => MENU_HEAD + lines as f64 * MENU_LEFT,
         };
-        let list = plan.places.len() as f64 * MENU_WINDOW + left + MENU_GAP;
+        let list = plan.places.len() as f64 * MENU_WINDOW + left + MENU_RULE;
         let (at, h) = (rail.frame, MENU_WORDS + map + list + rows.len() as f64 * MENU_ROW + 2. * MENU_PAD);
         let x = if rail.side == Side::Left { at.x + at.w + GRID_OFF } else { at.x - GRID_OFF - MENU_WIDTH };
         let y = (at.y + menu.y).clamp(at.y, (at.y + at.h - h).max(at.y));
@@ -1347,7 +1349,10 @@ mod tests {
         assert_eq!(m.side_rail_menu_plan().unwrap().saved, None);
         user(&mut m, keep(&three));
         let four = m.side_rail_menu_frame().unwrap().h;
-        assert_eq!(four, MENU_WORDS + MENU_MAP + 2. * MENU_GAP + 3. * MENU_WINDOW + 4. * MENU_ROW + 2. * MENU_PAD);
+        assert_eq!(
+            four,
+            MENU_WORDS + MENU_MAP + MENU_GAP + MENU_RULE + 3. * MENU_WINDOW + 4. * MENU_ROW + 2. * MENU_PAD
+        );
         let (over, lamp) = m.side_rail_projector().unwrap();
         assert_eq!((over.x, over.w, lamp), (-1920. + WIDTH, 1920. - WIDTH, (-1920. + WIDTH, 149.)));
         // The chat closed, and saved without it: written with the first, by its bundle id.

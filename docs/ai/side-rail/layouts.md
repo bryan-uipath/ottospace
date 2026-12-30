@@ -6,9 +6,9 @@ that mock), which named Zoom's, Slack's and Chrome's windows in code. Bryan: "se
 
 ## The rule
 
-- Arrange an app's windows on the rail's display, right-click its icon, **Save layout**. That set of windows has that layout: all the app
+- Arrange an app's windows on the rail's display, right-click its icon, **Save current layout**. That set of windows has that layout: all the app
   has open. One on another display is part of the set, and left alone there.
-- A click on the icon puts them there. Placed once; Put back undoes it. Nothing moves as windows come and go.
+- A click on the icon puts them there. Placed once; Undo last move undoes it. Nothing moves as windows come and go.
 - Another set of windows, another layout. The same set saved again: in place of the old one. The last 8 are kept.
 - Nothing saved, or one window alone: the front window fills the display.
 

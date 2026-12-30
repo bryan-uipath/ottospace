@@ -9,8 +9,8 @@ use gpui::{
 };
 use ottospace_core::ax::Frame;
 use ottospace_core::model::side_rail::{
-    MENU_GAP, MENU_HEAD, MENU_LEFT, MENU_LEFT_MOST, MENU_MAP, MENU_PAD, MENU_ROW, MENU_WINDOW, MENU_WORDS, MenuRow,
-    Side,
+    MENU_GAP, MENU_HEAD, MENU_LEFT, MENU_LEFT_MOST, MENU_MAP, MENU_PAD, MENU_ROW, MENU_RULE, MENU_WINDOW, MENU_WORDS,
+    MenuRow, Side,
 };
 use ottospace_core::motion::Anim;
 use ottospace_core::projector::{self, ON_MS};
@@ -93,14 +93,16 @@ impl Workspace {
         let words = words.child(div().text_xs().text_color(rgb(theme::MUTED)).child(crate::cut_text(says.to_string())));
         let rows = rows.into_iter().map(|row| {
             let id = menu_id(row);
-            let label = match row {
-                MenuRow::Snap => "Put them there now".to_string(),
-                MenuRow::Back => "Put windows back".into(),
-                MenuRow::Keep if n == 1 => "Save layout from the window here".into(),
-                MenuRow::Keep => format!("Save layout from the {n} windows here"),
-                MenuRow::Forget => "Forget this layout".into(),
-                MenuRow::Unpin => "Unpin from the rail".into(),
+            let (icon, label) = match row {
+                MenuRow::Snap if plan.saved.is_some() => ("icons/layout.svg", "Apply saved layout".to_string()),
+                MenuRow::Snap => ("icons/fill-expand.svg", "Fill the display".into()),
+                MenuRow::Back => ("icons/undo.svg", "Undo last move".into()),
+                MenuRow::Keep if n == 1 => ("icons/marks.svg", "Save current layout (1 window)".into()),
+                MenuRow::Keep => ("icons/marks.svg", format!("Save current layout ({n} windows)")),
+                MenuRow::Forget => ("icons/trash.svg", "Delete saved layout".into()),
+                MenuRow::Unpin => ("icons/pin.svg", "Unpin from the rail".into()),
             };
+            let icon = gpui::svg().path(icon).flex_none().size(px(16.)).text_color(rgb(theme::MUTED));
             div()
                 .id(id)
                 .h(px(MENU_ROW as f32))
@@ -108,10 +110,12 @@ impl Workspace {
                 .px_1()
                 .flex()
                 .items_center()
+                .gap_2()
                 .rounded(px(5.))
                 .text_sm()
                 .cursor_pointer()
                 .hover(|s| s.bg(rgb(theme::SELECTED)))
+                .child(icon)
                 .child(label)
                 .child(self.controls.mark(format!("side-rail:menu-{id}")))
                 .on_click(cx.listener(move |this, _, _, _| this.side_rail_pressed(Press::Row(row))))
@@ -122,8 +126,11 @@ impl Workspace {
         let panel = div().size_full().flex().flex_col().overflow_hidden().rounded(px(9.)).border_1();
         let panel = panel.p(px(MENU_PAD as f32 - 1.)).border_color(rgb(theme::BORDER_STRONG)).bg(rgb(theme::RAISED));
         let gap = || div().flex_none().h(px(MENU_GAP as f32));
+        // What a click does above, what else can be done below.
+        let line = div().w_full().h(px(1.)).bg(rgb(theme::BORDER_STRONG));
+        let rule = div().flex_none().h(px(MENU_RULE as f32)).flex().items_center().child(line);
         let panel = panel.child(words).children(map.map(|map| div().flex_none().child(map).child(gap())));
-        Some(panel.child(list).children(left_alone(&plan)).child(gap()).children(rows).into_any_element())
+        Some(panel.child(list).children(left_alone(&plan)).child(rule).children(rows).into_any_element())
     }
 
     /// The display, each window where it would go.
@@ -253,8 +260,8 @@ fn left_alone(plan: &Plan) -> Option<impl IntoElement + use<>> {
         lines.push(format!("and {} more", n - named));
     }
     let line = |text| div().h(px(MENU_LEFT as f32)).flex_none().px_1().text_xs().child(crate::cut_text(text));
-    // Nothing saved, a click places one window: the rest wait for a save.
-    let why = if plan.saved.is_some() { "Not in this layout" } else { "Also open, placed once you save" };
+    // Nothing saved, a click places one window alone.
+    let why = if plan.saved.is_some() { "Not in this layout" } else { "Also open" };
     let head = div().h(px(MENU_HEAD as f32)).flex_none().px_1().pt(px(6.)).text_xs().child(why);
     let list = div().flex_none().flex().flex_col().text_color(rgb(theme::MUTED));
     (n > 0).then(|| list.child(head).children(lines.into_iter().map(line)))
