@@ -19822,6 +19822,38 @@ fn a_held_pages_frames_load_once_their_name_is_looked_up_in_chromium() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A local file's `<iframe>` of another local file loads while a task holds its pane, its script run (it
+/// asks a server for a picture); the task still reads none of it.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_held_local_files_frame_shows_a_local_file_in_chromium() {
+    let (otto, page, pass, root) = tasks_page("web-file-frame", "<h1>made-up page</h1>");
+    let shown = json!({"cmd": "web_wait", "pane": page, "pass": pass, "query": "made-up page", "timeout_ms": 20000});
+    assert_eq!(otto.raw(&shown.to_string())["ok"], true);
+    let (port, seen) = page_server_seen("");
+    let folder = root.canonicalize().unwrap().join("mockup");
+    std::fs::create_dir_all(folder.join("inner")).unwrap();
+    // As a mockup's picker does: blank first, then the page by its relative address.
+    let outer = "<iframe></iframe><script>const f = document.querySelector('iframe');\
+                 f.src = 'about:blank'; setTimeout(() => { f.src = 'inner/index.html#b'; });</script>";
+    std::fs::write(folder.join("index.html"), outer).unwrap();
+    let inner = format!("<script>new Image().src = 'http://127.0.0.1:{port}/framed' + location.hash.slice(1)</script>");
+    std::fs::write(folder.join("inner/index.html"), inner).unwrap();
+    // The user's address, in the pane the task's `web_open` made: held still.
+    otto.user_click(at(otto.bounds(&[page])[0], 0.5, 0.5));
+    otto.user_key("cmd-b");
+    let path = folder.join("index.html");
+    let keys: Vec<String> = path.to_str().unwrap().chars().map(String::from).collect();
+    let state = otto.user_key(&format!("{} enter", keys.join(" ")))["state"].clone();
+    assert_eq!(state["focused"], page, "the held pane's address");
+    otto.wait_for("the frame's file", |_| seen.lock().unwrap().iter().any(|p| p == "/framedb").then_some(()));
+    // No task reads the file, framed or not.
+    let read = otto.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass}).to_string());
+    assert!(read["error"].as_str().is_some_and(|why| why.contains("local file")), "{read}");
+    drop(otto);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A web page whose renderer is killed: each of a task's tools says it crashed and that `web_go` loads it
 /// again, the pane says so to the user, and after a `web_go` the page is read as before.
 #[test]

@@ -622,10 +622,10 @@ mod cef_pages {
         }
 
         /// A step of a frame within the page: go or stop, never the user's (they navigate the page, not its
-        /// frames). To a name not checked it goes, its request held (`Framed`).
-        fn frame_step(&self, url: &str) -> ::std::os::raw::c_int {
-            use ottospace_core::ax_web::{Hop, hop};
-            self.reach.is_some_and(|reach| matches!(hop(url, reach), Hop::Stop(_))).into()
+        /// frames). To a name not checked it goes, its request held (`Framed`). `page`: what the main frame shows.
+        fn frame_step(&self, url: &str, page: &str) -> ::std::os::raw::c_int {
+            use ottospace_core::ax_web::{Hop, frame_hop};
+            self.reach.is_some_and(|reach| matches!(frame_hop(url, page, reach), Hop::Stop(_))).into()
         }
 
         /// A step held for its name's lookup, off the main thread, one at a time.
@@ -2009,6 +2009,12 @@ mod cef_pages {
         }
     }
 
+    /// The address `browser`'s main frame shows, on any thread; none: empty.
+    fn main_url(browser: Option<&mut Browser>) -> String {
+        let main = browser.and_then(|browser| browser.main_frame());
+        main.map(|main| CefString::from(&main.url()).to_string()).unwrap_or_default()
+    }
+
     /// Frames' lookups under way, over every page, and the most at once: past it, a frame's request is refused.
     static LOOKING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     const LOOKING_MOST: usize = 32;
@@ -2023,16 +2029,16 @@ mod cef_pages {
             // reason 213: CEF names the address's origin as the asker), or is lost if the frame never loaded.
             fn on_before_resource_load(
                 &self,
-                _browser: Option<&mut Browser>,
+                browser: Option<&mut Browser>,
                 _frame: Option<&mut cef::Frame>,
                 request: Option<&mut Request>,
                 callback: Option<&mut Callback>,
             ) -> ReturnValue {
-                use ottospace_core::ax_web::{Hop, agent_resolved, hop};
+                use ottospace_core::ax_web::{Hop, agent_resolved, frame_hop};
                 use std::sync::atomic::Ordering::Relaxed;
                 let (Some(request), Some(callback)) = (request, callback) else { return ReturnValue::CANCEL };
                 let Some(asked) = Checked::of(&self.checked).reach else { return ReturnValue::CONTINUE };
-                let host = match hop(&CefString::from(&request.url()).to_string(), asked) {
+                let host = match frame_hop(&CefString::from(&request.url()).to_string(), &main_url(browser), asked) {
                     Hop::Go => return ReturnValue::CONTINUE,
                     Hop::Stop(_) => return ReturnValue::CANCEL,
                     Hop::Look(host) => host,
@@ -2085,7 +2091,7 @@ mod cef_pages {
             // Each step of a page a task holds, checked at its profile's reach (`Guard::step`).
             fn on_before_browse(
                 &self,
-                _browser: Option<&mut Browser>,
+                browser: Option<&mut Browser>,
                 frame: Option<&mut cef::Frame>,
                 request: Option<&mut Request>,
                 user_gesture: ::std::os::raw::c_int,
@@ -2096,10 +2102,11 @@ mod cef_pages {
                     let method = CefString::from(&request.method()).to_string();
                     (CefString::from(&request.url()).to_string(), method.eq_ignore_ascii_case("GET"))
                 });
+                let page = main_url(browser);
                 let mut painted = self.painter.frame.borrow_mut();
                 match main {
                     true => painted.guard.step(&url, is_redirect != 0, (get, user_gesture != 0)),
-                    false => painted.guard.frame_step(&url),
+                    false => painted.guard.frame_step(&url, &page),
                 }
             }
 
