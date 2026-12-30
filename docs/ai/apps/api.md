@@ -86,7 +86,8 @@ taloplex.open(url): Promise<void>                    // in your browser; only th
 taloplex.source(name, choices?): Promise<{ data: Json, at: string, stale: boolean }>
 
 // Other apps' windows, only the apps listed. Reads, never acts
-taloplex.windows.list(): Promise<{ id, app, title, frame, front }[]>
+// id: what read takes. identifier: macOS's own name for the window, may be null. app: its bundle id
+taloplex.windows.list(): Promise<{ id, identifier, app, title, frame, front }[]>
 taloplex.windows.read(id): Promise<{ role, title, value, description, children }>
 
 // Agents
