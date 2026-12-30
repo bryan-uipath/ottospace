@@ -467,7 +467,7 @@ impl Workspace {
     pub(crate) fn compose_placeholder(&self, quick: bool) -> &'static str {
         match (quick, self.model.compose_routine, self.model.compose_agent.as_deref()) {
             (true, ..) => "Jot it down",
-            _ if self.model.compose_applet.is_some() => "What should it do? e.g. a tea timer",
+            _ if self.model.compose_applet => "What should it do? e.g. a tea timer",
             (_, true, _) => "When, and what? e.g. weekdays 9am: check CI on main",
             (_, _, Some("")) => "Who, and on what? e.g. reviews pull requests in depth, on sonnet",
             (_, _, Some(_)) => "What should change? e.g. terser replies, on sonnet",
@@ -478,7 +478,7 @@ impl Workspace {
     /// The line over an open box that is not a task's: who writes the routine's or agent's file.
     pub(crate) fn box_says(&self) -> Option<String> {
         match self.model.compose_agent.as_deref() {
-            _ if self.model.compose_applet.is_some() => Some(APP_SAYS.into()),
+            _ if self.model.compose_applet => Some(APP_SAYS.into()),
             _ if self.model.compose_routine => Some(ROUTINE_SAYS.into()),
             Some("") => Some("New agent: an agent writes its file.".into()),
             Some(name) => Some(format!("Customize {name}: an agent changes its file.")),
@@ -513,11 +513,13 @@ fn snapshot_text(material: &ottospace_core::capture::Material) -> String {
     format!("{} · {marks} mark{}", material.source.label(), if marks == 1 { "" } else { "s" })
 }
 
-/// The new-task box's button: Start, or Later once the clock has a time (`when`, its words).
-pub(crate) fn start_label(when: Option<&str>, call: bool) -> &'static str {
-    match when.is_some_and(|when| when != "now") {
-        true => "Later ↵",
-        false if call => "Start call ↵",
-        false => "Start ↵",
-    }
+/// The new-task box's button: Start, or what it makes (`does`, e.g. `Create routine`), or Later once the clock has a
+/// time (`when`, its words).
+pub(crate) fn start_label(when: Option<&str>, call: bool, does: Option<&str>) -> String {
+    let label = match when.is_some_and(|when| when != "now") {
+        true => "Later",
+        false if call => "Start call",
+        false => does.unwrap_or("Start"),
+    };
+    format!("{label} ↵")
 }

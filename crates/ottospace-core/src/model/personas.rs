@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use super::{Action, Effect, Model};
 use crate::agents::{self, BRIEFER, DISPATCHER};
-use crate::list::ListRow;
+use crate::list::{ListGroup, ListRow};
 use crate::runner::RunnerId;
 use crate::tasks::TaskId;
 
@@ -47,10 +47,15 @@ pub struct Persona {
 
 impl Persona {
     /// Its row, then one per task shown.
-    pub fn rows(self) -> Vec<ListRow> {
+    pub fn rows(&self) -> Vec<ListRow> {
         let head = ListRow::Agent(self.key());
-        let tasks = if self.folded { Vec::new() } else { self.tasks };
-        std::iter::once(head).chain(tasks.into_iter().map(ListRow::Task)).collect()
+        let tasks = self.tasks.iter().filter(|_| !self.folded);
+        std::iter::once(head).chain(tasks.map(|id| ListRow::Task(*id))).collect()
+    }
+
+    /// The heading it is under.
+    pub fn group(&self) -> ListGroup {
+        if self.kind == Kind::Saved { ListGroup::Saved } else { ListGroup::BuiltIn }
     }
 
     /// Its own among the rows, its fold's too: a built-in's name, a saved agent's as tagged
@@ -346,12 +351,12 @@ impl Model {
     /// The agent of list mode's selected row in Agents (its `key`): its heading's, or the one whose task it is.
     pub fn selected_agent(&self) -> Option<String> {
         let at = self.list.filter(|_| self.sidebar() == Some(crate::model::Section::Agents))?;
-        let mut rows = 0;
-        self.personas().into_iter().find_map(|persona| {
-            let key = persona.key();
-            rows += persona.rows().len();
-            (at < rows).then_some(key)
-        })
+        let rows = self.list_rows();
+        // Up from it to its agent's row; a group's heading is no agent's.
+        match rows.get(..=at)?.iter().rev().find(|row| !matches!(row, ListRow::Task(_)))? {
+            ListRow::Agent(key) => Some(key.clone()),
+            _ => None,
+        }
     }
 
     /// Files `assign` on task `id`, and as its persona the saved agent its `@agent` names, else the
@@ -602,7 +607,8 @@ mod tests {
         assert_eq!(m.sidebar(), Some(Section::Agents));
         let rows = m.list_rows();
         let agent = |name: &str| ListRow::Agent(name.into());
-        assert_eq!(rows, [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer")]);
+        let built_in = ListRow::Group(ListGroup::BuiltIn);
+        assert_eq!(rows, [built_in, agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer")]);
 
         // A task's dismiss from the section is taken back there.
         m.update(Action::TaskDismiss { id: 1 });
@@ -644,15 +650,20 @@ mod tests {
         add(&mut m, "two", None);
         m.update(Action::ToggleSection { section: Section::Agents });
         m.update(Action::ListMove { delta: 2 }); // the worker's second task
-        assert_eq!((m.list, m.selected_agent().as_deref()), (Some(2), Some("worker")));
+        assert_eq!((m.list, m.selected_agent().as_deref()), (Some(3), Some("worker")));
         m.update(Action::AgentFold { name: "worker".into(), fold: Some(true) });
         let agent = |name: &str| ListRow::Agent(name.into());
-        assert_eq!(m.list_rows(), [agent("worker"), agent("dispatcher"), agent("briefer")]);
-        assert_eq!((m.list, m.personas()[0].tasks.len(), m.agents_folded.clone()), (Some(0), 2, vec!["worker".into()]));
+        let built_in = ListRow::Group(ListGroup::BuiltIn);
+        assert_eq!(m.list_rows(), [built_in.clone(), agent("worker"), agent("dispatcher"), agent("briefer")]);
+        assert_eq!((m.list, m.personas()[0].tasks.len(), m.agents_folded.clone()), (Some(1), 2, vec!["worker".into()]));
         // ↵ on its heading unfolds; the selection stays there.
         m.update(Action::ListChoose { axis: crate::layout::Axis::Right });
-        assert_eq!((m.list_rows().len(), m.list), (5, Some(0)));
+        assert_eq!((m.list_rows().len(), m.list), (6, Some(1)));
         assert!(m.agents_folded.is_empty());
+        // The group's heading folds them all, and is no agent's.
+        m.update(Action::GroupFold { group: ListGroup::BuiltIn });
+        assert_eq!((m.list_rows(), m.list, m.selected_agent()), (vec![built_in], Some(0), None));
+        m.update(Action::GroupFold { group: ListGroup::BuiltIn });
         // No such agent: nothing.
         m.update(Action::AgentFold { name: "nobody".into(), fold: Some(true) });
         assert!(m.agents_folded.is_empty());
@@ -670,7 +681,15 @@ mod tests {
         let agent = |key: &str| ListRow::Agent(key.into());
         assert_eq!(
             m.list_rows(),
-            [agent("worker"), ListRow::Task(1), agent("dispatcher"), agent("briefer"), agent("@worker")]
+            [
+                ListRow::Group(ListGroup::BuiltIn),
+                agent("worker"),
+                ListRow::Task(1),
+                agent("dispatcher"),
+                agent("briefer"),
+                ListRow::Group(ListGroup::Saved),
+                agent("@worker"),
+            ]
         );
         assert_eq!(m.agents_folded, ["@worker"]);
     }

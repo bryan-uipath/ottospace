@@ -992,6 +992,7 @@ enum Mark {
     StatusMode,
     StatusResting,
     StatusPlace,
+    StatusLanguage,
     StatusMeeting,
     StatusAgents,
     StatusUsage,
@@ -3387,9 +3388,11 @@ impl Workspace {
                 Effect::SaveCallMode { mode } => self.save_call_mode(*mode),
                 Effect::SaveAwake { mode, unlocked } => self.save_awake(*mode, *unlocked),
                 Effect::LanguagePlace { .. } | Effect::LanguageAsk { .. } => self.language_effect(effect),
-                Effect::ConfigTsOn { .. } | Effect::ConfigTsOff | Effect::ConfigTsRun { .. } => {
-                    self.config_ts_effect(effect)
-                }
+                Effect::ConfigTsOn { .. }
+                | Effect::ConfigTsOff
+                | Effect::ConfigTsRun { .. }
+                | Effect::ConfigTsCall { .. }
+                | Effect::ConfigTsFailed { .. } => self.config_ts_effect(effect),
                 Effect::SaveLanguageRepo { repo } => {
                     self.save_list(|| config::save_language_repo(repo));
                 }
@@ -6775,8 +6778,7 @@ impl Workspace {
             // The box's line is a new routine's (the Routines section's +).
             "compose_routine": self.model.compose_routine,
             "compose_agent": self.model.compose_agent,
-            // Whether, never the name typed.
-            "compose_applet": self.model.compose_applet.is_some(),
+            "compose_applet": self.model.compose_applet,
             // The quick note box's pills (⌘⇧N), by kind: `meeting`, `transcript`, `front`; null while
             // it is closed. A meeting's title is drawn, never here.
             "quick_pills": self.model.quick_pills().map(|pills| pills.iter().map(|pill| pill.kind()).collect::<Vec<_>>()),
@@ -9535,6 +9537,36 @@ impl Workspace {
         (n > 0).then_some(button)
     }
 
+    /// A group's heading in a section, which its click folds (`fold`): `control` its sneak id, `tip` its hover, and
+    /// `listed` its place among the list's rows.
+    pub(crate) fn group_heading(
+        &self,
+        control: String,
+        (open, listed): (bool, usize),
+        (name, count): (String, usize),
+        tip: Option<String>,
+        fold: Action,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let state = ui::State::focus(self.model.list == Some(listed));
+        ui::section_heading(SharedString::from(control.clone()), open, name, count, None, state)
+            .when(listed > 0, |d| d.mt_1())
+            .mb_1()
+            .child(self.controls.mark(control))
+            .when_some(tip, |d, tip| d.tooltip(move |_, cx| AnyView::from(cx.new(|_| Tooltip(tip.clone().into())))))
+            .on_click(cx.listener(move |this, _, window, cx| drop(this.dispatch(fold.clone(), this.input, window, cx))))
+    }
+
+    /// A row of a section with nothing in it yet: a +, what it adds and its key, if any. `mark`: its sneak id.
+    pub(crate) fn empty_row(&self, mark: String, label: &'static str, key: Option<&'static str>) -> Stateful<Div> {
+        let plus = svg().path("icons/plus.svg").size(px(theme::ICON_SM)).flex_none();
+        sidebar_row(SharedString::from(mark.clone()), false)
+            .child(plus.text_color(rgb(theme::PRIMARY)))
+            .child(div().flex_1().child(label))
+            .children(key.map(row_meta))
+            .child(self.controls.mark(mark))
+    }
+
     /// A section with nothing in it yet: one row, its header's + by another name, `mark` its sneak id.
     pub(crate) fn empty_add(
         &self,
@@ -9543,10 +9575,7 @@ impl Workspace {
         mark: &'static str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let row = sidebar_row("section-empty", false).text_color(rgb(theme::MUTED));
-        row.child(div().flex_none().child("+"))
-            .child(div().flex_1().child(label))
-            .child(self.controls.mark(mark))
+        self.empty_row(mark.into(), label, None)
             .on_click(cx.listener(move |this, _, window, cx| this.bar_add(section, window, cx)))
     }
 
@@ -10749,16 +10778,9 @@ impl Workspace {
                         ("clone", "Clone from GitHub…", Action::CloneOpen),
                     ]
                     .map(|(id, label, action)| {
-                        list_row(SharedString::from(format!("repos-empty-{id}")), false)
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .child(svg().path("icons/plus.svg").size(px(12.)).text_color(rgb(theme::PRIMARY)))
-                            .child(label)
-                            .child(self.controls.mark(format!("repos-empty:{id}")))
-                            .on_click(
-                                cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
-                            )
+                        self.empty_row(format!("repos-empty:{id}"), label, None).on_click(
+                            cx.listener(move |this, _, window, cx| this.row_menu_act(action.clone(), window, cx)),
+                        )
                     }),
                 )
                 .child(div().px_2().text_xs().text_color(rgb(theme::MUTED)).child("Or drop its folder here."))
@@ -12587,7 +12609,7 @@ impl Workspace {
                 Some(MarkInput::Project { .. }) => ("", "↵ make · esc cancels"),
                 Some(MarkInput::Todo { .. }) => ("", "↵ add, then the next · esc ends"),
                 Some(MarkInput::Address { .. }) => ("", "↵ go · esc cancels"),
-                Some(MarkInput::Applet { .. }) => ("", "↵ name it · esc cancels"),
+                Some(MarkInput::Name { .. }) => ("", "↵ name it · esc cancels"),
                 Some(MarkInput::Comment { .. }) if self.model.edits_comment() => ("COMMENT", "⌃G back to its field"),
                 Some(MarkInput::Comment { to: ottospace_core::model::threads::Audience::Agent, .. }) => {
                     ("COMMENT", "↵ keep · ⌘↵ send · ⇥ who sees it · esc cancels")
@@ -12663,6 +12685,7 @@ impl Workspace {
             )
             // Where you are: the focused pane's folder and branch, or its app.
             .children(segments.place)
+            .children(segments.language)
             // Its conversation's usage limits.
             .children(segments.limits)
             // The middle: what the mode says, and short messages. Its hover names the build.
@@ -13862,6 +13885,7 @@ impl Render for Workspace {
                     | Mark::StatusMode
                     | Mark::StatusResting
                     | Mark::StatusPlace
+                    | Mark::StatusLanguage
                     | Mark::StatusMeeting
                     | Mark::StatusAgents
                     | Mark::StatusUsage

@@ -1307,6 +1307,7 @@ impl Gen<'_> {
             routine: self.rng.one_in(4).then(|| format!("routine-{}", self.rng.below(4))),
             routine_draft: self.rng.one_in(8),
             agent_draft: self.rng.one_in(8).then(|| self.name(AGENTS)),
+            draft_name: self.rng.one_in(8).then(|| self.name(AGENTS)),
             bug_saved: self.rng.one_in(8),
             fresh: self.rng.one_in(8).then(|| crate::later::Fresh {
                 repo: self.name(DIRS),
@@ -3868,22 +3869,24 @@ const MAKERS: &[Make] = &[
     |g| {
         use crate::model::config_ts::Step;
         let hash = |g: &mut Gen| g.name(&["a", "b"]).to_string();
-        Action::ConfigTs(match g.rng.below(6) {
+        Action::ConfigTs(match g.rng.below(7) {
             0 | 1 => Step::Toggle,
             2 => Step::Ran { hash: hash(g), said: Err(g.text()) },
             3 => Step::Ran { hash: hash(g), said: Ok(vec![g.text()]) },
+            4 => Step::Called { title: g.text(), said: Err(g.text()) },
             _ => Step::Read { file: g.rng.coin().then(|| hash(g)), on: g.rng.coin().then(|| hash(g)) },
         })
     },
     |g| {
         use crate::model::completion::Offer;
-        use crate::model::language::{Place, Spot, Step};
+        use crate::model::language::{Doing, Place, Spot, Step};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(14) {
+        Action::Language(match g.rng.below(16) {
             0 | 1 => Step::Hover,
+            15 => Step::Start,
             2 => Step::TurnOn,
             3 => Step::Placed { file, place },
             4 => Step::Ended { repo, why: "gone".into() },
@@ -3910,6 +3913,7 @@ const MAKERS: &[Make] = &[
                 let spot = Spot { file: file.clone(), line, column, utf16: g.rng.coin() };
                 Step::Offered { ask, said: Ok(vec![offer("a", None), offer("let", Some(spot))]) }
             }
+            13 => Step::At { repo, at: if g.rng.coin() { Doing::Ready } else { Doing::Working("Indexing".into()) } },
             _ => Step::Answer { ask, said: Ok(g.rng.coin().then(|| "text".into())) },
         })
     },
@@ -4222,6 +4226,11 @@ const MAKERS: &[Make] = &[
     |_| Action::RoutineNew,
     |g| Action::RoutineFold { name: format!("Routine-{}", g.rng.below(4)) },
     |g| Action::RoutineGroupFold { repo: g.rng.coin().then(|| g.repo_path()) },
+    |g| {
+        let repo = g.rng.coin().then(|| "app".to_string());
+        let groups = [ListGroup::Apps(repo.clone()), ListGroup::Factories(repo), ListGroup::BuiltIn, ListGroup::Saved];
+        Action::GroupFold { group: g.rng.pick(&groups).clone() }
+    },
     |g| Action::SkillGroupFold { scope: if g.rng.coin() { Scope::Workspace } else { Scope::Global } },
     |g| Action::ProjectGroupFold { group: crate::projects::Group::ALL[g.rng.below(6)] },
     |g| Action::TodoTick { line: g.rng.below(8) as usize },
@@ -6232,7 +6241,7 @@ fn check(m: &Model) -> Result<(), String> {
         (
             Some((
                 "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                | "applet",
+                | "name",
                 field,
             )),
             Some(name),
@@ -6521,9 +6530,9 @@ fn check(m: &Model) -> Result<(), String> {
             ensure!(m.design.as_ref().is_some_and(|d| d.pane == *pane), "a change is typed for {pane}, not in Design");
             ensure!(text.text().chars().count() <= super::design::MAX_WORDS, "a typed change is too long");
         }
-        Some(MarkInput::Applet { text }) => {
-            ensure!(m.compose_modal() && m.compose_applet.is_some(), "a new app is named, its box closed");
-            ensure!(text.text().chars().count() <= crate::applets::MAX_NAME, "a new app's name is too long");
+        Some(MarkInput::Name { text }) => {
+            ensure!(m.compose_modal() && m.box_names(), "a new thing is named, its box closed");
+            ensure!(text.text().chars().count() <= crate::applets::MAX_NAME, "a box's name is too long");
         }
         Some(MarkInput::Jump) | None => {}
     }
@@ -6550,6 +6559,8 @@ fn check(m: &Model) -> Result<(), String> {
         );
     }
     if m.mark_input.is_some() {
+        // The box's name is typed over its box.
+        let boxed = boxed && !matches!(m.mark_input, Some(MarkInput::Name { .. }));
         let covered = boxed || m.keys || m.live.is_some() || m.visual.is_some();
         ensure!(
             !covered && m.mode() == Mode::Mark,
@@ -9303,18 +9314,23 @@ impl Run {
             let commenting = starts && matches!(m.mark_input, Some(MarkInput::Comment { .. }));
             // A change being typed goes with its Design (`settle_design`).
             let gone = gone || matches!(&mark_input, Some(MarkInput::Design { .. })) && m.design.is_none();
-            // A new app's name goes with its box.
-            let boxed = m.compose_modal() && m.compose_applet.is_some();
-            let gone = gone || matches!(&mark_input, Some(MarkInput::Applet { .. })) && !boxed;
+            // A box's name goes with it.
+            let boxed = m.compose_modal() && m.box_names();
+            let gone = gone || matches!(&mark_input, Some(MarkInput::Name { .. })) && !boxed;
             // An app just made opens in Design, its line typed in: after the user's wait their own step ended,
             // else only over another Design's line with no words (seed 16500).
             // And the user's comment on an app's pane.
             let designing = matches!(action, Action::AppletMade { .. } | Action::CommentTake)
                 && matches!(m.mark_input, Some(MarkInput::Design { .. }));
             let empty = matches!(&mark_input, Some(MarkInput::Design { text, .. }) if text.text().is_empty());
+            // The box's name picker again, from its own field.
+            let naming = matches!(
+                action,
+                Action::ComposePicker { .. } | Action::ComposePickerStep { .. } | Action::ComposeComplete
+            ) && matches!(m.mark_input, Some(MarkInput::Name { .. }));
             // An action of a feature off ends none.
             let kept = if user && gated.is_none() {
-                m.mark_input.is_none() || commenting || designing
+                m.mark_input.is_none() || commenting || designing || naming
             } else {
                 m.mark_input == mark_input || gone || (designing && empty)
             };
@@ -10924,13 +10940,8 @@ impl Run {
                     // The user's Fetch stack failed.
                     let fetched =
                         origin != Origin::Socket && matches!(&action, Action::StackFetched { why: Some(_), .. });
-                    // The config.ts the user turned on failed.
-                    let config = matches!(&action, Action::ConfigTs(crate::model::config_ts::Step::Ran { .. }));
                     ensure!(
-                        mic_lost
-                            || fetched
-                            || config
-                            || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
+                        mic_lost || fetched || ((tick || failed) && waited.is_some() && m.new_window.is_none()),
                         "{action:?} said {text:?}"
                     )
                 }
@@ -11112,6 +11123,16 @@ impl Run {
                     m.features.on(Feature::ConfigTs) && m.config_ts.on.as_ref() == Some(hash),
                     "{action:?} runs a config.ts the user did not turn on"
                 ),
+                // The user's own choice alone, of a command of the text they turned on.
+                Effect::ConfigTsCall { hash, title } => ensure!(
+                    user && matches!(action, Action::PaletteChoose { .. })
+                        && m.config_ts.on.as_ref() == Some(hash)
+                        && m.config_ts_commands().contains(title),
+                    "{origin:?}'s {action:?} runs {title:?} of config.ts"
+                ),
+                Effect::ConfigTsFailed { .. } => {
+                    ensure!(origin != Origin::Socket && matches!(action, Action::ConfigTs(_)), "{action:?} failed it")
+                }
                 Effect::SaveLanguageRepo { .. } => ensure!(
                     user && matches!(action, Action::Language(_) | Action::ViewerKey { .. }),
                     "{origin:?}'s {action:?} wrote language_repos"

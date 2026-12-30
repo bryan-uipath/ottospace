@@ -333,7 +333,7 @@ impl Model {
             // repository, unless one is chosen already.
             let chosen = self.compose_draft().is_none_or(|draft| draft.repo.is_some()) || self.compose_picked.no_repo;
             // Only a box that shows its repository: a new agent's has none, a new app's says where it is written.
-            let shows = self.compose_agent.is_none() && self.compose_applet.is_none();
+            let shows = self.compose_agent.is_none() && !self.compose_applet;
             if !chosen && shows && guess.is_some() && self.compose_picked.repo != guess {
                 // Paths read for the line were of the old place: read again there, as a pick does.
                 self.compose_picked.repo = guess;

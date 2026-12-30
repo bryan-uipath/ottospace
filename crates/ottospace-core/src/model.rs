@@ -20,7 +20,7 @@ use crate::inspect::{self, Inspector};
 use crate::key_use::{self, Binding, KeyUse};
 use crate::keys::Mods;
 use crate::layout::{Axis, Dir, Node, Rect, Zone};
-use crate::list::ListRow;
+use crate::list::{ListGroup, ListRow};
 use crate::listen::{self, Listening};
 use crate::marks::{self, Extra, MarkId, MarkInput, MarkOf, MarkRef, Marks, Need};
 use crate::progress;
@@ -454,7 +454,9 @@ struct KeptDraft {
     /// It was an agent's line (`compose_agent`).
     agent: Option<String>,
     /// It was a new app's (`compose_applet`).
-    applet: Option<String>,
+    applet: bool,
+    /// What it is called (`compose_name`).
+    name: String,
     /// The diff comments it was opened with (`compose_comments`).
     comments: Vec<(u32, usize)>,
     brief: Option<new_brief::NewBrief>,
@@ -3844,6 +3846,10 @@ pub enum Action {
     RoutineGroupFold {
         repo: Option<String>,
     },
+    /// Fold a group of Agents, Apps or Factories under its heading, or unfold it.
+    GroupFold {
+        group: crate::list::ListGroup,
+    },
     /// Fold a Skills scope (the workspace's, or the global one) under its heading, or unfold it.
     SkillGroupFold {
         scope: crate::skills::Scope,
@@ -4955,6 +4961,7 @@ impl Action {
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
             | Action::SkillGroupFold { .. }
+            | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
             | Action::TodoTick { .. }
@@ -5493,6 +5500,8 @@ impl Action {
             Action::WebOpen { .. } => Some(Feature::WebDevtools),
             Action::SideRail(_) => Some(Feature::SideRail),
             Action::Language(_) => Some(Feature::Language),
+            // One's end is heard with the flag off too.
+            Action::ConfigTs(config_ts::Step::Called { .. }) => None,
             Action::ConfigTs(_) => Some(Feature::ConfigTs),
             // Not a wait's end: one taken before the flag went off still has its way out.
             Action::ProgramEdit { wait: program_edit::Step::Ask { .. } } => Some(Feature::TerminalEditor),
@@ -5699,6 +5708,7 @@ impl Action {
             | Action::Unfilled { .. } => None,
             Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
+            | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
             | Action::TodoTick { .. }
@@ -6554,6 +6564,17 @@ pub enum Effect {
     /// Run the text kept, of `hash`, for what it registers (`config_ts::Step::Ran`).
     ConfigTsRun {
         hash: String,
+    },
+    /// Run its command `title`, as the user chose it (`config_ts::Step::Called`).
+    ConfigTsCall {
+        hash: String,
+        title: String,
+    },
+    /// `config.ts`, or a command of it, failed: its card, whose words the state never has (`notice::CONFIG_TS`).
+    /// `title`: the command's, none for the file.
+    ConfigTsFailed {
+        title: Option<String>,
+        text: String,
     },
     /// The user turned a language server on in `repo`: write it in the settings' `language_repos`.
     SaveLanguageRepo {
@@ -7554,6 +7575,7 @@ mod agent;
 pub mod agent_front;
 mod apart;
 mod ax_mode;
+mod box_name;
 pub mod box_read;
 pub mod box_waits;
 pub mod btw;
@@ -7667,6 +7689,10 @@ pub struct Model {
     pub(crate) language: language::Language,
     #[serde(skip)]
     pub(crate) config_ts: config_ts::ConfigTs,
+    /// Its commands that run now, by title: once at a time, whatever becomes of the file or the flag.
+    /// Never in the state: they are the user's words.
+    #[serde(skip)]
+    config_ts_calls: Vec<String>,
     /// The desktop's windows, each app's grant and the arrange switch. Not in
     /// the state yet: titles are the user's.
     #[serde(skip)]
@@ -7774,6 +7800,9 @@ pub struct Model {
     /// `layout.json`; each row says it (`Persona::folded`).
     #[serde(skip)]
     pub agents_folded: Vec<String>,
+    /// The groups folded under their headings (`GroupFold`).
+    #[serde(skip)]
+    groups_folded: Vec<ListGroup>,
     /// Each agent's colour the user picked, by its row's key (`agent_colors`; `Persona::colour`).
     #[serde(skip)]
     pub agent_colours: std::collections::BTreeMap<String, u8>,
@@ -7859,9 +7888,12 @@ pub struct Model {
     /// name. Its task's agent writes the agent's file.
     #[serde(skip)]
     pub compose_agent: Option<String>,
-    /// The box's line is what a new app should do (`AppletNew`): the name typed for it, `""` for none. ↵ files no task.
+    /// The box's line is what a new app should do (`AppletNew`). ↵ files no task.
     #[serde(skip)]
-    pub compose_applet: Option<String>,
+    pub compose_applet: bool,
+    /// What the new app, routine or agent is called (`box_names`): `""`, named from what it does.
+    #[serde(skip)]
+    pub(crate) compose_name: String,
     /// The diff comments the box was opened with, each with how many of its words: sent once it is
     /// submitted, not when it opens (Esc sends nothing).
     #[serde(skip)]
@@ -8679,6 +8711,7 @@ impl Default for Model {
             side_rail: side_rail::SideRail::default(),
             language: language::Language::default(),
             config_ts: Default::default(),
+            config_ts_calls: Vec::new(),
             ask_bar: None,
             ask_away: false,
             ask_left: None,
@@ -8702,6 +8735,7 @@ impl Default for Model {
             repo_dirs: repos::RepoDirs::default(),
             repos_folded: Vec::new(),
             agents_folded: Vec::new(),
+            groups_folded: Vec::new(),
             agent_colours: Default::default(),
             repos_open: Vec::new(),
             repos_held: Vec::new(),
@@ -8729,7 +8763,8 @@ impl Default for Model {
             compose_sheet: false,
             compose_routine: false,
             compose_agent: None,
-            compose_applet: None,
+            compose_applet: false,
+            compose_name: String::new(),
             compose_comments: Vec::new(),
             compose_picker: None,
             branches: None,
@@ -9857,7 +9892,7 @@ impl Model {
             | Action::MarkCancel
             | Action::MarkPrefix
             | Action::MarkEdit { .. }
-                if matches!(self.mark_input, Some(MarkInput::Design { .. } | MarkInput::Applet { .. })) =>
+                if matches!(self.mark_input, Some(MarkInput::Design { .. } | MarkInput::Name { .. })) =>
             {
                 Some(design::USERS_ALONE)
             }
@@ -9979,7 +10014,7 @@ impl Model {
             // Nor types in, files or closes the user's quick note: its pills are the user's to keep.
             action if self.quick.is_some() && self.drafts(action) => Some(quick::QUICK_USERS),
             // Nor a new app's: its words, place and model are what the user's ↵ builds.
-            action if self.compose_applet.is_some() && self.drafts(action) => Some(crate::applets::MAKERS_ALONE),
+            action if self.compose_applet && self.drafts(action) => Some(crate::applets::MAKERS_ALONE),
             Action::WorktreeRemoved { .. } if origin == Origin::Socket => Some(finish::SHELLS_ALONE),
             Action::LocalDay { .. } if origin == Origin::Socket => Some(finish::DAY_SHELLS),
             Action::DiskLow { .. } | Action::CallWorktree { .. } if origin == Origin::Socket => {
@@ -10061,6 +10096,7 @@ impl Model {
                     && !self.compose_theirs
                     && self.capture.is_none()
                     && (self.compose_line().is_some_and(|line| !line.is_empty())
+                        || !self.compose_name.is_empty()
                         || self.compose_picked != Picked::default()) =>
             {
                 Some(spaces::BOX_TYPING)
@@ -10478,7 +10514,7 @@ impl Model {
             | Action::HostSignIn { .. }
             | Action::HostShell { .. }
             | Action::SettingsDispatch { .. } => Some(true),
-            Action::AppletNew if self.compose_applet.is_none() => Some(true),
+            Action::AppletNew if !self.compose_applet => Some(true),
             _ => None,
         }
     }
@@ -10673,7 +10709,7 @@ impl Model {
             self.rename_over_talk = None;
         }
         self.settle_web_address();
-        self.settle_applet();
+        self.settle_name();
         self.settle_design(&mut effects);
         self.settle_opened_behind();
         self.settle_pr_threads();
@@ -10843,6 +10879,10 @@ impl Model {
         // Design's buttons leave its line the keyboard: the next change is typed at once.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Design { .. })) && matches!(action, Action::Design { .. }));
+        // Tab goes from the box's name to its next picker.
+        let own_mark = own_mark
+            || (matches!(self.mark_input, Some(MarkInput::Name { .. }))
+                && matches!(action, Action::ComposePickerStep { .. }));
         // And who sees the comment being typed.
         let own_mark = own_mark
             || (matches!(self.mark_input, Some(MarkInput::Comment { .. }))
@@ -11980,7 +12020,7 @@ impl Model {
             Action::FieldEdit { edit } => match self.field().map(|(of, _)| of) {
                 Some(
                     "mark" | "workbook" | "tab" | "task" | "worktree" | "project" | "address" | "comment" | "design"
-                    | "applet",
+                    | "name",
                 ) => {
                     if let Some(text) = self.mark_input.as_mut().and_then(MarkInput::text_mut) {
                         text.apply(edit);
@@ -12113,8 +12153,13 @@ impl Model {
                     Enter::Wait => return,
                     Enter::Add => {}
                 }
-                if self.compose_applet.is_some() {
+                if self.compose_applet {
                     return self.applet_submit(effects);
+                }
+                // A name another has: said, the line kept.
+                if let Some(why) = self.name_refused() {
+                    self.compose_note = Some(why);
+                    return;
                 }
                 // The machine named cannot take it: said, the line kept. Never run here instead.
                 if let Some(why) = self.box_refused() {
@@ -12168,6 +12213,9 @@ impl Model {
                     }
                     if let Some(name) = agent {
                         self.agent_draft(id, name);
+                    }
+                    if !self.compose_name.is_empty() {
+                        self.tasks.set_draft_name(id, self.compose_name.clone());
                     }
                     if !called.is_empty() {
                         // Never too many (`box_called`). Its place also when filed for later: its agents need it.
@@ -12235,7 +12283,7 @@ impl Model {
             Action::ComposePickerStep { delta } => self.picker_step(delta),
             Action::ComposeDefault => self.picker_make_default(effects),
             // A picture does not go to a new app.
-            Action::ComposePen if self.composing() && self.compose_applet.is_none() => {
+            Action::ComposePen if self.composing() && !self.compose_applet => {
                 self.compose_pen = true;
                 effects.push(Effect::PenStart);
             }
@@ -12526,6 +12574,18 @@ impl Model {
                     self.list_back(selected);
                 }
             }
+            Action::GroupFold { group } => {
+                let selected = self.list_row();
+                match self.groups_folded.iter().position(|folded| *folded == group) {
+                    Some(at) => drop(self.groups_folded.remove(at)),
+                    None => self.groups_folded.push(group.clone()),
+                }
+                // On its row still, else on the heading that folded it.
+                if selected.is_some() {
+                    self.list_back(Some(ListRow::Group(group)));
+                    self.list_back(selected);
+                }
+            }
             Action::SkillGroupFold { scope } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
                 self.skills.fold(scope);
@@ -12652,6 +12712,7 @@ impl Model {
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
                 Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
+                Some(ListRow::Group(group)) => self.act(Action::GroupFold { group }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
                 Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
@@ -12863,9 +12924,10 @@ impl Model {
                 });
                 let query = Field::new("", MAX_FILTER);
                 let themes = matches!(action, Action::PaletteThemes).then(|| self.themes_open(effects));
+                let own = self.config_ts_commands().to_vec();
                 // The theme in use: opening the list changes nothing.
                 let selected = themes.iter().flatten().position(|choice| choice.on).unwrap_or(0);
-                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None });
+                self.palette = Some(Palette { query, selected, tasks, features, themes, goto: None, own });
             }
             Action::PaletteGoTo if self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()) => {
                 self.goto_again(effects);
@@ -12938,11 +13000,15 @@ impl Model {
                     }
                     return;
                 }
-                match palette.matches().get(at) {
+                match palette.matches().into_iter().nth(at) {
                     // The command runs from where the keyboard was.
-                    Some(&command) => {
+                    Some(commands::Row::Command(command)) => {
                         self.palette_closed(effects);
                         effects.push(Effect::Run { command })
+                    }
+                    Some(commands::Row::Own(title)) => {
+                        self.palette_closed(effects);
+                        self.config_ts_call(title, effects)
                     }
                     // Nothing there: it stays open, so the query can be fixed.
                     None => self.palette = Some(palette),
@@ -13354,7 +13420,7 @@ impl Model {
             }
             Action::MarkLeave => {
                 self.design_untype();
-                self.applet_named();
+                self.name_typed();
                 self.mark_input = None;
             }
             Action::ListMarkEdit { field } => {
@@ -14072,19 +14138,27 @@ impl Model {
                 self.armed_diffs(effects);
             }
             Action::SetFactories { on, listed } => {
-                // A read may reorder rows: list mode stays on its factory.
+                // A read may reorder rows: list mode stays on its factory; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.factories.set(on, listed);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Factories);
                 }
             }
             Action::SetApplets { on, listed } => {
-                // A read may reorder rows: list mode stays on its app.
+                // A read may reorder rows: list mode stays on its app; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Apps);
                 }
@@ -14628,18 +14702,23 @@ impl Model {
     /// that repository's folder (`routines::repo_folder`), so it is the repository's routine.
     fn routine_authoring(&self, task: &Task) -> Option<String> {
         let dir = self.routines.dir.as_deref().filter(|_| task.routine_draft)?;
-        let repo = task.dir().filter(|dir| self.repos.iter().any(|repo| &repo.path == *dir));
-        let dir = match repo {
+        let dir = match self.routine_repo(task.dir()) {
             Some(repo) => format!("{dir}/{}", crate::routines::repo_folder(repo)),
             None => dir.to_string(),
         };
-        // Names and file names alike: `ci-check.md` named `ci` takes both, a broken file its own.
-        let stem = |file: &str| file.rsplit('/').next().unwrap_or(file).trim_end_matches(".md").to_string();
-        let listed = self.routines.listed.iter().flat_map(|r| [r.label().to_string(), stem(&r.file)]);
-        let mut taken: Vec<String> = listed.chain(self.routines.broken.iter().map(|b| stem(&b.file))).collect();
+        let mut taken: Vec<String> = self.routines.names().map(|(_, name)| name.to_string()).collect();
         (taken.sort(), taken.dedup());
         let room = crate::routines::MAX_ROUTINES.saturating_sub(self.routines.listed.len());
-        Some(crate::routines::authoring(&dir, &taken, room, &task.skills))
+        // Read back from a file: only a name its file could have.
+        let name = task.draft_name.as_deref().filter(|name| agents::default_name(name));
+        // Another repository's may have it: that is another routine.
+        taken.retain(|taken| name.is_none_or(|name| !taken.eq_ignore_ascii_case(name)));
+        Some(crate::routines::authoring(&dir, name, &taken, room, &task.skills))
+    }
+
+    /// The listed repository whose routine one written from `dir` is; none: global.
+    fn routine_repo<'a>(&self, dir: Option<&'a String>) -> Option<&'a str> {
+        dir.filter(|dir| self.repos.iter().any(|repo| &repo.path == *dir)).map(String::as_str)
     }
 
     /// `<runner> --resume <id>` (or its runner's), if a built-in runner can take the session over.
@@ -15363,7 +15442,7 @@ impl Model {
         }
         let picked = std::mem::take(&mut self.compose_picked);
         // A choice made before a word was typed is kept too.
-        let named = self.compose_applet.as_ref().is_some_and(|name| !name.is_empty());
+        let named = !self.compose_name.is_empty();
         let line = self.compose.take().filter(|line| !line.text().is_empty() || picked != Picked::default() || named);
         let images = std::mem::take(&mut self.compose_images);
         let (refs, folder, quick) =
@@ -15372,7 +15451,7 @@ impl Model {
         let users = self.compose_kept.as_ref().is_some_and(|kept| !kept.theirs);
         if let Some(line) = line.filter(|line| !(users && (self.compose_theirs || line.text().is_empty()))) {
             let (theirs, routine, agent) = (self.compose_theirs, self.compose_routine, self.compose_agent.clone());
-            let applet = self.compose_applet.clone();
+            let (applet, name) = (self.compose_applet, std::mem::take(&mut self.compose_name));
             let (comments, brief) = (std::mem::take(&mut self.compose_comments), self.compose_brief.take());
             let was = self.compose_kept.take().filter(|kept| (brief.is_some() || kept.own()) && !kept.theirs);
             let under = was.and_then(|kept| if kept.brief.is_some() { kept.under } else { Some(Box::new(kept)) });
@@ -15387,6 +15466,7 @@ impl Model {
                 routine,
                 agent,
                 applet,
+                name,
                 comments,
                 brief,
                 under,
@@ -15517,7 +15597,7 @@ impl Model {
             (|mark: char, name: &str| self.tag_listed(mark, name), |name: &str| self.pointed(name, true).is_some());
         let mut spans = compose::read_spans(line, listed, pointed, &self.loaded(line, &self.known, true));
         // A new app's box takes where and who alone: the rest is its words.
-        spans.retain(|span| self.compose_applet.is_none() || matches!(span.mark, '>' | '@'));
+        spans.retain(|span| !self.compose_applet || matches!(span.mark, '>' | '@'));
         spans
     }
 
@@ -15546,7 +15626,7 @@ impl Model {
             (self.compose, self.compose_refs, self.compose_folder) = (Some(kept.line), kept.refs, kept.folder);
             (self.compose_theirs, self.quick, self.compose_images) = (kept.theirs, kept.quick, kept.images);
             (self.compose_picked, self.compose_routine, self.compose_agent) = (kept.picked, kept.routine, kept.agent);
-            self.compose_applet = kept.applet;
+            (self.compose_applet, self.compose_name) = (kept.applet, kept.name);
             (self.compose_comments, self.compose_brief) = (kept.comments, kept.brief);
             self.compose_kept = kept.under.map(|under| *under);
             // A branch picked is in Existing branch.
@@ -15589,7 +15669,8 @@ impl Model {
         (self.compose_picker, self.compose_pen, self.compose_picked) = (None, false, Picked::default());
         self.branches = None;
         self.compose_routine = false;
-        (self.compose_agent, self.compose_applet) = (None, None);
+        (self.compose_agent, self.compose_applet) = (None, false);
+        self.compose_name.clear();
         self.compose_brief = None;
         self.compose_comments.clear();
         self.side_rail.boxed = false;
@@ -15841,7 +15922,7 @@ impl Model {
         }
         self.compose_picked.theirs |= !self.by_user;
         // The default agent is no choice: none is kept for it. A new app's default is not that one.
-        let default = |name: &String| name.eq_ignore_ascii_case(self.default_agent()) && self.compose_applet.is_none();
+        let default = |name: &String| name.eq_ignore_ascii_case(self.default_agent()) && !self.compose_applet;
         let name = name.filter(|name| mark != '@' || !default(name));
         // The quick note keeps its project as its own (its pill's × too).
         match (mark, self.quick.as_mut()) {
@@ -15971,7 +16052,7 @@ impl Model {
     /// The tags the box's line may hold: `%machine` once a worker is paired.
     pub fn tag_keys(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
         let machines = self.box_machines();
-        let applet = self.compose_applet.is_some();
+        let applet = self.compose_applet;
         let takes = move |key: &str| if applet { matches!(key, ">" | "@") } else { key != "%" || machines };
         TAG_KEYS.into_iter().filter(move |(key, _)| takes(key))
     }
@@ -16073,7 +16154,7 @@ impl Model {
             }
             '>' => self.repo_names().map(|(name, path)| of("repo", name, short(self.home.as_deref(), path))).collect(),
             '@' => {
-                let builds = |name: &&String| self.compose_applet.is_none() || self.builds_apps(name);
+                let builds = |name: &&String| !self.compose_applet || self.builds_apps(name);
                 let agents = self.known.names.agents.iter().filter(builds);
                 agents.map(|name| of("agent", name, self.agent_kind(name))).collect()
             }
@@ -16131,7 +16212,7 @@ impl Model {
             return None;
         }
         // Any other mark is a new app's words: `#fff`.
-        if self.compose_applet.is_some() && !matches!(key.1, '>' | '@' | '/') {
+        if self.compose_applet && !matches!(key.1, '>' | '@' | '/') {
             return None;
         }
         // What ↑ or ↓ did holds while the same word is typed on.
@@ -16584,7 +16665,9 @@ impl Model {
             }),
             _ => None,
         };
-        Some(agents::authoring(dir, name, saved.map(|saved| saved.name.as_str()), now.as_deref(), &taken))
+        let file = saved.map(|saved| saved.name.as_str());
+        let named = task.draft_name.as_deref().filter(|name| agents::default_name(name));
+        Some(agents::authoring(dir, name, named, file, now.as_deref(), &taken))
     }
 
     /// A run of `routine` filed as a task, not started: `by` says who started it.
@@ -17050,6 +17133,7 @@ impl Model {
                     | ListRow::RepoGroup(_)
                     | ListRow::RoutineGroup(_)
                     | ListRow::SkillGroup(_)
+                    | ListRow::Group(_)
                     | ListRow::ProjectGroup(_)
                     | ListRow::TodoHead(_)
             )
@@ -18339,7 +18423,7 @@ impl Model {
             Some(MarkInput::Address { text, .. }) => return Some(("address", text)),
             Some(MarkInput::Comment { text, .. }) => return Some(("comment", text)),
             Some(MarkInput::Design { text, .. }) => return Some(("design", text)),
-            Some(MarkInput::Applet { text }) => return Some(("applet", text)),
+            Some(MarkInput::Name { text }) => return Some(("name", text)),
             _ => {}
         }
         let picker = self.picker.as_ref().map(|picker| ("picker", &picker.query));
@@ -18399,8 +18483,8 @@ impl Model {
                 Some(MarkInput::Design { text, .. }) => Some(text),
                 _ => None,
             },
-            "applet" => match &self.mark_input {
-                Some(MarkInput::Applet { text }) => Some(text),
+            "name" => match &self.mark_input {
+                Some(MarkInput::Name { text }) => Some(text),
                 _ => None,
             },
             "comment" => match &self.mark_input {
@@ -18433,7 +18517,7 @@ impl Model {
             Mode::Mark if self.edits_comment() => return None,
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Comment { .. })) => "comment",
             Mode::Mark if matches!(self.mark_input, Some(MarkInput::Design { .. })) => "design",
-            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Applet { .. })) => "applet",
+            Mode::Mark if matches!(self.mark_input, Some(MarkInput::Name { .. })) => "name",
             Mode::Mark => "mark",
             Mode::Pick => "picker",
             Mode::Palette => "palette",
@@ -18460,6 +18544,35 @@ impl Model {
     /// The line in the new-task box.
     pub fn compose_line(&self) -> Option<&String> {
         self.compose.as_ref().map(Field::line)
+    }
+
+    /// The group of the apps `repo` names (none: the user's): by its folder, so one of another repository's of that
+    /// name is not folded too.
+    pub fn apps_group(&self, repo: Option<&str>) -> ListGroup {
+        let folder = |name: &str| self.workspace_repo().map_or(name.to_string(), |(dir, _)| dir.to_string());
+        ListGroup::Apps(repo.map(folder))
+    }
+
+    /// Whether `group`'s rows are folded under its heading.
+    pub fn is_folded(&self, group: &ListGroup) -> bool {
+        self.groups_folded.contains(group)
+    }
+
+    /// `items`' rows, each run of one group under its heading, which folds it.
+    fn group_rows<T>(
+        &self,
+        items: &[T],
+        group: impl Fn(&T) -> ListGroup,
+        rows: impl Fn(&T) -> Vec<ListRow>,
+    ) -> Vec<ListRow> {
+        let mut all = Vec::new();
+        for run in items.chunk_by(|a, b| group(a) == group(b)) {
+            let of = group(&run[0]);
+            let folded = self.is_folded(&of);
+            all.push(ListRow::Group(of));
+            all.extend(run.iter().filter(|_| !folded).flat_map(&rows));
+        }
+        all
     }
 
     /// The rows of the open section, top to bottom, as the secondary bar draws them.
@@ -18497,14 +18610,18 @@ impl Model {
                 rows
             }
             Some(Section::Factories) => {
-                self.factories.listed.iter().map(|factory| ListRow::Factory(factory.file.clone())).collect()
+                let row = |of: &crate::factories::Factory| vec![ListRow::Factory(of.file.clone())];
+                self.group_rows(&self.factories.listed, |of| ListGroup::Factories(of.group().map(String::from)), row)
             }
-            Some(Section::Apps) => self.applets.listed.iter().map(|app| ListRow::Applet(app.id.clone())).collect(),
+            Some(Section::Apps) => {
+                let row = |app: &crate::applets::App| vec![ListRow::Applet(app.id.clone())];
+                self.group_rows(&self.applets.listed, |app| self.apps_group(app.about.repo.as_deref()), row)
+            }
             Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {
                 self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
             }
-            Some(Section::Agents) => self.personas().into_iter().flat_map(|p| p.rows()).collect(),
+            Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
             }
@@ -20487,6 +20604,7 @@ mod tests {
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
         Action::SkillGroupFold { .. },
+        Action::GroupFold { .. },
         Action::ProjectGroupFold { .. },
         Action::ProjectUnfold { .. },
         Action::TodoTick { .. },
@@ -21338,6 +21456,7 @@ mod tests {
             Action::RoutineFold { name: "ci".into() },
             Action::RoutineGroupFold { repo: None },
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
+            Action::GroupFold { group: ListGroup::Saved },
             Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
             Action::ProjectUnfold { path: "/p/a".into() },
             Action::TodoTick { line: 0 },
@@ -22387,7 +22506,10 @@ mod tests {
         goto_open(&mut m);
         go_type(&mut m, ">next tab");
         let palette = m.palette.as_ref().expect("open");
-        assert_eq!((palette.view(), palette.matches().first()), (commands::View::Commands, Some(&Command::NextTab)));
+        assert_eq!(
+            (palette.view(), palette.matches().first()),
+            (commands::View::Commands, Some(&commands::Row::Command(Command::NextTab)))
+        );
         m.update(Action::FieldEdit { edit: Edit::Delete { to: Motion::Start } });
         assert_eq!(m.palette.as_ref().map(Palette::view), Some(commands::View::Places));
         go_type(&mut m, ">next tab");
@@ -22433,7 +22555,7 @@ mod tests {
         // Typing narrows it to its first match; ↓ wraps; ↵ runs the highlighted one and closes it.
         m.update(Action::FieldEdit { edit: Edit::Insert("next".into()) });
         let rows = m.palette.as_ref().map(Palette::matches).unwrap_or_default();
-        assert_eq!(rows[..2], [Command::FocusNext, Command::NextTab]);
+        assert_eq!(rows[..2], [Command::FocusNext, Command::NextTab].map(commands::Row::Command));
         m.update(Action::PaletteMove { delta: rows.len() as i32 + 1 });
         assert_eq!(m.update(Action::PaletteChoose { index: None }), vec![Effect::Run { command: Command::NextTab }]);
         assert_eq!((m.palette.is_none(), m.mode()), (true, Mode::Normal));

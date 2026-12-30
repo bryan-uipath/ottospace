@@ -425,11 +425,21 @@ pub fn qualified(routine: &Routine) -> String {
 /// Why a client's Run now, open or arming is refused.
 pub const USERS_ALONE: &str = "only the user runs a routine";
 
+/// What an agent told to write a new routine or saved agent in `dir` is told of the name the user gave it.
+pub(crate) fn named(dir: &str, name: &str) -> String {
+    format!(
+        " The user named it {name}: write {dir}/{name}.md, and use that name in it (of several, for the main one). \
+         If that file is there already, ask the user for another name."
+    )
+}
+
 /// What the agent of a routine's draft (the Routines section's +) is told, in its instructions:
 /// the files to write in `dir`, past the names `taken`, at most `room` more, the skills the user named
 /// for them, and that only the user arms one. e.g. `weekdays 9am: check CI on main, open an issue if red`.
-pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[String]) -> String {
+/// `name`: what the user called it, if anything.
+pub(crate) fn authoring(dir: &str, name: Option<&str>, taken: &[String], room: usize, skills: &[String]) -> String {
     let taken = if taken.is_empty() { "none yet".to_string() } else { taken.join(", ") };
+    let named = name.map(|name| named(dir, name)).unwrap_or_default();
     let skills = match skills {
         [] => String::new(),
         named => {
@@ -446,7 +456,7 @@ pub(crate) fn authoring(dir: &str, taken: &[String], room: usize, skills: &[Stri
          Write one new file per routine, {dir}/<name>.md, <name> lowercase words joined by hyphens, each \
          its own, not one of: \
          {taken}. At most {room} more fit (Taloplex lists {MAX_ROUTINES}): if the request needs more, ask \
-         first. Check that no file has that path first: never overwrite one. Write nothing else: never edit an existing routine, routines.json or settings, and never \
+         first. Check that no file has that path first: never overwrite one.{named} Write nothing else: never edit an existing routine, routines.json or settings, and never \
          arm or run it (only the user arms it, with the circle on its row in Routines).\n\n\
          Each one's frontmatter, YAML between --- lines:\n\
          - name: <name>\n\
@@ -530,7 +540,7 @@ impl Routines {
         (self.listed, self.broken) = (listed, broken);
     }
 
-    /// The section's rows, by group (`Entry::repo`: global first, then each repository by name),
+    /// The section's rows, by group (`Entry::repo`: each repository by name, then global),
     /// and in each files that did not read first (they need the user), then the soonest to fire;
     /// event triggers and patterns that never fire again last. By name on a tie.
     pub fn ordered(&self) -> Vec<Entry<'_>> {
@@ -545,8 +555,8 @@ impl Routines {
         entries.sort_by_key(|entry| {
             let group = entry.repo().map(|repo| (crate::repos::name_of(repo).to_lowercase(), repo.to_string()));
             match entry {
-                Entry::Broken(b) => (group, (0, 0), None, b.file.clone()),
-                Entry::Routine(r) => (group, rank(r), r.next_fire, r.name.to_lowercase()),
+                Entry::Broken(b) => (group.is_none(), group, (0, 0), None, b.file.clone()),
+                Entry::Routine(r) => (group.is_none(), group, rank(r), r.next_fire, r.name.to_lowercase()),
             }
         });
         entries
@@ -563,6 +573,21 @@ impl Routines {
             }
         }
         groups
+    }
+
+    /// Whether the group of `repo` (None: global) has a routine, or a file that did not read, named `name`.
+    pub(crate) fn has(&self, repo: Option<&str>, name: &str) -> bool {
+        self.names().any(|(of, taken)| of == repo && same(taken, name))
+    }
+
+    /// The names taken, each with its group's repository: `ci-check.md` named `ci` takes both, a broken file its own.
+    pub(crate) fn names(&self) -> impl Iterator<Item = (Option<&str>, &str)> {
+        fn stem(file: &str) -> &str {
+            let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+            crate::projects::md_stem(name).unwrap_or(name)
+        }
+        let listed = self.listed.iter().flat_map(|r| [r.label(), stem(&r.file)].map(|name| (r.repo.as_deref(), name)));
+        listed.chain(self.broken.iter().map(|b| (b.repo.as_deref(), stem(&b.file))))
     }
 
     /// Whether the group of `repo` (None: global) is folded.
@@ -2117,11 +2142,11 @@ pub(crate) mod tests {
         m.update(Action::OpenCompose { text: "plain".into() });
         assert!(!m.compose_routine);
         // Skills named are the routine's, said in its instructions.
-        assert!(authoring("/r", &[], 1, &["gh-triage".into()]).contains("skills for the routines: gh-triage"));
-        assert!(authoring("/r", &["ci".into(), "ci-check".into()], 1, &[]).contains("not one of: ci, ci-check."));
-        assert!(authoring("/r", &[], 1, &[]).contains("not one of: none yet."));
+        assert!(authoring("/r", None, &[], 1, &["gh-triage".into()]).contains("skills for the routines: gh-triage"));
+        assert!(authoring("/r", None, &["ci".into(), "ci-check".into()], 1, &[]).contains("not one of: ci, ci-check."));
+        assert!(authoring("/r", None, &[], 1, &[]).contains("not one of: none yet."));
         // A draft may write several routines (a port of a folder), as many as fit, never overwriting one.
-        let told = authoring("/r", &[], 3, &[]);
+        let told = authoring("/r", None, &[], 3, &[]);
         assert!(
             ["one new file per routine", "At most 3 more fit", "never overwrite one"].iter().all(|s| told.contains(s))
         );
@@ -2142,8 +2167,8 @@ pub(crate) mod tests {
             vec![Broken { file: "/code/app/x.md".into(), why: "no trigger".into(), repo: Some("/code/app".into()) }];
         let set = Action::SetRoutines { dir: Some("/r".into()), listed, broken };
         m.update(set.sent_by(Origin::System));
-        // Global first, then each repository by name; one `ci` each, named by its repository.
-        assert_eq!(names(&m.routines), ["ci", "!/code/app/x.md", "/code/app/docs", "/code/app/ci", "/code/zed/ci"]);
+        // Each repository by name, then Global; one `ci` each, named by its repository.
+        assert_eq!(names(&m.routines), ["!/code/app/x.md", "/code/app/docs", "/code/app/ci", "/code/zed/ci", "ci"]);
         let titles: Vec<String> = m.routines.listed.iter().map(Routine::title).collect();
         assert_eq!(titles, ["zed/ci", "ci", "app/ci", "app/docs"]);
         assert_eq!((shown("/code/app/ci"), shown("ci")), ("app/ci".to_string(), "ci".to_string()));
@@ -2168,7 +2193,7 @@ pub(crate) mod tests {
         assert!(told.contains("/r/-code-app/<name>.md"), "{told}");
         // `app` unlisted: its routines go at once, before the next read.
         m.update(Action::SetRepos { repos: vec![repo("zed")] }.sent_by(Origin::System));
-        assert_eq!(names(&m.routines), ["ci", "/code/zed/ci"]);
+        assert_eq!(names(&m.routines), ["/code/zed/ci", "ci"]);
         assert_eq!(repo_folder("/Users/me/code/my.app"), "-Users-me-code-my-app");
         assert_eq!(repo_folder(r"C:\code\app"), "-C--code-app", "a global folder's name never");
         assert_eq!(repo_folder(r"/code/app\"), if cfg!(windows) { "-code-app" } else { "-code-app-" });
@@ -2186,11 +2211,11 @@ pub(crate) mod tests {
         m.update(Action::ToggleSection { section: Section::Routines });
         let (global, app) = (ListRow::RoutineGroup(None), ListRow::RoutineGroup(Some("/code/app".into())));
         let (ci, app_ci) = (ListRow::Routine("ci".into()), ListRow::Routine("/code/app/ci".into()));
-        assert_eq!(m.list_rows(), [global.clone(), ci.clone(), app.clone(), app_ci.clone()]);
+        assert_eq!(m.list_rows(), [app.clone(), app_ci.clone(), global.clone(), ci.clone()]);
         // List mode starts on a routine, not a heading; a fold over it moves it to the heading.
         assert_eq!(m.list, Some(1));
-        m.update(Action::RoutineGroupFold { repo: None });
-        assert_eq!((m.list_rows(), m.list), (vec![global.clone(), app.clone(), app_ci.clone()], Some(0)));
+        m.update(Action::RoutineGroupFold { repo: Some("/code/app".into()) });
+        assert_eq!((m.list_rows(), m.list), (vec![app.clone(), global.clone(), ci.clone()], Some(0)));
         // A first read into list mode already on (the section opened empty): it starts on a routine.
         let mut fresh = Model::default();
         fresh.update(
@@ -2203,10 +2228,10 @@ pub(crate) mod tests {
         assert_eq!(fresh.list, Some(1));
         // ↵ on a heading unfolds it, and folds it again; a click folds another.
         m.update(Action::ListChoose { axis: crate::Axis::Right });
-        assert_eq!(m.list_rows(), [global.clone(), ci, app.clone(), app_ci]);
+        assert_eq!(m.list_rows(), [app.clone(), app_ci, global.clone(), ci]);
         m.update(Action::ListChoose { axis: crate::Axis::Right });
-        m.update(Action::RoutineGroupFold { repo: Some("/code/app".into()) });
-        assert_eq!(m.list_rows(), [global, app]);
+        m.update(Action::RoutineGroupFold { repo: None });
+        assert_eq!(m.list_rows(), [app, global]);
     }
 
     #[test]
