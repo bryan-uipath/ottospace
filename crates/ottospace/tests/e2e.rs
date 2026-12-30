@@ -8659,6 +8659,12 @@ fn the_agents_section_lists_each_agent_what_it_runs_and_its_tasks() {
     assert_eq!(folded["task_rows"], json!([]));
     otto.user_click(at(rect(&rows[3]["row"]), 0.3, 0.5));
     otto.wait_for("bob open", |o| (bob(o)["task_rows"].as_array()?.len() == 1).then_some(()));
+    // His group's heading folds him away, and back.
+    let heading = at(otto.control("agent-group:global"), 0.5, 0.5);
+    otto.user_click(heading);
+    otto.wait_for("Global folded", |o| bob(o)["row"].is_null().then_some(()));
+    otto.user_click(heading);
+    otto.wait_for("Global unfolded", |o| (!bob(o)["row"].is_null()).then_some(()));
     // Each its own colour; Bob's ⋯ on hover picks teal, written to the settings.
     let colours: Vec<&Value> = rows.iter().map(|r| &r["colour"]).collect();
     assert_eq!(colours, [&json!(0), &json!(1), &json!(2), &json!(3)]);
@@ -41150,7 +41156,7 @@ done
     // Delete app…: asked; a client's ↵ and the user's ↵ alone answer nothing; ⌘↵ removes all of it.
     otto.user_key("escape");
     otto.call(json!({"cmd": "section", "section": "apps"}));
-    let delete = |otto: &Otto| {
+    let delete = |otto: &Otto, label: bool| {
         let dots = otto.wait_for("the last row's ⋯, at rest", |o| {
             let drawn = o.drawn();
             drawn["overlays"]["sidebar"].as_array()?;
@@ -41160,17 +41166,23 @@ done
             o.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
             o.control_opt("applet-menu:1")
         });
-        otto.user_click(at(dots, 0.5, 0.5));
+        if label {
+            // Its label opens this app's menu, the heading over it counted as no app.
+            let (_, labels) = sneak(otto);
+            otto.user_key(&letters(&labels["applet-menu:1"]));
+        } else {
+            otto.user_click(at(dots, 0.5, 0.5));
+        }
         otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
         assert_eq!(look()["state"]["confirm"]["applet"], true, "its name is not said");
     };
-    delete(&otto);
+    delete(&otto, false);
     otto.raw(&json!({"cmd": "key", "keys": "enter"}).to_string());
     otto.user_key("enter");
     assert_eq!(look()["state"]["confirm"]["applet"], true);
     otto.user_key("escape");
     assert!(home.join("apps/wheel").is_dir(), "Esc keeps it");
-    delete(&otto);
+    delete(&otto, true);
     otto.user_key("cmd-enter");
     otto.wait_for("its row gone", |o| (o.drawn()["apps_bar"]["rows"].as_array()?.len() == 1).then_some(()));
     let left = ["apps/wheel", "app-data/wheel", "app-drafts/wheel"].map(|dir| home.join(dir).exists());

@@ -20,7 +20,7 @@ use crate::inspect::{self, Inspector};
 use crate::key_use::{self, Binding, KeyUse};
 use crate::keys::Mods;
 use crate::layout::{Axis, Dir, Node, Rect, Zone};
-use crate::list::ListRow;
+use crate::list::{ListGroup, ListRow};
 use crate::listen::{self, Listening};
 use crate::marks::{self, Extra, MarkId, MarkInput, MarkOf, MarkRef, Marks, Need};
 use crate::progress;
@@ -3846,6 +3846,10 @@ pub enum Action {
     RoutineGroupFold {
         repo: Option<String>,
     },
+    /// Fold a group of Agents, Apps or Factories under its heading, or unfold it.
+    GroupFold {
+        group: crate::list::ListGroup,
+    },
     /// Fold a Skills scope (the workspace's, or the global one) under its heading, or unfold it.
     SkillGroupFold {
         scope: crate::skills::Scope,
@@ -4957,6 +4961,7 @@ impl Action {
             | Action::RoutineFold { .. }
             | Action::RoutineGroupFold { .. }
             | Action::SkillGroupFold { .. }
+            | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
             | Action::TodoTick { .. }
@@ -5701,6 +5706,7 @@ impl Action {
             | Action::Unfilled { .. } => None,
             Action::ToggleSection { .. }
             | Action::SkillGroupFold { .. }
+            | Action::GroupFold { .. }
             | Action::ProjectGroupFold { .. }
             | Action::ProjectUnfold { .. }
             | Action::TodoTick { .. }
@@ -7777,6 +7783,9 @@ pub struct Model {
     /// `layout.json`; each row says it (`Persona::folded`).
     #[serde(skip)]
     pub agents_folded: Vec<String>,
+    /// The groups folded under their headings (`GroupFold`).
+    #[serde(skip)]
+    groups_folded: Vec<ListGroup>,
     /// Each agent's colour the user picked, by its row's key (`agent_colors`; `Persona::colour`).
     #[serde(skip)]
     pub agent_colours: std::collections::BTreeMap<String, u8>,
@@ -8708,6 +8717,7 @@ impl Default for Model {
             repo_dirs: repos::RepoDirs::default(),
             repos_folded: Vec::new(),
             agents_folded: Vec::new(),
+            groups_folded: Vec::new(),
             agent_colours: Default::default(),
             repos_open: Vec::new(),
             repos_held: Vec::new(),
@@ -12546,6 +12556,18 @@ impl Model {
                     self.list_back(selected);
                 }
             }
+            Action::GroupFold { group } => {
+                let selected = self.list_row();
+                match self.groups_folded.iter().position(|folded| *folded == group) {
+                    Some(at) => drop(self.groups_folded.remove(at)),
+                    None => self.groups_folded.push(group.clone()),
+                }
+                // On its row still, else on the heading that folded it.
+                if selected.is_some() {
+                    self.list_back(Some(ListRow::Group(group)));
+                    self.list_back(selected);
+                }
+            }
             Action::SkillGroupFold { scope } => {
                 let selected = self.list.and_then(|at| self.list_rows().into_iter().nth(at));
                 self.skills.fold(scope);
@@ -12672,6 +12694,7 @@ impl Model {
                 Some(ListRow::RoutineRun(task)) => self.act(Action::RoutineRunOpen { task }, effects),
                 Some(ListRow::RoutineGroup(repo)) => self.act(Action::RoutineGroupFold { repo }, effects),
                 Some(ListRow::ProjectGroup(group)) => self.act(Action::ProjectGroupFold { group }, effects),
+                Some(ListRow::Group(group)) => self.act(Action::GroupFold { group }, effects),
                 Some(ListRow::SkillGroup(scope)) => self.act(Action::SkillGroupFold { scope }, effects),
                 Some(ListRow::Applet(id)) => self.act(Action::PageOpen { page: web::Page::App { id } }, effects),
                 // ↵ on a skill opens its SKILL.md in a viewer.
@@ -14092,19 +14115,27 @@ impl Model {
                 self.armed_diffs(effects);
             }
             Action::SetFactories { on, listed } => {
-                // A read may reorder rows: list mode stays on its factory.
+                // A read may reorder rows: list mode stays on its factory; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Factories) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.factories.set(on, listed);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Factories);
                 }
             }
             Action::SetApplets { on, listed } => {
-                // A read may reorder rows: list mode stays on its app.
+                // A read may reorder rows: list mode stays on its app; a first one, past its heading.
+                let was_empty = self.sidebar() == Some(Section::Apps) && self.list_rows().is_empty();
                 let kept = self.list_row();
                 self.applets.set(on, listed);
                 self.list_back(kept);
+                if was_empty && self.list.is_some() {
+                    self.list = Some(self.first_row());
+                }
                 if !on {
                     self.section_gone(Section::Apps);
                 }
@@ -17079,6 +17110,7 @@ impl Model {
                     | ListRow::RepoGroup(_)
                     | ListRow::RoutineGroup(_)
                     | ListRow::SkillGroup(_)
+                    | ListRow::Group(_)
                     | ListRow::ProjectGroup(_)
                     | ListRow::TodoHead(_)
             )
@@ -18491,6 +18523,35 @@ impl Model {
         self.compose.as_ref().map(Field::line)
     }
 
+    /// The group of the apps `repo` names (none: the user's): by its folder, so one of another repository's of that
+    /// name is not folded too.
+    pub fn apps_group(&self, repo: Option<&str>) -> ListGroup {
+        let folder = |name: &str| self.workspace_repo().map_or(name.to_string(), |(dir, _)| dir.to_string());
+        ListGroup::Apps(repo.map(folder))
+    }
+
+    /// Whether `group`'s rows are folded under its heading.
+    pub fn is_folded(&self, group: &ListGroup) -> bool {
+        self.groups_folded.contains(group)
+    }
+
+    /// `items`' rows, each run of one group under its heading, which folds it.
+    fn group_rows<T>(
+        &self,
+        items: &[T],
+        group: impl Fn(&T) -> ListGroup,
+        rows: impl Fn(&T) -> Vec<ListRow>,
+    ) -> Vec<ListRow> {
+        let mut all = Vec::new();
+        for run in items.chunk_by(|a, b| group(a) == group(b)) {
+            let of = group(&run[0]);
+            let folded = self.is_folded(&of);
+            all.push(ListRow::Group(of));
+            all.extend(run.iter().filter(|_| !folded).flat_map(&rows));
+        }
+        all
+    }
+
     /// The rows of the open section, top to bottom, as the secondary bar draws them.
     pub fn list_rows(&self) -> Vec<ListRow> {
         match self.sidebar() {
@@ -18526,14 +18587,18 @@ impl Model {
                 rows
             }
             Some(Section::Factories) => {
-                self.factories.listed.iter().map(|factory| ListRow::Factory(factory.file.clone())).collect()
+                let row = |of: &crate::factories::Factory| vec![ListRow::Factory(of.file.clone())];
+                self.group_rows(&self.factories.listed, |of| ListGroup::Factories(of.group().map(String::from)), row)
             }
-            Some(Section::Apps) => self.applets.listed.iter().map(|app| ListRow::Applet(app.id.clone())).collect(),
+            Some(Section::Apps) => {
+                let row = |app: &crate::applets::App| vec![ListRow::Applet(app.id.clone())];
+                self.group_rows(&self.applets.listed, |app| self.apps_group(app.about.repo.as_deref()), row)
+            }
             Some(Section::Skills) => self.skills.list_rows(),
             Some(Section::History) => {
                 self.history_shown().into_iter().map(|s| ListRow::Past(s.runner.clone(), s.id.clone())).collect()
             }
-            Some(Section::Agents) => self.personas().into_iter().flat_map(|p| p.rows()).collect(),
+            Some(Section::Agents) => self.group_rows(&self.personas(), |p| p.group(), |p| p.rows()),
             Some(Section::Changes) => {
                 self.changes_files().into_iter().map(|((area, path), _)| ListRow::Change(area, path)).collect()
             }
@@ -20516,6 +20581,7 @@ mod tests {
         Action::RoutineFold { .. },
         Action::RoutineGroupFold { .. },
         Action::SkillGroupFold { .. },
+        Action::GroupFold { .. },
         Action::ProjectGroupFold { .. },
         Action::ProjectUnfold { .. },
         Action::TodoTick { .. },
@@ -21367,6 +21433,7 @@ mod tests {
             Action::RoutineFold { name: "ci".into() },
             Action::RoutineGroupFold { repo: None },
             Action::SkillGroupFold { scope: crate::skills::Scope::Global },
+            Action::GroupFold { group: ListGroup::Saved },
             Action::ProjectGroupFold { group: crate::projects::Group::Quiet },
             Action::ProjectUnfold { path: "/p/a".into() },
             Action::TodoTick { line: 0 },

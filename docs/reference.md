@@ -2115,7 +2115,7 @@ then does nothing (a toast says so). A preference is a normal setting.
 
 - Agents: the section (after Tasks) lists the worker (`default_agent`, its `default_effort` after its model: `claude opus-5.6 · high`),
   the dispatcher (`dispatcher.md`, else the briefer: Ask, a remote device's say, dictation's commands; on Codex its row says `sandboxed`), the
-  briefer (task names, needs lines, briefs) and each saved agent, each with its runner and model (a built-in's refusal in red),
+  briefer (task names, needs lines, briefs) and each saved agent, under two headings that fold (Built-in, then Global), each with its runner and model (a built-in's refusal in red),
   then the undone tasks it works (the dispatcher: its latest jobs that ran a tool, done tasks of their own Dispatcher group in Tasks, each its call's conversation, which goes on as any task's): a task filed for a saved agent (its `@agent`, or a saved `default_agent`)
   is that agent's, kept when a model pick or a new default comes; any other the worker's. A task's click opens its conversation.
   The header's + (New agent) opens the new-task box: what you type files a task in `~/.ottospace/agents`
@@ -2298,7 +2298,7 @@ over 256 KB is not read. Ask adds one too: "remind me to …" (⌘⌘). With `ag
 The left rail has a Routines cell under Tasks. Its list is the routine files
 in `~/.ottospace/routines` and its folders (global), and each listed repository's, in
 `~/.ottospace/routines/<path with every non-alphanumeric as ->` (`-Users-me-code-app`) and in the
-repository's own `.ottospace/routines`, under a heading each that folds as a repository's name does (a click or ↵): Global first, then each repository. Each row's arm glyph leads it, in one column.
+repository's own `.ottospace/routines`, under a heading each that folds as a repository's name does (a click or ↵): each repository first, then Global. Each row's arm glyph leads it, in one column.
 A repository's routine is titled `<repo>/<name>` and runs in the repository; a file in the
 repository's own folder never runs without asking (`bypassPermissions` there is refused). ottobot's skill
 format, unchanged, a Markdown file
@@ -2458,7 +2458,7 @@ Only you make an app, never a client.
 (`~/.ottospace/app-data/<id>`) and its draft to the Trash. Leave Design first. A repository's you remove with git.
 
 **A repository's apps** are the folders of its `.ottospace/apps`, made as yours are, and shared as its files are: move an app's
-folder there and commit it. In a workspace of a listed repository they are listed first, under its name, then **Global**;
+folder there and commit it. In a workspace of a listed repository they are listed first, under its name, then **Global**, each heading folding (a click or ↵);
 two of one name are both listed. Each checkout's is its own: its page, its draft and its versions
 (`~/.ottospace/app-history/<id>`). What one keeps is on this Mac (`app-data`), one for all the repository's checkouts, never in it.
 Keep writes the file in the checkout and commits nothing there. It is someone else's page perhaps, in the same box: no network, no file.
