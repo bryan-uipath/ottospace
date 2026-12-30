@@ -108,7 +108,10 @@ impl Model {
         let head = self.viewer(hover.pane)?.caret.as_ref()?.head;
         let buffer = &self.doc(hover.pane)?.buffer;
         let typed = buffer.text().get(word.start..head)?;
-        let found = offers.iter().enumerate().filter_map(|(index, offer)| {
+        // One that came by itself offers no `answer` to an `n`: its first letter is typed.
+        let first = |text: &str| text.chars().next().map(|c| c.to_lowercase().to_string());
+        let begun = |offer: &Offer| !hover.quiet || typed.is_empty() || first(typed) == first(&offer.label);
+        let found = offers.iter().enumerate().filter(|(_, offer)| begun(offer)).filter_map(|(index, offer)| {
             // On the word's own line, or a server took text the user does not see go.
             let from = offer.from.as_ref().map(|spot| spot.byte(buffer));
             let from = from.filter(|from| *from <= word.start && buffer.line_of(*from) == buffer.line_of(head));

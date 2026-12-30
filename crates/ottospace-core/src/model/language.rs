@@ -2144,14 +2144,14 @@ mod tests {
         typed(&mut m, "t");
         assert_eq!((m.language.asks, m.language_shown()), (1, None), "nothing is said while it is asked");
         typed(&mut m, "i");
-        answered(&mut m, &["tide", "timid"]);
-        assert_eq!((m.language.asks, labels(&m)), (1, vec!["tide", "timid"]));
+        answered(&mut m, &["tide", "timid", "Tile", "until"]);
+        assert_eq!((m.language.asks, labels(&m)), (1, vec!["tide", "timid", "Tile"]), "none a letter within begins");
         // None left: hidden, and its keys are the editor's; ⌫ brings it back.
         typed(&mut m, "x");
         assert_eq!(m.language_shown(), None);
         assert_eq!(m.language_key("escape"), None);
         key(&mut m, "backspace", Origin::User);
-        assert_eq!(labels(&m), ["tide", "timid"]);
+        assert_eq!(labels(&m), ["tide", "timid", "Tile"]);
         keys(&mut m, "enter");
         assert_eq!(text(&m), "tide let a\nlet b\n");
         // All of it typed, or nothing yet, ↵ is a line break; ⇥ takes one.

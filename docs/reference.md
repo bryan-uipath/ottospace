@@ -1530,7 +1530,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   it or the text is elsewhere: this name's alone, not another's of the same letters. In a diff too, on the lines a hover reads.
   It asks only a server that already runs.
 - **A word finished** (the same flag and server): what may finish a word is listed as you begin it, or type a `.`, once the
-  server is ready (`editor.suggest_as_you_type`: `false`, at ⌃Space alone). A list that came so leaves ↵ a line break until you
+  server is ready (`editor.suggest_as_you_type`: `false`, at ⌃Space alone). A list that came so offers only what begins with your first letter, leaves ↵ a line break until you
   typed part of what it would finish, says nothing with nothing to offer, and goes with vim's Esc. ⌃Space lists it anywhere
   (⌥Esc too: macOS may keep ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
   Insert only, and with one cursor. What would add an import is not listed yet.
