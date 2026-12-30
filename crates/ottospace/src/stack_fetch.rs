@@ -289,7 +289,8 @@ fn own(top: &Path, oid: &str) -> Option<(own::Seen, u32)> {
     Some((own::Seen { how: own::Own::Newer, dirty: !said.out.trim().is_empty() }, behind))
 }
 
-/// The repository's own config names a program a checkout or a merge would run: a filter, or what verifies a signature.
+/// The repository's own config names a program a checkout or a merge would run: a filter, LFS's own, what verifies a
+/// signature, or what a partial clone's fetch runs.
 /// The user's own (LFS, say) are not it. None: git could not say.
 fn own_programs(top: &Path) -> Option<bool> {
     let mut config = crate::child::git(top);
@@ -298,8 +299,13 @@ fn own_programs(top: &Path) -> Option<bool> {
     let names: Vec<&str> = said.out.split('\0').collect();
     let runs = |key: &str| {
         let last = key.rsplit('.').next().unwrap_or_default();
-        (key.starts_with("filter.") && matches!(last, "clean" | "smudge" | "process"))
-            || (key.starts_with("gpg.") && matches!(last, "program" | "defaultkeycommand"))
+        match key.split('.').next().unwrap_or_default() {
+            "filter" => matches!(last, "clean" | "smudge" | "process"),
+            "lfs" => matches!(last, "clean" | "smudge" | "path" | "standalonetransferagent"),
+            "gpg" => matches!(last, "program" | "defaultkeycommand"),
+            "remote" => matches!(last, "uploadpack" | "vcs"),
+            _ => false,
+        }
     };
     // A scope that is not the user's or the system's: the repository's, a worktree's, or one not known.
     let own = |pair: &[&str]| !matches!(pair[0], "global" | "system") && runs(pair[1]);
@@ -330,6 +336,8 @@ fn forward(top: &Path, branch: &str, oid: &str, head: &str) -> Result<u32, Why> 
     };
     let mut git = writer(top, &hooks);
     // An ignored file in the way is the user's too: git writes over those else.
+    // Nor does it clean up after itself: that has hooks of its own.
+    git.args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"]);
     git.args(["-c", "submodule.recurse=false", "merge", "--ff-only", "--no-autostash", "--no-overwrite-ignore"]);
     git.args(["--quiet", oid]);
     // Its files are the user's: stopped half way, some would be written and the index locked.
@@ -514,7 +522,15 @@ mod tests {
         std::fs::remove_file(near.join("c")).unwrap();
         assert_eq!(git(&near, &["rev-parse", "origin/a/b"]), old, "nor does origin's");
         // A program the repository's own config names: a filter, or a signature's verifier.
-        for key in ["filter.made.smudge", "gpg.program", "gpg.ssh.defaultKeyCommand"] {
+        for key in [
+            "filter.made.smudge",
+            "gpg.program",
+            "gpg.ssh.defaultKeyCommand",
+            "lfs.customtransfer.made.path",
+            "lfs.standaloneTransferAgent",
+            "lfs.extension.made.smudge",
+            "remote.origin.uploadpack",
+        ] {
             git(&near, &["config", key, &format!("touch '{}'", ran.display())]);
             stays(Why::Programs);
             git(&near, &["config", "--unset", key]);

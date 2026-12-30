@@ -114,7 +114,7 @@ its files; Fetch stack alone would bring the commits while the diff still shows 
   no agent at work there. Otherwise the line says what is in the way, with no button.
 - Checked again just before: the branch, its files, what each side has. Then `git merge --ff-only --no-overwrite-ignore`,
   hooks off. All of it moves, or nothing.
-- Not where the repository's own config names a filter or a signature's verifier: `git pull` in a terminal runs those, not
+- Not where the repository's own config names a program (a filter, LFS's own, a signature's verifier, an upload-pack): `git pull` in a terminal runs those, not
   ottospace. The user's own (LFS) do run. Nor for a fork's pull request.
 - `origin/<branch>` moves forward with it: the user's branch has those commits, so their `--force-with-lease` stays
   honest, and `git status` does not call it ahead.
