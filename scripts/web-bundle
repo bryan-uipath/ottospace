@@ -3,7 +3,7 @@
 # the app, Chromium's framework and its five helper apps, as CEF needs them, signed ad hoc.
 # A dev build; `--release` a release one (`scripts/package.sh`); `--cef` only gets CEF, for a cargo build of your own.
 # Needs CMake and Ninja (`brew install cmake ninja`). CEF 158's binaries: CEF_PATH, or downloaded
-# once (~135 MB, checked) into ~/.cache/ottospace/cef-158.
+# once (~135 MB, checked) into ~/.cache/ottospace/cef-158. bun, which runs `config.ts`: once (~40 MB, checked) beside it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -56,6 +56,26 @@ cargo build --locked $([ $profile = release ] && echo --release) -p ottospace --
 if [ $profile = release ]; then
   rustup target add x86_64-unknown-linux-musl >&2
   cargo build --release --locked -p ottospace-worker --bin ottospace-worker --target x86_64-unknown-linux-musl
+fi
+# bun, pinned: a new version changes both lines here, and `scripts/bun-LICENSE.md` (its LICENSE.md at that tag).
+bun_version=1.4.5
+bun_sha256=b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10
+bun="$HOME/.cache/ottospace/bun-$bun_version/bun"
+# Another Mac than Apple silicon carries none: it runs the bun installed there.
+if [ "$(uname -m)" != arm64 ]; then
+  bun=""
+elif [ ! -x "$bun" ]; then
+  got_bun="$(mktemp -d)"
+  trap 'rm -rf "${tmp:-}" "$got_bun"' EXIT
+  echo "Downloading bun $bun_version into $(dirname "$bun")" >&2
+  curl -fL --retry 3 --proto =https -o "$got_bun/bun.zip" \
+    "https://github.com/oven-sh/bun/releases/download/bun-v$bun_version/bun-darwin-aarch64.zip"
+  echo "$bun_sha256  $got_bun/bun.zip" | shasum -a 256 -c - >/dev/null
+  ditto -x -k "$got_bun/bun.zip" "$got_bun"
+  mkdir -p "$(dirname "$bun")"
+  # Whole or not there: another checkout may be bundling too.
+  cp "$got_bun/bun-darwin-aarch64/bun" "$bun.$$"
+  mv "$bun.$$" "$bun"
 fi
 # The package id ends in the version, e.g. "path+file:///.../crates/ottospace#0.1.0".
 version="$(cargo pkgid -p ottospace)"
@@ -119,6 +139,13 @@ mkdir -p "$app/Contents/Resources"
 cp crates/ottospace/assets/ottospace.icns "$app/Contents/Resources/"
 if [ $profile = release ]; then
   cp "$target/x86_64-unknown-linux-musl/release/ottospace-worker" "$app/Contents/Resources/ottospace-worker-x86_64-linux"
+fi
+if [ -n "$bun" ]; then
+  mkdir -p "$app/Contents/Helpers"
+  cp "$bun" "$app/Contents/Helpers/bun"
+  cp scripts/bun-LICENSE.md "$app/Contents/Resources/"
+  # Ours in place of its own signature: no entitlement, as without the hardened runtime its JIT needs none.
+  codesign --force --sign - "$app/Contents/Helpers/bun"
 fi
 plist ottospace 0 >"$app/Contents/Info.plist"
 cp -R "$cef/Chromium Embedded Framework.framework" "$app/Contents/Frameworks/"

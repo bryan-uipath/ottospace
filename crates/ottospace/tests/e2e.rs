@@ -41086,6 +41086,22 @@ fn a_factorys_file_is_its_city() {
     assert!(!said.contains("queue: priority"), "its own alone: {said}");
 }
 
+/// The app carries the bun that runs `config.ts`: signed as we sign it, it runs a file and its JIT works.
+#[test]
+#[ignore = "runs the web bundle; run with `cargo e2e`"]
+fn the_apps_own_bun_reads_config_ts() {
+    let home = user_folder("config-ts-bun", "{}");
+    let file = home.join("config.ts");
+    let text = "import { command } from \"taloplex\";\nlet n = 0;\nfor (let i = 0; i < 5e7; i++) n += i % 7;\n\
+                command(`${n} ${process.execPath.endsWith(\"/Contents/Helpers/bun\")}`, () => {});\n";
+    std::fs::write(&file, text).unwrap();
+    let mut check = Command::new(support::app());
+    check.args(["config", "check"]).arg(&file).env("OTTOSPACE_E2E", "1").env("OTTOSPACE_HOME", &*home);
+    let said = check.env_remove("OTTOSPACE_BUN").output().unwrap();
+    let out = String::from_utf8_lossy(&said.stdout);
+    assert!(out.contains("149999997 true"), "{out}{}", String::from_utf8_lossy(&said.stderr));
+}
+
 /// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once
 /// it changes; its commands are rows of the palette, run by the user alone. A stand-in for bun says the file
 /// registers two commands, notes the one it is asked to run, and fails the second.

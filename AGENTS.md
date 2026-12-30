@@ -490,6 +490,7 @@ separate trust decision: see `docs/ai/1-initial-brainstorm/accessibility.md`.
   is downloaded once, checked by SHA-1, into `~/.cache/ottospace/cef-158`; the script links it at `target/cef`, the one path
   cargo builds against (`.cargo/config.toml`). `--release` builds what
   `build-web.yml` and `release.yml` zip. Never ship `ottospace-canary` in it.
+  bun, which runs `config.ts`, is `Contents/Helpers/bun`, pinned there by version and SHA-256 (moving it: `DEVELOPMENT.md`).
 - `scripts/dmg/build <app> <out.dmg>` packs the web app into the DMG `package.sh` publishes
   (dmgbuild, pinned by hash). Its window's picture is generated: change `scripts/dmg/background.svg`
   and run `scripts/dmg/background.sh`.

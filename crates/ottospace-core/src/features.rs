@@ -288,7 +288,7 @@ impl Feature {
                 "A task's agent reads the window of an app you set to See or more in the status bar's robot, in no pane, while it is in view: on screen and not mostly covered. It never brings a window forward and takes no focus; each read is a row in the task's conversation (design: docs/ai/desktop-tools.md)"
             }
             Feature::ConfigTs => {
-                "TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun you have installed. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md)"
+                "TypeScript in `~/.ottospace/config.ts` registers commands, run by the bun in the app. It runs as you, so only once you turn it on in the command palette; once the file changes it is off until you turn it on again. Its commands are rows of the palette, run by you alone (design: docs/ai/config-ts/plan.md)"
             }
             Feature::Apps => {
                 "Small web pages of your own, each a folder of `~/.ottospace/apps` with an `app.json` and an `index.html`, opened in a pane from the Apps section, in the theme's colours, keeping its data on this Mac, with no network. Made there from a sentence or an HTML file, and changed in the pane; a repository's own are in its `.ottospace/apps` (design: docs/ai/apps/plan.md)"

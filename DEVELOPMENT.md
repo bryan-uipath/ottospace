@@ -43,7 +43,7 @@ and uses the permissions of the terminal you run it from.
 
 ```sh
 brew install cmake ninja
-scripts/web-bundle      # first run downloads CEF 158 (~135 MB) into ~/.cache/ottospace/cef-158
+scripts/web-bundle      # first run downloads CEF 158 (~135 MB) into ~/.cache/ottospace/cef-158, and bun (~40 MB) beside it
 open target/web/ottospace.app
 ```
 
@@ -64,6 +64,11 @@ Chromium (CEF) draws web panes. Its framework
 and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
 cannot load them, so `cargo run` has no browser. Chromium starts with the app,
 its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
+
+bun, which runs the user's `config.ts`, is `Contents/Helpers/bun` (~90 MB): one version, its SHA-256 in
+`scripts/web-bundle`, signed again as the rest of the app. Dependabot does not see it: watch its security advisories,
+and to move it change the version, the checksum and `scripts/bun-LICENSE.md`. A bare binary runs the bun you have installed.
+
 `build-web.yml` builds it in release (`scripts/package.sh`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
 of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
