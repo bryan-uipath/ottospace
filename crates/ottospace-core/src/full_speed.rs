@@ -235,9 +235,13 @@ impl Model {
         Some((work.id, self.pace(work.id)?))
     }
 
-    /// What its row says: a task the user slowed says so while its work is light too.
+    /// What its row says. One held back says so while its work is light too: on a full Mac, slowed work
+    /// may get too little of it to be heavy.
     pub(crate) fn row_pace(&self, id: TaskId) -> Option<Pace> {
-        self.slower(id).then_some(Pace::Slowed).or_else(|| self.task_pace(id).map(|(_, pace)| pace))
+        let runs = |task: &Task| task.state == State::Running && task.machine.is_none();
+        let held = || self.tasks.get(id).is_some_and(runs) && self.held_back(&Owner::Task { id });
+        let pace = self.task_pace(id).map(|(_, pace)| pace);
+        pace.or_else(|| (self.slower(id) || held()).then_some(Pace::Slowed))
     }
 
     /// Its menu item: `Run at full speed: Fix the form`; pushed, checked.
@@ -403,6 +407,9 @@ mod tests {
         assert_eq!(slowed(&m, &ids), [true, true, false]);
         hear(&mut m, &[], false);
         assert_eq!(slowed(&m, &ids), [true, true, false], "light work, the Mac not busy");
+        assert_eq!(m.row_pace(ids[0]), Some(Pace::Slowed), "and its row says so");
+        m.tasks.set_state(ids[0], State::NeedsYou);
+        assert_eq!(m.row_pace(ids[0]), None, "nothing runs");
         assert!(!m.slowable(ids[0]) && m.slowable(ids[2]));
         m.tasks.set_priority(ids[0], 3);
         assert_eq!(slowed(&m, &ids), [false, true, false], "at once");
