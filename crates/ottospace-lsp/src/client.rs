@@ -160,6 +160,8 @@ pub struct Completion {
     pub text: String,
     /// What `text` takes the place of, if not the word up to the caret.
     pub over: Option<[Position; 2]>,
+    /// It changes the file elsewhere too, e.g. imports itself: its number in the answer (`completion_item`), to ask how.
+    pub adds: Option<usize>,
 }
 
 /// The most of a completion's answer that is kept.
@@ -169,19 +171,19 @@ const OFFERS: usize = 10_000;
 const KINDS: &str = "text method function constructor field variable class interface module property unit value enum \
     keyword snippet color file reference folder member constant struct event operator type";
 
-/// A `textDocument/completion` answer's, in the server's order. Left out: what needs more than its own text (an
-/// import elsewhere in the file, a snippet's stops), and one of several lines or with a control character.
+/// A `textDocument/completion` answer's, in the server's order. Left out: a snippet, for its
+/// stops, and one of several lines or with a control character.
 pub fn completions(answer: &Value) -> Vec<Completion> {
     let items = answer["items"].as_array().or(answer.as_array());
-    let mut items: Vec<&Value> = items.into_iter().flatten().take(OFFERS).collect();
+    let mut items: Vec<(usize, &Value)> = items.into_iter().flatten().enumerate().collect();
     let text = |item: &Value, name: &str| item[name].as_str().map(str::to_string);
     // TypeScript gives every member one `sortText`: a value's stay as it sent them, as declared (`filter` before `fill`).
     // Names in scope it sends in no order of its own (a type's parameters as properties too): by their label.
-    let members = items.iter().all(|item| matches!(item["kind"].as_u64(), Some(2 | 5 | 10)));
-    items.sort_by_cached_key(|item| {
+    let members = items.iter().all(|(_, item)| matches!(item["kind"].as_u64(), Some(2 | 5 | 10)));
+    items.sort_by_cached_key(|(_, item)| {
         (text(item, "sortText").unwrap_or_default(), text(item, "label").filter(|_| !members))
     });
-    let read = |item: &Value| {
+    let read = |(at, item): (usize, &Value)| {
         // TypeScript says an import only so until it is asked for the rest.
         let imports = !item["data"]["autoImport"].is_null();
         let edits = item["additionalTextEdits"].as_array().is_some_and(|edits| !edits.is_empty());
@@ -191,7 +193,7 @@ pub fn completions(answer: &Value) -> Vec<Completion> {
         // Of two, the one that leaves what follows the caret.
         let range = edit.get("insert").unwrap_or(&edit["range"]);
         let plain = |text: &str| !text.is_empty() && !text.chars().any(char::is_control);
-        if imports || edits || item["insertTextFormat"] == 2 || !plain(&label) || !plain(&typed) {
+        if item["insertTextFormat"] == 2 || !plain(&label) || !plain(&typed) {
             return None;
         }
         let kind = item["kind"]
@@ -199,14 +201,32 @@ pub fn completions(answer: &Value) -> Vec<Completion> {
             .and_then(|kind| KINDS.split_whitespace().nth(usize::try_from(kind).ok()?.checked_sub(1)?));
         Some(Completion {
             kind: kind.unwrap_or_default(),
-            detail: text(item, "detail").unwrap_or_default(),
+            // An import's: where from.
+            detail: text(item, "detail").or_else(|| text(&item["labelDetails"], "description")).unwrap_or_default(),
+            adds: (imports || edits).then_some(at),
             filter: text(item, "filterText").unwrap_or_else(|| label.clone()),
             over: place(&range["start"]).zip(place(&range["end"])).map(<[Position; 2]>::from),
             text: typed,
             label,
         })
     };
-    items.into_iter().filter_map(read).collect()
+    // Sorted first: a large repository's imports, thousands, come after the names in scope.
+    items.into_iter().take(OFFERS).filter_map(read).collect()
+}
+
+/// Item `at` of a completion's answer, as the server is asked for the rest of it (`completionItem/resolve`).
+pub fn completion_item(answer: &Value, at: usize) -> Option<&Value> {
+    answer["items"].as_array().or(answer.as_array())?.get(at)
+}
+
+/// What a `completionItem/resolve` answer changes elsewhere in the file: each range, and the text for it.
+pub fn additions(answer: &Value) -> Vec<([Position; 2], String)> {
+    let edits = answer["additionalTextEdits"].as_array().into_iter().flatten();
+    let read = |edit: &Value| {
+        let range = &edit["range"];
+        Some(([place(&range["start"])?, place(&range["end"])?], edit["newText"].as_str()?.to_string()))
+    };
+    edits.filter_map(read).collect()
 }
 
 /// A `Position` as a server writes it.
@@ -255,7 +275,11 @@ impl Client {
                     "definition": {},
                     "documentHighlight": {},
                     // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
-                    "completion": { "completionItem": { "insertReplaceSupport": true } },
+                    "completion": { "completionItem": {
+                        "insertReplaceSupport": true,
+                        "labelDetailsSupport": true,
+                        "resolveSupport": { "properties": ["additionalTextEdits"] },
+                    } },
                 },
             },
         });
@@ -608,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn what_needs_more_than_its_own_text_is_not_offered() {
+    fn a_snippet_or_what_is_not_plain_is_not_offered_and_an_import_names_its_item() {
         let place = |line: u32, character: u32| json!({ "line": line, "character": character });
         let edit = json!({ "newText": "?.a", "range": { "start": { "line": 1, "character": 1 }, "end": { "line": 1, "character": 3 } } });
         let (word, whole) = (json!({ "start": place(0, 0), "end": place(0, 1) }), json!({}));
@@ -616,8 +640,7 @@ mod tests {
         let items = json!([
             { "label": "tide", "kind": 6, "sortText": "15", "textEdit": two },
             { "label": "a", "kind": 5, "sortText": "11", "filterText": ".a", "insertText": "no", "textEdit": edit },
-            { "label": "imported", "data": { "autoImport": {} } },
-            { "label": "used", "additionalTextEdits": [{}] },
+            { "label": "imported", "kind": 6, "sortText": "16", "labelDetails": { "description": "./b" }, "data": { "autoImport": {} } },
             { "label": "for", "insertTextFormat": 2, "insertText": "for ($1)" },
             { "label": "two", "insertText": "a\nb" },
             { "label": "\u{1b}[2J" },
@@ -630,11 +653,22 @@ mod tests {
             (label.to_string(), kind, filter.to_string(), text.to_string(), over)
         };
         let at = |line, from, to| Some([from, to].map(|character| Position { line, character }));
-        let offered =
-            [row("a", "field", ".a", "?.a", at(1, 1, 3)), row("tide", "variable", "tide", "tide", at(0, 0, 1))];
+        let offered = [
+            row("a", "field", ".a", "?.a", at(1, 1, 3)),
+            row("tide", "variable", "tide", "tide", at(0, 0, 1)),
+            row("imported", "variable", "imported", "imported", None),
+        ];
         assert_eq!(read(items.clone()), offered);
         assert_eq!(read(json!({ "isIncomplete": false, "items": items })), offered);
         assert_eq!(read(Value::Null), []);
+        // By its number in the answer, which is in another order.
+        let adds: Vec<_> = completions(&items).into_iter().map(|c| (c.adds, c.detail)).collect();
+        assert_eq!(adds, [(None, String::new()), (None, String::new()), (Some(2), "./b".into())]);
+        assert_eq!(completion_item(&items, 2).map(|item| &item["label"]), Some(&json!("imported")));
+        let edit = json!({ "newText": "import b\n", "range": { "start": place(0, 0), "end": place(0, 0) } });
+        let top = [Position { line: 0, character: 0 }; 2];
+        assert_eq!(additions(&json!({ "additionalTextEdits": [edit, {}] })), [(top, "import b\n".to_string())]);
+        assert_eq!(additions(&Value::Null), []);
     }
 
     #[test]

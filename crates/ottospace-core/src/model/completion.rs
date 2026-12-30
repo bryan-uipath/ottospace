@@ -27,6 +27,8 @@ pub struct Offer {
     pub from: Option<Spot>,
     /// How much after the caret it takes, counted as `from`: the rest of a string.
     pub past: u32,
+    /// Taking it changes the file elsewhere too, e.g. imports it: its number in the answer, by which that is asked.
+    pub adds: Option<usize>,
 }
 
 /// The word a list is for: where it starts, and a hash of the text around it.
@@ -200,9 +202,10 @@ impl Model {
     /// Row `row` in the word's place, one undo step; vim's `.` types it again.
     pub(super) fn completion_take(&mut self, row: usize, effects: &mut Vec<Effect>) {
         let Some(row) = self.completions().and_then(|list| list.rows.into_iter().nth(row)) else { return };
-        let (from, text, past) = (row.from, row.offer.text.clone(), row.offer.past as usize);
+        let (from, text, past, adds) = (row.from, row.offer.text.clone(), row.offer.past as usize, row.offer.adds);
         let utf16 = row.offer.from.as_ref().is_some_and(|spot| spot.utf16);
-        let Some((pane, head)) = self.language.hover.take().map(|hover| (hover.pane, hover.byte())) else { return };
+        let Some(hover) = self.language.hover.take() else { return };
+        let (pane, head) = (hover.pane, hover.byte());
         let Some(buffer) = self.doc(pane).map(|doc| &doc.buffer) else { return };
         let line = buffer.line_of(head);
         let rest = buffer.line(line).get(head - buffer.line_start(line)..).unwrap_or("");
@@ -213,6 +216,9 @@ impl Model {
         }
         self.vim_typed_over(pane, &(from..head), &text);
         self.change(pane, from..to, &text, Run::Alone, false, effects);
+        if let Some(item) = adds {
+            self.addition_ask(hover, head, item, effects);
+        }
     }
 
     /// Esc: the list, or its question, goes. One that came after a `.` stays away as the word there is typed.

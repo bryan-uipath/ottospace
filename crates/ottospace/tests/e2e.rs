@@ -34484,6 +34484,18 @@ fn a_word_is_finished_from_the_language_servers_list() {
     otto.wait_for("it alone", |o| offers(o, &["tide"]));
     assert_eq!(otto.user_key("enter")["language"]["hover"], Value::Null);
     assert_eq!(cursor(), "timid sail tide.tide\n".len() as u64);
+    // What another file exports, its import added: with the word one undo.
+    std::fs::write(repo.join("harbour.ts"), "export const harbourMaster = 1;\n").unwrap();
+    otto.user_key("h a");
+    otto.wait_for("another file's", |o| offers(o, &["harbourMaster"]));
+    otto.user_key("tab");
+    let import = "import { harbourMaster } from \"./harbour\";\n";
+    let typed = format!("{import}timid sail tide.tide\nharbourMaster");
+    otto.wait_for("the import", |_| (cursor() == typed.len() as u64).then_some(()));
+    otto.user_key("cmd-s");
+    otto.wait_for("both saved", |_| std::fs::read_to_string(&file).unwrap().starts_with(&typed).then_some(()));
+    otto.user_key("cmd-z");
+    assert_eq!(cursor(), "timid sail tide.tide\nha".len() as u64);
 }
 
 /// Vim's keys in the editor (`editor.vim`): a file opens in Normal, a block caret; motions with

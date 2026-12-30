@@ -545,14 +545,68 @@ impl Model {
     /// Viewer `id`'s caret is `now` after its file's text changed: its view on it. Every pane on
     /// the file has its lines counted again; the others' carets shift with the change.
     fn caret_after(&mut self, id: PaneId, now: Caret, effects: &mut Vec<Effect>) {
-        let clear = self.viewer_clear(id);
         let Some(file) = self.viewers.get(&id).and_then(|view| view.file.clone()) else { return };
-        let Some(doc) = self.buffers.get_mut(&file) else { return };
+        self.text_moved(&file, id, Some(now), effects);
+    }
+
+    /// `edits` made in `file` away from every caret, as an import is: each stays on its text, and the rows on show
+    /// where they are. `with`: one undo step with the last, made by that pane from its caret there.
+    pub(super) fn text_added(
+        &mut self,
+        file: &str,
+        edits: Vec<(Range<usize>, String)>,
+        with: Option<(PaneId, usize)>,
+        effects: &mut Vec<Effect>,
+    ) {
+        let Some(doc) = self.buffers.get_mut(file) else { return };
+        // The pane being typed in.
+        let typing = |view: &Viewer| doc.after.is_some() && view.caret.as_ref().map(|c| c.head) == doc.after;
+        let mut panes = self.viewers.iter().filter(|(_, view)| view.file.as_deref() == Some(file));
+        let typing = panes.find(|(_, view)| typing(view)).map(|(id, _)| *id);
+        // Vim's Insert is one step until Esc.
+        let goes_on = doc.run == Run::Change && typing.is_some();
+        let last = doc.buffer.top();
+        let breaks = |text: &str| text.matches('\n').count();
+        let lines = |(range, text): &(Range<usize>, String)| {
+            let gone = doc.buffer.text().get(range.clone()).map_or(0, breaks);
+            (doc.buffer.line_of(range.start), breaks(text) as i64 - gone as i64)
+        };
+        let lines: Vec<_> = edits.iter().map(lines).collect();
+        if !goes_on {
+            doc.buffer.seal();
+            doc.run = Run::Alone;
+        }
+        doc.buffer.replace_all(edits);
+        if !goes_on {
+            doc.buffer.seal();
+        }
+        for (id, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_deref() == Some(file)) {
+            let above = lines.iter().filter(|(line, _)| *line < view.top as usize).map(|(_, more)| more).sum::<i64>();
+            if above != 0 {
+                view.top = u32::try_from(i64::from(view.top) + above).unwrap_or(0);
+                effects.push(Effect::ViewerScroll { pane: *id, top: view.top });
+            }
+        }
+        self.text_moved(file, typing.unwrap_or_default(), None, effects);
+        let head = |m: &Self, id| m.viewer(id).and_then(|view| view.caret.as_ref()).map(|c| c.head);
+        let after = typing.and_then(|id| head(self, id));
+        let by = with.and_then(|(id, was)| Some((id, [vec![was], vec![head(self, id)?]])));
+        let Some(doc) = self.buffers.get_mut(file) else { return };
+        doc.after = after;
+        if let Some((id, heads)) = by.filter(|_| !goes_on) {
+            doc.buffer.join(last.saturating_sub(1), id, heads);
+        }
+    }
+
+    /// `file`'s text changed: viewer `id`'s caret is `now`; with none, it moves with its text, as the others' do.
+    fn text_moved(&mut self, file: &str, id: PaneId, now: Option<Caret>, effects: &mut Vec<Effect>) {
+        let clear = self.viewer_clear(id);
+        let Some(doc) = self.buffers.get_mut(file) else { return };
         let (splices, steps) = (doc.buffer.take_splices(), [doc.step, doc.buffer.top()]);
-        self.comments_moved(&file, &splices);
-        let Some(doc) = self.buffers.get(&file) else { return };
+        self.comments_moved(file, &splices);
+        let Some(doc) = self.buffers.get(file) else { return };
         let buffer = &doc.buffer;
-        for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_ref() == Some(&file)) {
+        for (pane, view) in self.viewers.iter_mut().filter(|(_, view)| view.file.as_deref() == Some(file)) {
             recounted(view, buffer);
             if !splices.is_empty() {
                 view.wraps.edited();
@@ -562,14 +616,14 @@ impl Model {
             }
             view.dirty = buffer.dirty();
             view.cursors.shifted(&splices, buffer);
-            if *pane != id {
+            let Some(now) = now.as_ref().filter(|_| *pane == id) else {
                 // What was being typed there is not what comes next to it now.
-                if let Some(repeat) = self.repeat.as_mut() {
+                if let Some(repeat) = self.repeat.as_mut().filter(|_| *pane != id) {
                     repeat.elsewhere(*pane);
                 }
                 view.caret = view.caret.as_ref().map(|c| c.shifted(&splices, buffer));
                 continue;
-            }
+            };
             (view.caret, view.pending) = (Some(now.clone()), Default::default());
             // The next `x` is the text's, though the caret is still on a thread's byte.
             view.thread = None;

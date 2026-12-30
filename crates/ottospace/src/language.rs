@@ -10,15 +10,17 @@ use gpui::{AnyElement, Context, Corner, Div, MouseDownEvent, Window, anchored, d
 use ottospace_core::complete::MAX_ROWS;
 use ottospace_core::model::Origin;
 use ottospace_core::model::completion::{Listed, Offer};
-use ottospace_core::model::language::{Doing, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
+use ottospace_core::model::language::{Doing, Edit, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
 use ottospace_core::settings::expand_home;
 use ottospace_core::transcript::clean;
 use ottospace_core::{Action, Effect, PaneId, theme};
-use ottospace_lsp::client::{Completion, Event, address, completions, definition, highlights, hover_text};
+use ottospace_lsp::client::{
+    Completion, Event, additions, address, completion_item, completions, definition, highlights, hover_text,
+};
 use ottospace_lsp::known::TYPESCRIPT;
 use ottospace_lsp::position::{Encoding, Position, position};
 use ottospace_lsp::server::Server;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::Workspace;
 use crate::commands::lit_text;
@@ -39,8 +41,8 @@ struct Running {
     folders: Vec<PathBuf>,
     /// What it has open.
     files: BTreeMap<String, Revision>,
-    /// The questions it is on, the user's and the one of a word's uses: its number for each, the model's, and where.
-    asked: Vec<(u64, u64, Want, Position)>,
+    /// The questions it is on: its number for each, where in the file, and the text it was asked of.
+    asked: Vec<(u64, Question, Position, Option<Revision>)>,
     at: Doing,
     /// Why it cannot be spoken to, said once it has ended.
     broken: Option<String>,
@@ -49,20 +51,32 @@ struct Running {
 /// A question held until its server is ready.
 struct Question {
     ask: u64,
-    want: Want,
+    about: About,
     repo: String,
     file: String,
     byte: usize,
 }
 
-/// A later question takes an earlier one's place: a word's uses only their own, never the user's.
-fn apart(one: Want, other: Want) -> bool {
-    (one == Want::Uses) != (other == Want::Uses)
+enum About {
+    Word(Want),
+    /// What else this offer, taken, changes.
+    Item(Value),
+}
+
+/// Question `was` stays beside a new one of `want`: a word's uses take only their own's place, never the user's. An
+/// offer taken is always answered.
+fn apart(was: &Question, want: Want) -> bool {
+    match was.about {
+        About::Word(was) => (was == Want::Uses) != (want == Want::Uses),
+        About::Item(_) => true,
+    }
 }
 
 pub(crate) struct Languages {
     running: HashMap<String, Running>,
     held: Vec<Question>,
+    /// The answer the list on show is of, by its question: an offer taken is asked about as it came.
+    offered: Option<(u64, Value)>,
     /// The hover's text parsed, by its question.
     blocks: Option<(u64, Vec<Block>)>,
     placed: (Sender<Step>, Receiver<Step>),
@@ -70,7 +84,7 @@ pub(crate) struct Languages {
 
 impl Default for Languages {
     fn default() -> Self {
-        Self { running: HashMap::new(), held: Vec::new(), blocks: None, placed: mpsc::channel() }
+        Self { running: HashMap::new(), held: Vec::new(), offered: None, blocks: None, placed: mpsc::channel() }
     }
 }
 
@@ -102,6 +116,7 @@ fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
 fn offers(answer: &serde_json::Value, file: &str, asked: Position, utf16: bool) -> Vec<Offer> {
     let offer = |c: Completion| Offer {
         from: c.over.map(|[from, _]| spot_of(file, from, utf16)),
+        adds: c.adds,
         past: (c.over.filter(|[_, to]| to.line == asked.line))
             .and_then(|[_, to]| u32::try_from(to.character.saturating_sub(asked.character)).ok())
             .unwrap_or(0),
@@ -155,24 +170,28 @@ impl Running {
         }
     }
 
-    /// Asks `question`; false while it is not ready.
-    fn ask(&mut self, question: &Question, text: &str) -> bool {
-        let Some(encoding) = self.server.encoding() else { return false };
+    /// Asks `question`; back while it is not ready.
+    fn ask(&mut self, question: Question, text: &str) -> Option<Question> {
+        let Some(encoding) = self.server.encoding() else { return Some(question) };
         let at = position(text, question.byte, encoding);
         let params = json!({
             "textDocument": { "uri": address(Path::new(&question.file)) },
             "position": { "line": at.line, "character": at.character },
         });
-        let method = match question.want {
-            Want::Hover => "textDocument/hover",
-            Want::Definition => "textDocument/definition",
-            Want::Completion => "textDocument/completion",
-            Want::Uses => "textDocument/documentHighlight",
+        let (method, params) = match &question.about {
+            About::Word(Want::Hover) => ("textDocument/hover", params),
+            About::Word(Want::Definition) => ("textDocument/definition", params),
+            About::Word(Want::Completion) => ("textDocument/completion", params),
+            About::Word(Want::Uses) => ("textDocument/documentHighlight", params),
+            About::Item(item) => ("completionItem/resolve", item.clone()),
         };
-        let Some(id) = self.server.ask(method, params) else { return false };
-        self.asked.retain(|(_, _, want, _)| apart(*want, question.want));
-        self.asked.push((id, question.ask, question.want, at));
-        true
+        let Some(id) = self.server.ask(method, params) else { return Some(question) };
+        if let About::Word(want) = question.about {
+            self.asked.retain(|(_, asked, ..)| apart(asked, want));
+        }
+        let revision = self.files.get(&question.file).copied();
+        self.asked.push((id, question, at, revision));
+        None
     }
 }
 
@@ -198,8 +217,15 @@ impl Workspace {
             }
             Effect::LanguageAsk { ask, want, repo, file, byte } => {
                 let (repo, file) = (repo.clone(), file.clone());
-                self.languages.held.retain(|held| apart(held.want, *want));
-                self.languages.held.push(Question { ask: *ask, want: *want, repo, file, byte: *byte });
+                self.languages.held.retain(|held| apart(held, *want));
+                self.languages.held.push(Question { ask: *ask, about: About::Word(*want), repo, file, byte: *byte });
+            }
+            Effect::LanguageAdds { ask, of, item, repo, file } => {
+                let offered = self.languages.offered.as_ref().filter(|(ask, _)| ask == of);
+                if let Some(item) = offered.and_then(|(_, answer)| completion_item(answer, *item)) {
+                    let (about, repo, file) = (About::Item(item.clone()), repo.clone(), file.clone());
+                    self.languages.held.push(Question { ask: *ask, about, repo, file, byte: 0 });
+                }
             }
             _ => {}
         }
@@ -214,6 +240,8 @@ impl Workspace {
         }
         let wanted = self.model.language_wanted();
         let languages = &mut self.languages;
+        // Megabytes, in a large repository.
+        languages.offered.take_if(|(ask, _)| self.model.language_hover().is_none_or(|hover| hover.ask != *ask));
         // Dropped, one is killed with what it started.
         languages
             .running
@@ -239,9 +267,7 @@ impl Workspace {
             let running = languages.running.get_mut(&question.repo);
             // No server or no text: the hover it was for is gone, or its server's end is said.
             let waits = running.zip(self.model.language_text(&question.file));
-            if waits.is_some_and(|(running, text)| !running.ask(&question, text)) {
-                languages.held.push(question);
-            }
+            languages.held.extend(waits.and_then(|(running, text)| running.ask(question, text)));
         }
         let mut ended = Vec::new();
         for (repo, running) in &mut languages.running {
@@ -249,9 +275,31 @@ impl Workspace {
                 match event {
                     Event::Answer { id, result } => {
                         let Some(asked) = running.asked.iter().position(|(asked, ..)| *asked == id) else { continue };
-                        let (_, ask, want, at) = running.asked.swap_remove(asked);
+                        let (_, question, at, revision) = running.asked.swap_remove(asked);
                         let result = result.map_err(|why| why.text().to_string());
+                        let ask = question.ask;
                         let utf16 = running.server.encoding() == Some(Encoding::Utf16);
+                        let want = match question.about {
+                            About::Word(want) => want,
+                            // The text changed meanwhile: its places are others now.
+                            About::Item(_) if revision != self.model.revision_now(&question.file) => {
+                                languages.held.push(question);
+                                ottospace_mac::wake::post();
+                                continue;
+                            }
+                            About::Item(_) => {
+                                let place = |at| spot_of(&question.file, at, utf16);
+                                let edit = |([from, to], text): ([Position; 2], String)| Edit {
+                                    from: place(from),
+                                    to: place(to),
+                                    text,
+                                };
+                                let edits = result.map(|said| additions(&said)).unwrap_or_default();
+                                let edits = edits.into_iter().map(edit).collect();
+                                steps.extend(revision.map(|revision| Step::Added { ask, revision, edits }));
+                                continue;
+                            }
+                        };
                         steps.push(match want {
                             Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
                             Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
@@ -264,8 +312,12 @@ impl Workspace {
                                 Step::Used { ask, uses: uses.into_iter().map(used).collect(), utf16 }
                             }
                             Want::Completion => {
-                                let file = self.model.language_hover().map_or("", |hover| &hover.file);
-                                Step::Offered { ask, said: result.map(|said| offers(&said, file, at, utf16)) }
+                                let said = result.map(|said| {
+                                    let offers = offers(&said, &question.file, at, utf16);
+                                    languages.offered = Some((ask, said));
+                                    offers
+                                });
+                                Step::Offered { ask, said }
                             }
                         });
                     }
