@@ -16,7 +16,7 @@ use gpui::{
 };
 use ottospace_link::pairing::WINDOW_MS;
 use ottospace_worker_core::control::{Req, State};
-use ottospace_worker_core::policy::{Folder, Policy, SHELL_BY_MAIN, Shell, alias_for, folds};
+use ottospace_worker_core::policy::{AUTO, AUTO_HELD, FULL, Folder, Policy, SHELL_BY_MAIN, Shell, alias_for, folds};
 
 use crate::window::client::Asked;
 use crate::window::look::Kind;
@@ -607,7 +607,7 @@ impl Panel {
                 .child(look::muted("Grants has edits not saved: save or discard them there, then add a folder."))
                 .child(look::actions(None, vec![done(Kind::Primary)])),
             None => card.child(look::muted("Starting the worker…")).child(look::actions(None, vec![done(Kind::Ghost)])),
-            Some(f) if f.is_empty() && self.policy().is_none_or(|p| p.full.is_none()) => card
+            Some(f) if f.is_empty() && self.policy().is_none_or(|p| p.whole().is_none()) => card
                 .child(look::muted(format!("Next: a folder {mac}'s tasks may work in. Change it any time.")))
                 .child(look::actions(
                     Some(done(Kind::Ghost)),
@@ -672,15 +672,16 @@ impl Panel {
         let editing = self.draft.is_some();
         let title = if editing { "Policy (edited, not saved)" } else { "Policy" };
         let mut out = section("Grants").child(div().text_sm().child(format!("{title}, revision {}", p.rev)));
-        let full = p.full.is_some();
-        if full {
-            out =
-                out.child(row().child(div().flex_1().min_w(px(0.)).child(ottospace_worker_core::policy::FULL)).child(
-                    button("ask-first", "Ask first").on_click(cx.listener(|this, _, _, cx| {
-                        this.edit(|p| p.full = None);
-                        cx.notify();
-                    })),
-                ));
+        let full = p.whole().is_some();
+        let said = |l: &String| [FULL, AUTO, AUTO_HELD].iter().any(|said| l.ends_with(said));
+        let given: Vec<String> = p.lines().into_iter().filter(said).collect();
+        if !given.is_empty() {
+            out = out.child(row().child(div().flex_1().min_w(px(0.)).children(given)).child(
+                button("ask-first", "Ask first").on_click(cx.listener(|this, _, _, cx| {
+                    this.edit(|p| p.ask_first());
+                    cx.notify();
+                })),
+            ));
         } else if p.folders.is_empty() {
             out = out.child("No folders: the Mac can start nothing.");
         }
@@ -826,7 +827,7 @@ impl Render for Panel {
         let Some(state) = state else { return root };
         // Paired, nothing granted yet: the Mac can start nothing until a folder is.
         let policy = self.policy().cloned().unwrap_or_default();
-        if !state.mains.is_empty() && policy.folders.is_empty() && policy.full.is_none() && self.draft.is_none() {
+        if !state.mains.is_empty() && policy.folders.is_empty() && policy.whole().is_none() && self.draft.is_none() {
             root = root.child(
                 section("Next: a folder for the Mac's tasks")
                     .child("Its tasks work only in folders granted here; change them any time under Grants.")

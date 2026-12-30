@@ -29,6 +29,7 @@ use ottospace_core::activity::Station;
 use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::Outcome;
+use ottospace_core::workers::Access;
 use ottospace_core::workers::WorkerId;
 use serde_json::Value;
 
@@ -468,9 +469,6 @@ pub enum Event {
 /// `is_quiet`. Every other `Unknown` is a line not understood: a row in the chat, and logged.
 const QUIET: &[&str] = &[
     "system.status",
-    // A permission check under way and over (`checking`, `done`): it decides nothing shown. A
-    // denial says so by `permission_denied`, a question by `can_use_tool`.
-    "system.permission_check_status",
     // A subtask's progress and changes: its start and end are rows.
     "system.task_progress",
     "system.task_updated",
@@ -481,16 +479,11 @@ const QUIET: &[&str] = &[
     "system.session_title_changed",
     "system.session_metadata",
     "system.post_turn_summary",
-    "system.thinking_tokens",
-    // The checkout's git state changed, e.g. after a commit: ottospace reads git itself.
-    "system.vcs_state_changed",
     // A call still runs, said each 30 s: its row counts the time itself.
     "tool_progress",
     "thread.status.changed",
     "account.updated",
     "remoteControl.status.changed",
-    "mcpServer.startupStatus.updated",
-    "skills.changed",
     "thread.name.updated",
     "thread.settings.updated",
     // Codex's pieces of an item, which comes whole (`item/completed`), and its hooks.
@@ -501,16 +494,32 @@ const QUIET: &[&str] = &[
     "item.reasoning.textDelta",
     "item.reasoning.summaryTextDelta",
     "item.reasoning.summaryPartAdded",
-    "turn.diff.updated",
-    "turn.plan.updated",
-    "hook.started",
     "hook.completed",
 ];
 
-/// True if an `Unknown` kind is read by nothing on purpose: one of `QUIET`, or any `system`
-/// line of the user's hooks (`system.hook_started`, `system.hook_progress`, a new `hook_*`).
+/// Quiet kinds that say the runner did or noticed something, and the words for it: counted on the
+/// chat's Runner activity row. A hook's start alone, its other lines are the same hook's; Claude's
+/// is the core's own event (`transcript::Event::Hook`).
+const ACTIVITY: &[(&str, &str)] = &[
+    ("system.vcs_state_changed", "Git state changed"),
+    ("system.permission_check_status", "Permission checked"),
+    ("system.thinking_tokens", "Thought"),
+    ("hook.started", "Hook ran"),
+    ("turn.plan.updated", "Plan updated"),
+    ("turn.diff.updated", "Diff updated"),
+    ("mcpServer.startupStatus.updated", "MCP server status changed"),
+    ("skills.changed", "Skills changed"),
+];
+
+/// What the runner did, by an `Unknown` kind: `Git state changed`. `None`: not one of `ACTIVITY`.
+pub fn activity(kind: &str) -> Option<&'static str> {
+    ACTIVITY.iter().find(|(of, _)| *of == kind).map(|(_, words)| *words)
+}
+
+/// True if an `Unknown` kind is no row of its own on purpose: one of `QUIET` or `ACTIVITY`, or any
+/// `system` line of the user's hooks (`system.hook_started`, `system.hook_progress`, a new `hook_*`).
 pub fn is_quiet(kind: &str) -> bool {
-    QUIET.contains(&kind) || kind.starts_with("system.hook_")
+    QUIET.contains(&kind) || activity(kind).is_some() || kind.starts_with("system.hook_")
 }
 
 /// Why an input was not sent.
@@ -600,6 +609,23 @@ pub fn structured(
     };
     argv.args.extend(added);
     Some((argv, wire))
+}
+
+/// `structured`, held to `access` on the worker's settings alone (`RunnerSpec::confined`): Claude by its
+/// flags, in `added`; Codex by its thread's. `write`: it may write in its folder.
+pub fn confined(
+    runner: RunnerId,
+    cwd: &Path,
+    model: Option<&str>,
+    start: &Start,
+    (access, write): (Access, bool),
+    added: Vec<String>,
+) -> Option<(Argv, Box<dyn Wire>)> {
+    let (argv, wire) = structured(runner, cwd, model, start, added)?;
+    match runner {
+        RunnerId::Claude => Some((argv, wire)),
+        RunnerId::Codex => Some((argv, Box::new(codex::Codex::pinned(cwd, model, start, access, write)?))),
+    }
 }
 
 /// How a runner's CLI is asked which models it offers: what to run, the lines written to it, and
@@ -775,6 +801,24 @@ mod tests {
         let vcs = r#"{"type":"system","subtype":"vcs_state_changed","session_id":"s"}"#;
         assert_eq!(claude.read(vcs).events, [Event::Unknown { kind: "system.vcs_state_changed".into() }]);
         assert!(is_quiet("system.vcs_state_changed"));
+        assert_eq!(activity("system.vcs_state_changed"), Some("Git state changed"));
+        assert_eq!((activity("tool_progress"), activity("system.hook_progress")), (None, None));
+    }
+
+    /// SYNTHETIC. A check says `checking` then `done`, a thought its tokens as they grow: each is one.
+    #[test]
+    fn a_permission_check_and_a_thought_are_each_said_once() {
+        let mut claude = claude::Claude::new();
+        let mut said =
+            |line: &str| claude.read(line).events.iter().filter(|e| matches!(e, Event::Unknown { .. })).count();
+        let system = |sub: &str, status: &str| format!(r#"{{"type":"system","subtype":"{sub}","status":"{status}"}}"#);
+        assert_eq!(said(&system("permission_check_status", "checking")), 1);
+        assert_eq!(said(&system("permission_check_status", "done")), 0);
+        assert_eq!([(); 3].map(|()| said(&system("thinking_tokens", ""))), [1, 0, 0]);
+        said(r#"{"type":"assistant","parent_tool_use_id":"toolu_a","message":{"content":[]}}"#);
+        assert_eq!(said(&system("thinking_tokens", "")), 0, "a sub-agent's message ends no thought of its caller's");
+        said(r#"{"type":"assistant","message":{"content":[]}}"#);
+        assert_eq!(said(&system("thinking_tokens", "")), 1, "the next thought");
     }
 
     #[test]

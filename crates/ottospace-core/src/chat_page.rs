@@ -222,6 +222,15 @@ pub enum Row {
         lead: String,
         text: String,
     },
+    /// What the runner did that is no row of its own (`transcript::Did`), a `<details>` as a group's:
+    /// how many, and each kind, `Git state changed × 2`.
+    Activity {
+        id: u64,
+        born: u64,
+        count: usize,
+        open: bool,
+        did: Vec<String>,
+    },
     /// Words of ottospace's own; the shell says them (`notice_text`).
     Notice {
         id: u64,
@@ -467,6 +476,8 @@ pub struct Look<'a> {
     pub now: u64,
     pub calm: bool,
     pub still: bool,
+    /// The settings' `runner_activity`.
+    pub activity: bool,
     /// This conversation's row with the user's last answer (`model::wins`).
     pub win: Option<(u64, WinMark)>,
 }
@@ -489,8 +500,15 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
     let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
     let uses = transcript::uses(&all);
     let mut rows = Vec::new();
+    // What the runner did for a message: after its last row, before the next message.
+    let mut did = t.did().iter().filter(|_| look.activity && look.drilled.is_none()).peekable();
     let mut n = 0;
     while n < all.len() {
+        if matches!(all[n].entry, Entry::User { .. }) {
+            while let Some(did) = did.next_if(|did| did.id < all[n].id) {
+                rows.push(activity_row(did, look));
+            }
+        }
         if let Some(run) = uses.iter().find(|run| run.items.start == n) {
             rows.push(Row::Uses {
                 id: all[n].id,
@@ -530,7 +548,18 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
         rows.extend(row(all[n], look));
         n += 1;
     }
+    rows.extend(did.map(|did| activity_row(did, look)));
     rows
+}
+
+fn activity_row(did: &transcript::Did, look: &Look) -> Row {
+    Row::Activity {
+        id: did.id,
+        born: did.born,
+        count: did.kinds.iter().map(|(_, times)| times).sum(),
+        open: (look.group_open)(did.id),
+        did: did.kinds.iter().map(|(what, times)| times_words(what, *times)).collect(),
+    }
 }
 
 /// `rows` with the rest of `t`'s view as of now: a key's push keeps the last push's rows (made
@@ -1134,7 +1163,7 @@ pub fn denied_line(reason: &str, tool: &str, label: &str) -> String {
     format!("Denied without asking ({reason}): {}", tool_line(tool, label))
 }
 
-/// A line no rule reads, by its kind: `made_up_kind`, or `made_up_kind × 3`.
+/// A thing and how often, e.g. a line no rule reads, by its kind: `made_up_kind`, or `made_up_kind × 3`.
 fn times_words(kind: &str, times: usize) -> String {
     if times > 1 { format!("{kind} × {times}") } else { kind.into() }
 }
@@ -2115,6 +2144,7 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
 fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
     match () {
         _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
+        _ if chat.lined => Some("once there's room, by priority: ⌘↵ sends now"),
         _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
         _ if !chat.transcript.live => Some("once the agent runs again"),
         _ => None,
@@ -2794,6 +2824,12 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             _ => None,
         })
     };
+    let activities = || {
+        view.rows.iter().filter_map(|row| match row {
+            Row::Activity { id, born, .. } => Some((*id, *born)),
+            _ => None,
+        })
+    };
     // A closed group's rows are in the view, not on show. A message that leads somewhere is one too.
     let calls = || {
         view.rows.iter().flat_map(|row| match row {
@@ -2838,7 +2874,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("ready") => Ok(Ask::Ready),
         Some("group") => {
             let id = id()?;
-            drawn(groups().collect(), id).map(|()| Ask::Group(id))
+            drawn(groups().chain(activities()).collect(), id).map(|()| Ask::Group(id))
         }
         Some("row") => {
             let id = id()?;
@@ -3233,6 +3269,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 match kind {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
+                    "chat-activity" => activities().any(|(a, _)| a == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
                     "chat-file" => filed(view, n).then_some(()),
                     "chat-proof" => proofs().any(|c| c == n).then_some(()),
@@ -3498,6 +3535,7 @@ mod tests {
             now: 61_000,
             calm: false,
             still: false,
+            activity: true,
             win: None,
         }
     }
@@ -3512,6 +3550,7 @@ mod tests {
                 Row::Group { .. } => "group",
                 Row::Call(_) => "call",
                 Row::Note { .. } => "note",
+                Row::Activity { .. } => "activity",
                 Row::Notice { .. } => "notice",
                 Row::Uses { .. } => "uses",
                 Row::Denied { .. } => "denied",
@@ -3675,6 +3714,31 @@ mod tests {
         assert!(calls.iter().all(|call| !call.open && call.input.is_none() && call.output.is_none()));
         let Row::Call(lone) = &view.rows[3] else { panic!() };
         assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
+    }
+
+    /// What the runner did splits no run of calls: one closed row, last of its turn; off, none.
+    #[test]
+    fn what_the_runner_did_is_one_row_at_its_turns_end() {
+        let did = || Event::Did { what: "Git state changed".into() };
+        let bash = |id: &str| [start(id, "Bash", json!({"command": "ls"}), None), end(id, false)];
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        for event in [&bash("a")[..], &[did(), did()], &bash("b"), &[Event::Hook]].concat() {
+            t.fold(event, 1);
+        }
+        t.send("again", 2);
+        t.fold(did(), 3);
+        let opened = t.did()[0].id;
+        let (open, shut) = (move |id: u64| id == opened, |_: u64| false);
+        let seen = look(&open, &shut);
+        let v = view(&t, &seen);
+        assert_eq!(kinds(&v), ["you", "group", "activity", "you", "activity"]);
+        let Row::Activity { id, count: 3, open: true, did, .. } = &v.rows[2] else { panic!("{:?}", v.rows[2]) };
+        assert_eq!(did[..], ["Git state changed × 2", "Hook ran"]);
+        assert!(matches!(&v.rows[4], Row::Activity { count: 1, open: false, .. }));
+        let click = json!({"t": "group", "id": id, "rev": v.revision, "key": "1"}).to_string();
+        assert_eq!(ask(&click, &v, "1"), Ok(Ask::Group(*id)));
+        assert_eq!(kinds(&view(&t, &Look { activity: false, ..seen })), ["you", "group", "you"]);
     }
 
     #[test]

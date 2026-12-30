@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 use std::f32::consts::TAU;
 
-use crate::scene::{Camera, Fit, View, dot, sub, unit};
+use crate::space::{Camera, Fit, View, dot, sub, unit};
 
 /// The most commits read, and the bars they are shared over.
 pub const COMMITS: usize = 400;

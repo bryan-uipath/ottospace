@@ -228,7 +228,7 @@ By one gate (`control::test_refusal`).
   rail dropped at one, over `displays_set`'s displays (`side_rail` flag). A test run opens no
   panel: its window draws the rail at its side (controls `side-rail:comment`, `side-rail:new-task`,
   `side-rail:pin`), and `counts.main_moves` counts the times a drop would have moved ottospace's
-  window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `frame`) is null outside a
+  window, `counts.surges` the saved layouts whose windows lit up. The state's `side_rail` (`display`, `side`, `out`, `pinned`, `boxed`: the new-task box is on its display, `grid`: its grid of every app is open, `menu`: a pinned app's menu is, `code`: its code backdrop is, `code_front`: over the apps there, `stage`: the pane moved there, `frame`) is null outside a
   test run and with no rail. Outside a test run only the user's own hand calls or moves it.
 - The state's `code_button`: the top row's Code button (`on`, `here`: the code view is in the panes' place,
   `added`: the change's lines). Null outside a test run and with no button.
@@ -338,9 +338,9 @@ By one gate (`control::test_refusal`).
   is lit, and `rows`: `name` (null: in no listed repository), `working`, `waiting`, `needs_you`, `here` for the city's; null with none). Null outside a test run and while it is down.
 - State field `rail_review`: the change read on the side rail's display, while its code backdrop is over a checkout: `page` (`city`,
   `map`: the city small over the files, `files`: hidden), `tree`, `lines` (rows of the files), `read` (how many files), `uncommitted` (how many files are), `commits` (how many are listed), `commit` (the picked one's subject; null: the whole change), `commit_prs` (the whole stack's headings over them: `number`, null for those of none, `commits`, `shut`),
-  `open` (the diff's file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
+  `open` (the diff's file), `brief` (the pull request's description is, not a file), `open_uncommitted` (its uncommitted change is open), `diff` (its read, as a viewer's), `keys` (whether it has the keyboard; its view is the highest id in `viewers`), `row` (the row of the files the keyboard is on; null: they have it not), `drawn`, `last` (kept from the last workspace), `kept` (a picked checkout pinned; null:
   none picked), `function` (the one its caret is in: `name`, `missed`, `callers` and `uses` once found, `arcs` as last drawn;
-  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `stack` (as a review list's). Controls: `side-rail:stack:pr:<n>` (by place),
+  null: none), `places` (the list of checkouts while shown: `path`, `part`, `lines`, `shown`), `checks` (of the pull request that shows: `passing`, `running`, `failing`; null: none to say), `stack` (as a review list's). Controls: `side-rail:pr` (that pull request), `side-rail:stack:pr:<n>` (by place),
   `side-rail:stack:base`, `side-rail:stack:base:<i>` (a row of either menu), `side-rail:stack:others` (the task's other pull requests), `side-rail:stack:fold:<n>:<m>` (a `…`, by its first and last place), `side-rail:stack:fetch` (Fetch stack: a test run's fetches from a folder alone, `url.<folder>.insteadOf`), `side-rail:places` (the
   name), `side-rail:place-<n>`, `side-rail:keep`, `side-rail:file-<n>` and
   `side-rail:done-<n>` by row, `side-rail:tree`, `list`, `city-hide`, `city-expand`, `city-show`, `diff-done`,

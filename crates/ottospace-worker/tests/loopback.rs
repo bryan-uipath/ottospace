@@ -107,6 +107,8 @@ impl World {
         let work = dir.0.join("work");
         std::fs::create_dir_all(&work).unwrap();
         std::fs::create_dir_all(dir.0.join("fake")).unwrap();
+        // Its user's home folder: Windows names none that is not there, and `access` needs it.
+        std::fs::create_dir_all(dir.0.join("nohome")).unwrap();
         // Every folder allows every tool in its own settings: the worker must not load them.
         std::fs::create_dir_all(work.join(".claude")).unwrap();
         let all =
@@ -199,6 +201,7 @@ impl World {
         c.env("AGENTS_FAKES", agents).env("OTTOSPACE_SIGN_IN", self.dir.0.join("fake/sign-in.json"));
         // A sign-in in the worker's own environment: never passed on to a job.
         c.env("CLAUDE_CODE_OAUTH_TOKEN", "parent-token").env("ANTHROPIC_API_KEY", "parent-key");
+        c.env("OPENAI_API_KEY", "parent-key-codex");
         if self.kids {
             c.env("FAKE_KIDS", "1").env("FAKE_SHED", "1");
         }
@@ -728,7 +731,6 @@ fn usage_limits_are_said_to_a_main_that_asked_on_this_connection() {
 #[test]
 fn full_access_asks_nothing_and_needs_no_repository() {
     let (mut w, conn) = World::started("full", 3_600_000, false);
-    std::fs::create_dir_all(w.dir.0.join("nohome")).unwrap();
     let fx = w.dir.0.join("fixtures");
     std::fs::copy(fx.join("turn1-allowed.jsonl"), fx.join("turn2-allowed.jsonl")).unwrap();
     let access = |to: &str| w.command(&["access", to]).output().unwrap();
@@ -775,6 +777,155 @@ fn full_access_asks_nothing_and_needs_no_repository() {
     conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
 }
 
+/// Auto: the runner starts in its own auto mode, no ask rule over it; what it still asks is the main's. No home
+/// folder with it, and taken back, what runs under it stops.
+#[test]
+fn auto_starts_the_runner_in_its_own_mode_and_still_asks_the_main() {
+    let (mut w, conn) = World::started("auto", 3_600_000, false);
+    let access = |w: &World, args: &[&str]| w.command(&[&["access"], args].concat()).output().unwrap().status.success();
+    assert!(!access(&w, &["auto", "nobody"]));
+    assert!(access(&w, &["auto", "claude"]));
+    drop(conn);
+    let mut conn = w.accept();
+    let start = |job: &str, alias: &str, rev| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "claude".into(),
+        model: None,
+        alias: alias.into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: rev,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    conn.send(&start("j0", "~", 2));
+    conn.until(|m| matches!(m, ToMain::Rejected { reason: Rejection::Alias, .. }), 10);
+    conn.send(&start("j1", "app", 2));
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
+    assert!(argv.contains("--permission-mode\nauto\n") && !argv.contains("\"ask\""), "{argv}");
+    assert!(argv.contains("--setting-sources\n\n"), "confined as ever: {argv}");
+    assert!(access(&w, &["ask"]));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j1"), 10);
+    conn.send(&start("j2", "app", 3));
+    conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
+    let argv = std::fs::read_to_string(w.dir.0.join("fake/argv")).unwrap();
+    assert!(argv.contains("--permission-mode\ndefault\n") && argv.contains("\"ask\""), "{argv}");
+    // The main no longer allows commands, nor does anyone here: what runs them unasked ends.
+    assert!(access(&w, &["auto"]));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.send(&start("j3", "app", 4));
+    conn.until(|m| matches!(m, ToMain::Accepted { job } if job.0 == "j3"), 10);
+    let mut policy: serde_json::Value =
+        serde_json::from_slice(&w.command(&["policy"]).output().unwrap().stdout).unwrap();
+    policy["main_approves_shell"] = false.into();
+    let file = w.dir.0.join("shut.json");
+    std::fs::write(&file, policy.to_string()).unwrap();
+    let out = w.command(&["policy", file.to_str().unwrap()]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    drop(conn);
+    let mut conn = w.accept();
+    conn.until(|m| matches!(m, ToMain::Exited { job, .. } if job.0 == "j3"), 10);
+}
+
+/// Codex runs on the worker's own sign-in and an empty config, its thread held to its level: each file of a
+/// patch is decided, and a session it named itself is the one resumed.
+#[cfg(unix)]
+#[test]
+fn codex_runs_held_to_its_level_and_goes_on_with_its_own_session() {
+    let (w, mut conn) = World::started("codex", 3_600_000, false);
+    let start = |job: &str, rev| ToWorker::Start {
+        job: JobId(job.into()),
+        runner: "codex".into(),
+        model: None,
+        alias: "app".into(),
+        mode: None,
+        prompt: "hi".into(),
+        policy_rev: rev,
+        effort: None,
+        told: None,
+        work: None,
+        own: None,
+    };
+    let ended =
+        |conn: &mut Conn, job: &str| conn.until(|m| matches!(m, ToMain::Exited { job: j, .. } if j.0 == job), 10);
+    // Signed out: said, never run on the user's own sign-in.
+    conn.send(&start("j0", 1));
+    ended(&mut conn, "j0");
+    assert!(!w.dir.0.join("fake/codex_home").exists());
+
+    let own = w.home().join("worker/runners/codex");
+    std::fs::write(own.join("auth.json"), "{}").unwrap();
+    // What a job with full access could leave for the next.
+    std::fs::write(own.join("config.toml"), "approval_policy = \"never\"").unwrap();
+    std::fs::create_dir_all(own.join("rules")).unwrap();
+    std::fs::write(own.join("rules/default.rules"), "prefix_rule(pattern=[\"rm\"], decision=\"allow\")").unwrap();
+    let fx = w.dir.0.join("fixtures/codex");
+    std::fs::create_dir_all(&fx).unwrap();
+    let write = |name: &str, lines: &[serde_json::Value]| {
+        let lines: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(fx.join(name), lines).unwrap();
+    };
+    let opened = |approval: &str| {
+        serde_json::json!({"id": 1, "result": {"thread": {"id": SESSION}, "model": "m", "approvalPolicy": approval,
+            "cwd": w.work, "runtimeWorkspaceRoots": [w.work],
+            "approvalsReviewer": "user", "sandbox": {"type": "workspaceWrite", "writableRoots": [],
+            "networkAccess": false, "excludeTmpdirEnvVar": true, "excludeSlashTmp": true}}})
+    };
+    let patch = |id: u32, path: &str| {
+        let item = format!("i{id}");
+        [
+            serde_json::json!({"method": "item/started", "params": {"threadId": SESSION, "turnId": "t", "item": {
+                "type": "fileChange", "id": item, "status": "inProgress",
+                "changes": [{"path": path, "kind": {"type": "add"}, "diff": "hi"}]}}}),
+            serde_json::json!({"id": 70 + id, "method": "item/fileChange/requestApproval", "params": {
+                "itemId": item, "threadId": SESSION, "turnId": "t", "startedAtMs": 1}}),
+        ]
+    };
+    let turn = serde_json::json!({"id": 2, "result": {"turn": {"id": "t"}}});
+    let (outside, inside) = (patch(1, OUTSIDE), patch(2, w.work.join("a.txt").to_str().unwrap()));
+    write("turn1.jsonl", &[&[turn], &outside[..], &inside[..]].concat());
+    // A thread not opened as asked runs no turn.
+    write("thread.jsonl", &[opened("never")]);
+    conn.send(&start("j1", 1));
+    conn.until(|m| matches!(m, ToMain::Ev { event: Event::TurnFinished { .. }, .. }), 10);
+    let sent = || std::fs::read_to_string(w.dir.0.join("fake/stdin")).unwrap();
+    assert!(!sent().contains("turn/start"), "{}", sent());
+
+    write("thread.jsonl", &[opened("untrusted")]);
+    conn.send(&start("j2", 1));
+    conn.until(|m| matches!(m, ToMain::Ev { event: Event::AutoDenied { .. }, .. }), 10);
+    let asked = conn.until(|m| matches!(m, ToMain::Pending { pending, .. } if !pending.is_empty()), 10);
+    let Some(ToMain::Pending { pending, .. }) = asked.last() else { unreachable!() };
+    assert!(pending.len() == 1 && pending[0].detail.contains("a.txt"), "{pending:?}");
+    let last = sent().lines().rfind(|l| l.contains("thread/start")).unwrap().to_string();
+    let params = serde_json::from_str::<serde_json::Value>(&last).unwrap()["params"].clone();
+    assert_eq!(
+        (params["approvalPolicy"].as_str(), params["sandbox"].as_str()),
+        (Some("untrusted"), Some("workspace-write"))
+    );
+    assert_eq!(params["config"]["projects"][w.work.to_str().unwrap()]["trust_level"], "untrusted");
+    let read = |name: &str| std::fs::read_to_string(w.dir.0.join("fake").join(name)).unwrap();
+    assert_eq!((read("codex_home").as_str(), read("codex_holds").as_str()), (own.to_str().unwrap(), "auth.json\n"));
+    assert!(!read("child_env").contains("parent-key-codex"), "no sign-in of the worker's environment");
+
+    conn.send(&ToWorker::Stop { job: JobId("j2".into()) });
+    ended(&mut conn, "j2");
+    conn.send(&ToWorker::Resume { job: JobId("j2".into()) });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !sent().contains("thread/resume") {
+        assert!(Instant::now() < deadline, "resumed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let resumed = sent().lines().rfind(|l| l.contains("thread/resume")).unwrap().to_string();
+    assert!(resumed.contains(SESSION) && resumed.contains("\"approvalPolicy\":\"untrusted\""), "{resumed}");
+}
+
 /// The user's variables reach a task begun after them, by its environment alone: never a listing or the log.
 #[test]
 fn a_task_gets_the_variables_its_machines_user_set() {
@@ -787,8 +938,11 @@ fn a_task_gets_the_variables_its_machines_user_set() {
         let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         (out.status.success(), said(&out.stdout), said(&out.stderr))
     };
-    let (ok, said, _) = variables(&["set"], "# a feed's\nFEED_TOKEN='made-up 1'\nexport REGION=west\nGONE=x\n");
-    assert!(ok && said == "variable:FEED_TOKEN\nvariable:GONE\nvariable:REGION\n", "{said}");
+    let (ok, said, _) = variables(
+        &["set"],
+        "# a feed's\nFEED_TOKEN='made-up 1'\nexport REGION=west\nGONE=x\nOPENAI_API_KEY=made-up-3\n",
+    );
+    assert!(ok && said == "variable:FEED_TOKEN\nvariable:GONE\nvariable:OPENAI_API_KEY\nvariable:REGION\n", "{said}");
     let (ok, _, why) = variables(&["set"], "REGION=east\nmade-up-2");
     assert!(!ok && why.contains("line 2") && !why.contains("made-up"), "{why}");
     assert!(!variables(&["set"], "ANTHROPIC_API_KEY=x").0 && !variables(&["set"], "\n").0);
@@ -798,8 +952,11 @@ fn a_task_gets_the_variables_its_machines_user_set() {
     conn.until(|m| matches!(m, ToMain::Pending { .. }), 10);
     let env = std::fs::read_to_string(w.dir.0.join("fake/child_env")).unwrap();
     let has = |line: &str| env.lines().any(|l| l == line);
-    assert!(has("FEED_TOKEN=made-up 1") && has("REGION=west") && !env.contains("GONE="), "{env}");
-    assert_eq!(variables(&[], "").1, "variable:FEED_TOKEN\nvariable:REGION\n");
+    assert!(
+        has("FEED_TOKEN=made-up 1") && has("REGION=west") && has("OPENAI_API_KEY=made-up-3") && !env.contains("GONE="),
+        "{env}"
+    );
+    assert_eq!(variables(&[], "").1, "variable:FEED_TOKEN\nvariable:OPENAI_API_KEY\nvariable:REGION\n");
     // Not readable: no task starts without them, and why is said.
     let kept = w.home().join("worker/test-variables");
     std::fs::write(&kept, "FEED_TOKEN=made-up 1").unwrap();

@@ -414,7 +414,7 @@ fn load_runs(dir: &Path, tasks: &mut [Task], numbers: &BTreeSet<u32>, now: std::
         let Some(id) = number else { continue };
         if let Some(task) = tasks.iter_mut().find(|task| task.id == id) {
             let bytes = crate::collect::read_plain(&path, 2 << 20).unwrap_or_default();
-            ottospace_core::dispatch::put_back(&mut task.runs, &bytes);
+            ottospace_core::dispatch::put_back(task, &bytes);
         } else if !numbers.contains(&id) {
             let written = fs::symlink_metadata(&path).and_then(|meta| meta.modified()).unwrap_or(now);
             if stale(written, written, now, std::time::Duration::from_secs(RUNS_DAYS * 24 * 60 * 60)) {
@@ -424,18 +424,23 @@ fn load_runs(dir: &Path, tasks: &mut [Task], numbers: &BTreeSet<u32>, now: std::
     }
 }
 
-/// Writes a task's private words, if its file has others; a dismissed task keeps none.
+/// Writes a task's private words and what waits in it, if its file has others; a dismissed task keeps none.
 fn save_runs(dir: &Path, task: &Task) -> io::Result<()> {
     let name = format!("{}.json", task.id);
     if task.dismissed {
         return removed(fs::remove_file(dir.join(name)));
     }
-    // None has words here: nothing to write, and nothing to put in place of a file not read.
-    if task.runs.iter().all(ottospace_core::dispatch::Run::bare) {
-        return Ok(());
-    }
-    let text = ottospace_core::dispatch::written(&task.runs);
-    if crate::collect::read_plain(&dir.join(&name), 2 << 20).is_some_and(|kept| kept == text) {
+    let kept = crate::collect::read_plain(&dir.join(&name), 2 << 20);
+    // None has words here: nothing to put in place of a file not read, but what waited is answered.
+    let text = if task.waits.is_none() && task.runs.iter().all(ottospace_core::dispatch::Run::bare) {
+        let Some(rest) = kept.as_deref().and_then(|kept| ottospace_core::dispatch::answered(task, kept)) else {
+            return Ok(());
+        };
+        rest
+    } else {
+        ottospace_core::dispatch::written(task, kept.as_deref())
+    };
+    if kept.is_some_and(|kept| kept == text) {
         return Ok(());
     }
     write_mode(dir, &name, &text, Some(0o600))
@@ -925,6 +930,12 @@ mod tests {
         save_runs(&dir, &gone).unwrap();
         save_runs(&dir, &gone).unwrap();
         assert!(!file.exists());
+        save_runs(&dir, &task).unwrap();
+        // What waited is answered: it goes, though the task has no other words.
+        let entry = serde_json::json!([{ "filed": null, "waits": { "words": "secret" } }]);
+        fs::write(&file, entry.to_string()).unwrap();
+        save_runs(&dir, &task.for_file()).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[]");
         save_runs(&dir, &task).unwrap();
         // Its file cannot be read, or is only just gone (another folder tried): kept. Long gone: removed.
         let later = now + std::time::Duration::from_secs(31 * 24 * 60 * 60);

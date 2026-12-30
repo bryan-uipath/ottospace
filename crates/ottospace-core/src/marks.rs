@@ -267,8 +267,8 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
-    /// What a new app should do is being typed in the Apps section (`applets`). The user's alone; its words
-    /// are never in the state.
+    /// A new app's name is being typed, over its box (`Model::compose_applet`). The user's alone; its words are never
+    /// in the state.
     Applet {
         #[serde(skip)]
         text: crate::edit::Field,
@@ -1057,7 +1057,8 @@ impl Model {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
                 let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
                 let source = self.viewer(pane.id).is_some_and(|v| {
-                    !v.diff && v.shows == Shows::Code && crate::viewer::shows(path) == Shows::Markdown
+                    // Or its Preview, unsaved: a run ended without a quit gives that back to its source alone.
+                    (v.shows == Shows::Code || v.dirty) && crate::viewer::shows(path) == Shows::Markdown
                 });
                 RecordKind::File { path: path.clone(), top, source }
             }
@@ -1633,7 +1634,7 @@ impl Model {
                 self.comments_anchor_all(effects);
             }
             Some(MarkInput::Design { .. }) => self.design_submit(effects),
-            Some(MarkInput::Applet { .. }) => self.applet_submit(effects),
+            Some(MarkInput::Applet { .. }) => self.applet_named(),
             _ => {}
         }
     }
