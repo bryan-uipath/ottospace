@@ -237,19 +237,38 @@ impl Model {
     /// The call waits on its line's card: one there already, or a new one.
     fn applet_card(&mut self, asks: Use, line: Line) {
         let same = |card: &&mut Card| card.pane == asks.pane && card.line == line && card.stamp == asks.stamp;
+        let mut all = asks.uses;
+        // A draft's answer is its app's too, which may send what it reads to hosts of its own.
+        if let Some(app) = self.applets.listed.iter().find(|app| asks.draft && app.id == asks.app) {
+            all.extend(
+                app.about
+                    .uses
+                    .iter()
+                    .filter(|line| all.iter().all(|had| had.host != line.host))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let mut card = Card {
+            calls: vec![asks.n],
+            pane: asks.pane,
+            app: asks.app,
+            line: line.clone(),
+            stamp: asks.stamp.clone(),
+            all,
+            draft: asks.draft,
+            keeps: asks.keeps,
+            repo: asks.repo,
+        };
         match self.applets.cards.iter_mut().find(same) {
-            Some(card) => card.calls.push(asks.n),
-            None => self.applets.cards.push(Card {
-                calls: vec![asks.n],
-                pane: asks.pane,
-                app: asks.app,
-                line,
-                stamp: asks.stamp,
-                all: asks.uses,
-                draft: asks.draft,
-                keeps: asks.keeps,
-                repo: asks.repo,
-            }),
+            Some(up) if up.consequence() == card.consequence() => up.calls.push(asks.n),
+            // Its files changed as it waited: it says so, a card just come (named by this call), so a click on the
+            // way answers nothing.
+            Some(up) => {
+                card.calls.append(&mut up.calls);
+                *up = card;
+            }
+            None => self.applets.cards.push(card),
         }
     }
 
@@ -539,6 +558,23 @@ mod tests {
             "Allow lets the app read, post, change and delete there, its draft read there, and both send there anything \
              they have, unasked from now on."
         );
+    }
+
+    #[test]
+    fn a_waiting_card_says_what_its_app_lists_now_and_a_drafts_what_its_app_does() {
+        let (a, b) = (line("a.example.com", Access::Read), line("b.example.com", Access::Read));
+        let other = "What it reads there can go to any other host you allow it: b.example.com.";
+        let (mut m, pane) = open(vec![a.clone()]);
+        ask(&mut m, asks(pane, 1, vec![a.clone()]));
+        ask(&mut m, asks(pane, 2, vec![a.clone(), b.clone()]));
+        assert_eq!(m.applets.cards.len(), 1);
+        assert!(m.applets.cards[0].consequence().ends_with(other));
+        assert_eq!(answer(&mut m, pane, 1, true), [], "a click on the card as it was");
+        assert_eq!(answer(&mut m, pane, 2, true), [(2, Ok(())), (1, Ok(()))]);
+
+        let (mut m, pane) = open(vec![a.clone(), b]);
+        ask(&mut m, Use { draft: true, ..asks(pane, 1, vec![a]) });
+        assert!(m.applets.cards[0].consequence().ends_with(other), "the app keeps what its draft reads");
     }
 
     /// ×: no answer is kept, and a page that asks in a loop gets no card until the user's click in it.

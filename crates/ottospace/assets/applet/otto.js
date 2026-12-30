@@ -47,7 +47,7 @@
   if (load) {
     const broke = why => ask("broke", undefined, String(why).slice(0, 500).toWellFormed()).catch(() => {});
     addEventListener("error", e => broke(e.message || "a part of the page did not load"), true);
-    // The user's Don't allow, or a host that is down, is no fault of the draft.
+    // The user's Block or ×, or a host that is down, is no fault of the draft.
     addEventListener("unhandledrejection", e => ["not_approved", "unavailable"].includes(e.reason?.code) || broke(e.reason?.message ?? e.reason));
     addEventListener("securitypolicyviolation", e => broke(`refused: ${e.effectiveDirective} ${e.blockedURI}`));
   }
