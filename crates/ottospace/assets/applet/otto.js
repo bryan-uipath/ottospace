@@ -133,7 +133,8 @@
     scrollTo(...page);
   };
   // Not `fixed`: an app of before may have a `taloplex` of its own.
-  window.taloplex = Object.freeze({
+  // Its types, which a test holds it to: `ottospace-core/assets/api.ts`.
+  window.taloplex = Object.freeze(/** @satisfies {import("./api").App} */ ({
     ready: async () => {
       if (load && !drew) resume();
       drew = true;
@@ -141,11 +142,11 @@
       if (load) await new Promise(done => setTimeout(done));
       return ask("ready");
     },
-    store: Object.freeze({
+    store: Object.freeze(/** @satisfies {import("./api").Store} */ ({
       get: key => ask("get", key),
       // Its JSON, kept as written. `undefined` takes the key out, as `null`.
       set: async (key, value) => ask("set", key, JSON.stringify(value) ?? "null"),
-    }),
+    })),
     theme: Object.freeze({
       // As the colours given last say.
       get kind() { return document.getElementById("otto-theme").textContent.startsWith(":root{color-scheme:light") ? "light" : "dark"; },
@@ -156,7 +157,7 @@
       heard.add(fn);
       return () => heard.delete(fn);
     },
-  });
+  }));
   // Its name before: apps written with it still run.
   fixed("otto", window.taloplex);
 })();

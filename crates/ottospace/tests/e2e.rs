@@ -41312,6 +41312,41 @@ fn the_apps_own_bun_reads_config_ts() {
     assert!(said.ends_with("1 command\n  Toggle Dock\n"), "{said}");
 }
 
+/// What an app's page is given is what its types say (`api.ts`), no more and no less: the app's own bun checks it.
+#[test]
+#[cfg(target_arch = "aarch64")]
+#[ignore = "runs the web bundle; run with `cargo e2e`"]
+fn an_apps_page_has_the_calls_its_types_say() {
+    let dir = support::temp(&format!("ottospace-e2e-api-types-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("api.ts"), ottospace_core::applets::API).unwrap();
+    // Where the page's script does not keep to the types: from the object on, but for what it asks of `window` (TS2339)
+    // and of an element that is always there (TS2531).
+    let off = |script: &str| -> Vec<String> {
+        std::fs::write(dir.join("otto.js"), script).unwrap();
+        let mut check = Command::new(support::app().ancestors().nth(2).unwrap().join("Helpers/bun"));
+        check.args(["check", "--no-script", "--no-pretty", "--all", "--allowJs", "--checkJs", "--noEmit"]);
+        let said = check.args(["--target", "esnext", "--lib", "esnext,dom,dom.iterable", "otto.js"]).current_dir(&dir);
+        let said = said.output().unwrap();
+        let said = String::from_utf8([said.stdout, said.stderr].concat()).unwrap();
+        assert!(said.contains("error TS2339: Property '__ottoLoad'"), "it was checked: {said}");
+        let from = script.lines().position(|line| line.contains("window.taloplex = ")).unwrap() + 1;
+        let line = |said: &str| said.strip_prefix("otto.js(")?.split(',').next()?.parse::<usize>().ok();
+        let off = said.lines().filter(|said| line(said).is_some_and(|at| at >= from));
+        let off = off.filter(|said| !["TS2339", "TS2531"].iter().any(|code| said.contains(code)));
+        off.map(String::from).collect()
+    };
+    let script = include_str!("../assets/applet/otto.js");
+    assert_eq!(off(script), Vec::<String>::new());
+    let ready = "\n    ready: async";
+    assert!(script.contains(ready));
+    for (now, why) in
+        [("\n    fetch: 1, ready: async", "a call with no type"), ("\n    redy: async", "a type with no call")]
+    {
+        assert!(!off(&script.replace(ready, now)).is_empty(), "{why}");
+    }
+}
+
 /// The user's `config.ts` (`config_ts` flag) runs only as they turned it on: never by a client's key, and off once
 /// it changes; its commands are rows of the palette, run by the user alone. A stand-in for bun says the file
 /// registers two commands, notes the one it is asked to run, and fails the second; Taloplex's own file has its own.

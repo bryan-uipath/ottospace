@@ -2,6 +2,9 @@
 // `~/.ottospace/node_modules/taloplex` for your editor alone; what runs is its own.
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
+import type { Failure } from "./api";
+
+export type { Failure };
 
 export type Command = { title: string; run: () => unknown };
 
@@ -45,17 +48,20 @@ export type CmdOptions = {
 };
 
 export const shell = {
-  /** Runs a line of `sh`, as you. Throws if it fails: `(await shell.cmd("date")).out`. */
+  /** Runs a line of `sh`, as you: `(await shell.cmd("date")).out`. Throws a `Failure` if it fails: `failed` or `timeout`. */
   cmd(line: string, { ok = [0], timeout = 10, cwd = homedir() }: CmdOptions = {}): Promise<Ran> {
     // Made here, so it holds the line of config.ts that asked.
-    const failure = new Error();
+    const failure: Failure = Object.assign(new Error(), { code: "failed" as const });
     // An app started from the Dock has a short PATH.
     const env = { ...process.env, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` };
     // Not longer than the command itself; a larger number would overflow the timer.
     const most = Math.min(timeout, 60);
     running++;
     return new Promise<Ran>((done, failed) => {
-      const fail = (why: string) => {
+      const fail = (why: string, code: Failure["code"] = "failed") => {
+        // Too late already: the end of the line it killed is no second failure.
+        if (failure.message) return;
+        failure.code = code;
         failure.message = `\`${line.length > 60 ? `${line.slice(0, 59)}…` : line}\` ${why}`;
         failed(failure);
       };
@@ -68,7 +74,7 @@ export const shell = {
       });
       const late = setTimeout(() => {
         child.kill("SIGKILL");
-        fail(`took longer than ${most} seconds`);
+        fail(`took longer than ${most} seconds`, "timeout");
       }, most * 1000);
       child.stdin?.end();
     }).finally(() => running--);

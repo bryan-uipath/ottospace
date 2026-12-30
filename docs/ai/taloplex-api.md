@@ -1,18 +1,19 @@
 # One API: `taloplex`, for apps and `config.ts`
 
-2026-12-30, proposed; little of it is built (see the table). Bryan: "i'd also like to make sure its coalesced with the API surface we're
+2026-12-30, agreed; little of it is built (see the table). Bryan: "i'd also like to make sure its coalesced with the API surface we're
 building for apps, and that we can use the same API for config". It answers the question in [language-support](language-support/plan.md):
 one API with several ways in, not several.
 
 **One set of names, two places to call them from.** A call both have is the same in both: name, arguments, answer, error.
 
 ```ts
-taloplex.store.get("seen");            // an app: the page's global. On main it is still `otto`; #1878 names it
+taloplex.store.get("seen");            // an app: the page's global
 import { store } from "taloplex";      // config.ts: the same call, by import. Not built
 store.get("seen");
 ```
 
 The calls themselves, and what each asks of an app: [apps/api.md](apps/api.md). `config.ts`: [config-ts/plan.md](config-ts/plan.md). This page says who has which.
+The types of what is built: [api.ts](../../crates/ottospace-core/assets/api.ts), told to an app's builder and put where an editor of `config.ts` looks.
 
 ## Who has what
 
@@ -41,18 +42,18 @@ The calls themselves, and what each asks of an app: [apps/api.md](apps/api.md). 
 
 ## Rules
 
-- **A call is added once**, for both, or its row says why one lacks it. Never a second name or shape for the same thing. (`otto` stays as the
+- **A call is added once**, in `api.ts` first, for both, or its row says why one lacks it. Never a second name or shape for the same thing. (`otto` stays as the
   old name of the apps' global, for the apps there are.)
 - **One parser in the core**, whichever place asked, and the action says which: a page is held to what you allowed in its `uses`,
-  `config.ts` to the text you turned on. Errors are the apps' (a `code`); `shell.cmd` adds `failed` and `timeout`.
+  `config.ts` to the text you turned on. Errors are the apps' (`Failure`, by its `code`); `shell.cmd` adds `failed` and `timeout`.
 - **Trust stays apart.** An app is in a box and asks line by line. `config.ts` runs as you once turned on, so asking again would guard
   nothing. That yes also gives it window titles, which the control socket withholds. Neither does what only the user may: send a task,
   answer a card, turn itself on.
 
 ## Order
 
-1. **One file of types** for both (`taloplex.ts`), told to the apps' builder in place of its prompt's own list, and a test that holds the
-   page's script to it. A `code` on `shell.cmd`'s errors. No new power. After #1878.
+1. **One file of types** for both (`api.ts`), told to the apps' builder in place of its prompt's own list, and an e2e test in which the app's
+   bun checks the page's script against it. A `code` on `shell.cmd`'s errors. No new power. Built.
 2. **The pipe, with the first call `config.ts` cannot do for itself** (`windows.list` or `tasks.propose`). Today it only answers, in `said.json`,
    and can ask ottospace nothing. `store` comes with it: small, and Toggle Dock had to keep a file of its own.
 3. **The rest**, each once apps have it.
