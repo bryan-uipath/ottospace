@@ -69,6 +69,15 @@ impl Log {
     }
 }
 
+/// Unlocked, not only closed: a program being started may hold a copy of the file for a moment, and its lock.
+impl Drop for Log {
+    fn drop(&mut self) {
+        if let Some(file) = &self.file {
+            unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+        }
+    }
+}
+
 fn path(dir: &Path, of: &str) -> PathBuf {
     let stem = Path::new(of).file_stem().unwrap_or_default().to_string_lossy();
     let hash: String = Sha256::digest(of.as_bytes()).iter().take(6).map(|byte| format!("{byte:02x}")).collect();
