@@ -470,6 +470,7 @@ impl Gen<'_> {
             2 if self.rng.one_in(3) => MenuOf::ProjectPriority(self.project_path()),
             1 if self.rng.one_in(3) => MenuOf::Task(self.task()),
             1 if self.rng.one_in(3) => MenuOf::HeadProject(self.task()),
+            1 if self.rng.one_in(3) => MenuOf::HeadPriority(self.task()),
             1 if self.rng.coin() => MenuOf::Machine(self.worker_id()),
             1 if self.rng.coin() => MenuOf::Host(self.host_id()),
             0 if self.rng.coin() => {
@@ -3331,8 +3332,8 @@ const MAKERS: &[Make] = &[
         // One asked for, or one of a commit no longer its pull request's.
         let asks = g.m.own_asks(true);
         let (root, oid) = asks.into_iter().next().unwrap_or_else(|| (g.name(DIRS), "9".repeat(40)));
-        let hows = [Own::Has, Own::Newer, Own::Uncommitted, Own::Programs, Own::Parted { here: 1, there: 2 }];
-        Action::OwnSeen { root, oid, how: hows[g.rng.below(5) as usize] }
+        let hows = [Own::Has, Own::Had, Own::Newer, Own::Uncommitted, Own::Programs, Own::Parted { here: 1, there: 2 }];
+        Action::OwnSeen { root, oid, how: hows[g.rng.below(6) as usize] }
     },
     |g| Action::StackUpdated {
         root: g.name(DIRS),
@@ -3342,6 +3343,16 @@ const MAKERS: &[Make] = &[
     |g| Action::StackUpdateWhy { root: g.name(DIRS) },
     |g| Action::PrsRefresh { root: g.name(DIRS) },
     |g| Action::PrsRefreshed { repo: g.repo_path(), why: g.rng.coin().then_some("gh did not answer") },
+    |g| {
+        // Closed, or pushed to.
+        let at = g.rng.coin().then(|| ("7".repeat(40), "main".to_string()));
+        let (repo, numbers) = match g.m.prs_watched().pop() {
+            Some(of) => (of.repo, of.numbers),
+            None => (g.repo_path(), vec![7]),
+        };
+        let heads = numbers.into_iter().map(|n| (n, at.clone())).collect();
+        Action::PrsWatched { repo, came: if g.rng.coin() { Ok(heads) } else { Err("gh did not answer") } }
+    },
     |g| {
         use crate::changes::{Area, Local};
         use crate::review::Status;
@@ -5028,6 +5039,8 @@ fn selects_tab(action: &Action) -> bool {
             | Action::TaskGo { .. }
             | Action::DropPane { .. }
             | Action::MovePane { .. }
+            // A named pane goes to the second display focused, as `Focus` does.
+            | Action::SideRail(crate::model::side_rail::Act::Move { pane: Some(_) })
             | Action::Focus { .. }
             // The status bar's "in a terminal": focuses that agent's pane, as `Focus` does.
             | Action::TerminalAgentGo
@@ -6856,8 +6869,8 @@ fn check(m: &Model) -> Result<(), String> {
         let listed = match &menu.row {
             MenuOf::Row(ListRow::Task(id)) | MenuOf::RowSnooze(id) | MenuOf::TaskProject(id) => m.task_listed(*id),
             MenuOf::Row(row) => m.list_rows().contains(row),
-            // The header's ⋯: of the conversation on show.
-            MenuOf::Task(id) | MenuOf::HeadProject(id) => {
+            // The header's ⋯ and `P3 ▾`: of the conversation on show.
+            MenuOf::Task(id) | MenuOf::HeadProject(id) | MenuOf::HeadPriority(id) => {
                 m.talk.as_ref().is_some_and(|talk| talk.open && m.hosted(&talk.task).task() == Some(*id))
             }
             MenuOf::ProjectPriority(path) => m.list_rows().contains(&ListRow::ProjectEntry(path.clone())),
@@ -10067,7 +10080,8 @@ impl Run {
                     "{origin:?}'s {action:?} moved the user's branch"
                 ),
                 Effect::PrsRefresh { .. } => ensure!(
-                    user && matches!(action, Action::PrsRefresh { .. }),
+                    user && matches!(action, Action::PrsRefresh { .. })
+                        || origin != Origin::Socket && matches!(action, Action::PrsWatched { .. }),
                     "{origin:?}'s {action:?} read pull requests again"
                 ),
                 Effect::ThreadResolve { .. } => ensure!(
@@ -19264,6 +19278,60 @@ fn a_box_whose_last_capture_goes_takes_the_keys_from_the_live_app() {
             .sent_by(Origin::User),
         Action::Enter { pane: 1 }.sent_by(Origin::User),
         Action::CaptureRemove { material: 1 }.sent_by(Origin::User),
+    ])
+    .unwrap();
+}
+
+/// A pane of another tab sent to the second display by name: its tab is shown (seed 145).
+#[test]
+fn a_named_pane_moved_to_the_second_display_shows_its_tab() {
+    replay(&[
+        Action::TaskAdd { title: "a".into(), priority: 2, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskAdd { title: "b".into(), priority: 1, state: State::Triaged, tab: None, assign: Assign::default() }
+            .sent_by(Origin::User),
+        Action::TaskTalk { id: 1 }.sent_by(Origin::User),
+        Action::TalkStart.sent_by(Origin::User),
+        Action::AgentStarted { task: Subject::Task(1), session: None, at: 1 }.sent_by(Origin::System),
+        Action::AgentEvents {
+            task: Subject::Task(1),
+            events: vec![
+                Said::TurnStarted,
+                Said::Permission {
+                    ticket: 1,
+                    tool: "AskUserQuestion".into(),
+                    label: "AskUserQuestion".into(),
+                    detail: Text::new(&"x".repeat(0)),
+                    len: 0,
+                    cut: false,
+                    claim: Text::new(&"x".repeat(0)),
+                    questions: vec![crate::ask::tests::question(2, false)],
+                },
+            ],
+            at: 5,
+        }
+        .sent_by(Origin::System),
+        Action::TaskTalk { id: 2 }.sent_by(Origin::User),
+        Action::TaskGo { id: None }.sent_by(Origin::User),
+        Action::SetDisplays {
+            displays: vec![
+                Display {
+                    uid: "d1".into(),
+                    frame: Frame { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 },
+                    scale: 2.0,
+                    visible: None,
+                },
+                Display {
+                    uid: "d2".into(),
+                    frame: Frame { x: 1728.0, y: 0.0, w: 1728.0, h: 1117.0 },
+                    scale: 2.0,
+                    visible: None,
+                },
+            ],
+            main: Some("d1".into()),
+        }
+        .sent_by(Origin::User),
+        Action::SideRail(crate::model::side_rail::Act::Move { pane: Some(2) }).sent_by(Origin::User),
     ])
     .unwrap();
 }
