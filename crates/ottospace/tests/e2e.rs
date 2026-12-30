@@ -19850,6 +19850,17 @@ fn a_held_local_files_frame_shows_a_local_file_in_chromium() {
     // No task reads the file, framed or not.
     let read = otto.raw(&json!({"cmd": "app_read", "pane": page, "pass": pass}).to_string());
     assert!(read["error"].as_str().is_some_and(|why| why.contains("local file")), "{read}");
+    // Nor while a web address the user typed waits on its server: the file is still what shows.
+    let slow = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    otto.user_key("cmd-b");
+    let keys: Vec<String> = format!("http://{}/", slow.local_addr().unwrap()).chars().map(String::from).collect();
+    otto.user_key(&format!("{} enter", keys.join(" ")));
+    let _asked = slow.accept().unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    for cmd in ["app_look", "app_read"] {
+        let said = otto.raw(&json!({"cmd": cmd, "pane": page, "pass": pass}).to_string());
+        assert!(said["error"].as_str().is_some_and(|why| why.contains("local file")), "{cmd}: {said}");
+    }
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
 }

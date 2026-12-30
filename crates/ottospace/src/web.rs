@@ -2102,11 +2102,10 @@ mod cef_pages {
                     let method = CefString::from(&request.method()).to_string();
                     (CefString::from(&request.url()).to_string(), method.eq_ignore_ascii_case("GET"))
                 });
-                let page = main_url(browser);
                 let mut painted = self.painter.frame.borrow_mut();
                 match main {
                     true => painted.guard.step(&url, is_redirect != 0, (get, user_gesture != 0)),
-                    false => painted.guard.frame_step(&url, &page),
+                    false => painted.guard.frame_step(&url, &main_url(browser)),
                 }
             }
 
@@ -3413,6 +3412,14 @@ mod cef_pages {
             if sent {
                 (guard.users, guard.scripted) = (false, true);
             }
+        }
+
+        /// Whether pane `pane`'s page still shows a local file: the pane's address is the new one as soon as
+        /// it is typed, the page only once its server answers.
+        pub(crate) fn on_file(&self, pane: PaneId) -> bool {
+            let Pages::Running(pages) = self else { return false };
+            let main = pages.get(&pane).and_then(|page| page.browser.main_frame());
+            main.is_some_and(|main| CefString::from(&main.url()).to_string().starts_with("file:"))
         }
 
         /// Whether pane `pane`'s page is open.
