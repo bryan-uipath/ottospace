@@ -97,6 +97,7 @@ pub struct Settings {
     /// (`false`). Default: `true`.
     /// `"ignore_whitespace": true`: diffs leave out changes of white space only. Default: off.
     /// `"language_servers": { "typescript": "~/ts7/tsc" }`: what ⌘Y asks (`language` flag). Default: none.
+    /// `"suggest_as_you_type": false`: what may finish a word is listed at ⌃Space alone. Default: `true`.
     #[serde(default)]
     pub editor: Editor,
     /// The repositories the Repos section lists, in its order: added by the user (none by
@@ -567,6 +568,9 @@ pub struct Editor {
     /// The user's language servers (`language` flag).
     #[serde(default)]
     pub language_servers: LanguageServers,
+    /// What may finish a word is listed as it is typed too. Default: `true`.
+    #[serde(default)]
+    pub suggest_as_you_type: Option<bool>,
 }
 
 /// `editor.language_servers`: each one's program, by its path.
