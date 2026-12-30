@@ -23302,9 +23302,7 @@ mod tests {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
                     Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
-            Action::PrsRefreshed { .. } if origin == Origin::Socket => {
-                        Some(stack_fetch::SHELLS_ALONE)
-                    }
+                    Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
@@ -35057,9 +35055,7 @@ mod tests {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
                     Action::PrsWatched { .. } if origin != Origin::System => Some(stack_fetch::SHELLS_ALONE),
-            Action::PrsRefreshed { .. } if origin == Origin::Socket => {
-                        Some(stack_fetch::SHELLS_ALONE)
-                    }
+                    Action::PrsRefreshed { .. } if origin == Origin::Socket => Some(stack_fetch::SHELLS_ALONE),
                     Action::StackSeen { .. } | Action::StackFetched { .. } if origin == Origin::Socket => {
                         Some(stack_fetch::SHELLS_ALONE)
                     }
