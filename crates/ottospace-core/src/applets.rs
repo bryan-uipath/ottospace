@@ -18,6 +18,7 @@ pub mod fetch;
 pub mod gh;
 pub mod grants;
 mod graphql;
+pub mod log;
 
 /// The most apps listed: a folder is input.
 pub const MAX_APPS: usize = 200;
@@ -120,6 +121,8 @@ pub struct About {
     pub repo: Option<String>,
     /// What it lists in `uses`, asked of the user at first use (`grants`).
     pub uses: Vec<grants::Line>,
+    /// Its page erred: there is a file of it (`log::FILE`).
+    pub errors: bool,
 }
 
 /// A repository's own apps, inside it: `<checkout>/.ottospace/apps/<folder>`.
@@ -345,6 +348,10 @@ pub enum Call {
     Broke {
         why: String,
     },
+    /// An error of its own, in Design or not, for the log (`log`).
+    Error(log::Failure),
+    /// `taloplex.log`.
+    Log(log::Entry),
     /// What is under comment mode's pointer in it, the outermost first.
     Parts {
         parts: Vec<Part>,
@@ -369,6 +376,8 @@ pub struct Ask {
     pub id: u64,
     /// The document that says so (`web::Bytes`): only it was given the word.
     pub doc: String,
+    /// `get`, `set` or `fetch`, also of a call refused as it is read; else none.
+    pub op: Option<&'static str>,
     pub call: Result<Call, Refused>,
 }
 
@@ -388,6 +397,11 @@ pub fn ask(line: &str) -> Option<Ask> {
     let call = match line["op"].as_str() {
         Some("ready") => Ok(Call::Ready),
         Some("broke") => line["value"].as_str().map(|why| Call::Broke { why: why.into() }).ok_or(Refused::BadInput),
+        Some("error") => line["value"].as_str().ok_or(Refused::BadInput).and_then(log::Failure::read).map(Call::Error),
+        Some("log") => key().and_then(|name| {
+            let value = line["value"].as_str().ok_or(Refused::BadInput)?;
+            log::Entry::read(&name, value).map(Call::Log)
+        }),
         Some("parts") => {
             let parts = line["value"].as_str().and_then(|text| serde_json::from_str::<Vec<Part>>(text).ok());
             parts.filter(|parts| parts.len() <= 64).map(|parts| Call::Parts { parts }).ok_or(Refused::BadInput)
@@ -403,7 +417,8 @@ pub fn ask(line: &str) -> Option<Ask> {
         _ => Err(Refused::BadInput),
     };
     let doc = line["doc"].as_str().unwrap_or_default().to_string();
-    Some(Ask { token, id, doc, call })
+    let op = ["get", "set", "fetch"].into_iter().find(|op| line["op"] == *op);
+    Some(Ask { token, id, doc, op, call })
 }
 
 /// The theme's colours an app is told, by variable: `var(--taloplex-ground)`.
@@ -634,6 +649,15 @@ mod tests {
         m.update(Action::RowMenu { row, dots: None, keys: false });
         assert_eq!(m.row_menu().map(|(_, items)| items), Some(vec![Item::Discuss, Item::DeleteApplet]));
         assert_eq!(m.update(Action::RowMenuChoose { index: Some(0) }), vec![], "the shell sends it");
+        // One that erred: its file of them, which the shell opens too.
+        let mut listed = m.applets.listed.clone();
+        listed[0].about.errors = true;
+        m.update(Action::SetApplets { on: true, listed }.sent_by(Origin::System));
+        m.update(Action::RowMenu { row: MenuOf::Row(ListRow::Applet("wheel".into())), dots: None, keys: false });
+        let items = vec![Item::Discuss, Item::AppletErrors, Item::DeleteApplet];
+        assert_eq!(m.row_menu().map(|(_, items)| items), Some(items));
+        assert_eq!(m.update(Action::RowMenuChoose { index: Some(1) }), vec![]);
+        assert!(m.row_menu().is_none());
         let of = |id: &str| Action::AppletDiscuss {
             id: id.into(),
             dir: "/apps/wheel".into(),

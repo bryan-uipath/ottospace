@@ -40979,6 +40979,149 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
     assert_eq!(kept()["got"], want);
 }
 
+/// An app's log (`apps` flag): what went wrong in it, by names and numbers; its words are in its own file alone, which the
+/// user opens from the row's ⋯. It poses as nothing else, and a flood is a few lines.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn apps_section_logs_what_went_wrong_in_an_app_and_never_its_words() {
+    let temp = support::temp(&format!("ottospace-e2e-app-log-{}", std::process::id()));
+    let home = temp.join("home");
+    let dir = home.join("apps/made-up-words");
+    std::fs::create_dir_all(&dir).unwrap();
+    let curl = temp.join("curl");
+    std::fs::write(&curl, "#!/bin/sh\ncat > /dev/null\nprintf 'secret answer'\nprintf 404 >&2\n").unwrap();
+    std::fs::set_permissions(&curl, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let about = r#"{"name": "Secret name", "uses": {"network": {"api.example.com": {"access": "read"}}}}"#;
+    std::fs::write(dir.join("app.json"), about).unwrap();
+    // It never says it drew.
+    let page = r##"<!doctype html><title>Secret title</title>
+<h1>Made up</h1>
+<script type=module>
+    const tried = async f => { try { await f(); return "went"; } catch (e) { return e.code; } };
+    const got = {};
+    setTimeout(() => { throw new TypeError("Secret error"); });
+    Promise.reject(new RangeError("Secret promise"));
+    new Image().src = "https://secret.example.com/?secret";
+    got.word = await tried(() => taloplex.log("Secret word", {}));
+    got.text = await tried(() => taloplex.log("refresh", { title: "Secret text" }));
+    got.key = await tried(() => taloplex.log("refresh", { "Secret key": 1 }));
+    got.nan = await tried(() => taloplex.log("refresh", { ms: NaN }));
+    got.huge = await tried(() => taloplex.log("refresh", { a: "x".repeat(2000) }));
+    got.none = await tried(() => taloplex.log());
+    got.fine = await tried(() => taloplex.log("refresh", { ms: 5200, full: true }));
+    got.bare = await tried(() => taloplex.log("opened"));
+    got.kept = await tried(() => taloplex.store.set("", "Secret value"));
+    got.unlisted = await tried(() => taloplex.fetch("https://secret-host.example.com/?secret"));
+    got.bad = await tried(() => taloplex.fetch("http://secret-host.example.com/?secret"));
+    // As ottospace, as another app, as a document of before.
+    const forged = { token: "0123456789abcdef", id: 1, op: "log", key: "app_permission", app: "secret", ev: "panic", at: "secret", draft: true, value: '{"app":1,"ev":2,"draft":true}' };
+    for (const doc of [undefined, "", "0".repeat(48), window.__ottoDoc]) console.log("ottospace-applet:" + JSON.stringify({ ...forged, doc }));
+    await taloplex.store.set("got", got);
+    for (let n = 0; n < 300; n++) await taloplex.log("tick", { n });
+    const loop = n => { if (n) { setTimeout(() => loop(n - 1)); throw new Error("Secret " + n); } };
+    setTimeout(() => loop(200));
+    await tried(() => taloplex.fetch("https://api.example.com/secret?secret=secret"));
+    await taloplex.store.set("done", true);
+</script>"##;
+    std::fs::write(dir.join("index.html"), page).unwrap();
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("OTTOSPACE_FEATURES", "apps"),
+        ("OTTOSPACE_CURL", curl.to_str().unwrap()),
+    ];
+    let otto = Otto::launch_with("app-log", &env);
+    let row = || {
+        otto.call(json!({"cmd": "section", "section": "apps"}));
+        otto.wait_for("the app's row, at rest", |o| {
+            let drawn = o.drawn();
+            drawn["overlays"]["sidebar"].as_array()?;
+            let rest = (rect(&drawn["overlays"]["sidebar"])[0] - 56.).abs() <= 1.;
+            let row = &drawn["apps_bar"]["rows"][0]["row"];
+            (rest && !row.is_null()).then(|| at(rect(row), 0.3, 0.5))
+        })
+    };
+    otto.user_click(row());
+    let button = otto.wait_for("the card", |o| {
+        let card = o.call(json!({"cmd": "state"}))["apps_bar"]["cards"].as_array()?.first()?.clone();
+        (!card["allow"].is_null()).then(|| at(rect(&card["allow"]), 0.5, 0.5))
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    otto.user_click(button);
+    let data = home.join("app-data/made-up-words");
+    let kept = || -> Value {
+        let text = std::fs::read_to_string(data.join("store.json")).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    };
+    otto.wait_for("the app is done", |_| (kept()["done"] == true).then_some(()));
+    let bad = "bad_input";
+    let want = json!({ "word": bad, "text": bad, "key": bad, "nan": bad, "huge": "too_big", "none": bad, "fine": "went",
+        "bare": "went", "kept": bad, "unlisted": "not_approved", "bad": bad });
+    assert_eq!(kept()["got"], want);
+    let lines = || -> Vec<Value> {
+        let text = std::fs::read_to_string(home.join("log")).unwrap_or_default();
+        text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect()
+    };
+    // Waits for the user's answer do not count: 10 s from then.
+    let deadline = std::time::Instant::now() + Duration::from_secs(40);
+    while !lines().iter().any(|line| line["ev"] == "app_not_ready") {
+        assert!(std::time::Instant::now() < deadline, "not told that it never drew: {:?}", lines());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let text = std::fs::read_to_string(home.join("log")).unwrap();
+    let words = text.to_lowercase();
+    assert!(!words.contains("secret") && !words.contains("made-up"), "{text}");
+    let ours: Vec<Value> =
+        lines().into_iter().filter(|line| line["ev"].as_str().unwrap().starts_with("app_")).collect();
+    // `printf %s made-up-words | shasum -a 256`
+    let hash = std::process::Command::new("/bin/sh").args(["-c", "printf %s made-up-words | shasum -a 256"]).output();
+    let hash = String::from_utf8(hash.unwrap().stdout).unwrap()[..8].to_string();
+    assert!(ours.iter().all(|line| line["app"] == hash && line["draft"] == false && line["repo"] == false), "{text}");
+    let of = |ev: &str| ours.iter().filter(|line| line["ev"] == ev).cloned().collect::<Vec<_>>();
+    let did: Vec<Value> = of("app_permission").iter().map(|l| json!([l["host"], l["access"], l["did"]])).collect();
+    assert_eq!(did, [json!(["api.example.com", "read", "asked"]), json!(["api.example.com", "read", "allowed"])]);
+    let fetched: Vec<Value> =
+        of("app_fetch").iter().map(|l| json!([l["host"], l["status"], l["code"], l["bytes"]])).collect();
+    let refused = [json!([null, null, "not_approved", 0]), json!([null, null, bad, 0])];
+    assert_eq!(fetched[..2], refused);
+    assert_eq!(fetched[2..], [json!(["api.example.com", 404, null, 13])]);
+    assert_eq!(of("app_store").len(), 0, "a key refused in the page is not sent");
+    let logged = of("app_log");
+    assert_eq!(
+        (logged.len(), &logged[0]["name"], &logged[0]["fields"]),
+        (20, &json!("refresh"), &json!({"full": true, "ms": 5200}))
+    );
+    let forged: Vec<&Value> = logged.iter().filter(|line| line["name"] == "app_permission").collect();
+    assert_eq!(forged.len(), 1, "of the four, its own document's alone, and as its own word: {forged:?}");
+    let at_line = |words: &str| page[..page.find(words).unwrap()].matches('\n').count() + 1;
+    let errors = of("app_error");
+    let error = |class: &str, kind: &str, line: usize| {
+        let found = errors.iter().filter(|e| e["class"] == class && e["kind"] == kind && e["line"] == line).count();
+        assert_eq!(found, 1, "{class} at {line}: {errors:?}");
+    };
+    error("TypeError", "error", at_line("Secret error"));
+    error("RangeError", "rejection", at_line("Secret promise"));
+    error("Error", "error", at_line("Secret \" + n"));
+    assert!(errors.iter().any(|e| e["kind"] == "refused"), "{errors:?}");
+
+    // Its words, for the user: in its own file, which the row's ⋯ opens.
+    let file = data.join("errors.txt");
+    let told = std::fs::read_to_string(&file).unwrap();
+    assert!(told.contains("TypeError: Secret error") && told.contains("RangeError: Secret promise"), "{told}");
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&file).unwrap().permissions()) & 0o777,
+        0o600
+    );
+    let [x, y] = row();
+    otto.call(json!({"cmd": "mouse", "action": "move", "x": x, "y": y, "as": "user"}));
+    let dots = otto.wait_for("its ⋯", |o| o.control_opt("applet-menu:0"));
+    otto.user_click(at(dots, 0.5, 0.5));
+    otto.user_click(at(otto.control("row-menu:1"), 0.5, 0.5));
+    otto.wait_for("its errors in a viewer", |o| {
+        let panes = o.call(json!({"cmd": "state"}))["state"]["panes"].as_array()?.clone();
+        panes.iter().any(|p| p["kind"].to_string().contains("made-up-words/errors.txt")).then_some(())
+    });
+}
+
 /// `"login": "gh"` (`apps` flag): the user's `gh` asks GitHub, by fixed arguments and with the page's words on its
 /// standard input; a mutation however it is hidden goes nowhere, and no word of the token reaches the page or a file.
 #[test]

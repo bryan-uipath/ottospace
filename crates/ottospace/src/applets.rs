@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
+use ottospace_core::applets::log::{FILE, Said, Who};
 use ottospace_core::applets::{self, App, Ask, Call, MAX_STORE, Refused, Start, Store};
 use ottospace_core::calendar::fetch::size;
 use ottospace_core::features::Feature;
@@ -14,12 +15,13 @@ use ottospace_core::list::ListRow;
 use ottospace_core::marks::MarkInput;
 use ottospace_core::model::web::Page;
 use ottospace_core::row_menu::MenuOf;
-use ottospace_core::{Action, Kind, Origin, PaneId, Section, projects, settings, theme};
+use ottospace_core::{Action, Axis, Origin, PaneId, Section, projects, settings, theme};
 
 use crate::look::rgb;
 use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, ui, web, well};
 
 mod design;
+mod log;
 mod network;
 
 /// What an app keeps, in its data folder.
@@ -85,8 +87,8 @@ impl Place {
 
 /// What the thread that answers pages does, in order: an ask, or something once those before it are answered.
 enum Work {
-    /// Its place, and in Design the `app.json` of the version loaded.
-    Ask(PaneId, Place, Option<Listed>, Ask),
+    /// Its place, and in Design the `app.json` of the version loaded. Whose it is: the log hears of one that fails.
+    Ask(PaneId, Who, Place, Option<Listed>, Ask),
     /// An app's files as its page asks for the network: its id, its place, the `app.json` as above, and the page itself.
     Look(String, Box<network::Call>, Place, Option<Listed>, Option<std::sync::Arc<[u8]>>),
     Then(Box<dyn FnOnce() + Send>),
@@ -147,16 +149,20 @@ pub struct Reader {
     last: Option<u64>,
     open: bool,
     calls: Sender<Work>,
-    answers: Receiver<(PaneId, String)>,
+    answers: Receiver<(PaneId, String, Option<Failed>)>,
     ready: BTreeSet<PaneId>,
     designs: design::Designs,
     looked: Receiver<network::Looked>,
     network: network::Network,
     fetched: (Sender<Fetched>, Receiver<Fetched>),
+    log: log::Told,
 }
 
 /// A request's number, and what came of it.
-type Fetched = (u64, Result<String, Refused>);
+type Fetched = (u64, Result<network::Answer, Refused>);
+
+/// A `get`, `set` or `fetch` refused: whose, which, why.
+type Failed = (Who, &'static str, Refused);
 
 impl Reader {
     pub fn new() -> Self {
@@ -198,10 +204,10 @@ impl Reader {
         std::thread::spawn(move || {
             let mut bound = HashMap::new();
             while let Ok(work) = called.recv() {
-                let (pane, dir, ask) = match work {
-                    Work::Ask(pane, place, design, ask) => {
+                let (pane, who, dir, ask) = match work {
+                    Work::Ask(pane, who, place, design, ask) => {
                         let dir = Bound::of(&mut bound, pane, &ask.doc, &place, design.as_ref()).data.clone();
-                        (pane, dir, ask)
+                        (pane, who, dir, ask)
                     }
                     Work::Look(app, call, place, design, served) => {
                         let bound = Bound::of(&mut bound, call.pane, &call.ask.doc, &place, design.as_ref());
@@ -214,8 +220,9 @@ impl Reader {
                         continue;
                     }
                 };
-                let script = script(&ask, ask.call.clone().and_then(|call| answered(&dir, call)));
-                if answer.send((pane, script)).is_err() {
+                let came = ask.call.clone().and_then(|call| answered(&dir, call));
+                let failed = came.as_ref().err().zip(ask.op).map(|(why, op)| (who, op, *why));
+                if answer.send((pane, script(&ask, came), failed)).is_err() {
                     return;
                 }
                 web::PAINTED.ring();
@@ -235,6 +242,7 @@ impl Reader {
             looked,
             network: Default::default(),
             fetched: channel(),
+            log: Default::default(),
         }
     }
 }
@@ -245,6 +253,7 @@ fn about(mut place: Place, mut app: App) -> (App, Place) {
     let drafts = || config::applet_draft(&app.id).and_then(|dir| ottospace_routines::applets::uses(&dir).ok());
     let asks = !app.about.uses.is_empty() || app.about.draft && drafts().is_some_and(|uses| !uses.is_empty());
     place.data = place.apart(asks).into();
+    app.about.errors = place.data.join(FILE).is_file();
     app.about.data = place.data.join(STORE).symlink_metadata().map_or(0, |meta| meta.len());
     (app, place)
 }
@@ -271,7 +280,7 @@ impl Render for Card {
 /// `call` carried out in data folder `dir`: its value as JSON text. A set is on disk before it is answered.
 fn answered(dir: &Path, call: Call) -> Result<String, Refused> {
     match call {
-        Call::Ready | Call::Broke { .. } | Call::Parts { .. } => Ok("null".into()),
+        Call::Ready | Call::Broke { .. } | Call::Error(_) | Call::Log(_) | Call::Parts { .. } => Ok("null".into()),
         // Made apart (`network`): never here.
         Call::Fetch(_) => Err(Refused::Unavailable),
         Call::Get { key } => Ok(kept(dir)?.get(&key).to_string()),
@@ -439,9 +448,17 @@ impl Workspace {
         Some(Action::AppletDiscuss { id: id.into(), dir: text(place.dir)?, page, data })
     }
 
+    /// Show errors on app `id`'s row: its file of them, in a viewer.
+    pub(crate) fn applet_errors(&self, id: &str) -> Option<Action> {
+        let path = self.applet_place(id)?.data.join(FILE).to_str()?.to_string();
+        let (axis, beside, at, owner) = (Axis::Right, None, None, None);
+        Some(Action::OpenFile { path, axis, beside, reuse: false, at, owner, tab: false })
+    }
+
     /// The apps folders to the core, read as the workspace changes, and while the section is open: on its
     /// opening, then every 10 s (`projects::due`).
     pub(crate) fn tick_applets(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+        self.applets_logged(false);
         let apps = config::applets_dir().filter(|_| self.model.features.on(Feature::Apps));
         let of = apps.map(|apps| {
             let repo = self.model.workspace_repo();
@@ -480,13 +497,9 @@ impl Workspace {
 
     /// What apps' pages asked since the last look, to the thread that answers, and its answers back.
     pub(crate) fn applets_heard(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
-        let app = |this: &Self, pane| match this.model.pane(pane).map(|p| &p.kind) {
-            Some(Kind::Page { page: Page::App { id } }) => Some(id.clone()),
-            _ => None,
-        };
         let mut loaded = Vec::new();
         for (pane, line) in self.web.applet_take() {
-            let Some((ask, id)) = applets::ask(&line).zip(app(self, pane)) else { continue };
+            let Some((ask, id)) = applets::ask(&line).zip(self.applet_in(pane)) else { continue };
             // Said by the page before this one (Design gave the pane another): it is nobody's, whatever it says it is.
             let Some(load) = self.web.applet_doc(pane, &ask.doc) else { continue };
             if ask.call == Ok(Call::Ready) {
@@ -501,9 +514,15 @@ impl Workspace {
                 (Ok(Call::Parts { parts }), _) => self.comment_parts(pane, parts, window, cx),
                 _ => {}
             }
+            let who = self.applet_who(&id, Some(pane));
+            match &ask.call {
+                Ok(Call::Error(failure)) => self.applet_erred(&id, &who, failure),
+                Ok(Call::Log(entry)) => _ = self.applet_said(&who, &Said::Entry(entry.clone())),
+                _ => {}
+            }
             let mut ask = ask;
             if let Ok(Call::Fetch(request)) = &ask.call {
-                match network::Call::new(pane, ask.clone(), request.clone()) {
+                match network::Call::new(who.clone(), pane, ask.clone(), request.clone()) {
                     Ok(call) => {
                         self.applet_fetch(&id, call);
                         continue;
@@ -512,7 +531,7 @@ impl Workspace {
                 }
             }
             if let Some(place) = self.applet_place(&id) {
-                let _ = self.applets.calls.send(Work::Ask(pane, place, self.applet_listed(pane), ask));
+                let _ = self.applets.calls.send(Work::Ask(pane, who, place, self.applet_listed(pane), ask));
             }
         }
         // After all the page there said: a save of its is no other version's to lose.
@@ -524,14 +543,23 @@ impl Workspace {
             self.applet_looked(looked, window, cx);
         }
         self.applets_fetched();
-        for (pane, script) in self.applets.answers.try_iter() {
+        while let Ok((pane, script, failed)) = self.applets.answers.try_recv() {
             self.web.applet_run(pane, &script);
+            match failed {
+                // Refused as it was read: its host is the page's words.
+                Some((who, "fetch", why)) => {
+                    Said::fetch(None, false, Err(why), 0, 0).map(|said| self.applet_said(&who, &said));
+                }
+                Some((who, op, code)) => _ = self.applet_said(&who, &Said::Store { op, code }),
+                None => {}
+            }
         }
     }
 
     /// Pane `pane`'s page is opened anew: what it said is another document's.
     pub(crate) fn applet_reopened(&mut self, pane: PaneId, window: &gpui::Window, cx: &mut Context<Self>) {
         self.applets.ready.remove(&pane);
+        self.applets.log.opened(pane);
         self.dispatch(Action::AppletGone { pane }, Origin::System, window, cx);
     }
 
@@ -806,7 +834,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_a_string_the_page_parses() {
-        let ask = Ask { token: "0123456789abcdef".into(), id: 7, doc: String::new(), call: Ok(Call::Ready) };
+        let ask = Ask { token: "0123456789abcdef".into(), id: 7, doc: String::new(), op: None, call: Ok(Call::Ready) };
         let value = r#"{"__proto__":"a"}"#;
         assert_eq!(
             script(&ask, Ok(value.into())),

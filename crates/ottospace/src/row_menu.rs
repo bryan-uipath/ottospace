@@ -244,6 +244,10 @@ impl Workspace {
                             crate::routines::discuss(&self.model, *task)
                         }
                         (MenuOf::Row(ListRow::Applet(id)), Some(Item::Discuss)) => self.applet_discuss(id),
+                        // The user's alone: it is the app's words.
+                        (MenuOf::Row(ListRow::Applet(id)), Some(Item::AppletErrors)) if self.input == Origin::User => {
+                            self.applet_errors(id)
+                        }
                         _ => None,
                     }
                 });

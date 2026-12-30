@@ -115,6 +115,8 @@ pub enum Item {
     DeleteApplet,
     /// An app's row: the user's answer at this place in `Apps::answered`, taken back.
     AppletLine(u8),
+    /// An app's row: its file of errors in a viewer (`applets::log::FILE`).
+    AppletErrors,
     /// A routine run's or an app's ⋯: a new task to talk about it (`Action::RoutineDiscuss`, `AppletDiscuss`).
     Discuss,
     /// A page an agent opened (its title's menu): its file in the default browser.
@@ -291,6 +293,7 @@ impl Item {
             Item::DeleteNote => "delete_note",
             Item::DeleteApplet => "delete_app",
             Item::AppletLine(_) => "app_line",
+            Item::AppletErrors => "app_errors",
             Item::Discuss => "discuss",
             Item::OpenInBrowser => "open_in_browser",
             Item::Snooze(For::NeedsYou) => "snooze_needs_you",
@@ -395,6 +398,7 @@ impl Item {
             Item::DeleteNote => "Delete…",
             Item::DeleteApplet => "Delete app…",
             Item::AppletLine(_) => "Take back",
+            Item::AppletErrors => "Show errors",
             Item::Discuss => "Discuss",
             Item::OpenInBrowser => "Open in browser",
             Item::Snooze(For::NeedsYou) => "Until it needs you",
@@ -632,10 +636,13 @@ impl Model {
             MenuOf::Row(ListRow::ProjectEntry(_) | ListRow::ProjectFile(_)) => &[Item::Archive, Item::DeleteNote],
             MenuOf::Row(ListRow::RoutineRun(task)) if self.routine_of_run(*task).is_some() => &[Item::Discuss],
             // A repository's is a file of its checkout: git's to remove.
-            MenuOf::Row(ListRow::Applet(id)) if self.applets.listed.iter().any(|app| app.id == *id) => {
+            MenuOf::Row(ListRow::Applet(id))
+                if let Some(app) = self.applets.listed.iter().find(|app| app.id == *id) =>
+            {
                 let lines = (0..self.applets.answered(id).len()).map(|at| Item::AppletLine(at as u8));
                 let delete = self.applets.owns(id).then_some(Item::DeleteApplet);
-                return std::iter::once(Item::Discuss).chain(lines).chain(delete).collect();
+                let errors = app.about.errors.then_some(Item::AppletErrors);
+                return std::iter::once(Item::Discuss).chain(errors).chain(lines).chain(delete).collect();
             }
             MenuOf::Row(ListRow::Task(id)) | MenuOf::Task(id) if let Some(task) = self.tasks.get(*id) => {
                 let own = (task.priority > *PRIORITIES.end()).then_some(task.priority);
@@ -1405,6 +1412,8 @@ impl Model {
             (MenuOf::Row(ListRow::RoutineRun(_) | ListRow::Applet(_)), Item::Discuss) => {
                 return Some(Action::RowMenuClose);
             }
+            // As Discuss: the shell knows where the file is.
+            (MenuOf::Row(ListRow::Applet(_)), Item::AppletErrors) => return Some(Action::RowMenuClose),
             // Waits as the row's `diff` does (visual mode).
             (MenuOf::Row(ListRow::Routine(name)), Item::OpenDiff) => {
                 return Some(Action::RoutineDiff { name: name.clone() });

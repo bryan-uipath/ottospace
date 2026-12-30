@@ -2900,6 +2900,7 @@ impl Workspace {
         }
         // Every quit ends here: ⌘Q, the menu, the close button, `ctl quit`, a signal.
         self.typing_log.borrow_mut().tick(Instant::now(), None, true);
+        self.applets_logged(true);
         event_log::event("quit", serde_json::json!({ "hosted": self.hosted.len(), "relaunch": self.reopens }));
         // Ideas typed since the last save: only their saves are carried out, no window being there.
         self.save_ideas(|this, action| {

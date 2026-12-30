@@ -186,7 +186,10 @@ pub(crate) fn theme_script() -> String {
 /// `doc` names this document, by which its asks are known; `design`: it is loaded in Design.
 fn app_head(theme: &ottospace_core::theme::Theme, doc: &str, design: bool) -> String {
     let (otto, css) = (include_str!("../assets/applet/otto.js"), ottospace_core::applets::css(theme));
-    let says = format!("<script>window.__ottoDoc=\"{doc}\";window.__ottoLoad={design}</script>");
+    // Its lines, so that an error's is told as the app's own file has it.
+    let above = otto.matches('\n').count() + css.matches('\n').count();
+    let says =
+        format!("<script>window.__ottoDoc=\"{doc}\";window.__ottoLoad={design};window.__ottoAbove={above}</script>");
     format!("<!doctype html><meta charset=utf-8>{says}<script>{otto}</script><style id=otto-theme>{css}</style>")
 }
 

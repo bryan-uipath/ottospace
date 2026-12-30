@@ -241,6 +241,15 @@ fn fields_of(event: &str) -> &'static [&'static str] {
         "page_stopped" => &["page", "stop", "end"],
         // A page Chromium stopped painting, opened again (`Workspace::pages_lost`): which kind.
         "page_lost" => &["page"],
+        // An app of the user's (`applets::log`): `app` is a hash of its id, which may be their words. `host` is one it
+        // lists; `name` and `fields` its own word and numbers. Never an address, an error's text or what it keeps.
+        "app_error" => &["app", "draft", "repo", "kind", "class", "code", "line", "col", "n"],
+        "app_log" => &["app", "draft", "repo", "name", "fields"],
+        "app_fetch" => &["app", "draft", "repo", "host", "gh", "status", "code", "ms", "bytes", "n"],
+        "app_permission" => &["app", "draft", "repo", "host", "access", "gh", "did"],
+        "app_store" => &["app", "draft", "repo", "op", "code", "n"],
+        "app_not_ready" => &["app", "draft", "repo", "ms", "n"],
+        "app_dropped" => &["app", "draft", "repo", "of", "dropped"],
         "listen_counts" => &["bundle", "buffers", "loud", "lines"],
         "listen_failed" => &["why", "up_min", "ports"],
         // Why the mic stopped (`MicLost`); `listen_mic_failed` has none (it may name a path).
@@ -371,6 +380,12 @@ impl Streak {
     }
 }
 
+/// Now, as a line's `at`.
+pub(crate) fn now() -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+    local_time(now, ottospace_mac::time::utc_offset(now))
+}
+
 /// `2026-11-16T17:51:03-08:00`.
 fn local_time(now: i64, offset: i64) -> String {
     rfc3339(u64::try_from(now).unwrap_or(0) * 1000, &Table::fixed(offset))
@@ -491,6 +506,39 @@ mod tests {
             assert!(!listed.is_empty(), "{event} has no list");
             for name in fields.as_object().unwrap().keys() {
                 assert!(listed.contains(&name.as_str()), "{event}: {name}");
+            }
+        }
+    }
+
+    /// An app's lines, which no `event("name", ..)` writes: the core names them.
+    #[test]
+    fn an_apps_lines_are_on_the_list_with_their_fields() {
+        use ottospace_core::applets::log::{Did, Log, Said, Who};
+        use ottospace_core::applets::{Call, Refused, ask};
+        let page = |rest: &str| ask(&format!(r#"{{"token":"0123456789abcdef","id":1,{rest}}}"#)).unwrap().call;
+        let Ok(Call::Error(error)) = page(r#""op":"error","value":"{\"kind\":\"error\",\"times\":2}""#) else {
+            panic!()
+        };
+        let Ok(Call::Log(entry)) = page(r#""op":"log","key":"refresh","value":"{\"ms\":1}""#) else { panic!() };
+        let said = [
+            Said::Error(error),
+            Said::fetch(Some("a.example.com".into()), true, Ok(404), 1, 1).unwrap(),
+            Said::Permission { host: "a.example.com".into(), line: None, did: Did::TakenBack },
+            Said::Store { op: "set", code: Refused::TooBig },
+            Said::NotReady { ms: 1 },
+        ];
+        let entries = std::iter::repeat_n(Said::Entry(entry), 30);
+        let (mut log, mut told) = (Log::default(), Vec::new());
+        let who = Who { app: "1a2b3c4d".into(), draft: false, repo: false };
+        for said in said.into_iter().chain(entries) {
+            told.extend(log.hear(&who, &said, 0).0);
+        }
+        told.extend(log.over(0, true));
+        let events: std::collections::BTreeSet<_> = told.iter().map(|(event, _)| *event).collect();
+        assert_eq!(events.len(), 7, "{events:?}");
+        for (event, fields) in told {
+            for name in fields.as_object().unwrap().keys() {
+                assert!(fields_of(event).contains(&name.as_str()), "{event}: {name}");
             }
         }
     }

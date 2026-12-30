@@ -22,7 +22,7 @@
   // Each line sent is answered: one the app could not read (half an emoji in a key, a value past
   // 1 MB) is refused here.
   const ask = (op, key, value) => new Promise((yes, no) => {
-    if (!["ready", "broke", "parts", "fetch"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
+    if (!["ready", "broke", "error", "parts", "fetch"].includes(op) && !(typeof key === "string" && key.length <= 200 && key.isWellFormed())) return no(failed("bad_input"));
     if (value !== undefined && new TextEncoder().encode(value).length > 1 << 20) return no(failed("too_big"));
     const id = ++last;
     waiting.push({ id, line: JSON.stringify({ token, doc, id, op, key, value }), done: { yes, no } });
@@ -43,6 +43,36 @@
     style.textContent = css;
     heard.forEach(fn => fn());
   });
+  // Every error, for Taloplex's log (its kind and place) and the app's own file of them (its words). One is on its way at
+  // a time: a page in a loop holds the rest back, counted.
+  const above = window.__ottoAbove;
+  let telling = false, held;
+  const send = () => {
+    telling = !!held;
+    if (!held) return;
+    const value = JSON.stringify(held);
+    held = undefined;
+    ask("error", undefined, value).catch(() => {}).finally(send);
+  };
+  const tell = (kind, of, at = 0, col = 0) => {
+    // What a page throws may be anything, one that throws as it is read too.
+    try {
+      // Lines as the app's file has them, less what is put before it.
+      let line = Math.max(0, at - above);
+      const stack = String(of?.stack ?? "").slice(0, 4000).replace(/\(?ottospace:[^\s)]*?:(\d+):(\d+)\)?/g, (_, l, c) => {
+        if (l <= above) return "taloplex";
+        if (!line) [line, col] = [l - above, +c];
+        return `line ${l - above}:${c}`;
+      });
+      const word = of => typeof of === "string" ? of.slice(0, 40).toWellFormed() : undefined;
+      const text = (stack || String(of?.message ?? of)).slice(0, 4000).toWellFormed();
+      held = { kind, name: word(of?.name), code: word(of?.code), line, col: line && col, text, times: (held?.times ?? 0) + 1 };
+      if (!telling) send();
+    } catch {}
+  };
+  addEventListener("error", e => e instanceof ErrorEvent ? tell("error", e.error ?? e.message, e.lineno, e.colno) : tell("load", `${e.target?.localName} ${e.target?.src ?? e.target?.href ?? ""}`), true);
+  addEventListener("unhandledrejection", e => tell("rejection", e.reason));
+  addEventListener("securitypolicyviolation", e => tell("refused", `${e.effectiveDirective} ${e.blockedURI}`, e.lineNumber, e.columnNumber));
   // In Design an error or a refused load means the draft does not work.
   if (load) {
     const broke = why => ask("broke", undefined, String(why).slice(0, 500).toWellFormed()).catch(() => {});
@@ -161,6 +191,8 @@
       if (body !== undefined && typeof body !== "string") throw failed("bad_input");
       return turn(() => ask("fetch", undefined, JSON.stringify(asks)));
     },
+    // A line in Taloplex's log: a word, and numbers, yes or no by word. Past its few an hour it is counted, not refused.
+    log: async (name, fields = {}) => ask("log", name, JSON.stringify(fields)),
     theme: Object.freeze({
       // As the colours given last say.
       get kind() { return document.getElementById("otto-theme").textContent.startsWith(":root{color-scheme:light") ? "light" : "dark"; },

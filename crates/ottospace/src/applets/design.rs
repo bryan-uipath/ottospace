@@ -606,6 +606,7 @@ impl Workspace {
                 if this.model.pane(pane).is_some() && (asks || !this.model.drawn_panes().contains(&pane)) {
                     return this.design_due(pane, n, window, cx);
                 }
+                this.applet_late(pane, DRAWS.as_millis() as u64);
                 let late = format!("it did not call taloplex.ready() in {} seconds", DRAWS.as_secs());
                 this.design_loaded(pane, n, Some((late, true)), window, cx);
             });

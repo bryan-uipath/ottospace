@@ -20,7 +20,9 @@ change anything there; whole public host names, the fewest that do; \
 for GitHub, \"api.github.com\" with \"login\": \"gh\" asks as the user, no token needed or given), then const { status, body } = await \
 taloplex.fetch(\"https://api.example.com/…\", { method, headers, body }), body a string. The user is asked at the first \
 call: draw and call taloplex.ready() before it, and show what to do when it fails with code not_approved or \
-unavailable. A redirect is not followed. A change that sends anything fails as unavailable until it is kept.";
+unavailable. A redirect is not followed. A change that sends anything fails as unavailable until it is kept. For slow or failing \
+work, taloplex.log(\"refresh\", { ms, items }) leaves a line in the user's log: a fixed snake_case name, numbers and \
+booleans alone, never text.";
 
 /// The builder on `model`, run in the draft's folder. No settings files are read: a user's allow rule
 /// would let it out of the folder. `None`: `model` is no model name.
