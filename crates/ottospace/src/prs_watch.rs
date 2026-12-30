@@ -62,7 +62,8 @@ fn read(gh: &std::path::Path, of: &Watched) -> Option<Heads> {
     let (owner, name) = of.slug.split_once('/')?;
     let some = |numbers: &[u32]| {
         let mut ask = crate::prs::command(gh);
-        ask.args(["api", "graphql", "--hostname", "github.com", "-f"]).arg(format!("query={}", prs::heads_query(numbers)));
+        ask.args(["api", "graphql", "--hostname", "github.com", "-f"])
+            .arg(format!("query={}", prs::heads_query(numbers)));
         ask.arg("-f").arg(format!("owner={owner}")).arg("-f").arg(format!("name={name}"));
         let said = crate::child::run(ask, TIMEOUT, 256 * 1024).ok().filter(|said| said.ok)?;
         prs::heads(&said.out, numbers)
@@ -94,8 +95,7 @@ impl Workspace {
         watcher.asked.retain(|repo, (.., came)| !*came || watched.iter().any(|of| of.repo == *repo));
         for of in watched {
             let last = watcher.asked.get(&of.repo);
-            let due =
-                last.is_none_or(|(had, at, came)| *came && (*had != of.numbers || at.elapsed() >= watcher.every));
+            let due = last.is_none_or(|(had, at, came)| *came && (*had != of.numbers || at.elapsed() >= watcher.every));
             if due && jobs.send(of.clone()).is_ok() {
                 watcher.asked.insert(of.repo, (of.numbers, Instant::now(), false));
             }
