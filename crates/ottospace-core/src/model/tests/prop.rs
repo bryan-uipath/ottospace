@@ -3884,9 +3884,13 @@ const MAKERS: &[Make] = &[
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(16) {
+        Action::Language(match g.rng.below(17) {
             0 | 1 => Step::Hover,
             15 => Step::Start,
+            16 => {
+                let text = g.rng.coin().then(|| "let a\nlet b\n".to_string());
+                Step::Read { file, text, line: g.rng.coin().then(|| g.rng.below(3) as u32) }
+            }
             2 => Step::TurnOn,
             3 => Step::Placed { file, place },
             4 => Step::Ended { repo, why: "gone".into() },
@@ -11119,7 +11123,7 @@ impl Run {
                     user && matches!(action, Action::CurtainStir { .. }) && m.curtain.is_some_and(|c| c.asking),
                     "{origin:?}'s {action:?} asked to lift the Curtain"
                 ),
-                Effect::LanguagePlace { .. } => {
+                Effect::LanguagePlace { .. } | Effect::LanguageRead { .. } => {
                     ensure!(m.features.on(Feature::Language), "{action:?} placed a file, the flag off")
                 }
                 Effect::LanguageAsk { repo, .. } => {

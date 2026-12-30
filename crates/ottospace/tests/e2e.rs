@@ -34190,6 +34190,86 @@ fn a_word_is_explained_by_the_users_language_server() {
     });
 }
 
+/// `gh` in a diff (`language`) says what a word is, of the file as it is now: in a pane, and in the code view. Not
+/// on a removed line.
+#[test]
+#[ignore = "opens a window; run with `cargo e2e`"]
+fn a_diffs_word_is_explained_as_the_file_is_now() {
+    let tsc = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/shots/language-hover/bin/tsc");
+    let root = support::temp("language-diff");
+    let repo = root.join("harbour");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("tides.ts"), "tide;\nboat;\ntide;\n").unwrap();
+    git(&repo, &["add", "-A"]);
+    git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one"]);
+    std::fs::write(repo.join("tides.ts"), "tide;\nharbour;\ntide;\n").unwrap();
+    let repo = repo.canonicalize().unwrap();
+    let settings = json!({
+        "restore_layout": false,
+        "repos": [repo],
+        "editor": {"language_servers": {"typescript": tsc}},
+        "language_repos": [repo],
+    });
+    let home = user_folder("language-diff", &settings.to_string());
+    let env = [
+        ("OTTOSPACE_HOME", home.to_str().unwrap()),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("OTTOSPACE_FEATURES", "language,side_rail"),
+        ("OTTOSPACE_REDUCE_MOTION", "1"),
+    ];
+    let otto = Otto::launch_with("language-diff", &env);
+    let until = |what: &str, is: &dyn Fn(&Value) -> bool| {
+        otto.wait_for(what, |o| Some(o.call(json!({"cmd": "state"}))).filter(|s| is(s)))
+    };
+    let says = |word: &str| {
+        let state = until(word, &|s| s["language"]["hover"]["text"].as_str().is_some_and(|text| text.contains(word)));
+        assert!(rect(&state["language"]["rect"])[2] > 40., "{}", state["language"]);
+        assert_eq!(otto.user_key("escape")["language"]["hover"], Value::Null);
+    };
+    let past = |s: &Value| s["language"]["hover"].as_str().is_some_and(|said| said.starts_with("past"));
+    let built_in = json!({"uid": "built-in", "frame": [0, 0, 1512, 982], "scale": 2});
+    otto.call(json!({"cmd": "displays_set", "displays": [built_in], "main": "built-in"}));
+    until("the checkout listed", &|s| s["state"]["repos"][0]["path"] == json!(repo));
+    otto.call(json!({"cmd": "open_repo", "path": repo}));
+    otto.user_key("cmd-o");
+    until("the explorer read", &|s| {
+        s["explorers"].as_object().is_some_and(|all| all.values().any(|e| e["reading"] == 0 && e["marked"] == 1))
+    });
+    otto.user_key("shift-d");
+    let diff = |s: &Value| {
+        let id = s["state"]["focused"].to_string();
+        s["viewers"][&id]["body"] == "diff" && s["state"]["viewers"][&id]["most"].is_u64()
+    };
+    until("the diff", &diff);
+    // On the change's first row, `boat` removed: only the file as it is now is read.
+    otto.user_key("g h");
+    until("no such line", &past);
+    otto.user_key("escape");
+    otto.user_key("j g h");
+    says("const harbour");
+    assert_eq!(
+        until("ready", &|s| s["status_bar"]["language"]["state"] == "ready")["status_bar"]["language"]["text"],
+        "TypeScript"
+    );
+    // Written since: the next is of the text as it is now.
+    std::fs::write(repo.join("tides.ts"), "sail;\ntide;\nharbour;\ntide;\n").unwrap();
+    until("the diff read again", &|s| {
+        let id = s["state"]["focused"].to_string();
+        s["state"]["viewers"][&id]["read"]["rows"] == 5
+    });
+    otto.user_key("g g K");
+    says("const sail");
+    // The code view's, once it has the keyboard.
+    otto.user_key("cmd-ctrl-c");
+    until("its files", &|s| !s["rail_review"]["row"].is_null());
+    otto.user_key("j enter");
+    until("its diff", &|s| s["rail_review"]["keys"] == true && s["rail_review"]["drawn"] == true);
+    otto.user_key("g g g h");
+    says("const sail");
+}
+
 /// A word's definition (`language`): ⌘-click and F12 go to it, in a file not open yet too, the caret on it and
 /// in sight; ⌃- comes back. A client's F12 asks nothing.
 #[test]
