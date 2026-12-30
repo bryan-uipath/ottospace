@@ -481,7 +481,7 @@ impl Workspace {
     fn language_segment(&self, status: Status, cx: &mut Context<Self>) -> Stateful<Div> {
         let (color, tip) = match &status {
             Status::Off(why) => (theme::MUTED, format!("TypeScript's language server is off: {why}")),
-            Status::Placing => (theme::MUTED, "Looking for this file's repository".into()),
+            Status::Placing => (theme::MUTED, "Reading this file".into()),
             Status::Runs(Doing::Ready) => (theme::MUTED, "TypeScript's language server is ready".into()),
             Status::Runs(_) => (theme::WARNING, "TypeScript's language server: answers may take a while".into()),
             Status::Stopped(why) => (theme::ERROR, format!("TypeScript's language server stopped: {}", clean(why))),

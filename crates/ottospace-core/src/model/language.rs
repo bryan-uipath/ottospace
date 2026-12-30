@@ -12,7 +12,7 @@ use crate::caret::Stamp;
 use crate::edit;
 use crate::features::Feature;
 use crate::layout::Axis;
-use crate::viewer::{Lang, Viewer, lang_of};
+use crate::viewer::{Lang, Read, Viewer, lang_of};
 use crate::vim_places::place;
 
 pub(crate) const USERS_ALONE: &str = "only the user asks a language server, or turns one on";
@@ -144,7 +144,7 @@ pub enum Doing {
 /// The server of the file the user is in, as the status bar says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// Its repository is being looked for: for a moment, as a file opens.
+    /// The file is being read, or its repository looked for: for a moment, as it opens.
     Placing,
     /// None runs, and why.
     Off(&'static str),
@@ -399,7 +399,13 @@ impl Model {
 
     /// The server of the focused file, if one reads such a file.
     pub fn language_status(&self) -> Option<Status> {
-        let file = read(self.viewer(self.status_pane()?.id)?).filter(|_| self.features.on(Feature::Language))?;
+        let pane = self.status_pane().filter(|_| self.features.on(Feature::Language))?;
+        let view = self.viewer(pane.id)?;
+        let Some(file) = read(view) else {
+            let comes = !view.diff && view.caret.is_none() && matches!(view.read, Read::Reading | Read::Shown { .. });
+            let of = matches!(&pane.kind, Kind::File { path } if typescript(path));
+            return (comes && of).then_some(Status::Placing);
+        };
         let language = &self.language;
         if language.typescript.is_none() {
             return Some(Status::Off("no server is named in editor.language_servers"));
@@ -706,7 +712,6 @@ mod tests {
     use super::*;
     use crate::layout::Axis;
     use crate::model::Action;
-    use crate::viewer::Read;
 
     const APP: &str = "/code/app";
 
@@ -871,6 +876,15 @@ mod tests {
         assert_eq!(says(&m), said("TypeScript: off", true), "none is named");
         let mut m = with(&[]);
         let file = "/code/app/a.ts";
+        let opens = |path: &str| {
+            let axis = Axis::Right;
+            Action::OpenFile { path: path.into(), axis, beside: None, reuse: false, at: None, owner: None, tab: false }
+        };
+        m.update(opens("/code/app/none.ts"));
+        assert_eq!(m.language_status(), Some(Status::Placing), "nor while it is read");
+        let (pane, path) = (m.focused.unwrap(), "/code/app/none.ts".to_string());
+        m.update(Action::ViewerRead { pane, path, read: Read::Missing }.sent_by(Origin::System));
+        assert_eq!(says(&m), None, "none to read");
         open(&mut m, file);
         assert_eq!(says(&m), said("TypeScript", false), "never gone while it is placed");
         placed(&mut m, file, APP, APP);
