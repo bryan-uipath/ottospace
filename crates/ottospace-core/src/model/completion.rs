@@ -58,7 +58,7 @@ pub struct Listed<'a> {
 }
 
 /// A character of a name in TypeScript: `$`, and `#` of a private one, too.
-fn names(c: char) -> bool {
+pub(super) fn names(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '$' | '#')
 }
 

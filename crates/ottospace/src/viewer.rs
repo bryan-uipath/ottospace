@@ -2623,7 +2623,9 @@ impl Workspace {
                             let rides = insets.shift(motion.line.get());
                             let visual = this.model.viewer_visual(id);
                             let lit = (caret.as_ref().zip(this.model.viewer_buffer(id))).map(|(c, b)| {
-                                let lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
+                                let mut lit = lit_row(b, c, row.clone(), goes_on, visual.as_ref());
+                                let uses = this.model.language_uses(id, at, Some(at as u32));
+                                lit.uses = uses_on(uses, from_line, row.len());
                                 (lit, Rc::<str>::from(line.as_str()))
                             });
                             // The other cursors on it.
@@ -3803,6 +3805,8 @@ struct Lit {
     block_end: Option<usize>,
     /// Vim's Visual selection on the row (`editor.vim`), drawn in place of the caret's.
     visual: Option<Visual>,
+    /// The uses on it of the word the caret rests on (`language`).
+    uses: Vec<std::ops::Range<usize>>,
 }
 
 impl Lit {
@@ -3852,7 +3856,14 @@ fn lit_row(
             let (selected, broken) = on(sel);
             Visual { selected, broken, lines: *lines }
         }),
+        uses: Vec::new(),
     }
+}
+
+/// Those of a line's `uses` that reach a row of it, `len` bytes from `from`: in the row's bytes.
+fn uses_on(uses: &[std::ops::Range<usize>], from: usize, len: usize) -> Vec<std::ops::Range<usize>> {
+    let on = uses.iter().map(|at| at.start.saturating_sub(from)..at.end.saturating_sub(from).min(len));
+    on.filter(|at| at.start < at.end).collect()
 }
 
 impl FileView {
@@ -3929,6 +3940,11 @@ fn lit_canvas(
                 m.x.set(laid);
                 m.remeasure.set(true);
             }
+        }
+        for (from, to) in lit.uses.iter().filter_map(|at| x(at.start).zip(x(at.end))) {
+            let used = Bounds::from_corners(point(from, row.top() + px(1.)), point(to, row.bottom() - px(1.)));
+            let colour = gpui::Hsla::from(rgb(theme::TEXT)).opacity(0.14);
+            window.paint_quad(gpui::fill(used, colour).corner_radii(px(2.)));
         }
         // Visual mode's selection (`editor.vim`): still while the caret glides.
         if let Some(visual) = &lit.visual {
@@ -4981,7 +4997,9 @@ impl DiffCaret {
         let goes_on = row.end < buffer.line_start(at) + buffer.line(at).len();
         // Lines picked are lit by `RowNotes`, whole.
         let visual = model.viewer_visual(id).map(|(picked, lines)| (if lines { 0..0 } else { picked }, lines));
-        let lit = lit_row(buffer, caret, row, goes_on, visual.as_ref());
+        let mut lit = lit_row(buffer, caret, row.clone(), goes_on, visual.as_ref());
+        let line = this.read(cx).diff_line(id, at as u32);
+        lit.uses = uses_on(model.language_uses(id, at, line), row.start - buffer.line_start(at), row.len());
         let y = (insets.insets.shown(at as u32) + part) as f32 * LINE + insets.shift(at as u32);
         let rides = insets.shift(self.motion.line.get());
         let focused = model.keyboard_viewer() == Some(id);

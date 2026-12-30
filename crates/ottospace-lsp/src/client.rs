@@ -139,6 +139,16 @@ pub fn definition(answer: &Value) -> Option<(PathBuf, Position)> {
     Some((path(first["uri"].as_str()?)?, place(&first["range"]["start"])?))
 }
 
+/// The most of a highlight's answer that is kept.
+const USES: usize = 10_000;
+
+/// The places a `textDocument/documentHighlight` answer names, each within one line.
+pub fn highlights(answer: &Value) -> Vec<[Position; 2]> {
+    let ranges = answer.as_array().into_iter().flatten().take(USES);
+    let ranges = ranges.filter_map(|at| Some([place(&at["range"]["start"])?, place(&at["range"]["end"])?]));
+    ranges.filter(|[from, to]| from.line == to.line).collect()
+}
+
 /// What a server offers to finish a word.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Completion {
@@ -243,6 +253,7 @@ impl Client {
                     // Without it TypeScript's answers in plain text.
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
                     "definition": {},
+                    "documentHighlight": {},
                     // Without it TypeScript names no range for `aria-label`, whose word is `label` to us.
                     "completion": { "completionItem": { "insertReplaceSupport": true } },
                 },
@@ -561,6 +572,19 @@ mod tests {
         assert_eq!(said(1, json!({ "kind": "report", "percentage": 5 })), []);
         assert_eq!(said(1, json!({ "kind": "end" })), working("Indexing"));
         assert_eq!(said(2, json!({ "kind": "end" })), [Event::Working(None)]);
+    }
+
+    #[test]
+    fn a_words_uses_are_those_within_a_line() {
+        let at = |[line, from, last, to]: [u32; 4]| {
+            let (start, end) = (json!({ "line": line, "character": from }), json!({ "line": last, "character": to }));
+            json!({ "range": { "start": start, "end": end }, "kind": 2 })
+        };
+        let answer = json!([at([1, 2, 1, 6]), at([1, 2, 3, 6]), { "range": null }, at([4, 0, 4, 4])]);
+        let found: Vec<_> =
+            highlights(&answer).iter().map(|[from, to]| (from.line, from.character, to.character)).collect();
+        assert_eq!(found, [(1, 2, 6), (4, 0, 4)]);
+        assert!(highlights(&Value::Null).is_empty());
     }
 
     #[test]
