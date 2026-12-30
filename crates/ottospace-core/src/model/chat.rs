@@ -500,6 +500,8 @@ impl Model {
             Some(("comment", _)) => true,
             // Nor what the user asks of an app in Design, or calls a new thing.
             Some(("design" | "name", _)) => true,
+            // Nor a work packet's title.
+            Some(("packet", _)) => true,
             // Go to finds by address and prompt, pasted ones too: drawn, never in the state.
             Some(("palette", _)) => self.palette.as_ref().is_some_and(|palette| palette.goto.is_some()),
             // Its draft's chat: also an ended one the composer goes on with.

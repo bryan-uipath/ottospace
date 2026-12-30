@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use gpui::{Context, Window};
+use ottospace_core::applets::API;
 use ottospace_core::features::Feature;
 use ottospace_core::model::config_ts::{Step, counted};
 use ottospace_core::{Action, Effect, Origin};
@@ -98,11 +99,11 @@ fn turn_off(home: &Path) -> Result<(), String> {
         .map_err(|err| format!("config.ts could not be turned off: {err}"))
 }
 
-/// Puts `taloplex.ts` where an editor looks for what `config.ts` imports, and the built-in commands beside it, to read
-/// and copy from. Nothing runs either.
+/// Puts `taloplex.ts` where an editor looks for what `config.ts` imports, the types it shares with apps, and the
+/// built-in commands, to read and copy from. Nothing runs them.
 fn put_types(home: &Path) {
     let dir = home.join("node_modules/taloplex");
-    for (name, text) in [("index.ts", TALOPLEX), ("config.builtins.ts", BUILT_INS)] {
+    for (name, text) in [("index.ts", TALOPLEX), ("api.ts", API), ("config.builtins.ts", BUILT_INS)] {
         if std::fs::read_to_string(dir.join(name)).ok().as_deref() != Some(text) {
             let _ = config::write_private(&dir, name, text.as_bytes());
         }
@@ -373,16 +374,23 @@ command(\"Fail\", async () => {{ await shell.cmd(\"echo no >&2; exit 2\"); }});
 command(\"Slow\", async () => {{ await shell.cmd(\"sleep 30\", {{ timeout: 0.2 }}); }});
 command(\"Loud\", () => {{ for (let i = 0; i < 40; i++) console.log(\"x\".repeat(100000)); }});
 command(\"Left\", () => shell.cmd(\"kill -9 $$\"));
-command(\"Alone\", () => {{ shell.cmd(\"exit 4\"); }});"
+command(\"Alone\", () => {{ shell.cmd(\"exit 4\"); }});
+command(\"Codes\", async () => {{
+  const code = (line) => shell.cmd(line).catch((failure) => failure.code);
+  const late = await shell.cmd(\"sleep 30\", {{ timeout: 0.2 }}).catch((failure) => failure);
+  await new Promise((next) => setTimeout(next, 200));
+  throw new Error([await code(\"exit 2\"), await code(\"kill -9 $$\"), await code(\"echo \\0\"), late.code].join());
+}});"
         );
         let call = |title: &str| run(&bun, &calls, Some(title), None).map(drop);
-        assert_eq!((said(&calls).map(|all| all.len()), std::fs::exists(&file).unwrap()), (Ok(6), false));
+        assert_eq!((said(&calls).map(|all| all.len()), std::fs::exists(&file).unwrap()), (Ok(7), false));
         assert_eq!(call("Write"), Ok(()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), format!("{} 3", config::user_home()));
         assert_eq!(call("Loud"), Ok(()), "more than is read");
         assert_eq!(call("Alone"), Err("line 10: `exit 4` ended with 4".into()), "nothing awaits it");
         assert_eq!(call("Fail"), Err("line 6: `echo no >&2; exit 2` ended with 2: no".into()));
         assert_eq!(call("Slow"), Err("line 7: `sleep 30` took longer than 0.2 seconds".into()));
+        assert_eq!(call("Codes"), Err("line 15: failed,failed,failed,timeout".into()));
         // `() => shell.cmd(…)` is a tail call: no line is known.
         assert!(call("Left").is_err_and(|why| why.starts_with("`kill -9 $$` did not run")));
         assert_eq!(call("Other"), Err("config.ts did not register it this time".into()));

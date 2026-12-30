@@ -279,6 +279,8 @@ impl Workspace {
         }
         let fetch = self.model.changes_root().and_then(|root| self.fetch_row(root, "changes:fetch".into(), cx));
         let behind = self.model.changes_root().and_then(|root| self.behind_row(root));
+        let own = self.model.changes_root().and_then(|root| self.own_row(root, "changes:update".into(), cx));
+        all.extend(own.map(|row| row.px_2().text_xs().into_any_element()));
         all.extend(behind.map(|row| row.px_2().text_xs().into_any_element()));
         all.extend(fetch.map(|row| row.px_2().text_xs().text_color(rgb(theme::MUTED)).into_any_element()));
         all

@@ -73,6 +73,11 @@ impl Place {
         if asks && self.in_a_repo() { &self.alone } else { &self.shared }
     }
 
+    /// An app that was here left data, for all checkouts or this one: a new one by its name would have it.
+    fn keeps(&self) -> bool {
+        there(&self.shared) || there(&self.alone)
+    }
+
     /// Reached through a link: a repository's may be one since it was listed (another branch), to anywhere.
     fn linked(&self) -> bool {
         self.in_a_repo() && self.dir.ancestors().take(3).any(Path::is_symlink)
@@ -363,11 +368,14 @@ fn is_home(checkout: &Path, apps: &Path) -> bool {
     same(&own, apps) || own.parent().zip(apps.parent()).is_some_and(|(own, home)| same(own, home))
 }
 
+/// A link counts, wherever it goes: its volume may be away.
+fn there(dir: &Path) -> bool {
+    !dir.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// The new app `make` says, and where it is: in the user's `apps`, or a checkout's own.
 fn made(apps: PathBuf, make: &Make) -> Result<(App, Place), String> {
-    // A link counts, wherever it goes: its volume may be away.
-    let gone = |dir: PathBuf| dir.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    let there = |dir: Option<PathBuf>| dir.is_some_and(|dir| !gone(dir));
+    let there = |dir: Option<PathBuf>| dir.is_some_and(|dir| there(&dir));
     let taken = |id: &str| there(config::applet_data(id)) || there(config::applet_draft(id));
     let repo = make.repo.as_ref().filter(|(checkout, _)| !is_home(Path::new(checkout), &apps));
     let Some((checkout, name)) = repo else {
@@ -388,8 +396,7 @@ fn made(apps: PathBuf, make: &Make) -> Result<(App, Place), String> {
     let taken = |folder: &str| {
         let own = id(checkout, folder);
         let place = Place::in_repo(&own, dir.join(folder), &main, name);
-        place.is_some_and(|place| there(Some(place.shared)) || there(Some(place.alone)))
-            || there(config::applet_draft(&own))
+        place.is_some_and(|place| place.keeps()) || there(config::applet_draft(&own))
     };
     let mut app = self::make(&dir, make, taken)?;
     let folder = dir.join(&app.id);
@@ -795,6 +802,29 @@ mod tests {
         assert_ne!(one.apart(true), one.apart(false));
         assert_ne!(one.apart(true), other.apart(true));
         assert_ne!(other.apart(true), other.apart(false));
+    }
+
+    #[test]
+    fn a_new_app_takes_no_name_whose_data_is_there_for_all_checkouts_or_this_one() {
+        let temp = Temp(std::env::temp_dir().join(format!("ottospace-applets-keeps-{}", std::process::id())));
+        let (apps, data) = (temp.0.join("apps"), temp.0.join("app-data"));
+        std::fs::create_dir_all(&data).unwrap();
+        // Laid out as `Place::in_repo`, but not in the user's home.
+        let place = |folder: &str| Place {
+            dir: apps.join(folder),
+            data: data.join(folder),
+            versions: temp.0.join("app-history").join(folder),
+            shared: data.join(folder),
+            alone: data.join(format!("{folder}.alone")),
+            repo: Some("canvas".into()),
+        };
+        let words: Make = Start::Words { words: "a tea timer".into() }.into();
+        let made = || make(&apps, &words, |folder| place(folder).keeps()).unwrap().id;
+        std::fs::create_dir(place("tea-timer").alone).unwrap();
+        assert_eq!(made(), "tea-timer-2", "what one kept for this checkout");
+        std::fs::create_dir(place("tea-timer-3").shared).unwrap();
+        std::os::unix::fs::symlink(temp.0.join("away"), place("tea-timer-4").alone).unwrap();
+        assert_eq!(made(), "tea-timer-5", "for all of them, or by a link to nowhere");
     }
 
     #[test]

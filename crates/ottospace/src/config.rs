@@ -224,6 +224,11 @@ pub fn factories_dir() -> Option<PathBuf> {
     std::path::absolute(get().home.as_ref()?.join("factories")).ok()
 }
 
+/// Where factories' logs are, a folder each: `<home>/factory-runs`, never in a repository. None with no home.
+pub fn factory_runs_dir() -> Option<PathBuf> {
+    std::path::absolute(get().home.as_ref()?.join("factory-runs")).ok()
+}
+
 /// The user's apps, a folder each: `<home>/apps`. None with no home.
 pub fn applets_dir() -> Option<PathBuf> {
     std::path::absolute(get().home.as_ref()?.join("apps")).ok()

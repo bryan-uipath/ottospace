@@ -25,6 +25,8 @@ struct Job {
     checkouts: Vec<(String, String)>,
     /// Each pull request's files and who opened it too (its city shows them).
     files: bool,
+    /// The user asked (↻).
+    pressed: bool,
 }
 
 /// What a read came to.
@@ -33,6 +35,10 @@ pub struct Read {
     pub result: Result<(Vec<Pr>, Vec<Branch>), &'static str>,
     /// Their files came too.
     filed: bool,
+    /// The answer to the user's ↻ (`Reader::refresh`).
+    pub pressed: bool,
+    /// The checks of a checkout's own pull request did not come: those shown are from before.
+    pub unchecked: bool,
 }
 
 /// The reader thread, and when each repository was last asked for.
@@ -50,6 +56,8 @@ pub struct Reader {
     reviewed: Vec<String>,
     /// When each one's files were last asked for, and whether they came; none since a read without.
     filed: HashMap<String, (u64, bool)>,
+    /// When each one's last good answer came.
+    came: HashMap<String, u64>,
 }
 
 impl Reader {
@@ -71,7 +79,8 @@ impl Reader {
                     Some(Err(why)) => Err(why),
                     None => Err(NO_GH),
                 };
-                let mut result = result;
+                let unchecked = matches!(result, Ok((.., true)));
+                let mut result = result.map(|(open, branches, _)| (open, branches));
                 let mut filed = false;
                 if let (Ok((open, _)), Some((Ok(gh), _))) = (&mut result, &ready)
                     && job.files
@@ -81,19 +90,20 @@ impl Reader {
                     known.extend(came.map(|files| (job.repo.clone(), files)));
                     prs::with_files(open, known.get(&job.repo).map_or(&[], Vec::as_slice));
                 }
-                if done.send(Read { repo: job.repo, result, filed }).is_err() {
+                if done.send(Read { repo: job.repo, result, filed, pressed: job.pressed, unchecked }).is_err() {
                     return;
                 }
                 ottospace_mac::wake::post();
             }
         });
-        let (last, seen, filed) = Default::default();
-        Self { jobs, reads, last, seen, open: false, chat: None, reviewed: Vec::new(), filed }
+        let (last, seen, filed, came) = Default::default();
+        Self { jobs, reads, last, seen, open: false, chat: None, reviewed: Vec::new(), filed, came }
     }
 
     /// What was read since the last look.
-    pub fn take(&mut self) -> Vec<Read> {
+    pub fn take(&mut self, now: u64) -> Vec<Read> {
         let reads: Vec<Read> = self.reads.try_iter().collect();
+        self.came.extend(reads.iter().filter(|read| read.result.is_ok()).map(|read| (read.repo.clone(), now)));
         for read in reads.iter().filter(|read| read.filed) {
             self.filed.entry(read.repo.clone()).and_modify(|(_, came)| *came = true);
         }
@@ -125,18 +135,34 @@ impl Reader {
             if !prs::due(true, opened, changed, self.last.get(&repo).copied(), now) {
                 continue;
             }
-            self.last.insert(repo.clone(), now);
-            self.seen.insert(repo.clone(), checkouts.clone());
-            match files {
-                true => self.filed.insert(repo.clone(), (now, false)),
-                false => self.filed.remove(&repo),
-            };
-            if crate::repos::small_text(&Path::new(&repo).join(".git/config"), 64 * 1024)
-                .is_some_and(|config| prs::on_github(&config))
-            {
-                let _ = self.jobs.send(Job { repo, checkouts, files });
-            }
+            self.send(Job { repo, checkouts, files, pressed: false }, now);
         }
+    }
+
+    /// Reads `repo` now, however lately it was (the user's ↻); `files`: its own city is on show. False: it cannot be,
+    /// and no answer comes.
+    pub fn refresh(&mut self, repo: String, checkouts: Vec<(String, String)>, files: bool, now: u64) -> bool {
+        self.send(Job { repo, checkouts, files, pressed: true }, now)
+    }
+
+    /// When `repo`'s last good answer came.
+    pub fn came(&self, repo: &str) -> Option<u64> {
+        self.came.get(repo).copied()
+    }
+
+    /// Hands `job` to the reader, if it is on github.com.
+    fn send(&mut self, job: Job, now: u64) -> bool {
+        self.last.insert(job.repo.clone(), now);
+        self.seen.insert(job.repo.clone(), job.checkouts.clone());
+        match job.files {
+            // Those that came still count: failed, this one is not asked for again in a minute.
+            true if job.pressed && self.filed.get(&job.repo).is_some_and(|(_, came)| *came) => {}
+            true => drop(self.filed.insert(job.repo.clone(), (now, false))),
+            false => drop(self.filed.remove(&job.repo)),
+        }
+        crate::repos::small_text(&Path::new(&job.repo).join(".git/config"), 64 * 1024)
+            .is_some_and(|config| prs::on_github(&config))
+            && self.jobs.send(job).is_ok()
     }
 }
 
@@ -191,7 +217,7 @@ const CHECKS: &str = "number,headRefName,headRefOid,mergeable,mergeStateStatus,r
 /// One repository: where each checkout's branch pushes and its commit (git), then the open pull
 /// requests (gh, in the repository's folder), with the checks of the newest and of the checkouts' own.
 /// `checked`: those as last read; one failed read never takes them away.
-fn read(gh: &Path, job: &Job, checked: &mut Vec<Pr>) -> Result<(Vec<Pr>, Vec<Branch>), &'static str> {
+fn read(gh: &Path, job: &Job, checked: &mut Vec<Pr>) -> Result<(Vec<Pr>, Vec<Branch>, bool), &'static str> {
     let git = |dir: &str, args: &[&str]| {
         let mut command = crate::child::git_read(Path::new(dir));
         command.args(args);
@@ -253,5 +279,5 @@ fn read(gh: &Path, job: &Job, checked: &mut Vec<Pr>) -> Result<(Vec<Pr>, Vec<Bra
             branch.prs = branch.prs.take().zip(more).map(|(own, more)| [own, more].concat());
         }
     }
-    Ok((open, branches))
+    Ok((open, branches, !failed.is_empty()))
 }

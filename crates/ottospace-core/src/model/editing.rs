@@ -340,6 +340,9 @@ impl Model {
                 let run = if text.contains('\n') { Run::Alone } else { Run::Typing { at } };
                 let over = self.vim_composed(id, over, &text, mark, caret.marked.is_some());
                 self.change(id, over, &text, run, mark, effects);
+                if !mark {
+                    self.completion_typed(id, &text, effects);
+                }
             }
             Input::Unmark => {
                 let kept = caret.marked.clone().and_then(|marked| doc.buffer.text().get(marked)).map(String::from);

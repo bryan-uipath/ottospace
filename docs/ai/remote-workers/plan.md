@@ -283,6 +283,8 @@ Connect is the user's next act. A machine deleted takes its worker here with it.
 task is not). Weighed against running it on the Mac with its commands sent over SSH: no runner documents that, each
 file read would cost a round trip (0.2 s), and the Mac would have to stay awake. The worker says whether a job would
 find a sign-in (`signed-in`); the user's Sign in to Claude… runs its `login` in a terminal, over the provider's `ssh`.
+Sign in to Codex… is the same, where Codex is installed: signed out, no task of its is sent there (`worker_takes`), as its
+sign-in is the worker's own and cannot come back unseen.
 Sign in to GitHub… is the same for that machine's `gh`, offered after Claude's: optional, as only private repositories need it.
 
 The provider's `ssh` gets `-R 127.0.0.1:<there>:127.0.0.1:7879`, so the worker dials its own loopback. `<there>` is a

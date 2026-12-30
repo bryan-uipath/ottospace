@@ -3,8 +3,8 @@
 A factory is a file that connects routines, agents, queues and gates: a routine finds work, each finding
 is an item, and the item goes from station to station until a pull request lands or it comes to the user.
 
-Built (`factories` flag): files are read, checked, listed and drawn as a city. **Nothing runs.** Next: a kept backlog,
-then arming and runs, each a pull request of its own.
+Built (`factories` flag): files are read, checked, listed and drawn as a city; the user adds work to its queues, kept in
+its log. **Nothing runs.** Next: arming and runs, each a pull request of its own.
 
 ## Files
 
@@ -86,6 +86,8 @@ If a station does not read, the graph's rules wait for it: they would report its
 | Section | `ottospace/src/factories.rs` |
 | City: where each thing stands, what is under the pointer | `ottospace-core/src/factory_city.rs` |
 | City: the work in it, the demo | `ottospace-core/src/factory_work.rs` |
+| Log: what an entry says, what they add up to | `ottospace-core/src/factory_log.rs` |
+| Log: on disk | `ottospace/src/factory_store.rs` |
 | City: its picture, names, cards | `ottospace/src/factory_floor.rs` |
 
 ## City
@@ -100,10 +102,28 @@ clicked opens its card, and the file's text at its lines at the right.
 `factory_work.rs` says what work a city shows (`Work`: items on belts, what each station holds, which run); the shell only
 draws it. Two sources:
 
-- **Now** (`Work::now`): a routine that runs lights its station. Nothing else runs yet, so nothing else is drawn.
+- **Now** (`Work::now`): a routine that runs lights its station, and a queue holds the packets its log says wait there.
+  Nothing else runs yet, so nothing else is drawn.
 - **Demo** (`Demo`): made-up work through the file's own stations, belts and `runs_at_once`, the same each time, on the
   shared clock (`Anim::FactoryDemo`). Labelled as made up. It ends when its file
   changes.
 
 A pile is a floor for each item, so the tallest station is the bottleneck. Amber only where the user is waited for (a queue or
 gate with `release: ask`): a tall slate tower is a slow station, a tall amber one is the user's to answer.
+
+## Log
+
+A factory's work is its log and nothing else: `<home>/factory-runs/<file's name>-<hash of its path>/log.jsonl`, an
+`Entry` a line. What is so now is the log replayed whole; what was so at some moment is less of it (rewind, later).
+
+- **On disk, then so.** The core asks for an entry (`Effect::FactoryLog`); the shell writes and syncs it; only then does
+  the state change (`Action::FactoryLogged`). A write that fails changes nothing and says so.
+- **Only added to.** Entries are numbered with no gap. A torn last line was never so, and is dropped. Any other line that
+  does not read, or an entry of a kind this version does not know, stops the log: its card says why, and the file is
+  left as it is. It is never started over.
+- **One writer.** The file is locked while the app runs: a second Taloplex on the same home shows no work and says why.
+- **Private.** 0600 in a 0700 folder outside every repository. A packet's title is never in the socket's state.
+- **The user's alone**, for now: an agent or a client adds, moves or drops nothing.
+- A packet whose station went from the file shows in the first queue: none is out of sight.
+
+Not yet: how old or large a log may grow. It holds only what the user types until something runs.

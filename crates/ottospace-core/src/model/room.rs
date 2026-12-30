@@ -223,7 +223,7 @@ impl Model {
     }
 
     /// The user's start of task `id` over the limit: filed under Later, armed, where it was asked for.
-    /// False: there is room, or nothing here to start.
+    /// False: there is room, the user's ⌘↵ passes the limit, or nothing here to start.
     pub(super) fn hold_for_room(
         &mut self,
         id: TaskId,
@@ -231,7 +231,7 @@ impl Model {
         fresh: Option<Fresh>,
         effects: &mut Vec<Effect>,
     ) -> bool {
-        if !self.by_user || !self.over_limit(id) {
+        if !self.by_user || self.start_past_limit || !self.over_limit(id) {
             return false;
         }
         self.keep_place(id, shares, fresh.as_ref());
@@ -320,10 +320,10 @@ pub(super) mod tests {
         m.update(Action::AgentEvents { task: Subject::Task(id), events, at: m.now + 1 }.sent_by(Origin::System));
     }
 
-    /// The user's ⌘↵ on `line`: its task, and what started.
+    /// The user's ↵ on `line`: its task, and what started.
     pub(in crate::model) fn enter(m: &mut Model, line: &str) -> (TaskId, Vec<TaskId>) {
         m.update(Action::OpenCompose { text: line.into() }.sent_by(Origin::User));
-        let effects = m.update(Action::ComposeSubmit { open: true }.sent_by(Origin::User));
+        let effects = m.update(Action::ComposeEnter.sent_by(Origin::User));
         let started = began(m, &effects);
         (m.tasks.list.iter().map(|task| task.id).max().unwrap(), started)
     }

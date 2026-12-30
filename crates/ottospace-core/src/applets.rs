@@ -19,6 +19,9 @@ pub mod gh;
 pub mod grants;
 mod graphql;
 
+/// The types of what a page may call, for those who write one: the builder, and `config.ts`, which shares them.
+pub const API: &str = include_str!("../assets/api.ts");
+
 /// The most apps listed: a folder is input.
 pub const MAX_APPS: usize = 200;
 /// How much of a page is looked at for its title, in bytes: every app's, at each read of the folder.
@@ -620,6 +623,13 @@ mod tests {
         assert_eq!(call(&long), Err(Refused::TooBig));
         for nameless in ["", "null", "{}", r#"{"token":"x","id":1,"op":"ready"}"#, r#"{"id":1,"op":"ready"}"#] {
             assert_eq!(ask(nameless), None, "{nameless}");
+        }
+    }
+
+    #[test]
+    fn each_refusal_is_in_the_types() {
+        for refused in [Refused::BadInput, Refused::TooBig, Refused::Unavailable, Refused::NotApproved, Refused::Busy] {
+            assert!(API.contains(&format!("| \"{}\"", refused.code())), "{refused:?}");
         }
     }
 

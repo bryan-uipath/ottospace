@@ -19,7 +19,7 @@
 {"cmd":"key","keys":"g o space o n enter","as":"user"}
 {"until":"drawer.page.rows.working","is":true}
 {"cmd":"key","keys":"cmd-n","as":"user"}
-{"cmd":"key","keys":"s t o p space t h e space c r a s h space p 2 cmd-enter","as":"user"}
+{"cmd":"key","keys":"s t o p space t h e space c r a s h space p 2 enter","as":"user"}
 {"settle":500}
 {"section":"tasks"}
 {"click":"task:1","at":[0.3,0.3]}
