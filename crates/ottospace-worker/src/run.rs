@@ -56,7 +56,7 @@ use ottospace_worker_core::control::{JobRow, MainRow, State as Shown};
 /// Events a job keeps for a main that has not acked them.
 const RING: usize = 4096;
 const TICK: Duration = Duration::from_millis(25);
-const VITALS_MS: u64 = 5_000;
+const VITALS: Duration = Duration::from_secs(5);
 /// How long a write to a main may block before it is dropped.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 /// The most of a request the main is asked to approve: it sees all it approves.
@@ -548,7 +548,9 @@ fn read_frames(main: Key, link: u64, mut stream: TcpStream, mut decoder: Decoder
 
 impl Worker<'_> {
     fn serve(&mut self, rx: &Receiver<In>) {
-        let (mut last_lease, mut last_vitals, mut last_lock) = (0, 0, 0);
+        let (mut last_lease, mut last_lock) = (0, 0);
+        // By no wall clock: one set back would silence it, and the main drops a silent worker.
+        let mut last_vitals: Option<Instant> = None;
         loop {
             match rx.recv_timeout(TICK) {
                 Ok(msg) => {
@@ -570,8 +572,8 @@ impl Worker<'_> {
                 self.read_lock();
                 self.adopt_mains(now);
             }
-            if now >= last_vitals + VITALS_MS {
-                last_vitals = now;
+            if last_vitals.is_none_or(|at| at.elapsed() >= VITALS) {
+                last_vitals = Some(Instant::now());
                 self.load.read();
                 for main in self.conns.keys().copied().collect::<Vec<_>>() {
                     self.vitals(main);
