@@ -5,14 +5,21 @@
 //! `docs/ai/desktop-tools.md`.
 
 use std::collections::VecDeque;
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use gpui::{Context, Window};
-use ottospace_core::model::{STALE_PASS, desktop};
-use ottospace_core::tasks::Caller;
+use ottospace_core::agent_mode::AppUse;
+use ottospace_core::ax::{Frame, Node, Pick, Tree};
+use ottospace_core::block;
+use ottospace_core::model::STALE_PASS;
+use ottospace_core::model::desktop::{self, UseStep};
+use ottospace_core::tasks::{Caller, TaskId};
 use ottospace_core::{Action, Effect, Origin};
 use ottospace_mac::display;
 
+use crate::agent_mode::{answered, picked};
+use crate::pass::Pass;
 use crate::{Workspace, control};
 
 /// How often the windows are read again.
@@ -32,6 +39,8 @@ pub(crate) struct Reads {
     /// Moves waiting their turn: one batch at a time, in the order sent (a place, then its undo).
     queue: VecDeque<(Vec<desktop::Move>, bool)>,
     moving: bool,
+    /// The main window lets what is behind it draw (`sync_behind`).
+    behind: bool,
 }
 
 /// The process whose windows a test run may read and move: none, but an app-window run's canary.
@@ -78,7 +87,7 @@ impl Workspace {
                 if this.desktop.moving || this.desktop.last.is_none() {
                     return;
                 }
-                let changed = this.model.desktop().windows() != windows.as_slice();
+                let changed = !this.model.desktop().reads(&windows);
                 if changed || this.model.desktop().waits() {
                     this.dispatch(Action::DesktopWindows { windows }, Origin::System, window, cx);
                 }
@@ -87,6 +96,20 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// The main window lets what it covers draw on while an agent works there (`Model::keeps_behind`); the
+    /// Curtain's windows do so as they draw.
+    pub(crate) fn sync_behind(&mut self, window: &Window) {
+        let want = self.model.keeps_behind();
+        if want == self.desktop.behind {
+            return;
+        }
+        if let Some(view) = crate::ns_view(window) {
+            self.desktop.behind = want;
+            // SAFETY: GPUI's own view, on the main thread.
+            unsafe { ottospace_mac::window::let_behind_draw(view, want) };
+        }
     }
 
     /// The windows a read passes over (ottospace's hosted ones are its panes', not the desktop's),
@@ -232,6 +255,84 @@ impl Workspace {
     pub(crate) fn windows_reply(&self, caller: Caller) -> String {
         let view = self.model.windows_view(caller);
         view.map_or_else(control::error, |v| serde_json::json!({ "ok": true, "windows": v }).to_string())
+    }
+
+    /// Where window `id` is now and what is over it, front to back; in a test run by its made-up windows, but
+    /// the canary's in an app-window run. None: not on screen, or the screen is locked.
+    fn seen(&self, id: u32, window: &Window) -> Option<desktop::Seen> {
+        let listed: Vec<(u32, Frame)> = match movable(self.host_only) {
+            Some(_) if ottospace_mac::auth::system_in_front() => return None,
+            // Not the menu bar, the Dock, or an overlay that lets clicks through: they cover none.
+            Some(_) => {
+                let displays: Vec<Frame> = self.model.displays().iter().map(|d| d.usable()).collect();
+                // Under the Curtain or filling its display, the main window covers none either; the side rail's do.
+                let main = crate::comment::own_window(window).filter(|_| self.model.looks_behind());
+                let windows = ottospace_mac::on_screen::windows().into_iter().filter(|w| Some(w.id) != main);
+                windows.filter(|w| block::solid(w, &displays)).map(|w| (w.id, w.frame)).collect()
+            }
+            None => self.model.desktop().windows().iter().map(|w| (w.id, w.frame)).collect(),
+        };
+        let at = listed.iter().position(|(of, _)| *of == id)?;
+        Some(desktop::Seen { frame: listed[at].1, over: listed[..at].iter().map(|(_, frame)| *frame).collect() })
+    }
+
+    /// `window_read`: a desktop window's accessibility tree, for the task the user let see its app, while the
+    /// window is in view, as it starts and as it ends. Read off this thread; nothing moves or takes the keyboard.
+    pub(crate) fn serve_window_read(
+        &mut self,
+        id: u32,
+        pass: Option<Pass>,
+        (limits, pick): ((Option<usize>, Option<usize>), Pick),
+        reply: Sender<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (at, caller) = (crate::now_ms(), self.caller(pass.as_ref()));
+        let may = pick.check().and_then(|()| self.model.window_turn(caller, id, self.seen(id, window).as_ref(), at));
+        let task = match may {
+            Ok(task) => task,
+            Err(why) => {
+                if let Caller::Task(task) = caller {
+                    self.window_used(task, id, UseStep::Refused(why.clone()), window, cx);
+                }
+                return drop(reply.send(control::error(&why)));
+            }
+        };
+        self.window_used(task, id, UseStep::Started, window, cx);
+        let listed = self.model.desktop().windows().iter().find(|w| w.id == id).map(|w| (w.pid, w.frame));
+        // A test run asks no app of the user's, only its canary: a made-up window's tree is empty.
+        let only = movable(self.host_only);
+        let (pick, (depth, nodes)) = picked(pick, limits);
+        let read = cx.background_executor().spawn(async move {
+            let (pid, frame) = listed.ok_or(desktop::NO_WINDOW)?;
+            match only {
+                Some(only) if only.is_none_or(|only| only == pid) => {
+                    crate::ax_debug::read_within(pid, id, depth, nodes)
+                }
+                _ => Ok((frame, 0., Tree { root: Node::default(), count: 1, truncated: Default::default() })),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let caller = this.caller(pass.as_ref());
+                let still = this.model.window_may(caller, id, this.seen(id, window).as_ref());
+                let answer = still.and(read).and_then(|read| {
+                    let head = serde_json::json!({ "ok": true, "pane": null, "id": id });
+                    answered(head, Some(task), read, (None, None), pick)
+                });
+                let step = answer.as_ref().err().map_or(UseStep::Served, |why| UseStep::Refused(why.clone()));
+                this.window_used(task, id, step, window, cx);
+                let _ = reply.send(answer.unwrap_or_else(|why| control::error(&why)));
+            });
+        })
+        .detach();
+    }
+
+    /// Tells the core how far `task`'s read of window `id` is.
+    fn window_used(&mut self, task: TaskId, id: u32, step: UseStep, window: &Window, cx: &mut Context<Self>) {
+        let used = Action::WindowUsed { task, window: id, what: AppUse::Read, step, at: crate::now_ms() };
+        self.dispatch(used, Origin::System, window, cx);
     }
 
     /// The `displays` request, and where ottospace's window is (none off every display).

@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Effect, Kind, Model, PaneId};
+use super::{Action, Effect, Kind, Model, Origin, PaneId};
 use crate::edit::{Edit, Field};
 use crate::marks::MarkInput;
 use crate::tasks::TaskId;
@@ -92,7 +92,7 @@ impl RendererEnd {
     }
 }
 
-/// Why a page of ours (a report, the conversation) is not shown: its renderer ended.
+/// Why a page (a web page, a report, the conversation) is not shown: its renderer ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageStop {
     pub end: RendererEnd,
@@ -145,6 +145,8 @@ impl PageStop {
                 format!("Renderer exited with status {WEBRTC_EXIT}: WebRTC's removal was not confirmed")
             }
             RendererEnd::Exited(code) => format!("Renderer exited with status {code}"),
+            // Chromium's `RESULT_CODE_KILLED_BAD_MESSAGE`: it broke a rule of what a page may ask.
+            RendererEnd::Killed(3) => "Chromium killed the renderer for a bad message (code 3)".into(),
             RendererEnd::Killed(code) => format!("Renderer was killed (code {code})"),
             RendererEnd::Crashed(signal) => format!("Renderer crashed (signal {signal})"),
             RendererEnd::OutOfMemory => "Renderer ran out of memory".into(),
@@ -329,12 +331,12 @@ impl Model {
         }
     }
 
-    /// The user's click on web pane `pane`'s address: the pane focused (its page has the keys
+    /// The user's click on web pane `pane`'s address, ⌘L or ⌘B: the pane focused (its page has the keys
     /// after ↵), its URL in a field there, all selected.
     pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind) else { return };
         // Only a pane on show has its address to click: none of another tab.
-        if !self.mark_input_may_start() || !self.shown_panes().contains(&pane) {
+        if !self.mark_input_may_start() || !self.on_show(pane) {
             return;
         }
         let url = url.clone();
@@ -342,6 +344,21 @@ impl Model {
         let mut text = Field::new(&url, MAX_ADDRESS);
         text.apply(Edit::SelectAll);
         self.mark_input = Some(MarkInput::Address { pane, text });
+    }
+
+    /// What the user's ⌘L does on a web page: its address to type, or, typed in already, all of it
+    /// selected again, words kept. None: no page has the keyboard, or a client's key: ⌘L is the
+    /// conversation's (`TalkKeys`).
+    pub fn address_key(&self, by: Origin) -> Option<Action> {
+        // A dialog over the page has the keyboard, though `keyboard_web` still names the page.
+        if by != Origin::User || self.slot_dialog.is_some() || self.cookie_import.is_some() {
+            return None;
+        }
+        if matches!(self.field(), Some(("address", _))) {
+            return Some(Action::FieldEdit { edit: Edit::SelectAll });
+        }
+        let pane = self.keyboard_web()?;
+        matches!(self.pane(pane)?.kind, Kind::Web { .. }).then_some(Action::WebAddressEdit { pane })
     }
 
     /// ↵ in the address: an address goes (`Effect::WebLoad`) and is the pane's; anything else
@@ -430,7 +447,7 @@ impl Model {
             // `owner_place`: a workspace closing takes none, and one off screen is marked.
             Some(at) if self.owner_place(task, Some(at)).is_some() => Some(self.open_tab(at, kind, effects)),
             Some(_) => None,
-            None => self.open_beside_talk(task, kind, effects),
+            None => self.open_beside_talk(task, kind, crate::layout::Axis::Right, effects),
         };
         if let Some(id) = id {
             self.agent.opened.insert(id, task);
@@ -438,10 +455,12 @@ impl Model {
     }
 
     /// The page task `task`'s agent opened that is drawn in its workspace: its next one is a tab there, not one
-    /// more split. Never one with the focus, there or kept for the user's return: they may be typing in it.
+    /// more split. Never one with the focus, there or kept for the user's return: they may be typing in it. Nor the
+    /// one on the rail's display: a tab over it would send it home.
     fn opened_drawn(&self, task: TaskId) -> Option<PaneId> {
         let theirs = |id: &PaneId| {
             self.agent.opened.get(id) == Some(&task)
+                && self.stage() != Some(*id)
                 && self.focused != Some(*id)
                 && self.tabs.iter().all(|tab| tab.focused != Some(*id))
         };
@@ -451,24 +470,29 @@ impl Model {
 
     /// A pane of `kind` a task's agent asked for, in its workspace (`owner_place`), never taking the
     /// keyboard; `None`: its workspace is gone.
-    pub(super) fn open_beside_talk(&mut self, task: TaskId, kind: Kind, effects: &mut Vec<Effect>) -> Option<PaneId> {
-        let right = crate::layout::Axis::Right;
+    pub(super) fn open_beside_talk(
+        &mut self,
+        task: TaskId,
+        kind: Kind,
+        axis: crate::layout::Axis,
+        effects: &mut Vec<Effect>,
+    ) -> Option<PaneId> {
         Some(match self.owner_place(task, None) {
             None => return None,
             Some(super::spaces::Place::Behind(at, from)) => {
-                self.open_in_background(at, kind, right, from, false, effects)
+                self.open_in_background(at, kind, axis, from, false, effects)
             }
             // On show: a split beside its conversation, as `open_file`'s; the keyboard stays where it was.
             // Not `open`: it would take the keyboard, end a mode or fill an empty pane.
             // A first pane no one's keys are in would take them: in a tab behind instead.
             Some(super::spaces::Place::Shown(None)) if self.focused.is_none() && self.keys_to_pane() => {
                 let at = self.push_tab_behind(self.task_space(task));
-                self.open_in_background(at, kind, right, None, false, effects)
+                self.open_in_background(at, kind, axis, None, false, effects)
             }
             Some(super::spaces::Place::Shown(from)) => {
                 let was = self.focused;
                 // Beside its conversation, else the focused pane (as `open_page`): never the whole tab.
-                let id = self.add(kind, from.or(was), right);
+                let id = self.add(kind, from.or(was), axis);
                 // A tab's first pane must be focused; the conversation keeps the keyboard (`talk.keys`).
                 self.focused = was.or(Some(id));
                 effects.push(Effect::Opened(id));
@@ -615,8 +639,7 @@ impl Model {
     /// The pane that passes `on`: one on show first. Not a closing workspace's.
     pub(crate) fn pane_where(&self, on: impl Fn(&super::Pane) -> bool) -> Option<PaneId> {
         let open: Vec<PaneId> = self.panes.iter().filter(|p| on(p) && !self.in_closing(p.id)).map(|p| p.id).collect();
-        let shown = self.shown_panes();
-        open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
+        open.iter().find(|id| self.on_show(**id)).or(open.first()).copied()
     }
 
     /// What a page's header says in place of an address: `report · made-up-ci`, `brief.html`.
@@ -660,7 +683,6 @@ impl Model {
 mod tests {
     use super::*;
     use crate::layout::Axis;
-    use crate::model::{Action, Origin};
 
     #[test]
     fn a_pages_picture_fills_a_place_of_its_size_and_is_never_stretched_in_another() {
@@ -847,6 +869,39 @@ mod tests {
     }
 
     #[test]
+    fn cmd_l_is_the_focused_pages_address_and_the_conversations_elsewhere() {
+        let mut m = Model::default();
+        let pane = web(&mut m);
+        m.update(Action::Focus { pane });
+        let selected = |m: &Model| m.field().map(|(of, f)| (of, f.selected().to_string()));
+        let key = |m: &mut Model| m.address_key(Origin::User).map(|action| m.update(action)).is_some();
+        assert!(key(&mut m));
+        assert_eq!(selected(&m), Some(("address", "https://example.com/a".into())));
+        // Again, the words typed so far: kept, all selected.
+        m.update(Action::FieldEdit { edit: Edit::Insert("example.org".into()) });
+        assert_eq!(selected(&m), Some(("address", String::new())));
+        assert!(key(&mut m));
+        assert_eq!(selected(&m), Some(("address", "example.org".into())));
+        m.update(Action::MarkCancel);
+        // A client's is the conversation's, as before.
+        assert_eq!(m.address_key(Origin::Socket), None);
+        // Nor under a dialog, though the page keeps the focus.
+        m.update(Action::CookieImportOpen { pane });
+        assert!(m.cookie_import.is_some() && m.focused == Some(pane));
+        assert_eq!(m.address_key(Origin::User), None);
+        m.update(Action::CookieImportClose);
+        assert!(m.address_key(Origin::User).is_some());
+        // The key reference over the page, its DevTools or a terminal: not the address.
+        m.update(Action::ToggleKeys);
+        assert_eq!(m.address_key(Origin::User), None);
+        m.update(Action::ToggleKeys);
+        m.update(Action::WebTools { axis: Axis::Right });
+        assert_eq!(m.address_key(Origin::User), None);
+        m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
+        assert_eq!(m.address_key(Origin::User), None);
+    }
+
+    #[test]
     fn the_users_key_opens_a_web_pane_while_a_conversation_has_the_keys() {
         for axis in [Axis::Right, Axis::Down] {
             let mut m = Model::default();
@@ -1022,6 +1077,8 @@ mod tests {
         }
         assert_eq!(PageStop { end: RendererEnd::Crashed(11) }.detail(), "Renderer crashed (signal 11)");
         assert_eq!(PageStop { end: RendererEnd::Exited(1) }.detail(), "Renderer exited with status 1");
+        assert_eq!(PageStop { end: RendererEnd::Killed(9) }.detail(), "Renderer was killed (code 9)");
+        assert!(PageStop { end: RendererEnd::Killed(3) }.detail().contains("bad message"));
         // Chromium on macOS gives the raw wait status: `_exit(77)` is 19712.
         assert_eq!(RendererEnd::exited(19712), RendererEnd::Exited(WEBRTC_EXIT));
         assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));

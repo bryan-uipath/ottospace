@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ottospace · Reviewing a stack (mockup)</title>
+<style>
+  /* ottospace theme (ottospace-core/src/theme.rs), matched to the shipped section (#806) */
+  :root {
+    --bg:#09090b; --raised:#18181b; --well:#101013; --sel:#27272a; --border:#27272a; --border2:#3f3f46;
+    --text:#fafafa; --muted:#9f9fa9; --primary:#00b8db; --pink:#e5488f;
+    --added:#22c55e; --modified:#2f6bff; --removed:#ef4444; --untracked:#9ae600;
+    --mono: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#000; color:var(--text); font:13px/1.45 -apple-system, "SF Pro Text", system-ui, sans-serif; }
+  .page { max-width:1320px; margin:0 auto; padding:28px 28px 60px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  h2 { font-size:15px; margin:34px 0 8px; }
+  p, li { color:var(--muted); max-width:920px; }
+  b, strong { color:var(--text); }
+  code { font-family:var(--mono); font-size:12px; background:var(--sel); padding:1px 4px; border-radius:3px; color:var(--text); }
+
+  .scenarios { display:flex; gap:8px; margin:14px 0 6px; flex-wrap:wrap; }
+  .scenarios button { background:var(--raised); color:var(--muted); border:1px solid var(--border2); border-radius:6px; padding:5px 10px; font:inherit; font-size:12px; cursor:pointer; }
+  .scenarios button.on { color:var(--text); border-color:var(--primary); }
+
+  /* window */
+  .win { display:grid; grid-template-columns:48px 300px 1fr; grid-template-rows:36px 1fr 22px; height:600px;
+         border:1px solid var(--border2); border-radius:10px; overflow:hidden; background:var(--bg); }
+  .top { grid-column:1/4; background:var(--raised); border-bottom:1px solid var(--border); display:flex; align-items:center; gap:10px; padding-left:12px; }
+  .dots i { display:inline-block; width:11px; height:11px; border-radius:50%; margin-right:5px; background:#3f3f46; }
+  .tab { color:var(--text); padding:0 10px; }
+  .status { grid-column:1/4; background:var(--raised); border-top:1px solid var(--border); font-size:11px; color:var(--muted); display:flex; align-items:center; padding:0 10px; gap:14px; }
+  .status .mode { background:var(--pink); color:#fff; padding:0 6px; border-radius:3px; font-weight:600; }
+  .rail { background:var(--raised); border-right:1px solid var(--border); }
+
+  .side { background:var(--raised); border-right:1px solid var(--border); display:flex; flex-direction:column; min-height:0; position:relative; }
+  .side .head { padding:8px 12px; font-size:11px; letter-spacing:.06em; color:var(--muted); border-bottom:1px solid var(--border); }
+  .list { overflow:auto; flex:1; padding:6px 4px; }
+  .repo { color:var(--muted); font-size:12px; padding:2px 8px 6px; }
+  .heading { font-size:12px; color:var(--text); padding:6px 8px 2px; display:flex; align-items:center; gap:4px; }
+  .heading .n { color:var(--muted); }
+  .row { display:flex; align-items:center; gap:6px; padding:3px 8px; border-radius:5px; border:1px solid transparent; cursor:pointer; }
+  .row:hover { background:var(--sel); }
+  .row .l { width:10px; font-weight:700; font-size:11px; }
+  .row .d { color:var(--muted); font-size:11px; flex:1; }
+  .row .c { font-size:11px; }
+  .A { color:var(--added); } .M { color:var(--modified); } .D { color:var(--removed); } .U { color:var(--untracked); }
+
+  /* new: the base button in the branch heading */
+  .base { margin-left:auto; display:flex; align-items:center; gap:4px; font-size:11px; color:var(--muted);
+          border:1px solid var(--border2); border-radius:5px; padding:0 6px; cursor:pointer; background:var(--well); }
+  .base:hover, .base.open { color:var(--text); border-color:var(--primary); }
+  .base kbd { font-family:var(--mono); font-size:10px; color:var(--muted); }
+
+  /* new: the stack strip, under the branch heading */
+  .strip { display:flex; align-items:center; gap:3px; padding:4px 8px 6px; flex-wrap:wrap; font-size:11px; }
+  .chip { border:1px solid var(--border2); border-radius:10px; padding:0 7px; color:var(--muted); cursor:pointer; white-space:nowrap; }
+  .chip.root { border-style:dashed; }
+  .chip.in { color:var(--text); background:#0c3a44; border-color:#0e7490; }
+  .chip.me { color:var(--text); border-color:var(--primary); }
+  .chip.child { opacity:.45; cursor:default; }
+  .sep { color:var(--border2); }
+
+  /* the picker */
+  .menu { position:absolute; left:12px; right:12px; background:var(--well); border:1px solid var(--border2); border-radius:7px;
+          box-shadow:0 10px 30px #000a; padding:4px; display:none; z-index:2; }
+  .menu.open { display:block; }
+  .menu .sec { font-size:10px; letter-spacing:.06em; color:var(--muted); padding:6px 8px 2px; text-transform:uppercase; }
+  .menu .it { display:flex; gap:8px; align-items:baseline; padding:4px 8px; border-radius:4px; cursor:pointer; }
+  .menu .it:hover, .menu .it.sel { background:var(--sel); }
+  .menu .it .w { color:var(--muted); font-size:11px; margin-left:auto; }
+  .menu .it .k { width:12px; color:var(--primary); }
+  .menu input { width:100%; background:var(--bg); border:1px solid var(--border2); border-radius:4px; color:var(--text); font:12px var(--mono); padding:4px 6px; margin:2px 0 4px; }
+  .menu .err { color:var(--removed); font-size:11px; padding:0 8px 4px; }
+
+  .main { display:flex; }
+  .pane { flex:1; border-left:1px solid var(--border); display:flex; flex-direction:column; }
+  .pane .ph { font-size:12px; color:var(--muted); padding:6px 10px; border-bottom:1px solid var(--border); }
+  .pane .ph b { font-weight:500; }
+  .pane pre { margin:0; padding:8px 10px; font:12px/1.55 var(--mono); color:var(--text); }
+  .pane .ln { display:block; white-space:pre; } .pane .add { background:#0f2e1c; } .pane .del { background:#3a1414; } .pane .hk { color:var(--muted); }
+
+  .notes { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:16px; }
+  .card { background:var(--raised); border:1px solid var(--border); border-radius:8px; padding:10px 14px; }
+  .card h3 { margin:2px 0 6px; font-size:13px; }
+  .card p, .card li { font-size:12px; margin:4px 0; }
+  ol.q li { margin:8px 0; }
+  table { border-collapse:collapse; font-size:12px; margin-top:6px; }
+  td, th { border:1px solid var(--border); padding:4px 8px; text-align:left; color:var(--muted); vertical-align:top; }
+  th { color:var(--text); font-weight:500; }
+
+  .win{grid-template-columns:300px 1fr;height:560px}.top,.status{grid-column:1/3}.top{padding-right:12px}
+  .chip{background:none;font:inherit;font-size:12px}.strip{padding:0;flex:1}
+  .seg{display:flex;border:1px solid var(--border2);border-radius:6px;overflow:hidden}
+  .seg button{background:none;border:0;color:var(--muted);font:inherit;font-size:12px;padding:3px 10px;cursor:pointer}
+  .seg .on{background:#0c3a44;color:var(--text)}
+  .side .list{padding:8px 4px}.row.sel{background:var(--sel)}
+  .main{flex-direction:column;overflow:auto}.g{display:inline-block;width:52px;color:var(--muted);font-size:11px}
+  .ln{white-space:pre;font:12px/1.7 var(--mono);padding:0 10px;cursor:pointer}.ln:hover{outline:1px solid var(--border2)}
+  .add{background:#0f2e1c}.del{background:#3a1414}
+  .box{margin:4px 10px 8px 62px;border:1px solid var(--primary);border-radius:7px;background:var(--well);padding:8px 10px;color:var(--muted)}
+  .box select{background:#0c3a44;color:var(--text);border:1px solid #0e7490;border-radius:9px;padding:1px 6px;font:inherit}
+  .warn{color:#fbbf24;padding:6px 12px;border-bottom:1px solid var(--border)}
+  .thread{margin:4px 10px 8px 62px;border-left:2px solid var(--border2);padding:2px 10px;color:var(--muted)}
+  button.act{background:var(--raised);color:var(--text);border:1px solid var(--border2);border-radius:5px;font:inherit;padding:2px 9px;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="page">
+<h1>Reviewing a stack</h1>
+<p>Click a chip or press <code>[</code> <code>]</code> to change pull request, <code>a</code> to switch between one and the
+whole stack (in ottospace: <code>[s</code> <code>]s</code> <code>ga</code>). Click a line to comment; <code>⇥</code> changes who it is for. All content is made up.</p>
+<div class="scenarios"><button data-s="ok">In step</button><button data-s="behind">Out of step</button><button data-s="missing">Not on this Mac</button></div>
+<div class="win"><div class="top"><div class="strip" id="strip"></div><div class="seg"><button id="one">One PR</button><button id="all">Whole stack</button></div></div>
+<div class="side"><div class="head" id="head"></div><div class="list" id="files"></div></div><div class="main" id="main"></div>
+<div class="status"><span id="foot"></span></div></div>
+</div>
+<script>
+const S=[683,684,685], $=id=>document.getElementById(id);
+// Each line: sign, text, owner, other pull requests with it in a hunk. `v`: the views that show it.
+const L=[
+ {t:"pub struct Store {",o:683,also:[684],v:{683:"+",684:" ",all:"+"}},
+ {t:"    next: u32,",o:683,also:[],v:{683:"+",684:"-"}},
+ {t:"    pub next: u32,",o:684,also:[685],v:{684:"+",685:" ",all:"+"}},
+ {t:"}",o:683,also:[684,685],v:{683:"+",684:" ",685:" ",all:"+"}},
+ {t:"fn old_take() {}",o:685,also:[],v:{685:"-",all:"-"}},
+ {t:"pub fn take(&mut self) -> u32 {",o:685,also:[],v:{685:"+",all:"+"}},
+ {t:"    self.next += 1;",o:685,also:[],v:{685:"+",all:"+"}},
+];
+let sc="ok",cur=684,whole=true,at=2;
+function render(){
+ const view=whole?"all":cur, missing=sc==="missing";
+ document.querySelectorAll("[data-s]").forEach(b=>b.className=b.dataset.s===sc?"on":"");
+ $("strip").innerHTML='<span class="chip root">main</span>'+S.map(n=>`<span class="sep">›</span><button class="chip ${whole?"in":n===cur?"in me":""}" data-n="${n}">#${n}</button>`).join("");
+ $("one").className=whole?"":"on";$("all").className=whole?"on":"";
+ $("head").textContent=whole?"WHOLE STACK · vs main":`#${cur} · vs ${cur===683?"main":"#"+(cur-1)}`;
+ $("files").innerHTML='<div class="row sel"><span class="l M">M</span>store.rs<span class="d">src</span></div>';
+ let h="";
+ if(missing&&(whole||cur===685))h='<div class="warn">#685 is not on this Mac. <button class="act" id="fetch">Fetch stack</button></div>';
+ else{
+  const behind=sc==="behind"&&whole;
+  if(behind)h+='<div class="warn">#684 is behind #683: comments here go to the agent or a note, not to GitHub.</div>';
+  L.forEach((l,i)=>{const sign=l.v[view];if(!sign)return;
+   h+=`<div class="ln ${sign==="+"?"add":sign==="-"?"del":""}" data-i="${i}"><span class="g">${whole?"#"+l.o:""}</span>${sign} ${l.t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}</div>`;
+   if(i===at){const to=behind?"<select><option>Agent</option><option>Note</option></select>":whole?`<select>${[l.o,...l.also].map(n=>`<option>#${n}</option>`).join("")}<option>Agent</option><option>Note</option></select>`:`<select><option>#${cur}</option><option>Agent</option><option>Note</option></select>`;
+    h+=`<div class="box">→ ${to} &nbsp; Write a comment…</div>`}});
+  if(whole)h+='<div class="thread"><b>#683</b> · ada: should this be public?<br>changed since in #684</div>';
+ }
+ $("main").innerHTML=h;
+ $("foot").textContent=sc==="ok"?"6 comments to 3 pull requests · Submit review…":"";
+}
+document.onclick=e=>{const c=e.target.closest("[data-n],[data-s],[data-i],#one,#all,#fetch");if(!c)return;
+ if(c.dataset.n){cur=+c.dataset.n;whole=false}else if(c.dataset.s)sc=c.dataset.s;else if(c.dataset.i)at=+c.dataset.i;
+ else if(c.id==="fetch")sc="ok";else whole=c.id==="all";render()};
+document.onkeydown=e=>{if(e.key==="Tab"){const s=document.querySelector(".box select");if(s){e.preventDefault();s.selectedIndex=(s.selectedIndex+1)%s.length}return}const i=S.indexOf(cur);if(e.key==="a")whole=!whole;else if(e.key==="]"){cur=S[Math.min(2,i+1)];whole=false}
+ else if(e.key==="["){cur=S[Math.max(0,i-1)];whole=false}else return;render()};
+render();
+</script>
+</body>
+</html>

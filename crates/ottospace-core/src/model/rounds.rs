@@ -18,7 +18,7 @@ const MOST_LEFT: usize = 20;
 const MOST_TICK_MS: u64 = 60_000;
 
 /// Why a client's report of the disk or a member's worktree is refused.
-pub(crate) const SHELLS_ALONE: &str = "only ottospace says what git and the disk say";
+pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what git and the disk say";
 
 /// Why a line that tags more is not sent.
 pub(crate) const TOO_MANY: &str = "at most 4 agents in a call";
@@ -236,6 +236,11 @@ impl Model {
         for task in std::mem::take(&mut self.finish.leaving) {
             if self.agent_runs(&Subject::Task(task)) {
                 self.finish.leaving.push(task);
+                continue;
+            }
+            // Done taken back meanwhile: it stays. Cleaned is done with too.
+            let host = self.tasks.get(self.tasks.host(task));
+            if !host.is_some_and(|host| matches!(host.state, State::Done | State::Cleaned)) {
                 continue;
             }
             let Some(why) = self.remove_worktree(task, effects) else { continue };

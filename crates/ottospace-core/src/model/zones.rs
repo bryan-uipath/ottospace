@@ -11,12 +11,13 @@ use crate::model::PaneId;
 
 /// The left rail's sections, top to bottom, as the shell draws them; the tools (`Section::tool`)
 /// last, in its foot. Calendar only while a feed is set: `Model::sections`.
-pub const SECTIONS: [Section; 12] = [
+pub const SECTIONS: [Section; 13] = [
     Section::Repos,
     Section::Projects,
     Section::Tasks,
     Section::Agents,
     Section::Routines,
+    Section::Factories,
     Section::Apps,
     Section::Skills,
     Section::Calendar,
@@ -302,6 +303,7 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::Feature;
     use crate::model::{Axis, Kind, Mode, Origin};
 
     fn user(m: &mut Model, dir: Dir) -> Target {
@@ -412,11 +414,21 @@ mod tests {
         let mut m = Model::default();
         m.skills.on = true;
         m.calendar.on = true;
-        // Without Machines: four tools.
-        m.features = m.features.with(crate::features::Feature::Workers, false);
+        // Without Machines, and with no code view in place of Changes: four tools.
+        m.features = m.features.with(Feature::Workers, false).with(Feature::SideRail, false);
         m.update(Action::Split { axis: Axis::Right, kind: Kind::Terminal });
         m.update(Action::RailRoom { cells });
         m
+    }
+
+    #[test]
+    fn changes_is_on_the_rail_only_without_the_code_view() {
+        let mut m = rail_of(0);
+        assert!(m.sections().contains(&Section::Changes));
+        m.features = m.features.with(Feature::SideRail, true);
+        assert!(!m.sections().contains(&Section::Changes));
+        m.update(Action::ToggleSection { section: Section::Changes });
+        assert_ne!(m.sidebar(), Some(Section::Changes), "nor opened by a request");
     }
 
     #[test]

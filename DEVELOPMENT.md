@@ -17,10 +17,10 @@ Requirements:
 Build and run:
 
 ```sh
-git clone https://github.com/bryan-uipath/ottospace
-cd ottospace
+git clone https://github.com/bryan-uipath/taloplex
+cd taloplex
 brew install cmake ninja
-scripts/web-bundle   # first run downloads CEF 158 (~135 MB)
+scripts/web-bundle   # first run downloads CEF 158 (~135 MB) and bun (~40 MB)
 open target/web/ottospace.app
 ```
 
@@ -43,7 +43,7 @@ and uses the permissions of the terminal you run it from.
 
 ```sh
 brew install cmake ninja
-scripts/web-bundle      # first run downloads CEF 158 (~135 MB) into ~/.cache/ottospace/cef-158
+scripts/web-bundle      # first run downloads CEF 158 (~135 MB) into ~/.cache/ottospace/cef-158, and bun (~40 MB) beside it
 open target/web/ottospace.app
 ```
 
@@ -61,9 +61,14 @@ Apple silicon's); one whose `include/cef_version.h` names no or another version 
 installed ottospace first, or give this one its own `OTTOSPACE_SOCKET`.
 
 Chromium (CEF) draws web panes. Its framework
-and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~500 MB); a bare binary
+and five helper apps sit inside the bundle (`target/web/ottospace.app`, ~750 MB); a bare binary
 cannot load them, so `cargo run` has no browser. Chromium starts with the app,
 its profile in `~/.ottospace/web`. Its helpers run in Chromium's sandbox.
+
+bun, which runs the user's `config.ts`, is `Contents/Helpers/bun` (~90 MB): one version, its SHA-256 in
+`scripts/web-bundle`, signed again as the rest of the app. Dependabot does not see it: watch its security advisories;
+what a move changes is said there. A bare binary runs the bun you have installed.
+
 `build-web.yml` builds it in release (`scripts/package.sh`) on main and on a pull request
 with `pr-build-web`: the run's artifact `ottospace-aarch64-apple-darwin-web`, kept 5 days. A build
 of main is also added to the `main-latest` prerelease (`BUILD-web`, `SHA256SUMS-web`).
@@ -341,7 +346,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
 - `.github/workflows/pr-title.yml`, on every pull request, docs-only ones too: fails a title that
   is not `type(area): summary` (`feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `ci`, `build`,
   `chore`; see `AGENTS.md`). Not a required check.
-- `.github/workflows/duped.yml`, on pull requests (not docs-only ones) and `merge_group`, on Linux:
+- `.github/workflows/duped.yml`, on every pull request and `merge_group`, on Linux:
   `duped check --base origin/<base>` (a merge group: its `base_sha`) fails when the change adds a helper identical to one
   already there, or an identical file of 10 lines or more. A deliberate copy is acknowledged in
   `duped.json`, with a `reason` saying why the two stay separate. The
@@ -355,7 +360,7 @@ jq -c 'select(.ev == "typing_frames" or .ev == "workspace_frames")' "${OTTOSPACE
   in the job summary, the JSON as an artifact (see "Benchmarks"). Nightly and by hand on `main`:
   this tree alone, the JSON kept 90 days for trends.
 - `.github/workflows/deps.yml`, on pull requests that change `Cargo.lock`, a `Cargo.toml`,
-  `deny.toml` or the workflow, and weekly on `main`, on Linux: `cargo audit` and `cargo deny --locked check`
+  `deny.toml`, `.cargo/audit.toml` or the workflow, and weekly on `main`, on Linux: `cargo audit` and `cargo deny --locked check`
   (`deny.toml`: advisories, licences, bans, sources, for the macOS graph). Both run locally as
   they are.
 - Dependencies: `.cargo/config.toml` resolves only versions published at least 7 days ago (Cargo
@@ -374,7 +379,7 @@ What each job runs, and what is not in CI: [AGENTS.md](AGENTS.md).
 
 A remote worker (`docs/ai/remote-workers/plan.md`) on a Windows PC, without Rust:
 
-1. Download [`ottospace-worker-windows-x86_64.zip`](https://github.com/bryan-uipath/ottospace/releases/download/worker-windows-latest/ottospace-worker-windows-x86_64.zip)
+1. Download [`ottospace-worker-windows-x86_64.zip`](https://github.com/bryan-uipath/taloplex/releases/download/worker-windows-latest/ottospace-worker-windows-x86_64.zip)
    (main's latest build; `SHA256SUMS-worker-windows` beside it) and unzip it to a folder of its own,
    e.g. `%LOCALAPPDATA%\Programs\ottospace-worker`. Keep the two `.exe` files together.
 2. Run `ottospace-worker-window.exe`. It is unsigned: SmartScreen asks first (More info, Run
@@ -434,7 +439,7 @@ osi 8 and older update from them. Never delete them.
 
 ## The site
 
-`site/` is the static site at <https://bryan-uipath.github.io/ottospace/>: `index.html` (the
+`site/` is the static site at <https://bryan-uipath.github.io/taloplex/>: `index.html` (the
 landing page), `docs.html` (quickstart and reference) and `shots/` (README's pictures of the
 site's demos, taken by `node site-src/check/readme.mjs`). The home page is built, its outputs committed: change `site-src/`, run
 `site-src/build.sh`, then its checks ([site-src/NOTES.md](site-src/NOTES.md)). README is the same page in Markdown, section by section:

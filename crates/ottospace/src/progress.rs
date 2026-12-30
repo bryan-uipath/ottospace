@@ -143,6 +143,7 @@ impl Render for CardView {
             .child(fact("Agent time", card.agent_time.clone()))
             .child(fact("Workspace", card.workspace.clone()))
             .when(!card.prs.is_empty(), |d| d.child(fact("PRs", card.prs.join(", "))))
+            .children(card.machine.clone().map(|name| fact("Runs on", name)))
             .when(!card.tokens.is_empty(), |d| {
                 let head = muted()
                     .flex()

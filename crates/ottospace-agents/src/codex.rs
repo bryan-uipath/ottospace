@@ -14,6 +14,7 @@ use ottospace_core::ask::{self, Choice, Chosen, Question};
 use ottospace_core::limits::Window;
 use ottospace_core::runner::RunnerId;
 use ottospace_core::transcript::{Outcome, Text};
+use ottospace_core::workers::Access;
 use ottospace_sessions::station;
 use serde_json::{Value, json};
 
@@ -41,8 +42,8 @@ pub(crate) fn models_ask() -> crate::ModelsAsk {
 }
 
 /// `initialize`'s params: who asks.
-fn client_info() -> Value {
-    json!({"clientInfo": {"name": "ottospace", "title": "ottospace", "version": env!("CARGO_PKG_VERSION")}})
+pub(crate) fn client_info() -> Value {
+    json!({"clientInfo": {"name": "ottospace", "title": "Taloplex", "version": env!("CARGO_PKG_VERSION")}})
 }
 
 /// The models' `model/list` request id.
@@ -146,6 +147,8 @@ const MAX_FILES: usize = 256;
 pub struct Codex {
     /// `thread/start` or `thread/resume`, sent once `initialize` is answered.
     thread_request: (&'static str, Value),
+    /// What its thread must say it opened as (`pinned`), or no turn starts.
+    pins: Option<Pins>,
     next: i64,
     asked: BTreeMap<i64, Asked>,
     /// The thread's id, as the server wrote it. Our requests name it.
@@ -177,7 +180,97 @@ pub struct Codex {
     limits_early: bool,
 }
 
+/// Marks a patch's path outside the working directory (`Codex::file_payload`).
+pub const ELSEWHERE: &str = " [outside the working directory]";
+
+/// `Codex::pinned`: its thread's approval policy and sandbox, and that sandbox's name in the answer.
+#[derive(Clone, Copy)]
+struct Pins {
+    approval: &'static str,
+    sandbox: &'static str,
+    opened: &'static str,
+}
+
+impl Pins {
+    /// Ask: every command, a read too, but a patch inside the folder's sandbox is asked as well. Auto: its
+    /// sandbox writes in the folder alone, with no network, and what needs more is asked.
+    fn new(access: Access, write: bool) -> Self {
+        let (sandbox, opened) = match (access, write) {
+            (Access::Full, _) => ("danger-full-access", "dangerFullAccess"),
+            (_, true) => ("workspace-write", "workspaceWrite"),
+            (_, false) => ("read-only", "readOnly"),
+        };
+        let approval = match access {
+            Access::Ask => "untrusted",
+            Access::Auto => "on-request",
+            Access::Full => "never",
+        };
+        Self { approval, sandbox, opened }
+    }
+
+    /// `thread/start`'s and `thread/resume`'s own fields. The folder named untrusted: its `.codex` config, rules,
+    /// hooks and MCP servers stay off, and `workspace-write` does not mark it trusted.
+    fn params(self, cwd: &str) -> Value {
+        json!({
+            "approvalPolicy": self.approval,
+            // A reviewer that is a model could allow what the policy asks about.
+            "approvalsReviewer": "user",
+            "sandbox": self.sandbox,
+            "config": {
+                "projects": { cwd: { "trust_level": "untrusted" } },
+                "sandbox_workspace_write": {
+                    "writable_roots": [],
+                    "network_access": false,
+                    "exclude_slash_tmp": true,
+                    "exclude_tmpdir_env_var": true,
+                },
+                "web_search": "disabled",
+                "features": {
+                    "apps": false, "plugins": false, "hooks": false, "multi_agent": false, "goals": false,
+                },
+            },
+        })
+    }
+
+    /// The thread is opened as asked: a later Codex that reads a field otherwise runs nothing.
+    fn hold(self, result: &Value, cwd: &str) -> bool {
+        let sandbox = &result["sandbox"];
+        let inside = self.opened != "workspaceWrite"
+            || (sandbox["writableRoots"].as_array().is_some_and(Vec::is_empty)
+                && sandbox["excludeTmpdirEnvVar"] == true
+                && sandbox["excludeSlashTmp"] == true
+                && result["runtimeWorkspaceRoots"] == json!([cwd]));
+        let shut = self.opened == "dangerFullAccess" || sandbox["networkAccess"] == false;
+        result["cwd"] == cwd
+            && result["approvalPolicy"] == self.approval
+            && result["approvalsReviewer"] == "user"
+            && sandbox["type"] == self.opened
+            && inside
+            && shut
+    }
+}
+
+/// The Codex that answered `initialize` (`ottospace/0.179.0-alpha.3 (…)`) is no older than the one whose
+/// `untrusted` was seen to ask of each command, a read too: an older one ran those it trusted.
+fn probed(agent: &Value) -> bool {
+    let version = agent.as_str().and_then(|agent| agent.split_once('/')).map_or("", |(_, version)| version);
+    let mut parts = version.split('.').map(|part| part.parse::<u32>().ok());
+    let (major, minor) = (parts.next().flatten(), parts.next().flatten());
+    major.zip(minor) >= Some((0, 179))
+}
+
 impl Codex {
+    /// `new`, held to `access` whatever the folder's or its own config says: a remote worker's
+    /// (`RunnerSpec::confined`). `write`: it may write in its folder.
+    pub fn pinned(cwd: &Path, model: Option<&str>, start: &Start, access: Access, write: bool) -> Option<Self> {
+        let mut codex = Self::new(cwd, model, start)?;
+        let pins = Pins::new(access, write);
+        let more = pins.params(&codex.cwd);
+        codex.thread_request.1.as_object_mut()?.extend(more.as_object()?.clone());
+        codex.pins = Some(pins);
+        Some(codex)
+    }
+
     /// `None`: `cwd` is not a plain absolute path, the model not a name, or a resumed id not a UUID.
     pub fn new(cwd: &Path, model: Option<&str>, start: &Start) -> Option<Self> {
         // Windows: `C:\work` or `\\server\share`; never `\work` or `C:work`, which hang on the current drive.
@@ -195,6 +288,7 @@ impl Codex {
         let (thread, turn) = (None, None);
         Some(Self {
             thread_request,
+            pins: None,
             next: 0,
             asked: BTreeMap::new(),
             thread,
@@ -270,10 +364,16 @@ impl Codex {
         }
         let result = &message["result"];
         match asked {
+            Some(Asked::Initialize) if self.pins.is_some() && !probed(&result["userAgent"]) => {
+                self.unheld("codex_too_old", out)
+            }
             Some(Asked::Initialize) => {
                 out.replies.push(json!({"method": "initialized"}).to_string());
                 let (method, params) = self.thread_request.clone();
                 out.replies.push(self.request(method, params, Asked::Thread));
+            }
+            Some(Asked::Thread) if self.pins.is_some_and(|pins| !pins.hold(result, &self.cwd)) => {
+                self.unheld("not_confined", out)
             }
             Some(Asked::Thread) => {
                 let thread = &result["thread"]["id"];
@@ -297,6 +397,14 @@ impl Codex {
             }
             Some(Asked::Limits | Asked::Other) | None => {}
         }
+    }
+
+    /// Its thread cannot be held as asked: it runs nothing.
+    fn unheld(&mut self, kind: &str, out: &mut Output) {
+        self.startup_failed = true;
+        self.queued.clear();
+        out.events.push(Event::Error { kind: kind.into(), retrying: false });
+        out.events.push(Event::TurnFinished { outcome: Outcome::Failed { kind: kind.into() } });
     }
 
     /// Steers the messages that waited for this turn's id into it.
@@ -401,8 +509,10 @@ impl Codex {
                     emit.push(Event::PermissionClosed { ticket: Ticket::new(id, TicketKind::Closed) });
                 }
             }
-            // Ours, already read, or another thread's.
+            // Ours, already read, or another thread's. `terminalInteraction`: a running command's
+            // input, too long a name for `QUIET`.
             "thread/started"
+            | "item/commandExecution/terminalInteraction"
             | "turn/started"
             | "turn/completed"
             | "item/agentMessage/delta"
@@ -496,7 +606,7 @@ impl Codex {
     fn file_payload(&self, payload: &mut Payload, changes: &Value, params: &Value) -> bool {
         let changes = changes.as_array().map(Vec::as_slice).unwrap_or_default();
         let flagged = |path: &str| {
-            let flag = if inside(&self.cwd, path) { "" } else { " [outside the working directory]" };
+            let flag = if inside(&self.cwd, path) { "" } else { ELSEWHERE };
             format!("{path}{flag}")
         };
         for change in changes {
@@ -514,8 +624,11 @@ impl Codex {
         if let Some(root) = params["grantRoot"].as_str() {
             payload.field("grant root", &format!("{root} (any write under it, for the rest of the session)"));
         }
-        let known = other_fields(payload, params, &["grantRoot"], FILE_FIELDS);
+        let mut known = other_fields(payload, params, &["grantRoot"], FILE_FIELDS);
         for change in changes {
+            // A name that reads as two, or as flagged, is not provably the file shown.
+            let mut named = [&change["path"], &change["kind"]["move_path"]].into_iter().filter_map(Value::as_str);
+            known &= !named.any(|path| path.contains("->") || path.ends_with(ELSEWHERE));
             // Past the cap the request is denied anyway: stop building.
             if payload.len() > crate::MAX_APPROVABLE {
                 break;
@@ -598,7 +711,7 @@ impl Codex {
 }
 
 /// A tool item's tool, station, label and detail. `None` for items that are not calls.
-fn describe(item: &Value) -> Option<(String, Station, String, Untrusted)> {
+pub(crate) fn describe(item: &Value) -> Option<(String, Station, String, Untrusted)> {
     let text = |key: &str| item[key].as_str().unwrap_or("");
     let detail = |text: &str| Untrusted::new(text, MAX_DETAIL);
     Some(match item["type"].as_str()? {
@@ -740,7 +853,7 @@ impl std::fmt::Debug for Codex {
 }
 
 /// The requests the server sends and waits on, from the schema's `ServerRequest`.
-const SERVER_REQUESTS: &[&str] = &[
+pub(crate) const SERVER_REQUESTS: &[&str] = &[
     "item/commandExecution/requestApproval",
     "item/fileChange/requestApproval",
     "item/tool/requestUserInput",
@@ -897,6 +1010,59 @@ mod tests {
 
     fn codex() -> Codex {
         Codex::new(Path::new(WORK), Some("gpt-6-astra"), &Start::New { id: String::new() }).unwrap()
+    }
+
+    /// Whatever a level asks for is sent, and a thread opened as anything else runs no turn.
+    #[test]
+    fn a_pinned_thread_that_opened_otherwise_runs_nothing() {
+        let dirs = json!({"type": "workspaceWrite", "writableRoots": [], "networkAccess": false,
+            "excludeTmpdirEnvVar": true, "excludeSlashTmp": true});
+        let read = json!({"type": "readOnly", "networkAccess": false});
+        let full = json!({"type": "dangerFullAccess"});
+        for (access, write, approval, asked, opened) in [
+            (Access::Ask, true, "untrusted", "workspace-write", &dirs),
+            (Access::Ask, false, "untrusted", "read-only", &read),
+            (Access::Auto, true, "on-request", "workspace-write", &dirs),
+            (Access::Full, true, "never", "danger-full-access", &full),
+        ] {
+            let ran = |result: Value| {
+                let start = Start::New { id: String::new() };
+                let mut codex = Codex::pinned(Path::new(WORK), None, &start, access, write).unwrap();
+                codex.opening();
+                codex.write(Input::Send { text: "hi".into(), images: vec![] }).unwrap();
+                let ready = codex.read(r#"{"id":0,"result":{"userAgent":"ottospace/0.179.0-alpha.3 (Mac OS)"}}"#);
+                let thread = sent(&ready.replies[1])["params"].clone();
+                assert_eq!((&thread["approvalPolicy"], &thread["sandbox"]), (&json!(approval), &json!(asked)));
+                assert_eq!(thread["config"]["projects"][WORK]["trust_level"], "untrusted");
+                let out = codex.read(&json!({"id": 1, "result": result}).to_string());
+                let failed = out.events.iter().any(|e| matches!(e, Event::TurnFinished { .. }));
+                assert_ne!(failed, !out.replies.is_empty(), "a turn, or its failure");
+                !failed
+            };
+            let good = json!({"thread": {"id": UUID}, "approvalPolicy": approval, "approvalsReviewer": "user",
+                "sandbox": opened, "cwd": WORK, "runtimeWorkspaceRoots": [WORK]});
+            assert!(ran(good.clone()), "{access:?}");
+            let but = |key: &str, value: Value| {
+                let mut other = good.clone();
+                other[key] = value;
+                other
+            };
+            assert!(!ran(but("approvalPolicy", "on-failure".into())));
+            assert!(!ran(but("approvalsReviewer", "auto_review".into())));
+            assert!(!ran(but("sandbox", json!({"type": "externalSandbox"}))));
+            assert!(!ran(but("cwd", "/".into())));
+            assert_eq!(ran(but("runtimeWorkspaceRoots", json!([WORK, "/"]))), asked != "workspace-write");
+            let mut wider = good.clone();
+            wider["sandbox"]["writableRoots"] = json!(["/"]);
+            assert_eq!(ran(wider), asked != "workspace-write");
+        }
+        for (agent, held) in [("x/0.179.0", true), ("x/1.0.0", true), ("x/0.166.0 (a)", false), ("x", false)] {
+            let start = Start::New { id: String::new() };
+            let mut codex = Codex::pinned(Path::new(WORK), None, &start, Access::Ask, true).unwrap();
+            codex.opening();
+            let out = codex.read(&json!({"id": 0, "result": {"userAgent": agent}}).to_string());
+            assert_eq!(!out.replies.is_empty(), held, "{agent}");
+        }
     }
 
     fn sent(line: &str) -> Value {

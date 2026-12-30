@@ -148,7 +148,7 @@ impl Workspace {
         if let Some(theirs) = theirs {
             let read = |text: &str| marks::parse(text).ok().filter(|loaded| loaded.skipped.is_empty());
             let Some(theirs) = read(&theirs) else {
-                return self.leave_marks_alone("it was changed while ottospace ran, and does not read".into());
+                return self.leave_marks_alone("it was changed while Taloplex ran, and does not read".into());
             };
             let base = self.kept_marks.on_disk.as_deref().and_then(read).unwrap_or_default();
             let merged = marks::merge(&base.marks, &self.model.marks.list, &theirs.marks);
@@ -327,9 +327,16 @@ impl Workspace {
         {
             cx.stop_propagation();
             use ottospace_core::model::threads::ThreadAct;
-            let next = self.model.audience_next(pane, typed.id, typed.to);
-            let act = if tall { ThreadAct::Tall } else { ThreadAct::To(next) };
+            let next = self.model.seen_next(pane, typed.id, typed.to, typed.pr);
+            let act = if tall { ThreadAct::Tall } else { next };
             self.dispatch(Action::Thread { pane, thread: typed.id, act }, self.input, window, cx);
+            return cx.notify();
+        }
+        // The box's name: ⇥ and ⇧⇥ go to its next picker, as from the line.
+        if key.key == "tab" && matches!(self.model.mark_input, Some(MarkInput::Name { .. })) {
+            cx.stop_propagation();
+            let delta = if key.modifiers.shift { -1 } else { 1 };
+            self.dispatch(Action::ComposePickerStep { delta }, self.input, window, cx);
             return cx.notify();
         }
         // A name is a text field: it edits as the others do, and what types text is left to
@@ -370,6 +377,11 @@ impl Workspace {
         // The key that ended the wait is still down: its repeats are for nothing else. A held ↵
         // after a rename must not run what sits at the shell's prompt, nor a held letter type.
         self.sneak_spent = self.model.mark_input.is_none();
+        // From a moved page's window its address is still to be sent.
+        if self.stage_window(window) {
+            let ws = cx.entity();
+            cx.defer(move |cx| ws.update(cx, |ws, _| ws.sneak_spent = ws.model.mark_input.is_none()));
+        }
     }
 
     /// Carries out `Effect::HostWindow`: hosts the app's window, or starts the app first.

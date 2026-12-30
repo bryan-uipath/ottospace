@@ -47,9 +47,15 @@ pub(super) struct Before {
 }
 
 impl Model {
-    /// The panes drawn: the zen one alone, else every one of the tab on show.
+    /// The panes ottospace's window draws: the zen one alone, none under the code view, else every one of the tab
+    /// on show but the one on the rail's display (`stage`).
     pub fn drawn_panes(&self) -> Vec<PaneId> {
-        self.zen.as_ref().map_or_else(|| self.shown_panes(), |zen| vec![zen.pane])
+        if self.code_here() {
+            return Vec::new();
+        }
+        let mut drawn = self.zen.as_ref().map_or_else(|| self.shown_panes(), |zen| vec![zen.pane]);
+        drawn.retain(|pane| Some(*pane) != self.stage());
+        drawn
     }
 
     /// ⌘⇧↵: the focused pane alone, or every pane back.
@@ -98,12 +104,18 @@ impl Model {
             self.reveal(zen, effects);
             if self.shown_panes().contains(&zen) {
                 self.focused = Some(zen);
+                // Nor does a conversation brought up behind it keep the keyboard.
+                if self.talk.as_ref().is_some_and(|talk| self.talk_pane(&talk.task) != Some(zen)) {
+                    self.talk.iter_mut().for_each(|talk| talk.keys = false);
+                }
                 if before.as_ref().is_some_and(|b| b.live == Some(zen)) {
                     self.live = Some(zen);
                     effects.retain(|effect| *effect != Effect::Parked(zen));
                 }
                 // Back from an empty tab: no arrival left for the next step to take in (seed 577).
                 self.settle_place_box(origin, false, effects);
+                // The other tab's slots offer nothing now it is hidden again (seed 236).
+                self.settle_slots(effects);
             }
         }
         let shown = self.shown_panes();

@@ -5,6 +5,7 @@
 //! a constant; what is said to the machine goes by stdin. Never runs by itself but for the forward of
 //! a machine the user set up, and to ask what is signed in there once its link is up. A test run's programs are named by a full path, never found.
 
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ottospace_core::capture::plain;
+use ottospace_core::clone::{AT, RAN, Remote};
 use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
+use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::{Provider, expand_home};
+use ottospace_core::workers::Access;
 use ottospace_link::Key;
 use ottospace_worker_core::variables;
 
@@ -28,8 +32,12 @@ const UPLOAD: Duration = Duration::from_secs(5 * 60);
 /// How long a provider may take to make a machine, or delete one.
 const MAKE: Duration = Duration::from_secs(40 * 60);
 const DELETE: Duration = Duration::from_secs(10 * 60);
+/// How long an editor may take to open: a provider may prepare the machine for it first.
+const EDITOR: Duration = Duration::from_secs(10 * 60);
 /// A clone: its worker gives up at 30 minutes, and says so.
 const CLONES: Duration = Duration::from_secs(31 * 60);
+/// How often a clone's progress is taken; its worker says it less often, and again while it stays: one missed is made up for.
+const TOLD_EVERY: Duration = Duration::from_millis(200);
 /// A forward down is tried again after this, doubling to `RETRY_MOST`; one that held `HELD`, from the
 /// start again.
 const RETRY: Duration = Duration::from_secs(2);
@@ -51,18 +59,27 @@ const INSTALL: &str = r#"mkdir -p "$d" && n="$d/new.$$" && cat > "$n" && chmod 7
 const JOIN: &str = r#""$b" join"#;
 /// Lingering: it runs at boot, and once no SSH session is open.
 const START: &str = r#"loginctl enable-linger 2>/dev/null; "$b" start-at-login on >/dev/null && systemctl --user daemon-reload && systemctl --user restart ottospace-worker"#;
-/// Whether a task there finds Claude signed in, `signed-in:yes` or `no`; and its `gh`: `github:in`,
-/// `out` or `none`. That asks GitHub nothing, and never renews a token (cut off, it would be lost): a `gh`
+/// Its `gh`: `github:in`, `out` or `none`. That asks GitHub nothing, and never renews a token (cut off, it would be lost): a `gh`
 /// that does not know `--no-refresh` renews none.
-const SIGNED: &str = r#""$b" signed-in claude; t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
-const SIGN_IN: &str = r#""$b" login claude"#;
+const SIGNED_GITHUB: &str = r#"t() { gh auth token --hostname github.com "$@" >/dev/null 2>&1; }; if ! command -v gh >/dev/null; then echo github:none; elif t --no-refresh || t; then echo github:in; else echo github:out; fi"#;
+/// Whether a task there finds each runner installed signed in (`claude:signed-in:yes` or `no`; `claude:none`: not installed), then its `gh`.
+/// A worker from before a runner says nothing of it.
+fn signed_script() -> String {
+    let programs = RunnerId::ALL.iter().filter(|r| r.spec().confined.is_some()).map(|r| r.spec().terminal.program);
+    let ask =
+        |p| format!(r#"if command -v {p} >/dev/null; then echo "{p}:$("$b" signed-in {p})"; else echo {p}:none; fi; "#);
+    programs.map(ask).chain([SIGNED_GITHUB.to_string()]).collect()
+}
 /// By a code typed on GitHub's page, no key pressed here: it says the code and waits. `git` there then
 /// uses it too, or its terminal stays to say why not.
 const SIGN_IN_GITHUB: &str = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web && { gh auth setup-git --hostname github.com || { echo; echo 'Signed in, but git there cannot use it. Press return to close.'; read -r _; }; }";
 const CLONE: &str = r#""$b" clone"#;
 /// What agents there may do: its own worker changes its policy, as its user, whom SSH proved.
-const FULL: &str = r#""$b" access full"#;
-const ASK: &str = r#""$b" access ask"#;
+/// Claude is not named: a worker from before levels takes `full` and `ask` alone, and means it.
+fn access_script(runner: RunnerId, access: Access) -> String {
+    let named = if runner == RunnerId::Claude { String::new() } else { format!(" {}", runner.name()) };
+    format!(r#""$b" access {}{named}"#, access.id())
+}
 /// What every task there gets in its environment: `.env` text on stdin, never in an argument. Each answers
 /// with the names, a line each: `variable:NAME`.
 const VARS: &str = r#""$b" variables"#;
@@ -73,8 +90,10 @@ pub(crate) enum News {
     /// A machine made, or deleted.
     Done(Ask, Result<(), String>),
     Cloned(HostId, Result<(), String>),
-    /// Whether Claude, then its `gh`, are signed in there, if it said.
-    Signed(HostId, u64, Option<bool>, Option<Gh>),
+    /// A line its worker printed as it clones that repository.
+    CloneSaid(HostId, Remote, String),
+    /// Whether each runner, then its `gh`, are signed in there, if it said.
+    Signed(HostId, u64, BTreeMap<RunnerId, Option<bool>>, Option<Gh>),
     /// The names of a machine's variables now, for that ask.
     Vars(u64, Result<Vec<String>, String>),
     /// Of a set-up, and the SSH command it runs by: changed since, it is another machine's.
@@ -156,31 +175,48 @@ impl Machines {
         });
     }
 
-    /// The provider's `create`, or its `delete` of one, to its end.
+    /// The provider's `create`, or its `delete` or `editor` of one, to its end.
     pub(crate) fn act(&self, ask: Ask, provider: Box<Provider>) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let (argv, within) = match &ask {
                 Ask::Create(_) => (provider.create.clone(), MAKE),
                 Ask::Delete(host) => (provider.delete_argv(&host.id), DELETE),
-                Ask::Connect(_) | Ask::Access(..) | Ask::Remove(_) => return,
+                Ask::Editor(host) => (provider.editor_argv(&host.id), EDITOR),
+                Ask::Connect(_) | Ask::Levels(..) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
             };
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
+            let done = done.map(|mut run| {
+                // The editor may keep what it is started with: its own terminals would lose their colours.
+                if matches!(ask, Ask::Editor(_)) {
+                    run.env_remove("NO_COLOR");
+                }
+                run
+            });
             let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
             let _ = tx.send(News::Done(ask, done));
             ottospace_mac::wake::post();
         });
     }
 
-    /// `repo` (`owner/name`) cloned on `host` by its worker, which then shares it.
-    pub(crate) fn clone_on(&self, host: HostId, repo: String, provider: Provider) {
+    /// `repo` cloned on `host` by its worker, which then shares it.
+    pub(crate) fn clone_on(&self, host: HostId, repo: Remote, provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let ask = format!("{}\n", serde_json::json!({ "repo": repo }));
+            let ask = format!("{}\n", serde_json::json!({ "repo": repo.slug(), "progress": true }));
+            let (says, at) = (tx.clone(), host.clone());
+            let mut wanted = told();
+            let heard = move |line: &str| {
+                if !wanted(line, Instant::now()) {
+                    return;
+                }
+                let _ = says.send(News::CloneSaid(at.clone(), repo.clone(), line.to_string()));
+                ottospace_mac::wake::post();
+            };
             // Held open: its end, this app's too, ends the clone there. A dead link is noticed.
             let alive = ["-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
             let done = ssh(&provider, &host, &alive, CLONE);
-            let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, true));
+            let done = done.and_then(|clone| run_with(clone, ask.as_bytes(), CLONES, MOST, Some(Box::new(heard))));
             let _ = tx.send(News::Cloned(host, done.map(drop).map_err(worker_said)));
             ottospace_mac::wake::post();
         });
@@ -209,36 +245,38 @@ impl Machines {
         });
     }
 
-    /// `host`'s worker told whether agents there may do anything.
-    pub(crate) fn access(&self, host: HostId, full: bool, provider: Provider) {
+    /// `host`'s worker told what `runner` may do there unasked.
+    pub(crate) fn access(&self, (host, runner, access): (HostId, RunnerId, Access), provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let done = unattended(&provider, &host, &[], if full { FULL } else { ASK });
+            let done = unattended(&provider, &host, &[], &access_script(runner, access));
             let done = done.and_then(|run_it| run(run_it, &[], TIMEOUT)).map(drop).map_err(worker_said);
-            let _ = tx.send(News::Done(Ask::Access(host, full), done));
+            let _ = tx.send(News::Done(Ask::Access(host, runner, access), done));
             ottospace_mac::wake::post();
         });
     }
 
-    /// Asks a machine set up whether Claude and its `gh` are signed in there.
+    /// Asks a machine set up whether its runners and its `gh` are signed in there.
     pub(crate) fn signed(&self, host: HostId, ask: u64, provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let said = unattended(&provider, &host, &[], SIGNED).and_then(|asked| run(asked, &[], TIMEOUT));
+            let said = unattended(&provider, &host, &[], &signed_script()).and_then(|asked| run(asked, &[], TIMEOUT));
             let said = said.unwrap_or_default();
-            let answer = |mark| said.lines().find_map(|l| l.trim().strip_prefix(mark));
-            let claude = match answer("signed-in:") {
-                Some("yes") => Some(true),
-                Some("no") => Some(false),
+            let answer = |mark: &str| said.lines().find_map(|l| l.trim().strip_prefix(mark));
+            let runner = |r: RunnerId| match answer(&format!("{}:", r.spec().terminal.program))? {
+                "signed-in:yes" => Some((r, Some(true))),
+                "signed-in:no" => Some((r, Some(false))),
+                "none" => Some((r, None)),
                 _ => None,
             };
+            let runners = RunnerId::ALL.into_iter().filter_map(runner).collect();
             let github = match answer("github:") {
                 Some("in") => Some(Gh::In),
                 Some("out") => Some(Gh::Out),
                 Some("none") => Some(Gh::Absent),
                 _ => None,
             };
-            let _ = tx.send(News::Signed(host, ask, claude, github));
+            let _ = tx.send(News::Signed(host, ask, runners, github));
             ottospace_mac::wake::post();
         });
     }
@@ -339,10 +377,21 @@ fn unattended(provider: &Provider, host: &HostId, options: &[&str], script: &str
 /// The argv of a terminal at the sign-in on `host`: its program's folder, its full path, its words.
 pub(crate) fn sign_in(provider: &Provider, host: &HostId, login: Login) -> Result<Vec<String>, String> {
     let script = match login {
-        Login::Claude => SIGN_IN,
-        Login::GitHub => SIGN_IN_GITHUB,
+        Login::Runner(runner) => format!(r#""$b" login {}"#, runner.spec().terminal.program),
+        Login::GitHub => SIGN_IN_GITHUB.to_string(),
     };
-    let mut argv = provider.ssh_argv(&host.id, &["-t"], &format!("{THERE}{script}"));
+    terminal(provider, host, &script)
+}
+
+/// The argv of a terminal at a login shell on `host`, as `sign_in`'s.
+pub(crate) fn shell(provider: &Provider, host: &HostId) -> Result<Vec<String>, String> {
+    terminal(provider, host, r#"exec "${SHELL:-/bin/sh}" -l"#)
+}
+
+fn terminal(provider: &Provider, host: &HostId, script: &str) -> Result<Vec<String>, String> {
+    // A dead link is noticed, and said: never a terminal that only hangs.
+    let options = ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+    let mut argv = provider.ssh_argv(&host.id, &options, &format!("{THERE}{script}"));
     let name = argv.first_mut().ok_or("no command")?;
     let program = find(name).ok_or_else(|| format!("{} was not found on this Mac", plain(name, 80)))?;
     *name = program.to_string_lossy().into_owned();
@@ -364,7 +413,7 @@ fn worker() -> Result<PathBuf, String> {
         let web = up(5).map(|target| target.join("x86_64-unknown-linux-musl/release/ottospace-worker"));
         app.into_iter().chain(dev).chain(web).find(|p| p.is_file())
     };
-    found.ok_or_else(|| "this build of ottospace carries no Linux worker: install the app (osi install)".into())
+    found.ok_or_else(|| "this build of Taloplex carries no Linux worker: install the app (osi install)".into())
 }
 
 /// Checked, installed if it has another build's, paired, started.
@@ -400,7 +449,7 @@ fn set_up(setup: Setup, at: impl Fn(Stage)) -> Result<Joined, String> {
     // Its last line: a login shell may have said something first.
     let said: Said = (said.lines().next_back())
         .and_then(|line| serde_json::from_str(line).ok())
-        .ok_or("its worker said something this ottospace does not read")?;
+        .ok_or("its worker said something this Taloplex does not read")?;
     at(Stage::Starting);
     there(START, &[], TIMEOUT)?;
     let (os, arch) = (plain(&said.os, 16), plain(&said.arch, 16));
@@ -444,11 +493,37 @@ fn run(command: Command, input: &[u8], within: Duration) -> Result<String, Strin
 }
 
 fn run_most(command: Command, input: &[u8], within: Duration, most: u64) -> Result<String, String> {
-    run_with(command, input, within, most, false)
+    run_with(command, input, within, most, None)
 }
 
-/// `hold`: its stdin stays open until it ends.
-fn run_with(command: Command, input: &[u8], within: Duration, most: u64, hold: bool) -> Result<String, String> {
+/// Which of a clone's lines are passed on: its command once, git's line each `TOLD_EVERY` at most. A machine
+/// that prints without end fills no queue.
+fn told() -> impl FnMut(&str, Instant) -> bool {
+    let (mut ran, mut last) = (false, None::<Instant>);
+    move |line, now| {
+        if line.starts_with(RAN) {
+            return !std::mem::replace(&mut ran, true);
+        }
+        let due = line.starts_with(AT) && last.is_none_or(|at| now.duration_since(at) >= TOLD_EVERY);
+        if due {
+            last = Some(now);
+        }
+        due
+    }
+}
+
+/// Given each line a command prints, as it does.
+type Heard = Box<dyn FnMut(&str) + Send>;
+
+/// `heard`: its lines go there, none is returned or counted, and its stdin stays open until it ends.
+fn run_with(
+    command: Command,
+    input: &[u8],
+    within: Duration,
+    most: u64,
+    heard: Option<Heard>,
+) -> Result<String, String> {
+    let hold = heard.is_some();
     let mut child = Group::spawn(command)?;
     let (ended, held) = channel::<()>();
     if let Some(mut stdin) = child.0.stdin.take() {
@@ -469,7 +544,18 @@ fn run_with(command: Command, input: &[u8], within: Duration, most: u64, hold: b
         });
         rx
     };
-    let out = read(child.0.stdout.take().map(|p| Box::new(p) as _));
+    let out = match heard {
+        None => read(child.0.stdout.take().map(|p| Box::new(p) as _)),
+        Some(heard) => {
+            let (tx, rx) = mpsc::channel();
+            let out = child.0.stdout.take();
+            std::thread::spawn(move || {
+                let _ = out.map(|out| lines(out, heard));
+                let _ = tx.send(String::new());
+            });
+            rx
+        }
+    };
     let err = read(child.0.stderr.take().map(|p| Box::new(p) as _));
     let deadline = Instant::now() + within;
     let status = loop {
@@ -663,6 +749,27 @@ mod tests {
         assert!(long(MOST).is_err_and(|e| e.contains("more than 64 KB")));
         assert_eq!(long(LIST_MOST).map(|out| out.len()), Ok(100_000));
         assert!(run(sh("sleep 30"), b"", Duration::from_millis(100)).is_err_and(|e| e.contains("no answer")));
+    }
+
+    #[test]
+    fn a_commands_lines_are_heard_as_it_runs_its_stdin_open() {
+        let mut c = Command::new("/bin/sh");
+        // Ends only once its first line was heard: its stdin's end would end `read` with no word.
+        c.args(["-c", "read -r a; echo \"at: $a\"; read -r b && exit 1; echo end"]);
+        let (tx, rx) = channel();
+        let heard: Heard = Box::new(move |line| drop(tx.send(line.to_string())));
+        let ran = std::thread::spawn(move || run_with(c, b"x\n", Duration::from_secs(1), MOST, Some(heard)));
+        assert_eq!(rx.recv_timeout(TIMEOUT).as_deref(), Ok("at: x"));
+        assert_eq!(ran.join().unwrap(), Err("no answer in 1 seconds".into()), "its stdin was open");
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_machine_that_prints_without_end_is_heard_now_and_then() {
+        let (mut wanted, now) = (told(), Instant::now());
+        assert!(wanted("ran: gh", now) && !wanted("ran: gh", now), "its command once");
+        assert!(wanted("at: 1%", now) && !wanted("at: 2%", now) && !wanted("noise", now + TOLD_EVERY));
+        assert!(wanted("at: 3%", now + TOLD_EVERY));
     }
 
     #[test]

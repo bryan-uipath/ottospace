@@ -1,0 +1,38 @@
+version: 1
+name: app
+repo: /code/app
+
+limits:
+  runs_at_once: 2
+  runs_per_day: 12
+  open_items: 30
+
+stations:
+  e2e:
+    routine: e2e-nightly
+    trust: internal
+    to: backlog
+
+  backlog:
+    queue: priority
+    release: ask
+    to: fix
+
+  fix:
+    agent: fixer
+    worktree: new
+    unasked: true
+    timeout: 90m
+    attempts: 2
+    to: review
+
+  review:
+    agent: reviewer
+    access: read
+    worktree: fix
+    on: { approve: land, changes: fix }
+    rounds: 2
+
+  land:
+    gate: ready-to-land
+    release: ask

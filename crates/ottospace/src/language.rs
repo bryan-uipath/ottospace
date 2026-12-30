@@ -1,0 +1,503 @@
+//! The user's language servers, run as the model wants them (`ottospace_core::model::language`), and
+//! what one says of the word at the caret, or offers to finish it, drawn beside it. Design: `docs/ai/language-support/plan.md`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use gpui::{AnyElement, Context, Corner, Div, MouseDownEvent, Window, anchored, div, point, prelude::*, px};
+use ottospace_core::complete::MAX_ROWS;
+use ottospace_core::model::Origin;
+use ottospace_core::model::completion::{Listed, Offer};
+use ottospace_core::model::language::{Doing, Hover, Place, Revision, Shows, Spot, Step, Use, Want, Wanted};
+use ottospace_core::settings::expand_home;
+use ottospace_core::transcript::clean;
+use ottospace_core::{Action, Effect, PaneId, theme};
+use ottospace_lsp::client::{Completion, Event, address, completions, definition, highlights, hover_text};
+use ottospace_lsp::known::TYPESCRIPT;
+use ottospace_lsp::position::{Encoding, Position, position};
+use ottospace_lsp::server::Server;
+use serde_json::json;
+
+use crate::Workspace;
+use crate::commands::lit_text;
+use crate::conversation::{Links, bare_code};
+use crate::look::rgb;
+use crate::markdown::{self, Block};
+
+/// The hover's widest and tallest, in points.
+const WIDEST: f32 = 560.;
+const TALLEST: f32 = 320.;
+/// The completion list's width, and its rows' height.
+const LIST: f32 = 340.;
+const ROW: f32 = 22.;
+
+struct Running {
+    server: Server,
+    program: String,
+    folders: Vec<PathBuf>,
+    /// What it has open.
+    files: BTreeMap<String, Revision>,
+    /// The questions it is on, the user's and the one of a word's uses: its number for each, the model's, and where.
+    asked: Vec<(u64, u64, Want, Position)>,
+    at: Doing,
+    /// Why it cannot be spoken to, said once it has ended.
+    broken: Option<String>,
+}
+
+/// A question held until its server is ready.
+struct Question {
+    ask: u64,
+    want: Want,
+    repo: String,
+    file: String,
+    byte: usize,
+}
+
+/// A later question takes an earlier one's place: a word's uses only their own, never the user's.
+fn apart(one: Want, other: Want) -> bool {
+    (one == Want::Uses) != (other == Want::Uses)
+}
+
+pub(crate) struct Languages {
+    running: HashMap<String, Running>,
+    held: Vec<Question>,
+    /// The hover's text parsed, by its question.
+    blocks: Option<(u64, Vec<Block>)>,
+    placed: (Sender<Step>, Receiver<Step>),
+}
+
+impl Default for Languages {
+    fn default() -> Self {
+        Self { running: HashMap::new(), held: Vec::new(), blocks: None, placed: mpsc::channel() }
+    }
+}
+
+/// `file`'s checkout, and the repository it is a worktree of, only if that names it back
+/// (`common_dir`): any folder may hold a `.git` file that says so.
+fn place(file: &str) -> Option<Place> {
+    let dir = Path::new(file).parent()?;
+    let (checkout, _) = crate::repos::checkout_of(dir)?;
+    let common = ottospace_sessions::git::common_dir(&checkout).filter(|common| common.ends_with(".git"));
+    let repo = common.as_deref().and_then(Path::parent).unwrap_or(&checkout);
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    Some(Place { repo: text(repo), checkout: text(&checkout) })
+}
+
+/// The place a definition's answer names.
+fn spot(answer: &serde_json::Value, utf16: bool) -> Option<Spot> {
+    let (file, at) = definition(answer)?;
+    // As a viewer's: one through a link is of the same file.
+    let file = file.canonicalize().unwrap_or(file);
+    Some(spot_of(file.to_str()?, at, utf16))
+}
+
+fn spot_of(file: &str, at: Position, utf16: bool) -> Spot {
+    let [line, column] = [at.line, at.character].map(|n| u32::try_from(n).unwrap_or(u32::MAX));
+    Spot { file: file.to_string(), line, column, utf16 }
+}
+
+/// What a completion's answer offers in `file`, asked at `asked`.
+fn offers(answer: &serde_json::Value, file: &str, asked: Position, utf16: bool) -> Vec<Offer> {
+    let offer = |c: Completion| Offer {
+        from: c.over.map(|[from, _]| spot_of(file, from, utf16)),
+        past: (c.over.filter(|[_, to]| to.line == asked.line))
+            .and_then(|[_, to]| u32::try_from(to.character.saturating_sub(asked.character)).ok())
+            .unwrap_or(0),
+        label: c.label,
+        kind: c.kind,
+        detail: c.detail,
+        filter: c.filter,
+        text: c.text,
+    };
+    completions(answer).into_iter().map(offer).collect()
+}
+
+impl Running {
+    fn start(wanted: &Wanted) -> Result<Self, String> {
+        let folders: Vec<PathBuf> = wanted.folders.iter().map(PathBuf::from).collect();
+        let program = expand_home(&wanted.program, &crate::config::user_home());
+        // One by its name alone, or relative, could be the checkout's own.
+        if !Path::new(&program).is_absolute() {
+            return Err(format!("{program} is no full path: name one in editor.language_servers"));
+        }
+        let mut command = Command::new(&program);
+        command.args(TYPESCRIPT.args).current_dir(folders.first().map_or(Path::new(&wanted.repo), PathBuf::as_path));
+        let server = Server::start(command, folders.clone(), TYPESCRIPT.options(), ottospace_mac::wake::post)
+            .map_err(|error| format!("{program}: {error}"))?;
+        let (program, files) = (wanted.program.clone(), BTreeMap::new());
+        Ok(Self { server, program, folders, files, asked: Vec::new(), at: Doing::Starting, broken: None })
+    }
+
+    /// The files open, their text and their checkouts, as the model has them.
+    fn follow(&mut self, wanted: &Wanted, model: &ottospace_core::Model) {
+        let gone: Vec<String> = self.files.keys().filter(|file| !wanted.files.contains_key(*file)).cloned().collect();
+        for file in gone {
+            self.server.close(Path::new(&file));
+            self.files.remove(&file);
+        }
+        // Before its files: one of a folder it does not have is of no project.
+        let folders: Vec<PathBuf> = wanted.folders.iter().map(PathBuf::from).collect();
+        if !folders.is_empty() && folders != self.folders {
+            self.server.set_folders(folders.clone());
+            self.folders = folders;
+        }
+        for (file, revision) in &wanted.files {
+            if self.files.get(file) == Some(revision) {
+                continue;
+            }
+            let Some(text) = model.language_text(file) else { continue };
+            // One open already is edited.
+            let path = Path::new(file);
+            self.server.open(path, TYPESCRIPT.language(path).unwrap_or("typescript"), text);
+            self.files.insert(file.clone(), *revision);
+        }
+    }
+
+    /// Asks `question`; false while it is not ready.
+    fn ask(&mut self, question: &Question, text: &str) -> bool {
+        let Some(encoding) = self.server.encoding() else { return false };
+        let at = position(text, question.byte, encoding);
+        let params = json!({
+            "textDocument": { "uri": address(Path::new(&question.file)) },
+            "position": { "line": at.line, "character": at.character },
+        });
+        let method = match question.want {
+            Want::Hover => "textDocument/hover",
+            Want::Definition => "textDocument/definition",
+            Want::Completion => "textDocument/completion",
+            Want::Uses => "textDocument/documentHighlight",
+        };
+        let Some(id) = self.server.ask(method, params) else { return false };
+        self.asked.retain(|(_, _, want, _)| apart(*want, question.want));
+        self.asked.push((id, question.ask, question.want, at));
+        true
+    }
+}
+
+impl Workspace {
+    pub(crate) fn language_effect(&mut self, effect: &Effect) {
+        match effect {
+            Effect::LanguagePlace { file } => {
+                let (file, tx) = (file.clone(), self.languages.placed.0.clone());
+                std::thread::spawn(move || {
+                    let place = place(&file);
+                    let _ = tx.send(Step::Placed { file, place });
+                    ottospace_mac::wake::post();
+                });
+            }
+            Effect::LanguageRead { read, file, row } => {
+                let line = row.and_then(|(pane, row)| self.diff_line(pane, row));
+                let (read, file, tx) = (*read, file.clone(), self.languages.placed.0.clone());
+                std::thread::spawn(move || {
+                    let text = crate::viewer::text_of(&file);
+                    let _ = tx.send(Step::Read { read, file, text, line });
+                    ottospace_mac::wake::post();
+                });
+            }
+            Effect::LanguageAsk { ask, want, repo, file, byte } => {
+                let (repo, file) = (repo.clone(), file.clone());
+                self.languages.held.retain(|held| apart(held.want, *want));
+                self.languages.held.push(Question { ask: *ask, want: *want, repo, file, byte: *byte });
+            }
+            _ => {}
+        }
+    }
+
+    /// The servers as the model wants them, and what they said since.
+    pub(crate) fn sync_language(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut steps: Vec<Step> = self.languages.placed.1.try_iter().collect();
+        let now = crate::now_ms();
+        if self.model.language_rests(now) {
+            steps.push(Step::Rest { now });
+        }
+        let wanted = self.model.language_wanted();
+        let languages = &mut self.languages;
+        // Dropped, one is killed with what it started.
+        languages
+            .running
+            .retain(|repo, running| wanted.iter().any(|w| w.repo == *repo && w.program == running.program));
+        for wanted in &wanted {
+            if !languages.running.contains_key(&wanted.repo) {
+                match Running::start(wanted) {
+                    Ok(running) => drop(languages.running.insert(wanted.repo.clone(), running)),
+                    Err(why) => {
+                        steps.push(Step::Ended { repo: wanted.repo.clone(), why });
+                        continue;
+                    }
+                }
+            }
+            if let Some(running) = languages.running.get_mut(&wanted.repo) {
+                running.follow(wanted, &self.model);
+            }
+        }
+        for mut question in std::mem::take(&mut languages.held) {
+            // Its word may have been typed on while it was held.
+            let on_show = self.model.language_hover().filter(|hover| hover.ask == question.ask);
+            question.byte = on_show.map_or(question.byte, Hover::byte);
+            let running = languages.running.get_mut(&question.repo);
+            // No server or no text: the hover it was for is gone, or its server's end is said.
+            let waits = running.zip(self.model.language_text(&question.file));
+            if waits.is_some_and(|(running, text)| !running.ask(&question, text)) {
+                languages.held.push(question);
+            }
+        }
+        let mut ended = Vec::new();
+        for (repo, running) in &mut languages.running {
+            while let Ok(event) = running.server.events().try_recv() {
+                match event {
+                    Event::Answer { id, result } => {
+                        let Some(asked) = running.asked.iter().position(|(asked, ..)| *asked == id) else { continue };
+                        let (_, ask, want, at) = running.asked.swap_remove(asked);
+                        let result = result.map_err(|why| why.text().to_string());
+                        let utf16 = running.server.encoding() == Some(Encoding::Utf16);
+                        steps.push(match want {
+                            Want::Hover => Step::Answer { ask, said: result.map(|said| hover_text(&said)) },
+                            Want::Definition => Step::Found { ask, said: result.map(|said| spot(&said, utf16)) },
+                            Want::Uses => {
+                                let used = |[from, to]: [Position; 2]| Use {
+                                    line: from.line,
+                                    columns: [from.character, to.character],
+                                };
+                                let uses = result.map(|said| highlights(&said)).unwrap_or_default();
+                                Step::Used { ask, uses: uses.into_iter().map(used).collect(), utf16 }
+                            }
+                            Want::Completion => {
+                                let file = self.model.language_hover().map_or("", |hover| &hover.file);
+                                Step::Offered { ask, said: result.map(|said| offers(&said, file, at, utf16)) }
+                            }
+                        });
+                    }
+                    Event::Broken(why) => running.broken = Some(why.text().to_string()),
+                    Event::Exited { code, stderr, .. } => {
+                        let last = stderr.text().trim().lines().last().unwrap_or_default().to_string();
+                        let how = code.map_or("it was killed".to_string(), |code| format!("it exited with {code}"));
+                        let why = running.broken.take().unwrap_or(if last.is_empty() { how } else { last });
+                        ended.push(repo.clone());
+                        steps.push(Step::Ended { repo: repo.clone(), why });
+                    }
+                    // Work may begin, and end, before it is ready.
+                    Event::Ready if running.at != Doing::Starting => {}
+                    Event::Ready => running.at = Doing::Ready,
+                    Event::Working(None) if running.server.encoding().is_none() => running.at = Doing::Starting,
+                    Event::Working(None) => running.at = Doing::Ready,
+                    // On one line: the status bar measures it.
+                    Event::Working(Some(what)) => {
+                        running.at =
+                            Doing::Working(clean(&what.text().split_whitespace().collect::<Vec<_>>().join(" ")))
+                    }
+                }
+            }
+            // Compared, not told once: the model may have dropped it and wanted it again since.
+            if self.model.language_at(repo).is_some_and(|at| *at != running.at) {
+                steps.push(Step::At { repo: repo.clone(), at: running.at.clone() });
+            }
+        }
+        ended.iter().for_each(|repo| drop(self.languages.running.remove(repo)));
+        for step in steps {
+            // Not a late one's: the hover on show may have its answer.
+            if let Step::Answer { ask, said: Ok(Some(text)) } = &step
+                && self.model.language_hover().is_some_and(|hover| hover.ask == *ask)
+            {
+                self.languages.blocks = Some((*ask, markdown::parse_with(text, None, markdown::CHAT)));
+            }
+            self.dispatch(Action::Language(step), Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// The rows of the completion list on show, as many as `room` has around the highlighted one: ↑ ↓ bring the rest.
+    fn completion_rows(&self, list: &Listed, room: f32, cx: &mut Context<Self>) -> Div {
+        // One is the note's.
+        let most = MAX_ROWS.min((room / ROW) as usize - 1).max(1);
+        let from = list.selected.saturating_sub(most - 1);
+        let rows = list.rows.iter().enumerate().skip(from).take(most).map(|(at, row)| {
+            let take = cx.listener(move |this: &mut Self, _: &MouseDownEvent, window, cx| {
+                this.dispatch(Action::Language(Step::Take { row: at }), this.input, window, cx);
+                cx.stop_propagation();
+                cx.notify();
+            });
+            let said = [row.offer.kind, &clean(&row.offer.detail)].join(" ");
+            div()
+                .id(("completion", at))
+                .h(px(ROW))
+                .px_1()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded_sm()
+                .cursor_pointer()
+                .when(at == list.selected, |d| d.bg(rgb(theme::SELECTED)))
+                .hover(|s| s.bg(rgb(theme::SELECTED)))
+                .on_mouse_down(gpui::MouseButton::Left, take)
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .font_family(crate::terminal::font_family())
+                        .child(lit_text(&row.offer.label, &row.matched, None).w_full()),
+                )
+                .child(div().flex_none().max_w(px(LIST / 2.)).truncate().text_color(rgb(theme::MUTED)).child(said))
+        });
+        let more = list.rows.len().saturating_sub(most);
+        let note = (more > 0).then(|| {
+            div()
+                .h(px(ROW))
+                .px_1()
+                .flex()
+                .items_center()
+                .text_color(rgb(theme::MUTED))
+                .child(format!("{more} more: ↑ ↓"))
+        });
+        div().w(px(LIST)).p_1().text_xs().flex().flex_col().children(rows.collect::<Vec<_>>()).children(note)
+    }
+
+    /// The hover of viewer `id`, or its completion list, beside its caret: under it, or over it in the view's lower half.
+    pub(crate) fn language_card(&self, id: PaneId, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let hover = self.model.language_hover().filter(|hover| hover.pane == id)?;
+        let view = self.viewers.get(&id)?;
+        let (caret, area) = (view.caret_at.get()?, view.handle().bounds());
+        let over = caret.center().y > area.center().y;
+        let room = if over { caret.top() - area.top() } else { area.bottom() - caret.bottom() } - px(4.);
+        let tallest = room.min(px(TALLEST)).max(px(60.));
+        let list = self.model.completions();
+        let words = |text: String| div().text_color(rgb(theme::MUTED)).child(text);
+        let body = match &hover.shows {
+            Shows::Unread => words("No language server reads this file.".into()),
+            Shows::Past(why) => words((*why).into()),
+            Shows::Setup => words("Name TypeScript 7's `tsc` in settings: editor.language_servers.typescript.".into()),
+            Shows::NoRepo => words("This file is in no repository: a server starts only in one you turned on.".into()),
+            Shows::Placing | Shows::Waiting => words("Asking TypeScript…".into()),
+            Shows::Nothing if hover.want == Want::Definition => words("No definition found.".into()),
+            Shows::Nothing if hover.want == Want::Completion => words("Nothing finishes this.".into()),
+            Shows::Nothing => words("Nothing is known here.".into()),
+            Shows::Offers(_) => self.completion_rows(list.as_ref()?, f32::from(tallest) - 10., cx),
+            Shows::Failed(why) => words(format!("TypeScript's server: {}", clean(why))),
+            Shows::Trust { repo } => {
+                let name = Path::new(repo).file_name().unwrap_or_default().to_string_lossy();
+                let does = "It runs on this Mac as you, and reads the repository's code and settings.";
+                let act = |step: Step| {
+                    move |this: &mut Self, window: &Window, cx: &mut Context<Self>| {
+                        this.dispatch(Action::Language(step.clone()), this.input, window, cx);
+                        cx.notify();
+                    }
+                };
+                let on =
+                    self.word("language:on".into(), ("Turn on ↵", "Start it here from now on"), act(Step::TurnOn), cx);
+                let not =
+                    self.word("language:not".into(), ("Not now esc", "Ask again next time"), act(Step::Close), cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(format!("Turn on TypeScript's language server in {name}?"))
+                    .child(words(does.into()))
+                    .child(div().flex().gap_2().child(on.text_color(rgb(theme::PRIMARY))).child(not))
+            }
+            Shows::Text(_) => {
+                let (_, blocks) = self.languages.blocks.as_ref().filter(|(ask, _)| *ask == hover.ask)?;
+                let of = Links::File { pane: id, dir: crate::viewer::name_and_dir(&hover.file).1 };
+                let at = format!("language:{id}");
+                let drawn = blocks.iter().enumerate().map(|(n, block)| match bare_code(block) {
+                    Some(code) => code.into_any_element(),
+                    None => self.block(&of, &at, n, block, &[], 0., cx),
+                });
+                div().flex().flex_col().gap_2().children(drawn.collect::<Vec<_>>())
+            }
+        };
+        // The list's names hang under their word's start (9: their inset): it does not move as that is typed on.
+        let inset = list.as_ref().map_or(0., |list| view.width_of(list.typed, cx) + 9.);
+        let left = (caret.left() - px(inset)).max(area.left());
+        let (corner, at) = match over {
+            true => (Corner::BottomLeft, point(left, caret.top() - px(4.))),
+            false => (Corner::TopLeft, point(left, caret.bottom() + px(4.))),
+        };
+        let close = cx.listener(|this: &mut Self, _: &MouseDownEvent, window, cx| {
+            this.dispatch(Action::Language(Step::Close), this.input, window, cx);
+            cx.notify();
+        });
+        let card = crate::dialog::panel(theme::BORDER_STRONG)
+            .id("language-hover")
+            .relative()
+            .max_w(px(WIDEST).min(area.size.width - px(16.)))
+            .max_h(tallest)
+            .overflow_y_scroll()
+            .when(list.is_none(), |d| d.p_2())
+            .text_sm()
+            .occlude()
+            .on_mouse_down_out(close)
+            .child(body)
+            .child(crate::mark(&self.marks, crate::Mark::LanguageHover));
+        let card = anchored().anchor(corner).position(at).snap_to_window_with_margin(px(8.)).child(card);
+        Some(gpui::deferred(card).with_priority(1).into_any_element())
+    }
+
+    /// A test run's: what the hover shows, the uses lit (each its row and the bytes in it), and the repositories
+    /// whose server runs.
+    pub(crate) fn language_json(&self) -> Option<serde_json::Value> {
+        std::env::var_os("OTTOSPACE_E2E")?;
+        let shows = self.model.language_hover().map(|hover| match &hover.shows {
+            Shows::Text(text) => json!({ "text": text }),
+            Shows::Failed(why) => json!({ "failed": why }),
+            Shows::Trust { repo } => json!({ "trust": repo }),
+            Shows::Offers(_) => {
+                let list = self.model.completions();
+                let labels = |list: &Listed| list.rows.iter().map(|row| row.offer.label.clone()).collect::<Vec<_>>();
+                json!({ "offers": list.as_ref().map(labels) })
+            }
+            shows => json!(format!("{shows:?}").to_lowercase()),
+        });
+        let mut servers: Vec<&String> = self.languages.running.keys().collect();
+        servers.sort();
+        let rect = shows.as_ref().and_then(|_| self.marks.borrow().get(&crate::Mark::LanguageHover).copied());
+        let lit = |id: PaneId| {
+            let diff = self.model.viewer(id).is_some_and(|view| view.diff);
+            let rows = self.model.viewer_buffer(id).map_or(0, |buffer| buffer.lines());
+            let line = move |row: usize| if diff { self.diff_line(id, row as u32) } else { Some(row as u32) };
+            (0..rows).flat_map(move |row| {
+                self.model.language_uses(id, row, line(row)).iter().map(move |at| [row, at.start, at.end])
+            })
+        };
+        let uses: Vec<[usize; 3]> = self.model.keyboard_viewer().into_iter().flat_map(lit).collect();
+        Some(json!({ "uses": uses, "hover": shows, "rect": rect.map(crate::rect), "servers": servers }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_only_says_it_is_a_worktree_is_its_own() {
+        let scratch = crate::scratch::Scratch::dir(&format!("ottospace-place-{}", std::process::id()));
+        let root = scratch.canonicalize().unwrap();
+        let [app, tree, near, liar, link] = ["app", "tree", "near", "liar", "link"].map(|name| root.join(name));
+        for dir in [&app.join(".git/worktrees/tree"), &app.join(".git/worktrees/near"), &tree, &near, &liar, &link] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let write = |path: PathBuf, text: String| std::fs::write(path, text).unwrap();
+        // `near`: git's `worktree.useRelativePaths`.
+        for (name, back) in [("tree", tree.join(".git")), ("near", "../../../../near/.git".into())] {
+            let admin = app.join(".git/worktrees").join(name);
+            write(admin.join("commondir"), "../..\n".into());
+            write(admin.join("gitdir"), format!("{}\n", back.display()));
+        }
+        let pointer = format!("gitdir: {}\n", app.join(".git/worktrees/tree").display());
+        write(tree.join(".git"), pointer.clone());
+        write(liar.join(".git"), pointer);
+        write(near.join(".git"), "gitdir: ../app/.git/worktrees/near\n".into());
+        std::os::unix::fs::symlink(tree.join(".git"), link.join(".git")).unwrap();
+        let placed = |dir: &Path| place(&dir.join("a.ts").to_string_lossy()).map(|place| (place.repo, place.checkout));
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+        assert_eq!(placed(&app), Some((text(&app), text(&app))));
+        for dir in [&tree, &near] {
+            assert_eq!(placed(dir), Some((text(&app), text(dir))));
+        }
+        for dir in [&liar, &link] {
+            assert_eq!(placed(dir), Some((text(dir), text(dir))));
+        }
+    }
+}

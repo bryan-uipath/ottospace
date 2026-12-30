@@ -12,7 +12,7 @@ pub const MOST: usize = 60;
 const MOST_OPENED: usize = 8;
 
 /// Why a client's `TaskPrs` as read from a session is refused.
-pub(crate) const SHELLS_READ: &str = "only ottospace reads sessions";
+pub(crate) const SHELLS_READ: &str = "only Taloplex reads sessions";
 
 /// A pull request a task is linked to.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

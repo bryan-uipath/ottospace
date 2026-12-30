@@ -1,16 +1,19 @@
 # Say anything: ⌘⌘ from another app (made-up changes), Ask's card listening, the
-# dispatcher's line, then its proposal (a stand-in dispatcher, `router.sh`).
-{"env":{"OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
+# dispatcher's line, its proposal (a stand-in dispatcher, `router.sh`), then ⌘⌘ to add to it.
+{"env":{"OTTOSPACE_E2E_WEB":"1","OTTOSPACE_DICTATE_FIXTURE":"{ROOT}/said.jsonl","OTTOSPACE_SAY":"{ROOT}/router.sh"}}
 {"cmd":"split","kind":"empty"}
 {"shot":"before"}
 {"cmd":"modifier_flags","changes":[{"at":1000,"cmd":true},{"at":1080,"cmd":false},{"at":1200,"cmd":true},{"at":1270,"cmd":false}]}
 {"sleep_ms":900}
 {"shot":"listening"}
-{"cmd":"modifier_flags","changes":[{"at":3000,"cmd":true},{"at":3080,"cmd":false},{"at":3200,"cmd":true},{"at":3270,"cmd":false}]}
+{"cmd":"key","keys":"enter","as":"user"}
 {"until":"ask_bar.said","is":"Nothing waits on you: both tasks are running."}
 {"shot":"said"}
 {"cmd":"modifier_flags","changes":[{"at":20000,"cmd":true},{"at":20080,"cmd":false},{"at":20200,"cmd":true},{"at":20270,"cmd":false}]}
 {"sleep_ms":900}
-{"cmd":"modifier_flags","changes":[{"at":22000,"cmd":true},{"at":22080,"cmd":false},{"at":22200,"cmd":true},{"at":22270,"cmd":false}]}
+{"cmd":"key","keys":"enter","as":"user"}
 {"until":"ask_bar.proposal"}
 {"shot":"proposal"}
+{"cmd":"modifier_flags","changes":[{"at":40000,"cmd":true},{"at":40080,"cmd":false},{"at":40200,"cmd":true},{"at":40270,"cmd":false}]}
+{"settle":900}
+{"shot":"more"}

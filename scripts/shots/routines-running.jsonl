@@ -1,0 +1,23 @@
+# A routine whose run works says `running` in its own row, its runs folded under it or not; the
+# row under it, its run in review, its next time. Paused: `paused running`.
+{"cmd":"split","kind":"empty"}
+{"cmd":"section","section":"routines"}
+{"until":"routines_bar.rows","len":2}
+{"settle":300}
+{"drag":{"rect":"overlays.sidebar"},"at":[1,0.5],"by":[200,0]}
+{"click":"routine-run:0"}
+{"until":"routines_bar.rows.0.run.state","is":"running"}
+{"section":"routines"}
+{"hover":"bar:pause"}
+{"settle":500}
+{"shot":"folded"}
+{"click":"routine-arm:0","at":[5,0.5]}
+{"hover":"bar:pause"}
+{"settle":500}
+{"shot":"runs"}
+{"click":"routine-arm:0"}
+{"until":"routines_bar.rows.0.armed","is":"on"}
+{"click":"bar:pause"}
+{"until":"routines_bar.paused","is":true}
+{"settle":500}
+{"shot":"paused"}

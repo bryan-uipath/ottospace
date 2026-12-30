@@ -7,7 +7,8 @@
 
 use crate::atlas::Atlas;
 use crate::review::Status;
-use crate::scene::{Block, Camera, Kind, Scene};
+use crate::scene::{Block, Kind, Scene};
+use crate::space::Camera;
 
 /// A box opens when its children's lots would be this many pixels a side on screen, and closes
 /// again below `CLOSE_PX`: between the two it keeps its level (hysteresis).
@@ -436,14 +437,15 @@ impl Tree {
 mod tests {
     use super::*;
     use crate::atlas;
-    use crate::scene::{self, View};
+    use crate::scene;
+    use crate::space::{self, View};
 
     fn city(files: usize) -> (Atlas, scene::Layout) {
         let files: Vec<(String, u64)> = (0..files)
             .map(|i| (format!("d{}/e{}/g{}/f{i}.rs", i % 7, i % 5, i % 3), 300 + (i as u64 * 7919) % 40_000))
             .collect();
         let plan = atlas::atlas(&atlas::repo(&files));
-        let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
+        let layout = scene::layout(&plan, &[], 1.6, space::LOWER);
         (plan, layout)
     }
 
@@ -583,7 +585,7 @@ mod tests {
     fn a_closed_box_hiding_a_lit_file_is_lit() {
         let files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
         let plan = atlas::atlas(&atlas::repo(&files));
-        let layout = scene::layout(&plan, &[("a/b1/f5.rs", 0xff6467)], 1.6, scene::LOWER);
+        let layout = scene::layout(&plan, &[("a/b1/f5.rs", 0xff6467)], 1.6, space::LOWER);
         let tree = Tree::new(&plan, &layout.blocks);
         let closed = Detail { open: vec![false; layout.blocks.len()], since: vec![None; layout.blocks.len()] };
         let mut blocks = layout.blocks.clone();
@@ -601,7 +603,7 @@ mod tests {
         use crate::review::{Status, block_changes};
         let files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
         let plan = atlas::atlas(&atlas::repo(&files));
-        let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
+        let layout = scene::layout(&plan, &[], 1.6, space::LOWER);
         let file = |path: &str, status| crate::review::File {
             path: path.into(),
             from: None,
@@ -611,6 +613,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let changes = vec![
             file("a/b1/f5.rs", Status::Modified),
@@ -639,7 +642,7 @@ mod tests {
         use crate::review::{Status, block_changes};
         let files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
         let plan = atlas::atlas(&atlas::repo(&files));
-        let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
+        let layout = scene::layout(&plan, &[], 1.6, space::LOWER);
         let file = |path: &str, status| crate::review::File {
             path: path.into(),
             from: None,
@@ -649,6 +652,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let changes = vec![
             file("a/b1/f5.rs", Status::Modified),
@@ -712,7 +716,7 @@ mod tests {
         let mut files: Vec<(String, u64)> = (0..400).map(|i| (format!("a/b{}/f{i}.rs", i % 4), 2000)).collect();
         files.push(("solo/keep.rs".into(), 2000));
         let plan = atlas::atlas(&atlas::repo(&files));
-        let layout = scene::layout(&plan, &[], 1.6, scene::LOWER);
+        let layout = scene::layout(&plan, &[], 1.6, space::LOWER);
         let gone = |path: &str| File {
             path: path.into(),
             from: None,
@@ -722,6 +726,7 @@ mod tests {
             commits: 0,
             seen: String::new(),
             binary: false,
+            kept: false,
         };
         let changes = [gone("a/b1/old.rs"), gone("a/b9/x/old.rs"), gone("top.rs"), gone("solo/old.rs")];
         let tree = Tree::new(&plan, &layout.blocks).with_files(&plan, &layout.blocks, &changes);

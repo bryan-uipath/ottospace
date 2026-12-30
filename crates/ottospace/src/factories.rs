@@ -1,0 +1,237 @@
+//! The Factories section in the shell (`factories` flag): `<home>/factories` and each listed repository's
+//! own read on a thread of its own while the section is open, and its rows. The rules are the core's (`factories`).
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+
+use gpui::{AnyView, Context, IntoElement, ParentElement, Render, Styled, Window, div, prelude::*, px};
+use ottospace_core::agents::Saved;
+use ottospace_core::factories::{Factory, Known};
+use ottospace_core::features::Feature;
+use ottospace_core::list::ListGroup;
+use ottospace_core::routines::{Routine, Routines};
+use ottospace_core::{Action, Axis, Origin, Section, projects, theme};
+
+use crate::look::rgb;
+use crate::{Mark, Workspace, config, cut_text, now_ms, progress, rect, row_meta, sidebar_row, well};
+
+/// What is read: the factories folder and the listed repositories' paths.
+#[derive(Clone, PartialEq)]
+struct Of {
+    dir: PathBuf,
+    repos: Vec<String>,
+    machines: Vec<String>,
+}
+
+/// The reader thread, and when it was last asked.
+pub struct Reader {
+    asks: Sender<Of>,
+    reads: Receiver<(Of, Vec<Factory>)>,
+    of: Option<Of>,
+    last: Option<u64>,
+    open: bool,
+    /// The factory files on show, as each was last read.
+    files: Vec<(ottospace_core::PaneId, crate::viewer::Stamp)>,
+}
+
+/// The routines and saved agents a factory may name: those their own lists take, so a repository's routine
+/// that is refused there, or a file named as a runner's model (`codex-reviewer`), is none here.
+fn known(Of { repos, machines, .. }: &Of) -> Known {
+    let mut routines = Routines::default();
+    if let Some(dir) = config::routine_files() {
+        let (listed, broken) = ottospace_routines::read(&dir, repos, now_ms());
+        routines.set(listed, broken);
+    }
+    // Listed as `/code/app/ci`: a factory says `ci`.
+    let named = |routine: Routine| {
+        let repo = routine.repo.as_deref().map(|repo| format!("{}/", repo.trim_end_matches('/')));
+        let name = repo.and_then(|repo| routine.name.strip_prefix(&repo).map(str::to_string));
+        (routine.repo, name.unwrap_or(routine.name))
+    };
+    let agents = crate::tags::agents_dir().map(|dir| ottospace_routines::agents::read(&dir));
+    let saved = |agent: &Saved| ottospace_core::agents::kind(&agent.name) == "saved agent";
+    Known {
+        routines: routines.listed.into_iter().map(named).collect(),
+        machines: machines.clone(),
+        agents: agents.into_iter().flatten().filter(saved).map(|agent| (agent.name, agent.runner)).collect(),
+    }
+}
+
+impl Reader {
+    pub fn new() -> Self {
+        let (asks, inbox) = channel::<Of>();
+        let (done, reads) = channel();
+        std::thread::spawn(move || {
+            while let Ok(mut of) = inbox.recv() {
+                // Only the latest ask: a slow folder is not read once per tick behind.
+                while let Ok(newer) = inbox.try_recv() {
+                    of = newer;
+                }
+                let read = ottospace_routines::factories::read(&of.dir, &of.repos, &known(&of));
+                if done.send((of, read)).is_err() {
+                    return;
+                }
+                ottospace_mac::wake::post();
+            }
+        });
+        Self { asks, reads, of: None, last: None, open: false, files: Vec::new() }
+    }
+}
+
+/// A factory's hover: its file, then its stations and where each leads, or what is wrong with it.
+struct Card(Factory, String);
+
+impl Render for Card {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let Self(factory, file) = self;
+        let (color, state) = match factory.problems.len() {
+            0 => (theme::BORDER_STRONG, "Factory".to_string()),
+            _ => (theme::ERROR, said(factory)),
+        };
+        let line = |text: String| div().text_xs().child(text);
+        let stations = factory.stations.iter().filter(|_| factory.problems.is_empty()).map(|station| {
+            let leads = station.leads().map(|leads| div().text_color(rgb(theme::MUTED)).child(leads));
+            let what = div().flex_1().min_w(px(0.)).flex().flex_col().child(station.said()).children(leads);
+            div().flex().gap_2().text_xs().child(div().w(px(72.)).flex_none().child(station.id.clone())).child(what)
+        });
+        progress::frame_with(factory.name.clone(), Some(file.clone()), color, state)
+            .children(factory.problems.iter().cloned().map(line))
+            .children((factory.more > 0).then(|| line(format!("and {} more", factory.more))))
+            .children(stations)
+    }
+}
+
+/// A row's fact: `5 stations`, or `2 problems`.
+pub(crate) fn said(factory: &Factory) -> String {
+    let count = |n: usize, one: &str| format!("{n} {one}{}", if n == 1 { "" } else { "s" });
+    match factory.problems.len() {
+        0 => count(factory.stations.len(), "station"),
+        n => count(n + factory.more, "problem"),
+    }
+}
+
+impl Workspace {
+    /// The folders to the core, read while the section is open: on its opening, as the listed
+    /// repositories change, then every 10 s (`projects::due`).
+    pub(crate) fn tick_factories(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let dir = config::factories_dir().filter(|_| self.model.features.on(Feature::Factories));
+        let workers = self.model.features.on(Feature::Workers);
+        let of = dir.map(|dir| Of {
+            dir,
+            repos: self.model.repos.iter().map(|repo| repo.path.clone()).collect(),
+            machines: self.model.workers.iter().filter(|_| workers).map(|worker| worker.name.clone()).collect(),
+        });
+        if of.is_some() != self.model.factories.on {
+            let set = Action::SetFactories { on: of.is_some(), listed: Vec::new() };
+            self.dispatch(set, Origin::System, window, cx);
+        }
+        // A factory's file on show is its city: read at once when it changes, not at the next look.
+        let files = if of.is_some() { self.factory_files() } else { Vec::new() };
+        let changed = !files.is_empty() && files != self.factories.files;
+        let open = self.model.sidebar() == Some(Section::Factories) || !files.is_empty();
+        self.factories.files = files;
+        let opened = open && (changed || !self.factories.open || self.factories.of != of);
+        self.factories.open = open;
+        self.factories.of = of.clone();
+        let now = now_ms();
+        if let Some(of) = of.clone().filter(|_| projects::due(open, opened, self.factories.last, now)) {
+            self.factories.last = Some(now);
+            let _ = self.factories.asks.send(of);
+        }
+        // Read of other repositories, or before the flag went off: dropped.
+        if let Some((_, listed)) = self.factories.reads.try_iter().last().filter(|(read, _)| Some(read) == of.as_ref())
+        {
+            self.dispatch(Action::SetFactories { on: true, listed }, Origin::System, window, cx);
+            cx.notify();
+        }
+    }
+
+    /// The panes on show whose file is in a `factories` folder.
+    fn factory_files(&self) -> Vec<(ottospace_core::PaneId, crate::viewer::Stamp)> {
+        let at = |id: ottospace_core::PaneId| {
+            let ottospace_core::Kind::File { path } = &self.model.pane(id)?.kind else { return None };
+            let folder = std::path::Path::new(path).parent()?.file_name()?;
+            (folder == "factories").then(|| (id, self.viewer_stamp(id)))
+        };
+        self.model.drawn_panes().into_iter().filter_map(at).collect()
+    }
+
+    /// A click on row `at`: its file, in a pane beside.
+    pub(crate) fn factory_open(&self, at: usize) -> Option<Action> {
+        let (path, axis) = (self.model.factories.listed.get(at)?.file.clone(), Axis::Right);
+        Some(Action::OpenFile { path, axis, beside: None, reuse: false, at: None, owner: None, tab: false })
+    }
+
+    /// The Factories section: the user's, then each repository's own under its name; a row each, its
+    /// hover its stations or its problems. A click opens its file.
+    pub(crate) fn render_factories_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let listed = &self.model.factories.listed;
+        let home = config::user_home();
+        let empty = listed.is_empty().then(|| {
+            let dir = config::factories_dir().unwrap_or_default();
+            let hint = format!(
+                "No factories yet. Each is a .yml file in {}.",
+                crate::routines::short(&dir.to_string_lossy(), &home)
+            );
+            div().px_2().text_xs().text_color(rgb(theme::MUTED)).child(hint)
+        });
+        // `at`: its place among the factories; `listed`: among the list's rows.
+        let row = |at: usize, listed: usize, cx: &mut Context<Self>| {
+            let home = home.clone();
+            self.virtual_row(Some(listed), Some(Mark::Factory(at)), crate::ROW, cx, move |this, cx| {
+                let factory = this.model.factories.listed[at].clone();
+                let name = cut_text(factory.name.clone()).flex_1();
+                let broken = !factory.problems.is_empty();
+                let file = crate::routines::short(&factory.file, &home);
+                sidebar_row(("factory", at), this.model.list == Some(listed))
+                    .child(if broken { name.text_color(rgb(theme::ERROR)) } else { name })
+                    .child(row_meta(said(&factory)))
+                    .child(this.controls.mark(format!("factory:{at}")))
+                    .tooltip(move |_, cx| AnyView::from(cx.new(|_| Card(factory.clone(), file.clone()))))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if let Some(open) = this.factory_open(at) {
+                            this.dispatch(open, this.input, window, cx);
+                        }
+                    }))
+            })
+        };
+        // Each group's heading, then its rows in a well unless it is folded.
+        let (mut groups, mut from, mut at) = (Vec::new(), 0, 0);
+        for of in listed.chunk_by(|a, b| a.group() == b.group()) {
+            let repo = of[0].group();
+            let name = repo.map_or_else(|| "Global".into(), ottospace_core::repos::name_of);
+            let folder = match repo {
+                Some(repo) => format!("{repo}/{}", ottospace_core::factories::IN_REPO),
+                None => "~/.ottospace/factories".into(),
+            };
+            let control = format!("factory-group:{}", repo.unwrap_or_default());
+            let group = ListGroup::Factories(repo.map(str::to_string));
+            let open = !self.model.is_folded(&group);
+            let (tip, fold) = (crate::routines::short(&folder, &home), Action::GroupFold { group });
+            let heading = self.group_heading(control, (open, at), (name, of.len()), Some(tip), fold, cx);
+            groups.push(heading.into_any_element());
+            at += 1;
+            if open {
+                groups.extend(well((0..of.len()).map(|n| row(from + n, at + n, cx)).collect(), 0.));
+                at += of.len();
+            }
+            from += of.len();
+        }
+        let list = div().id("factories").flex_1().flex().flex_col().p_2().overflow_y_scroll();
+        let list = list.track_scroll(&self.list_scroll).children(empty).children(groups);
+        self.bars.tracked("factories", list, &self.list_scroll, theme::RAISED).min_h(px(0.))
+    }
+
+    /// The section as the state gives it: never a name or path, only each row's stations and problems
+    /// by count, and where it was drawn.
+    pub(crate) fn factories_bar(&self) -> serde_json::Value {
+        let marks = self.marks.borrow();
+        let row = |(at, factory): (usize, &Factory)| {
+            let row = marks.get(&Mark::Factory(at)).copied().map(rect);
+            let (stations, problems) = (factory.stations.len(), factory.problems.len() + factory.more);
+            serde_json::json!({ "stations": stations, "problems": problems, "own": factory.own, "row": row })
+        };
+        let rows: Vec<serde_json::Value> = self.model.factories.listed.iter().enumerate().map(row).collect();
+        serde_json::json!({ "on": self.model.factories.on, "rows": rows })
+    }
+}

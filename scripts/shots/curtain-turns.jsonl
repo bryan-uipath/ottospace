@@ -1,0 +1,41 @@
+# The Curtain's turns: two repositories with an agent each, one city after the other: out of the dark, its
+# name typed (`first`), taken back, dark, then the other's (`second`); lifted, it fades (`lifting`).
+{"env":{"OTTOSPACE_AGENTS_DIR":"{ROOT}/bin"}}
+{"tree":"repos/app","files":60}
+{"commit":"repos/app","remote":"git@github.com:made-up/app.git"}
+{"cmd":"repo_add","path":"{ROOT}/repos/app"}
+{"tree":"repos/web","files":140}
+{"commit":"repos/web","remote":"git@github.com:made-up/web.git"}
+{"cmd":"repo_add","path":"{ROOT}/repos/web"}
+{"until":"repos_bar.1"}
+{"cmd":"task_new","line":"tidy the parser >app"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:1","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
+{"settle":1500}
+{"cmd":"task_new","line":"fix the login loop >web"}
+{"cmd":"section","section":"tasks"}
+{"click":"task:2","at":[0.3,0.3]}
+{"click":"talk:talk-start"}
+{"cmd":"key","keys":"cmd-shift-r","as":"user"}
+{"settle":1500}
+{"sleep_ms":2500}
+{"record":"start"}
+{"cmd":"key","keys":"cmd-shift-p","as":"user"}
+{"sleep_ms":500}
+{"keys_typed":"Draw the Curtain"}
+{"sleep_ms":700}
+{"cmd":"key","keys":"enter","as":"user"}
+{"sleep_ms":4000}
+{"shot":"first"}
+{"until":"curtain_drawn.city.name","is":"made-up/app","timeout_ms":30000}
+{"sleep_ms":4000}
+{"shot":"second"}
+{"cmd":"key","keys":"z","as":"user"}
+{"sleep_ms":1200}
+{"cmd":"auth_answer","ok":true}
+{"sleep_ms":150}
+{"shot":"lifting"}
+{"sleep_ms":1000}
+{"shot":"lifted"}

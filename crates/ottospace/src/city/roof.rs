@@ -1,7 +1,8 @@
 //! A near file's roof is a page of its code, small: its lines as bars in their syntax's colours, an
 //! edit's green and red, drawn in the picture (`Scene::open`); here, its sections' names over them.
 use super::*;
-use crate::city_gpu::{PAGE, on_ground};
+use crate::boxes_gpu::on_ground;
+use crate::city_gpu::PAGE;
 use ottospace_core::model::city::Hunk;
 use ottospace_core::{
     diff::Sign,
@@ -222,10 +223,7 @@ fn edits(patch: review::Patch, lines: usize) -> Edits {
 
 /// Whether git has no `rel` to compare the file in `top` with: not tracked, or nothing committed yet.
 fn is_new(top: &Path, rel: &str) -> bool {
-    let mut git = crate::child::git_read(top);
-    git.env("GIT_LITERAL_PATHSPECS", "1").args(["ls-files", "-z", "--", rel]);
-    let said = crate::child::run(git, TIMEOUT, 64 * 1024).ok().filter(|said| said.ok);
-    said.is_some_and(|said| said.out.is_empty() || head(top, Instant::now() + TIMEOUT, &|| false).is_none())
+    crate::viewer::untracked(top, rel) || head(top, Instant::now() + TIMEOUT, &|| false).is_none()
 }
 
 /// The file `rel` as it is now, with its edits since `base` (the reviewed change), else since the
@@ -245,15 +243,21 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
     }
     let mut text = String::new();
     f.take(1_000_001).read_to_string(&mut text).ok()?;
+    // Another pull request picked: the file as its commit has it.
+    let picked = base.as_ref().and_then(|base| base.head.clone());
+    if let Some(base) = base.as_ref().filter(|_| picked.is_some()) {
+        text = crate::viewer::revision_text(top.to_str()?, base, rel)?;
+    }
     if text.len() > 1_000_000 || text.contains('\0') {
         return None;
     }
     let mut base = base;
     let mut commits = None;
     if let Some(base) = &mut base {
-        let head = head(&top, Instant::now() + TIMEOUT, &|| false).filter(|s| review::commit_id(s))?;
+        let head =
+            picked.or_else(|| head(&top, Instant::now() + TIMEOUT, &|| false)).filter(|s| review::commit_id(s))?;
         let name = review::moved_base(&base.base, &head);
-        if !review::ref_name(&name) && base.base != review::LAST_COMMIT {
+        if !review::base_ref(&name) && base.base != review::LAST_COMMIT {
             return None;
         }
         let mut git = crate::child::git_read(&top);
@@ -277,7 +281,7 @@ fn read(dir: &str, rel: &str, base: Option<review::Base>, roots: &[String]) -> O
         Some((ancestor, head)) => ["-M", ancestor.as_str()].into_iter().chain(head.as_deref()).collect(),
         None => vec!["HEAD"],
     };
-    let show = crate::viewer::Show { space: true, whole: false };
+    let show = crate::viewer::Show { space: true, whole: false, filters: false };
     let patch = crate::child::git_unfiltered(&top).map(|git| crate::viewer::patch_by(git, &between, &rels, show));
     let edits = match patch {
         Some(Ok(patch)) if !patch.gone => edits(patch, lines),

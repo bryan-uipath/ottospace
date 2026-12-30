@@ -1,6 +1,6 @@
 //! Later, with a When (`docs/ai/later.md`): a task off the person's plate says when
 //! it comes back and what happens then. Two kinds so far: a task not started yet, filed to start
-//! by itself at a time (`Then::Start`), and a snoozed one, back in view at its time (`Then::Back`).
+//! by itself at a time or once there is room (`Then::Start`), and a snoozed one, back in view at its time (`Then::Back`).
 //!
 //! A start the person is not there for needs their consent, and a task file is not it: anyone
 //! with the tasks folder can write one. The person's own act records an `Arm` beside the tasks
@@ -33,6 +33,8 @@ pub struct Later {
 pub enum When {
     /// At or after this time (milliseconds since 1970).
     At(u64),
+    /// Once fewer tasks run than may at once (`model::room`).
+    Room,
 }
 
 /// What happens at its When.
@@ -61,6 +63,11 @@ impl Later {
         Later { when: When::At(at), then: Then::Start, worktree, missed: false }
     }
 
+    /// To start once there is room, in a new worktree or not.
+    pub fn room(worktree: Option<Fresh>) -> Self {
+        Later { when: When::Room, then: Then::Start, worktree, missed: false }
+    }
+
     /// Snoozed until `at`: back in view then.
     pub fn back_at(at: u64) -> Self {
         Later { when: When::At(at), then: Then::Back, worktree: None, missed: false }
@@ -70,6 +77,7 @@ impl Later {
     pub fn at(&self) -> Option<u64> {
         match self.when {
             When::At(at) => Some(at),
+            When::Room => None,
         }
     }
 }
@@ -173,6 +181,8 @@ pub struct Runs {
     pub note: Option<String>,
     pub routine: Option<String>,
     pub routine_draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft_name: Option<String>,
     pub title_generated: bool,
     pub later: Option<Later>,
     /// Its worker and the folder there: a start moved off this Mac, or back, is not the one armed.
@@ -198,6 +208,9 @@ pub struct Runs {
     /// Its permission mode: a start that asks less is not the one armed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<crate::agents::Permission>,
+    /// Its level on its machine, as its file keeps it: one that no longer asks is not the one armed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<crate::workers::Access>,
     /// Its project, where that says the folder it works in (`Model::notes_dir`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,
@@ -273,6 +286,7 @@ impl Runs {
             note: task.note.clone(),
             routine: task.routine.clone(),
             routine_draft: task.routine_draft,
+            draft_name: task.draft_name.clone(),
             title_generated: task.title_generated,
             later: task.later.clone(),
             machine: task.machine,
@@ -287,6 +301,7 @@ impl Runs {
             call_mode: task.board.as_ref().and_then(|call| call.mode),
             begun: task.board.as_ref().is_some_and(|call| call.phase != crate::call::Phase::Filed),
             permission: task.permission,
+            access: crate::tasks::stricter::kept(task.access),
             project: task.project.clone().filter(|_| task.dir().is_none()),
         }
     }
@@ -319,8 +334,8 @@ pub struct Fired {
 pub struct Arms {
     pub arms: Vec<Arm>,
     /// Tasks started by their When since ottospace started, each with its runner: `AT_ONCE` of a
-    /// runner at work at most.
-    pub started: Vec<(TaskId, RunnerId)>,
+    /// runner at work at most. None: it waited for room, which that is not for.
+    pub started: Vec<(TaskId, Option<RunnerId>)>,
     /// Starts their time fired whose agent waits, for git or its call's members (`Model::later_holds`). Never on
     /// disk: after a restart nothing of them starts.
     pub fired: Vec<Fired>,
@@ -336,10 +351,10 @@ pub struct Arms {
 pub const AT_ONCE: usize = 1;
 
 /// Why a client's request to arm or read the arms is refused.
-pub const SHELLS_ALONE: &str = "only ottospace reads later.json";
+pub const SHELLS_ALONE: &str = "only Taloplex reads later.json";
 
 /// Why a client's time zone is refused: the clock's times are the system's.
-pub const ZONE_SHELLS: &str = "only ottospace reads the time zone";
+pub const ZONE_SHELLS: &str = "only Taloplex reads the time zone";
 
 impl Arms {
     /// `task`'s arm.
@@ -389,6 +404,15 @@ mod tests {
         tasks.list[0].permission = Some(crate::agents::Permission::Auto);
         assert!(!armed(&arms, &tasks.list[0]));
         tasks.list[0].permission = None;
+        // Nor one that was to ask on its machine; more than that is not in its file, so a restart changes nothing.
+        tasks.list[0].access = Some(crate::workers::Access::Full);
+        assert!(armed(&arms, &tasks.list[0]));
+        tasks.list[0].access = Some(crate::workers::Access::Ask);
+        assert!(!armed(&arms, &tasks.list[0]));
+        arms.arm(&tasks.list[0], None, 1_000);
+        tasks.list[0].access = None;
+        assert!(!armed(&arms, &tasks.list[0]));
+        arms.arm(&tasks.list[0], None, 1_000);
         // Its time moved: armed for another time, not this one.
         tasks.list[0].later = Some(Later::start_at(9_000, None));
         assert!(!armed(&arms, &tasks.list[0]));

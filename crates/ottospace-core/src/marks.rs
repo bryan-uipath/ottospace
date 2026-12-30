@@ -231,6 +231,11 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
+    /// A new to-do is being typed in the Projects section. The user's alone; its words are never in the state.
+    Todo {
+        #[serde(skip)]
+        text: crate::edit::Field,
+    },
     /// A web pane's address is being typed in its header (`model::web`). The user's alone. Its
     /// text is never in the state: an address may carry a token.
     Address {
@@ -247,6 +252,9 @@ pub enum MarkInput {
         reply: bool,
         /// Who will see it.
         to: crate::model::threads::Audience,
+        /// The pull request picked, where that is one's; none: the one its lines are for.
+        #[serde(skip)]
+        pr: Option<u32>,
         /// Its field is the bigger one (⌃G).
         tall: bool,
         #[serde(skip)]
@@ -259,9 +267,9 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
-    /// What a new app should do is being typed in the Apps section (`applets`). The user's alone; its words
-    /// are never in the state.
-    Applet {
+    /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
+    /// in the state.
+    Name {
         #[serde(skip)]
         text: crate::edit::Field,
     },
@@ -280,7 +288,8 @@ impl MarkInput {
             | MarkInput::Address { text, .. }
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
-            | MarkInput::Applet { text } => Some(text),
+            | MarkInput::Todo { text }
+            | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -296,7 +305,8 @@ impl MarkInput {
             | MarkInput::Address { text, .. }
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
-            | MarkInput::Applet { text } => Some(text),
+            | MarkInput::Todo { text }
+            | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -1031,6 +1041,8 @@ impl Model {
             | Kind::Inspector { .. }
             // Restored as an empty pane: it draws the same city, with its hints.
             | Kind::City => RecordKind::Empty,
+            // On a machine: a shell of this Mac's is not it.
+            Kind::Terminal if self.shell_host(pane.id).is_some() => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));
@@ -1045,7 +1057,8 @@ impl Model {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
                 let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
                 let source = self.viewer(pane.id).is_some_and(|v| {
-                    !v.diff && v.shows == Shows::Code && crate::viewer::shows(path) == Shows::Markdown
+                    // Or its Preview, unsaved: a run ended without a quit gives that back to its source alone.
+                    (v.shows == Shows::Code || v.dirty) && crate::viewer::shows(path) == Shows::Markdown
                 });
                 RecordKind::File { path: path.clone(), top, source }
             }
@@ -1053,7 +1066,7 @@ impl Model {
         };
         // Where the shell is now, as the shell crate read it; else where it started.
         let now = cwds.iter().find(|(id, _)| *id == pane.id).map(|(_, cwd)| cwd.clone());
-        let cwd = now.or_else(|| pane.cwd.clone()).filter(|_| pane.kind == Kind::Terminal);
+        let cwd = now.or_else(|| pane.cwd.clone()).filter(|_| kind == RecordKind::Terminal);
         // A web page's address, on disk alone (never in the state): an empty pane's `web`, which a
         // build without web panes reads as an empty pane. None known (a new pane's): none.
         let (web, profile) = match &pane.kind {
@@ -1487,7 +1500,7 @@ impl Model {
 
     /// A mark may take the keyboard from normal and list mode only, as sneak mode does.
     pub(crate) fn mark_input_may_start(&self) -> bool {
-        matches!(self.mode(), Mode::Normal | Mode::List | Mode::Mark) && !self.keys
+        matches!(self.mode(), Mode::Normal | Mode::List | Mode::Mark | Mode::Code) && !self.keys
     }
 
     /// The jump prefix: waits for a mark's letter. Pressed again, it stops waiting.
@@ -1531,10 +1544,11 @@ impl Model {
                 | MarkInput::Task { .. }
                 | MarkInput::Worktree { .. }
                 | MarkInput::Project { .. }
+                | MarkInput::Todo { .. }
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
-                | MarkInput::Applet { .. },
+                | MarkInput::Name { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1551,10 +1565,11 @@ impl Model {
                 | MarkInput::Task { .. }
                 | MarkInput::Worktree { .. }
                 | MarkInput::Project { .. }
+                | MarkInput::Todo { .. }
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
-                | MarkInput::Applet { .. },
+                | MarkInput::Name { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1604,18 +1619,22 @@ impl Model {
                 let (area, title) = (*area, text.text().to_string());
                 self.project_submit(area, &title, effects);
             }
+            Some(MarkInput::Todo { text }) => {
+                let typed = text.text().to_string();
+                self.todo_submit(&typed, effects);
+            }
             Some(MarkInput::Address { pane, text }) => {
                 let (pane, typed) = (*pane, text.text().to_string());
                 self.web_address_submit(pane, &typed, effects);
             }
-            Some(MarkInput::Comment { pane, comment, reply, to, text, .. }) => {
-                let (pane, comment, reply, to, words) = (*pane, *comment, *reply, *to, text.text().to_string());
+            Some(MarkInput::Comment { pane, comment, reply, to, pr, text, .. }) => {
+                let (pane, comment, reply, to, words) = (*pane, *comment, *reply, (*to, *pr), text.text().to_string());
                 self.comment_keep(pane, comment, reply, to, &words);
                 // A read while it was written: found again.
                 self.comments_anchor_all(effects);
             }
             Some(MarkInput::Design { .. }) => self.design_submit(effects),
-            Some(MarkInput::Applet { .. }) => self.applet_submit(effects),
+            Some(MarkInput::Name { .. }) => self.name_typed(),
             _ => {}
         }
     }
