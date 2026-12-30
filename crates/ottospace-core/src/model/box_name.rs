@@ -250,7 +250,7 @@ mod tests {
         m.compose_folder = Some(taken("/Users/me/x"));
         assert!(m.name_refused().is_some() && shown(&m)[1] == "Global", "{:?}", shown(&m));
         m.compose_folder = Some(taken("/code/app"));
-        assert_eq!((m.name_refused(), shown(&m)[1].as_str()), (None, "app"));
+        assert_eq!((m.name_refused(), shown(&m)[1].as_str()), (None, "~/x/"), "in app, as typed");
     }
 
     #[test]
