@@ -45,6 +45,19 @@ pub fn id_in(checkout: &Path, folder: &str) -> String {
     repo_id(folder, &crate::hash(&checkout.join(IN_REPO).join(folder).to_string_lossy()))
 }
 
+/// Why `text` is no `app.json`.
+pub fn wrong(text: &[u8]) -> Option<String> {
+    if text.len() as u64 > crate::MAX_FILE_BYTES {
+        return Some("app.json: too long".into());
+    }
+    let text = String::from_utf8_lossy(text);
+    manifest(&text).err().map(|why| format!("app.json: {why}"))
+}
+
+fn manifest(text: &str) -> Result<(Manifest, Vec<grants::Line>), String> {
+    Ok((serde_json::from_str(text).map_err(|e| e.to_string())?, grants::uses(text)?))
+}
+
 /// What the app in `folder` lists in `uses` now.
 pub fn uses(folder: &Path) -> Result<Vec<grants::Line>, String> {
     grants::uses(&plain(&folder.join("app.json"))?)
@@ -117,13 +130,9 @@ pub fn contents_with(dir: &Path, over: &[(&str, &[u8])]) -> Option<String> {
 
 fn app(dir: &Path, id: String) -> Option<App> {
     let folder = dir.join(&id);
-    let manifest = folder.join("app.json");
-    manifest.symlink_metadata().ok()?;
-    let read = plain(&manifest)
-        .and_then(|text| {
-            Ok((serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string())?, grants::uses(&text)?))
-        })
-        .map_err(|why| format!("app.json: {why}"));
+    let file = folder.join("app.json");
+    file.symlink_metadata().ok()?;
+    let read = plain(&file).and_then(|text| manifest(&text)).map_err(|why| format!("app.json: {why}"));
     let page = folder.join("index.html").symlink_metadata().ok().filter(|meta| meta.is_file());
     let changed = page.as_ref().and_then(|meta| meta.modified().ok()?.duration_since(UNIX_EPOCH).ok());
     let mut about = About {

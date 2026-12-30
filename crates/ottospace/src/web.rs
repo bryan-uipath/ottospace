@@ -144,16 +144,22 @@ fn page_url(page: &OurPage, path: &std::path::Path) -> String {
 }
 
 /// `page_url`'s as it is opened: an app's host is new each time, so what one document left in Chromium's own stores
-/// (`localStorage`) no other reads, whatever it may ask of the network. `n`: 16 hex digits.
+/// (`localStorage`) no other reads, whatever it may ask of the network. `n`: 16 hex digits. `a-`: a host that ends in a
+/// number (`2048`) is no host.
 fn opened_url(page: &OurPage, path: &std::path::Path, n: &str) -> String {
     let url = page_url(page, path);
-    url.strip_prefix(APP).map(|rest| format!("{APP}{n}.{rest}")).unwrap_or(url)
+    url.strip_prefix(APP).map(|rest| format!("{APP}{n}.a-{rest}")).unwrap_or(url)
+}
+
+/// App address `url` (`opened_url`) as opened once more: another host.
+fn opened_again(url: &str, n: &str) -> Option<String> {
+    Some(format!("{APP}{n}{}", url.strip_prefix(APP)?.get(16..)?))
 }
 
 /// Whether `opened` (`opened_url`) is a page of `url` (`page_url`).
 fn opened_as(opened: &str, url: &str) -> bool {
     match (opened.strip_prefix(APP), url.strip_prefix(APP)) {
-        (Some(opened), Some(url)) => opened.get(17..) == Some(url),
+        (Some(opened), Some(url)) => opened.get(16..).and_then(|rest| rest.strip_prefix(".a-")) == Some(url),
         _ => opened == url,
     }
 }
@@ -887,7 +893,8 @@ mod cef_pages {
         /// An app's load in Design (`applet_show`).
         load: Option<u64>,
         /// An app's name for this document, new and unguessable each time it is given other bytes. Only the page made
-        /// of these is told it: a line with it is this one's, one of the page before is not.
+        /// of these is told it: a line with it is this one's, one of the page before is not. Its first 16 digits are the
+        /// host's: those of its opening (`opened_url`).
         doc: String,
     }
 
@@ -2775,15 +2782,22 @@ mod cef_pages {
         }
 
         /// App pane `pane` loads `bytes`, as load `n` of Design; its picture stays until `applet_shown`.
-        /// `anew`: in a page opened anew, as the one there crashed or hangs.
+        /// `anew`: in a page opened anew, as the one there crashed or hangs, or what it stored is not for this one.
         pub(crate) fn applet_show(&mut self, pane: PaneId, bytes: Vec<u8>, n: u64, anew: bool) {
             let Pages::Running(pages) = self else { return };
             let Some(page) = pages.get(&pane) else { return };
-            let Some(url) = page.local.clone().filter(|url| super::is_app(url)) else { return };
+            let Some(mut url) = page.local.clone().filter(|url| super::is_app(url)) else { return };
+            let random = |bytes| crate::collect::random_hex(bytes).unwrap_or_default();
+            if anew && let Some(again) = super::opened_again(&url, &random(8)) {
+                url = again;
+            }
             if let Ok(mut served) = SERVED.lock()
                 && let Some(served) = served.as_mut()
             {
-                let doc = crate::collect::random_hex(16).unwrap_or_default();
+                // No random bytes: no word, so no line of its is heard.
+                let of = url.strip_prefix(super::APP).and_then(|host| host.get(..16)).unwrap_or_default();
+                let doc = Some(random(16)).filter(|word| !word.is_empty()).map(|word| format!("{of}{word}"));
+                let doc = doc.unwrap_or_default();
                 served.insert(url.clone(), Bytes { own: bytes.into(), sheet: None, load: Some(n), doc });
             }
             if anew {
@@ -4239,7 +4253,8 @@ mod cef_pages {
     fn open_local(path: &std::path::Path, page: &super::OurPage) -> Option<Page> {
         let context = local_context()?;
         let bytes = crate::collect::read_plain(path, super::MAX_PAGE)?;
-        let url = super::opened_url(page, path, &crate::collect::random_hex(8).ok()?);
+        let n = crate::collect::random_hex(8).ok()?;
+        let url = super::opened_url(page, path, &n);
         let images = matches!(page, super::OurPage::File { .. });
         // A routine's report in its stylesheet: clear, over its pane's ground, as the conversation.
         // Its background cleared by a sheet before its own (in its head: after `</html>` it would be
@@ -4251,7 +4266,7 @@ mod cef_pages {
             .and_then(|at| bytes[..at].windows(6).rposition(|w| w.eq_ignore_ascii_case(b"<style")));
         // An app too: no white before its first paint.
         let clear = sheet.is_some() || super::is_app(&url);
-        let bytes = Bytes { own: bytes.into(), sheet, load: None, doc: crate::collect::random_hex(16).ok()? };
+        let bytes = Bytes { own: bytes.into(), sheet, load: None, doc: n + &crate::collect::random_hex(16).ok()? };
         SERVED.lock().ok()?.get_or_insert_default().insert(url.clone(), bytes);
         open_in(&url, Some(context), None, Opened::Local(url.clone(), images, clear))
     }
@@ -4508,9 +4523,11 @@ mod tests {
         let app = |id: &str| OurPage::App { id: id.into() };
         let file = std::path::Path::new("/a/index.html");
         let opened = opened_url(&app("wheel"), file, "0123456789abcdef");
-        assert_eq!(opened, "ottospace://app-0123456789abcdef.wheel/index.html");
+        assert_eq!(opened, "ottospace://app-0123456789abcdef.a-wheel/index.html");
         assert!(is_app(&opened) && opened_as(&opened, &page_url(&app("wheel"), file)));
         assert!(!opened_as(&opened, &page_url(&app("heel"), file)));
+        let again = opened_again(&opened, "fedcba9876543210").unwrap();
+        assert!(again != opened && opened_as(&again, &page_url(&app("wheel"), file)));
         assert!(!opened_as(&own, &page_url(&app("wheel"), file)) && opened_as(&own, &own));
         assert!(local_allows(&own, &format!("{own}#section")));
         assert!(local_allows(&own, "data:image/png;base64,AAAA"));
