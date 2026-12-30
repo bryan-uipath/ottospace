@@ -237,6 +237,29 @@ impl Plan {
         Some(Fit::around(all, aspect, 0.02, ROOM)?.camera(&canvas.view, aspect))
     }
 
+    /// `belt`'s stretches in sight: it is laid on to the middle of its stations, under them.
+    pub fn seen<'a>(&'a self, belt: &'a Belt) -> impl Iterator<Item = Solid> + 'a {
+        // Off the edge by a hair, so that pointing at a station takes no belt.
+        const HAIR: f32 = 0.01;
+        let ends = [Some(belt.from), belt.to].into_iter().flatten().filter_map(|i| self.sites.get(i));
+        let pads: Vec<Solid> = ends.map(|site| site.pad).collect();
+        belt.laid.iter().filter_map(move |laid| {
+            let mut left = *laid;
+            for pad in &pads {
+                if [0, 2].iter().any(|&i| left.max[i] <= pad.min[i] || left.min[i] >= pad.max[i]) {
+                    continue;
+                }
+                // Out of it at one side; none: all of it is under.
+                let i = [0, 2].into_iter().find(|&i| left.min[i] < pad.min[i] || left.max[i] > pad.max[i])?;
+                match left.min[i] < pad.min[i] {
+                    true => left.max[i] = pad.min[i] - HAIR,
+                    false => left.min[i] = pad.max[i] + HAIR,
+                }
+            }
+            [0, 2].iter().all(|&i| left.max[i] > left.min[i]).then_some(left)
+        })
+    }
+
     /// The station at a point of the picture (shares of it), the nearest.
     pub fn under(&self, camera: &Camera, x: f32, y: f32) -> Option<usize> {
         let ray = camera.ray(x, y);
@@ -417,6 +440,9 @@ mod tests {
                 let plan = plan.unwrap();
                 let over = |a: &Solid, b: &Solid| [0, 2].iter().all(|&i| a.max[i] > b.min[i] && b.max[i] > a.min[i]);
                 for belt in &plan.belts {
+                    let seen: Vec<_> = plan.seen(belt).collect();
+                    let clear = |s: &Solid| !plan.sites.iter().any(|site| over(s, &site.pad));
+                    assert!(!seen.is_empty() && seen.iter().all(clear), "{belt:?} seen under a station");
                     for (i, site) in plan.sites.iter().enumerate() {
                         let joins = i == belt.from || Some(i) == belt.to;
                         assert!(joins || !belt.laid.iter().any(|laid| over(laid, &site.pad)), "{belt:?} over {i}");

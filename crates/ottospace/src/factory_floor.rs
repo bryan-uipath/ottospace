@@ -781,7 +781,7 @@ impl Workspace {
             let from = factory.stations.get(belt.from)?;
             let to = belt.to.map_or(Some("the repository"), |to| Some(&factory.stations.get(to)?.id))?;
             let said = format!("The way from {} to {to}, {}", from.id, lines(from));
-            Some(belt.laid.iter().filter_map(move |laid| part(std::slice::from_ref(laid), said.clone())))
+            Some(plan.seen(belt).filter_map(move |laid| part(&[laid], said.clone())))
         });
         let belts = belts.flatten();
         let stations = plan.sites.iter().zip(&factory.stations);
