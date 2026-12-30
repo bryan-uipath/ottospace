@@ -34310,10 +34310,7 @@ fn a_diffs_word_is_explained_as_the_file_is_now() {
     };
     otto.user_key("g d");
     let at = rect(&gone()["viewers"][rail]["caret_rect"]);
-    for action in ["down", "up"] {
-        let (x, y) = (at[0] + 2., at[1] + at[3] / 2.);
-        otto.call(json!({"cmd": "mouse", "action": action, "x": x, "y": y, "modifiers": ["cmd"], "as": "user"}));
-    }
+    click_with(&otto, [at[0] + 2., at[1] + at[3] / 2.], &["cmd"], true);
     gone();
 }
 

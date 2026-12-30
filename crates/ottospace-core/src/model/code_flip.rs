@@ -139,6 +139,10 @@ impl Model {
             return self.code_back();
         }
         self.rail_keys_told(false, effects);
+        self.code_keys(effects);
+        if self.compose.is_some() {
+            self.put_compose_aside();
+        }
         effects.push(Effect::PanesKeys);
     }
 
@@ -320,62 +324,87 @@ mod tests {
         assert_eq!((m.mode(), &m.layout), (Mode::Normal, &layout));
     }
 
-    #[test]
-    fn a_definition_asked_in_its_diff_opens_among_the_panes_and_comes_back_to_it() {
+    fn code_has_keys(m: &mut Model, on: bool) {
+        m.update(Action::SideRail(Act::Review(Step::Keys { on })).sent_by(Origin::System));
+    }
+
+    /// F12 in the code view's diff of `src/a.ts`, on one display or two, with `main` done in ottospace's window first;
+    /// and the server's answer to come: in `src/b.ts`.
+    fn asked(second: bool, main: impl FnOnce(&mut Model)) -> (Model, Action) {
         use crate::model::language::{Place, Spot, Step as Asks};
         use crate::viewer::Read;
-        for second in [false, true] {
-            let (mut m, _) = laptop();
-            let set = r#"{"side_rail":true,"editor":{"language_servers":{"typescript":"/ts7/tsc"}},"language_repos":["/code/app"]}"#;
-            m.update(Action::SettingsRead { text: set.into(), written: false }.sent_by(Origin::System));
-            let all = [display("built-in", 0.), display("desk", 1512.)];
-            displays(&mut m, &all[..1 + usize::from(second)]);
-            lists(&mut m, ["src/a.ts", "src/b.ts"]);
-            flip(&mut m);
-            read(&mut m, "src/a.ts");
-            let step = |m: &mut Model, step| m.update(Action::Language(step).sent_by(Origin::System));
-            let keys = |m: &mut Model, on| {
-                m.update(Action::SideRail(Act::Review(Step::Keys { on })).sent_by(Origin::System));
+        let (mut m, _) = laptop();
+        let servers = r#"{"typescript":"/ts7/tsc"}"#;
+        let set = format!(r#"{{"editor":{{"language_servers":{servers}}},"language_repos":["{APP}"]}}"#);
+        m.update(Action::SettingsRead { text: set, written: false }.sent_by(Origin::System));
+        let all = [display("built-in", 0.), display("desk", 1512.)];
+        displays(&mut m, &all[..1 + usize::from(second)]);
+        lists(&mut m, ["src/a.ts", "src/b.ts"]);
+        main(&mut m);
+        flip(&mut m);
+        read(&mut m, "src/a.ts");
+        code_has_keys(&mut m, true);
+        let system = |m: &mut Model, action: Action| m.update(action.sent_by(Origin::System));
+        let (hunks, ends, folds, moved) = (vec![1], vec![1], vec![], vec![]);
+        let rows = Read::Diff { rows: 2, hunks, ends, added: 1, removed: 0, cut: false, gone: false, folds, moved };
+        let of = m.rail_reads().unwrap();
+        system(&mut m, Action::SideRail(Act::Read { of, read: rows }));
+        let (path, text) = (format!("{APP}/src/a.ts"), "let a\nlet b\n".to_string());
+        let rows = text.trim_end().into();
+        let shown =
+            Action::ViewerText { pane: RAIL, path: path.clone(), file: path.clone().into(), text: rows, stamp: None };
+        system(&mut m, shown);
+        let place = Some(Place { repo: APP.into(), checkout: APP.into() });
+        system(&mut m, Action::Language(Asks::Placed { file: path.clone(), place }));
+        assert_eq!(m.keyboard_viewer(), Some(RAIL));
+        let effects = user(&mut m, Action::ViewerKey { key: "f12".into() });
+        let read = effects.iter().find_map(|e| match e {
+            Effect::LanguageRead { read, row: Some(_), .. } => Some(*read),
+            _ => None,
+        });
+        let now = Asks::Read { read: read.unwrap(), file: path, text: Some(text), line: Some(1) };
+        let ask = system(&mut m, Action::Language(now)).iter().find_map(|e| match e {
+            Effect::LanguageAsk { ask, .. } => Some(*ask),
+            _ => None,
+        });
+        let spot = Spot { file: format!("{APP}/src/b.ts"), line: 0, column: 4, utf16: true };
+        (m, Action::Language(Asks::Found { ask: ask.unwrap(), said: Ok(Some(spot)) }))
+    }
+
+    #[test]
+    fn a_definition_asked_in_its_diff_opens_among_the_panes_and_comes_back_to_it() {
+        type Main = fn(&mut Model);
+        let zen: Main = |m| drop(user(m, Action::Zen));
+        let chat: Main = |m| {
+            let task = crate::talk::Subject::Task(1);
+            (m.talk, m.agents) = (Some(crate::talk::Talk { task: task.clone(), open: true, keys: true }), vec![task]);
+        };
+        let list: Main = |m| {
+            (0..2).for_each(|_| drop(user(m, Action::FocusDir { dir: Dir::Left })));
+            assert_eq!(m.mode(), Mode::List);
+        };
+        let compose: Main = |m| drop(user(m, Action::ComposeEnter));
+        let home: Main = |m| drop(user(m, Action::SpaceSelect { index: 0 }));
+        let all = [("", false, (|_| ()) as Main), ("", true, |_| ()), ("home", false, home), ("home", true, home)];
+        let more = [("zen", true, zen), ("chat", true, chat), ("list", true, list), ("compose", true, compose)];
+        for (what, second, main) in all.into_iter().chain(more) {
+            let (mut m, found) = asked(second, main);
+            let terminals = |m: &Model| {
+                let drawn = m.drawn_panes().into_iter();
+                drawn.filter(|id| m.pane(*id).unwrap().kind == Kind::Terminal).count()
             };
-            keys(&mut m, true);
-            let (hunks, ends, folds, moved) = (vec![1], vec![1], vec![], vec![]);
-            let rows = Read::Diff { rows: 2, hunks, ends, added: 1, removed: 0, cut: false, gone: false, folds, moved };
-            let of = m.rail_reads().unwrap();
-            m.update(Action::SideRail(Act::Read { of, read: rows }).sent_by(Origin::System));
-            let (path, text) = ("/code/app/src/a.ts", "let a\nlet b");
-            let shown =
-                Action::ViewerText { pane: RAIL, path: path.into(), file: path.into(), text: text.into(), stamp: None };
-            m.update(shown.sent_by(Origin::System));
-            let place = Some(Place { repo: APP.into(), checkout: APP.into() });
-            step(&mut m, Asks::Placed { file: path.into(), place });
-            assert_eq!(m.keyboard_viewer(), Some(RAIL));
-            let effects = user(&mut m, Action::ViewerKey { key: "f12".into() });
-            let read = effects.iter().find_map(|e| match e {
-                Effect::LanguageRead { read, row: Some(_), .. } => Some(*read),
-                _ => None,
-            });
-            let read = Asks::Read {
-                read: read.unwrap(),
-                file: path.into(),
-                text: Some("let a\nlet b\n".into()),
-                line: Some(1),
-            };
-            let effects = step(&mut m, read);
-            let ask = effects.iter().find_map(|e| match e {
-                Effect::LanguageAsk { ask, .. } => Some(*ask),
-                _ => None,
-            });
-            let spot = Spot { file: "/code/app/src/b.ts".into(), line: 0, column: 4, utf16: true };
-            let effects = step(&mut m, Asks::Found { ask: ask.unwrap(), said: Ok(Some(spot)) });
+            let effects = m.update(found.sent_by(Origin::System));
             let to = m.focused.unwrap();
-            assert_eq!((m.code_here(), m.code_open(), m.keyboard_viewer()), (false, second, Some(to)));
+            let at = (m.code_here(), m.code_open(), m.keyboard_viewer());
+            assert_eq!(at, (false, second, Some(to)), "{what} {second}: {:?}", m.mode());
             assert_eq!(effects.contains(&Effect::PanesKeys), second);
-            assert!(m.drawn_panes().contains(&to) && m.language_back());
-            assert_eq!(m.pane(to).unwrap().kind, Kind::File { path: "/code/app/src/b.ts".into() });
-            let effects = user(&mut m, Action::Language(Asks::Back));
-            assert!(effects.contains(&Effect::CodeKeys));
-            keys(&mut m, true);
-            assert_eq!((m.code_here(), m.keyboard_viewer()), (!second, Some(RAIL)));
+            assert!(m.drawn_panes().contains(&to) && m.language_back(), "{what}");
+            assert!(what == "zen" || terminals(&m) > 0, "{what}: none is covered");
+            assert_eq!(m.pane(to).unwrap().kind, Kind::File { path: format!("{APP}/src/b.ts") });
+            let effects = user(&mut m, Action::Language(crate::model::language::Step::Back));
+            assert!(effects.contains(&Effect::CodeKeys), "{what}");
+            code_has_keys(&mut m, true);
+            assert_eq!((m.code_here(), m.keyboard_viewer()), (!second, Some(RAIL)), "{what}");
             assert_eq!(m.rail_diff().map(|(path, _)| path), Some("src/a.ts"));
         }
     }

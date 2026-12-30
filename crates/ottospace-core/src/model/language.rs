@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::completion::{Offer, Word};
 use super::rail_review::RAIL;
-use super::{Effect, Kind, Mode, Model, Origin, PaneId};
+use super::{Action, Effect, Kind, Mode, Model, Origin, PaneId};
 use crate::buffer::Buffer;
 use crate::caret::Stamp;
 use crate::edit;
@@ -391,7 +391,7 @@ impl Model {
         match (key, &self.language.hover) {
             ("ctrl-space" | "alt-escape", _) if self.completes(pane) => Some(Step::Complete),
             ("cmd-y", _) => Some(Step::Hover),
-            ("f12", _) if self.keyboard_editor().is_some() || self.viewer(pane)?.diff => Some(Step::Definition),
+            ("f12", _) => Some(Step::Definition),
             ("escape", Some(_)) => Some(Step::Close),
             ("enter", Some(Hover { shows: Shows::Trust { .. }, .. })) => Some(Step::TurnOn),
             _ => None,
@@ -499,7 +499,10 @@ impl Model {
 
     /// True if a server may be asked of viewer `pane`'s text.
     pub fn language_reads(&self, pane: PaneId) -> bool {
-        self.features.on(Feature::Language) && self.language_file(pane).is_some()
+        // A diff that is not checked out too: the card says so.
+        let diff = || self.viewer(pane).is_some_and(|view| view.diff && view.caret.is_some());
+        let away = || diff() && self.file_path(pane).is_some_and(|path| typescript(&path));
+        self.features.on(Feature::Language) && (self.language_file(pane).is_some() || away())
     }
 
     /// True if ⌃- goes back from a definition: the user is in a viewer one led to.
@@ -569,7 +572,18 @@ impl Model {
         })
     }
 
+    /// `action` is where a definition the user asked for in the code view is: the keyboard goes there, as they asked.
+    pub(super) fn code_leads(&self, action: &Action) -> bool {
+        let Action::Language(Step::Found { ask, said: Ok(Some(_)) }) = action else { return false };
+        let asked = |hover: &Hover| hover.pane == RAIL && hover.ask == *ask && hover.shows == Shows::Waiting;
+        self.language.hover.as_ref().is_some_and(asked)
+    }
+
     fn definition_go(&mut self, hover: Hover, to: Spot, effects: &mut Vec<Effect>) {
+        // Under the sneak labels, say, nothing moves.
+        if self.keyboard_viewer() != Some(hover.pane) {
+            return;
+        }
         let Some(buffer) = self.language_buffer(&hover.file) else { return };
         let [line, column] = place(buffer, hover.byte()).map(|n| n as u32);
         let Hover { pane: from, file, diff, .. } = hover;
@@ -581,7 +595,7 @@ impl Model {
         }
         let Some(pane) = self.spot_go(from, to, effects) else { return };
         // Zen follows: the user asked, though the answer is a server's.
-        if let Some(zen) = self.zen.as_mut().filter(|zen| zen.pane == from) {
+        if let Some(zen) = self.zen.as_mut().filter(|zen| zen.pane == from || from == RAIL) {
             zen.pane = pane;
         }
         let mut came = std::mem::take(&mut self.language.came);
@@ -598,7 +612,7 @@ impl Model {
     fn spot_go(&mut self, pane: PaneId, spot: Spot, effects: &mut Vec<Effect>) -> Option<PaneId> {
         // From the code view it may be no viewer, or none.
         let here = self.focused;
-        let tab = here.map_or(Some(self.tabs[self.active].id), |here| self.tab_of(here));
+        let tab = Some(self.tabs[self.active].id);
         let near = |id: &PaneId| self.on_file(*id, &spot.file) && self.tab_of(*id) == tab;
         let id = match std::iter::once(pane).chain(self.viewers.keys().copied()).find(near) {
             Some(id) => {
@@ -606,7 +620,10 @@ impl Model {
                 id
             }
             None => {
-                self.open_file(spot.file.clone(), Axis::Right, here, false, None, true, effects);
+                // Over a file, never a terminal: beside that; in an empty pane, there.
+                let empty = here.and_then(|id| self.pane(id)).is_some_and(|pane| pane.kind == Kind::Empty);
+                let over = here.filter(|id| self.is_file_pane(*id));
+                self.open_file(spot.file.clone(), Axis::Right, over, false, None, !empty, effects);
                 self.keyboard_viewer().filter(|id| Some(*id) != here)?
             }
         };
@@ -654,9 +671,6 @@ impl Model {
         let completes = want == Want::Completion;
         let Some(pane) = self.keyboard_viewer().filter(|pane| !completes || self.completes(*pane)) else { return };
         let (diff, before) = self.viewer(pane).map_or((false, false), |view| (view.diff, view.before));
-        if diff && completes {
-            return;
-        }
         let clear = self.viewer_clear(pane);
         let Some((view, doc)) = self.view_doc(pane) else { return };
         let top = view.follow_caret(&doc.buffer, clear);
@@ -884,7 +898,6 @@ impl Model {
 mod tests {
     use super::*;
     use crate::layout::Axis;
-    use crate::model::Action;
     use crate::viewer::Read;
 
     const APP: &str = "/code/app";
@@ -1312,6 +1325,7 @@ mod tests {
         key(&mut m, "escape", Origin::User);
         key(&mut m, "cmd-y", Origin::User);
         assert_eq!((shows(&m), m.language_status()), (Some(&Shows::Past(ELSEWHERE)), None));
+        assert!(m.language_reads(pane), "a ⌘-click says so too");
     }
 
     #[test]
@@ -1469,6 +1483,15 @@ mod tests {
         assert_eq!((head(&m), m.viewers.len()), ((from, 1), 1));
         key(&mut m, "f12", Origin::Socket);
         assert_eq!(shows(&m), None, "a client's");
+        // Nor under the sneak labels, begun meanwhile.
+        key(&mut m, "f12", Origin::User);
+        let (source, frame) = (crate::ax::Source::Own { id: "a".into() }, crate::ax::Frame::new(0., 0., 9., 9.));
+        let label = crate::ax::Target { source, frame, clip: None, key: None, beside: false };
+        m.update(Action::SneakEnter { targets: vec![label] }.sent_by(Origin::User));
+        assert_eq!((m.mode(), shows(&m)), (Mode::Sneak, Some(&Shows::Waiting)));
+        let (ask, spot) = (m.language.asks, Spot { file: "/code/app/b.ts".into(), line: 0, column: 0, utf16: true });
+        step(&mut m, Step::Found { ask, said: Ok(Some(spot)) }, Origin::System);
+        assert_eq!((m.focused, m.viewers.len()), (Some(from), 1));
     }
 
     #[test]

@@ -1525,7 +1525,7 @@ else the first pane there showing a file or page. An agent's several summaries s
   a tab in this one's place, or is gone to if this tab shows it already. ⌃- comes back while you are in the file it led to;
   vim's ⌃O too, from the line it led to or with no jump left in the file. The answer moves nothing once the caret has moved. In a diff too, on the lines a hover
   reads: the file itself opens, not its diff, and coming back is to the diff's line; from the code view the panes come
-  back with it, and the code view as you do.
+  back with it (beside a terminal in front, not over it), and the code view as you do.
 - **A word finished** (the same flag and server): ⌃Space while you type lists what may finish it (⌥Esc too: macOS may keep
   ⌃Space for its input sources). Typing on narrows it; ↑ ↓ (⌃P ⌃N) move, ↵, ⇥ or a click takes one, Esc closes. In vim's
   Insert only, and with one cursor. What would add an import is not listed yet.

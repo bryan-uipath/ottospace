@@ -7308,7 +7308,8 @@ pub enum Effect {
     },
     /// Start Fresh: remove `layout.json`, and write none this run.
     ForgetLayout,
-    /// Review Changes opened the code view: its window takes the keyboard, its files' row in sight.
+    /// The code view opened, by Review Changes or back from a definition: its window takes the keyboard, its files' row in
+    /// sight.
     CodeKeys,
     /// A definition asked in the code view on another display opened in a pane: ottospace's window takes the keyboard.
     PanesKeys,
@@ -10596,7 +10597,8 @@ impl Model {
             tabs: self.tabs.iter().map(|tab| tab.id).collect(),
             typing: origin != Origin::User
                 && (self.chat_keys() || self.composing() || self.code_here())
-                && !matches!(&sent.action, Action::AppletMade { make, .. } if self.applet_asks(make)),
+                && !matches!(&sent.action, Action::AppletMade { make, .. } if self.applet_asks(make))
+                && !self.code_leads(&sent.action),
         };
         // A count of keys is no input: it ends no mode and changes nothing on show.
         if let Some(uses) = self.key_use_step(&sent) {
@@ -11141,7 +11143,7 @@ impl Model {
         }
         self.by_user = user;
         // While the user types in the drawer, no one else moves what their keys go to.
-        let typing = !user && (self.chat_keys() || self.composing());
+        let typing = !user && (self.chat_keys() || self.composing()) && !self.code_leads(&action);
         let shown = typing.then(|| (self.tabs[self.active].id, self.talk.clone(), self.city_card));
         // A task's first start that failed with nothing written shows Not running, no composer (#1016):
         // the keyboard leaves the conversation, whatever kept it through this step.
