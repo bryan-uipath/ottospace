@@ -166,6 +166,8 @@ pub(crate) fn run(
     let mut command = Command::new(bun);
     // Its own folder: no `.env` or `bunfig.toml` of another is read. No package is fetched.
     command.args(["--no-install", "host.ts"]).args(title).current_dir(&dir.0).env("NO_COLOR", "1");
+    // Its full path, whatever the app was given: the run is in another folder.
+    command.envs(config::settings_dir().map(|home| ("OTTOSPACE_HOME", home)));
     let timeout = if title.is_some() { CALL_TIMEOUT } else { TIMEOUT };
     let said = match quits {
         Some(quits) => child::run_group(command, timeout, MAX_SAID, &|| quits.load(Relaxed)),
