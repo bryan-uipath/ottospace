@@ -3883,14 +3883,19 @@ const MAKERS: &[Make] = &[
     },
     |g| {
         use crate::model::completion::Offer;
-        use crate::model::language::{Doing, Place, Spot, Step};
+        use crate::model::language::{Doing, Place, Spot, Step, Use};
         let file: String = g.name(&["/code/app/a.ts", "/code/app-2/b.tsx", "/code/other/c.js"]).into();
         let repo: String = g.name(&["/code/app", "/code/other"]).into();
         let place = g.rng.coin().then(|| Place { repo: repo.clone(), checkout: repo.clone() });
         let ask = g.rng.below(4) as u64;
-        Action::Language(match g.rng.below(17) {
+        Action::Language(match g.rng.below(19) {
             0 | 1 => Step::Hover,
             15 => Step::Start,
+            18 => Step::Rest { now: g.m.now.saturating_add(g.rng.below(400) as u64) },
+            17 => {
+                let used = Use { line: g.rng.below(6), columns: [g.rng.below(9), g.rng.below(9)] };
+                Step::Used { ask, uses: vec![used; 2], utf16: g.rng.coin() }
+            }
             16 => {
                 let text = g.rng.coin().then(|| "let a\nlet b\n".to_string());
                 Step::Read { read: ask, file, text, line: g.rng.coin().then(|| g.rng.below(3) as u32) }
@@ -5111,8 +5116,8 @@ fn check_ax_mode(m: &Model) -> Result<(), String> {
 }
 
 /// A brief is kept only with `task_summaries` on, of a reply it was asked for, its links among
-/// those its input held; a suggestion shows only in an empty composer, a recommended choice one
-/// it has.
+/// those its input held; a suggestion shows only in an empty composer with no answer queued, a
+/// recommended choice one it has.
 fn check_briefs(m: &Model) -> Result<(), String> {
     for (task, item, brief) in &m.briefs {
         ensure!(m.briefing.briefs, "task {task}'s brief with the setting off");
@@ -5123,6 +5128,8 @@ fn check_briefs(m: &Model) -> Result<(), String> {
         if m.suggestion(*task).is_some() {
             let chat = m.chat(&crate::talk::Subject::Task(*task));
             ensure!(chat.is_some_and(|chat| chat.draft.text().is_empty()), "task {task}'s suggestion over a draft");
+            let mut queue = m.queue_of(&crate::talk::Subject::Task(*task)).iter();
+            ensure!(queue.all(|queued| queued.draft.is_some()), "task {task}'s suggestion beside a queued answer");
         }
         let urls = m.brief_urls.iter().find(|(t, at, _)| (t, at) == (task, item)).map(|(_, _, urls)| urls);
         let Some(urls) = urls else { return Err(format!("task {task}'s brief at {item}, never asked")) };
@@ -12522,6 +12529,7 @@ fn code(sent: &Envelope) -> String {
             _ if matches!(token.as_str(), "Moved" | "Work" | "Back") && text.get(end + 1) == Some(&'{') => {
                 out += &format!("crate::workers::{token}")
             }
+            _ if token == "Use" => out += "crate::model::language::Use",
             _ if token == "Limits" => out += "crate::model::room::Limits",
             _ if token == "Given" => out += "crate::dispatch::Given",
             // A worker's id: a tuple struct, never a variant.

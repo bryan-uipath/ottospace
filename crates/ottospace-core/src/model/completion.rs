@@ -58,8 +58,15 @@ pub struct Listed<'a> {
 }
 
 /// A character of a name in TypeScript: `$`, and `#` of a private one, too.
-fn names(c: char) -> bool {
+pub(super) fn names(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '$' | '#')
+}
+
+/// Where the name at the end of `text` starts.
+pub(super) fn name_start(text: &str) -> usize {
+    // By its first character: `é` may be two.
+    let letters = text.grapheme_indices(true).rev().take_while(|(_, letter)| letter.starts_with(names));
+    letters.last().map_or(text.len(), |(at, _)| at)
 }
 
 impl Model {
@@ -75,9 +82,7 @@ impl Model {
     /// The word viewer `pane`'s caret is at the end of; empty after e.g. a `.`.
     pub(super) fn word_at(&self, pane: PaneId) -> Option<Word> {
         let (before, after) = self.doc(pane)?.buffer.text().split_at(self.viewer(pane)?.caret.as_ref()?.head);
-        // By its first character: `é` may be two.
-        let letters = before.grapheme_indices(true).rev().take_while(|(_, letter)| letter.starts_with(names));
-        let start = letters.last().map_or(before.len(), |(at, _)| at);
+        let start = name_start(before);
         let mut around = DefaultHasher::new();
         (&before[..start], after).hash(&mut around);
         Some(Word { start, around: around.finish() })

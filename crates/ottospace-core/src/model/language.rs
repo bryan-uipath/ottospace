@@ -4,8 +4,11 @@
 //! (`Effect::LanguageAsk`). Design: `docs/ai/language-support/plan.md`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
-use super::completion::{Offer, Word};
+use unicode_segmentation::UnicodeSegmentation;
+
+use super::completion::{Offer, Word, name_start, names};
 use super::rail_review::RAIL;
 use super::{Action, Effect, Kind, Mode, Model, Origin, PaneId};
 use crate::buffer::Buffer;
@@ -22,6 +25,10 @@ pub(crate) const SHELLS_ALONE: &str = "only Taloplex says what a language server
 const MOST: usize = 2;
 /// How long one runs on with no file of its repository open.
 const IDLE_MS: u64 = 5 * 60 * 1000;
+/// How long the caret rests on a word before its uses are asked for: not at each word it passes.
+const REST_MS: u64 = 150;
+/// The longest line whose uses are lit, in bytes: as the longest that wraps.
+const LONGEST: usize = 20_000;
 
 /// One action (`Action::Language`).
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +92,23 @@ pub enum Step {
         ask: u64,
         said: Result<Vec<Offer>, String>,
     },
+    /// It is `now`, the caret where it was (`Model::language_rests`).
+    Rest {
+        now: u64,
+    },
+    /// As `Answer`, to a `Want::Uses`: none if it failed, which is never said. `utf16`: as `Spot`'s.
+    Used {
+        ask: u64,
+        uses: Vec<Use>,
+        utf16: bool,
+    },
+}
+
+/// Where a file uses a name: its line, from 0, and the columns it is between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Use {
+    pub line: usize,
+    pub columns: [usize; 2],
 }
 
 /// What is asked about the word at the caret.
@@ -93,6 +117,8 @@ pub enum Want {
     Hover,
     Definition,
     Completion,
+    /// Where else its file uses it: asked by itself, once the caret rests there.
+    Uses,
 }
 
 /// A place in a file (its real path), as a server says it: `column` counts UTF-16 units, or bytes.
@@ -227,6 +253,28 @@ impl Hover {
     }
 }
 
+/// The word the caret is in, and the revision of its file: in a diff, of that as it is now.
+#[derive(Clone, Debug, PartialEq)]
+struct Rests {
+    pane: PaneId,
+    file: String,
+    text: Option<Revision>,
+    word: Range<usize>,
+}
+
+/// Its uses in its file, lit until the caret or the text is elsewhere.
+#[derive(Clone, Debug)]
+struct Uses {
+    of: Rests,
+    /// When the caret came: none until the shell says the time (`Step::Rest`), `Model::now` being up to a second old.
+    since: Option<u64>,
+    /// The last question about them: a diff's row looked for in the file as it is now, then its server's. None:
+    /// the caret may still move on.
+    asked: Option<u64>,
+    /// By line, the bytes in it.
+    found: BTreeMap<usize, Vec<Range<usize>>>,
+}
+
 /// Said of a diff's removed row.
 const REMOVED: &str = "This line is removed: only the file as it is now is read.";
 /// Of one the file does not say there now.
@@ -287,6 +335,12 @@ struct After {
     fresh: bool,
 }
 
+impl After {
+    fn revision(&self) -> Revision {
+        (None, self.version)
+    }
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Language {
     /// `editor.language_servers.typescript`.
@@ -303,6 +357,7 @@ pub(crate) struct Language {
     /// doing, or time's.
     entered: Option<PaneId>,
     pub(super) hover: Option<Hover>,
+    uses: Option<Uses>,
     asks: u64,
     /// The files open in a diff alone.
     afters: BTreeMap<String, After>,
@@ -425,7 +480,7 @@ impl Model {
             Step::Placed { file, place } => {
                 self.language.places.entry(file).and_modify(|known| *known = Some(place));
             }
-            Step::Read { read, file, text, line } => self.after_read(read, file, text, line),
+            Step::Read { read, file, text, line } => self.after_read(read, file, text, line, effects),
             Step::Ended { repo, why } => {
                 let Language { servers, ended, places, hover, .. } = &mut self.language;
                 let Some(at) = servers.iter().position(|server| server.repo == repo) else { return };
@@ -450,6 +505,8 @@ impl Model {
                     };
                 }
             }
+            Step::Rest { now } => self.uses_rest(now, effects),
+            Step::Used { ask, uses, utf16 } => self.uses_found(ask, &uses, utf16),
             Step::Found { ask, said } => {
                 let asked = |hover: &&mut Hover| hover.ask == ask && hover.shows == Shows::Waiting;
                 let Some(hover) = self.language.hover.as_mut().filter(asked) else { return };
@@ -699,7 +756,14 @@ impl Model {
     }
 
     /// `file` as it is now, and where the row asked about is in it: in its editor's text, unsaved too, if one is open.
-    fn after_read(&mut self, read: u64, file: String, text: Option<String>, line: Option<u32>) {
+    fn after_read(
+        &mut self,
+        read: u64,
+        file: String,
+        text: Option<String>,
+        line: Option<u32>,
+        effects: &mut Vec<Effect>,
+    ) {
         let after = self.language.afters.entry(file.clone()).or_default();
         // Not one that comes after a later one's.
         if read >= after.read {
@@ -708,14 +772,18 @@ impl Model {
                 (after.buffer, after.version) = (text.as_deref().map(Buffer::new), after.version + 1);
             }
         }
+        let now = self.revision_now(&file);
+        if let Some(uses) = self.language.uses.as_mut().filter(|uses| uses.asked == Some(read)) {
+            // Its own read is no change of the text.
+            uses.of.text = now;
+            let Rests { pane, word, .. } = uses.of.clone();
+            if let Some(byte) = self.byte_now(pane, word.start, &file, line) {
+                self.uses_ask(byte, effects);
+            }
+        }
         let asked = |hover: &&Hover| hover.diff && hover.ask == read && hover.shows == Shows::Placing;
         let Some(hover) = self.language.hover.as_ref().filter(asked) else { return };
-        let found = self.doc(hover.pane).zip(line).and_then(|(diff, line)| {
-            let (row, line) = (diff.buffer.line_of(hover.at.1), line as usize);
-            let now = self.language_buffer(&file)?;
-            let same = line < now.lines() && now.line(line) == diff.buffer.line(row);
-            same.then(|| now.line_start(line) + hover.at.1 - diff.buffer.line_start(row))
-        });
+        let found = self.byte_now(hover.pane, hover.at.1, &file, line);
         let Some(hover) = self.language.hover.as_mut() else { return };
         match found {
             Some(_) => hover.now = found,
@@ -723,7 +791,123 @@ impl Model {
         }
     }
 
-    /// Diff `pane` has other rows: its file may have another text.
+    /// Byte `at` of diff `pane` in `file` as it is now, `line` of it being that row: none if it says something else there.
+    fn byte_now(&self, pane: PaneId, at: usize, file: &str, line: Option<u32>) -> Option<usize> {
+        let (diff, line) = (&self.doc(pane)?.buffer, line? as usize);
+        let (row, now) = (diff.line_of(at), self.language_buffer(file)?);
+        Self::row_is(diff, row, now, line).then(|| now.line_start(line) + at - diff.line_start(row))
+    }
+
+    /// Diff row `row` of `shown` is `line` of `now`, the file as it is now.
+    fn row_is(shown: &Buffer, row: usize, now: &Buffer, line: usize) -> bool {
+        line < now.lines() && now.line(line) == shown.line(row)
+    }
+
+    /// The word the one caret of viewer `pane` is in or at the end of, if a server that is ready reads it.
+    fn rests(&self, pane: PaneId) -> Option<Rests> {
+        let (view, file) = (self.viewer(pane)?, self.language_file(pane)?);
+        let repo = &self.language.on(&file)?.repo;
+        if self.language_at(repo).is_none_or(|at| *at == Doing::Starting) || view.before {
+            return None;
+        }
+        let caret = view.caret.as_ref().filter(|caret| caret.anchor == caret.head && caret.marked.is_none())?;
+        if !view.cursors.is_empty() || self.viewer_visual(pane).is_some() {
+            return None;
+        }
+        let (before, after) = self.doc(pane)?.buffer.text().split_at(caret.head);
+        let on: usize = after.graphemes(true).take_while(|letter| letter.starts_with(names)).map(str::len).sum();
+        let word = name_start(before)..caret.head + on;
+        // Vim's block is on a character, not after one.
+        let block = on == 0 && self.viewer_mode(pane).is_some_and(|mode| mode != crate::vim_edit::Mode::Insert);
+        (!word.is_empty() && !block).then(|| Rests { pane, text: self.revision_now(&file), file, word })
+    }
+
+    /// What was lit goes once the caret or the text is elsewhere.
+    fn settle_uses(&mut self, pane: Option<PaneId>) {
+        let of = pane.and_then(|pane| self.rests(pane));
+        if self.language.uses.as_ref().map(|uses| &uses.of) != of.as_ref() {
+            self.language.uses = of.map(|of| Uses { of, since: None, asked: None, found: BTreeMap::new() });
+        }
+    }
+
+    /// The caret still is where it came, at `now`: once it has rested there for `REST_MS`, its word is asked about.
+    pub(super) fn uses_rest(&mut self, now: u64, effects: &mut Vec<Effect>) {
+        let Some(uses) = self.language.uses.as_mut().filter(|uses| uses.asked.is_none()) else { return };
+        if now < uses.since.get_or_insert(now).saturating_add(REST_MS) {
+            return;
+        }
+        let Rests { pane, file, word, .. } = uses.of.clone();
+        if !self.viewer(pane).is_some_and(|view| view.diff) {
+            return self.uses_ask(word.start, effects);
+        }
+        let Some(row) = self.doc(pane).map(|doc| doc.buffer.line_of(word.start) as u32) else { return };
+        let read = self.after_ask(file, Some((pane, row)), effects);
+        self.language.uses.iter_mut().for_each(|uses| uses.asked = Some(read));
+    }
+
+    /// Asks for the uses of what is at `byte` of the file as it is now.
+    fn uses_ask(&mut self, byte: usize, effects: &mut Vec<Effect>) {
+        let Language { uses: Some(uses), places, asks, .. } = &mut self.language else { return };
+        let file = uses.of.file.clone();
+        let Some(Some(Some(Place { repo, .. }))) = places.get(&file) else { return };
+        *asks += 1;
+        uses.asked = Some(*asks);
+        effects.push(Effect::LanguageAsk { ask: *asks, want: Want::Uses, repo: repo.clone(), file, byte });
+    }
+
+    fn uses_found(&mut self, ask: u64, used: &[Use], utf16: bool) {
+        let Some(uses) = self.language.uses.as_ref().filter(|uses| uses.asked == Some(ask)) else { return };
+        let Some(buffer) = self.language_buffer(&uses.of.file) else { return };
+        let mut found: BTreeMap<usize, Vec<Range<usize>>> = BTreeMap::new();
+        for Use { line, columns } in used {
+            // Not a minified one's: each use counts its line's characters from the start.
+            let text = Some(buffer.line(*line)).filter(|text| text.len() <= LONGEST).unwrap_or_default();
+            let [from, to] = columns.map(|at| text.floor_char_boundary(units_in(text, at, utf16)));
+            let on = found.entry(*line).or_default();
+            if from < to && !on.contains(&(from..to)) {
+                on.push(from..to);
+            }
+        }
+        // One alone is the word itself.
+        if found.values().map(Vec::len).sum::<usize>() > 1
+            && let Some(uses) = &mut self.language.uses
+        {
+            uses.found = found;
+        }
+    }
+
+    /// The uses, of the word viewer `pane`'s caret rests on, that row `row` shows: bytes in it. `line`: the row's in
+    /// the file, from 0; in a diff none for one removed.
+    pub fn language_uses(&self, pane: PaneId, row: usize, line: Option<u32>) -> &[Range<usize>] {
+        let found = || {
+            let uses = self.language.uses.as_ref().filter(|uses| uses.of.pane == pane)?;
+            let line = line? as usize;
+            let found = uses.found.get(&line)?;
+            // A diff's row may say what its file does no more.
+            let (shown, now) = (&self.doc(pane)?.buffer, self.language_buffer(&uses.of.file)?);
+            Self::row_is(shown, row, now, line).then_some(found.as_slice())
+        };
+        found().unwrap_or_default()
+    }
+
+    /// When `uses_rest` has something to do: at once, for a caret that just came.
+    fn uses_due(&self) -> Option<u64> {
+        let waits = self.language.uses.as_ref().filter(|uses| uses.asked.is_none())?;
+        Some(waits.since.map_or(0, |since| since.saturating_add(REST_MS)))
+    }
+
+    /// True if `Step::Rest` is to say it is `now`: looked at each time the shell wakes, a `Tick` being too seldom.
+    pub fn language_rests(&self, now: u64) -> bool {
+        self.uses_due().is_some_and(|at| at <= now)
+    }
+
+    /// Which text `file` has, as its server is to have it.
+    fn revision_now(&self, file: &str) -> Option<Revision> {
+        let after = || self.language.afters.get(file).map(After::revision);
+        self.buffers.get(file).map(|doc| doc.revision()).or_else(after)
+    }
+
+    /// Diff `pane` was read again: its file may have another text.
     pub(super) fn after_stale(&mut self, pane: PaneId) {
         let file = self.diff_file(pane);
         if let Some(after) = file.and_then(|file| self.language.afters.get_mut(&file)) {
@@ -734,6 +918,7 @@ impl Model {
     /// Diff `pane` has other rows, or its other page: the hover was of those before.
     pub(super) fn hover_leaves(&mut self, pane: PaneId) {
         self.language.hover.take_if(|hover| hover.pane == pane);
+        self.language.uses.take_if(|uses| uses.of.pane == pane);
     }
 
     /// After every step: each open file is placed, the servers are those the open files need, and the
@@ -745,6 +930,7 @@ impl Model {
             self.language.servers.clear();
             self.language.ended.clear();
             self.language.hover = None;
+            self.language.uses = None;
             self.language.came.clear();
             self.language.landing = None;
             return;
@@ -793,6 +979,9 @@ impl Model {
         }
         self.settle_servers(&open, keyboard);
         self.settle_hover(effects);
+        // They stay lit under the labels.
+        let lit = || self.language.uses.as_ref().map(|uses| uses.of.pane).filter(|_| sneaks);
+        self.settle_uses(keyboard.or_else(lit));
     }
 
     fn settle_servers(&mut self, open: &BTreeSet<String>, keyboard: Option<PaneId>) {
@@ -865,7 +1054,7 @@ impl Model {
         let wanted = self.language.servers.iter().map(|server| {
             let (mut folders, mut files) = (BTreeSet::new(), BTreeMap::new());
             let afters = self.language.afters.iter().filter(|(_, after)| after.buffer.is_some());
-            let afters = afters.map(|(file, after)| (file, (None, after.version)));
+            let afters = afters.map(|(file, after)| (file, after.revision()));
             // The editor's text over the file's.
             for (file, revision) in afters.chain(self.buffers.iter().map(|(file, doc)| (file, doc.revision()))) {
                 if let Some(place) = self.language.on(file).filter(|place| place.repo == server.repo) {
@@ -878,9 +1067,10 @@ impl Model {
         wanted.collect()
     }
 
-    /// When the first server with no file open ends.
+    /// When the first server with no file open ends, or the caret has rested on its word.
     pub(super) fn language_ends(&self) -> Option<u64> {
-        self.language.servers.iter().filter_map(|server| Some(server.idle?.saturating_add(IDLE_MS))).min()
+        let idle = self.language.servers.iter().filter_map(|server| Some(server.idle?.saturating_add(IDLE_MS)));
+        idle.chain(self.uses_due()).min()
     }
 
     /// An open file's text, saved or not; one a diff alone shows, as it was read.
@@ -1353,7 +1543,8 @@ mod tests {
         assert_eq!(m.language_text(DIFFED), Some("let a\nlet b\n"), "one that comes late");
         let (path, file, text) = (DIFFED.to_string(), DIFFED.into(), "let a\nlet old\nlet c".into());
         let rows = Action::ViewerText { pane, path, file, text, stamp: None };
-        assert_eq!(reads(&m.update(rows.sent_by(Origin::System))).len(), 1);
+        assert_eq!(reads(&m.update(rows.clone().sent_by(Origin::System))).len(), 1);
+        assert_eq!(reads(&m.update(rows.sent_by(Origin::System))).len(), 1, "a staged change's same rows");
     }
 
     #[test]
@@ -1802,5 +1993,112 @@ mod tests {
         offered(&mut m, 1, vec![offer("cafe\u{301}s", None)]);
         key(&mut m, "enter", Origin::User);
         assert_eq!(text(&m), "cafe\u{301}slet a\nlet b\n");
+    }
+
+    /// The model's next question of a word's uses: its number and byte.
+    fn uses_asked(effects: &[Effect]) -> Option<(u64, usize)> {
+        effects.iter().find_map(|effect| match effect {
+            Effect::LanguageAsk { ask, want: Want::Uses, byte, .. } => Some((*ask, *byte)),
+            _ => None,
+        })
+    }
+
+    fn tick(m: &mut Model, now: u64) -> Vec<Effect> {
+        m.update(Action::Tick { now }.sent_by(Origin::System))
+    }
+
+    fn rest(m: &mut Model, now: u64) -> Vec<Effect> {
+        step(m, Step::Rest { now }, Origin::System)
+    }
+
+    fn used(m: &mut Model, ask: u64, uses: &[(usize, [usize; 2])]) {
+        let uses = uses.iter().map(|(line, columns)| Use { line: *line, columns: *columns }).collect();
+        step(m, Step::Used { ask, uses, utf16: true }, Origin::System);
+    }
+
+    #[test]
+    fn a_words_other_uses_are_lit_once_the_caret_rests_on_it() {
+        let mut m = with(&[APP]);
+        let file = "/code/app/a.ts";
+        let (pane, _) = open(&mut m, file);
+        read_text(&mut m, pane, file, "let é = tide;\nétide(tide)\n", 2);
+        placed(&mut m, file, APP, APP);
+        for _ in 0..8 {
+            key(&mut m, "right", Origin::User);
+        }
+        assert_eq!((uses_asked(&tick(&mut m, 1000)), m.uses_due()), (None, None), "never of one not ready");
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        // The rest is from when it came, not the last tick.
+        assert!(m.language_rests(1900));
+        assert_eq!(uses_asked(&rest(&mut m, 1900)), None);
+        assert_eq!((m.next_due(), m.language_rests(2049)), (Some(1900 + REST_MS), false));
+        assert_eq!(uses_asked(&rest(&mut m, 2049)), None);
+        // Along the word it still rests there; on another it starts over.
+        key(&mut m, "right", Origin::User);
+        assert_eq!(m.uses_due(), Some(1900 + REST_MS));
+        let (ask, byte) = uses_asked(&rest(&mut m, 1900 + REST_MS)).unwrap();
+        assert_eq!((byte, m.uses_due()), ("let é = ".len(), None));
+        assert_eq!(uses_asked(&tick(&mut m, 5000)), None, "asked once");
+        let lit = |m: &Model, row: usize| m.language_uses(pane, row, Some(row as u32)).to_vec();
+        used(&mut m, ask + 1, &[(0, [8, 12]), (1, [6, 10])]);
+        assert!(lit(&m, 0).is_empty(), "another question's");
+        used(&mut m, ask, &[(0, [8, 12]), (1, [6, 10]), (9, [0, 4])]);
+        assert_eq!((lit(&m, 0), lit(&m, 1)), (vec![9..13], vec![7..11]));
+        // A question of the user's leaves them be, and is not theirs.
+        key(&mut m, "cmd-y", Origin::User);
+        assert_eq!((shows(&m), lit(&m, 1)), (Some(&Shows::Waiting), vec![7..11]));
+        key(&mut m, "escape", Origin::User);
+        // Typed in, or left, they go.
+        m.update(Action::ViewerKey { key: "backspace".into() });
+        assert!(lit(&m, 0).is_empty());
+        rest(&mut m, 6000);
+        let (ask, _) = uses_asked(&tick(&mut m, 6000 + REST_MS)).unwrap();
+        used(&mut m, ask, &[(0, [8, 11]), (0, [8, 11]), (0, [90, 91]), (7, [0, 3])]);
+        assert!(lit(&m, 0).is_empty(), "the word alone");
+        key(&mut m, "left", Origin::User);
+        key(&mut m, "left", Origin::User);
+        assert_eq!((uses_asked(&tick(&mut m, 7000)), m.uses_due()), (None, None), "on no word");
+        // A selection is no rest.
+        key(&mut m, "shift-right", Origin::User);
+        key(&mut m, "shift-right", Origin::User);
+        assert_eq!(m.uses_due(), None);
+    }
+
+    #[test]
+    fn a_diffs_uses_are_those_of_the_file_as_it_is_now() {
+        let mut m = with(&[APP]);
+        let pane = diffed(&mut m);
+        placed(&mut m, DIFFED, APP, APP);
+        after(&mut m, "let a\nlet b\n", None);
+        step(&mut m, Step::At { repo: APP.into(), at: Doing::Ready }, Origin::System);
+        let reads = |effects: &[Effect]| {
+            effects.iter().find_map(|effect| match effect {
+                Effect::LanguageRead { row, .. } => *row,
+                _ => None,
+            })
+        };
+        key(&mut m, "j", Origin::User);
+        rest(&mut m, 1000);
+        assert_eq!(reads(&rest(&mut m, 1000 + REST_MS)), Some((pane, 2)));
+        let asked = after(&mut m, "let a\nlet b\n", Some(1));
+        let (ask, byte) = uses_asked(&asked).unwrap();
+        assert_eq!(byte, "let a\n".len());
+        used(&mut m, ask, &[(0, [0, 3]), (1, [0, 3])]);
+        let lit = |m: &Model, row: usize, line| m.language_uses(pane, row, line).to_vec();
+        assert_eq!((lit(&m, 0, Some(0)), lit(&m, 2, Some(1))), (vec![0..3], vec![0..3]));
+        assert!(lit(&m, 1, None).is_empty(), "a line removed");
+        assert!(lit(&m, 1, Some(1)).is_empty(), "one that says something else");
+        // Its file written since: asked anew. A read of its own number, as each has.
+        m.language.asks += 1;
+        after(&mut m, "let a\nlet c\n", None);
+        assert!(lit(&m, 0, Some(0)).is_empty());
+        rest(&mut m, 2000);
+        assert_eq!(reads(&rest(&mut m, 2000 + REST_MS)), Some((pane, 2)));
+        assert_eq!(uses_asked(&after(&mut m, "let a\nlet c\n", Some(1))), None);
+        assert_eq!(m.uses_due(), None, "nor again");
+        // Until its file says that line once more.
+        m.language.asks += 1;
+        after(&mut m, "let a\nlet b\n", None);
+        assert_eq!(m.uses_due(), Some(0));
     }
 }
