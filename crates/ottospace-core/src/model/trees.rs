@@ -349,7 +349,7 @@ mod tests {
         assert!(!m.trees[&ATLAS].reading);
     }
 
-    /// Its link back: read again, by open Repos alone.
+    /// Its link back: read again, by open rows alone.
     #[test]
     fn open_repos_are_read_again_once_its_link_is_back() {
         let mut m = opened();
