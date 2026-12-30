@@ -19,7 +19,7 @@ use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::Provider;
 use ottospace_core::tasks::TaskId;
 use ottospace_core::workers::{
-    self as core_workers, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
+    self as core_workers, Access, AccessMap, Link as WorkerLink, Os, PairStep, Peer, Said, Vitals, Worker, WorkerId,
 };
 use ottospace_core::{Action, Origin};
 use ottospace_link::code::PairingCode;
@@ -724,7 +724,9 @@ impl Workspace {
                             arch: hello.arch,
                             runners: hello.runners.iter().filter_map(|r| RunnerId::named(r)).collect(),
                             aliases: hello.aliases,
-                            full: hello.full,
+                            levels: hello.version >= ottospace_link::msg::LEVELS,
+                            raises: (hello.version >= ottospace_link::msg::TASKS).then_some(hello.raises),
+                            access: access_said(&hello.access, hello.full),
                             policy_rev: hello.policy_rev,
                             offline_limit: hello.offline_limit,
                             moves: hello.version >= ottospace_link::msg::MOVES,
@@ -1315,23 +1317,37 @@ impl Workspace {
         self.dispatch(Action::HostStepped { host, step: Step::Failed { why } }, Origin::System, window, cx);
     }
 
-    /// `Effect::HostSignIn`: the sign-in there, in a terminal of the user's. Failed
-    /// anywhere (no program, no SSH, no sign-in), its words stay to be read.
+    /// `Effect::HostSignIn`: the sign-in there, in a terminal of the user's.
     pub(crate) fn sign_in_terminal(
         &self,
         host: &HostId,
         login: Login,
         vars: &[(&str, String)],
     ) -> std::io::Result<crate::Terminal> {
+        self.host_terminal(host, |p| hosts::sign_in(p, host, login), ottospace_core::hosts::NOT_SIGNED_IN, vars)
+    }
+
+    /// `Effect::HostShell`: a login shell there.
+    pub(crate) fn shell_terminal(&self, host: &HostId, vars: &[(&str, String)]) -> std::io::Result<crate::Terminal> {
+        self.host_terminal(host, |p| hosts::shell(p, host), ottospace_core::hosts::SHELL_ENDED, vars)
+    }
+
+    /// `argv`'s program on `host`; ended by an error, `ended` is said under its words, which stay to be read.
+    fn host_terminal(
+        &self,
+        host: &HostId,
+        argv: impl FnOnce(&Provider) -> Result<Vec<String>, String>,
+        ended: &str,
+        vars: &[(&str, String)],
+    ) -> std::io::Result<crate::Terminal> {
         // The program's folder first on the login shell's `PATH`; each word a parameter.
         const RUN: &str = r#"export PATH="$1:$PATH"; no="$2"; shift 2; "$@" || { echo; echo "$no"; read -r _; }"#;
         let provider = self.model.workers_reach.providers.get(&host.provider);
-        let argv =
-            provider.ok_or_else(|| "its provider is gone".to_string()).and_then(|p| hosts::sign_in(p, host, login));
+        let argv = provider.ok_or_else(|| "its provider is gone".to_string()).and_then(argv);
         let failed = |why: String| ["/bin", "/bin/sh", "-c", r#"echo "$0"; exit 1"#, &why].map(String::from).to_vec();
         let mut argv = argv.unwrap_or_else(failed);
-        argv.insert(1, ottospace_core::hosts::NOT_SIGNED_IN.into());
-        crate::Terminal::run(RUN, argv, vars, None)
+        argv.insert(1, ended.into());
+        crate::Terminal::run(RUN, argv, vars, None).map(crate::Terminal::elsewhere)
     }
 
     /// `Effect::WorkerForget`: revoked now if connected, else at its next connection.
@@ -1488,6 +1504,7 @@ impl Workspace {
                     "lease_left": w.lease_left(now),
                     "open": self.model.machines_open.contains(&w.id),
                     "tasks": tasks,
+                    "counts": self.model.machine_counts(w.id),
                     "worktrees": self.trees_state(w.id),
                     "run_here": run_here,
                 })
@@ -1510,7 +1527,7 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// A worker's worktrees in the state, once its row was opened.
+    /// A worker's worktrees in the state, once its Repos were opened.
     fn trees_state(&self, worker: WorkerId) -> serde_json::Value {
         let test = std::env::var_os("OTTOSPACE_E2E").is_some();
         let Some(trees) = self.model.trees.get(&worker).filter(|_| test) else { return serde_json::Value::Null };
@@ -1548,11 +1565,13 @@ impl Workspace {
                 Ask::Connect(_) => "connect",
                 Ask::Create(_) => "create",
                 Ask::Delete(_) => "delete",
-                Ask::Access(..) => "access",
+                Ask::Levels(..) | Ask::Access(..) => "access",
+                Ask::Editor(_) => "editor",
                 Ask::Remove(_) => "remove",
                 Ask::Tree(..) => "tree",
             }),
             "deleting": h.deleting.is_some(),
+            "opening": h.opening.is_some(),
             // Whether its code is known, never the code.
             "signing": h.signing.as_ref().map(|s| s.code.is_some()),
             "connecting": h.connecting.as_ref().map(|(_, stage)| stage.words()),
@@ -1614,9 +1633,19 @@ fn restored(p: &Paired, now: u64) -> Worker {
         moves: false,
         limits: false,
         gives: false,
-        full: false,
+        access: Default::default(),
+        levels: false,
+        raises: None,
         host: p.host.clone(),
     }
+}
+
+/// What each runner does there unasked, as its hello says. `full`: an older worker's one word, for the one runner it runs.
+fn access_said(said: &std::collections::BTreeMap<String, String>, full: bool) -> AccessMap {
+    if said.is_empty() && full {
+        return AccessMap::from([(RunnerId::Claude, Access::Full)]);
+    }
+    said.iter().filter_map(|(name, access)| Some((RunnerId::named(name)?, Access::named(access)?))).collect()
 }
 
 /// What the pane says of a pairing that failed.

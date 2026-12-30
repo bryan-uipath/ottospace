@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::capture::plain;
+use crate::runner::RunnerId;
 use crate::settings::Provider;
-use crate::workers::{Os, State, Worker};
+use crate::workers::{Access, Os, State, Worker};
 
 /// The most machines listed, and the longest name or status kept of one.
 const MOST: usize = 64;
@@ -45,8 +46,12 @@ pub enum Ask {
     Create(String),
     /// The machine goes for good, and its worker here.
     Delete(HostId),
-    /// Agents there may do anything its account can, unasked; `false`: they ask again.
-    Access(HostId, bool),
+    /// Which level a runner there has: asked with a button for each, its yes an `Access`.
+    Levels(HostId, RunnerId),
+    /// What a runner there may do unasked from now on.
+    Access(HostId, RunnerId, Access),
+    /// The user's editor opened on it: nothing to confirm, so never asked.
+    Editor(HostId),
     /// The worker's pairing is forgotten; the machine stays. Asked while Machines shows, never later.
     Remove(crate::workers::WorkerId),
     /// A worktree a task got there goes, what is not committed in it with it: its folder's alias and name.
@@ -167,6 +172,8 @@ pub struct Signing {
 pub const SIGN_IN_USERS: &str = "this pane is a sign-in: the user's alone";
 /// What a sign-in's terminal says as one fails, a line of its own.
 pub const NOT_SIGNED_IN: &str = "Not signed in. Press return to close.";
+/// As a terminal on a machine ends with an error: its SSH down, or its last command's.
+pub const SHELL_ENDED: &str = "The terminal there ended. Press return to close.";
 
 /// The one-time code `gh auth login` says in `text`, by its whole line, the first: no other text gives one,
 /// as the user approves what it names.
@@ -214,6 +221,8 @@ pub struct Hosts {
     pub sign_asks: u64,
     /// The terminal the user signs in through, and where.
     pub signing: Option<Signing>,
+    /// The open terminals on machines: kept over no restart, as a shell here is not theirs.
+    pub shells: Vec<(crate::model::PaneId, HostId)>,
     /// The one a repository is being cloned on.
     pub cloning: Option<HostId>,
     /// What the user asked for there: the first is being cloned, the rest wait. Empty with none.
@@ -227,6 +236,8 @@ pub struct Hosts {
     pub cloned: Option<(HostId, Vec<String>)>,
     /// The one whose access is being changed.
     pub granting: Option<HostId>,
+    /// The one the user's editor is being opened on.
+    pub opening: Option<HostId>,
     /// The variables on show, and how many asks of any so far.
     pub vars: Option<Vars>,
     pub var_asks: u64,
@@ -249,7 +260,7 @@ pub struct CloneSaid {
 impl Hosts {
     /// Whether machine `id`'s row shows a question: Connect, Delete or its access.
     pub(crate) fn asks_of(&self, id: &HostId) -> bool {
-        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Access(of, _)) if of == id)
+        matches!(&self.asked, Some(Ask::Connect(of) | Ask::Delete(of) | Ask::Levels(of, _)) if of == id)
     }
 
     /// Every machine listed, provider by provider.
@@ -266,7 +277,9 @@ impl Hosts {
         let same = |key: &String| now.contains_key(key) && was.get(key) == now.get(key);
         self.of.retain(|key, _| same(key));
         self.asked = self.asked.take().filter(|ask| match ask {
-            Ask::Connect(id) | Ask::Delete(id) | Ask::Access(id, _) => same(&id.provider),
+            Ask::Connect(id) | Ask::Delete(id) | Ask::Levels(id, _) | Ask::Access(id, ..) | Ask::Editor(id) => {
+                same(&id.provider)
+            }
             Ask::Create(provider) => same(provider),
             // Its worker is the model's to look for (`remove_worker`).
             Ask::Remove(_) | Ask::Tree(..) => true,

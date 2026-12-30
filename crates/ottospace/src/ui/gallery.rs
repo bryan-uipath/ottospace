@@ -85,7 +85,15 @@ fn rows() -> Div {
             let h = super::section_heading(id(format!("heading{open}{state:?}")), open, "app-api", 3, None, state);
             case(format!("{} {state:?}", if open { "open" } else { "folded" }), width(h))
         });
-    div().flex().flex_col().gap(px(theme::SPACE_2)).children(rows).child(group("section heading", headings))
+    // A tree: a heading, one in it, and that one's leaf.
+    let heading = |name: &'static str, depth| {
+        super::nested(super::section_heading(id(format!("nested-{name}")), true, name, 1, None, State::Rest), depth)
+    };
+    let leaf = super::list_row(id("nested-leaf".into()), Row::Normal, State::Rest).child("fix-login");
+    let tree = div().w(px(220.)).child(heading("Repos", 0)).child(heading("app", 1)).child(super::nested(leaf, 1));
+    let nested = group("nested", [case("0, 1, a leaf at 1", tree)]);
+    let headings = group("section heading", headings);
+    div().flex().flex_col().gap(px(theme::SPACE_2)).children(rows).child(headings).child(nested)
 }
 
 /// A filter list's rows (the palette's): one line, and a flag's two (on; off), at rest

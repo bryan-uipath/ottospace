@@ -60,6 +60,13 @@ impl Proc {
     }
 
     fn call(&self, request: Value) -> Value {
+        let reply = self.raw(&request);
+        assert_eq!(reply["ok"], true, "{request} failed: {reply}");
+        reply
+    }
+
+    /// The reply, refused or not.
+    fn raw(&self, request: &Value) -> Value {
         let (line, started) = (request.to_string(), Instant::now());
         let mut stream = UnixStream::connect(&self.socket).expect("connect");
         stream.set_read_timeout(Some(TIMEOUT)).expect("set timeout");
@@ -70,7 +77,6 @@ impl Proc {
         }
         let reply: Value = serde_json::from_str(&reply).expect("reply is JSON");
         support::request(self.who, &self.socket, &line, started, Some(&reply));
-        assert_eq!(reply["ok"], true, "{request} failed: {reply}");
         reply
     }
 }
@@ -2795,6 +2801,7 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
             ("OTTOSPACE_HOST_ONLY", &canary.child.id().to_string()),
             ("OTTOSPACE_RETURN_KEY", "f19"),
             ("OTTOSPACE_HOME", &home_s),
+            ("OTTOSPACE_FEATURES", "desktop_apps"),
             ("OTTOSPACE_REPOS", &repo_s),
             ("OTTOSPACE_AGENTS_DIR", &bin_s),
             ("FAKE_DIR", &record_s),
@@ -2843,6 +2850,26 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     let pass = wait_for("its pass", || {
         std::fs::read_to_string(record.join("pass")).ok().filter(|t| t.ends_with('\n')).map(|t| t.trim().to_string())
     });
+    // In no pane yet: `window_read` gives its tree once the user set its app to See, and moves nothing.
+    let settings = |level: &str| {
+        let grants = json!({CANARY: level});
+        json!({"conversation_view": "native", "session_dirs": {"claude": [&sessions]}, "desktop_grants": grants})
+    };
+    bring_forward(canary.child.id(), "the canary");
+    let window = wait_for("the canary's window listed", || {
+        act(json!({"cmd": "windows", "pass": pass}))["windows"][0]["id"].as_u64()
+    });
+    let read = || act(json!({"cmd": "window_read", "window": window, "query": "Canary button", "pass": pass}));
+    let off = read();
+    assert!(off["error"].as_str().is_some_and(|e| e.contains("is Off for agents")), "{off}");
+    let frame = canary.call(json!({"cmd": "state"}))["windows"][0]["frame"].clone();
+    std::fs::write(home.join("settings.json"), settings("see").to_string()).expect("write settings");
+    let tree = wait_for("the canary's window read", || Some(read()).filter(|reply| reply["ok"] == true));
+    assert_eq!((&tree["pane"], &tree["id"]), (&Value::Null, &json!(window)), "{tree}");
+    assert_eq!(tree["captured"]["tree"]["role"], "AXButton", "{tree}");
+    assert_eq!(canary.call(json!({"cmd": "state"}))["windows"][0]["frame"], frame, "it moved");
+    std::fs::write(home.join("settings.json"), settings("off").to_string()).expect("write settings");
+    bring_forward(otto.child.id(), "ottospace");
     // Its open_app while the user is on Welcome: the window in the task's workspace, the user left
     // where they were, asked twice too (then it is in a pane already).
     // The conversation it started has the keys: the user leaves it, or no client may go to Welcome.
@@ -2950,6 +2977,97 @@ fn a_task_reads_looks_and_acts_on_the_canary_until_the_user_turns_it_off() {
     wait_for("the pictures gone", || (!folder.exists()).then_some(()));
     drop(otto);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// While a call's agents work apart, one hosts an app by `open_app`; another is refused that app, and finds
+/// its window's title nowhere.
+#[test]
+#[ignore = "moves real windows of the canary app; run with `cargo e2e-apps`"]
+fn a_calls_agent_hosts_an_app_no_other_of_its_call_reaches() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = support::temp(&format!("otto-apps-call-{}", std::process::id()));
+    let (bin, home, repo) = (root.join("bin"), root.join("home"), root.join("app"));
+    for dir in [&bin, &home.join("agents"), &root.join("sessions"), &repo] {
+        std::fs::create_dir_all(dir).expect("make the folder");
+    }
+    for args in [&["init", "-q", "-b", "main"][..], &["commit", "-q", "--allow-empty", "-m", "one"]] {
+        support::git(&repo, &[&["-c", "user.name=t", "-c", "user.email=t@t"], args].concat());
+    }
+    // Each member's stand-in keeps its own record, and asks, so its turn goes on.
+    for who in ["bob", "alice"] {
+        std::fs::write(home.join(format!("agents/{who}.md")), "---\nrunner: claude\n---\n\nBe brief.\n").unwrap();
+        std::fs::create_dir_all(root.join(who)).unwrap();
+        std::fs::write(root.join(who).join("turn1.jsonl"), support::asks_to_run("make") + "\n").unwrap();
+    }
+    let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ottospace-agents/tests/fakes/claude");
+    std::fs::copy(&fake, bin.join("stand-in")).expect("copy the stand-in");
+    let script = r#"#!/bin/sh
+case "$PWD" in *-bob) who=bob ;; *-alice) who=alice ;; *) who=host ;; esac
+mkdir -p "$ROOT/$who"
+FAKE_DIR="$ROOT/$who" FAKE_FIXTURES="$ROOT/$who" exec "$ROOT/bin/stand-in" "$@"
+"#;
+    let root_s = root.to_str().expect("a plain path");
+    std::fs::write(bin.join("claude"), script.replace("$ROOT", root_s)).expect("write the stand-in's start");
+    std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let settings = json!({"conversation_view": "native", "session_dirs": {"claude": [root.join("sessions")]}});
+    std::fs::write(home.join("settings.json"), settings.to_string()).expect("write settings");
+
+    let canary = Proc::launch(env!("CARGO_BIN_EXE_ottospace-canary"), "canary-call", "CANARY_SOCKET", &[]);
+    wait_for("the canary window", || rect(&canary.call(json!({"cmd": "state"}))["windows"][0]["bounds"]));
+    let otto = otto_for(
+        &canary,
+        "otto-call",
+        &[
+            ("OTTOSPACE_HOME", home.to_str().expect("a plain path")),
+            ("OTTOSPACE_REPOS", repo.to_str().expect("a plain path")),
+            ("OTTOSPACE_AGENTS_DIR", bin.to_str().expect("a plain path")),
+            ("OTTOSPACE_FEATURES", "calls"),
+            // The new-task box is a page.
+            ("OTTOSPACE_E2E_WEB", "1"),
+            ("OTTOSPACE_SHELL", "/bin/sh"),
+            ("FAKE_SAY_PASS", "1"),
+        ],
+    );
+    let user_key = |keys: &str| otto.call(json!({"cmd": "key", "keys": keys, "as": "user"}));
+    otto.call(json!({"cmd": "split", "kind": "empty"}));
+    user_key("cmd-n");
+    wait_for("the box", || {
+        otto.call(json!({"cmd": "state"}))["compose_rects"].get("compose-start").filter(|r| !r.is_null()).cloned()
+    });
+    user_key("@ b o b space @ a l i c e space > a p p space s l o w enter");
+    let pass = |who: &str| {
+        wait_for(&format!("{who}'s pass"), || {
+            let said = std::fs::read_to_string(root.join(who).join("pass")).ok()?;
+            said.ends_with('\n').then(|| said.trim().to_string())
+        })
+    };
+    let (bob, alice) = (pass("bob"), pass("alice"));
+    // A line sent with a pass: the reply, refused or not.
+    let by = |pass: &str, mut request: Value| -> Value {
+        request["pass"] = json!(pass);
+        otto.raw(&request)
+    };
+    let open = json!({"cmd": "open_app", "name": CANARY});
+    bring_forward(otto.child.id(), "ottospace");
+    let opened = by(&bob, open.clone());
+    assert_eq!(opened["ok"], true, "{opened}");
+    let his = by(&bob, json!({"cmd": "workspace"}));
+    let mut panes = his["tabs"].as_array().into_iter().flatten().flat_map(|tab| tab["panes"].as_array().unwrap());
+    let pane = panes.find(|pane| pane["kind"]["type"] == "app").unwrap_or_else(|| panic!("{his}"))["id"].clone();
+
+    for request in [open.clone(), json!({"cmd": "app_read", "pane": pane}), json!({"cmd": "focus", "pane": pane})] {
+        let refused = by(&alice, request.clone());
+        assert!(refused["error"].as_str().is_some_and(|why| why.contains("work apart")), "{request}: {refused}");
+    }
+    for cmd in ["state", "workspace"] {
+        let (hers, his) = (by(&alice, json!({"cmd": cmd})).to_string(), by(&bob, json!({"cmd": cmd})).to_string());
+        assert!(his.contains("Canary 1") && !hers.contains("Canary 1"), "{cmd}: {hers}");
+    }
+    // Nor the app's next window, its main one now, in no pane yet.
+    canary.call(json!({"cmd": "open_window"}));
+    wait_offers(&otto, 1);
+    let refused = by(&alice, open);
+    assert!(refused["error"].as_str().is_some_and(|why| why.contains("work apart")), "{refused}");
 }
 
 /// A window's picture by `screencapture -l`, no shadow: width, height and RGBA, top row first.

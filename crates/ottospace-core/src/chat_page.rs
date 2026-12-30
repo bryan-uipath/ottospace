@@ -41,8 +41,6 @@ pub struct View {
     pub card: Option<CardView>,
     /// The model chip's menu while open (mockup §8.4), over the transcript.
     pub menu: Option<MenuView>,
-    /// A dispatcher's ask that only arranged this task, a line under the conversation (`Model::dispatch_note`).
-    pub dispatch_note: Option<DispatchNote>,
     /// Ask's card, the page's whole view in its slip mode (`Model::ask_slip`).
     pub slip: Option<AskSlip>,
 }
@@ -78,6 +76,8 @@ pub struct AskSlip {
     pub choices: Vec<(crate::tasks::TaskId, String)>,
     /// What else its answer offers: `reply` (⌘⌘), `task` (Make it a task; a message's New task), `open`, `undo`.
     pub offers: Vec<&'static str>,
+    /// The words of `here`'s button.
+    pub stay: &'static str,
     /// What Send does, as its button says it: `Start task`, `Send`.
     pub verb: &'static str,
     /// What it made, for its one reward: `go` (a task started), `idea`.
@@ -85,8 +85,7 @@ pub struct AskSlip {
 }
 
 /// What a click on Ask's slip does: Send or Drop its held words; a line opened to read (the card
-/// waits); × closes it, a wait cancelled (`AskBarClose`); Esc, on Close or Cancel, is the key's (`AskBarKey`); Later finishes a wait in the background
-/// (`AskBarLater`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
+/// waits); × closes it, a wait cancelled (`AskBarClose`); Esc, on Close or Cancel, is the key's (`AskBarKey`); Reply listens for one (`SayToggle`); an offer is the core's (`AskBarOffer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SlipAct {
     Send,
@@ -94,7 +93,6 @@ pub enum SlipAct {
     Read,
     Close,
     Esc,
-    Later,
     Reply,
     Offer(crate::model::ask_bar::Offer),
 }
@@ -110,7 +108,6 @@ fn slip_act(view: &View, ask: Option<u64>, act: &str) -> Option<SlipAct> {
         "read" if !slip.lines.is_empty() => Some(SlipAct::Read),
         "close" => Some(SlipAct::Close),
         "esc" if !slip.held => Some(SlipAct::Esc),
-        "later" if slip.step == "asking" => Some(SlipAct::Later),
         "reply" if slip.offers.contains(&"reply") => Some(SlipAct::Reply),
         "task" if slip.offers.contains(&"task") => Some(SlipAct::Offer(Offer::Task)),
         "here" if slip.offers.contains(&"here") => Some(SlipAct::Offer(Offer::Here)),
@@ -146,23 +143,11 @@ fn slip_part(slip: &AskSlip, part: &str) -> bool {
     }
 }
 
-/// What a click on a dispatcher's ask does: Send or Drop its held words; Undo or Redo what it
-/// arranged.
+/// What a click on a dispatcher's ask does: Send or Drop its held words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DispatchAct {
     Send,
     Drop,
-    Undo,
-    Redo,
-}
-
-/// The line a dispatcher's ask that only arranged a task (a snooze) leaves under its conversation.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct DispatchNote {
-    pub id: u64,
-    pub text: String,
-    /// `Undo` or `Redo` while it may act.
-    pub undo: Option<&'static str>,
 }
 
 /// The ask whose words the view's block holds for Send.
@@ -174,17 +159,12 @@ pub fn held(view: &View) -> Option<crate::board::Held> {
 }
 
 /// What control `act` of a dispatcher's ask does while drawn; none: it is not. `ask`: a click's
-/// id, which must be the one drawn (none: a rect's). Undo and Redo apart: a second click meant for
-/// Undo never redoes.
+/// id, which must be the one drawn (none: a rect's).
 fn dispatch_act(view: &View, ask: Option<u64>, act: &str) -> Option<DispatchAct> {
     let held = held(view).is_some_and(|held| ask.is_none_or(|ask| held.ask == ask));
-    let note = view.dispatch_note.as_ref().filter(|note| ask.is_none_or(|ask| note.id == ask));
-    let undo = note.and_then(|note| note.undo);
     match act {
         "send" if held => Some(DispatchAct::Send),
         "drop" if held => Some(DispatchAct::Drop),
-        "undo" if undo == Some("Undo") => Some(DispatchAct::Undo),
-        "redo" if undo == Some("Redo") => Some(DispatchAct::Redo),
         _ => None,
     }
 }
@@ -241,6 +221,15 @@ pub enum Row {
         id: u64,
         lead: String,
         text: String,
+    },
+    /// What the runner did that is no row of its own (`transcript::Did`), a `<details>` as a group's:
+    /// how many, and each kind, `Git state changed × 2`.
+    Activity {
+        id: u64,
+        born: u64,
+        count: usize,
+        open: bool,
+        did: Vec<String>,
     },
     /// Words of ottospace's own; the shell says them (`notice_text`).
     Notice {
@@ -487,6 +476,8 @@ pub struct Look<'a> {
     pub now: u64,
     pub calm: bool,
     pub still: bool,
+    /// The settings' `runner_activity`.
+    pub activity: bool,
     /// This conversation's row with the user's last answer (`model::wins`).
     pub win: Option<(u64, WinMark)>,
 }
@@ -509,8 +500,15 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
     let groups = if look.drilled.is_some() { Vec::new() } else { transcript::groups(&all, look.group_open) };
     let uses = transcript::uses(&all);
     let mut rows = Vec::new();
+    // What the runner did for a message: after its last row, before the next message.
+    let mut did = t.did().iter().filter(|_| look.activity && look.drilled.is_none()).peekable();
     let mut n = 0;
     while n < all.len() {
+        if matches!(all[n].entry, Entry::User { .. }) {
+            while let Some(did) = did.next_if(|did| did.id < all[n].id) {
+                rows.push(activity_row(did, look));
+            }
+        }
         if let Some(run) = uses.iter().find(|run| run.items.start == n) {
             rows.push(Row::Uses {
                 id: all[n].id,
@@ -550,7 +548,18 @@ pub fn rows(t: &Transcript, look: &Look) -> Vec<Row> {
         rows.extend(row(all[n], look));
         n += 1;
     }
+    rows.extend(did.map(|did| activity_row(did, look)));
     rows
+}
+
+fn activity_row(did: &transcript::Did, look: &Look) -> Row {
+    Row::Activity {
+        id: did.id,
+        born: did.born,
+        count: did.kinds.iter().map(|(_, times)| times).sum(),
+        open: (look.group_open)(did.id),
+        did: did.kinds.iter().map(|(what, times)| times_words(what, *times)).collect(),
+    }
 }
 
 /// `rows` with the rest of `t`'s view as of now: a key's push keeps the last push's rows (made
@@ -606,7 +615,6 @@ pub fn around(t: &Transcript, look: &Look, mut rows: Vec<Row>) -> View {
         card: None,
         ask: None,
         menu: None,
-        dispatch_note: None,
         slip: None,
     }
 }
@@ -1155,7 +1163,7 @@ pub fn denied_line(reason: &str, tool: &str, label: &str) -> String {
     format!("Denied without asking ({reason}): {}", tool_line(tool, label))
 }
 
-/// A line no rule reads, by its kind: `made_up_kind`, or `made_up_kind × 3`.
+/// A thing and how often, e.g. a line no rule reads, by its kind: `made_up_kind`, or `made_up_kind × 3`.
 fn times_words(kind: &str, times: usize) -> String {
     if times > 1 { format!("{kind} × {times}") } else { kind.into() }
 }
@@ -2136,6 +2144,7 @@ pub fn handoff(m: &crate::model::Model, id: crate::tasks::TaskId) -> Option<Hand
 fn queue_when(chat: &crate::model::chat::Chat) -> Option<&'static str> {
     match () {
         _ if !chat.transcript.cards.is_empty() => Some("after you answer"),
+        _ if chat.lined => Some("once there's room, by priority: ⌘↵ sends now"),
         _ if chat.held => Some("waiting for you: ↵ on an empty box sends the next"),
         _ if !chat.transcript.live => Some("once the agent runs again"),
         _ => None,
@@ -2575,7 +2584,7 @@ pub enum Ask {
         id: u64,
         act: RowAct,
     },
-    /// A control of dispatcher's ask `ask` as drawn (`held`, `View::dispatch_note`).
+    /// A control of dispatcher's ask `ask` as drawn (`held`).
     Dispatch {
         ask: u64,
         act: DispatchAct,
@@ -2815,6 +2824,12 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
             _ => None,
         })
     };
+    let activities = || {
+        view.rows.iter().filter_map(|row| match row {
+            Row::Activity { id, born, .. } => Some((*id, *born)),
+            _ => None,
+        })
+    };
     // A closed group's rows are in the view, not on show. A message that leads somewhere is one too.
     let calls = || {
         view.rows.iter().flat_map(|row| match row {
@@ -2859,7 +2874,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
         Some("ready") => Ok(Ask::Ready),
         Some("group") => {
             let id = id()?;
-            drawn(groups().collect(), id).map(|()| Ask::Group(id))
+            drawn(groups().chain(activities()).collect(), id).map(|()| Ask::Group(id))
         }
         Some("row") => {
             let id = id()?;
@@ -3231,7 +3246,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                     let (id, act) = act?;
                     return row_act(view, of, id.parse().ok()?, act).map(|_| ());
                 }
-                // A dispatcher's ask's controls: `chat-dispatch:<key>:send|drop|undo|redo`, as it draws them.
+                // A dispatcher's ask's controls: `chat-dispatch:<key>:send|drop`, as it draws them.
                 if let Some(rest) = name.strip_prefix("chat-dispatch:") {
                     let act = rest.strip_prefix(key)?.strip_prefix(':')?;
                     return dispatch_act(view, None, act).map(|_| ());
@@ -3254,6 +3269,7 @@ pub fn ask(message: &str, view: &View, key: &str) -> Result<Ask, String> {
                 match kind {
                     "chat-copy" | "chat-copy-md" => says().chain(yours()).any(|(s, _)| s == n).then_some(()),
                     "chat-group" => groups().any(|(g, _)| g == n).then_some(()),
+                    "chat-activity" => activities().any(|(a, _)| a == n).then_some(()),
                     "chat-row" => calls().any(|(c, _)| c == n).then_some(()),
                     "chat-file" => filed(view, n).then_some(()),
                     "chat-proof" => proofs().any(|c| c == n).then_some(()),
@@ -3519,6 +3535,7 @@ mod tests {
             now: 61_000,
             calm: false,
             still: false,
+            activity: true,
             win: None,
         }
     }
@@ -3533,6 +3550,7 @@ mod tests {
                 Row::Group { .. } => "group",
                 Row::Call(_) => "call",
                 Row::Note { .. } => "note",
+                Row::Activity { .. } => "activity",
                 Row::Notice { .. } => "notice",
                 Row::Uses { .. } => "uses",
                 Row::Denied { .. } => "denied",
@@ -3696,6 +3714,31 @@ mod tests {
         assert!(calls.iter().all(|call| !call.open && call.input.is_none() && call.output.is_none()));
         let Row::Call(lone) = &view.rows[3] else { panic!() };
         assert_eq!((lone.icon, lone.state, lone.words.as_str()), (Icon::Search, Call::Running, "fn in src"));
+    }
+
+    /// What the runner did splits no run of calls: one closed row, last of its turn; off, none.
+    #[test]
+    fn what_the_runner_did_is_one_row_at_its_turns_end() {
+        let did = || Event::Did { what: "Git state changed".into() };
+        let bash = |id: &str| [start(id, "Bash", json!({"command": "ls"}), None), end(id, false)];
+        let mut t = Transcript::default();
+        t.send("go", 0);
+        for event in [&bash("a")[..], &[did(), did()], &bash("b"), &[Event::Hook]].concat() {
+            t.fold(event, 1);
+        }
+        t.send("again", 2);
+        t.fold(did(), 3);
+        let opened = t.did()[0].id;
+        let (open, shut) = (move |id: u64| id == opened, |_: u64| false);
+        let seen = look(&open, &shut);
+        let v = view(&t, &seen);
+        assert_eq!(kinds(&v), ["you", "group", "activity", "you", "activity"]);
+        let Row::Activity { id, count: 3, open: true, did, .. } = &v.rows[2] else { panic!("{:?}", v.rows[2]) };
+        assert_eq!(did[..], ["Git state changed × 2", "Hook ran"]);
+        assert!(matches!(&v.rows[4], Row::Activity { count: 1, open: false, .. }));
+        let click = json!({"t": "group", "id": id, "rev": v.revision, "key": "1"}).to_string();
+        assert_eq!(ask(&click, &v, "1"), Ok(Ask::Group(*id)));
+        assert_eq!(kinds(&view(&t, &Look { activity: false, ..seen })), ["you", "group", "you"]);
     }
 
     #[test]
@@ -3920,15 +3963,6 @@ mod tests {
         assert!(asked(&view, 8, "send").is_err(), "another ask's");
         assert!(fold(&view, 60).is_err(), "held words stay open");
         assert!(rects(&view, "chat-dispatch:1:send") && !rects(&view, "chat-group:1:60"));
-        let note = |undo| DispatchNote { id: 9, text: String::new(), undo: Some(undo) };
-        let view = View { dispatch_note: Some(note("Undo")), ..View::default() };
-        assert_eq!(asked(&view, 9, "undo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Undo }));
-        let view = View { dispatch_note: Some(note("Redo")), ..View::default() };
-        assert_eq!(asked(&view, 9, "redo"), Ok(Ask::Dispatch { ask: 9, act: DispatchAct::Redo }));
-        // A second click meant for Undo, sent before the page drew Redo, does nothing.
-        assert!(asked(&view, 9, "undo").is_err());
-        assert!(rects(&view, "chat-dispatch:1:redo") && !rects(&view, "chat-dispatch:1:undo"));
-        assert!(!rects(&view, "chat-dispatch:2:redo"));
     }
 
     #[test]
@@ -3949,6 +3983,7 @@ mod tests {
             about: None,
             choices: vec![],
             offers: vec![],
+            stay: "Start here",
             verb: "",
             cheer: None,
         };
@@ -3961,9 +3996,12 @@ mod tests {
         assert_eq!(asked(&view, 4, "read"), Ok(Ask::Slip { ask: 4, act: SlipAct::Read }));
         assert_eq!(asked(&view, 4, "close"), Ok(Ask::Slip { ask: 4, act: SlipAct::Close }));
         assert!(asked(&view, 4, "esc").is_err(), "held, it is Drop");
-        assert!(asked(&view, 4, "later").is_err(), "only a wait finishes in the background");
-        let waits = View { slip: Some(AskSlip { step: "asking", ..slip(false) }), ..View::default() };
-        assert_eq!(asked(&waits, 4, "later"), Ok(Ask::Slip { ask: 4, act: SlipAct::Later }));
+        assert!(asked(&view, 4, "task").is_err() && asked(&view, 4, "reply").is_err(), "not offered");
+        let waits = AskSlip { step: "asking", offers: vec!["reply", "task"], ..slip(false) };
+        let waits = View { slip: Some(waits), ..View::default() };
+        let task = SlipAct::Offer(crate::model::ask_bar::Offer::Task);
+        assert_eq!(asked(&waits, 4, "task"), Ok(Ask::Slip { ask: 4, act: task }));
+        assert_eq!(asked(&waits, 4, "reply"), Ok(Ask::Slip { ask: 4, act: SlipAct::Reply }));
         assert_eq!(asked(&waits, 4, "esc"), Ok(Ask::Slip { ask: 4, act: SlipAct::Esc }));
         // Another ask's, an unknown act, or Send with no words held: refused.
         assert!(asked(&view, 5, "send").is_err() && asked(&view, 4, "fold").is_err());

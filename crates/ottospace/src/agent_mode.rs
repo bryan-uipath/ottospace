@@ -131,6 +131,8 @@ impl<T: Into<String>> From<T> for Undone {
 
 /// How a DevTools step the page did not do starts its error.
 const PAGE_FAILED: &str = "the page did not do";
+/// And what one on a page whose renderer ended says (`Workspace::crashed`).
+const CRASHED: &str = "the page crashed";
 const INSPECTED: &str = "this page's DevTools is open: run it in their Console";
 /// A right-click the page did not take, and how long Chromium's ask for a menu is waited for.
 const NO_MENU: &str = "the page showed no menu of its own; the browser's menu is never opened for an agent";
@@ -240,18 +242,27 @@ fn tip(level: Level, terminal: bool, picked: bool) -> String {
 fn read_answer(
     pane: PaneId,
     task: Option<TaskId>,
+    read: (Frame, f64, Tree),
+    page: (Option<String>, Option<&'static str>),
+    pick: Option<(Pick, Limits)>,
+) -> String {
+    let answer = answered(serde_json::json!({ "ok": true, "pane": pane }), task, read, page, pick);
+    answer.unwrap_or_else(|why| control::error(&why))
+}
+
+/// What was read, in `answer`: no password's value, quoted as untrusted. Err: nothing the pick asks for.
+pub(crate) fn answered(
+    mut answer: serde_json::Value,
+    task: Option<TaskId>,
     (window, millis, tree): (Frame, f64, Tree),
     (url, refused): (Option<String>, Option<&'static str>),
     pick: Option<(Pick, Limits)>,
-) -> String {
+) -> Result<String, String> {
     // Seen first: a pick never reaches under a secure field.
     let tree = Tree { root: agent_mode::seen(tree.root), ..tree };
     let tree = match pick {
         None => tree,
-        Some((pick, limits)) => match ottospace_core::ax::pick(tree, &pick, limits) {
-            Ok(tree) => tree,
-            Err(why) => return control::error(&why),
-        },
+        Some((pick, limits)) => ottospace_core::ax::pick(tree, &pick, limits)?,
     };
     let mut captured = serde_json::json!({
         "untrusted": true, "warning": ottospace_core::capture::WARNING,
@@ -264,12 +275,15 @@ fn read_answer(
     if let Some(why) = refused {
         captured["stopped"] = why.into();
     }
-    serde_json::json!({ "ok": true, "pane": pane, "task": task, "window": window, "millis": millis, "captured": captured })
-        .to_string()
+    answer["task"] = serde_json::json!(task);
+    answer["window"] = serde_json::json!(window);
+    answer["millis"] = millis.into();
+    answer["captured"] = captured;
+    Ok(answer.to_string())
 }
 
 /// A read with a pick reads all it may, and the pick keeps the asked limits from its node.
-fn picked(
+pub(crate) fn picked(
     pick: Pick,
     (depth, nodes): (Option<usize>, Option<usize>),
 ) -> (Option<(Pick, Limits)>, (Option<usize>, Option<usize>)) {
@@ -345,8 +359,9 @@ impl Workspace {
 
     /// Opens (or shuts) the menu of `pane`, default the focused one. `keys`: by a key or a label.
     pub(crate) fn agent_open(&mut self, pane: Option<PaneId>, keys: bool, window: &Window, cx: &mut Context<Self>) {
+        // Read first: from a moved pane's window the menu is still to open.
+        let robot = pane.or(self.model.focused).and_then(|pane| self.controls.bounds(&robot_control(pane)));
         self.agent_send(Action::AgentMenu { pane, keys }, window, cx);
-        let robot = self.model.agent.menu.and_then(|menu| self.controls.bounds(&robot_control(menu.pane)));
         self.looks.robot = robot.map(rect);
     }
 
@@ -569,7 +584,7 @@ impl Workspace {
     /// How `pane`'s page is seen now, as its browser is told.
     pub(crate) fn web_seen(&self, pane: PaneId) -> crate::web::Seen {
         crate::web::Seen {
-            shown: self.model.drawn_panes().contains(&pane),
+            shown: self.model.seen(pane),
             drawn: self.model.web_drawn(pane),
             live: self.model.web_paints(pane),
         }
@@ -847,7 +862,12 @@ impl Workspace {
                     "untrusted": true, "warning": ottospace_core::capture::WARNING,
                     "total": total, "requests": requests,
                 });
-                serde_json::json!({ "ok": true, "pane": pane, "task": task, "captured": captured }).to_string()
+                let mut listed = serde_json::json!({ "ok": true, "pane": pane, "task": task, "captured": captured });
+                // They are from before it: what led there.
+                if let Some(why) = self.crashed(pane) {
+                    listed["crashed"] = why.into();
+                }
+                listed.to_string()
             }
         };
         let _ = reply.send(answer);
@@ -1230,9 +1250,14 @@ impl Workspace {
                     let seeing = granted
                         && this.still_answers(pane, (task, pass.as_ref()))
                         && this.model.features.on(ottospace_core::features::Feature::WebDevtools);
-                    seeing.then(|| this.web.requests(pane))
+                    seeing.then(|| this.crashed(pane).map_or_else(|| Ok(this.web.requests(pane)), Err))
                 });
-                let net = match looked.ok().flatten() {
+                let looked = match looked.ok().flatten() {
+                    Some(Err(why)) => break control::error(&why),
+                    Some(Ok(net)) => Some(net),
+                    None => None,
+                };
+                let net = match looked {
                     None => break control::error("agent mode is no longer See and act on this pane"),
                     Some(None) => break control::error("no page open in this pane: it opens once on show"),
                     Some(Some(net)) => net,
@@ -1422,6 +1447,24 @@ impl Workspace {
         .detach();
     }
 
+    /// What a task's tool says of pane `pane`'s page once its renderer ended: why, and the way on.
+    fn crashed(&self, pane: PaneId) -> Option<String> {
+        let stop = self.web.stopped(pane)?;
+        Some(format!("{CRASHED} ({}): web_go loads it again", stop.detail()))
+    }
+
+    /// Each pane of `workspace`'s reply whose page crashed says why (`crashed`).
+    pub(crate) fn mark_crashed(&self, view: &mut serde_json::Value) {
+        let mark = |pane: &mut serde_json::Value| {
+            if let Some(stop) = pane["id"].as_u64().and_then(|id| self.web.stopped(id.try_into().ok()?)) {
+                pane["crashed"] = stop.detail().into();
+            }
+        };
+        let panes = |list: &mut serde_json::Value| list.as_array_mut().into_iter().flatten().for_each(mark);
+        view["tabs"].as_array_mut().into_iter().flatten().for_each(|tab| panes(&mut tab["panes"]));
+        panes(&mut view["elsewhere"]);
+    }
+
     /// A web pane's page as Chromium paints it (DevTools' screenshot), at most 1600 px on its long side.
     fn serve_web_look(
         &mut self,
@@ -1433,6 +1476,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let params = serde_json::json!({ "format": "png" });
+        if let Some(why) = self.crashed(pane) {
+            return drop(reply.send(control::error(&why)));
+        }
         let Some(answer) = self.web.devtools(pane, "Page.captureScreenshot", params) else {
             return drop(reply.send(control::error("no page open in this pane: it opens once on show")));
         };
@@ -1516,7 +1562,8 @@ impl Workspace {
                     let _ = std::fs::remove_file(path);
                     control::error("the pane left your reach while it was pictured (agent mode off, or moved)")
                 }
-                Err(why) => control::error(why),
+                // Its page may have crashed as it was asked.
+                Err(why) => control::error(crashed(&this, cx, pane).as_deref().unwrap_or(why)),
             };
             let _ = reply.send(answer);
             // After the reply: the agent does not wait for the user's copy.
@@ -1656,11 +1703,25 @@ async fn web_eval(
             let error = error.as_ref().map(|error| error["message"].as_str().unwrap_or_default());
             match eval_failed(error) {
                 (false, why) => return Err(why.to_string()),
+                (true, _) if let Some(why) = crashed(this, cx, pane) => {
+                    Err(format!("{why}; the script may have run, check the page before running it again"))
+                }
                 (true, why) => Err(why.to_string()),
             }
         }
     };
     Ok((origin.to_string(), result))
+}
+
+/// `Workspace::crashed`, of a step that got no answer.
+fn crashed(this: &gpui::WeakEntity<Workspace>, cx: &gpui::AsyncApp, pane: PaneId) -> Option<String> {
+    this.read_with(cx, |this, _| this.crashed(pane)).ok().flatten()
+}
+
+/// Why `step` was not done: the page's crash, if it did.
+fn undone(this: &gpui::WeakEntity<Workspace>, cx: &gpui::AsyncApp, pane: PaneId, step: &str) -> String {
+    let why = crashed(this, cx, pane).map(|why| format!(": {why}")).unwrap_or_default();
+    format!("{PAGE_FAILED} {step}{why}")
 }
 
 /// One DevTools method on pane `pane`'s page for `task`: sent only while the pane is still granted
@@ -1679,16 +1740,25 @@ async fn ask(
             if !granted || !this.still_answers(pane, (task, pass)) {
                 return Err(format!("agent mode is no longer {} on this pane", level.label()));
             }
+            // Nothing but a load brings it back; asked anything else it answers only by the timeout.
+            if let Some(why) = this.crashed(pane).filter(|_| method != "Page.navigate") {
+                return Err(why);
+            }
             this.web
                 .devtools(pane, method, params)
                 .ok_or_else(|| "no page open in this pane: it opens once on show".to_string())
         })
         .map_err(|_| "Taloplex is closing".to_string())??;
-    let json = cx
-        .background_executor()
-        .spawn(async move { answer.recv_timeout(WEB_WAIT).ok().and_then(Result::ok) })
-        .await
-        .ok_or_else(|| format!("{PAGE_FAILED} {method}"))?;
+    let json =
+        cx.background_executor().spawn(async move { answer.recv_timeout(WEB_WAIT).ok().and_then(Result::ok) }).await;
+    let json = json.ok_or_else(|| undone(this, cx, pane, method))?;
+    if method == "Page.navigate" {
+        let came = serde_json::from_slice::<serde_json::Value>(&json).is_ok_and(|went| went["errorText"].is_null());
+        // The document is there before Chromium says so (`on_document_available_in_main_frame`).
+        if came {
+            let _ = this.update(cx, |this, _| this.web.revived(pane));
+        }
+    }
     serde_json::from_slice(&json).map_err(|_| format!("the page's answer to {method} could not be read"))
 }
 
@@ -1828,9 +1898,9 @@ fn page_box(this: &gpui::WeakEntity<Workspace>, cx: &mut gpui::AsyncApp, pane: P
     Some([0., 0., f32::from(size.width).into(), f32::from(size.height).into()])
 }
 
-/// A node the page could not do a step for: it is gone. Any other refusal stands as it is.
+/// A node the page could not do a step for: it is gone. Any other refusal, a crash too, stands as it is.
 fn gone(node: u64) -> impl Fn(String) -> Undone {
-    move |why: String| match why.starts_with(PAGE_FAILED) {
+    move |why: String| match why.starts_with(PAGE_FAILED) && !why.contains(CRASHED) {
         true => Undone::early(format!("no node {node} on the page now: app_read it again")),
         false => Undone::from(why),
     }
@@ -1902,12 +1972,8 @@ async fn web_act(
                 this.web.devtools(pane, "Input.dispatchMouseEvent", mouse("mouseReleased", name))
             });
             if let Ok(Some(answer)) = release {
-                cx.background_executor()
-                    .spawn(async move { answer.recv_timeout(WEB_WAIT) })
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .ok_or_else(|| format!("{PAGE_FAILED} the release"))?;
+                let released = cx.background_executor().spawn(async move { answer.recv_timeout(WEB_WAIT) }).await;
+                released.ok().and_then(Result::ok).ok_or_else(|| undone(this, cx, pane, "the release"))?;
             }
             if button == Button::Right {
                 // Chromium asks for its menu apart from its answer to the press: a moment for it.

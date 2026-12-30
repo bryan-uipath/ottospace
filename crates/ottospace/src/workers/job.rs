@@ -177,7 +177,8 @@ impl Jobs {
             runner: record.runner.clone(),
             model: record.model.clone(),
             alias: record.alias.clone(),
-            mode: None,
+            // An older worker refuses it: a stricter one is never dropped.
+            mode: record.access.map(|a| a.id().into()),
             prompt: record.prompt.clone(),
             policy_rev: rev,
             effort: record.effort.clone(),
@@ -402,9 +403,11 @@ impl Jobs {
         }
         match msg {
             M::Accepted { .. } => j.answered = true,
-            // Drawn on its move's row.
+            // Drawn on its move's row; of a new task, its checkout there is free for another.
             M::Landed { branch, .. } => {
-                if j.record.work.is_some() && ottospace_core::repos::check_branch(&branch).is_ok() {
+                if (j.record.work.is_some() || j.record.own.is_some())
+                    && ottospace_core::repos::check_branch(&branch).is_ok()
+                {
                     j.record.branch = Some(branch);
                     self.changes.push((j.task, Some(j.record.clone())));
                 }
@@ -769,6 +772,7 @@ mod tests {
             told: None,
             work: None,
             own: None,
+            access: None,
             branch: None,
             stage: state,
             stopped: false,

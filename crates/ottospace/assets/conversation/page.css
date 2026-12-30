@@ -18,6 +18,12 @@ body { color: var(--fg); font: 14px/1.5 var(--sans); background: var(--surface);
 .stream > [data-first] { content-visibility: visible; }
 .group > summary .what { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group > summary .meta .failed { color: var(--err); }
+/* What the runner did: quieter than its calls. */
+.group.activity { border: 0; background: none; }
+body.clear .stream .group.activity { background: none; }
+.group.activity > summary { padding: 0; }
+.group.activity > summary .what { font-size: 12px; color: var(--muted); }
+.group.activity > .note { padding-left: 18px; }
 .call { cursor: pointer; }
 .call.sub { padding-left: 36px; }
 .call.proof { grid-template-columns: max-content minmax(0, 1fr) auto; }
@@ -389,8 +395,6 @@ body.city .foot > .c8-card { margin: 0; max-height: 100vh; overflow-y: auto; bor
 .shelf .old { display: inline-flex; align-items: center; gap: 6px; max-width: 360px; padding: 2px 7px; border: 1px solid var(--border-2); border-radius: 5px; cursor: pointer; }
 .shelf .old:hover { background: var(--overlay); }
 .shelf .old .at { flex: none; font: 10px var(--mono); color: var(--muted); }
-#dnote:empty { display: none; }
-.act.undo { font-size: 11px; padding: 0 7px; line-height: 17px; }
 /* Your last answer's mark: neon, each in a run brighter than the last; one ring out as it lands. */
 /* The wins' neon, for their marks and Ask's confetti. */
 .win, .cheer { --cyan: #22e6ff; --violet: #a45cff; --pink: #ff2e97; }
@@ -404,10 +408,6 @@ body.city .foot > .c8-card { margin: 0; max-height: 100vh; overflow-y: auto; bor
 @keyframes win { 0% { transform: scale(.5); outline: 2px solid var(--w); outline-offset: 0; }
   100% { transform: none; outline: 2px solid transparent; outline-offset: 12px; } }
 body.calm .win.in { animation: none; }
-/* One that only arranged: a line under the conversation. */
-#dnote { padding: 8px 12px 0; }
-#dnote .rule.said b { font-weight: 400; color: var(--brand-hi); }
-#dnote .act.undo { text-transform: none; letter-spacing: 0; }
 /* Ask's card (`body.ask`, `Model::ask_slip`): the slip alone on a clear page, at its top, centred.
    The panel shows its box (`ask-slip`) and nothing round it. Its steps and lines are a board's. */
 body:not(.ask) #slip, body.ask .drawer { display: none; }

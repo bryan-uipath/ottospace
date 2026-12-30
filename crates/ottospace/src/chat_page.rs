@@ -20,7 +20,7 @@ use ottospace_core::model::chat::CardId;
 use ottospace_core::model::dispatch_rows::run_of;
 use ottospace_core::model::lanes::BOARD;
 use ottospace_core::model::start_picks::StartPick;
-use ottospace_core::model::web::{PageStop, RendererEnd};
+use ottospace_core::model::web::{PageStop, RendererEnd, WebStep};
 use ottospace_core::model::{Kind, PaneId, chat};
 use ottospace_core::row_menu::MenuOf;
 use ottospace_core::talk::Subject;
@@ -182,8 +182,6 @@ pub(crate) struct Sent {
     card: String,
     /// The first push of the card on show as it looks now (`Chat::card_look`): drawn once that push is.
     carded: (u64, Option<(CardId, bool)>),
-    /// The dispatcher's ask's JSON as sent (`DispatchNote`).
-    pre: String,
     /// What waits for the user, its JSON as sent (`FootRow`).
     asks: String,
     view: Option<View>,
@@ -482,10 +480,15 @@ fn data_url(mime: &str, bytes: &[u8]) -> String {
     format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
+/// The settings' `runner_activity`: what the runner did is a row of each turn's.
+fn runner_activity() -> bool {
+    crate::config::live().runner_activity.unwrap_or(true)
+}
+
 /// The id the page knows `row` by.
 fn row_id(row: &Row) -> u64 {
     match row {
-        Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } => *id,
+        Row::You { id, .. } | Row::Say { id, .. } | Row::Group { id, .. } | Row::Activity { id, .. } => *id,
         Row::Note { id, .. } | Row::Notice { id, .. } | Row::Uses { id, .. } => *id,
         Row::Denied { id, .. } | Row::Answer { id, .. } => *id,
         Row::Call(call) => call.id,
@@ -589,7 +592,7 @@ fn page_notice(
 }
 
 impl Workspace {
-    /// A page of ours that stopped, in its place (`pane`; None: the drawer's), `subject` its conversation: what
+    /// A page that stopped, in its place (`pane`; None: the drawer's), `subject` its conversation: what
     /// stopped it, what that means, the error, and Reload after a crash (`PageStop::reloads`).
     pub(crate) fn page_stop_body(
         &self,
@@ -707,7 +710,7 @@ impl Workspace {
         }
     }
 
-    /// Why the page of ours at `pane` (None: the drawer's conversation) stopped, if it did.
+    /// Why the page at `pane` (None: the drawer's conversation) stopped, if it did.
     pub(crate) fn page_stop_at(&self, pane: Option<PaneId>) -> Option<PageStop> {
         match pane {
             None => self.web.chat_stopped(ChatHost::Talk).or_else(|| self.chat_page_silent()),
@@ -726,9 +729,14 @@ impl Workspace {
 
     /// The user's Reload (its click, its sneak label `page-reload:<pane|talk>`): of the stop there now.
     pub(crate) fn page_reload_press(&mut self, pane: Option<PaneId>, window: &Window, cx: &mut Context<Self>) {
-        if let Some(stop) = self.page_stop_at(pane) {
-            drop(self.dispatch(Action::PageReload { pane, stop }, self.input, window, cx));
-        }
+        let Some(stop) = self.page_stop_at(pane) else { return };
+        // A web page's is its ↻: its history stays.
+        let web = pane.filter(|id| self.model.pane(*id).is_some_and(|p| matches!(p.kind, Kind::Web { .. })));
+        let action = match web {
+            Some(pane) => Action::WebStep { pane, step: WebStep::Reload },
+            None => Action::PageReload { pane, stop },
+        };
+        drop(self.dispatch(action, self.input, window, cx));
     }
 
     /// The drawer's conversation's page has not drawn it in `SILENT_WAIT`: it never opened, or hangs.
@@ -738,7 +746,7 @@ impl Workspace {
         silent.then_some(PageStop { end: RendererEnd::Silent })
     }
 
-    /// Each page of ours that stopped, for the socket: its pane (null: the drawer's conversation; `box`: the new-task box),
+    /// Each page that stopped, for the socket: its pane (null: the drawer's conversation; `box`: the new-task box),
     /// `stop` (`webrtc`, `crashed`), whether Reload is offered, and how its renderer ended. Never its address.
     pub(crate) fn page_stops(&self) -> Value {
         // The drawer's conversation may be shown in its pane: that pane's.
@@ -1058,9 +1066,12 @@ impl Workspace {
         if sent.rect("talk:menu").is_some_and(|[_, top, ..]| top < foot) {
             return None;
         }
+        // The list's room: from under the dot's own line down to the message box.
+        const DOT: f32 = 28.;
+        let room = sent.rect("talk:composer").map_or(f32::MAX, |[_, top, ..]| top - y - DOT);
         drop(sent);
         let added = self.model.chat(subject)?.added.clone()?;
-        let dot = self.context_dot(subject, &crate::talk::key(subject), &added, cx);
+        let dot = self.context_dot(subject, &crate::talk::key(subject), &added, room, cx);
         // Opened, its list drops over the transcript on the drawer's ground, as a menu does; shut,
         // over a city behind (`city_behind`), the header's own see-through ground.
         let strip = div().absolute().left(px(x)).top(px(y)).w(px(w)).min_h(px(h)).px_3().flex().items_center();
@@ -1341,6 +1352,10 @@ impl Workspace {
             // A call runs and its clock ticks: each second its row's and its group's time (`CallRow::time`).
             ticking |= !still && item.entry.took(now).is_some_and(|(_, running)| running);
         }
+        let activity = runner_activity();
+        for did in t.did().iter().filter(|_| activity) {
+            (did.id, did.rev, look.is_some_and(|look| look.opened(did.id))).hash(&mut hasher);
+        }
         // One that waits is docked, not a row (`held_at_foot`).
         chat_page::foot_rows(&self.model, subject).hash(&mut hasher);
         // A call's board: its posts, its clock.
@@ -1416,13 +1431,8 @@ impl Workspace {
         let menu = foot.as_ref().filter(|_| talk).and_then(|_| chat_page::model_menu(&self.model, subject));
         let menu_json = serde_json::to_value(&menu).unwrap_or(Value::Null);
         let card_text = format!("{card_json}{ask_json}{menu_json}");
-        // A dispatcher's ask that only arranged this task: a line under it.
-        let note = subject.task().and_then(|task| self.model.dispatch_note(task));
-        let pre_json = json!({ "note": note });
-        let pre_text = pre_json.to_string();
         let clear = self.chat_clear(host, subject);
-        let signature =
-            self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{pre_text}{clear}{quiet}"));
+        let signature = self.signature(subject, still, &format!("{foot_text}{head_text}{card_text}{clear}{quiet}"));
         let rows_signature = self.signature(subject, still, "");
         let Some(mut sent) = self.sent_at(host) else { return };
         if !sent.ready || signature.is_none() || sent.signature == signature {
@@ -1445,6 +1455,7 @@ impl Workspace {
             now: crate::now_ms(),
             calm: crate::dial::calm(),
             still,
+            activity: runner_activity(),
             win: self.win_of(subject),
         };
         let key = crate::talk::key(subject);
@@ -1502,7 +1513,6 @@ impl Workspace {
         view.card = card;
         view.ask = ask;
         view.menu = menu;
-        view.dispatch_note = note;
         crate::chat_trace::mark("push_view", || json!({ "rows": view.rows.len() }));
         if reset {
             sent.rows.clear();
@@ -1510,7 +1520,6 @@ impl Workspace {
             sent.foot.clear();
             sent.head.clear();
             sent.card.clear();
-            sent.pre.clear();
             sent.asks.clear();
             sent.pictures.clear();
             sent.thumbs.clear();
@@ -1598,10 +1607,6 @@ impl Workspace {
         if sent.head != head_text {
             patch["head"] = head_json;
             sent.head = head_text;
-        }
-        if sent.pre != pre_text {
-            patch["pre"] = pre_json;
-            sent.pre = pre_text;
         }
         let asks_json = serde_json::to_value(&view.asks).unwrap_or(Value::Null);
         let asks_text = asks_json.to_string();
@@ -2542,17 +2547,10 @@ impl Workspace {
             Ask::RowAsk { id, act } => {
                 self.dispatch(act.action(id), self.input, window, cx);
             }
-            Ask::Dispatch { ask, act } => {
+            Ask::Dispatch { act, .. } => {
                 let held = self.sent_at(host).and_then(|sent| chat_page::held(sent.view.as_ref()?));
-                let action = match act {
-                    DispatchAct::Undo | DispatchAct::Redo => {
-                        Some(Action::AskUndo { ask, redo: act == DispatchAct::Redo })
-                    }
-                    DispatchAct::Send | DispatchAct::Drop => {
-                        held.map(|held| Action::AskTaskAnswer { task: held.task, send: act == DispatchAct::Send })
-                    }
-                };
-                if let Some(action) = action {
+                if let Some(held) = held {
+                    let action = Action::AskTaskAnswer { task: held.task, send: act == DispatchAct::Send };
                     self.dispatch(action, Origin::User, window, cx);
                 }
             }
@@ -2583,6 +2581,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
             "says": count(|row| matches!(row, Row::Say { .. })),
             // Notes (a subtask's, the CLI's), and notices on a rule (an agent stopped, resumed) or not.
             "notes": count(|row| matches!(row, Row::Note { .. })),
+            // What the runner did, a row a turn; and those open.
+            "activity": count(|row| matches!(row, Row::Activity { .. })),
+            "activity_open": count(|row| matches!(row, Row::Activity { open: true, .. })),
             // Runs of the task's uses of an app pane.
             "uses": count(|row| matches!(row, Row::Uses { .. })),
             "dividers": count(|row| matches!(row, Row::Notice { notice, .. } if divider(notice).is_some())),
@@ -2744,11 +2745,9 @@ pub(crate) fn snapshot(on: bool, sent: &Sent, origin: [f32; 2]) -> Value {
         _ => None,
     });
     let dispatched: Vec<Value> = dispatched.collect();
-    let note = sent.view.as_ref().and_then(|view| view.dispatch_note.as_ref()).map(|n| json!({ "undo": n.undo }));
     let frames = sent.frames.map(|(n, p50, p95, max)| json!({ "n": n, "p50": p50, "p95": p95, "max": max }));
     json!({
         "dispatched": test.then_some(dispatched),
-        "dispatch_note": note,
         "on": on,
         "ready": sent.ready,
         // Its cover says it is loading.

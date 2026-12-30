@@ -46,6 +46,8 @@ pub const MENU_PAD: f64 = 8.;
 /// each one's line, and the most lines.
 pub const MENU_MAP: f64 = 140.;
 pub const MENU_GAP: f64 = 8.;
+/// The line between what it says and its rows, with the room round it.
+pub const MENU_RULE: f64 = 17.;
 pub const MENU_WINDOW: f64 = 30.;
 pub const MENU_HEAD: f64 = 24.;
 pub const MENU_LEFT: f64 = 20.;
@@ -98,6 +100,9 @@ pub enum Act {
     /// The code backdrop (the front workspace's city and changes, over the rail's display, apps on top of it)
     /// opens, comes over the apps on it, or closes. With one display, the panes turn over to it (`code_flip`). The user's.
     Code,
+    /// A pane goes to the rail's display, in place of the code, or comes back (`stage`): the one named, else the
+    /// focused one. The user's.
+    Move { pane: Option<super::PaneId> },
     /// The change read on the code backdrop. The user's.
     Review(Step),
     /// The diff open there was read. The shell's.
@@ -146,8 +151,10 @@ pub struct SideRail {
     grid: bool,
     listed: Vec<(Installed, bool)>,
     /// The code backdrop is open, and over the apps on its display.
-    code: bool,
-    code_front: bool,
+    pub(super) code: bool,
+    pub(super) code_front: bool,
+    /// The pane there in its place (`stage`): the code is as closed.
+    pub(super) stage: Option<super::PaneId>,
     /// The workspaces whose panes are turned over to it, with no display for a rail (`code_flip`).
     pub(super) here: Vec<super::spaces::Owner>,
     /// This step of the user's goes to a pane (`code_went`).
@@ -213,8 +220,18 @@ pub struct Shown {
     /// The code backdrop is open, and over the apps on its display.
     pub code: bool,
     pub code_front: bool,
+    /// The pane there in the code's place (`Act::Move`).
+    pub stage: Option<super::PaneId>,
     /// Where it is while out.
     pub frame: Frame,
+}
+
+impl Shown {
+    /// What is there lies among the apps' windows: a pane stays over those behind it as one comes over it; the code
+    /// goes under them all.
+    pub fn among(&self) -> bool {
+        self.code_front || self.stage.is_some()
+    }
 }
 
 impl Shown {
@@ -315,14 +332,16 @@ impl Model {
         saved.map_or(&[], Vec::as_slice)
     }
 
-    /// The windows of `look` a layout is of: those on the desktop (not a floating panel: none moves
-    /// one), none a pane's. With none on it the app is hidden: all of them.
+    /// The windows of `look` a layout is of: those on the desktop, one that floats too (Zoom's
+    /// popped-out chat) after the rest, none a pane's. With none on it the app is hidden: all of them.
     fn side_rail_windows<'a>(&self, look: &'a Look) -> Vec<&'a Seen> {
         let mut all = window_layout::windows(look, &self.window_rules);
         all.retain(|seen| !self.holds(seen.window));
         if look.windows.iter().any(|seen| self.frame_of(seen.window).is_some()) {
             all.retain(|seen| self.frame_of(seen.window).is_some());
         }
+        // Nothing saved, the first fills the display: never a note kept on top.
+        all.sort_by_key(|seen| self.desktop.window(seen.window).is_some_and(|w| w.floats));
         all
     }
 
@@ -381,7 +400,7 @@ impl Model {
             0 => 0.,
             lines => MENU_HEAD + lines as f64 * MENU_LEFT,
         };
-        let list = plan.places.len() as f64 * MENU_WINDOW + left + MENU_GAP;
+        let list = plan.places.len() as f64 * MENU_WINDOW + left + MENU_RULE;
         let (at, h) = (rail.frame, MENU_WORDS + map + list + rows.len() as f64 * MENU_ROW + 2. * MENU_PAD);
         let x = if rail.side == Side::Left { at.x + at.w + GRID_OFF } else { at.x - GRID_OFF - MENU_WIDTH };
         let y = (at.y + menu.y).clamp(at.y, (at.y + at.h - h).max(at.y));
@@ -427,7 +446,8 @@ impl Model {
             return None;
         }
         let display = self.side_rail_display()?;
-        let SideRail { side, pinned, grid, code, code_front, ref menu, .. } = self.side_rail;
+        let SideRail { side, pinned, grid, code, code_front, stage, ref menu, .. } = self.side_rail;
+        let code = code && stage.is_none();
         let boxed = self.side_rail.boxed && self.compose_modal() && !self.edits_compose();
         let out = self.side_rail.out || boxed;
         let area = self.side_rail_area(display);
@@ -437,7 +457,7 @@ impl Model {
         };
         let (grid, menu) = (grid && out && !boxed, menu.is_some() && out && !boxed);
         let frame = Frame { x, w: WIDTH, ..area };
-        Some(Shown { display, side, out, pinned, boxed, grid, menu, code, code_front, frame })
+        Some(Shown { display, side, out, pinned, boxed, grid, menu, code, code_front, stage, frame })
     }
 
     /// `SetInstalled`: the grid's apps, one of a name (the first folder's, as a name is looked up).
@@ -490,9 +510,9 @@ impl Model {
         Some(self.displays[rail.display].frame)
     }
 
-    /// Where on it its page is: clear of the menu bar, the Dock and the pinned rail. From its top left.
+    /// Where on it its page, or the pane in its place, is: clear of the menu bar, the Dock and the pinned rail. From its top left.
     pub fn side_rail_code_room(&self) -> Option<Frame> {
-        let (all, room) = (self.side_rail_code_frame()?, self.side_rail_fill()?);
+        let (all, room) = (self.side_rail_backdrop()?, self.side_rail_fill()?);
         Some(Frame { x: room.x - all.x, y: room.y - all.y, ..room })
     }
 
@@ -599,6 +619,7 @@ impl Model {
             | Act::Counted { .. } => (origin != Origin::System).then_some(SHELLS_ALONE),
             Act::Pin
             | Act::Code
+            | Act::Move { .. }
             | Act::Review(_)
             | Act::Box { .. }
             | Act::App { .. }
@@ -614,7 +635,7 @@ impl Model {
         }
     }
 
-    pub(super) fn side_rail_act(&mut self, act: Act, effects: &mut Vec<Effect>) {
+    pub(crate) fn side_rail_act(&mut self, act: Act, effects: &mut Vec<Effect>) {
         match act {
             Act::Pointer { x, y, now } => {
                 let Some(rail) = self.side_rail().filter(Shown::follows) else { return };
@@ -662,7 +683,9 @@ impl Model {
                     // Under an app it comes over it; closed only while it is what the user sees.
                     let here = self.desktop.windows.iter().any(|w| self.side_rail_has(w.frame));
                     let under = !self.side_rail.code_front && here;
-                    self.side_rail.code = !self.side_rail.code || under;
+                    // A pane in its place goes home.
+                    let staged = self.side_rail.stage.take().is_some();
+                    self.side_rail.code = !self.side_rail.code || under || staged;
                     self.side_rail.code_front = self.side_rail.code;
                     self.side_rail.shut();
                     (self.side_rail.out, self.side_rail.since) = (true, None);
@@ -670,6 +693,7 @@ impl Model {
                     self.code_flip(effects);
                 }
             }
+            Act::Move { pane } => self.stage_move(pane, effects),
             Act::App { app, bundle } => {
                 if self.side_rail().is_some() && super::desktop::app_named(&app) {
                     self.side_rail.shut();
@@ -847,6 +871,10 @@ impl Model {
         let any = || self.displays.iter().map(|d| d.uid.as_str()).find(|uid| *uid != main);
         let to = left.or_else(any).map(str::to_string);
         if to != self.side_rail.display {
+            // Its display unplugged: a pane moved there is home, not on a third.
+            if self.side_rail.display.as_ref().is_some_and(|was| self.displays.iter().all(|d| d.uid != *was)) {
+                self.side_rail.stage = None;
+            }
             self.side_rail.code_front = false;
             self.side_rail.out = self.side_rail.pinned && to.is_some();
             (self.side_rail.display, self.side_rail.since) = (to, None);
@@ -1047,7 +1075,7 @@ mod tests {
 
     fn window(id: u32, name: &str) -> crate::model::desktop::Window {
         let (app, frame) = (format!("com.example.{name}"), Frame::new(100., 100., 600., 400.));
-        crate::model::desktop::Window { id, pid: 7, app, name: name.into(), frame, title: String::new(), front: false }
+        crate::model::desktop::Window { id, pid: 7, app, name: name.into(), frame, ..Default::default() }
     }
 
     fn windows(m: &mut Model, windows: Vec<crate::model::desktop::Window>) -> Vec<Effect> {
@@ -1278,6 +1306,55 @@ mod tests {
     }
 
     #[test]
+    fn a_window_that_floats_is_saved_placed_and_put_back_with_the_rest() {
+        let (mut m, _) = two();
+        let app = || "Zoom".to_string();
+        let (left, right) = ([-1920., 30., 1280., 1050.], [-640., 30., 640., 1050.]);
+        let read = |frames: [[f64; 4]; 2]| {
+            let of = |id, [x, y, w, h]: [f64; 4]| crate::model::desktop::Window {
+                frame: Frame::new(x, y, w, h),
+                floats: id == 2,
+                ..window(id, "Zoom")
+            };
+            vec![of(2, frames[1]), of(1, frames[0])]
+        };
+        // Zoom's popped-out chat is a dialog.
+        let look = |frames: [[f64; 4]; 2]| {
+            let mut look = look(&[(2, "Meeting chat", frames[1]), (1, "Zoom Meeting", frames[0])]);
+            look.windows[0].subrole = "AXSystemDialog".into();
+            look
+        };
+        windows(&mut m, read([left, right]));
+        assert!(m.desktop().reads(&read([left, right])) && !m.desktop().reads(&read([left, left])));
+        let ids = |m: &Model| m.desktop().windows().iter().map(|w| w.id).collect::<Vec<_>>();
+        assert_eq!(ids(&m), [1], "no tool's");
+        user(&mut m, Act::Menu { app: app(), bundle: None, y: 100., look: look([left, right]) });
+        assert_eq!(m.side_rail_menu_plan().unwrap().left, ["Meeting chat"], "not saved yet: left alone, and said");
+        user(&mut m, Act::Keep { app: app(), bundle: None, look: look([left, right]) });
+        assert_eq!(m.side_rail_menu_plan().unwrap().places.len(), 2);
+        let away = [[200., 200., 500., 500.], [900., 200., 500., 500.]];
+        windows(&mut m, read(away));
+        let to = |[x, y, w, h]: [f64; 4]| Frame::new(x, y, w, h);
+        let snapped = user(&mut m, Act::Snap { app: app(), bundle: None, look: look(away) });
+        assert_eq!(moved(&snapped), [(1, to(left)), (2, to(right))]);
+        // Read again where they were put: Undo still knows both.
+        windows(&mut m, read([left, right]));
+        let back = user(&mut m, Act::Back { app: app(), bundle: None });
+        assert_eq!(moved(&back), [(1, to(away[0])), (2, to(away[1]))]);
+        // Hidden: placed all the same, the chat still no tool's.
+        windows(&mut m, Vec::new());
+        assert_eq!(moved(&user(&mut m, Act::Snap { app: app(), bundle: None, look: look(away) })).len(), 2);
+        assert_eq!(ids(&m), [1]);
+        // Nothing saved, a standard window kept on top in front: the ordinary one fills the display.
+        m.side_rail.layouts.clear();
+        windows(&mut m, read(away));
+        let mut note = look(away);
+        note.windows[0].subrole = "AXStandardWindow".into();
+        let filled = moved(&user(&mut m, Act::Snap { app: app(), bundle: None, look: note }));
+        assert_eq!(filled.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1]);
+    }
+
+    #[test]
     fn a_layout_for_each_set_of_windows_and_the_projector_shines_the_one_a_click_goes_by() {
         let (mut m, _) = two();
         m.side_rail.pin_apps(&["zoom.us".into()]);
@@ -1296,7 +1373,10 @@ mod tests {
         assert_eq!(m.side_rail_menu_plan().unwrap().saved, None);
         user(&mut m, keep(&three));
         let four = m.side_rail_menu_frame().unwrap().h;
-        assert_eq!(four, MENU_WORDS + MENU_MAP + 2. * MENU_GAP + 3. * MENU_WINDOW + 4. * MENU_ROW + 2. * MENU_PAD);
+        assert_eq!(
+            four,
+            MENU_WORDS + MENU_MAP + MENU_GAP + MENU_RULE + 3. * MENU_WINDOW + 4. * MENU_ROW + 2. * MENU_PAD
+        );
         let (over, lamp) = m.side_rail_projector().unwrap();
         assert_eq!((over.x, over.w, lamp), (-1920. + WIDTH, 1920. - WIDTH, (-1920. + WIDTH, 149.)));
         // The chat closed, and saved without it: written with the first, by its bundle id.

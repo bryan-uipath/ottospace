@@ -17,7 +17,9 @@ use std::time::{Duration, Instant};
 use ottospace_core::capture::plain;
 use ottospace_core::clone::{AT, RAN, Remote};
 use ottospace_core::hosts::{self, Ask, Gh, Host, HostId, Login, Stage};
+use ottospace_core::runner::RunnerId;
 use ottospace_core::settings::{Provider, expand_home};
+use ottospace_core::workers::Access;
 use ottospace_link::Key;
 use ottospace_worker_core::variables;
 
@@ -29,6 +31,8 @@ const UPLOAD: Duration = Duration::from_secs(5 * 60);
 /// How long a provider may take to make a machine, or delete one.
 const MAKE: Duration = Duration::from_secs(40 * 60);
 const DELETE: Duration = Duration::from_secs(10 * 60);
+/// How long an editor may take to open: a provider may prepare the machine for it first.
+const EDITOR: Duration = Duration::from_secs(10 * 60);
 /// A clone: its worker gives up at 30 minutes, and says so.
 const CLONES: Duration = Duration::from_secs(31 * 60);
 /// How often a clone's progress is taken; its worker says it less often, and again while it stays: one missed is made up for.
@@ -64,8 +68,11 @@ const SIGN_IN: &str = r#""$b" login claude"#;
 const SIGN_IN_GITHUB: &str = "GH_PROMPT_DISABLED=1 gh auth login --hostname github.com --git-protocol https --web && { gh auth setup-git --hostname github.com || { echo; echo 'Signed in, but git there cannot use it. Press return to close.'; read -r _; }; }";
 const CLONE: &str = r#""$b" clone"#;
 /// What agents there may do: its own worker changes its policy, as its user, whom SSH proved.
-const FULL: &str = r#""$b" access full"#;
-const ASK: &str = r#""$b" access ask"#;
+/// Claude is not named: a worker from before levels takes `full` and `ask` alone, and means it.
+fn access_script(runner: RunnerId, access: Access) -> String {
+    let named = if runner == RunnerId::Claude { String::new() } else { format!(" {}", runner.name()) };
+    format!(r#""$b" access {}{named}"#, access.id())
+}
 /// What every task there gets in its environment: `.env` text on stdin, never in an argument. Each answers
 /// with the names, a line each: `variable:NAME`.
 const VARS: &str = r#""$b" variables"#;
@@ -161,16 +168,24 @@ impl Machines {
         });
     }
 
-    /// The provider's `create`, or its `delete` of one, to its end.
+    /// The provider's `create`, or its `delete` or `editor` of one, to its end.
     pub(crate) fn act(&self, ask: Ask, provider: Box<Provider>) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let (argv, within) = match &ask {
                 Ask::Create(_) => (provider.create.clone(), MAKE),
                 Ask::Delete(host) => (provider.delete_argv(&host.id), DELETE),
-                Ask::Connect(_) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
+                Ask::Editor(host) => (provider.editor_argv(&host.id), EDITOR),
+                Ask::Connect(_) | Ask::Levels(..) | Ask::Access(..) | Ask::Remove(_) | Ask::Tree(..) => return,
             };
             let done = argv.ok_or_else(|| "no command for it".to_string()).and_then(|argv| command(&argv));
+            let done = done.map(|mut run| {
+                // The editor may keep what it is started with: its own terminals would lose their colours.
+                if matches!(ask, Ask::Editor(_)) {
+                    run.env_remove("NO_COLOR");
+                }
+                run
+            });
             let done = done.and_then(|run| run_most(run, &[], within, LIST_MOST)).map(drop);
             let _ = tx.send(News::Done(ask, done));
             ottospace_mac::wake::post();
@@ -223,13 +238,13 @@ impl Machines {
         });
     }
 
-    /// `host`'s worker told whether agents there may do anything.
-    pub(crate) fn access(&self, host: HostId, full: bool, provider: Provider) {
+    /// `host`'s worker told what `runner` may do there unasked.
+    pub(crate) fn access(&self, (host, runner, access): (HostId, RunnerId, Access), provider: Provider) {
         let tx = self.tx.clone();
         std::thread::spawn(move || {
-            let done = unattended(&provider, &host, &[], if full { FULL } else { ASK });
+            let done = unattended(&provider, &host, &[], &access_script(runner, access));
             let done = done.and_then(|run_it| run(run_it, &[], TIMEOUT)).map(drop).map_err(worker_said);
-            let _ = tx.send(News::Done(Ask::Access(host, full), done));
+            let _ = tx.send(News::Done(Ask::Access(host, runner, access), done));
             ottospace_mac::wake::post();
         });
     }
@@ -356,7 +371,18 @@ pub(crate) fn sign_in(provider: &Provider, host: &HostId, login: Login) -> Resul
         Login::Claude => SIGN_IN,
         Login::GitHub => SIGN_IN_GITHUB,
     };
-    let mut argv = provider.ssh_argv(&host.id, &["-t"], &format!("{THERE}{script}"));
+    terminal(provider, host, script)
+}
+
+/// The argv of a terminal at a login shell on `host`, as `sign_in`'s.
+pub(crate) fn shell(provider: &Provider, host: &HostId) -> Result<Vec<String>, String> {
+    terminal(provider, host, r#"exec "${SHELL:-/bin/sh}" -l"#)
+}
+
+fn terminal(provider: &Provider, host: &HostId, script: &str) -> Result<Vec<String>, String> {
+    // A dead link is noticed, and said: never a terminal that only hangs.
+    let options = ["-t", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"];
+    let mut argv = provider.ssh_argv(&host.id, &options, &format!("{THERE}{script}"));
     let name = argv.first_mut().ok_or("no command")?;
     let program = find(name).ok_or_else(|| format!("{} was not found on this Mac", plain(name, 80)))?;
     *name = program.to_string_lossy().into_owned();

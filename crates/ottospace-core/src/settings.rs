@@ -374,6 +374,9 @@ pub struct Settings {
     /// How much shows of the files a change leaves alone: `solid`, `glass`, `faint` or `outlines`. Default: faint.
     #[serde(default)]
     pub city_unchanged: crate::city_layers::Rest,
+    /// `false`: no Runner activity row in a chat (`transcript::Did`). On by default.
+    #[serde(default)]
+    pub runner_activity: Option<bool>,
     /// `false`: a slate city, not the indigo one with cyan and pink grid lighting. On by default.
     #[serde(default)]
     pub city_synthwave: Option<bool>,
@@ -423,7 +426,7 @@ pub struct Developer {
     #[serde(default)]
     pub city_opaque: bool,
     /// Where the code city's fitted middle sits, a share of the room between a tall pane's hints
-    /// and the new-task box (`scene::framed`), from its top (0.3 to 0.8; none: 0.66, `scene::LOWER`,
+    /// and the new-task box (`space::framed`), from its top (0.3 to 0.8; none: 0.66, `space::LOWER`,
     /// 0.72 over the box, `FOOT_LOWER`): for picking. Not documented for users.
     #[serde(default)]
     pub city_frame: Option<f32>,
@@ -1170,6 +1173,9 @@ pub struct Workers {
     /// What makes machines for the user, by a key of theirs (`hosts`): kept with each worker of it.
     #[serde(default)]
     pub providers: std::collections::BTreeMap<String, Provider>,
+    /// The most tasks at work at once on a machine, by its name: `{"atlas": 4}`. 0, or not named: no limit.
+    #[serde(default)]
+    pub max_running_tasks: std::collections::BTreeMap<String, usize>,
 }
 
 /// The user's commands for one provider's machines, each an argv, run by no shell. A first word with
@@ -1202,6 +1208,10 @@ pub struct Provider {
     /// Deletes `{id}` for good, and ends once it is gone. Asks nothing: the user has confirmed.
     #[serde(default)]
     pub delete: Option<Vec<String>>,
+    /// Opens the user's editor on `{id}`, and ends once it is open: `["code", "--remote", "ssh-remote+{id}"]`.
+    /// None: its menu has no Open editor.
+    #[serde(default)]
+    pub editor: Option<Vec<String>>,
     /// Where a machine serves its desktop as a web page. None: its menu has no Desktop.
     #[serde(default)]
     pub desktop: Option<Desktop>,
@@ -1243,6 +1253,10 @@ impl Default for Fields {
     }
 }
 
+fn with_id(argv: &[String], id: &str) -> Vec<String> {
+    argv.iter().map(|word| word.replace("{id}", id)).collect()
+}
+
 impl Provider {
     pub fn title<'a>(&'a self, key: &'a str) -> &'a str {
         self.name.as_deref().unwrap_or(key)
@@ -1265,7 +1279,12 @@ impl Provider {
 
     /// `delete` for the machine `id`.
     pub fn delete_argv(&self, id: &str) -> Option<Vec<String>> {
-        Some(self.delete.as_ref()?.iter().map(|word| word.replace("{id}", id)).collect())
+        Some(with_id(self.delete.as_ref()?, id))
+    }
+
+    /// `editor` for the machine `id`.
+    pub fn editor_argv(&self, id: &str) -> Option<Vec<String>> {
+        Some(with_id(self.editor.as_ref()?, id))
     }
 
     /// Why it cannot be used, or `None`.
@@ -1280,14 +1299,17 @@ impl Provider {
             ("ssh", Some(&self.ssh)),
             ("create", self.create.as_ref()),
             ("delete", self.delete.as_ref()),
+            ("editor", self.editor.as_ref()),
         ];
         for (name, argv) in argvs {
             if argv.is_some_and(|argv| argv.first().is_none_or(|program| !plain(program) || program.contains('{'))) {
                 return Some(format!("{key}.{name} is a program and its arguments: [\"vms\", \"list\"]"));
             }
         }
-        if self.delete.as_ref().is_some_and(|argv| !argv.iter().any(|word| word.contains("{id}"))) {
-            return Some(format!("{key}.delete needs {{id}}: which one"));
+        for (name, argv) in [("delete", &self.delete), ("editor", &self.editor)] {
+            if argv.as_ref().is_some_and(|argv| !argv.iter().any(|word| word.contains("{id}"))) {
+                return Some(format!("{key}.{name} needs {{id}}: which one"));
+            }
         }
         let odd = |c: char| !c.is_ascii_graphic();
         if self.desktop.as_ref().is_some_and(|d| d.port == 0 || !d.path.starts_with('/') || d.path.contains(odd)) {
@@ -1485,6 +1507,8 @@ fn restart_keys(started: &Settings, now: &Settings) -> Vec<&'static str> {
         city_changes: _,
         city_unchanged: _,
         city_synthwave: _,
+        // Read each time a chat's page is made.
+        runner_activity: _,
         // Read at each Done.
         done_style: _,
         // The code city reads it for each read of a checkout.
@@ -2456,7 +2480,10 @@ mod tests {
         for desktop in [r#"{"port": 0}"#, r#"{"port": 1, "path": "vnc"}"#, r#"{"port": 1, "path": "/a b"}"#] {
             assert!(wrong(&format!(r#"{{"list": ["x"], "desktop": {desktop}, {ssh}}}"#)).contains("lab.desktop"));
         }
-        assert!(wrong(&format!(r#"{{"list": ["x"], "delete": ["vms", "delete"], {ssh}}}"#)).contains("{id}"));
+        for key in ["delete", "editor"] {
+            let needs = wrong(&format!(r#"{{"list": ["x"], "{key}": ["vms", "x"], {ssh}}}"#));
+            assert!(needs.contains(&format!("lab.{key} needs {{id}}")), "{needs}");
+        }
         // A command may name a secret: a client gets none, right or wrong.
         for list in [r#"["vms", "s3cret"]"#, r#"{"s3cret": 1}"#] {
             let text = format!(r#"{{"workers": {{"providers": {{"lab": {{"list": {list}, {ssh}}}}}}}}}"#);
@@ -2560,7 +2587,7 @@ mod tests {
             wrong,
             [
                 "features: \"remote\" must be true or false",
-                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language"
+                "features: \"tabs\" is not a feature: the features are side_questions, whisper, remote, native_editing, web_devtools, workers, change_dots, pr_threads, pr_post, side_rail, calls, apps, terminal_editor, network_usage, full_speed, language, factories, desktop_apps, config_ts"
             ]
         );
         assert!(Settings::parse(r#"{"features": {"tabs": true}}"#).unwrap_err().contains("side_questions, whisper"));

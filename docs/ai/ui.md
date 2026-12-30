@@ -54,6 +54,7 @@ A shadow or a dim is `look::veil()`, black, weaker under a light theme; the ligh
 | `chip` | a small label, as a transcript's | an accent for its text, or none |
 | `list_row` | a row of a list | `Normal`: a sidebar row, full colour. `Dim`: a row under a heading (a checkout), muted until hover or the keys |
 | `section_heading` | a group's heading in a list | open (▾) or folded (▸), its name and count; a click folds it |
+| `nested` | a row or heading down a level of a tree (a machine's Repos, a repository, its worktrees) | its depth, `NEST` points each; the hover fill still spans the list. A leaf takes its heading's depth: its mark under the chevron |
 | `panel_header` | the top of a panel (the sidebar) | its title in capitals; the caller adds its actions |
 | `rail_cell` | a cell of the left or right rail | `Side::Left`/`Right`; `open`: raised in the panel's background with an accent bar on the window's edge and no line toward the panel, joined to it |
 | `tooltip` | text under the pointer | `Hint`: a tooltip. `Drag`: what a dragged pane or tab carries |
@@ -92,7 +93,12 @@ One pattern for every section, from an audit of all eleven (2026-12-24,
 move to it.
 
 - **Header**: `bar_header`. What a section can create, its + creates; + on a heading creates inside it.
+- **Adding a thing an agent makes** (a task, routine, agent, app): the new-task box, never a dialog or field of the
+  section's own. Its line, ⌃G and `@` are the same; a choice it needs is one of the box's pickers.
+- **Scope** has one pair of names: `Global` (the user's, everywhere) or the repository's. Not "yours", "just you".
 - **Heading**: `section_heading`: the chevron left, `· n`, a click folds. `sub_heading` is a caption inside one, never folds.
+- **Nested**: what a heading opens is in one `well`; a heading inside it is `nested`, at most three levels. No box, no lines
+  between rows, no `gap` on the list: it shows between a well's rows as lines.
 - **Row**: `sidebar_row` in `virtual_row`, no gap between rows. At its left what state it is in, at its right one fact.
 - **A click is ↵.** Both do the same on every row; a row that does nothing has no hover and no pointer. What
   opens a pane takes ⇧ for below, by mouse and key.
@@ -100,7 +106,7 @@ move to it.
   right click open the same menu.
 - **Every row is a `ListRow`**: the keys reach all that is drawn.
 - **Hover** gives at least the whole title.
-- **Empty**: one short line, and one action where there is one. **Broken**: the name in `ERROR`, why on hover.
+- **Empty**: one short line, or its + as a row (`empty_add`: `+ New routine`). **Broken**: the name in `ERROR`, why on hover.
 
 ## Dialogs
 
@@ -135,6 +141,37 @@ action row.
   key reference, the clone dialog); 0.2 (`DIM_ANCHORED`) under a list anchored to its place (⌘E).
 
 The new-task box is the page's (`docs/ai/web-new-task.md`), not on this system.
+
+## Consistent UX
+
+Before you build, find the nearest UI there is and start from it:
+
+| New | Start from |
+|---|---|
+| a sidebar section, its heading, rows, + or empty state | "Sidebar sections", then Routines; where they differ, the rules win |
+| adding a thing an agent makes | the new-task box and its pickers (`model/pickers.rs`) |
+| a question or a form | `ui::dialog` ("Dialogs") |
+| a list to pick from | a picker's list (`picker_list`), or the palette |
+| an action on a row | `words.rs`, and the row's menu (`row_menu.rs`) |
+| commenting | the comment mode (`model/comment.rs`) |
+
+When it does not fit, change it for both; a second one beside it is the last resort.
+
+### Reviewing UX
+
+For a diff that touches anything on screen. The reviewer opens the UI named in `Compared with:` and its code (`none`:
+checks the why), looks for a nearer one, then asks, of it and of this page's rules:
+
+1. **Component**: is one drawn by hand that `ui/`, or the nearest UI, has?
+2. **Words**: is the same thing called by another name, or a button's verb of another form? e.g. `Create app`
+   beside `Start` for a routine.
+3. **Keys and clicks**: do ↵, Esc, ⇧, a click, a right click and the list's keys do what they do there?
+4. **Order**: are groups, pickers, menu items and buttons in the same order?
+5. **States**: are empty, broken, folded, selected and hovered drawn as there?
+6. **Siblings**: does the change leave another UI of the same kind behind? Fixed here, or named in the pull request.
+
+A difference the pull request does not state is a finding: it names both places (`file:line`) and what a person sees
+differ. One it states, with why, is none, unless it breaks a rule of this page the pull request does not change.
 
 ## Rules
 

@@ -84,7 +84,9 @@ impl Model {
         let Listing::Read { base, .. } = &change.listing else { return None };
         // Its base may be another by now: the list for this ask first.
         let due = change.listed_of == Some(change.asking) && change.commits_of != Some(change.asking);
-        let (root, base, head, layers) = (root.into(), base.clone(), change.head.clone(), change.layers.clone());
+        // To the commit the files were read at: another may be checked out by now.
+        let head = change.head.clone().or_else(|| change.local_head.clone());
+        let (root, base, layers) = (root.into(), base.clone(), change.layers.clone());
         due.then_some((Base { root, base, from: None, head, layers }, change.asking))
     }
 

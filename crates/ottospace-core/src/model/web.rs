@@ -92,7 +92,7 @@ impl RendererEnd {
     }
 }
 
-/// Why a page of ours (a report, the conversation) is not shown: its renderer ended.
+/// Why a page (a web page, a report, the conversation) is not shown: its renderer ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageStop {
     pub end: RendererEnd,
@@ -145,6 +145,8 @@ impl PageStop {
                 format!("Renderer exited with status {WEBRTC_EXIT}: WebRTC's removal was not confirmed")
             }
             RendererEnd::Exited(code) => format!("Renderer exited with status {code}"),
+            // Chromium's `RESULT_CODE_KILLED_BAD_MESSAGE`: it broke a rule of what a page may ask.
+            RendererEnd::Killed(3) => "Chromium killed the renderer for a bad message (code 3)".into(),
             RendererEnd::Killed(code) => format!("Renderer was killed (code {code})"),
             RendererEnd::Crashed(signal) => format!("Renderer crashed (signal {signal})"),
             RendererEnd::OutOfMemory => "Renderer ran out of memory".into(),
@@ -334,7 +336,7 @@ impl Model {
     pub(crate) fn web_address_edit(&mut self, pane: PaneId, effects: &mut Vec<Effect>) {
         let Some(Kind::Web { url, .. }) = self.pane(pane).map(|p| &p.kind) else { return };
         // Only a pane on show has its address to click: none of another tab.
-        if !self.mark_input_may_start() || !self.shown_panes().contains(&pane) {
+        if !self.mark_input_may_start() || !self.on_show(pane) {
             return;
         }
         let url = url.clone();
@@ -453,10 +455,12 @@ impl Model {
     }
 
     /// The page task `task`'s agent opened that is drawn in its workspace: its next one is a tab there, not one
-    /// more split. Never one with the focus, there or kept for the user's return: they may be typing in it.
+    /// more split. Never one with the focus, there or kept for the user's return: they may be typing in it. Nor the
+    /// one on the rail's display: a tab over it would send it home.
     fn opened_drawn(&self, task: TaskId) -> Option<PaneId> {
         let theirs = |id: &PaneId| {
             self.agent.opened.get(id) == Some(&task)
+                && self.stage() != Some(*id)
                 && self.focused != Some(*id)
                 && self.tabs.iter().all(|tab| tab.focused != Some(*id))
         };
@@ -635,8 +639,7 @@ impl Model {
     /// The pane that passes `on`: one on show first. Not a closing workspace's.
     pub(crate) fn pane_where(&self, on: impl Fn(&super::Pane) -> bool) -> Option<PaneId> {
         let open: Vec<PaneId> = self.panes.iter().filter(|p| on(p) && !self.in_closing(p.id)).map(|p| p.id).collect();
-        let shown = self.shown_panes();
-        open.iter().find(|id| shown.contains(id)).or(open.first()).copied()
+        open.iter().find(|id| self.on_show(**id)).or(open.first()).copied()
     }
 
     /// What a page's header says in place of an address: `report · made-up-ci`, `brief.html`.
@@ -1074,6 +1077,8 @@ mod tests {
         }
         assert_eq!(PageStop { end: RendererEnd::Crashed(11) }.detail(), "Renderer crashed (signal 11)");
         assert_eq!(PageStop { end: RendererEnd::Exited(1) }.detail(), "Renderer exited with status 1");
+        assert_eq!(PageStop { end: RendererEnd::Killed(9) }.detail(), "Renderer was killed (code 9)");
+        assert!(PageStop { end: RendererEnd::Killed(3) }.detail().contains("bad message"));
         // Chromium on macOS gives the raw wait status: `_exit(77)` is 19712.
         assert_eq!(RendererEnd::exited(19712), RendererEnd::Exited(WEBRTC_EXIT));
         assert_eq!(RendererEnd::exited(77), RendererEnd::Exited(WEBRTC_EXIT));

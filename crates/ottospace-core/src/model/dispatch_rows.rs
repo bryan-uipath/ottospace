@@ -10,7 +10,7 @@ use super::lookups::{NAMES, STATE};
 use crate::board::{Board, Held, Line, LineLook, Step, StepState};
 use crate::capture::unquoted;
 use crate::chat_page::Row;
-use crate::dispatch::{Asked, Did, Exact, Handover, Look, Looks, Run, Sought, WHOLE, What};
+use crate::dispatch::{Asked, Did, Exact, Handover, Look, Looks, Run, Sought, UNANSWERED, WHOLE, What};
 use crate::talk::Subject;
 use crate::tasks::TaskId;
 use crate::transcript::{Entry, Transcript, clean};
@@ -154,6 +154,11 @@ fn task_of(row: &str) -> Option<[String; 3]> {
     Some([state, get("title")?, get("repo").unwrap_or_default()])
 }
 
+/// Made a task before its answer: no word of it is the dispatcher's.
+fn early(ask: &Asked) -> bool {
+    ask.answer.is_none() && ask.why.as_deref() == Some(UNANSWERED)
+}
+
 /// What an ask did, a line each. `task`: the conversation it is drawn in; none on Ask's card, which
 /// has no message under it, so it quotes the words and names the task.
 pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'static str, String)>) -> Vec<Line> {
@@ -190,7 +195,9 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         n => format!(" It also still had your {n} asks before this one."),
     };
     let more = format!("Its standing instructions are not shown.{more}");
-    if ask.given.is_some() || !card {
+    // No exact text was ever here, so none is said gone.
+    let early = early(ask);
+    if ask.given.is_some() || !card && !early {
         exact(&mut heard, ask.given.as_ref(), bare, vec![more]);
     }
     let mut lines = vec![heard];
@@ -208,18 +215,25 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
         let quiet = format!("refused: {} at most", crate::dispatch::LOOKS_MOST);
         lines.push(Line { time: String::new(), ..line("robot", text, &quiet, 0) });
     }
-    let its = |text: &str, look| {
-        let quiet = if look == LineLook::Gone { "" } else { "its words, not yours" };
-        let mut l = Line { look, ..line("robot", words(text), quiet, ask.took) };
-        exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
-        l
-    };
     let why = || {
         let said = ask.why.as_deref().map(clean).unwrap_or_else(|| match bare {
             true => NOT_HERE.into(),
             false => "It gave no reason.".into(),
         });
+        if early {
+            return line("you", said, "", ask.took);
+        }
         let mut l = Line { look: LineLook::Why, ..line("robot", said, "", ask.took) };
+        exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
+        l
+    };
+    let its = |text: &str, look| {
+        // Never answered, no words are its own.
+        if early {
+            return why();
+        }
+        let quiet = if look == LineLook::Gone { "" } else { "its words, not yours" };
+        let mut l = Line { look, ..line("robot", words(text), quiet, ask.took) };
         exact(&mut l, ask.answer.as_ref(), bare, Vec::new());
         l
     };
@@ -230,6 +244,8 @@ pub(super) fn lines(ask: &Asked, to: &str, task: Option<TaskId>, facts: Vec<(&'s
             // What a setting is, for no agent: ottospace's words.
             let theirs = text.trim() == ask.words.trim() || (card && to.is_empty());
             lines.push(if theirs { why() } else { its(text, LineLook::Why) });
+            // With what they replied to: all of it is seen before the yes.
+            lines.extend((early && !theirs).then(|| line("you", words(text), "", ask.took)));
             lines.extend((card && to.is_empty()).then(|| line("editor", clean(text), "", ask.took)));
             if card {
                 lines.push(Line { time: String::new(), ..line("editor", clean(todo), "once you say yes", 0) });
@@ -292,7 +308,7 @@ fn block(ask: &Asked, to: &str, last: Step, lines: Vec<Line>, held: Option<Held>
         Did::Held { .. } => ("needs you", String::new()),
         Did::Dropped { .. } => ("dropped", String::new()),
         Did::Not { .. } | Did::NoAnswer => ("not done", String::new()),
-        _ if ask.own => ("your words", at(ask.took)),
+        _ if ask.own || early(ask) => ("your words", at(ask.took)),
         _ => ("its words, you sent them", at(ask.took)),
     };
     Board {
@@ -576,6 +592,7 @@ mod tests {
             now: 1,
             calm: true,
             still: true,
+            activity: true,
             win: None,
         };
         let mut rows = crate::chat_page::rows(t, &look);

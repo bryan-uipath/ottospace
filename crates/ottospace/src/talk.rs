@@ -348,10 +348,14 @@ impl Workspace {
         if crate::config::session_dirs().is_none() {
             return Some(Action::SessionRead { runner, id, found: None, past: Vec::new() });
         }
+        // Looked for in its task's own folder only where a resume may go on: else found, then refused.
+        let own = self.model.session_folder(&runner, &id);
+        let own = own.filter(|(task, dir)| self.resumes_in(Some(*task), dir).is_ok());
+        let own = own.map(|(_, dir)| std::path::PathBuf::from(dir));
         let (send, read) = std::sync::mpsc::channel();
         self.drawer.session_reads.push((runner.clone(), id.clone(), read));
         std::thread::spawn(move || {
-            let (found, past) = crate::sessions::read_one(&runner, &id, crate::now_ms(), past);
+            let (found, past) = crate::sessions::read_one(&runner, &id, own.as_deref(), crate::now_ms(), past);
             let _ = send.send(Action::SessionRead { runner, id, found, past });
             ottospace_mac::wake::post();
         });
@@ -369,7 +373,7 @@ impl Workspace {
                 _ => None,
             };
             let _ = send.send(of.map(|(runner, id)| {
-                let found = crate::sessions::read_one(&runner, &id, crate::now_ms(), false).0.map(Box::new);
+                let found = crate::sessions::read_one(&runner, &id, None, crate::now_ms(), false).0.map(Box::new);
                 Go::Session { runner, id, found }
             }));
             ottospace_mac::wake::post();
@@ -533,7 +537,7 @@ impl Workspace {
             return true;
         }
         // A group of calls' too: `chat-group:<key>:<its first row's id>`; a call's file, opened beside.
-        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-file") {
+        if matches!(kind, "chat-row" | "chat-proof" | "chat-group" | "chat-activity" | "chat-file") {
             let row = name.rsplit_once(':').and_then(|(key, id)| Some((key, id.parse::<u64>().ok()?)));
             if let (Some(subject), Some((key, id))) = (&shown, row)
                 && key == self::key(subject)
@@ -541,7 +545,7 @@ impl Workspace {
                 match kind {
                     // A call's row that leads somewhere, as its click.
                     "chat-row" if self.call_go(subject, id, window, cx) => {}
-                    "chat-row" => self.toggle_row(subject, id, cx),
+                    "chat-row" | "chat-activity" => self.toggle_row(subject, id, cx),
                     "chat-file" => self.open_call_file(subject, id, window, cx),
                     // Its piece beside, as its click.
                     "chat-proof" => {
@@ -1529,7 +1533,7 @@ impl Workspace {
         let docked =
             |body: Div| div().flex_1().min_h_0().flex().flex_col().child(body).children(dock).into_any_element();
         let muted = |text: String| div().p_3().text_sm().text_color(rgb(theme::MUTED)).child(text);
-        // An ask moved into this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
+        // An ask kept in this task (`ask_bar::Dispatch`): what the dispatcher did, no agent, native or not.
         if let Some(preamble) = subject.task().filter(|_| !self.drawer.agents.contains_key(subject)) {
             if let Some(view) = self.ask_preamble_view(preamble, cx) {
                 return docked(div().relative().flex_1().min_h_0().child(record).child(view));

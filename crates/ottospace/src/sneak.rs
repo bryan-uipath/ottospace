@@ -25,6 +25,7 @@ use ottospace_core::skills::Scope;
 use ottospace_core::sneak::{Sneak, SneakKey, sneak_key};
 use ottospace_core::sneak_place;
 use ottospace_core::tasks::Caller;
+use ottospace_core::workers::Access;
 use ottospace_core::{Action, Axis, Origin, PaneId, theme};
 
 use crate::look::rgb;
@@ -90,6 +91,14 @@ struct Painted {
     beside: BTreeMap<gpui::WindowId, Drawn>,
 }
 
+impl Painted {
+    /// Of a window drawn here, or one of the side rail's: a control in another is no one's.
+    fn note(&mut self, of: gpui::WindowId, id: String, at: (Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)) {
+        let here = if self.window == Some(of) { Some(&mut self.controls) } else { self.beside.get_mut(&of) };
+        here.map(|controls| controls.insert(id, at));
+    }
+}
+
 type Drawn = BTreeMap<String, (Bounds<Pixels>, Bounds<Pixels>, Option<Shortcut>)>;
 
 /// ottospace's own controls as the last frame drew them: what sneak mode puts labels on.
@@ -127,11 +136,8 @@ impl Controls {
             let clip = window.content_mask().bounds;
             let shown = bounds.intersect(&clip);
             let mut painted = painted.borrow_mut();
-            let of = window.window_handle().window_id();
-            let here =
-                if painted.window == Some(of) { Some(&mut painted.controls) } else { painted.beside.get_mut(&of) };
-            if let Some(controls) = here.filter(|_| shown.size.width > px(1.) && shown.size.height > px(1.)) {
-                controls.insert(id, (shown, clip, key.clone()));
+            if shown.size.width > px(1.) && shown.size.height > px(1.) {
+                painted.note(window.window_handle().window_id(), id, (shown, clip, key.clone()));
             }
         };
         canvas(note, |_, _, _, _| {}).absolute().top_0().left_0().size_full().into_any_element()
@@ -147,7 +153,7 @@ impl Controls {
                 let at = Bounds::new(bounds.origin + point(px(x), px(y)), gpui::size(px(w), px(h)));
                 let shown = at.intersect(&clip);
                 if shown.size.width > px(1.) && shown.size.height > px(1.) {
-                    painted.borrow_mut().controls.insert(id, (shown, clip, None));
+                    painted.borrow_mut().note(window.window_handle().window_id(), id, (shown, clip, None));
                 }
             }
         };
@@ -156,7 +162,10 @@ impl Controls {
 
     /// Where the control `id` was last drawn, if it was.
     pub fn bounds(&self, id: &str) -> Option<Bounds<Pixels>> {
-        self.0.borrow().controls.get(id).map(|(shown, ..)| *shown)
+        let painted = self.0.borrow();
+        let here = painted.controls.get(id).map(|(shown, ..)| *shown);
+        // A moved pane's, in the side rail's window: its menu opens there.
+        here.or_else(|| painted.beside.values().find_map(|drawn| drawn.get(id)).map(|(shown, ..)| *shown))
     }
 
     /// Each control drawn whose id starts with `prefix`, and where.
@@ -550,13 +559,15 @@ impl Workspace {
                 }
                 None
             }
-            ("machine" | "machine-remove", _) => {
+            ("machine" | "machine-remove" | "machine-repos", _) => {
                 let worker = number.and_then(|at| self.model.workers.get(at as usize)).map(|w| w.id);
                 worker.map(|worker| match kind {
                     "machine" => Action::MachineOpen { worker },
+                    "machine-repos" => Action::MachineRepos { worker, repo: None },
                     _ => Action::HostDo { ask: Ask::Remove(worker) },
                 })
             }
+            ("machine-repo", _) => number.and_then(|nth| self.repo_fold(nth as usize)),
             ("host-list" | "host-new" | "host-create", _) => {
                 let provider = number.and_then(|at| self.model.workers_reach.providers.keys().nth(at as usize));
                 provider.cloned().map(|provider| match kind {
@@ -585,19 +596,27 @@ impl Workspace {
                 })
             }
             ("host-cancel" | "host-keep" | "machine-keep" | "tree-keep", _) => Some(Action::HostAsk { ask: None }),
-            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone" | "host-access", _) => {
+            ("host-ask" | "host-connect" | "host-delete" | "host-sign-in" | "host-clone", _) => {
                 let host = number.and_then(|at| self.model.host_rows().into_iter().nth(at as usize));
                 host.and_then(|host| {
                     Some(match kind {
                         "host-ask" => Action::HostAsk { ask: Some(Ask::Connect(host)) },
                         "host-sign-in" => Action::HostSignIn { login: self.model.host_login(&host)?, host },
                         "host-clone" => Action::HostClone { host },
-                        // The question its row shows.
-                        "host-access" => Action::HostDo { ask: self.model.hosts.asked.clone()? },
                         "host-delete" => Action::HostDo { ask: Ask::Delete(host) },
                         _ => Action::HostDo { ask: Ask::Connect(host) },
                     })
                 })
+            }
+            // The level a button of the row's question names.
+            ("host-access-ask" | "host-access-auto" | "host-access-full", _) => {
+                let to = kind.strip_prefix("host-access-").and_then(Access::named);
+                match (to, self.model.hosts.asked.clone()) {
+                    (Some(to), Some(Ask::Levels(host, runner))) => {
+                        Some(Action::HostDo { ask: Ask::Access(host, runner, to) })
+                    }
+                    _ => None,
+                }
             }
             ("host-unclone", _) => {
                 let hosts = &self.model.hosts;
@@ -640,14 +659,10 @@ impl Workspace {
                 self.routines_pause(window, cx);
                 None
             }
-            ("bar", "add") => {
+            ("bar" | "routines-empty" | "applets-empty", "add") => {
                 if let Some(section) = self.model.sidebar() {
                     self.bar_add(section, window, cx);
                 }
-                None
-            }
-            ("routines-empty", "add") => {
-                self.bar_add(ottospace_core::Section::Routines, window, cx);
                 None
             }
             ("projects-empty", what) => {
@@ -906,6 +921,8 @@ impl Workspace {
                 self.click_inspector(kind, name, window, cx);
                 None
             }
+            // A factory's row, by its place: its file, as its click.
+            ("factory", _) => number.and_then(|at| self.factory_open(at as usize)),
             ("mark-undo", _) => Some(Action::MarkUndo),
             ("row-menu", _) => {
                 self.click_row_menu(name, window, cx);

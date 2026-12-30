@@ -267,9 +267,9 @@ pub enum MarkInput {
         #[serde(skip)]
         text: crate::edit::Field,
     },
-    /// What a new app should do is being typed in the Apps section (`applets`). The user's alone; its words
-    /// are never in the state.
-    Applet {
+    /// A new app's, routine's or agent's name is being typed, over its box (`Model::compose_name`). The user's alone; its words are never
+    /// in the state.
+    Name {
         #[serde(skip)]
         text: crate::edit::Field,
     },
@@ -289,7 +289,7 @@ impl MarkInput {
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
             | MarkInput::Todo { text }
-            | MarkInput::Applet { text } => Some(text),
+            | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -306,7 +306,7 @@ impl MarkInput {
             | MarkInput::Comment { text, .. }
             | MarkInput::Design { text, .. }
             | MarkInput::Todo { text }
-            | MarkInput::Applet { text } => Some(text),
+            | MarkInput::Name { text } => Some(text),
             MarkInput::Jump | MarkInput::SetKey { .. } => None,
         }
     }
@@ -1041,6 +1041,8 @@ impl Model {
             | Kind::Inspector { .. }
             // Restored as an empty pane: it draws the same city, with its hints.
             | Kind::City => RecordKind::Empty,
+            // On a machine: a shell of this Mac's is not it.
+            Kind::Terminal if self.shell_host(pane.id).is_some() => RecordKind::Empty,
             Kind::Terminal => RecordKind::Terminal,
             Kind::App { title, bundle, name, .. } => {
                 let (bundle, name, title) = (bundle.clone(), name.clone(), kept_title(title, 512));
@@ -1055,7 +1057,8 @@ impl Model {
                 // A diff view's top is a row, no line of its file: kept as its file, at the top.
                 let top = self.viewer(pane.id).filter(|v| !v.diff).map_or(0, |v| v.insets.row(v.top));
                 let source = self.viewer(pane.id).is_some_and(|v| {
-                    !v.diff && v.shows == Shows::Code && crate::viewer::shows(path) == Shows::Markdown
+                    // Or its Preview, unsaved: a run ended without a quit gives that back to its source alone.
+                    (v.shows == Shows::Code || v.dirty) && crate::viewer::shows(path) == Shows::Markdown
                 });
                 RecordKind::File { path: path.clone(), top, source }
             }
@@ -1063,7 +1066,7 @@ impl Model {
         };
         // Where the shell is now, as the shell crate read it; else where it started.
         let now = cwds.iter().find(|(id, _)| *id == pane.id).map(|(_, cwd)| cwd.clone());
-        let cwd = now.or_else(|| pane.cwd.clone()).filter(|_| pane.kind == Kind::Terminal);
+        let cwd = now.or_else(|| pane.cwd.clone()).filter(|_| kind == RecordKind::Terminal);
         // A web page's address, on disk alone (never in the state): an empty pane's `web`, which a
         // build without web panes reads as an empty pane. None known (a new pane's): none.
         let (web, profile) = match &pane.kind {
@@ -1545,7 +1548,7 @@ impl Model {
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
-                | MarkInput::Applet { .. },
+                | MarkInput::Name { .. },
             ) => self.mark_input = renaming,
             None => {}
         }
@@ -1566,7 +1569,7 @@ impl Model {
                 | MarkInput::Address { .. }
                 | MarkInput::Comment { .. }
                 | MarkInput::Design { .. }
-                | MarkInput::Applet { .. },
+                | MarkInput::Name { .. },
             ) => {}
             Some(MarkInput::SetKey { mark }) => {
                 let mark = *mark;
@@ -1631,7 +1634,7 @@ impl Model {
                 self.comments_anchor_all(effects);
             }
             Some(MarkInput::Design { .. }) => self.design_submit(effects),
-            Some(MarkInput::Applet { .. }) => self.applet_submit(effects),
+            Some(MarkInput::Name { .. }) => self.name_typed(),
             _ => {}
         }
     }

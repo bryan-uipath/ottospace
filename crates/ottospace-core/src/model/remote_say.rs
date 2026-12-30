@@ -2,7 +2,7 @@
 //! what they were looking at, goes to a router (a small model, no tools); its answer is one
 //! decision. The answer is data: parsed and checked here before anything is filed or sent.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::ask_bar::Trust;
 use super::question::{self, Form};
@@ -18,8 +18,6 @@ pub const MAX_TEXT: usize = 4000;
 pub const MAX_NOTE: usize = 500;
 /// This Mac's CPU or memory, in percent, from which a dispatched task is offered to a worker with room.
 const BUSY: u8 = 90;
-/// A worker's, under which it has room.
-const ROOM: u8 = 70;
 /// The most characters of a reply the device shows or says.
 pub const MAX_REPLY: usize = 400;
 /// The most projects the router is told.
@@ -35,7 +33,8 @@ pub const MAX_SNOOZE_MINUTES: u32 = 7 * 24 * 60;
 const MAX_CHOICES: usize = 5;
 
 /// What the user was looking at as they spoke, all optional, from the device.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Context {
     pub task: Option<TaskId>,
     pub pane: Option<PaneId>,
@@ -77,7 +76,8 @@ pub(crate) fn task_of(words: &str, context: &Context) -> Decision {
 }
 
 /// The router's one decision, as the device reads it back.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+/// Read back only as a proposal kept over a restart (`dispatch::Waits`): never one that is stale by then.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Decision {
     /// A new task, as the new-task box's ↵ files it.
@@ -92,7 +92,7 @@ pub enum Decision {
         /// The paired worker it runs on, by name (`%name`); none: this Mac.
         machine: Option<String>,
         /// The user asked to file it and not start it yet. Ask's alone.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         later: bool,
     },
     /// An idea to keep in the notes, the user's words as said. Ask's alone.
@@ -109,12 +109,15 @@ pub enum Decision {
     /// task looked at.
     Ask { text: String, tasks: Vec<TaskId> },
     /// A setting of ottospace's, `value` as JSON text. Ask's alone, as the next two.
+    #[serde(skip_deserializing)]
     Setting { key: String, value: String },
     /// Windows on the desktop opened, placed or tiled: `"act":"open","app":"Slack"`.
+    #[serde(skip_deserializing)]
     Windows(super::ask_bar::Intent),
     /// A command of ottospace's own (`ask_here::command`).
     /// `at`: the pane that had the focus as it was asked; one that closes acts on no other.
     /// `changes`: that moment's `changes_root`, for the command that shows them.
+    #[serde(skip_deserializing)]
     Command {
         command: crate::commands::Command,
         at: Option<super::PaneId>,
@@ -417,7 +420,7 @@ impl Model {
             rows.reverse();
             input.push_str(&fence("conversation", &rows.join("\n")));
         }
-        // A moved ask's own task is no one's to message: its agent would hide its Send.
+        // A kept ask's own task is no one's to message: its agent would hide its Send.
         let asks = |task: &crate::tasks::Task| self.dispatches.iter().any(|d| d.task == task.id);
         let open = self.task_inbox().into_iter().filter(|(group, task)| *group != Group::Done && !asks(task));
         let row = |(_, task): (Group, &crate::tasks::Task)| {
@@ -460,34 +463,36 @@ impl Model {
         cpu.max(memory).is_some_and(|most| most >= BUSY)
     }
 
-    /// While this Mac is busy, the paired worker with the most room that has room for a task in `repo` for
-    /// `agent`: up, plugged in, its load said. The core's choice from what the workers say, never the
-    /// router's.
+    /// While this Mac is busy, or runs as many tasks as it may, the paired worker with the most room for a task
+    /// in `repo` for `agent`: up, plugged in, its load said. The core's choice from what the workers say, never
+    /// the router's.
     fn freer_machine(&self, repo: Option<&str>, agent: Option<&str>, words: &str) -> Option<String> {
-        if !self.here_busy() {
+        if !self.here_busy() && !self.no_room() {
             return None;
         }
         let ruled = |w: &crate::workers::Worker| negated(&w.name, words) || kept_out(&w.name, words);
-        let fit = self.workers.iter().filter(|w| !ruled(w)).filter_map(|w| Some((self.has_room(w, repo, agent)?, w)));
-        fit.min_by_key(|(room, _)| *room).map(|(_, w)| w.name.clone())
+        let fit = self.workers.iter().filter(|w| !ruled(w) && self.has_room(w, repo, agent));
+        self.most_room(fit).map(|w| w.name.clone())
     }
 
-    /// Worker `w`'s jobs and CPU, if it can take a task in `repo` for `agent` and has room; none: not now.
-    fn has_room(&self, w: &crate::workers::Worker, repo: Option<&str>, agent: Option<&str>) -> Option<(u32, u8)> {
+    /// Worker `w`, its load said, has room and can take a task in `repo` for `agent`.
+    fn has_room(&self, w: &crate::workers::Worker, repo: Option<&str>, agent: Option<&str>) -> bool {
         // In no repository it would have a worker of full access whole: that is the user's to send.
-        let repo = repo.filter(|_| self.features.on(crate::features::Feature::Workers))?;
-        let v = w.vitals.as_ref().filter(|v| !v.on_battery && v.cpu.max(v.memory) < ROOM)?;
-        // It works in the worker's own checkout: never two agents in one.
-        let takes = !self.works_in(w.id, repo) && self.worker_takes(w, Some(repo), agent).is_ok();
-        takes.then_some((v.jobs, v.cpu))
+        let Some(repo) = repo.filter(|_| self.features.on(crate::features::Feature::Workers)) else { return false };
+        let room = w.vitals.is_some() && self.machine_room(w).is_some();
+        // Never two agents in one checkout.
+        room && !self.works_in(w.id, repo) && self.worker_takes(w, Some(repo), agent).is_ok()
     }
 
-    /// Worker `w` has an unfinished task in the listed repository `repo` (or a worktree of it).
+    /// Worker `w` has an unfinished task in its checkout of the listed repository `repo` (or a worktree of it):
+    /// one it made no worktree for, or has not said so yet.
     pub(super) fn works_in(&self, w: crate::workers::WorkerId, repo: &str) -> bool {
         let repo = self.repo_of(repo).unwrap_or(repo);
         let Some(repo) = self.repos.iter().find(|r| r.name.eq_ignore_ascii_case(repo)) else { return false };
         let there = |path: &String| super::worktrees::paths(repo).any(|p| p == path);
-        self.tasks.list.iter().any(|t| t.undone() && t.machine == Some(w) && t.repo.as_ref().is_some_and(there))
+        let shares = |t: &crate::tasks::Task| t.job.as_ref().is_none_or(|job| job.branch.is_none());
+        let on = |t: &&crate::tasks::Task| t.undone() && t.machine == Some(w) && shares(t);
+        self.tasks.list.iter().filter(on).any(|t| t.repo.as_ref().is_some_and(there))
     }
 
     /// The paired workers, each as the router reads it: `atlas (Windows, online, cpu 12%, memory 40%, 1 jobs;
@@ -960,7 +965,7 @@ impl Model {
                 if offered
                     && !self
                         .worker_named(name)
-                        .is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref()).is_some()) =>
+                        .is_some_and(|w| self.has_room(w, repo.as_deref(), agent.as_deref())) =>
             {
                 stay(decision)
             }

@@ -100,14 +100,12 @@ impl Model {
     }
 
     /// The commit checked out at `root` now; `listed`: the one its change, taken next, was read at.
-    pub(super) fn review_head(&mut self, root: &str, head: String, listed: bool) {
-        if self.review_head_known(root, &head) {
-            return;
-        }
-        let Some(change) = self.changes.get_mut(root).map(std::sync::Arc::make_mut) else { return };
+    pub(super) fn review_head(&mut self, root: &str, head: Option<String>, listed: bool) {
+        let Some(change) = self.changes.get_mut(root).filter(|change| change.local_head != head) else { return };
+        let change = std::sync::Arc::make_mut(change);
         match listed {
-            true => change.local_head = Some(head),
-            false => change.checked_out(Some(head)),
+            true => change.local_head = head,
+            false => change.checked_out(head),
         }
     }
 
@@ -181,13 +179,17 @@ impl Model {
     }
 
     /// The brief of the checkout at `root` as a done change is kept: by its words. None: not read yet.
-    fn brief_tick(&self, root: &str) -> Option<Done> {
+    pub(super) fn brief_tick(&self, root: &str) -> Option<Done> {
         Some((root.into(), Area::Branch, BRIEF.into(), self.review_brief(root)?.record.clone()))
     }
 
     /// Whether the user read the brief of review `pane`, its words the same since.
     pub fn review_brief_done(&self, pane: PaneId) -> bool {
         let Some(Kind::Review { root }) = self.pane(pane).map(|p| &p.kind) else { return false };
+        self.brief_done(root)
+    }
+
+    pub(super) fn brief_done(&self, root: &str) -> bool {
         self.brief_tick(root).is_some_and(|tick| self.done.contains(&tick))
     }
 

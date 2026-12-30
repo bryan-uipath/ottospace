@@ -1,4 +1,4 @@
-//! Text the code city's renderer draws in the world (`city_gpu`): lines shaped from a system
+//! Text the code city's renderer draws in the world (`boxes_gpu`): lines shaped from a system
 //! font (rustybuzz, over ttf-parser: both in the lock already, under GPUI's SVG stack), their
 //! glyphs a signed distance field in one atlas, sampled by a quad each. Crisp at any size and
 //! angle; a glyph is rasterized once, when a line first needs it. Design:

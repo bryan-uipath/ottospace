@@ -71,6 +71,7 @@ const NUMBERED_KINDS: &[&str] = &[
     "listen-start",
     "unfilled-open",
     "viewer-edit",
+    "viewer-preview",
     "workbook",
 ];
 

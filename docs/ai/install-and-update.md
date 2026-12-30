@@ -235,7 +235,8 @@ running line. The permissions note shows on a first install only; it and `osi ro
 installs a build, osi takes the commit of the `main` build installed before from `current` (read
 with `get`, before it is rewritten) and the new one from `BUILD`, and asks
 `https://api.github.com/repos/<repo>/compare/<old>...<new>?per_page=30`: unauthenticated `curl`,
-`--proto =https`, TLS 1.2, 5 seconds, as the `commits/main` check. Page one is the oldest 30;
+`--proto =https`, TLS 1.2, 5 seconds, redirects followed (a renamed repository's API answers 301),
+as the `commits/main` check. Page one is the oldest 30;
 `total_commits` gives the rest, said as `  … and N more: https://github.com/<repo>/compare/<old>...<new>`.
 Each line is `  <8-char sha> <subject>`. The JSON is read with `plutil -extract` (macOS's own,
 handles JSON with nulls): osi has no jq or python, and gh is not needed for `main`. A subject is

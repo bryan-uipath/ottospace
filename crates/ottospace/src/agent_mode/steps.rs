@@ -226,7 +226,11 @@ impl Run {
                 let listed =
                     this.update(cx, |this, _| this.listed_requests(self.pane, pattern.as_deref(), None, false));
                 let (requests, total) = closing(listed)?.ok_or_else(|| Miss::never(NO_PAGE))?;
-                return Ok(json!({ "total": total, "requests": requests }));
+                let mut listed = json!({ "total": total, "requests": requests });
+                if let Some(why) = closing(this.read_with(cx, |this, _| this.crashed(self.pane)))? {
+                    listed["crashed"] = why.into();
+                }
+                return Ok(listed);
             }
             Step::Click { .. } | Step::Type { .. } | Step::Wait { .. } | Step::Read { .. } => {}
         }

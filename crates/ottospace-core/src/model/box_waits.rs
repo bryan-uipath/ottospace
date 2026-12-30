@@ -3,10 +3,10 @@
 
 use super::box_read::BoxRead;
 use super::workers::not_found;
-use super::{Action, Enter, Model, Subject};
+use super::{Action, Enter, Model};
 use crate::compose::{self, Draft};
 use crate::later::Clock;
-use crate::workers::{Worker, WorkerId};
+use crate::workers::Worker;
 
 /// Said at ⌃↵ with no machine to offer: nothing starts, nor waits in line unasked.
 const NONE_FREE: &str = "no machine can take it now: ↵ puts it in line here";
@@ -14,29 +14,34 @@ const NONE_FREE: &str = "no machine can take it now: ↵ puts it in line here";
 /// What ↵ does with the box's line while there is no room for it here.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Waits {
-    /// `5 running here · this would be 2nd in line`.
+    /// `5 running here · this would be 2nd in line`; for a machine it names, `5 running on atlas · ..`.
     pub line: String,
     /// The machine that would start it now, by its name.
     pub on: Option<String>,
 }
 
 impl BoxRead<'_> {
-    /// None: ↵ starts it here at once, or starts nothing now.
+    /// None: ↵ starts it at once, or starts nothing now.
     pub fn waits(&self) -> Option<Waits> {
-        let starts = self.compose_plan()?.starts && self.compose_picked.when == Clock::Now && !self.box_sends();
-        if !starts || !self.no_room() {
+        let starts = self.compose_plan()?.starts && self.compose_picked.when == Clock::Now;
+        let on = self.draft.as_ref().and_then(|draft| self.box_machine(draft)).map(|worker| worker.id);
+        // A machine it names that is gone: refused, not this Mac.
+        if !starts || (self.box_sends() && on.is_none()) || !self.no_room_on(on) {
             return None;
         }
         let priority = self.draft.as_ref()?.priority.unwrap_or(crate::tasks::default_priority());
-        let line = self.room_line();
+        let line = self.room_line(on);
         let before = line.iter().filter_map(|id| self.tasks.get(*id)).filter(|task| task.priority <= priority);
         let place = Model::nth_in_line(before.count() + 1);
-        let line = format!("{} running here · this would be {place}", self.running_here());
-        Some(Waits { line, on: self.spare().map(|(worker, _)| worker.name.clone()) })
+        let here = if on.is_none() { " here" } else { "" };
+        let line = format!("{}{here} · this would be {place}", self.running_on(on));
+        // The machine the user named: no other in its place.
+        let spare = if on.is_none() { self.spare() } else { None };
+        Some(Waits { line, on: spare.map(|(worker, _)| worker.name.clone()) })
     }
 
     /// The machine to offer, and the box's repository (none: its home, all of the machine given): online, with that
-    /// repository, the fewest agents of this Mac's at work on it. None when something of this Mac's would stay behind.
+    /// repository, the one with the most room (`machine_room`). None when something of this Mac's would stay behind.
     fn spare(&self) -> Option<(&Worker, Option<String>)> {
         let draft = self.draft.as_ref().filter(|_| self.box_machines())?;
         let theirs = self.compose_theirs || self.compose_picked.theirs;
@@ -60,7 +65,9 @@ impl BoxRead<'_> {
         };
         let agent = draft.agent.as_deref();
         let can = self.workers.iter().filter(|w| self.worker_takes(w, repo.as_deref(), agent).is_ok());
-        Some((can.min_by_key(|w| self.at_work_on(w.id))?, repo))
+        // Never two agents in one checkout.
+        let can = can.filter(|w| repo.as_deref().is_none_or(|repo| !self.works_in(w.id, repo)));
+        Some((self.most_room(can)?, repo))
     }
 
     /// The line names files of this Mac's: in its title as found, or not looked up yet; in its body, as typed.
@@ -72,17 +79,12 @@ impl BoxRead<'_> {
 }
 
 impl Model {
-    /// How many agents of this Mac's tasks work or start on `worker`.
-    fn at_work_on(&self, worker: WorkerId) -> usize {
-        let starts = |id| self.starting.iter().any(|(of, _)| *of == Subject::Task(id));
-        self.worker_tasks(worker).into_iter().filter(|t| self.agent_works(t.id) || starts(t.id)).count()
-    }
-
     /// ⌃↵ is ↵, but while the task would wait in line here and a machine is paired.
     pub(super) fn there_or_enter(&self) -> Action {
         // ↵ answers a capture's "Discard?".
         let asked = self.capture.as_ref().is_some_and(|draft| draft.asked);
-        let waits = self.box_machines() && !asked && self.enter() == Enter::Add && self.box_read().waits().is_some();
+        let waits = self.box_machines() && !asked && self.enter() == Enter::Add && !self.box_sends();
+        let waits = waits && self.box_read().waits().is_some();
         if waits { Action::ComposeThere } else { Action::ComposeEnter }
     }
 
@@ -183,7 +185,7 @@ mod tests {
         // As it then is.
         user(&mut m, Action::CloseCompose);
         let (id, _) = enter(&mut m, "x");
-        assert_eq!(m.room_line().iter().position(|of| *of == id), Some(1));
+        assert_eq!(m.room_line(None).iter().position(|of| *of == id), Some(1));
     }
 
     #[test]
@@ -201,17 +203,17 @@ mod tests {
         let sent = newest(&m);
         assert_eq!((sent.machine, sent.alias.as_deref()), (Some(ATLAS), Some("app")));
         assert_eq!((sent.line.as_deref(), sent.title.as_str()), (Some("two >app"), "two"), "as typed");
-        assert!(sent.later.is_none() && m.room_line().is_empty() && !m.composing());
+        assert!(sent.later.is_none() && m.room_line(None).is_empty() && !m.composing());
         assert_eq!(m.running_here(), 1);
         // ↵ still waits.
         let (id, started) = enter(&mut m, "three >app");
-        assert!(started.is_empty() && m.room_line() == [id]);
+        assert!(started.is_empty() && m.room_line(None) == [id]);
     }
 
     #[test]
     fn a_machine_given_whole_starts_it_in_the_workspaces_repository_not_its_home() {
         let mut m = busy(1);
-        m.workers[0].full = true;
+        m.workers[0].set_full(true);
         // The workspace on show is `app`'s.
         assert_eq!(m.box_shared_place().0.as_deref(), Some("/r/app"));
         assert_eq!(offered(&mut m, "two").as_deref(), Some("atlas"));
@@ -230,7 +232,10 @@ mod tests {
         m.tasks.get_mut(id).unwrap().state = State::Running;
         assert_eq!(offered(&mut m, "three >app").as_deref(), Some("birch"));
         m.workers[1].link = Link::Lost { since: 0 };
-        assert_eq!(offered(&mut m, "three >app").as_deref(), Some("atlas"));
+        assert_eq!(offered(&mut m, "three >app"), None, "two agents in one checkout");
+        let job = crate::model::sending::tests::job(crate::workers::JobState::Running, Some("ottospace/two"));
+        m.tasks.get_mut(id).unwrap().job = Some(job);
+        assert_eq!(offered(&mut m, "three >app").as_deref(), Some("atlas"), "it has a worktree of its own");
     }
 
     #[test]
@@ -292,7 +297,7 @@ mod tests {
         m.workers.clear();
         assert_eq!(offered(&mut m, "two >app"), None);
         user(&mut m, Action::ComposeThere);
-        assert_eq!(m.room_line(), [newest(&m).id]);
+        assert_eq!(m.room_line(None), [newest(&m).id]);
     }
 
     #[test]

@@ -38,12 +38,14 @@ actions!(
         ReviewChanges,
         ShowChanges,
         ShowCode,
+        MovePane,
         CopyState,
         CitySpin,
         CompareSpeech,
         TypingTime,
         OpenSettings,
         EditSettings,
+        ConfigTs,
         OpenFolder,
         AxInspector,
         InspectorFilter,
@@ -106,6 +108,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::ReviewChanges => Box::new(ReviewChanges),
         Command::ShowChanges => Box::new(ShowChanges),
         Command::ShowCode => Box::new(ShowCode),
+        Command::MovePane => Box::new(MovePane),
         Command::ZoomOut => Box::new(crate::zoom::ZoomToggle),
         Command::NewTask => Box::new(NewTask),
         Command::QuickNote => Box::new(QuickNote),
@@ -166,6 +169,7 @@ pub fn action(command: Command) -> Box<dyn gpui::Action> {
         Command::OpenFolder => Box::new(OpenFolder),
         Command::BringBack => Box::new(BringBack),
         Command::EditSettings => Box::new(EditSettings),
+        Command::ConfigTs => Box::new(ConfigTs),
         Command::About => Box::new(About),
         Command::Hide => Box::new(Hide),
         Command::Quit => Box::new(Quit),
@@ -254,6 +258,14 @@ impl Workspace {
                 this.dispatch(Action::PaletteThemes, this.input, window, cx);
             }))
             .on_action(cx.listener(|this, _: &EditSettings, window, cx| this.edit_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &ConfigTs, window, cx| {
+                if !this.model.features.on(ottospace_core::features::Feature::ConfigTs) {
+                    this.error = Some("config.ts is behind a flag: turn on Your own commands in Features…".into());
+                    return cx.notify();
+                }
+                let toggle = ottospace_core::model::config_ts::Step::Toggle;
+                this.dispatch(Action::ConfigTs(toggle), this.input, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &ResetKeyCounts, window, cx| this.reset_key_use(window, cx)))
             .on_action(cx.listener(|this, _: &RecheckModels, window, cx| {
                 this.dispatch(Action::RecheckModels { told: true }, this.input, window, cx);
@@ -647,7 +659,7 @@ fn place_mark(place: &PlaceRow) -> gpui::AnyElement {
 }
 
 /// `text` on one line, cut to its room, its chars at `hits` bold (and in `colour`).
-fn lit_text(text: &str, hits: &[usize], colour: Option<theme::Token>) -> gpui::Div {
+pub(crate) fn lit_text(text: &str, hits: &[usize], colour: Option<theme::Token>) -> gpui::Div {
     // Drawn bold, the unlit runs set back to normal: `cut_text`'s room measures it bold, never short.
     let style = HighlightStyle {
         font_weight: Some(FontWeight::BOLD),
