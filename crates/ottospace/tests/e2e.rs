@@ -40645,7 +40645,7 @@ fn apps_section_opens_an_app_that_keeps_its_data_and_reaches_nothing() {
             proto: Object.getPrototypeOf(await taloplex.store.get("none") ?? {}) === Object.prototype,
             ground: getComputedStyle(document.body).backgroundColor,
             kind: [taloplex.theme.kind, getComputedStyle(document.documentElement).colorScheme],
-            origin: location.origin.replace(/[0-9a-f]{16}\./, ""),
+            origin: location.origin.replace(/[0-9a-f]{16}\.a-/, ""),
         };
         await taloplex.store.set("large", null);
         await taloplex.store.set("half", null);
@@ -40852,7 +40852,8 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
     use std::os::unix::fs::PermissionsExt;
     let temp = support::temp(&format!("ottospace-e2e-app-network-{}", std::process::id()));
     let home = temp.join("home");
-    let dir = home.join("apps/made-up-net");
+    // A number: an address that ends in one is no name.
+    let dir = home.join("apps/2048");
     std::fs::create_dir_all(&dir).unwrap();
     let curl = applet_curl(&temp);
     let about = r#"{"name": "Made-up net", "uses": {"network": {"api.example.com": {"access": "read"}}}}"#;
@@ -40888,7 +40889,7 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
     let state = |o: &Otto| o.call(json!({"cmd": "state"}));
     let asked = || std::fs::read_to_string(temp.join("asked")).unwrap_or_default();
     let kept = || -> Value {
-        let text = std::fs::read_to_string(home.join("app-data/made-up-net/store.json")).unwrap_or_default();
+        let text = std::fs::read_to_string(home.join("app-data/2048/store.json")).unwrap_or_default();
         serde_json::from_str(&text).unwrap_or_default()
     };
     let row = |o: &Otto| {
@@ -40962,7 +40963,7 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
 
     // After a restart it is not asked again.
     std::fs::remove_file(temp.join("asked")).unwrap();
-    std::fs::remove_file(home.join("app-data/made-up-net/store.json")).unwrap();
+    std::fs::remove_file(home.join("app-data/2048/store.json")).unwrap();
     let otto = Otto::launch_with("app-network-again", &env);
     otto.user_click(row(&otto));
     otto.wait_for("the app's answers, unasked", |_| (kept()["got"]["listed"][0] == 200).then_some(()));
@@ -40970,7 +40971,7 @@ fn apps_section_asks_the_user_before_an_app_uses_the_network() {
 
     // Opened anew with four on their way: they go with their page, which leaves the next one nothing in Chromium.
     otto.wait_for("all four on their way", |_| (asked().matches("/slow").count() == 4).then_some(()));
-    std::fs::remove_file(home.join("app-data/made-up-net/store.json")).unwrap();
+    std::fs::remove_file(home.join("app-data/2048/store.json")).unwrap();
     let pane = state(&otto)["state"]["focused"].clone();
     otto.call(json!({"cmd": "close", "pane": pane}));
     otto.user_click(row(&otto));

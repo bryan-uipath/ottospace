@@ -60,6 +60,9 @@ impl Request {
         let fits = asked.url.len() <= MAX_URL && asked.headers.len() <= MAX_HEADERS;
         let body = asked.body.is_none() || !asked.method.reads();
         let headers = asked.headers.iter().all(|(name, value)| header(name, value));
+        if text.len() > super::MAX_VALUE {
+            return Err(Refused::TooBig);
+        }
         (fits && body && headers).then_some(asked).ok_or(Refused::BadInput)
     }
 }
@@ -156,6 +159,8 @@ mod tests {
         ] {
             assert_eq!(read(bad), Err(Refused::BadInput), "{bad}");
         }
+        let long = "a".repeat(crate::applets::MAX_VALUE);
+        assert_eq!(read(&format!(r#""method":"POST","headers":[],"body":"{long}""#)), Err(Refused::TooBig));
     }
 
     #[test]

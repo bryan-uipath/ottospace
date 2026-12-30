@@ -99,7 +99,7 @@ struct Bound {
     data: PathBuf,
     /// It is all checkouts': no network for this document.
     shared: bool,
-    /// One before it in its pane had all checkouts' data, and may have handed it on (`sessionStorage`).
+    /// One before it in its page had, and may have handed it on by Chromium's stores: no network for it either.
     after_shared: bool,
 }
 
@@ -113,7 +113,9 @@ impl Bound {
         draft: Option<&Path>,
     ) -> &'a Self {
         let before = all.remove(&pane);
-        let after_shared = before.as_ref().is_some_and(|before| before.shared || before.after_shared);
+        // The same opening (`web::Bytes.doc`).
+        let handed = |before: &Self| before.doc.get(..16) == doc.get(..16) && (before.shared || before.after_shared);
+        let after_shared = before.as_ref().is_some_and(handed);
         let bound = before.filter(|bound| bound.doc == doc).unwrap_or_else(|| {
             // One that can't be read may ask for anything.
             let asks = ottospace_routines::applets::uses(draft.unwrap_or(&place.dir)) != Ok(Vec::new());
@@ -471,6 +473,7 @@ impl Workspace {
             Some(Kind::Page { page: Page::App { id } }) => Some(id.clone()),
             _ => None,
         };
+        let mut loaded = Vec::new();
         for (pane, line) in self.web.applet_take() {
             let Some((ask, id)) = applets::ask(&line).zip(app(self, pane)) else { continue };
             // Said by the page before this one (Design gave the pane another): it is nobody's, whatever it says it is.
@@ -482,10 +485,8 @@ impl Workspace {
             }
             // A version loaded in Design: it drew, or why not.
             match (&ask.call, load) {
-                (Ok(Call::Ready), Some(n)) => self.design_loaded(pane, n, None, window, cx),
-                (Ok(Call::Broke { why }), Some(n)) => {
-                    self.design_loaded(pane, n, Some((why.clone(), false)), window, cx)
-                }
+                (Ok(Call::Ready), Some(n)) => loaded.push((pane, n, None)),
+                (Ok(Call::Broke { why }), Some(n)) => loaded.push((pane, n, Some((why.clone(), false)))),
                 (Ok(Call::Parts { parts }), _) => self.comment_parts(pane, parts, window, cx),
                 _ => {}
             }
@@ -504,7 +505,10 @@ impl Workspace {
                 let _ = self.applets.calls.send(Work::Ask(pane, place, draft, ask));
             }
         }
-        // After what the page there said: a save of its is no other version's to lose.
+        // After all the page there said: a save of its is no other version's to lose.
+        for (pane, n, broke) in loaded {
+            self.design_loaded(pane, n, broke, window, cx);
+        }
         self.design_heard(window, cx);
         while let Ok(looked) = self.applets.looked.try_recv() {
             self.applet_looked(looked, window, cx);
@@ -717,11 +721,19 @@ mod tests {
             network::tests::looked(&repo, None, Some(b"a"), &bound)
         };
         assert_eq!((found(true), found(false)), (None, Some(true)));
-        // Emptied meanwhile, what the page before it read may be in this one's hands.
-        std::fs::remove_file(shared.join(STORE)).unwrap();
-        assert_eq!(found(false), Some(false));
-        let after = Bound::of(&mut all, 1, "four", &repo, None);
+        // What the page before it read may be in this one's hands: none, until it is opened anew.
+        let after = Bound::of(&mut all, 1, "0123456789abcdef4", &repo, None);
         assert_eq!(network::tests::looked(&repo, None, Some(b"a"), after), Some(true));
+        lists("{}");
+        assert!(Bound::of(&mut all, 1, "0123456789abcdef5", &repo, None).shared);
+        lists(asks);
+        for (doc, found) in
+            [("0123456789abcdef6", None), ("0123456789abcdef7", None), ("fedcba98765432108", Some(true))]
+        {
+            let after = Bound::of(&mut all, 1, doc, &repo, None);
+            assert_eq!(network::tests::looked(&repo, None, Some(b"a"), after), found, "{doc}");
+        }
+        let after = Bound::of(&mut all, 1, "fedcba98765432108", &repo, None);
         // Another page than the user saw, by a pull, has no part in what is allowed: nor by a draft's card.
         for draft in [None, Some(dir.as_path())] {
             assert_eq!(network::tests::looked(&repo, draft, Some(b"other"), after), None, "{draft:?}");

@@ -91,24 +91,27 @@ impl Call {
             if place.linked() {
                 return None;
             }
+            let stamp = || ottospace_routines::applets::contents(&place.dir);
+            let before = place.in_a_repo().then(stamp);
             let uses = ottospace_routines::applets::uses(draft.as_deref().unwrap_or(&place.dir)).ok()?;
             // It may have read what every checkout keeps: opened again, it has its own.
-            if bound.shared && !uses.is_empty() {
+            if (bound.shared || bound.after_shared) && !uses.is_empty() {
                 return None;
             }
             let stamp = if place.in_a_repo() {
                 // The page shown may be of the files before a pull: it has no part in what is allowed now.
-                let same = || crate::collect::read_plain(&place.page(), web::MAX_PAGE).as_deref() == served.as_deref();
-                if !same() {
+                let file = crate::collect::read_plain(&place.page(), web::MAX_PAGE)?;
+                if served.as_deref() != Some(&file[..]) {
                     return None;
                 }
-                ottospace_routines::applets::contents(&place.dir)?
+                // Read twice: a pull between is no part of what is asked.
+                before.flatten().filter(|before| stamp().as_ref() == Some(before))?
             } else {
                 ottospace_routines::applets::which(&place.dir)?
             };
             // All it may have read: the checkouts' too, by a page of it before it listed anything.
             let kept = |dir: &PathBuf| dir.join(STORE).symlink_metadata().is_ok_and(|meta| meta.len() > 2);
-            let keeps = bound.after_shared || [&bound.data, &place.shared, &place.alone].into_iter().any(kept);
+            let keeps = [&bound.data, &place.shared, &place.alone].into_iter().any(kept);
             Some((uses, stamp, keeps))
         })();
         Looked { app, call: self, draft: draft.is_some(), repo: place.repo.clone(), found }
@@ -167,6 +170,10 @@ fn sent(
     let body =
         call.body.as_ref().map(|body| Held::new(body.as_bytes())).transpose().map_err(|_| Refused::Unavailable)?;
     let file = body.as_ref().map(|held| held.0.to_str().ok_or(Refused::Unavailable)).transpose()?;
+    // Taken back as its host was looked up.
+    if stop.load(SeqCst) {
+        return Err(Refused::Unavailable);
+    }
     let config = fetch::curl_config(call, url, host, pins, file);
     let mut curl = Command::new(program);
     // `-q` first: no `.curlrc` of the user's applies.

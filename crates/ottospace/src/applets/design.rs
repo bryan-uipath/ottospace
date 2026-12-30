@@ -61,17 +61,18 @@ impl Both {
 
     /// Why its `app.json` is none.
     fn wrong(&self) -> Option<String> {
-        let text = std::str::from_utf8(self.about.as_ref()?).ok()?;
-        ottospace_core::applets::grants::uses(text).err().map(|why| format!("app.json: {why}"))
+        ottospace_routines::applets::wrong(self.about.as_ref()?)
     }
 }
 
 /// What the thread says of Design `id`.
 enum Told {
     Open {
-        kept: Vec<u8>,
+        kept: Both,
         draft: Both,
         steps: usize,
+        /// The draft is on the app as it is, not on another branch's.
+        based: bool,
     },
     /// The file as the builder's last tool left it, or what its turn said; the builder's `turn`.
     Built {
@@ -89,24 +90,36 @@ enum Told {
 struct Loading {
     n: u64,
     /// A draft being tried: its bytes. None: one that drew before.
-    tried: Option<Vec<u8>>,
+    tried: Option<Both>,
 }
 
 /// The app in Design, as its pane shows it.
 struct Shown {
     id: u64,
     pane: PaneId,
-    kept: Vec<u8>,
+    /// A repository's app.
+    repo: bool,
+    /// None: not said yet.
+    kept: Option<Both>,
     /// The app's page as the user last saw it kept: a repository's may be pulled meanwhile (`network::Call::look`).
     seen: Option<Arc<[u8]>>,
+    based: bool,
     /// The last draft that drew.
-    draft: Vec<u8>,
+    draft: Both,
     /// The last one tried: the same again is not.
     tried: Both,
     /// What its pane was given last: the kept version, under Before.
-    up: Vec<u8>,
+    up: Both,
     /// Stops so far: a builder of before says nothing now.
     turn: u64,
+}
+
+impl Shown {
+    /// Whether `next` needs a page opened anew: a repository's `app.json` says whose data its page has (`Bound`), and
+    /// Chromium's stores would hand it on.
+    fn anew(&self, next: &Both) -> bool {
+        self.repo && self.up.about != next.about
+    }
 }
 
 /// What the thread is given, in order: Design's job, or something once those before it are done.
@@ -157,12 +170,14 @@ pub(super) struct Files {
     draft: PathBuf,
     /// The hooks its git config names (git 2.54), kept off.
     hooks: Vec<String>,
+    /// As it was opened, the app was the version its draft is on.
+    based: bool,
 }
 
 impl Files {
     pub(super) fn of(id: &str, place: &Place) -> Option<Self> {
         let (app, repo) = (place.dir.clone(), place.versions.clone());
-        Some(Self { app, repo, draft: config::applet_draft(id)?, hooks: Vec::new() })
+        Some(Self { app, repo, draft: config::applet_draft(id)?, hooks: Vec::new(), based: false })
     }
 
     /// Whether the draft has changes not kept. The files first: git is asked only if they differ, as they also do
@@ -274,7 +289,7 @@ impl Files {
     /// The draft ready to change: the app's repository made if it has none, the draft of last time found.
     /// With none, what changed outside Design is committed first: the draft starts from the app as it runs. One that
     /// waits keeps the version it is on: it can be kept once the app is back at it (another branch, say).
-    fn open(&mut self) -> Said<(Vec<u8>, Both, usize)> {
+    fn open(&mut self) -> Said<(Both, Both, usize)> {
         let kept = self.kept()?;
         if !self.repo.join(".git").exists() {
             std::fs::create_dir_all(&self.repo).map_err(|why| format!("its versions have no folder: {why}"))?;
@@ -282,7 +297,9 @@ impl Files {
         }
         self.hooks = child::config_hooks(&self.repo, WITHIN)?;
         let (head, steps) = (self.at("HEAD^{commit}"), self.steps()?);
-        if steps == 0 && !head.as_ref().is_some_and(|head| self.both_at(head).is_ok_and(|both| both == kept)) {
+        let there = head.as_ref().is_some_and(|head| self.both_at(head).is_ok_and(|both| both == kept));
+        self.based = steps == 0 || there;
+        if steps == 0 && !there {
             let files = kept.files();
             let new = self.commit(head.as_deref(), &files, "Before Design")?;
             self.advance(&new, head.as_deref())?;
@@ -291,7 +308,7 @@ impl Files {
         if steps == 0 {
             self.forget()?;
         }
-        Ok((kept.page, self.back()?, steps))
+        Ok((kept, self.back()?, steps))
     }
 
     /// The changes in the draft over the app's commit.
@@ -453,8 +470,9 @@ impl Bench {
                 Ok((kept, draft, steps)) => {
                     // Started now: the first comment does not wait for it.
                     let builder = Builder::start(&files.draft, id, turn, tell).ok();
+                    let based = files.based;
                     *bench = Some(Bench { id, files, builder });
-                    told(Told::Open { kept, draft, steps })
+                    told(Told::Open { kept, draft, steps, based })
                 }
                 Err(why) => told(Told::News(DesignNews::Shut { why })),
             };
@@ -466,7 +484,11 @@ impl Bench {
             told(Told::News(DesignNews::Failed { steps, why }))
         };
         // No change left: from the app as it is now, whatever was done to it meanwhile.
-        let anew = |at: &mut Bench| at.files.open().map(|(kept, draft, steps)| told(Told::Open { kept, draft, steps }));
+        let anew = |at: &mut Bench| {
+            let (kept, draft, steps) = at.files.open()?;
+            told(Told::Open { kept, draft, steps, based: at.files.based });
+            Ok(())
+        };
         let back = |at: &Bench| at.files.back().map(|both| told(Told::Back(both)));
         let done = match job {
             DesignJob::Open { .. } | DesignJob::Show { .. } => Ok(()),
@@ -509,16 +531,17 @@ impl Workspace {
     /// `Effect::Design`: the thread's part to it, the pane's here.
     pub(crate) fn design_job(&mut self, id: u64, job: &DesignJob, window: &Window, cx: &mut Context<Self>) {
         match job {
-            DesignJob::Open { pane, .. } => {
-                let (kept, draft, tried) = Default::default();
-                let seen = self.web.served(*pane);
+            DesignJob::Open { app, pane } => {
+                let repo = self.applet_place(app).is_some_and(|place| place.in_a_repo());
+                let (draft, tried, up) = Default::default();
+                let (seen, based) = (self.web.served(*pane), false);
                 self.applets.designs.shown =
-                    Some(Shown { id, pane: *pane, kept, seen, draft, tried, up: Vec::new(), turn: 0 });
+                    Some(Shown { id, pane: *pane, repo, kept: None, seen, based, draft, tried, up, turn: 0 });
             }
             DesignJob::Show { kept } => {
                 if let Some(shown) = &self.applets.designs.shown {
-                    let bytes = if *kept { shown.kept.clone() } else { shown.draft.clone() };
-                    self.design_load(shown.pane, bytes, false, false, window, cx);
+                    let both = if *kept { shown.kept.clone().unwrap_or_default() } else { shown.draft.clone() };
+                    self.design_load(shown.pane, both, false, false, window, cx);
                 }
             }
             DesignJob::Stop => {
@@ -529,10 +552,11 @@ impl Workspace {
             DesignJob::Close => {
                 let shown = self.applets.designs.shown.take_if(|shown| shown.id == id);
                 // The pane may be gone, or never have shown a draft.
-                if let Some(shown) =
-                    shown.filter(|s| !s.kept.is_empty() && (s.draft != s.kept || s.tried.page != s.kept))
+                if let Some(shown) = shown
+                    && let Some(kept) = shown.kept.clone().filter(|kept| shown.draft != *kept || shown.tried != *kept)
                 {
-                    self.design_load(shown.pane, shown.kept, false, false, window, cx);
+                    let anew = shown.anew(&kept);
+                    self.design_load(shown.pane, kept, false, anew, window, cx);
                 }
             }
             _ => {}
@@ -545,14 +569,14 @@ impl Workspace {
         let _ = self.applets.designs.jobs.send(Asked::Job(id, turn, job.clone(), files));
     }
 
-    /// Version `bytes` in pane `pane`, the picture there now up until it drew; `tried`: a draft, which may not.
+    /// Version `both` in pane `pane`, the picture there now up until it drew; `tried`: a draft, which may not.
     /// `anew`: in a page opened anew, the one there crashed or hangs.
     fn design_load(
         &mut self,
         pane: PaneId,
-        bytes: Vec<u8>,
+        both: Both,
         tried: bool,
-        anew: bool,
+        mut anew: bool,
         w: &Window,
         cx: &mut Context<Self>,
     ) {
@@ -560,11 +584,12 @@ impl Workspace {
         designs.loads += 1;
         let n = designs.loads;
         if let Some(shown) = designs.shown.as_mut().filter(|shown| shown.pane == pane) {
-            shown.up = bytes.clone();
+            anew |= shown.anew(&both);
+            shown.up = both.clone();
         }
-        designs.loading.insert(pane, Loading { n, tried: tried.then(|| bytes.clone()) });
+        designs.loading.insert(pane, Loading { n, tried: tried.then(|| both.clone()) });
         self.applet_reopened(pane, w, cx);
-        self.web.applet_show(pane, bytes, n, anew);
+        self.web.applet_show(pane, both.page, n, anew);
         self.design_due(pane, n, w, cx);
     }
 
@@ -624,9 +649,9 @@ impl Workspace {
         self.applets.designs.shown.as_ref().is_some_and(|shown| shown.pane == pane)
     }
 
-    /// The page the app in Design was as the user saw it.
+    /// The page the app in Design was as the user saw it. None for a draft on another version: it is other code.
     pub(super) fn applet_seen(&self) -> Option<Arc<[u8]>> {
-        self.applets.designs.shown.as_ref()?.seen.clone()
+        self.applets.designs.shown.as_ref().filter(|shown| shown.based)?.seen.clone()
     }
 
     /// The app quits: its builder ends first, or it would write on.
@@ -653,12 +678,14 @@ impl Workspace {
             let Some(shown) = self.applets.designs.shown.as_mut().filter(|shown| shown.id == id) else { continue };
             let pane = shown.pane;
             let news = match told {
-                Told::Open { kept, draft, steps } => {
+                Told::Open { kept, draft, steps, based } => {
                     // First opened, the pane shows the kept version already.
-                    let page = draft.page.clone();
-                    let load = (!shown.kept.is_empty() || page != kept).then(|| page.clone());
-                    shown.up = page.clone();
-                    (shown.kept, shown.tried, shown.draft) = (kept, draft, page);
+                    let first = shown.kept.is_none();
+                    let load = (!first || draft != kept).then(|| draft.clone());
+                    if first {
+                        shown.up = kept.clone();
+                    }
+                    (shown.kept, shown.tried, shown.draft, shown.based) = (Some(kept), draft.clone(), draft, based);
                     if let Some(draft) = load {
                         self.design_load(pane, draft, false, false, window, cx);
                     }
@@ -671,7 +698,7 @@ impl Workspace {
                     }
                     let wrong = both.wrong();
                     shown.tried = both.clone();
-                    self.design_load(pane, both.page, true, false, window, cx);
+                    self.design_load(pane, both, true, false, window, cx);
                     let n = self.applets.designs.loads;
                     self.dispatch(
                         Action::DesignSaid { id, news: DesignNews::Trying { n } },
@@ -687,20 +714,19 @@ impl Workspace {
                 }
                 Told::Built { heard: Err(said), .. } => DesignNews::Ended { said },
                 Told::Back(both) => {
-                    let bytes = both.page.clone();
                     // A broken draft taken back is loaded over already: twice, what is typed there may be lost.
                     let trying = self.applets.designs.loading.get(&pane).is_some_and(|loading| loading.tried.is_some());
-                    let there = shown.up == bytes && !trying;
-                    (shown.draft, shown.tried) = (bytes.clone(), both);
+                    let there = shown.up == both && !trying;
+                    (shown.draft, shown.tried) = (both.clone(), both.clone());
                     // Before pressed meanwhile: the kept version stays.
                     if !there && !self.model.design.as_ref().is_some_and(|design| design.before) {
-                        self.design_load(pane, bytes, false, false, window, cx);
+                        self.design_load(pane, both, false, false, window, cx);
                     }
                     continue;
                 }
                 Told::Kept(stamps) => {
-                    shown.kept = shown.draft.clone();
-                    shown.seen = Some(Arc::from(&shown.kept[..]));
+                    shown.kept = Some(shown.draft.clone());
+                    (shown.seen, shown.based) = (Some(Arc::from(&shown.draft.page[..])), true);
                     let app = self.model.design.as_ref().filter(|design| design.id == id).map(|d| d.app.clone());
                     if let Some((app, (was, now))) = app.zip(stamps) {
                         self.dispatch(Action::AppletKept { id: app, was, now }, Origin::System, window, cx);
@@ -858,7 +884,7 @@ mod tests {
     fn made(name: &str) -> (Temp, Files) {
         let temp = Temp(std::env::temp_dir().join(format!("ottospace-design-{name}-{}", std::process::id())));
         let app = temp.0.join("app");
-        let files = Files { repo: app.clone(), app, draft: temp.0.join("drafts/app"), hooks: Vec::new() };
+        let files = Files { repo: app.clone(), app, draft: temp.0.join("drafts/app"), hooks: Vec::new(), based: false };
         std::fs::create_dir_all(&files.app).unwrap();
         std::fs::write(files.app.join("app.json"), r#"{"name":"Made up"}"#).unwrap();
         std::fs::write(files.app.join(FILE), "one\r\n").unwrap();
@@ -874,7 +900,7 @@ mod tests {
     /// `Files::open`: the page kept, the draft's, its changes.
     fn opened(files: &mut Files) -> (String, String, usize) {
         let (kept, draft, steps) = files.open().unwrap();
-        (String::from_utf8(kept).unwrap(), String::from_utf8(draft.page).unwrap(), steps)
+        (String::from_utf8(kept.page).unwrap(), String::from_utf8(draft.page).unwrap(), steps)
     }
 
     fn app(files: &Files) -> String {
@@ -956,6 +982,7 @@ mod tests {
         let wrong = |about: &str| Both { page: Vec::new(), about: Some(about.into()) }.wrong();
         assert_eq!(wrong(asks), None);
         assert!(wrong(r#"{"uses":{"files":true}}"#).unwrap().starts_with("app.json: uses: "));
+        assert!(wrong(r#"{"name":42}"#).is_some(), "as the list reads it");
     }
 
     #[test]
@@ -985,9 +1012,10 @@ mod tests {
         assert_eq!(app(&files), "mine");
         // Opened again the draft waits, still not kept over it, but once the app is back it can be.
         assert_eq!(opened(&mut files), ("mine".into(), "two".into(), 1));
-        assert!(files.keep().is_err());
+        assert!(files.keep().is_err() && !files.based, "nor what is allowed the one there now");
         std::fs::write(files.app.join(FILE), "one\r\n").unwrap();
         files.open().unwrap();
+        assert!(files.based);
         files.keep().unwrap();
         assert_eq!(app(&files), "two");
         change(&files, "three", "Red");
